@@ -1,0 +1,14 @@
+[package]
+name = "reef-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless reef tank runner, physics verification suite, and VTK/.reef/CSV exporter"
+
+[dependencies]
+reef-kernels.workspace = true
+reef-procgen.workspace = true
+reef-core.workspace = true
+reef-vis.workspace = true
+clap.workspace = true
+toml.workspace = true

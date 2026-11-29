@@ -1,0 +1,45 @@
+# Aquarium — Procedurally Generated Reef Ecosystem Simulator
+
+A bottom-up, physically and biologically grounded simulation of a procedurally generated **Indo-Pacific Jaubert (plenum) reef tank ecosystem**, built in Rust + Godot 4 with zero-copy SciVis/ANARI compatibility and future GPU acceleration (including [`claspr`](https://github.com/bricevideau-ai/claspr)).
+
+## Workspace Layout
+
+| Crate / Folder | Purpose |
+| :--- | :--- |
+| `crates/reef-kernels` | `no_std`-friendly, `#[repr(C)]` flat SoA pure compute kernels (D3Q19 Regularized LBM + Smagorinsky LES, conservative explicit & implicit 3D scalar transport, SDF math) |
+| `crates/reef-procgen` | Composable `RockPiece` SDF aquascape presets (`central-bommie`, `twin-island-canyon`, `reef-slope-ledge`) respecting the Jaubert open-sand rule (`>= 60%`) + Surface Nets quad/CSR patch baker |
+| `crates/reef-core` | Multi-timescale `ReefWorld`, quasi-steady LBM flow, 5-band backward Monte Carlo PAR (Snell refraction, glass TIR, white-sand overhang bounce), thermal & optional evaporation model, `.reef` checkpoints |
+| `crates/reef-vis` | Renderer-agnostic `FieldRegistry`, `NaN`-masked `X -> Y -> Z` 3D regular volumes (zero-copy for ANARI `structuredRegular`, VTK, and Godot `ImageTexture3D`), and pure-Rust VTK XML exporter (`.vti` / `.vtu` / `.vtp`) |
+| `crates/reef-cli` | Headless simulation runner, automated Phase 0–1 physics verification suite, CSV telemetry & VTK/`.reef` export |
+| `crates/reef-godot` | Thin `gdext` (Godot 4) bridge exposing interactive meshes, Viridis scientific overlays, 3D flow vectors, and telemetry |
+| `godot/` | Godot 4 viewer project (`scenes/main.tscn`) |
+| `docs/` | Living architecture & technical blueprints ([architecture.md](docs/architecture.md), [phase0_1_technical_spec.md](docs/phase0_1_technical_spec.md), [phase2_biogeochem_cca.md](docs/phase2_biogeochem_cca.md)) |
+
+## Quick Start
+
+### 1. Run Unit & Physics Verification (Headless)
+
+```bash
+cargo test
+cargo run --release -p reef-cli -- verify
+```
+
+### 2. Run a 24-Hour Nano Jaubert Simulation & Export SciVis Bundle
+
+```bash
+# Default gentle Jaubert nano circulation (320 L/h)
+cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --flow-lph 320 --hours 24 --out outputs/demo
+
+# Stress-test breakdown regime (1800 L/h wavemaker)
+cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --flow-lph 1800 --hours 24 --out outputs/high_flow
+```
+
+Each run writes `tank.toml`, `state.reef`, `telemetry.csv`, and standard VTK XML files (`flow_lbm.vti`, `bulk_water.vti`, `jaubert_sand.vtu`, `surfaces.vtp`) ready for **ParaView** (including ParaView's ANARI renderer), **VisIt**, or **PyVista**.
+
+### 3. Open the Interactive Godot 4 Viewer
+
+```bash
+cargo build --release -p reef-godot
+```
+
+Then open `godot/project.godot` in Godot 4 (`4.6+`) and run `scenes/main.tscn`.

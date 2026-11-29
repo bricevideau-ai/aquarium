@@ -1,0 +1,10 @@
+[package]
+name = "reef-procgen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Composable SDF procedural Indo-Pacific live-rock aquascape and Surface Nets patch baker"
+
+[dependencies]
+reef-kernels.workspace = true
+serde.workspace = true

@@ -1,0 +1,24 @@
+# Rust
+/target
+**/*.rs.bk
+*.pdb
+
+# Godot 4
+godot/.godot/
+godot/**/*.import
+godot/addons/reef/bin/
+*.translation
+
+# Simulation outputs & temporary files
+outputs/
+*.reef
+*.vti
+*.vtu
+*.vtp
+*.csv
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

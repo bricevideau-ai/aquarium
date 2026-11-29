@@ -1,0 +1,11 @@
+[package]
+name = "reef-vis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Renderer-agnostic FieldRegistry, NaN-masked volumes, and pure-Rust VTK XML / ANARI-ready adapters"
+
+[dependencies]
+reef-kernels.workspace = true
+reef-procgen.workspace = true
+reef-core.workspace = true

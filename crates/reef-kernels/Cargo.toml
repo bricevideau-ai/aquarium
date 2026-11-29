@@ -1,0 +1,12 @@
+[package]
+name = "reef-kernels"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "no_std-friendly, claspr-ready pure compute kernels and SoA POD layouts for the Aquarium reef simulator"
+
+[features]
+default = ["std"]
+std = []
+
+[dependencies]

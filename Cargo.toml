@@ -1,0 +1,44 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/reef-kernels",
+    "crates/reef-procgen",
+    "crates/reef-core",
+    "crates/reef-vis",
+    "crates/reef-cli",
+    "crates/reef-godot",
+]
+default-members = [
+    "crates/reef-kernels",
+    "crates/reef-procgen",
+    "crates/reef-core",
+    "crates/reef-vis",
+    "crates/reef-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+reef-kernels = { path = "crates/reef-kernels" }
+reef-procgen = { path = "crates/reef-procgen" }
+reef-core = { path = "crates/reef-core" }
+reef-vis = { path = "crates/reef-vis" }
+
+rayon = "1.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+clap = { version = "4.5", features = ["derive"] }
+
+[profile.dev.package.reef-kernels]
+opt-level = 3
+
+[profile.dev.package.reef-procgen]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"

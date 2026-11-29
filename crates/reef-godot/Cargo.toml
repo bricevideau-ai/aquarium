@@ -1,0 +1,16 @@
+[package]
+name = "reef-godot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Thin Godot 4 (gdext) bridge exposing Aquarium ReefWorld meshes, overlays, and telemetry"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+godot = { version = "0.5", features = ["api-4-6"] }
+reef-kernels.workspace = true
+reef-procgen.workspace = true
+reef-core.workspace = true
+reef-vis.workspace = true

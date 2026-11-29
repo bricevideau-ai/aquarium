@@ -1,0 +1,566 @@
+//! Procedural Indo-Pacific live-rock SDF composition and Jaubert sand topography.
+
+use reef_kernels::sdf_math::{
+    fbm_2d, fbm_3d, quat_inv_rotate, sd_arch, sd_capsule, sd_ellipsoid, sd_round_box, smin,
+    worley_3d,
+};
+
+use crate::config::{
+    AquascapeConfig, AquascapePreset, JaubertBedConfig, RockArchetype, RockPiece, TankDimensions,
+};
+
+/// Fast deterministic SplitMix64 PRNG (identical across Windows & Linux).
+#[derive(Clone, Debug)]
+pub struct SplitMix64 {
+    state: u64,
+}
+
+impl SplitMix64 {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            state: seed.wrapping_add(0x9e37_79b9_7f4a_7c15),
+        }
+    }
+
+    #[inline]
+    pub fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    #[inline]
+    pub fn next_f32(&mut self) -> f32 {
+        ((self.next_u64() >> 40) as f32) * (1.0 / 16_777_216.0)
+    }
+
+    #[inline]
+    pub fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.next_f32()
+    }
+}
+
+fn quat_from_yaw_pitch_roll(yaw: f32, pitch: f32, roll: f32) -> [f32; 4] {
+    let (sy, cy) = (yaw * 0.5).sin_cos();
+    let (sp, cp) = (pitch * 0.5).sin_cos();
+    let (sr, cr) = (roll * 0.5).sin_cos();
+    let x = sr * cp * cy - cr * sp * sy;
+    let y = cr * sp * cy + sr * cp * sy;
+    let z = cr * cp * sy - sr * sp * cy;
+    let w = cr * cp * cy + sr * sp * sy;
+    let inv = 1.0 / (x * x + y * y + z * z + w * w).sqrt();
+    [x * inv, y * inv, z * inv, w * inv]
+}
+
+/// Evaluable continuous SDF for the live-rock aquascape and contoured aragonite sand bed.
+#[derive(Clone, Debug)]
+pub struct AquascapeField {
+    pub tank: TankDimensions,
+    pub bed: JaubertBedConfig,
+    pub seed: u64,
+    pub pieces: Vec<RockPiece>,
+    /// Precomputed world-space AABBs `[min_x, min_y, min_z, max_x, max_y, max_z]` per piece.
+    piece_aabbs: Vec<[f32; 6]>,
+}
+
+impl AquascapeField {
+    pub fn from_config(
+        tank: TankDimensions,
+        bed: JaubertBedConfig,
+        cfg: &AquascapeConfig,
+    ) -> Self {
+        let mut pieces = if cfg.pieces.is_empty() {
+            generate_preset_pieces(tank, &bed, cfg.seed, cfg.preset)
+        } else {
+            cfg.pieces.clone()
+        };
+
+        let mut field = Self::build(tank, bed.clone(), cfg.seed, pieces.clone());
+
+        // Enforce Jaubert open-sand rule: trim peripheral/rubble pieces if coverage exceeds budget.
+        let mut guard = 0;
+        while field.estimate_sand_coverage() > cfg.max_sand_coverage && pieces.len() > 2 && guard < 12
+        {
+            // Prefer dropping rubble or shrinking base pieces gently
+            if let Some(idx) = pieces
+                .iter()
+                .rposition(|p| p.archetype == RockArchetype::Rubble)
+            {
+                pieces.remove(idx);
+            } else {
+                for p in &mut pieces {
+                    p.scale[0] *= 0.92;
+                    p.scale[2] *= 0.92;
+                }
+            }
+            field = Self::build(tank, bed.clone(), cfg.seed, pieces.clone());
+            guard += 1;
+        }
+        field
+    }
+
+    fn build(
+        tank: TankDimensions,
+        bed: JaubertBedConfig,
+        seed: u64,
+        pieces: Vec<RockPiece>,
+    ) -> Self {
+        let piece_aabbs = pieces
+            .iter()
+            .map(|p| {
+                let r_max = (p.scale[0] * p.scale[0]
+                    + p.scale[1] * p.scale[1]
+                    + p.scale[2] * p.scale[2])
+                    .sqrt()
+                    + 0.03;
+                [
+                    p.position[0] - r_max,
+                    p.position[1] - r_max,
+                    p.position[2] - r_max,
+                    p.position[0] + r_max,
+                    p.position[1] + r_max,
+                    p.position[2] + r_max,
+                ]
+            })
+            .collect();
+        Self {
+            tank,
+            bed,
+            seed,
+            pieces,
+            piece_aabbs,
+        }
+    }
+
+    /// Mean sand surface height `y_sand(x, z)` in meters.
+    #[inline]
+    pub fn sand_height(&self, x: f32, z: f32) -> f32 {
+        let mean_y = self.bed.plenum_height_m + self.bed.sand_mean_depth_m;
+        let undul = self.bed.sand_undulation_m;
+        let n = fbm_2d(x * 3.5, z * 3.5, 3, (self.seed as u32).wrapping_add(777));
+        // Gentle slope slightly higher toward back wall (Z=0) for natural reef perspective
+        let back_slope = (0.5 - (z / self.tank.depth_z).clamp(0.0, 1.0)) * undul * 0.6;
+        let y = mean_y + n * undul + back_slope;
+        let min_y = self.bed.plenum_height_m + 0.075;
+        let max_y = self.bed.plenum_height_m + self.bed.sand_mean_depth_m + 0.02;
+        y.clamp(min_y, max_y)
+    }
+
+    /// Evaluate the signed distance to a single `RockPiece` (negative inside solid rock).
+    #[inline]
+    pub fn eval_piece_sdf(piece: &RockPiece, p: [f32; 3]) -> f32 {
+        let rel = [
+            p[0] - piece.position[0],
+            p[1] - piece.position[1],
+            p[2] - piece.position[2],
+        ];
+        let lp = quat_inv_rotate(piece.rotation, rel);
+        let s = piece.scale;
+
+        let base = match piece.archetype {
+            RockArchetype::Boulder | RockArchetype::Rubble => sd_ellipsoid(lp, s),
+            RockArchetype::Shelf => {
+                let r = s[1].min(s[0] * 0.35).min(s[2] * 0.35);
+                sd_round_box(
+                    lp,
+                    [(s[0] - r).max(0.005), (s[1] - r).max(0.003), (s[2] - r).max(0.005)],
+                    r,
+                )
+            }
+            RockArchetype::Arch => {
+                let major = s[0] * 0.72;
+                let minor = s[1].min(s[2]) * 0.45;
+                sd_arch([lp[0], lp[1] + major * 0.25, lp[2]], major, minor.max(0.014))
+            }
+            RockArchetype::Branch => {
+                let d1 = sd_capsule(
+                    lp,
+                    [-s[0] * 0.6, -s[1] * 0.6, 0.0],
+                    [s[0] * 0.55, s[1] * 0.75, s[2] * 0.2],
+                    (s[2] * 0.32).max(0.012),
+                );
+                let d2 = sd_capsule(
+                    lp,
+                    [0.0, -s[1] * 0.1, 0.0],
+                    [-s[0] * 0.45, s[1] * 0.65, -s[2] * 0.3],
+                    (s[2] * 0.26).max(0.010),
+                );
+                smin(d1, d2, 0.012)
+            }
+        };
+
+        // Skip expensive 3D noise far outside the piece
+        if base > 0.035 {
+            return base;
+        }
+
+        let seed32 = (piece.seed as u32) ^ (piece.id.wrapping_mul(265_443_5761));
+        let freq = 26.0;
+        let warp = fbm_3d(lp[0] * 14.0, lp[1] * 14.0, lp[2] * 14.0, 3, seed32) * 0.011;
+        let strata = ((lp[1] * 55.0 + warp * 120.0).sin()) * 0.0035 * piece.strata_bias;
+        // Inverted Worley cellular carving creates porous limestone pits & crevices
+        let w = worley_3d(
+            lp[0] * freq,
+            lp[1] * freq * 1.3,
+            lp[2] * freq,
+            seed32.wrapping_add(55),
+        );
+        let pits = (0.42 - w).max(0.0) * 0.018 * piece.cavity_strength;
+
+        base + warp + strata + pits
+    }
+
+    /// Evaluate combined signed distance to all live-rock pieces (negative = inside solid rock).
+    pub fn eval_rock_sdf(&self, p: [f32; 3]) -> f32 {
+        let mut best_global = 1e6_f32;
+        // Group smooth-min by cluster_id (small count: typically 1..4 clusters)
+        let mut cluster_d = [1e6_f32; 8];
+        let mut cluster_used = [false; 8];
+
+        for (i, piece) in self.pieces.iter().enumerate() {
+            let bb = self.piece_aabbs[i];
+            // Fast AABB lower bound
+            let dx = (bb[0] - p[0]).max(0.0).max(p[0] - bb[3]);
+            let dy = (bb[1] - p[1]).max(0.0).max(p[1] - bb[4]);
+            let dz = (bb[2] - p[2]).max(0.0).max(p[2] - bb[5]);
+            let bb_dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            if bb_dist > best_global + 0.02 {
+                continue;
+            }
+
+            let d = Self::eval_piece_sdf(piece, p);
+            let cid = (piece.cluster_id as usize).min(7);
+            if !cluster_used[cid] {
+                cluster_d[cid] = d;
+                cluster_used[cid] = true;
+            } else {
+                cluster_d[cid] = smin(cluster_d[cid], d, 0.014);
+            }
+            if cluster_d[cid] < best_global {
+                best_global = cluster_d[cid];
+            }
+        }
+
+        for cid in 0..8 {
+            if cluster_used[cid] && cluster_d[cid] < best_global {
+                best_global = cluster_d[cid];
+            }
+        }
+        best_global
+    }
+
+    /// Outward unit surface normal of the rock SDF at `p`.
+    pub fn eval_rock_normal(&self, p: [f32; 3]) -> [f32; 3] {
+        let eps = 0.002_f32;
+        let gx =
+            self.eval_rock_sdf([p[0] + eps, p[1], p[2]]) - self.eval_rock_sdf([p[0] - eps, p[1], p[2]]);
+        let gy =
+            self.eval_rock_sdf([p[0], p[1] + eps, p[2]]) - self.eval_rock_sdf([p[0], p[1] - eps, p[2]]);
+        let gz =
+            self.eval_rock_sdf([p[0], p[1], p[2] + eps]) - self.eval_rock_sdf([p[0], p[1], p[2] - eps]);
+        let len = (gx * gx + gy * gy + gz * gz).sqrt();
+        if len > 1e-8 {
+            [gx / len, gy / len, gz / len]
+        } else {
+            [0.0, 1.0, 0.0]
+        }
+    }
+
+    /// Estimate fraction of sand surface covered by rockwork (used to enforce Jaubert open-sand rule).
+    pub fn estimate_sand_coverage(&self) -> f32 {
+        let nx = 30;
+        let nz = 20;
+        let mut covered = 0usize;
+        for iz in 0..nz {
+            let z = (iz as f32 + 0.5) / nz as f32 * self.tank.depth_z;
+            for ix in 0..nx {
+                let x = (ix as f32 + 0.5) / nx as f32 * self.tank.length_x;
+                let ys = self.sand_height(x, z);
+                if self.eval_rock_sdf([x, ys + 0.004, z]) <= 0.0 {
+                    covered += 1;
+                }
+            }
+        }
+        covered as f32 / (nx * nz) as f32
+    }
+}
+
+/// Generate a deterministic, physically grounded Indo-Pacific live-rock layout for a preset.
+pub fn generate_preset_pieces(
+    tank: TankDimensions,
+    bed: &JaubertBedConfig,
+    seed: u64,
+    preset: AquascapePreset,
+) -> Vec<RockPiece> {
+    let mut rng = SplitMix64::new(seed);
+    let mut pieces = Vec::new();
+    let sand_y = bed.plenum_height_m + bed.sand_mean_depth_m;
+    let max_top = tank.water_surface_y - 0.045; // >= 4.5 cm clearance below water surface
+    let mut next_id = 1u32;
+
+    let mut push_piece = |archetype: RockArchetype,
+                          pos: [f32; 3],
+                          scale: [f32; 3],
+                          yaw: f32,
+                          pitch: f32,
+                          roll: f32,
+                          cluster_id: u16,
+                          cavity: f32,
+                          strata: f32,
+                          rng: &mut SplitMix64| {
+        // Clamp horizontally so >= 4.5 cm clearance from front/side glass
+        let margin_x = (scale[0] + 0.045).min(tank.length_x * 0.45);
+        let margin_z_front = (scale[2] + 0.055).min(tank.depth_z * 0.45);
+        let margin_z_back = (scale[2] + 0.040).min(tank.depth_z * 0.45);
+        let x = pos[0].clamp(margin_x, tank.length_x - margin_x);
+        let z = pos[2].clamp(margin_z_back, tank.depth_z - margin_z_front);
+        let y = pos[1].min(max_top - scale[1] * 0.6);
+        pieces.push(RockPiece {
+            id: next_id,
+            // Mask to 63 bits so `RockPiece.seed` always round-trips cleanly in TOML (signed i64)
+            seed: rng.next_u64() & 0x7fff_ffff_ffff_ffff,
+            archetype,
+            position: [x, y, z],
+            rotation: quat_from_yaw_pitch_roll(yaw, pitch, roll),
+            scale,
+            cavity_strength: cavity,
+            strata_bias: strata,
+            cluster_id,
+        });
+        next_id += 1;
+    };
+
+    match preset {
+        AquascapePreset::CentralBommie => {
+            let cx = tank.length_x * rng.range(0.47, 0.53);
+            let cz = tank.depth_z * rng.range(0.42, 0.50);
+
+            // Core base boulder embedded ~1 cm in sand
+            let b_rx = rng.range(0.085, 0.105);
+            let b_ry = rng.range(0.055, 0.068);
+            let b_rz = rng.range(0.070, 0.085);
+            push_piece(
+                RockArchetype::Boulder,
+                [cx, sand_y + b_ry * 0.72, cz],
+                [b_rx, b_ry, b_rz],
+                rng.range(-0.4, 0.4),
+                rng.range(-0.1, 0.1),
+                rng.range(-0.1, 0.1),
+                0,
+                0.75,
+                0.65,
+                &mut rng,
+            );
+
+            // Offset secondary shoulder boulder forming a cryptic crevice
+            push_piece(
+                RockArchetype::Boulder,
+                [cx - 0.075, sand_y + 0.042, cz - 0.025],
+                [rng.range(0.055, 0.070), rng.range(0.045, 0.058), rng.range(0.050, 0.062)],
+                rng.range(-0.6, 0.6),
+                0.12,
+                -0.1,
+                0,
+                0.85,
+                0.55,
+                &mut rng,
+            );
+
+            // Overhanging limestone shelf creating a shaded coralline underside
+            push_piece(
+                RockArchetype::Shelf,
+                [cx + 0.045, sand_y + b_ry * 1.48, cz + 0.020],
+                [rng.range(0.085, 0.105), rng.range(0.018, 0.024), rng.range(0.055, 0.070)],
+                rng.range(-0.35, 0.35),
+                rng.range(-0.12, 0.15),
+                rng.range(-0.12, 0.12),
+                0,
+                0.60,
+                0.90,
+                &mut rng,
+            );
+
+            // Natural arch spanning off the side of the bommie
+            push_piece(
+                RockArchetype::Arch,
+                [cx + 0.105, sand_y + 0.045, cz - 0.01],
+                [rng.range(0.068, 0.082), rng.range(0.050, 0.062), rng.range(0.036, 0.046)],
+                rng.range(-0.45, 0.45),
+                0.0,
+                rng.range(-0.1, 0.1),
+                0,
+                0.80,
+                0.50,
+                &mut rng,
+            );
+
+            // Crown branch pinnacle
+            push_piece(
+                RockArchetype::Branch,
+                [cx - 0.02, sand_y + b_ry * 1.75, cz - 0.015],
+                [0.055, 0.055, 0.040],
+                rng.range(0.0, 3.14),
+                0.08,
+                -0.08,
+                0,
+                0.65,
+                0.40,
+                &mut rng,
+            );
+
+            // Small foreground rubble accent
+            push_piece(
+                RockArchetype::Rubble,
+                [cx - 0.135, sand_y + 0.015, cz + 0.075],
+                [0.032, 0.020, 0.026],
+                rng.range(0.0, 3.14),
+                0.0,
+                0.0,
+                1,
+                0.70,
+                0.50,
+                &mut rng,
+            );
+        }
+
+        AquascapePreset::TwinIslandCanyon => {
+            // Left taller island (Golden ratio ~1/3 X)
+            let lx = tank.length_x * 0.29;
+            let lz = tank.depth_z * 0.46;
+            push_piece(
+                RockArchetype::Boulder,
+                [lx, sand_y + 0.048, lz],
+                [0.075, 0.058, 0.062],
+                rng.range(-0.4, 0.4),
+                0.08,
+                -0.08,
+                0,
+                0.80,
+                0.65,
+                &mut rng,
+            );
+            push_piece(
+                RockArchetype::Shelf,
+                [lx + 0.035, sand_y + 0.098, lz + 0.015],
+                [0.072, 0.020, 0.052],
+                rng.range(-0.3, 0.3),
+                0.10,
+                -0.12,
+                0,
+                0.65,
+                0.90,
+                &mut rng,
+            );
+            push_piece(
+                RockArchetype::Branch,
+                [lx - 0.015, sand_y + 0.125, lz - 0.010],
+                [0.048, 0.052, 0.038],
+                rng.range(0.0, 3.14),
+                0.0,
+                0.1,
+                0,
+                0.70,
+                0.40,
+                &mut rng,
+            );
+
+            // Right lower island with arch spanning toward center canyon
+            let rx = tank.length_x * 0.72;
+            let rz = tank.depth_z * 0.50;
+            push_piece(
+                RockArchetype::Boulder,
+                [rx, sand_y + 0.040, rz],
+                [0.068, 0.048, 0.058],
+                rng.range(-0.4, 0.4),
+                -0.06,
+                0.08,
+                1,
+                0.80,
+                0.60,
+                &mut rng,
+            );
+            push_piece(
+                RockArchetype::Arch,
+                [rx - 0.065, sand_y + 0.042, rz - 0.015],
+                [0.066, 0.048, 0.038],
+                rng.range(-0.3, 0.3),
+                0.0,
+                0.06,
+                1,
+                0.75,
+                0.55,
+                &mut rng,
+            );
+        }
+
+        AquascapePreset::ReefSlopeLedge => {
+            // Sloping wall-to-sand reef terrace biased toward back-left with deep overhang
+            let bx = tank.length_x * 0.35;
+            let bz = tank.depth_z * 0.36;
+            push_piece(
+                RockArchetype::Boulder,
+                [bx, sand_y + 0.055, bz],
+                [0.095, 0.068, 0.065],
+                rng.range(-0.25, 0.25),
+                0.10,
+                0.0,
+                0,
+                0.80,
+                0.75,
+                &mut rng,
+            );
+            push_piece(
+                RockArchetype::Boulder,
+                [bx + 0.135, sand_y + 0.042, bz + 0.015],
+                [0.072, 0.050, 0.054],
+                rng.range(-0.3, 0.3),
+                0.05,
+                -0.08,
+                0,
+                0.75,
+                0.70,
+                &mut rng,
+            );
+            push_piece(
+                RockArchetype::Shelf,
+                [bx + 0.065, sand_y + 0.115, bz + 0.048],
+                [0.105, 0.020, 0.062],
+                rng.range(-0.2, 0.2),
+                0.14,
+                0.0,
+                0,
+                0.60,
+                0.95,
+                &mut rng,
+            );
+            push_piece(
+                RockArchetype::Shelf,
+                [bx - 0.035, sand_y + 0.148, bz + 0.015],
+                [0.075, 0.019, 0.050],
+                rng.range(-0.25, 0.25),
+                0.08,
+                -0.1,
+                0,
+                0.65,
+                0.90,
+                &mut rng,
+            );
+            push_piece(
+                RockArchetype::Rubble,
+                [bx + 0.195, sand_y + 0.018, bz + 0.095],
+                [0.036, 0.022, 0.028],
+                rng.range(0.0, 3.14),
+                0.0,
+                0.0,
+                1,
+                0.70,
+                0.50,
+                &mut rng,
+            );
+        }
+    }
+
+    pieces
+}

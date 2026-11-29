@@ -1,0 +1,20 @@
+; Engine configuration file.
+; Godot 4 project for the Aquarium procedurally generated Indo-Pacific Jaubert reef simulator.
+
+config_version=5
+
+[application]
+
+config/name="Aquarium Reef Simulator"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.6", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=1440
+window/size/viewport_height=900
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+anti_aliasing/quality/msaa_3d=2
