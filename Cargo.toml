@@ -39,6 +39,12 @@ opt-level = 3
 [profile.dev.package.reef-procgen]
 opt-level = 3
 
+[profile.dev.package.reef-core]
+opt-level = 3
+
+[profile.dev.package.reef-vis]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "thin"

@@ -39,7 +39,10 @@ Each run writes `tank.toml`, `state.reef`, `telemetry.csv`, and standard VTK XML
 ### 3. Open the Interactive Godot 4 Viewer
 
 ```bash
-cargo build --release -p reef-godot
+cargo build -p reef-godot
+# On a fresh clone, run one headless import (or open in the Godot Editor once) to register the GDExtension:
+godot --headless --import --path godot
+godot --path godot
 ```
 
-Then open `godot/project.godot` in Godot 4 (`4.6+`) and run `scenes/main.tscn`.
+*(Or open `godot/project.godot` in Godot 4 (`4.6+`) and press Play `F5`.)*
