@@ -74,8 +74,9 @@ mod tests {
         let w_zero = ReefWorld::build(
             cfg_zero,
             FlowSolveOptions {
-                warmup_steps: 120,
-                average_steps: 40,
+                coarse_steps: 0,
+                warmup_steps: 100,
+                average_steps: 30,
                 ..Default::default()
             },
             LightSolveOptions {
@@ -110,8 +111,9 @@ mod tests {
         }];
 
         let fast_flow = FlowSolveOptions {
-            warmup_steps: 220,
-            average_steps: 60,
+            coarse_steps: 600,
+            warmup_steps: 150,
+            average_steps: 50,
             ..Default::default()
         };
         let fast_light = LightSolveOptions {
@@ -154,7 +156,8 @@ mod tests {
             &baked,
             &cfg.pumps,
             FlowSolveOptions {
-                warmup_steps: 60,
+                coarse_steps: 100,
+                warmup_steps: 40,
                 average_steps: 20,
                 ..Default::default()
             },
@@ -213,7 +216,8 @@ mod tests {
         let mut w = ReefWorld::build(
             cfg,
             FlowSolveOptions {
-                warmup_steps: 100,
+                coarse_steps: 250,
+                warmup_steps: 80,
                 average_steps: 30,
                 ..Default::default()
             },

@@ -14,6 +14,10 @@ struct AquariumExtension;
 #[gdextension]
 unsafe impl ExtensionLibrary for AquariumExtension {}
 
+/// Fixed physical speed scale (m/s) for flow arrows & streamlines so changing pump L/h
+/// visibly changes both vector length and color instead of auto-renormalizing to max speed.
+const FLOW_VIS_REF_SPEED_MS: f32 = 0.16;
+
 #[derive(GodotClass)]
 #[class(base=Node)]
 pub struct ReefController {
@@ -48,7 +52,8 @@ impl ReefController {
         }];
 
         let flow_opts = FlowSolveOptions {
-            warmup_steps: 500,
+            coarse_steps: 2200,
+            warmup_steps: 380,
             average_steps: 120,
             ..Default::default()
         };
@@ -61,7 +66,7 @@ impl ReefController {
 
         let world = ReefWorld::build(cfg, flow_opts, light_opts);
         let summary = format!(
-            "Preset: {:?} | Seed: {} | Flow: {:.0} L/h\nOpen Sand: {:.1}% | Patches: {} | Rock PAR: {:.1} | Sand PAR: {:.1}\nMean Flow: {:.3} m/s | Max: {:.3} m/s | Bed dP std: {:.3} Pa",
+            "Preset: {:?} | Seed: {} | Pump: {:.0} L/h\nOpen Sand: {:.1}% | Patches: {} | Rock PAR: {:.1} | Sand PAR: {:.1}\nMean Flow: {:.3} m/s | Max: {:.3} m/s | Bed dP std: {:.3} Pa",
             preset,
             seed,
             flow_lph,
@@ -99,14 +104,7 @@ impl ReefController {
         GString::from(&line)
     }
 
-    /// Build a colored `ArrayMesh` for live rock, sand top, and optional glass patches.
-    /// `overlay_mode`:
-    /// - 0: Natural (limestone rock + white aragonite sand)
-    /// - 1: Peak PAR (`umol/m^2/s`)
-    /// - 2: Blue:Red Spectral Ratio
-    /// - 3: Near-Wall Flow Speed (`m/s`)
-    /// - 4: Wall Shear Stress (`Pa`, log scale)
-    /// - 5: Diffusive Boundary Layer thickness (`mm`)
+    /// Build a colored `ArrayMesh` for live rock, sand top, and optional back glass patches.
     #[func]
     fn build_surface_mesh(&self, overlay_mode: i32, show_back_glass: bool) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
@@ -148,19 +146,23 @@ impl ReefController {
                     let hi = field.range_hint[1].max(1e-3).ln();
                     ((v.max(1e-4).ln() - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0)
                 } else {
-                    ((v - field.range_hint[0]) / (field.range_hint[1] - field.range_hint[0]).max(1e-6))
-                        .clamp(0.0, 1.0)
+                    ((v - field.range_hint[0])
+                        / (field.range_hint[1] - field.range_hint[0]).max(1e-6))
+                    .clamp(0.0, 1.0)
                 };
                 colormap_viridis(t)
             } else {
                 match mat {
                     PatchMaterial::LiveRock => {
-                        // Subtle shading from rock depth & PAR for natural porous limestone look
-                        let par_shade = (world.light.peak_patch_par[p_idx] / 220.0).clamp(0.25, 1.0);
-                        Color::from_rgb(0.62 * par_shade, 0.58 * par_shade, 0.50 * par_shade)
+                        let par_shade = (world.light.peak_patch_par[p_idx] / 180.0).clamp(0.40, 1.05);
+                        Color::from_rgb(
+                            (0.66 * par_shade).min(1.0),
+                            (0.61 * par_shade).min(1.0),
+                            (0.53 * par_shade).min(1.0),
+                        )
                     }
-                    PatchMaterial::SandTop => Color::from_rgb(0.88, 0.85, 0.77),
-                    PatchMaterial::GlassBack => Color::from_rgb(0.08, 0.16, 0.24),
+                    PatchMaterial::SandTop => Color::from_rgb(0.92, 0.89, 0.80),
+                    PatchMaterial::GlassBack => Color::from_rgb(0.06, 0.14, 0.24),
                     _ => Color::from_rgb(0.5, 0.5, 0.5),
                 }
             };
@@ -188,7 +190,161 @@ impl ReefController {
         mesh
     }
 
-    /// Build a 3D line-segment vector glyph mesh sampling the bulk flow field (`stride` cells).
+    /// Build the cutaway Jaubert substrate walls (9 cm aragonite sand skirt + 2 cm plenum void +
+    /// mesh divider) plus submersible pump nozzle & heater rod gizmos.
+    #[func]
+    fn build_tank_hardware_and_bed_mesh(&self) -> Gd<ArrayMesh> {
+        let mut mesh = ArrayMesh::new_gd();
+        let Some(world) = self.world.as_ref() else {
+            return mesh;
+        };
+
+        let tank = world.config.dimensions;
+        let plenum_y = world.config.bed.plenum_height_m;
+        let field = &world.baked.field;
+
+        let mut verts = PackedVector3Array::new();
+        let mut norms = PackedVector3Array::new();
+        let mut colors = PackedColorArray::new();
+
+        let push_quad = |verts: &mut PackedVector3Array,
+                         norms: &mut PackedVector3Array,
+                         colors: &mut PackedColorArray,
+                         p0: [f32; 3],
+                         p1: [f32; 3],
+                         p2: [f32; 3],
+                         p3: [f32; 3],
+                         n: [f32; 3],
+                         c: Color| {
+            for p in [p0, p1, p2, p0, p2, p3] {
+                verts.push(Vector3::new(p[0], p[1], p[2]));
+                norms.push(Vector3::new(n[0], n[1], n[2]));
+                colors.push(c);
+            }
+        };
+
+        // 1. Cutaway perimeter sand skirt (Y = plenum_y .. y_sand) and 2 cm plenum void (Y = 0 .. plenum_y)
+        let sand_col_top = Color::from_rgb(0.84, 0.80, 0.70);
+        let sand_col_deep = Color::from_rgb(0.68, 0.64, 0.56);
+        let screen_col = Color::from_rgb(0.22, 0.28, 0.34);
+        let plenum_col = Color::from_rgb(0.07, 0.16, 0.25);
+
+        let steps = 24usize;
+        // Front (Z = depth_z) & Back (Z = 0) skirts
+        for &(z, nz) in &[(tank.depth_z - 0.001, 1.0_f32), (0.001, -1.0_f32)] {
+            for i in 0..steps {
+                let x0 = i as f32 / steps as f32 * tank.length_x;
+                let x1 = (i + 1) as f32 / steps as f32 * tank.length_x;
+                let y0 = field.sand_height(x0, z);
+                let y1 = field.sand_height(x1, z);
+                let ym0 = 0.5 * (plenum_y + y0);
+                let ym1 = 0.5 * (plenum_y + y1);
+                // Upper oxic aragonite band
+                push_quad(
+                    &mut verts, &mut norms, &mut colors,
+                    [x0, ym0, z], [x1, ym1, z], [x1, y1, z], [x0, y0, z],
+                    [0.0, 0.0, nz], sand_col_top,
+                );
+                // Lower hypoxic aragonite band
+                push_quad(
+                    &mut verts, &mut norms, &mut colors,
+                    [x0, plenum_y + 0.003, z], [x1, plenum_y + 0.003, z], [x1, ym1, z], [x0, ym0, z],
+                    [0.0, 0.0, nz], sand_col_deep,
+                );
+                // Screen mesh divider band
+                push_quad(
+                    &mut verts, &mut norms, &mut colors,
+                    [x0, plenum_y, z], [x1, plenum_y, z], [x1, plenum_y + 0.003, z], [x0, plenum_y + 0.003, z],
+                    [0.0, 0.0, nz], screen_col,
+                );
+                // 2 cm plenum void
+                push_quad(
+                    &mut verts, &mut norms, &mut colors,
+                    [x0, 0.0, z], [x1, 0.0, z], [x1, plenum_y, z], [x0, plenum_y, z],
+                    [0.0, 0.0, nz], plenum_col,
+                );
+            }
+        }
+        // Left (X = 0) & Right (X = length_x) skirts
+        for &(x, nx) in &[(0.001, -1.0_f32), (tank.length_x - 0.001, 1.0_f32)] {
+            for i in 0..steps {
+                let z0 = i as f32 / steps as f32 * tank.depth_z;
+                let z1 = (i + 1) as f32 / steps as f32 * tank.depth_z;
+                let y0 = field.sand_height(x, z0);
+                let y1 = field.sand_height(x, z1);
+                let ym0 = 0.5 * (plenum_y + y0);
+                let ym1 = 0.5 * (plenum_y + y1);
+                push_quad(
+                    &mut verts, &mut norms, &mut colors,
+                    [x, ym0, z0], [x, ym1, z1], [x, y1, z1], [x, y0, z0],
+                    [nx, 0.0, 0.0], sand_col_top,
+                );
+                push_quad(
+                    &mut verts, &mut norms, &mut colors,
+                    [x, plenum_y + 0.003, z0], [x, plenum_y + 0.003, z1], [x, ym1, z1], [x, ym0, z0],
+                    [nx, 0.0, 0.0], sand_col_deep,
+                );
+                push_quad(
+                    &mut verts, &mut norms, &mut colors,
+                    [x, plenum_y, z0], [x, plenum_y, z1], [x, plenum_y + 0.003, z1], [x, plenum_y + 0.003, z0],
+                    [nx, 0.0, 0.0], screen_col,
+                );
+                push_quad(
+                    &mut verts, &mut norms, &mut colors,
+                    [x, 0.0, z0], [x, 0.0, z1], [x, plenum_y, z1], [x, plenum_y, z0],
+                    [nx, 0.0, 0.0], plenum_col,
+                );
+            }
+        }
+
+        // 2. Submersible pump housing(s) + directional nozzle ring
+        for pump in &world.config.pumps {
+            let p = pump.position;
+            let d = pump.normalized_dir();
+            push_cylinder(
+                &mut verts,
+                &mut norms,
+                &mut colors,
+                [p[0] - d[0] * 0.025, p[1] - d[1] * 0.025, p[2] - d[2] * 0.025],
+                [p[0] + d[0] * 0.015, p[1] + d[1] * 0.015, p[2] + d[2] * 0.015],
+                pump.nozzle_radius_m.max(0.014),
+                Color::from_rgb(0.16, 0.18, 0.22),
+            );
+            // Bright cyan nozzle accent ring showing discharge face
+            push_cylinder(
+                &mut verts,
+                &mut norms,
+                &mut colors,
+                [p[0] + d[0] * 0.015, p[1] + d[1] * 0.015, p[2] + d[2] * 0.015],
+                [p[0] + d[0] * 0.022, p[1] + d[1] * 0.022, p[2] + d[2] * 0.022],
+                pump.nozzle_radius_m.max(0.012) * 0.85,
+                Color::from_rgb(0.15, 0.78, 0.92),
+            );
+        }
+
+        // 3. Submersible heater rod
+        let hp = world.config.thermal.heater_pos;
+        push_cylinder(
+            &mut verts,
+            &mut norms,
+            &mut colors,
+            [hp[0], (hp[1] - 0.08).max(plenum_y + 0.10), hp[2]],
+            [hp[0], (hp[1] + 0.08).min(tank.water_surface_y - 0.02), hp[2]],
+            0.010,
+            Color::from_rgb(0.22, 0.16, 0.16),
+        );
+
+        let mut arrays = VarArray::new();
+        arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+        arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
+        arrays.set(ArrayType::NORMAL.ord() as usize, &norms.to_variant());
+        arrays.set(ArrayType::COLOR.ord() as usize, &colors.to_variant());
+        mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+        mesh
+    }
+
+    /// Build fixed-scale 3D flow arrows (shaft + V-fin arrowhead) so speed & direction
+    /// visibly respond to pump L/h changes across the entire tank.
     #[func]
     fn build_flow_vectors_mesh(&self, stride: i32) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
@@ -200,36 +356,226 @@ impl ReefController {
         let ny = dims.ny as usize;
         let nz = dims.nz as usize;
         let step = stride.max(2) as usize;
-        let max_u = world.flow.max_speed_ms.max(0.02);
 
         let mut verts = PackedVector3Array::new();
         let mut colors = PackedColorArray::new();
 
-        for iz in (1..nz).step_by(step) {
-            for iy in (1..ny).step_by(step) {
-                for ix in (1..nx).step_by(step) {
+        for iz in (2..nz - 1).step_by(step) {
+            for iy in (2..ny - 1).step_by(step) {
+                for ix in (2..nx - 1).step_by(step) {
                     let idx = idx_3d(ix, iy, iz, nx, ny);
                     if CellKind::from_u8(world.flow.cell_kind[idx]) != CellKind::Fluid {
                         continue;
                     }
                     let vm = world.flow.vel_mag[idx];
-                    if vm < 0.002 {
+                    if vm < 0.0015 {
                         continue;
                     }
                     let c = dims.cell_center(ix, iy, iz);
-                    let len = (vm / max_u).clamp(0.05, 1.0) * 0.032;
-                    let inv_m = len / vm;
-                    let tip = [
-                        c[0] + world.flow.vel_x[idx] * inv_m,
-                        c[1] + world.flow.vel_y[idx] * inv_m,
-                        c[2] + world.flow.vel_z[idx] * inv_m,
+                    let dir = [
+                        world.flow.vel_x[idx] / vm,
+                        world.flow.vel_y[idx] / vm,
+                        world.flow.vel_z[idx] / vm,
                     ];
-                    let col = colormap_viridis((vm / max_u).clamp(0.0, 1.0));
+
+                    // Fixed physical reference scale (sqrt-compressed for readability from 0.003 to 0.20+ m/s)
+                    let norm_v = (vm / FLOW_VIS_REF_SPEED_MS).clamp(0.0, 1.0);
+                    let visual_t = norm_v.sqrt();
+                    let len = 0.008 + visual_t * 0.036;
+                    let tip = [
+                        c[0] + dir[0] * len,
+                        c[1] + dir[1] * len,
+                        c[2] + dir[2] * len,
+                    ];
+
+                    let col = colormap_viridis(visual_t);
+                    let tail_col = Color::from_rgb(col.r * 0.45, col.g * 0.45, col.b * 0.55);
+
+                    // Shaft
                     verts.push(Vector3::new(c[0], c[1], c[2]));
                     verts.push(Vector3::new(tip[0], tip[1], tip[2]));
-                    colors.push(Color::from_rgb(0.15, 0.35, 0.55));
+                    colors.push(tail_col);
                     colors.push(col);
+
+                    // Arrowhead V-fins
+                    let up = if dir[1].abs() < 0.85 {
+                        [0.0, 1.0, 0.0]
+                    } else {
+                        [1.0, 0.0, 0.0]
+                    };
+                    let side = normalize3(cross3(dir, up));
+                    let head_back = len * 0.30;
+                    let head_w = len * 0.16;
+                    for s in [-1.0_f32, 1.0_f32] {
+                        let fin = [
+                            tip[0] - dir[0] * head_back + side[0] * head_w * s,
+                            tip[1] - dir[1] * head_back + side[1] * head_w * s,
+                            tip[2] - dir[2] * head_back + side[2] * head_w * s,
+                        ];
+                        verts.push(Vector3::new(tip[0], tip[1], tip[2]));
+                        verts.push(Vector3::new(fin[0], fin[1], fin[2]));
+                        colors.push(col);
+                        colors.push(col);
+                    }
                 }
+            }
+        }
+
+        if verts.is_empty() {
+            return mesh;
+        }
+
+        let mut arrays = VarArray::new();
+        arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+        arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
+        arrays.set(ArrayType::COLOR.ord() as usize, &colors.to_variant());
+        mesh.add_surface_from_arrays(PrimitiveType::LINES, &arrays);
+        mesh
+    }
+
+    /// Build 3D RK2-integrated flow streamlines seeded from the pump jet & tank interior,
+    /// colored on the fixed physical speed scale (`0..0.16 m/s`).
+    #[func]
+    fn build_streamlines_mesh(&self) -> Gd<ArrayMesh> {
+        let mut mesh = ArrayMesh::new_gd();
+        let Some(world) = self.world.as_ref() else {
+            return mesh;
+        };
+
+        let dims = world.flow.lbm_dims;
+        let nx = dims.nx as usize;
+        let ny = dims.ny as usize;
+        let nz = dims.nz as usize;
+        let mut seeds: Vec<[f32; 3]> = Vec::new();
+
+        // 1. Focused jet-core streamlines exiting the front face of each pump nozzle
+        for pump in &world.config.pumps {
+            let p = pump.position;
+            let d = pump.normalized_dir();
+            let up = if d[1].abs() < 0.85 {
+                [0.0, 1.0, 0.0]
+            } else {
+                [1.0, 0.0, 0.0]
+            };
+            let u_ax = normalize3(cross3(d, up));
+            let v_ax = cross3(d, u_ax);
+            for ring in [0.0_f32, 0.010] {
+                let n_ang = if ring == 0.0 { 1 } else { 6 };
+                for k in 0..n_ang {
+                    let ang = k as f32 / n_ang as f32 * std::f32::consts::TAU;
+                    let sx = p[0] + d[0] * 0.055 + (u_ax[0] * ang.cos() + v_ax[0] * ang.sin()) * ring;
+                    let sy = p[1] + d[1] * 0.055 + (u_ax[1] * ang.cos() + v_ax[1] * ang.sin()) * ring;
+                    let sz = p[2] + d[2] * 0.055 + (u_ax[2] * ang.cos() + v_ax[2] * ang.sin()) * ring;
+                    seeds.push([sx, sy, sz]);
+                }
+            }
+        }
+
+        // 2. Distributed tank-wide seeds to reveal gyre, rock wakes, and gentle bottom return flow
+        for &fx in &[0.22_f32, 0.42, 0.62, 0.82] {
+            for &fy in &[0.15_f32, 0.23, 0.31] {
+                for &fz in &[0.10_f32, 0.20, 0.30] {
+                    seeds.push([
+                        fx * world.config.dimensions.length_x,
+                        fy,
+                        fz,
+                    ]);
+                }
+            }
+        }
+
+        let sample_vel = |pos: [f32; 3]| -> Option<[f32; 3]> {
+            let fx = (pos[0] - dims.origin[0]) / dims.dx - 0.5;
+            let fy = (pos[1] - dims.origin[1]) / dims.dx - 0.5;
+            let fz = (pos[2] - dims.origin[2]) / dims.dx - 0.5;
+            if fx < 0.0 || fy < 0.0 || fz < 0.0 {
+                return None;
+            }
+            let ix0 = fx.floor() as usize;
+            let iy0 = fy.floor() as usize;
+            let iz0 = fz.floor() as usize;
+            if ix0 + 1 >= nx || iy0 + 1 >= ny || iz0 + 1 >= nz {
+                return None;
+            }
+            let tx = fx - ix0 as f32;
+            let ty = fy - iy0 as f32;
+            let tz = fz - iz0 as f32;
+
+            // Check center cell isn't inside solid rock
+            let c_idx = idx_3d(
+                (fx + 0.5).clamp(0.0, (nx - 1) as f32) as usize,
+                (fy + 0.5).clamp(0.0, (ny - 1) as f32) as usize,
+                (fz + 0.5).clamp(0.0, (nz - 1) as f32) as usize,
+                nx,
+                ny,
+            );
+            if CellKind::from_u8(world.flow.cell_kind[c_idx]) == CellKind::SolidRockOrGlass {
+                return None;
+            }
+
+            let mut out = [0.0_f32; 3];
+            for dz in 0..2 {
+                let wz = if dz == 0 { 1.0 - tz } else { tz };
+                for dy in 0..2 {
+                    let wy = if dy == 0 { 1.0 - ty } else { ty };
+                    for dx_i in 0..2 {
+                        let wx = if dx_i == 0 { 1.0 - tx } else { tx };
+                        let w = wx * wy * wz;
+                        let i = idx_3d(ix0 + dx_i, iy0 + dy, iz0 + dz, nx, ny);
+                        out[0] += w * world.flow.vel_x[i];
+                        out[1] += w * world.flow.vel_y[i];
+                        out[2] += w * world.flow.vel_z[i];
+                    }
+                }
+            }
+            Some(out)
+        };
+
+        let mut verts = PackedVector3Array::new();
+        let mut colors = PackedColorArray::new();
+        let ds = 0.009_f32; // fixed 9 mm spatial integration step
+
+        for seed in seeds {
+            let mut p = seed;
+            for step in 0..110 {
+                // Stop if streamline loops back into a pump intake housing
+                if step > 10
+                    && world.config.pumps.iter().any(|pm| {
+                        let dx = p[0] - pm.position[0];
+                        let dy = p[1] - pm.position[1];
+                        let dz = p[2] - pm.position[2];
+                        dx * dx + dy * dy + dz * dz < 0.032 * 0.032
+                    })
+                {
+                    break;
+                }
+                let Some(v1) = sample_vel(p) else { break };
+                let s1 = (v1[0] * v1[0] + v1[1] * v1[1] + v1[2] * v1[2]).sqrt();
+                if s1 < 0.0015 {
+                    break;
+                }
+                let mid = [
+                    p[0] + (v1[0] / s1) * (0.5 * ds),
+                    p[1] + (v1[1] / s1) * (0.5 * ds),
+                    p[2] + (v1[2] / s1) * (0.5 * ds),
+                ];
+                let Some(v2) = sample_vel(mid) else { break };
+                let s2 = (v2[0] * v2[0] + v2[1] * v2[1] + v2[2] * v2[2]).sqrt();
+                if s2 < 0.0015 {
+                    break;
+                }
+                let p_next = [
+                    p[0] + (v2[0] / s2) * ds,
+                    p[1] + (v2[1] / s2) * ds,
+                    p[2] + (v2[2] / s2) * ds,
+                ];
+                let c1 = colormap_viridis((s1 / FLOW_VIS_REF_SPEED_MS).clamp(0.0, 1.0).sqrt());
+                let c2 = colormap_viridis((s2 / FLOW_VIS_REF_SPEED_MS).clamp(0.0, 1.0).sqrt());
+                verts.push(Vector3::new(p[0], p[1], p[2]));
+                verts.push(Vector3::new(p_next[0], p_next[1], p_next[2]));
+                colors.push(c1);
+                colors.push(c2);
+                p = p_next;
             }
         }
 
@@ -259,8 +605,67 @@ impl ReefController {
     }
 }
 
+fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn normalize3(v: [f32; 3]) -> [f32; 3] {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if l > 1e-8 {
+        [v[0] / l, v[1] / l, v[2] / l]
+    } else {
+        [0.0, 1.0, 0.0]
+    }
+}
+
+fn push_cylinder(
+    verts: &mut PackedVector3Array,
+    norms: &mut PackedVector3Array,
+    colors: &mut PackedColorArray,
+    a: [f32; 3],
+    b: [f32; 3],
+    radius: f32,
+    col: Color,
+) {
+    let axis = normalize3([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+    let up = if axis[1].abs() < 0.85 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let u = normalize3(cross3(axis, up));
+    let v = cross3(axis, u);
+    let segs = 12usize;
+    for i in 0..segs {
+        let a0 = i as f32 / segs as f32 * std::f32::consts::TAU;
+        let a1 = (i + 1) as f32 / segs as f32 * std::f32::consts::TAU;
+        let n0 = [
+            u[0] * a0.cos() + v[0] * a0.sin(),
+            u[1] * a0.cos() + v[1] * a0.sin(),
+            u[2] * a0.cos() + v[2] * a0.sin(),
+        ];
+        let n1 = [
+            u[0] * a1.cos() + v[0] * a1.sin(),
+            u[1] * a1.cos() + v[1] * a1.sin(),
+            u[2] * a1.cos() + v[2] * a1.sin(),
+        ];
+        let p00 = [a[0] + n0[0] * radius, a[1] + n0[1] * radius, a[2] + n0[2] * radius];
+        let p10 = [a[0] + n1[0] * radius, a[1] + n1[1] * radius, a[2] + n1[2] * radius];
+        let p11 = [b[0] + n1[0] * radius, b[1] + n1[1] * radius, b[2] + n1[2] * radius];
+        let p01 = [b[0] + n0[0] * radius, b[1] + n0[1] * radius, b[2] + n0[2] * radius];
+        for (p, n) in [(p00, n0), (p10, n1), (p11, n1), (p00, n0), (p11, n1), (p01, n0)] {
+            verts.push(Vector3::new(p[0], p[1], p[2]));
+            norms.push(Vector3::new(n[0], n[1], n[2]));
+            colors.push(col);
+        }
+    }
+}
+
 fn colormap_viridis(t: f32) -> Color {
-    // 5-stop perceptual Viridis approximation
     const STOPS: [[f32; 3]; 5] = [
         [0.267, 0.005, 0.329],
         [0.230, 0.322, 0.546],

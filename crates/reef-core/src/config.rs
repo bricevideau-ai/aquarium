@@ -77,10 +77,10 @@ impl PumpConfig {
     pub fn default_jaubert_nano() -> Self {
         Self {
             name: "nano-left".to_string(),
-            position: [0.055, 0.285, 0.14],
-            aim_dir: [0.92, -0.04, 0.39],
+            position: [0.045, 0.295, 0.12],
+            aim_dir: [0.95, -0.05, 0.30],
             flow_rate_lph: 320.0,
-            nozzle_radius_m: 0.012,
+            nozzle_radius_m: 0.015,
             cone_half_angle_deg: 20.0,
             power_w: 4.5,
             schedule: PumpSchedule::Steady,

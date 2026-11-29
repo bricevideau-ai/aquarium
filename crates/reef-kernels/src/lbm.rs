@@ -236,7 +236,7 @@ pub fn lbm_step_cell(
     let cs = params.smagorinsky_cs;
     let tau0 = params.tau0;
     let disc = (tau0 * tau0 + 18.0 * 1.414_213_5 * cs * cs * pi_norm * inv_rho).max(tau0 * tau0);
-    let tau_eff = (0.5 * (tau0 + disc.sqrt())).max(0.515);
+    let tau_eff = (0.5 * (tau0 + disc.sqrt())).max(0.5025);
     let omega = 1.0 / tau_eff;
     let nu_turb_lat = ((tau_eff - tau0) * CS2).max(0.0);
 
