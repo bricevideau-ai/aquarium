@@ -463,8 +463,16 @@ impl ReefController {
             for ix in 0..grid_x {
                 let jx = (next_rand(&mut rng) - 0.5) * 0.92;
                 let jz = (next_rand(&mut rng) - 0.5) * 0.92;
-                let x = (0.007 + (ix as f32 + 0.5 + jx) * step_x).clamp(0.005, tank.length_x - 0.005);
-                let z = (0.007 + (iz as f32 + 0.5 + jz) * step_z).clamp(0.005, tank.depth_z - 0.005);
+                // Natural 2.8-8.5 mm varied tumbled coral rubble nuggets (mix of small grains & hero chunks)
+                let base_r = 0.00125 + next_rand(&mut rng).powf(1.55) * 0.00295;
+                let sx = base_r * (1.08 + next_rand(&mut rng) * 0.72);
+                let sy = base_r * (0.55 + next_rand(&mut rng) * 0.36);
+                let sz = base_r * (0.80 + next_rand(&mut rng) * 0.48);
+
+                // Keep every 3D pebble strictly inside the glass walls & cutaway lip (zero glass poke-through!)
+                let max_r = sx.max(sz) + 0.0028;
+                let x = (0.007 + (ix as f32 + 0.5 + jx) * step_x).clamp(max_r, tank.length_x - max_r);
+                let z = (0.007 + (iz as f32 + 0.5 + jz) * step_z).clamp(max_r, tank.depth_z - max_r);
                 let ys = field.sand_height(x, z);
 
                 // Skip points buried inside solid live rock, while letting pebbles pile naturally around rock base!
@@ -473,26 +481,23 @@ impl ReefController {
                     continue;
                 }
 
-                // Natural 2.8-8.5 mm varied tumbled coral rubble nuggets (mix of small grains & hero chunks)
-                let base_r = 0.00125 + next_rand(&mut rng).powf(1.55) * 0.00295;
-                let sx = base_r * (1.08 + next_rand(&mut rng) * 0.72);
-                let sy = base_r * (0.55 + next_rand(&mut rng) * 0.36);
-                let sz = base_r * (0.80 + next_rand(&mut rng) * 0.48);
-
                 // Nestle naturally into the POM pebble bed underneath + gently mound near live rock base
                 let rock_bank = if rock_d < 0.028 {
                     (1.0 - rock_d / 0.028).clamp(0.0, 1.0) * 0.0032
                 } else {
                     0.0
                 };
-                let y = ys + sy * 0.34 + (next_rand(&mut rng) - 0.35) * 0.0018 + rock_bank;
+                // Gently taper vertical protrusion right next to glass border for a crisp rimless transition
+                let glass_dist = x.min(tank.length_x - x).min(z).min(tank.depth_z - z);
+                let border_scale = ((glass_dist - max_r) / 0.012).clamp(0.35, 1.0);
+                let y = ys + sy * 0.34 * border_scale + (next_rand(&mut rng) - 0.35) * 0.0015 * border_scale + rock_bank;
 
                 let yaw = next_rand(&mut rng) * std::f32::consts::TAU;
                 let pitch = (next_rand(&mut rng) - 0.5) * 0.62;
                 let roll = (next_rand(&mut rng) - 0.5) * 0.62;
 
                 let rot = Basis::from_euler(EulerOrder::YXZ, Vector3::new(pitch, yaw, roll));
-                let scaled = rot * Basis::from_scale(Vector3::new(sx, sy, sz));
+                let scaled = rot * Basis::from_scale(Vector3::new(sx, sy * border_scale, sz));
                 transforms.push(Transform3D::new(scaled, Vector3::new(x, y, z)));
 
                 // Luminous warm water-worn creamy-white / ivory coral pebbles (linear RGB, matched to user's photos!)

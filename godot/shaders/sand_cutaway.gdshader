@@ -156,9 +156,15 @@ void fragment() {
 		vec2 base_uv = vec2(u_coord, wp.y) * pebble_scale;
 
 		// View vector projected into tangent space for 10-step Parallax Occlusion Mapping
+		// Smoothly taper POM depth at grazing angles and right along glass corners/edges to avoid stretching!
 		vec3 view_w = normalize(CAMERA_POSITION_WORLD - wp);
-		vec3 v_tan = vec3(dot(view_w, t_right), dot(view_w, t_up), max(dot(view_w, wn), 0.22));
-		float pom_depth = 0.75; // ~5-6 mm physical parallax depth behind the glass!
+		float ndotv = clamp(dot(view_w, wn), 0.0, 1.0);
+		float u_len = abs(wn.z) > 0.5 ? 0.60 : 0.40;
+		float corner_dist = min(u_coord, u_len - u_coord);
+		float edge_fade = smoothstep(0.0, 0.012, corner_dist) * smoothstep(0.020, 0.028, wp.y) * smoothstep(0.114, 0.104, wp.y);
+		float angle_fade = smoothstep(0.14, 0.52, ndotv);
+		vec3 v_tan = vec3(dot(view_w, t_right), dot(view_w, t_up), max(ndotv, 0.38));
+		float pom_depth = mix(0.10, 0.62, angle_fade * edge_fade);
 		vec2 delta_uv = -(v_tan.xy / v_tan.z) * pom_depth / 10.0;
 
 		vec2 cur_uv = base_uv;

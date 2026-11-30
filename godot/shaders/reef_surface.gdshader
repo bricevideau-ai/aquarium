@@ -345,10 +345,14 @@ void fragment() {
 			bump_scale = 0.0088;
 		} else if (mat_id < 1.5) {
 			// --- 3. 3D PARALLAX OCCLUSION MAPPED OVERLAPPING TUMBLED CORAL PEBBLES ---
+			// Taper POM depth smoothly near the 4 glass walls and at shallow angles to prevent edge swimming
 			float p_scale = 155.0;
 			vec2 base_uv = wp.xz * p_scale;
 			vec3 view_w = normalize(CAMERA_POSITION_WORLD - wp);
-			vec2 delta_uv = -(view_w.xz / max(view_w.y, 0.22)) * 0.72 / 10.0;
+			float wall_dist = min(min(wp.x, 0.60 - wp.x), min(wp.z, 0.40 - wp.z));
+			float border_fade = smoothstep(0.0, 0.014, wall_dist) * smoothstep(0.12, 0.48, view_w.y);
+			float top_pom = mix(0.08, 0.60, border_fade);
+			vec2 delta_uv = -(view_w.xz / max(view_w.y, 0.36)) * top_pom / 10.0;
 
 			vec2 cur_uv = base_uv;
 			float cur_layer = 1.0;
