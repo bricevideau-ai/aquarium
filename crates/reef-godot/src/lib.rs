@@ -278,7 +278,6 @@ impl ReefController {
         let mut patch_health = vec![1.0_f32; n_p];
 
         for p_idx in 0..n_p {
-            let mat = PatchMaterial::from_u8(patches.material[p_idx]);
             patch_cca[p_idx] = world.cca.total_cover[p_idx].clamp(0.0, 1.0);
             patch_par_n[p_idx] = (world.light.peak_patch_par[p_idx] / 210.0).clamp(0.0, 1.5);
             patch_health[p_idx] = world.cca.health[p_idx].clamp(0.0, 1.0);
@@ -297,35 +296,14 @@ impl ReefController {
                 let c = colormap_viridis(t);
                 patch_col[p_idx] = [c.r, c.g, c.b];
             } else {
-                // Physically calibrated LINEAR RGB albedos (Godot 4 ArrayMesh vertex colors are linear!)
-                let base = match mat {
-                    PatchMaterial::LiveRock => [0.27, 0.23, 0.17],
-                    PatchMaterial::SandTop => [0.43, 0.39, 0.30],
-                    PatchMaterial::GlassBack => [0.006, 0.024, 0.062],
-                    _ => [0.22, 0.22, 0.22],
-                };
-                let tot = patch_cca[p_idx];
-                if tot > 0.005 {
-                    let c_pi = pink[p_idx];
-                    let c_pu = purple[p_idx];
-                    let c_bu = burgundy[p_idx];
-                    let inv = 1.0 / (c_pi + c_pu + c_bu).max(1e-5);
-                    // Rich velvety Indo-Pacific coralline pigments in linear RGB
-                    let lr = (c_pi * 0.62 + c_pu * 0.26 + c_bu * 0.14) * inv;
-                    let lg = (c_pi * 0.11 + c_pu * 0.035 + c_bu * 0.012) * inv;
-                    let lb = (c_pi * 0.28 + c_pu * 0.30 + c_bu * 0.036) * inv;
-                    let h = patch_health[p_idx];
-                    let cr = lr * h + 0.72 * (1.0 - h);
-                    let cg = lg * h + 0.69 * (1.0 - h);
-                    let cb = lb * h + 0.63 * (1.0 - h);
-                    patch_col[p_idx] = [
-                        base[0] * (1.0 - tot) + cr * tot,
-                        base[1] * (1.0 - tot) + cg * tot,
-                        base[2] * (1.0 - tot) + cb * tot,
-                    ];
-                } else {
-                    patch_col[p_idx] = base;
-                }
+                // In Natural PBR mode, pass raw biological morphotype densities (Pink, Purple, Burgundy)
+                // directly in vertex COLOR so the fragment shader generates crisp emergent scalloped
+                // calcareous plates, pale calcifying rims, and realistic limestone/coral-sand detail!
+                patch_col[p_idx] = [
+                    pink[p_idx].clamp(0.0, 1.0),
+                    purple[p_idx].clamp(0.0, 1.0),
+                    burgundy[p_idx].clamp(0.0, 1.0),
+                ];
             }
         }
 
@@ -493,18 +471,14 @@ impl ReefController {
                 _ => {
                     if k == 0 {
                         let s_dark = 1.0 - ((h2s_mg - 0.3).max(0.0) / 1.5).clamp(0.0, 0.8);
-                        Color::from_rgb(0.015 * s_dark, 0.065 * s_dark, 0.13 * s_dark)
+                        Color::from_rgb(0.012 * s_dark, 0.052 * s_dark, 0.105 * s_dark)
                     } else {
-                        // Linear-RGB warm creamy coral aragonite; blackens only when toxic H2S builds up
+                        // Pass (ox_frac, h2s_stain, depth_frac) directly to sand_cutaway.gdshader
+                        // so polydisperse biogenic coral rubble renders at full procedural fidelity!
                         let ox = (o2_mg / 6.5).clamp(0.0, 1.0);
-                        let mut r = 0.40 + 0.14 * ox;
-                        let mut g = 0.35 + 0.13 * ox;
-                        let mut b = 0.25 + 0.11 * ox;
-                        let stain = ((h2s_mg - 0.45).max(0.0) / 2.2).clamp(0.0, 0.88);
-                        r = r * (1.0 - stain) + 0.025 * stain;
-                        g = g * (1.0 - stain) + 0.025 * stain;
-                        b = b * (1.0 - stain) + 0.032 * stain;
-                        Color::from_rgb(r, g, b)
+                        let stain = ((h2s_mg - 0.50).max(0.0) / 2.2).clamp(0.0, 0.92);
+                        let depth_frac = 1.0 - (k as f32 / n_layers.max(1) as f32);
+                        Color::from_rgb(ox, stain, depth_frac)
                     }
                 }
             }

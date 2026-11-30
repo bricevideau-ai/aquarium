@@ -197,19 +197,28 @@ impl AquascapeField {
         }
 
         let seed32 = (piece.seed as u32) ^ (piece.id.wrapping_mul(265_443_5761));
-        let freq = 26.0;
-        let warp = fbm_3d(lp[0] * 14.0, lp[1] * 14.0, lp[2] * 14.0, 3, seed32) * 0.011;
-        let strata = ((lp[1] * 55.0 + warp * 120.0).sin()) * 0.0035 * piece.strata_bias;
-        // Inverted Worley cellular carving creates porous limestone pits & crevices
+        let freq = 24.0;
+        let warp = fbm_3d(lp[0] * 14.0, lp[1] * 14.0, lp[2] * 14.0, 3, seed32) * 0.013;
+        // Ridged fossil-coral crags create sharp natural Fiji/Pukani live-rock ridges & shelves
+        let crag_n = fbm_3d(
+            lp[0] * 26.0 + 3.1,
+            lp[1] * 26.0 - 1.7,
+            lp[2] * 26.0 + 5.4,
+            2,
+            seed32.wrapping_add(19),
+        );
+        let crags = (0.5 - crag_n.abs()) * 0.012;
+        let strata = ((lp[1] * 58.0 + warp * 130.0).sin()) * 0.0048 * piece.strata_bias;
+        // Inverted Worley cellular carving creates deep porous limestone pits & crevices
         let w = worley_3d(
             lp[0] * freq,
-            lp[1] * freq * 1.3,
+            lp[1] * freq * 1.25,
             lp[2] * freq,
             seed32.wrapping_add(55),
         );
-        let pits = (0.42 - w).max(0.0) * 0.018 * piece.cavity_strength;
+        let pits = (0.48 - w).max(0.0) * 0.024 * piece.cavity_strength;
 
-        base + warp + strata + pits
+        base + warp + crags + strata + pits
     }
 
     /// Evaluate combined signed distance to all live-rock pieces (negative = inside solid rock).

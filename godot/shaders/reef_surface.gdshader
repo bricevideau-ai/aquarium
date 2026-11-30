@@ -3,7 +3,7 @@ render_mode cull_disabled, depth_draw_opaque;
 
 uniform bool overlay_mode = false;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
-uniform float caustic_strength : hint_range(0.0, 2.0) = 0.85;
+uniform float caustic_strength : hint_range(0.0, 2.0) = 0.95;
 uniform float caustic_speed : hint_range(0.1, 3.0) = 0.85;
 uniform float water_surface_y = 0.37;
 
@@ -17,6 +17,12 @@ float hash31(vec3 p) {
 	p = fract(p * 0.1031);
 	p += dot(p, p.yzx + 33.33);
 	return fract((p.x + p.y) * p.z);
+}
+
+vec3 hash33(vec3 p) {
+	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yxz + 33.33);
+	return fract((p.xxy + p.yxx) * p.zyx);
 }
 
 float noise3(vec3 x) {
@@ -45,23 +51,101 @@ float fbm3(vec3 p) {
 	float a = 0.5;
 	for (int i = 0; i < 4; i++) {
 		s += a * noise3(p);
-		p = p * 2.04 + vec3(13.1, 7.7, 5.3);
+		p = p * 2.03 + vec3(13.1, 7.7, 5.3);
 		a *= 0.5;
 	}
 	return s;
 }
 
-// Fast 2D Worley-like cellular ridge for sparkling underwater caustics
-float caustic_layer(vec2 uv, float t) {
-	vec2 i = floor(uv);
-	vec2 f = fract(uv);
+// Ridged multi-fractal noise for sharp craggy Fiji/Pukani fossil-coral limestone ledges
+float ridged_fbm3(vec3 p) {
+	float s = 0.0;
+	float a = 0.52;
+	float w = 1.0;
+	for (int i = 0; i < 4; i++) {
+		float n = 1.0 - abs(noise3(p) * 2.0 - 1.0);
+		n = n * n * w;
+		w = clamp(n * 1.6, 0.15, 1.0);
+		s += n * a;
+		p = p * 2.12 + vec3(7.3, 15.9, 4.1);
+		a *= 0.48;
+	}
+	return s;
+}
+
+// 3D Worley returning (F1 distance, F2-F1 edge, cell_id) for organic coral pores & pebbles
+vec3 voronoi3(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	float d1 = 8.0;
+	float d2 = 8.0;
+	float id = 0.0;
+	for (int z = -1; z <= 1; z++) {
+		for (int y = -1; y <= 1; y++) {
+			for (int x = -1; x <= 1; x++) {
+				vec3 g = vec3(float(x), float(y), float(z));
+				vec3 h = hash33(i + g);
+				vec3 o = h * 0.78 + 0.11;
+				vec3 r = g + o - f;
+				float d = dot(r, r);
+				if (d < d1) {
+					d2 = d1;
+					d1 = d;
+					id = h.x;
+				} else if (d < d2) {
+					d2 = d;
+				}
+			}
+		}
+	}
+	return vec3(sqrt(d1), sqrt(d2) - sqrt(d1), id);
+}
+
+// 2D scalloped rosette Voronoi returning (F1, F2-F1 seam, cell_id) for back-glass CCA colonies
+vec3 rosette_2d(vec2 p, float wobble) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	float d1 = 8.0;
+	float d2 = 8.0;
+	float id = 0.0;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 g = vec2(float(x), float(y));
+			vec3 h = hash33(vec3(i + g, 4.7));
+			vec2 o = h.xy * 0.74 + 0.13;
+			vec2 r = g + o - f;
+			float ang = atan(r.y, r.x);
+			// Organic scalloped lobe edge modulation (like real Corallinales rosettes on glass)
+			float scallop = 1.0 + wobble * (0.55 * sin(ang * 5.0 + h.z * 19.0) + 0.45 * sin(ang * 9.0 - h.x * 27.0));
+			float d = length(r) * scallop;
+			if (d < d1) {
+				d2 = d1;
+				d1 = d;
+				id = h.z;
+			} else if (d < d2) {
+				d2 = d;
+			}
+		}
+	}
+	return vec3(d1, d2 - d1, id);
+}
+
+// Domain-warped undulating liquid underwater caustics (no regular honeycomb artifacts!)
+float liquid_caustic(vec2 uv, float t) {
+	vec2 warp = vec2(
+		sin(uv.y * 1.45 + t * 1.05) + 0.55 * cos(uv.x * 1.9 - t * 0.85),
+		cos(uv.x * 1.35 - t * 0.92) + 0.55 * sin(uv.y * 2.1 + t * 1.15)
+	) * 0.36;
+	vec2 p = uv + warp;
+	vec2 i = floor(p);
+	vec2 f = fract(p);
 	float d1 = 8.0;
 	float d2 = 8.0;
 	for (int y = -1; y <= 1; y++) {
 		for (int x = -1; x <= 1; x++) {
 			vec2 g = vec2(float(x), float(y));
-			float h = hash31(vec3(i + g, 1.7));
-			vec2 o = 0.5 + 0.42 * sin(t + 6.2831 * vec2(h, fract(h * 17.3)));
+			float h = hash31(vec3(i + g, 2.3));
+			vec2 o = 0.5 + 0.42 * sin(t * 1.1 + 6.2831 * vec2(h, fract(h * 17.3)));
 			vec2 r = g + o - f;
 			float d = dot(r, r);
 			if (d < d1) {
@@ -72,30 +156,43 @@ float caustic_layer(vec2 uv, float t) {
 			}
 		}
 	}
-	float edge = sqrt(d2) - sqrt(d1);
-	return pow(clamp(1.0 - edge * 2.1, 0.0, 1.0), 2.8);
+	float ridge = sqrt(d2) - sqrt(d1);
+	return pow(clamp(1.0 - ridge * 2.35, 0.0, 1.0), 3.4);
 }
 
-// Organic circular coralline algae discs clinging to back glass
-float coralline_discs(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	float min_d = 8.0;
-	for (int y = -1; y <= 1; y++) {
-		for (int x = -1; x <= 1; x++) {
-			vec2 g = vec2(float(x), float(y));
-			float h = hash31(vec3(i + g, 3.1));
-			vec2 o = vec2(h, fract(h * 19.7)) * 0.7 + 0.15;
-			float d = length(g + o - f);
-			min_d = min(min_d, d);
-		}
+// Authentic Indo-Pacific Fiji-Pink / coarse aragonite sand palette (tank-scale calibrated!)
+vec3 biogenic_grain_color(float id, float micro) {
+	if (id > 0.945) {
+		// ~5.5% delicate pastel coral-pink / peach foraminifera & broken coralline specks
+		return mix(vec3(0.46, 0.28, 0.24), vec3(0.58, 0.39, 0.34), micro);
+	} else if (id > 0.84) {
+		// ~10.5% soft warm sand-beige / pale ochre skeletal coral fragments
+		return mix(vec3(0.39, 0.34, 0.25), vec3(0.49, 0.44, 0.34), micro);
+	} else if (id > 0.62) {
+		// ~22% luminous pearl-white calcitic shell chips
+		return mix(vec3(0.49, 0.48, 0.45), vec3(0.60, 0.59, 0.56), micro);
+	} else {
+		// ~62% bright creamy-ivory aragonite coral gravel
+		return mix(vec3(0.47, 0.44, 0.36), vec3(0.58, 0.55, 0.46), micro);
 	}
-	return min_d;
 }
 
 void vertex() {
-	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	v_world_norm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+
+	// Subtle procedural fossil-coral crag displacement on LiveRock only (watertight near sand)
+	if (!overlay_mode && UV.x * 5.0 < 0.5) {
+		float sand_fade = smoothstep(0.095, 0.135, wp.y);
+		float crag = ridged_fbm3(wp * 26.0) - 0.42;
+		float fine = noise3(wp * 70.0) - 0.5;
+		float disp = (crag * 0.0046 + fine * 0.0014) * sand_fade;
+		VERTEX += NORMAL * disp;
+		wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	}
+
+	v_world_pos = wp;
+	v_world_norm = wn;
 	v_color = COLOR.rgb;
 	v_uv = UV;
 	v_uv2 = UV2;
@@ -109,56 +206,169 @@ void fragment() {
 		METALLIC = 0.0;
 	} else {
 		float mat_id = v_uv.x * 5.0; // 0 = LiveRock, 1 = SandTop, >=2 = BackGlass
-		float cca_cov = v_uv.y;
+		float cca_tot = clamp(v_uv.y, 0.0, 1.0);
 		float par_norm = clamp(v_uv2.x, 0.0, 1.5);
+		float cca_health = clamp(v_uv2.y, 0.0, 1.0);
 		vec3 wp = v_world_pos;
 		vec3 wn = normalize(v_world_norm);
 
-		vec3 base_albedo = v_color;
-		float rough = 0.85;
+		vec3 base_albedo = vec3(0.25);
+		float rough = 0.86;
 		float bump_h = 0.0;
-		float bump_scale = 0.0045;
+		float bump_scale = 0.0055;
 
 		if (mat_id < 0.5) {
-			// Porous Indo-Pacific reef limestone + encrusted CCA micro-detail
-			float n_macro = fbm3(wp * 38.0);
-			float n_pores = fbm3(wp * 135.0);
-			float n_pits = noise3(wp * 260.0);
-			float pore_pits = smoothstep(0.28, 0.72, n_pores * 0.7 + n_pits * 0.3);
-			float ao = mix(0.45, 1.06, n_macro * 0.52 + pore_pits * 0.48);
-			// Warm porous limestone mottling + crisp organic calcareous CCA crust edges
-			vec3 stone_tint = mix(vec3(0.76, 0.72, 0.62), vec3(1.12, 1.06, 0.96), n_macro);
-			float cca_edge = smoothstep(0.14, 0.72, cca_cov + (n_macro - 0.5) * 0.38);
-			base_albedo *= mix(stone_tint, vec3(1.06, 0.96, 1.04), cca_edge) * ao;
-			rough = mix(0.90, 0.54, cca_edge);
-			bump_h = n_macro * 0.55 + n_pores * 0.32 + n_pits * 0.13;
-			bump_scale = 0.0058;
+			// --- 1. POROUS INDO-PACIFIC FIJI / PUKANI LIVE ROCK ---
+			vec3 warp_p = wp * 24.0 + vec3(fbm3(wp * 18.0), fbm3(wp * 18.0 + 7.1), fbm3(wp * 18.0 - 4.3)) * 1.15;
+			float crag = ridged_fbm3(warp_p * 1.25);
+			float fissure = ridged_fbm3(warp_p * 2.6 + vec3(4.1, -2.3, 7.8));
+			float n_macro = fbm3(wp * 34.0);
+			float n_micro = fbm3(wp * 175.0);
+			float n_grit = noise3(wp * 390.0);
+
+			// Domain-warped jagged coral-skeleton crevices & fissures (no round polka-dot pits!)
+			vec3 pore_warp = vec3(fbm3(wp * 44.0), fbm3(wp * 44.0 + 5.7), fbm3(wp * 44.0 - 3.9)) * 1.65;
+			vec3 pore_big = voronoi3(wp * 48.0 + pore_warp);
+			vec3 pore_sml = voronoi3(wp * 145.0 + pore_warp * 1.2);
+			float jagged_cav = smoothstep(0.10, 0.36, pore_big.x + fissure * 0.22);
+			float fine_pores = smoothstep(0.14, 0.38, pore_sml.x);
+			float crevice_ao = mix(0.28, 1.0, jagged_cav * 0.60 + fine_pores * 0.25 + smoothstep(0.12, 0.52, crag) * 0.15);
+
+			// Warm sun-baked Indo-Pacific reef limestone + olive-sage pioneer biofilm (ref_liverock_cca.jpg)
+			vec3 ridge_bone = vec3(0.31, 0.28, 0.22);
+			vec3 rock_mid = vec3(0.17, 0.15, 0.11);
+			vec3 crevice_dark = vec3(0.036, 0.032, 0.025);
+			vec3 rock_col = mix(rock_mid, ridge_bone, smoothstep(0.26, 0.78, crag * 0.65 + n_macro * 0.35));
+
+			float biofilm_noise = fbm3(wp * 38.0 + vec3(5.2, -3.1, 8.7));
+			float sunlit = smoothstep(0.12, 0.62, par_norm) * smoothstep(-0.05, 0.65, wn.y);
+			float olive_mask = smoothstep(0.44, 0.74, biofilm_noise) * sunlit * 0.45;
+			vec3 olive_patina = mix(vec3(0.10, 0.14, 0.06), vec3(0.20, 0.24, 0.13), n_micro);
+			rock_col = mix(rock_col, olive_patina, olive_mask);
+			rock_col = mix(crevice_dark, rock_col, crevice_ao);
+
+			// --- 2. EMERGENT 3-MORPHOTYPE CRUSTOSE CORALLINE ALGAE PLATES ---
+			float c_pink = clamp(v_color.r, 0.0, 1.0);
+			float c_purple = clamp(v_color.g, 0.0, 1.0);
+			float c_burg = clamp(v_color.b, 0.0, 1.0);
+
+			// Organic scalloped growth fronts (each species forms interlocking mottled calcareous plates)
+			float f_burg = fbm3(wp * 28.0 + vec3(2.3, 9.1, -5.4)) * 0.65 + (1.0 - fissure) * 0.35;
+			float f_purp = fbm3(wp * 24.0 + vec3(-8.7, 3.4, 6.2)) * 0.70 + crag * 0.30;
+			float f_pink = fbm3(wp * 30.0 + vec3(11.4, -6.2, 2.8)) * 0.68 + n_macro * 0.32;
+
+			float m_burg = c_burg * 1.24 - (1.0 - f_burg) * 0.84;
+			float m_purp = c_purple * 1.15 - (1.0 - f_purp) * 0.85;
+			float m_pink = c_pink * 1.15 - (1.0 - f_pink) * 0.86;
+
+			float cov_burg = smoothstep(-0.035, 0.045, m_burg) * step(0.01, c_burg);
+			float cov_purp = smoothstep(-0.035, 0.045, m_purp) * step(0.01, c_purple);
+			float cov_pink = smoothstep(-0.035, 0.045, m_pink) * step(0.01, c_pink);
+
+			// Thin pale chalky calcifying growing margin right along active plate edges!
+			float rim_burg = exp(-abs(m_burg) * 32.0) * smoothstep(0.02, 0.18, c_burg);
+			float rim_purp = exp(-abs(m_purp) * 30.0) * smoothstep(0.02, 0.18, c_purple);
+			float rim_pink = exp(-abs(m_pink) * 30.0) * smoothstep(0.02, 0.18, c_pink);
+			float calc_rim = clamp(max(rim_pink, max(rim_purp, rim_burg)), 0.0, 1.0);
+
+			// Rich mottled natural coralline pigments (ref_liverock_cca.jpg & ref_liverock_tank.jpg)
+			float cca_mottle = fbm3(wp * 88.0 + vec3(1.9, -4.4, 6.2)) * 0.65 + n_grit * 0.35;
+			vec3 col_burg = mix(vec3(0.09, 0.004, 0.012), vec3(0.22, 0.012, 0.028), cca_mottle);
+			vec3 col_purp = mix(vec3(0.13, 0.048, 0.19), vec3(0.30, 0.17, 0.36), cca_mottle * 0.70 + sunlit * 0.30);
+			vec3 col_pink = mix(vec3(0.26, 0.052, 0.092), vec3(0.44, 0.135, 0.185), cca_mottle);
+			// Natural chalky calcified micro-pores & white mottling inside pink/purple crusts
+			float chalk_speck = smoothstep(0.66, 0.88, n_micro * 0.6 + crag * 0.4);
+			col_pink = mix(col_pink, vec3(0.46, 0.36, 0.38), chalk_speck * 0.32);
+			col_purp = mix(col_purp, vec3(0.42, 0.36, 0.46), chalk_speck * 0.25);
+
+			vec3 col_rim = vec3(0.56, 0.49, 0.53); // pale chalky lilac-white calcifying rim
+			vec3 col_bleach = vec3(0.58, 0.55, 0.49);
+
+			vec3 col = rock_col;
+			col = mix(col, mix(col_bleach, col_burg, cca_health), cov_burg * (0.45 + 0.55 * crevice_ao));
+			col = mix(col, mix(col_bleach, col_purp, cca_health), cov_purp * (0.35 + 0.65 * crevice_ao));
+			col = mix(col, mix(col_bleach, col_pink, cca_health), cov_pink * (0.40 + 0.60 * crevice_ao));
+			col = mix(col, col_rim, calc_rim * 0.44 * crevice_ao);
+
+			float total_cca_px = clamp(max(cov_pink, max(cov_purp, cov_burg)), 0.0, 1.0);
+			float micro_ao = mix(0.68, 1.08, n_micro * 0.55 + n_grit * 0.45) * mix(0.52, 1.04, crevice_ao);
+			base_albedo = col * micro_ao;
+			rough = mix(0.92, 0.68, total_cca_px) + (n_grit - 0.5) * 0.08;
+			bump_h = crag * 0.42 + fissure * 0.24 + (jagged_cav * 0.16 + fine_pores * 0.08) + n_micro * 0.06 + n_grit * 0.04 + total_cca_px * 0.03;
+			bump_scale = 0.0085;
 		} else if (mat_id < 1.5) {
-			// Coarse 2-5 mm granular aragonite sand top with gentle current ripples
-			float grains = noise3(wp * 310.0);
-			float pebbles = fbm3(wp * 110.0);
-			float ripple = sin(wp.x * 48.0 + pebbles * 5.0) * 0.045;
-			base_albedo *= mix(0.82, 1.06, grains * 0.55 + pebbles * 0.45) + ripple;
-			rough = mix(0.88, 0.66, grains);
-			bump_h = grains * 0.48 + pebbles * 0.36 + ripple * 2.5;
-			bump_scale = 0.0038;
+			// --- 3. LUMINOUS COARSE 2-4 MM ARAGONITE CORAL SAND TOP (ref_liverock_cca.jpg) ---
+			vec3 swarp = vec3(fbm3(wp * 95.0), fbm3(wp * 95.0 + 4.7), fbm3(wp * 95.0 - 3.2)) * 0.30;
+			vec3 g_coarse = voronoi3(wp * 265.0 + swarp);
+			vec3 g_med = voronoi3(wp * 460.0 + swarp * 1.3 + vec3(5.3, 2.1, 7.8));
+			float fine_grit = noise3(wp * 780.0);
+
+			float use_coarse = step(0.62, g_coarse.z);
+			float grain_id = mix(g_med.z, g_coarse.z, use_coarse);
+			float grain_edge = mix(g_med.y, g_coarse.y, use_coarse);
+			float pore_gap = smoothstep(0.015, 0.18, grain_edge);
+
+			vec3 g_col = biogenic_grain_color(grain_id, fine_grit);
+			// Soft underwater carbonate scatter keeps sand clean & creamy (no noisy black speckling!)
+			float ripple = sin(wp.x * 38.0 + fbm3(wp * 16.0) * 5.0) * 0.032;
+			float macro_tone = mix(0.92, 1.05, fbm3(wp * 22.0));
+			base_albedo = g_col * mix(0.68, 1.04, pore_gap) * macro_tone * (0.97 + ripple);
+			rough = mix(0.90, 0.68, pore_gap);
+			bump_h = pore_gap * 0.45 + fine_grit * 0.20 + ripple * 3.2;
+			bump_scale = 0.0036;
 		} else {
-			// Deep marine back glass with crisp organic circular purple coralline discs
-			float d1 = coralline_discs(wp.xy * 34.0);
-			float d2 = coralline_discs(wp.xy * 72.0 + vec2(4.2, 1.9));
-			float speck = fbm3(wp * 65.0);
-			float disc1 = 1.0 - smoothstep(0.10 + cca_cov * 0.36, 0.16 + cca_cov * 0.42, d1 + (speck - 0.5) * 0.12);
-			float disc2 = 1.0 - smoothstep(0.08 + cca_cov * 0.32, 0.14 + cca_cov * 0.38, d2 + (speck - 0.5) * 0.10);
-			float spot_mask = clamp(max(disc1, disc2 * 0.85) * smoothstep(0.03, 0.16, cca_cov), 0.0, 1.0);
-			vec3 glass_bg = vec3(0.006, 0.024, 0.062);
-			vec3 disc_col = mix(vec3(0.24, 0.04, 0.28), vec3(0.55, 0.14, 0.38), speck);
+			// --- 4. BACK GLASS WITH SCALLOPED CORALLINE ROSETTES (ref_glass_cca.jpg) ---
+			vec2 gp = wp.xy;
+			vec2 gwarp = vec2(fbm3(vec3(gp * 24.0, 1.3)), fbm3(vec3(gp * 24.0, 5.7))) * 0.16;
+
+			vec3 r_big = rosette_2d(gp * 24.0 + gwarp * 2.2, 0.13);
+			vec3 r_med = rosette_2d(gp * 52.0 + gwarp * 3.0 + vec2(3.7, 1.9), 0.11);
+			vec3 r_sml = rosette_2d(gp * 115.0 + vec2(8.1, 4.3), 0.08);
+
+			float rad_big = smoothstep(0.06, 0.68, cca_tot) * (0.36 + 0.24 * r_big.z);
+			float rad_med = smoothstep(0.02, 0.52, cca_tot) * (0.30 + 0.24 * r_med.z);
+			float rad_sml = smoothstep(0.01, 0.35, cca_tot) * (0.24 + 0.22 * r_sml.z);
+
+			float m_big = rad_big - r_big.x;
+			float m_med = rad_med - r_med.x;
+			float m_sml = rad_sml - r_sml.x;
+
+			float cov_big = smoothstep(-0.018, 0.022, m_big);
+			float cov_med = smoothstep(-0.020, 0.022, m_med);
+			float cov_sml = smoothstep(-0.024, 0.024, m_sml);
+			float spot_mask = clamp(max(cov_big, max(cov_med, cov_sml * 0.92)), 0.0, 1.0);
+
+			float rim_outer = clamp(
+				exp(-abs(m_big) * 34.0) * step(0.04, rad_big) +
+				exp(-abs(m_med) * 30.0) * step(0.03, rad_med) * 0.85,
+				0.0, 1.0
+			);
+			float collision_seam = (1.0 - smoothstep(0.0, 0.065, r_big.y)) * cov_big * 0.65;
+
+			float beads = noise3(vec3(gp * 460.0, 2.1)) * 0.65 + noise3(vec3(gp * 210.0, 6.4)) * 0.35;
+			float rings = 0.5 + 0.5 * sin(min(r_big.x, r_med.x) * 42.0);
+			float olive_fleck = smoothstep(0.76, 0.92, fbm3(vec3(gp * 95.0, 3.2))) * 0.32;
+
+			float vert_grad = smoothstep(0.08, 0.37, wp.y);
+			vec3 glass_bg = mix(vec3(0.0025, 0.007, 0.016), vec3(0.006, 0.018, 0.042), vert_grad);
+
+			// Rich dusty rose-pink & mauve-lilac coralline rosette pigment with crisp pale lilac growth rim
+			vec3 disc_rose = mix(vec3(0.28, 0.075, 0.13), vec3(0.44, 0.16, 0.23), beads * 0.75 + rings * 0.25);
+			vec3 disc_mauve = mix(vec3(0.20, 0.06, 0.20), vec3(0.35, 0.14, 0.32), beads);
+			vec3 disc_col = mix(disc_rose, disc_mauve, smoothstep(0.35, 0.70, r_big.z));
+			disc_col = mix(disc_col, vec3(0.18, 0.20, 0.05), olive_fleck);
+			vec3 rim_col = vec3(0.56, 0.50, 0.62);
+
+			disc_col = mix(disc_col, rim_col, clamp(rim_outer * 0.78 + collision_seam * 0.58, 0.0, 0.88));
+			disc_col = mix(vec3(0.60, 0.57, 0.52), disc_col, cca_health);
+
 			base_albedo = mix(glass_bg, disc_col, spot_mask);
-			rough = mix(0.16, 0.62, spot_mask);
-			bump_h = spot_mask * (0.6 + speck * 0.4);
-			bump_scale = 0.0028;
+			rough = mix(0.10, 0.74, spot_mask);
+			bump_h = spot_mask * (0.45 + beads * 0.55 + rim_outer * 0.25);
+			bump_scale = 0.0032;
 		}
 
-		// Screen-space procedural normal perturbation for crisp limestone & coral-sand relief
+		// Screen-space procedural normal perturbation for crisp rock pores, CCA plates & coral grains
 		vec3 dpdx = dFdx(wp);
 		vec3 dpdy = dFdy(wp);
 		float dhdx = dFdx(bump_h);
@@ -170,36 +380,36 @@ void fragment() {
 			NORMAL = normalize((VIEW_MATRIX * vec4(perturbed_world, 0.0)).xyz);
 		}
 
-		// Shadow-masked animated underwater caustics (gated by real Phase 1 PAR!)
+		// Domain-warped undulating liquid underwater caustics (gated by real Phase 1 PAR!)
 		float depth = max(water_surface_y - wp.y, 0.0);
 		float t = TIME * caustic_speed;
-		vec2 proj_uv = wp.xz * 14.5 + vec2(depth * 0.55, -depth * 0.35);
-		float c1 = caustic_layer(proj_uv + vec2(t * 0.22, t * 0.14), t * 1.15);
-		float c2 = caustic_layer(proj_uv * 1.45 - vec2(t * 0.18, -t * 0.20), t * 0.92 + 2.1);
-		float c_r = caustic_layer(proj_uv + vec2(0.045, 0.018) + vec2(t * 0.22, t * 0.14), t * 1.15);
-		float c_b = caustic_layer(proj_uv - vec2(0.045, 0.018) + vec2(t * 0.22, t * 0.14), t * 1.15);
-		vec3 caustic_rgb = vec3(c_r * 0.92, (c1 * 0.68 + c2 * 0.48), c_b * 1.18) * 1.45;
+		vec2 proj_uv = wp.xz * 13.0 + vec2(depth * 0.52, -depth * 0.34);
+		// Rotate second octave by ~37 deg so wave interference looks 100% organic & non-repeating
+		mat2 rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
+		float c1 = liquid_caustic(proj_uv + vec2(t * 0.18, t * 0.12), t * 1.05);
+		float c2 = liquid_caustic(rot * (proj_uv * 1.37) - vec2(t * 0.15, -t * 0.17), t * 0.88 + 2.3);
+		float c_r = liquid_caustic(proj_uv + vec2(0.038, 0.016) + vec2(t * 0.18, t * 0.12), t * 1.05);
+		float c_b = liquid_caustic(proj_uv - vec2(0.038, 0.016) + vec2(t * 0.18, t * 0.12), t * 1.05);
+		vec3 caustic_rgb = vec3(c_r * 0.90, c1 * 0.62 + c2 * 0.52, c_b * 1.15) * 1.38;
 
-		float up_mask = smoothstep(-0.08, 0.55, wn.y);
-		float par_gate = smoothstep(0.08, 0.65, par_norm);
-		float depth_fade = exp(-depth * 1.45);
-		// Project caustics onto rock and sand (not flat back glass)
+		float up_mask = smoothstep(-0.08, 0.52, wn.y);
+		float par_gate = smoothstep(0.08, 0.64, par_norm);
+		float depth_fade = exp(-depth * 1.40);
 		float non_glass = step(mat_id, 1.5);
 		vec3 caustic_add = caustic_rgb * up_mask * par_gate * depth_fade * non_glass * caustic_strength * light_intensity;
 
 		// Subtle Indo-Pacific underwater Beer-Lambert scattering in linear RGB
 		float cam_dist = length(CAMERA_POSITION_WORLD - wp);
-		float water_tint_amt = clamp((cam_dist - 0.38) * 0.14 + depth * 0.18, 0.0, 0.22);
-		vec3 water_tint = vec3(0.012, 0.065, 0.14);
+		float water_tint_amt = clamp((cam_dist - 0.40) * 0.13 + depth * 0.16, 0.0, 0.20);
+		vec3 water_tint = vec3(0.010, 0.055, 0.12);
 		vec3 final_albedo = mix(base_albedo, water_tint, water_tint_amt);
-		// Slight caustic trough darkening so sunlit web contrast really gleams
 		float caustic_lum = (caustic_add.r + caustic_add.g + caustic_add.b) * 0.333;
-		final_albedo *= mix(1.0, 0.88 + 0.32 * clamp(caustic_lum, 0.0, 1.5), non_glass * up_mask * par_gate);
+		final_albedo *= mix(1.0, 0.90 + 0.30 * clamp(caustic_lum, 0.0, 1.5), non_glass * up_mask * par_gate);
 
 		ALBEDO = final_albedo;
-		EMISSION = caustic_add * 0.52 * (final_albedo + vec3(0.08, 0.12, 0.15));
-		ROUGHNESS = rough;
+		EMISSION = caustic_add * 0.46 * (final_albedo + vec3(0.06, 0.09, 0.12));
+		ROUGHNESS = clamp(rough, 0.08, 0.98);
 		METALLIC = 0.0;
-		SPECULAR = 0.28;
+		SPECULAR = 0.26;
 	}
 }
