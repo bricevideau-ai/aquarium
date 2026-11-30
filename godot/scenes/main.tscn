@@ -179,7 +179,7 @@ mesh = SubResource("5")
 offset_left = 12.0
 offset_top = 12.0
 offset_right = 468.0
-offset_bottom = 525.0
+offset_bottom = 580.0
 
 [node name="VBox" type="VBoxContainer" parent="HUD/Panel"]
 layout_mode = 2
@@ -245,6 +245,22 @@ text = "Show Back Glass Patches"
 layout_mode = 2
 button_pressed = false
 text = "Keep All Glass Cleaned (No Back-Glass CCA)"
+
+[node name="SpeedRow" type="HBoxContainer" parent="HUD/Panel/VBox/Controls"]
+layout_mode = 2
+
+[node name="SpeedLbl" type="Label" parent="HUD/Panel/VBox/Controls/SpeedRow"]
+layout_mode = 2
+text = "Time Speed:"
+
+[node name="SpeedOpt" type="OptionButton" parent="HUD/Panel/VBox/Controls/SpeedRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="HoldMiddayToggle" type="CheckBox" parent="HUD/Panel/VBox/Controls"]
+layout_mode = 2
+button_pressed = false
+text = "Hold Midday Light (Prevent Time-Lapse Strobe)"
 
 [node name="TimeButtons" type="HBoxContainer" parent="HUD/Panel/VBox/Controls"]
 layout_mode = 2

@@ -92,7 +92,9 @@ impl ReefController {
             ..Default::default()
         };
 
-        let world = ReefWorld::build(cfg, flow_opts, light_opts);
+        let mut world = ReefWorld::build(cfg, flow_opts, light_opts);
+        // Start interactive viewer at midday (12:00) so 1x Real Time opens in bright steady daylight
+        world.start_hour_of_day = 12.0;
         let summary = format!(
             "Preset: {:?} | Seed: {} | Pump: {:.0} L/h\nOpen Sand: {:.1}% | Patches: {} | Rock PAR: {:.1} | Sand PAR: {:.1}\nFlow Mean: {:.3} m/s | Max: {:.3} m/s | Bed dP: {:.3} Pa | Darcy: {:.1e} m/s",
             preset,
@@ -124,12 +126,17 @@ impl ReefController {
     }
 
     #[func]
-    fn step_minutes(&mut self, minutes: f32) -> GString {
+    fn step_seconds(&mut self, seconds: f32) -> GString {
         let Some(world) = self.world.as_mut() else {
             return GString::from("No tank initialized");
         };
-        let wt = world.step_seconds((minutes * 60.0).max(1.0));
+        let wt = world.step_seconds(seconds.max(0.1));
         format_telemetry(&wt)
+    }
+
+    #[func]
+    fn step_minutes(&mut self, minutes: f32) -> GString {
+        self.step_seconds(minutes * 60.0)
     }
 
     #[func]
@@ -185,8 +192,8 @@ impl ReefController {
         let nx = dims.nx as usize;
         let ny = dims.ny as usize;
         let tank = world.config.dimensions;
-        // Mild visual time-dilation (~2.2x) so gentle 320 L/h circulation is clearly legible
-        let dt = dt_real_s.clamp(0.0, 0.05) * 2.2;
+        // True 1x real-time physical advection matching the cached 3D LBM velocity field
+        let dt = dt_real_s.clamp(0.0, 0.05);
 
         for p in &mut self.particle_pos {
             let mut respawn = false;

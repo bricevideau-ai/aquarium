@@ -8,6 +8,7 @@ extends Node3D
 @onready var water_surface_instance: MeshInstance3D = $TankRoot/WaterSurface
 @onready var god_rays_a: MeshInstance3D = $TankRoot/GodRaysA
 @onready var god_rays_b: MeshInstance3D = $TankRoot/GodRaysB
+@onready var sun_light: DirectionalLight3D = $SunLight
 @onready var led_emitter_mesh: MeshInstance3D = $TankRoot/LedFixture/EmitterPanel
 @onready var reef_spot_light: SpotLight3D = $TankRoot/LedFixture/ReefSpotLight
 @onready var particles_multimesh: MultiMeshInstance3D = $TankRoot/FlowParticles
@@ -26,6 +27,8 @@ extends Node3D
 @onready var streamlines_toggle: CheckBox = $HUD/Panel/VBox/Controls/StreamlinesToggle
 @onready var back_glass_toggle: CheckBox = $HUD/Panel/VBox/Controls/BackGlassToggle
 @onready var clean_glass_toggle: CheckBox = $HUD/Panel/VBox/Controls/CleanGlassToggle
+@onready var speed_opt: OptionButton = $HUD/Panel/VBox/Controls/SpeedRow/SpeedOpt
+@onready var hold_midday_toggle: CheckBox = $HUD/Panel/VBox/Controls/HoldMiddayToggle
 @onready var legend_panel: PanelContainer = $HUD/LegendPanel
 @onready var legend_title: Label = $HUD/LegendPanel/VBox/LegendTitle
 @onready var legend_min: Label = $HUD/LegendPanel/VBox/Ticks/MinLbl
@@ -37,7 +40,14 @@ var _running_time: bool = true
 var _screenshot_path: String = ""
 var _frames_until_shot: int = -1
 var _init_fast_forward_days: float = 0.0
-var _mesh_refresh_accum: float = 0.0
+var _sim_accum_s: float = 0.0
+var _sim_since_mesh_refresh_s: float = 0.0
+var _current_light_m: float = 1.0
+
+# Sim seconds per real second matching SpeedOpt indices:
+# 0: Pause | 1: 1x Real Time | 2: 1 min/s (60x) | 3: 1 hr/s (3600x) | 4: 1 day/s (86400x)
+const SPEED_RATES: Array[float] = [0.0, 1.0, 60.0, 3600.0, 86400.0]
+const SPEED_QUANTA: Array[float] = [0.0, 1.0, 5.0, 120.0, 3600.0]
 
 var _reef_shader_mat: ShaderMaterial
 var _bed_shader_mat: ShaderMaterial
@@ -170,6 +180,13 @@ func _setup_ui() -> void:
 	bed_opt.add_item("Sand Cutaway: Porewater NO3 (mg/L)", 3)
 	bed_opt.add_item("Sand Cutaway: Porewater H2S (mg/L)", 4)
 
+	speed_opt.add_item("Paused (0x)", 0)
+	speed_opt.add_item("1x Real Time (Default)", 1)
+	speed_opt.add_item("1 min / sec (60x)", 2)
+	speed_opt.add_item("1 hr / sec (Diurnal)", 3)
+	speed_opt.add_item("1 day / sec (Time-Lapse)", 4)
+	speed_opt.select(1)
+
 	flow_slider.value = 320.0
 	flow_val_label.text = "320 L/h"
 	flow_slider.value_changed.connect(func(v): flow_val_label.text = "%d L/h" % int(v))
@@ -185,6 +202,13 @@ func _setup_ui() -> void:
 		controller.set_clean_all_glass(b)
 		_refresh_meshes()
 	)
+	speed_opt.item_selected.connect(func(idx):
+		_sim_accum_s = 0.0
+		# Auto-enable steady midday light on 1 day/sec time-lapse to avoid flashing strobe
+		if idx == 4:
+			hold_midday_toggle.button_pressed = true
+	)
+	hold_midday_toggle.toggled.connect(func(_b): _apply_lighting(1.0))
 	particles_toggle.toggled.connect(func(b): particles_multimesh.visible = b)
 	flow_toggle.toggled.connect(func(b): flow_vectors_instance.visible = b)
 	streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
@@ -201,6 +225,30 @@ func _rebuild_tank() -> void:
 	telem_label.text = controller.get_telemetry()
 	_refresh_meshes()
 
+func _target_light_multiplier() -> float:
+	if _screenshot_path != "" or hold_midday_toggle.button_pressed:
+		return 1.0
+	# Map photoperiod (0.003 night .. 1.0 midday) with gentle moonlight floor so reef stays legible
+	return clampf(controller.get_light_multiplier(), 0.14, 1.0)
+
+func _apply_lighting(blend: float) -> void:
+	var target := _target_light_multiplier()
+	_current_light_m = lerpf(_current_light_m, target, clampf(blend, 0.0, 1.0))
+	var surf_is_overlay := overlay_opt.selected != 0
+	var lm := _current_light_m
+	_reef_shader_mat.set_shader_parameter("light_intensity", lm)
+	_water_shader_mat.set_shader_parameter("light_intensity", lm)
+	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * lm if not surf_is_overlay else 0.0)
+	reef_spot_light.light_energy = 0.78 * lm
+	sun_light.light_energy = 1.05 * lm
+	# Smooth dusk/night tint transition on overhead LED panel & directional light
+	var day_tint := Color(0.88, 0.95, 1.0)
+	var moon_tint := Color(0.24, 0.44, 0.85)
+	sun_light.light_color = moon_tint.lerp(day_tint, clampf((lm - 0.14) / 0.86, 0.0, 1.0))
+	var emitter_mat := led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D
+	if emitter_mat != null:
+		emitter_mat.emission_energy_multiplier = 0.45 + 2.15 * lm
+
 func _refresh_meshes() -> void:
 	var surf_is_overlay := overlay_opt.selected != 0
 	var bed_is_overlay := bed_opt.selected != 0
@@ -210,13 +258,7 @@ func _refresh_meshes() -> void:
 	var agit := controller.get_surface_agitation_norm()
 	_water_shader_mat.set_shader_parameter("agitation", agit)
 	_reef_shader_mat.set_shader_parameter("caustic_speed", 0.55 + agit * 0.75)
-
-	# Keep natural lighting vivid during midday beauty shots & screenshots
-	var light_m := 1.0 if _screenshot_path != "" else clampf(controller.get_light_multiplier(), 0.18, 1.0)
-	_reef_shader_mat.set_shader_parameter("light_intensity", light_m)
-	_water_shader_mat.set_shader_parameter("light_intensity", light_m)
-	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * light_m if not surf_is_overlay else 0.0)
-	reef_spot_light.light_energy = 0.78 * light_m
+	_apply_lighting(1.0)
 
 	surface_mesh_instance.mesh = controller.build_surface_mesh(
 		overlay_opt.selected,
@@ -315,11 +357,24 @@ func _process(delta: float) -> void:
 			get_tree().quit()
 		return
 	if _running_time:
-		telem_label.text = controller.step_minutes(delta * 120.0)
-		_mesh_refresh_accum += delta
-		if _mesh_refresh_accum >= 1.2:
-			_mesh_refresh_accum = 0.0
-			_refresh_meshes()
+		var idx := clampi(speed_opt.selected, 0, SPEED_RATES.size() - 1)
+		var rate := SPEED_RATES[idx]
+		var quantum := SPEED_QUANTA[idx]
+		if rate > 0.0 and quantum > 0.0:
+			_sim_accum_s += delta * rate
+			# Cap substeps per frame so fast time-lapse stays responsive at 60 FPS
+			var steps := 0
+			while _sim_accum_s >= quantum and steps < 2:
+				telem_label.text = controller.step_seconds(quantum)
+				_sim_accum_s -= quantum
+				_sim_since_mesh_refresh_s += quantum
+				steps += 1
+			# Refresh biology & sand cutaway meshes only when meaningful sim time has passed (>= 15 min)
+			if _sim_since_mesh_refresh_s >= 900.0:
+				_sim_since_mesh_refresh_s = 0.0
+				_refresh_meshes()
+		# Smoothly update LED, directional light, water, caustics & god-rays every frame (no jerky jumps!)
+		_apply_lighting(minf(delta * 8.0, 1.0))
 
 func _on_step7d_pressed() -> void:
 	telem_label.text = controller.step_days(7.0)
