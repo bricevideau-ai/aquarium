@@ -1,9 +1,10 @@
-//! Core reef tank simulation engine (Phase 0-2: Flow, 5-Band Light, Thermal, Jaubert Percolation,
-//! 11-Species Marine Biogeochemistry, and 3-Morphotype Crustose Coralline Algae).
+//! Core reef tank simulation engine (Phase 0-3: Flow, 5-Band Light, Thermal, Jaubert Percolation,
+//! 11-Species Marine Biogeochemistry, 3-Morphotype CCA, Detritus, Lower Algae, Microfauna & Grazing Snails).
 
 pub mod cca;
 pub mod chemistry;
 pub mod config;
+pub mod ecology;
 pub mod flow;
 pub mod light;
 pub mod percolation;
@@ -14,9 +15,10 @@ pub mod world;
 pub use cca::{CcaState, CcaTelemetry, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE, N_CCA_MORPHS};
 pub use chemistry::{BiogeochemInputConfig, BulkChemState, BulkChemTelemetry};
 pub use config::{
-    GlassAlgaePolicy, LightFixtureConfig, PanePolicy, PhotoperiodConfig, PumpConfig, PumpSchedule,
-    TankConfig, ThermalEvapConfig, WaterLevelMode,
+    CleanupCrewConfig, FeedingConfig, GlassAlgaePolicy, LightFixtureConfig, PanePolicy,
+    PhotoperiodConfig, PumpConfig, PumpSchedule, TankConfig, ThermalEvapConfig, WaterLevelMode,
 };
+pub use ecology::{EcologyState, EcologyTelemetry, SnailAgent, SnailSpecies};
 pub use flow::{solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
 pub use light::{
     solve_spectral_light, LightFieldCache, LightSolveOptions, BAND_KD_OLIGOTROPHIC, N_BANDS,

@@ -2,6 +2,7 @@
 
 use reef_core::{ReefWorld, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE};
 use reef_kernels::chem::{SP_CA, SP_H2S, SP_NO2, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::CellKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -424,6 +425,68 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             range_hint: [0.0, 1.0],
             log_scale: false,
             data: world.cca.health.clone(),
+        },
+        // Phase 3: Detritus, Lower Algae Succession, Microfauna Pods & Sand Bioturbation
+        FieldDescriptor {
+            name: "algae_total",
+            units: "frac",
+            domain: FieldDomain::SurfacePatch,
+            range_hint: [0.0, 1.0],
+            log_scale: false,
+            data: world.ecology.algae_total.clone(),
+        },
+        FieldDescriptor {
+            name: "algae_diatom",
+            units: "frac",
+            domain: FieldDomain::SurfacePatch,
+            range_hint: [0.0, 1.0],
+            log_scale: false,
+            data: world.ecology.algae_slice(ALGAE_DIATOM).to_vec(),
+        },
+        FieldDescriptor {
+            name: "algae_turf",
+            units: "frac",
+            domain: FieldDomain::SurfacePatch,
+            range_hint: [0.0, 1.0],
+            log_scale: false,
+            data: world.ecology.algae_slice(ALGAE_TURF).to_vec(),
+        },
+        FieldDescriptor {
+            name: "algae_cyano",
+            units: "frac",
+            domain: FieldDomain::SurfacePatch,
+            range_hint: [0.0, 1.0],
+            log_scale: false,
+            data: world.ecology.algae_slice(ALGAE_CYANO).to_vec(),
+        },
+        FieldDescriptor {
+            name: "detritus_g_m2",
+            units: "g/m^2",
+            domain: FieldDomain::SurfacePatch,
+            range_hint: [0.0, 4.0],
+            log_scale: false,
+            data: world.ecology.detritus_g_m2.clone(),
+        },
+        FieldDescriptor {
+            name: "pods_density",
+            units: "frac",
+            domain: FieldDomain::SurfacePatch,
+            range_hint: [0.0, 1.0],
+            log_scale: false,
+            data: world.ecology.pods_density.clone(),
+        },
+        FieldDescriptor {
+            name: "sand_bioturbation_e9",
+            units: "1e-9 m^2/s",
+            domain: FieldDomain::Sand25D,
+            range_hint: [0.0, 5.0],
+            log_scale: false,
+            data: world
+                .sand_chem
+                .bioturbation_diff
+                .iter()
+                .map(|&d| d * 1e9)
+                .collect(),
         },
     ];
 

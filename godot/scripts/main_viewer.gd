@@ -6,6 +6,8 @@ extends Node3D
 @onready var orbit_camera: Camera3D = $OrbitCamera
 @onready var surface_mesh_instance: MeshInstance3D = $TankRoot/SurfaceMesh
 @onready var sand_pebbles_multimesh: MultiMeshInstance3D = $TankRoot/SandPebbles
+@onready var trochus_multimesh: MultiMeshInstance3D = $TankRoot/TrochusSnails
+@onready var cerith_multimesh: MultiMeshInstance3D = $TankRoot/CerithSnails
 @onready var bed_hardware_instance: MeshInstance3D = $TankRoot/BedHardwareMesh
 @onready var water_surface_instance: MeshInstance3D = $TankRoot/WaterSurface
 @onready var god_rays_a: MeshInstance3D = $TankRoot/GodRaysA
@@ -24,6 +26,10 @@ extends Node3D
 @onready var bed_opt: OptionButton = $HUD/Panel/VBox/Controls/BedOpt
 @onready var flow_slider: HSlider = $HUD/Panel/VBox/Controls/FlowRow/FlowSlider
 @onready var flow_val_label: Label = $HUD/Panel/VBox/Controls/FlowRow/FlowVal
+@onready var feed_slider: HSlider = $HUD/Panel/VBox/Controls/FeedRow/FeedSlider
+@onready var feed_val_label: Label = $HUD/Panel/VBox/Controls/FeedRow/FeedVal
+@onready var trochus_spin: SpinBox = $HUD/Panel/VBox/Controls/CrewRow/TrochusSpin
+@onready var cerith_spin: SpinBox = $HUD/Panel/VBox/Controls/CrewRow/CerithSpin
 @onready var particles_toggle: CheckBox = $HUD/Panel/VBox/Controls/ParticlesToggle
 @onready var flow_toggle: CheckBox = $HUD/Panel/VBox/Controls/FlowVecToggle
 @onready var streamlines_toggle: CheckBox = $HUD/Panel/VBox/Controls/StreamlinesToggle
@@ -53,6 +59,7 @@ const SPEED_QUANTA: Array[float] = [0.0, 1.0, 5.0, 120.0, 3600.0]
 
 var _reef_shader_mat: ShaderMaterial
 var _pebble_shader_mat: ShaderMaterial
+var _snail_shader_mat: ShaderMaterial
 var _bed_shader_mat: ShaderMaterial
 var _water_shader_mat: ShaderMaterial
 var _godray_shader_mat: ShaderMaterial
@@ -118,6 +125,20 @@ func _parse_cmdline_args() -> void:
 				orbit_camera.set_view(Vector3(0.28, 0.14, 0.24), 0.34, 0.16, 0.28)
 			"--closeup-cutaway":
 				orbit_camera.set_view(Vector3(0.30, 0.08, 0.38), 0.24, 0.08, 0.14)
+			"--feed":
+				if i + 1 < args.size():
+					var f := float(args[i + 1])
+					feed_slider.value = f
+					feed_val_label.text = "%.2f g/d" % f
+					i += 1
+			"--trochus":
+				if i + 1 < args.size():
+					trochus_spin.value = float(args[i + 1])
+					i += 1
+			"--cerith":
+				if i + 1 < args.size():
+					cerith_spin.value = float(args[i + 1])
+					i += 1
 		i += 1
 
 func _setup_materials() -> void:
@@ -128,6 +149,11 @@ func _setup_materials() -> void:
 	_pebble_shader_mat = ShaderMaterial.new()
 	_pebble_shader_mat.shader = load("res://shaders/coral_pebble.gdshader")
 	sand_pebbles_multimesh.material_override = _pebble_shader_mat
+
+	_snail_shader_mat = ShaderMaterial.new()
+	_snail_shader_mat.shader = load("res://shaders/snail_shell.gdshader")
+	trochus_multimesh.material_override = _snail_shader_mat
+	cerith_multimesh.material_override = _snail_shader_mat
 
 	_bed_shader_mat = ShaderMaterial.new()
 	_bed_shader_mat.shader = load("res://shaders/sand_cutaway.gdshader")
@@ -177,19 +203,26 @@ func _setup_ui() -> void:
 	preset_opt.add_item("Twin Island Canyon", 1)
 	preset_opt.add_item("Reef Slope Ledge", 2)
 
-	overlay_opt.add_item("Surface: Natural + Live CCA", 0)
+	overlay_opt.add_item("Surface: Natural + Live CCA & Algae", 0)
 	overlay_opt.add_item("Surface: Peak PAR (umol/m^2/s)", 1)
 	overlay_opt.add_item("Surface: Blue:Red Spectral Ratio", 2)
 	overlay_opt.add_item("Surface: Near-Wall Flow Speed", 3)
 	overlay_opt.add_item("Surface: Wall Shear Stress (log)", 4)
 	overlay_opt.add_item("Surface: Boundary Layer DBL (mm)", 5)
 	overlay_opt.add_item("Surface: Total CCA Cover (0-100%)", 6)
+	overlay_opt.add_item("Surface: Total Lower Algae (0-100%)", 7)
+	overlay_opt.add_item("Surface: Diatoms Cover (0-100%)", 8)
+	overlay_opt.add_item("Surface: Green Turf Cover (0-100%)", 9)
+	overlay_opt.add_item("Surface: Red Cyano Cover (0-100%)", 10)
+	overlay_opt.add_item("Surface: Settled Detritus (g/m^2)", 11)
+	overlay_opt.add_item("Surface: Microfauna Pods Density", 12)
 
 	bed_opt.add_item("Sand Cutaway: Natural + H2S Stain", 0)
 	bed_opt.add_item("Sand Cutaway: Porewater O2 (mg/L)", 1)
 	bed_opt.add_item("Sand Cutaway: Porewater pH", 2)
 	bed_opt.add_item("Sand Cutaway: Porewater NO3 (mg/L)", 3)
 	bed_opt.add_item("Sand Cutaway: Porewater H2S (mg/L)", 4)
+	bed_opt.add_item("Sand Cutaway: Meiofauna Bioturbation", 5)
 
 	speed_opt.add_item("Paused (0x)", 0)
 	speed_opt.add_item("1x Real Time (Default)", 1)
@@ -205,6 +238,14 @@ func _setup_ui() -> void:
 		if changed:
 			_update_pump_flow()
 	)
+	feed_slider.value = 0.04
+	feed_val_label.text = "0.04 g/d"
+	feed_slider.value_changed.connect(func(v):
+		feed_val_label.text = "%.2f g/d" % v
+		telem_label.text = controller.set_daily_feed_grams(float(v))
+	)
+	trochus_spin.value_changed.connect(func(_v): _update_cleanup_crew())
+	cerith_spin.value_changed.connect(func(_v): _update_cleanup_crew())
 	preset_opt.item_selected.connect(func(_i): _rebuild_tank())
 	overlay_opt.item_selected.connect(func(_i): _refresh_meshes())
 	bed_opt.item_selected.connect(func(_i): _refresh_meshes())
@@ -230,6 +271,11 @@ func _update_pump_flow() -> void:
 	telem_label.text = controller.get_telemetry()
 	_refresh_meshes()
 
+func _update_cleanup_crew() -> void:
+	telem_label.text = controller.set_cleanup_crew(int(trochus_spin.value), int(cerith_spin.value))
+	if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
+		controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
+
 func _rebuild_tank() -> void:
 	status_label.text = "Baking aquascape, LBM+Darcy flow, and 5-band PAR..."
 	var summary := controller.build_tank(
@@ -239,8 +285,11 @@ func _rebuild_tank() -> void:
 		clean_glass_toggle.button_pressed
 	)
 	status_label.text = summary
-	telem_label.text = controller.get_telemetry()
+	controller.set_daily_feed_grams(float(feed_slider.value))
+	telem_label.text = controller.set_cleanup_crew(int(trochus_spin.value), int(cerith_spin.value))
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000)
+	trochus_multimesh.multimesh = controller.build_trochus_multimesh()
+	cerith_multimesh.multimesh = controller.build_cerith_multimesh()
 	_refresh_meshes()
 
 func _target_light_multiplier() -> float:
@@ -256,6 +305,7 @@ func _apply_lighting(blend: float) -> void:
 	var lm := _current_light_m
 	_reef_shader_mat.set_shader_parameter("light_intensity", lm)
 	_pebble_shader_mat.set_shader_parameter("light_intensity", lm)
+	_snail_shader_mat.set_shader_parameter("light_intensity", lm)
 	_water_shader_mat.set_shader_parameter("light_intensity", lm)
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * lm if not surf_is_overlay else 0.0)
 	reef_spot_light.light_energy = 0.78 * lm
@@ -281,6 +331,10 @@ func _refresh_meshes() -> void:
 	_apply_lighting(1.0)
 
 	sand_pebbles_multimesh.visible = not surf_is_overlay
+	if sand_pebbles_multimesh.multimesh != null:
+		controller.update_sand_pebble_ecology(sand_pebbles_multimesh.multimesh)
+	if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
+		controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
 
 	surface_mesh_instance.mesh = controller.build_surface_mesh(
 		overlay_opt.selected,
@@ -328,6 +382,36 @@ func _update_legend() -> void:
 				legend_min.text = "0%"
 				legend_mid.text = "50%"
 				legend_max.text = "100%"
+			7:
+				legend_title.text = "Total Lower Algae Cover (%)"
+				legend_min.text = "0%"
+				legend_mid.text = "50%"
+				legend_max.text = "100%"
+			8:
+				legend_title.text = "Golden Diatoms Cover (%)"
+				legend_min.text = "0%"
+				legend_mid.text = "50%"
+				legend_max.text = "100%"
+			9:
+				legend_title.text = "Green Film/Turf Cover (%)"
+				legend_min.text = "0%"
+				legend_mid.text = "50%"
+				legend_max.text = "100%"
+			10:
+				legend_title.text = "Red Cyanobacteria Mat (%)"
+				legend_min.text = "0%"
+				legend_mid.text = "50%"
+				legend_max.text = "100%"
+			11:
+				legend_title.text = "Settled Benthic Detritus (g/m^2)"
+				legend_min.text = "0.0"
+				legend_mid.text = "2.0"
+				legend_max.text = "4.0+"
+			12:
+				legend_title.text = "Microfauna Pods Density"
+				legend_min.text = "0.0"
+				legend_mid.text = "0.5"
+				legend_max.text = "1.0"
 	elif bed_opt.selected != 0:
 		legend_panel.visible = true
 		match bed_opt.selected:
@@ -351,6 +435,11 @@ func _update_legend() -> void:
 				legend_min.text = "0.0 (Clean)"
 				legend_mid.text = "1.0"
 				legend_max.text = "2.0+ (Toxic)"
+			5:
+				legend_title.text = "Sand Bioturbation (1e-9 m^2/s)"
+				legend_min.text = "0.0"
+				legend_mid.text = "2.5"
+				legend_max.text = "5.0+"
 	elif streamlines_toggle.button_pressed or flow_toggle.button_pressed:
 		legend_panel.visible = true
 		legend_title.text = "3D Flow Speed (m/s, fixed scale)"
@@ -371,6 +460,10 @@ func _update_particles(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_update_particles(delta)
+	if _running_time and speed_opt.selected != 0:
+		controller.advance_snails(delta)
+		if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
+			controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
 	if _frames_until_shot > 0:
 		_frames_until_shot -= 1
 		if _frames_until_shot == 0 and _screenshot_path != "":
@@ -397,6 +490,9 @@ func _process(delta: float) -> void:
 				_refresh_meshes()
 		# Smoothly update LED, directional light, water, caustics & god-rays every frame (no jerky jumps!)
 		_apply_lighting(minf(delta * 8.0, 1.0))
+
+func _on_feed_pinch_pressed() -> void:
+	telem_label.text = controller.feed_pinch(0.10)
 
 func _on_step7d_pressed() -> void:
 	telem_label.text = controller.step_days(7.0)

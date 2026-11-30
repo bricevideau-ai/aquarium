@@ -12,6 +12,7 @@ varying vec3 v_world_norm;
 varying vec3 v_color;
 varying vec2 v_uv;
 varying vec2 v_uv2;
+varying vec4 v_eco;
 
 float hash31(vec3 p) {
 	p = fract(p * 0.1031);
@@ -263,6 +264,7 @@ void vertex() {
 	v_color = COLOR.rgb;
 	v_uv = UV;
 	v_uv2 = UV2;
+	v_eco = CUSTOM0;
 }
 
 void fragment() {
@@ -383,6 +385,37 @@ void fragment() {
 			float micro_ao = mix(0.68, 1.12, n_micro * 0.55 + n_grit * 0.45) * mix(0.35, 1.06, crevice_ao) * overhang_ao;
 			base_albedo = col * micro_ao;
 			rough = clamp(0.95 + (n_grit - 0.5) * 0.06, 0.88, 0.99);
+
+			// --- 2b. PHASE 3 LIVING BENTHIC ECOLOGY ON LIVE ROCK (Diatoms, Green Turf, Red Cyano, Detritus) ---
+			float eco_diat = clamp(v_eco.r, 0.0, 1.0);
+			float eco_turf = clamp(v_eco.g, 0.0, 1.0);
+			float eco_cyano = clamp(v_eco.b, 0.0, 1.0);
+			float eco_det = clamp(v_eco.a, 0.0, 1.0);
+
+			// Dusty grey-tan organic detritus floc settling in concave rock crevices
+			float det_pocket = smoothstep(0.16, 0.85, eco_det * (0.55 + 0.65 * (1.0 - crevice_ao))) * smoothstep(-0.15, 0.45, wn.y);
+			base_albedo = mix(base_albedo, vec3(0.11, 0.095, 0.065) * mix(0.65, 1.05, n_grit), det_pocket * 0.62);
+
+			// Golden-brown diatom film dusting sunlit rock shoulders
+			float diat_pat = fbm3(wp * 62.0 + vec3(3.2, -1.7, 4.9));
+			float diat_m = smoothstep(0.08, 0.55, eco_diat * (0.65 + 0.70 * diat_pat)) * smoothstep(-0.20, 0.45, wn.y);
+			vec3 diat_c = mix(vec3(0.20, 0.125, 0.032), vec3(0.35, 0.22, 0.065), n_micro) * micro_ao;
+			base_albedo = mix(base_albedo, diat_c, diat_m * 0.78);
+
+			// Velvety olive-moss filamentous green turf / hair algae on high-PAR nutrient-rich rock
+			float turf_strand = ridged_fbm3(wp * vec3(190.0, 95.0, 190.0) + vec3(0.0, n_macro * 3.0, 0.0));
+			float turf_clump = fbm3(wp * 42.0 + vec3(-4.1, 6.2, 2.5));
+			float turf_m = smoothstep(0.06, 0.42, eco_turf * (0.58 + 0.78 * turf_clump));
+			vec3 turf_c = mix(vec3(0.014, 0.046, 0.007), vec3(0.058, 0.132, 0.018), turf_strand * 0.65 + h_bulb * 0.35);
+			base_albedo = mix(base_albedo, turf_c * mix(0.65, 1.15, overhang_ao), turf_m * 0.90);
+			rough = mix(rough, 0.94, turf_m);
+
+			// Deep oxblood-maroon velvety cyanobacteria mat in stagnant detrital pockets (with glossy slime sheen)
+			float cy_sheet = fbm3(wp * 34.0 + vec3(7.4, -2.9, -5.1));
+			float cy_m = smoothstep(0.08, 0.38, eco_cyano * (0.62 + 0.75 * cy_sheet));
+			vec3 cy_c = mix(vec3(0.048, 0.003, 0.006), vec3(0.125, 0.010, 0.016), cy_sheet * 0.6 + n_grit * 0.4);
+			base_albedo = mix(base_albedo, cy_c, cy_m * 0.92);
+			rough = mix(rough, 0.42, cy_m);
 		} else if (mat_id < 1.5) {
 			// --- 3. 3D PARALLAX OCCLUSION MAPPED OVERLAPPING TUMBLED CORAL PEBBLES ---
 			// Taper POM depth smoothly near the 4 glass walls and at shallow angles to prevent edge swimming
@@ -429,8 +462,18 @@ void fragment() {
 			float pits = smoothstep(0.22, 0.45, noise3(vec3(cur_uv * 6.5, 2.3)));
 
 			vec3 g_col = biogenic_grain_color(hit.w, micro) * mix(0.84, 1.04, pits);
+			// Phase 3 benthic films on POM sand bed underlayer (matching the 3D instanced pebbles!)
+			float sand_eco_n = noise3(wp * 65.0);
+			float s_diat = smoothstep(0.06, 0.55, clamp(v_eco.r, 0.0, 1.0) * (0.70 + 0.60 * sand_eco_n));
+			float s_cy = smoothstep(0.08, 0.42, clamp(v_eco.b, 0.0, 1.0) * (0.72 + 0.55 * sand_eco_n));
+			float s_det = smoothstep(0.16, 0.85, clamp(v_eco.a, 0.0, 1.0));
+			g_col = mix(g_col, mix(vec3(0.24, 0.15, 0.042), vec3(0.38, 0.25, 0.08), micro), s_diat * 0.78);
+			g_col = mix(g_col, vec3(0.13, 0.11, 0.08), s_det * (1.0 - smoothstep(0.2, 0.8, hit.x)) * 0.65);
+			g_col = mix(g_col, mix(vec3(0.052, 0.003, 0.006), vec3(0.125, 0.010, 0.016), micro), s_cy * 0.92);
+
 			base_albedo = g_col * mix(0.10, 1.06, crevice_ao);
 			rough = mix(0.92, 0.50, smoothstep(0.25, 0.85, hit.x));
+			rough = mix(rough, 0.44, s_cy);
 			// Override normal directly with analytical 3D rounded coral-pebble dome normal!
 			vec3 p_norm = normalize(vec3(-hit.y * 1.45, 1.0, -hit.z * 1.45));
 			NORMAL = normalize((VIEW_MATRIX * vec4(p_norm, 0.0)).xyz);
@@ -483,7 +526,13 @@ void fragment() {
 			disc_col = mix(vec3(0.60, 0.57, 0.52), disc_col, cca_health);
 
 			base_albedo = mix(glass_bg, disc_col, spot_mask);
-			rough = mix(0.10, 0.74, spot_mask);
+			// Phase 3 diatom & green film haze on natural uncleaned back glass (grazed clean where Trochus roam!)
+			float bg_n = fbm3(vec3(gp * 38.0, 2.7));
+			float bg_diat = smoothstep(0.08, 0.65, clamp(v_eco.r, 0.0, 1.0) * (0.65 + 0.70 * bg_n));
+			float bg_turf = smoothstep(0.06, 0.55, clamp(v_eco.g, 0.0, 1.0) * (0.65 + 0.70 * bg_n));
+			base_albedo = mix(base_albedo, vec3(0.18, 0.12, 0.035), bg_diat * 0.42 * (1.0 - spot_mask * 0.6));
+			base_albedo = mix(base_albedo, vec3(0.05, 0.15, 0.025), bg_turf * 0.58 * (1.0 - spot_mask * 0.5));
+			rough = mix(0.10, 0.74, max(spot_mask, max(bg_diat * 0.5, bg_turf * 0.8)));
 			bump_h = spot_mask * (0.45 + beads * 0.55 + rim_outer * 0.25);
 			bump_scale = 0.0032;
 		}

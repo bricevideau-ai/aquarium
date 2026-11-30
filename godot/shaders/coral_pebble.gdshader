@@ -9,6 +9,7 @@ uniform float water_surface_y = 0.37;
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
 varying vec3 v_color;
+varying vec4 v_eco;
 
 float hash31(vec3 p) {
 	p = fract(p * 0.1031);
@@ -70,6 +71,7 @@ void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_norm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	v_color = COLOR.rgb;
+	v_eco = INSTANCE_CUSTOM;
 }
 
 void fragment() {
@@ -80,6 +82,24 @@ void fragment() {
 	float micro = noise3(wp * 680.0);
 	float pits = smoothstep(0.20, 0.44, noise3(wp * 420.0));
 	vec3 col = v_color * mix(0.84, 1.06, micro * 0.5 + pits * 0.5);
+
+	// Phase 3 living benthic films on real 3D coral pebbles (golden diatoms, red dead-zone cyano, organic detritus)
+	float up_face = smoothstep(-0.10, 0.65, wn.y);
+	float eco_n = noise3(wp * 85.0);
+	float diat = clamp(v_eco.r, 0.0, 1.0);
+	float cyano = clamp(v_eco.b, 0.0, 1.0);
+	float det = clamp(v_eco.a, 0.0, 1.0);
+	// Golden-amber diatom dusting on sunlit upper pebble faces (cleared cleanly along Cerith snail trails!)
+	float diat_mask = smoothstep(0.06, 0.58, diat * (0.72 + 0.55 * eco_n)) * up_face;
+	vec3 diat_col = mix(vec3(0.26, 0.16, 0.045), vec3(0.42, 0.27, 0.085), micro);
+	col = mix(col, diat_col, diat_mask * 0.80);
+	// Grey-tan organic detritus floc settling into pebble hollows
+	float det_mask = smoothstep(0.18, 0.85, det * (0.65 + 0.55 * (1.0 - up_face))) * 0.58;
+	col = mix(col, vec3(0.14, 0.12, 0.085), det_mask);
+	// Deep oxblood-maroon velvety cyanobacteria mat in stagnant overfed pockets
+	float cyano_mask = smoothstep(0.10, 0.46, cyano * (0.78 + 0.45 * eco_n)) * up_face;
+	vec3 cyano_col = mix(vec3(0.052, 0.003, 0.006), vec3(0.125, 0.010, 0.016), micro);
+	col = mix(col, cyano_col, cyano_mask * 0.92);
 
 	// Subtle underwater liquid caustics dancing on upward-facing crowns of the 3D pebbles
 	float depth = max(water_surface_y - wp.y, 0.0);

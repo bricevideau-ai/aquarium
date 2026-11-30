@@ -164,6 +164,7 @@ impl CcaState {
         light_cfg: &LightFixtureConfig,
         chem: &BulkChemState,
         bulk_temp_c: &[f32],
+        lower_algae_total: &[f32],
         glass_policy: GlassAlgaePolicy,
         hour_of_day: f32,
         dt_s: f32,
@@ -235,12 +236,19 @@ impl CcaState {
             }
 
             let tot_prev: f32 = (0..N_CCA_MORPHS).map(|m| prev_cover[m * n + i]).sum();
-            let free_space = (1.0 - tot_prev).clamp(0.0, 1.0);
+            let algae_cov = lower_algae_total.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+            // Lower algae (turf / cyano mats) compete for benthic space & shade calcifying CCA
+            let algal_shade = (1.0 - 0.72 * algae_cov).clamp(0.12, 1.0);
+            let free_space = (1.0 - tot_prev - 0.65 * algae_cov).clamp(0.0, 1.0);
             let is_glass = mat != PatchMaterial::LiveRock;
 
             let mut patch_calc_mol = 0.0_f32;
             let mut patch_photo_mol = 0.0_f32;
-            let mut bleach_stress = 0.0_f32;
+            let mut bleach_stress = if algae_cov > 0.65 {
+                (algae_cov - 0.65) * 0.45
+            } else {
+                0.0
+            };
 
             for m in 0..N_CCA_MORPHS {
                 let spec = &MORPH_SPECS[m];
@@ -262,6 +270,7 @@ impl CcaState {
                 let substrate_mult = if is_glass { spec.glass_factor } else { 1.0 };
                 let g_rate = spec.max_growth_per_day
                     * f_light
+                    * algal_shade
                     * f_flow
                     * f_calc
                     * f_nut

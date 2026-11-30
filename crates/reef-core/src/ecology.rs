@@ -1,0 +1,1182 @@
+//! Phase 3: Feeding, Shear-Driven Detritus Dynamics, 3-Guild Lower Algae Succession,
+//! Microfauna/Meiofauna Bioturbation, and Discrete Grazing Snails on the 2D Surface Patch Graph.
+
+use reef_kernels::chem::{
+    SP_DIC, SP_DOC, SP_H2S, SP_NO3, SP_O2, SP_PO4, SP_TAN,
+};
+use reef_kernels::ecology::{
+    bioturbation_diffusivity_m2_s, detritus_resuspension_per_day, detritus_settling_factor,
+    eval_patch_algae_rates, DetritusParams, ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF, N_ALGAE_TYPES,
+};
+use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::{idx_2d, idx_sand, PatchMaterial};
+use reef_procgen::{BakedAquascape, JaubertBedConfig};
+
+use crate::cca::CcaState;
+use crate::chemistry::BulkChemState;
+use crate::config::{
+    CleanupCrewConfig, FeedingConfig, GlassAlgaePolicy, LightFixtureConfig, PanePolicy,
+};
+use crate::flow::FlowFieldCache;
+use crate::light::LightFieldCache;
+use crate::percolation::SandBedChemState;
+
+/// Discrete clean-up crew snail species navigating the 2D `SurfacePatchGraph`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnailSpecies {
+    /// Banded *Trochus* top-shell: rock & natural back-glass herbivore (grazes diatoms & green turf).
+    Trochus,
+    /// *Cerithium* / *Nassarius*-like sand snail: sand-bed detritivore & diatom grazer driving local bioturbation.
+    Cerith,
+}
+
+/// Discrete macro-invertebrate grazer navigating CSR surface patch edges in 3D world space.
+#[derive(Clone, Debug)]
+pub struct SnailAgent {
+    pub id: u32,
+    pub species: SnailSpecies,
+    pub patch_idx: usize,
+    pub target_patch_idx: usize,
+    pub last_patch_idx: usize,
+    /// Smooth interpolation `[0..1]` along the edge from `patch_idx` to `target_patch_idx`.
+    pub edge_progress: f32,
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    pub heading: [f32; 3],
+    pub shell_scale: f32,
+    /// Metabolic energy reserve (`0..1`).
+    pub energy: f32,
+    /// Physiological vigor (`0..1`).
+    pub health: f32,
+    pub alive: bool,
+    rng_state: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EcologyTelemetry {
+    pub daily_feed_grams: f32,
+    pub suspended_detritus_mg: f32,
+    pub mean_detritus_g_m2: f32,
+    pub silicate_umol_l: f32,
+    pub diatom_cover_pct: f32,
+    pub turf_cover_pct: f32,
+    pub cyano_cover_pct: f32,
+    pub mean_pods_density: f32,
+    pub mean_infauna_density: f32,
+    pub mean_bioturbation_e9: f32,
+    pub trochus_alive: usize,
+    pub cerith_alive: usize,
+    pub mean_snail_health: f32,
+}
+
+/// Complete Phase 3 ecological state coupled to Phase 1 flow/light and Phase 2 chemistry/CCA.
+#[derive(Clone, Debug)]
+pub struct EcologyState {
+    pub n_patches: usize,
+    pub nx: usize,
+    pub nz: usize,
+    /// Suspended particulate organic matter in open water (`g` dry mass).
+    pub suspended_detritus_g: f32,
+    /// Dissolved reactive silicate (`umol/L`) governing diatom blooms.
+    pub silicate_umol_l: f32,
+    /// Settled benthic organic detritus per surface patch (`g/m^2`).
+    pub detritus_g_m2: Vec<f32>,
+    /// Flat SoA lower algae fractional cover (`algae_type * n_patches + patch_idx`, `0..1`).
+    pub algae_cover: Vec<f32>,
+    /// Cached sum of lower algae cover (`Diatom + Turf + Cyano`, `0..1`).
+    pub algae_total: Vec<f32>,
+    /// Optical shading index on underlying CCA (`0.20 * Diatom + 0.85 * Turf + 0.85 * Cyano`).
+    /// Thin translucent diatom films barely shade CCA, whereas thick turf & cyano mats smother it.
+    pub cca_shade_index: Vec<f32>,
+    /// Epiphytic microfauna (copepods/amphipods) normalized density per patch (`0..1`).
+    pub pods_density: Vec<f32>,
+    /// Sand-bed meiofauna (polychaetes/nematodes/micro-crustaceans) per `(ix, iz)` column (`0..1`).
+    pub infauna_density: Vec<f32>,
+    /// Transient burrowing bioturbation impulse per `(ix, iz)` column from sand-patrolling snails.
+    pub snail_stir: Vec<f32>,
+    /// Discrete grazing snails crawling on the `SurfacePatchGraph`.
+    pub snails: Vec<SnailAgent>,
+    pub detritus_params: DetritusParams,
+    pub cumulative_feed_g: f64,
+    pub cumulative_grazed_m2: f64,
+    next_snail_id: u32,
+}
+
+impl EcologyState {
+    pub fn new(
+        baked: &BakedAquascape,
+        feeding: FeedingConfig,
+        crew: CleanupCrewConfig,
+        seed: u64,
+    ) -> Self {
+        let n = baked.patches.len();
+        let nx = baked.bulk_dims.nx as usize;
+        let nz = baked.bulk_dims.nz as usize;
+
+        let mut detritus_g_m2 = vec![0.0_f32; n];
+        let mut algae_cover = vec![0.0_f32; N_ALGAE_TYPES * n];
+        let mut algae_total = vec![0.0_f32; n];
+        let mut pods_density = vec![0.0_f32; n];
+
+        for i in 0..n {
+            let mat = PatchMaterial::from_u8(baked.patches.material[i]);
+            let h = hash_u32((i as u32).wrapping_mul(1_664_525) ^ (seed as u32).wrapping_add(73));
+            let r = (h & 0xffff) as f32 / 65535.0;
+            match mat {
+                PatchMaterial::LiveRock => {
+                    // Live rock brings starter dormant algal spores, trace biofilm, and cryptic pods
+                    detritus_g_m2[i] = 0.08 + 0.12 * r;
+                    pods_density[i] = 0.14 + 0.12 * r;
+                    if r < 0.08 {
+                        algae_cover[ALGAE_DIATOM * n + i] = 0.015;
+                        algae_total[i] += 0.015;
+                    }
+                    if r > 0.94 {
+                        algae_cover[ALGAE_TURF * n + i] = 0.010;
+                        algae_total[i] += 0.010;
+                    }
+                }
+                PatchMaterial::SandTop => {
+                    detritus_g_m2[i] = 0.05 + 0.08 * r;
+                    pods_density[i] = 0.06 + 0.05 * r;
+                    if r < 0.06 {
+                        algae_cover[ALGAE_DIATOM * n + i] = 0.015;
+                        algae_total[i] += 0.015;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Seed modest starter live-sand meiofauna in open sand columns
+        let mut infauna_density = vec![0.0_f32; nx * nz];
+        for col in 0..(nx * nz) {
+            if baked.sand_open_fraction[col] > 0.10 {
+                infauna_density[col] = 0.18;
+            }
+        }
+
+        let mut state = Self {
+            n_patches: n,
+            nx,
+            nz,
+            suspended_detritus_g: 0.015,
+            silicate_umol_l: feeding.initial_silicate_umol_l.max(0.0),
+            detritus_g_m2,
+            algae_cover,
+            algae_total,
+            cca_shade_index: vec![0.0_f32; n],
+            pods_density,
+            infauna_density,
+            snail_stir: vec![0.0_f32; nx * nz],
+            snails: Vec::new(),
+            detritus_params: DetritusParams::default(),
+            cumulative_feed_g: 0.0,
+            cumulative_grazed_m2: 0.0,
+            next_snail_id: 1,
+        };
+        state.set_snail_counts(crew.trochus_count, crew.cerith_count, baked, seed);
+        state
+    }
+
+    #[inline]
+    pub fn algae_slice(&self, kind: usize) -> &[f32] {
+        &self.algae_cover[kind * self.n_patches..(kind + 1) * self.n_patches]
+    }
+
+    /// Add an interactive feeding pinch (`grams` dry food) directly into the suspended organic pool.
+    pub fn add_feed_pinch(&mut self, grams: f32) {
+        let g = grams.clamp(0.0, 5.0);
+        self.suspended_detritus_g += g;
+        self.cumulative_feed_g += g as f64;
+        // Trace marine food silicate contribution (~0.4 umol/L per gram in 76L)
+        self.silicate_umol_l = (self.silicate_umol_l + g * 0.45).min(40.0);
+    }
+
+    /// Live-adjust Trochus and Cerith clean-up crew counts without resetting tank simulation state.
+    pub fn set_snail_counts(
+        &mut self,
+        target_trochus: usize,
+        target_cerith: usize,
+        baked: &BakedAquascape,
+        seed: u64,
+    ) {
+        let adjust_species = |snails: &mut Vec<SnailAgent>,
+                              next_id: &mut u32,
+                              species: SnailSpecies,
+                              target: usize| {
+            let current = snails
+                .iter()
+                .filter(|s| s.species == species && s.alive)
+                .count();
+            if current > target {
+                let mut to_remove = current - target;
+                for i in (0..snails.len()).rev() {
+                    if to_remove == 0 {
+                        break;
+                    }
+                    if snails[i].species == species {
+                        snails.remove(i);
+                        to_remove -= 1;
+                    }
+                }
+            } else if current < target {
+                let candidates: Vec<usize> = (0..baked.patches.len())
+                    .filter(|&i| {
+                        let mat = PatchMaterial::from_u8(baked.patches.material[i]);
+                        let ny = baked.patches.norm_y[i];
+                        let py = baked.patches.pos_y[i];
+                        match species {
+                            SnailSpecies::Trochus => {
+                                mat == PatchMaterial::LiveRock && ny > -0.15 && py > 0.12
+                            }
+                            SnailSpecies::Cerith => {
+                                mat == PatchMaterial::SandTop
+                                    && baked.patches.pos_x[i] > 0.04
+                                    && baked.patches.pos_x[i] < 0.56
+                                    && baked.patches.pos_z[i] > 0.04
+                                    && baked.patches.pos_z[i] < 0.36
+                            }
+                        }
+                    })
+                    .collect();
+
+                if !candidates.is_empty() {
+                    let add_n = target - current;
+                    for k in 0..add_n {
+                        let id = *next_id;
+                        *next_id += 1;
+                        let h = hash_u32(
+                            id.wrapping_mul(2_654_435_761)
+                                ^ (seed as u32)
+                                ^ ((k as u32).wrapping_mul(97)),
+                        );
+                        let p_idx = candidates[(h as usize) % candidates.len()];
+                        let pos = [
+                            baked.patches.pos_x[p_idx],
+                            baked.patches.pos_y[p_idx],
+                            baked.patches.pos_z[p_idx],
+                        ];
+                        let normal = [
+                            baked.patches.norm_x[p_idx],
+                            baked.patches.norm_y[p_idx],
+                            baked.patches.norm_z[p_idx],
+                        ];
+                        let scale = 0.86 + ((h >> 8) & 0xff) as f32 / 255.0 * 0.30;
+                        let heading = tangent_from_normal(normal, h);
+                        snails.push(SnailAgent {
+                            id,
+                            species,
+                            patch_idx: p_idx,
+                            target_patch_idx: p_idx,
+                            last_patch_idx: p_idx,
+                            edge_progress: 0.0,
+                            pos,
+                            normal,
+                            heading,
+                            shell_scale: scale,
+                            energy: 0.80,
+                            health: 0.96,
+                            alive: true,
+                            rng_state: h ^ 0x9e37_79b9,
+                        });
+                    }
+                }
+            }
+        };
+
+        adjust_species(&mut self.snails, &mut self.next_snail_id, SnailSpecies::Trochus, target_trochus);
+        adjust_species(&mut self.snails, &mut self.next_snail_id, SnailSpecies::Cerith, target_cerith);
+    }
+
+    #[inline]
+    fn is_patch_allowed_algae(mat: PatchMaterial, policy: GlassAlgaePolicy) -> bool {
+        match mat {
+            PatchMaterial::LiveRock | PatchMaterial::SandTop => true,
+            PatchMaterial::GlassFront => policy.front == PanePolicy::Natural,
+            PatchMaterial::GlassBack => policy.back == PanePolicy::Natural,
+            PatchMaterial::GlassLeft => policy.left == PanePolicy::Natural,
+            PatchMaterial::GlassRight => policy.right == PanePolicy::Natural,
+        }
+    }
+
+    #[inline]
+    fn is_patch_walkable(
+        species: SnailSpecies,
+        mat: PatchMaterial,
+        policy: GlassAlgaePolicy,
+    ) -> bool {
+        match species {
+            SnailSpecies::Trochus => {
+                mat == PatchMaterial::LiveRock
+                    || (mat == PatchMaterial::GlassBack && policy.back == PanePolicy::Natural)
+            }
+            SnailSpecies::Cerith => mat == PatchMaterial::SandTop,
+        }
+    }
+
+    /// Smooth real-time visual crawl along `SurfacePatchGraph` edges (called every frame at 60 FPS
+    /// so snails glide visibly across the bulbous coral rocks, back glass, and coral pebbles).
+    pub fn advance_snails_visual(
+        &mut self,
+        baked: &BakedAquascape,
+        policy: GlassAlgaePolicy,
+        dt_real_s: f32,
+    ) {
+        let dt = dt_real_s.clamp(0.0, 0.08);
+        if dt <= 0.0 {
+            return;
+        }
+        let n = self.n_patches;
+        let patches = &baked.patches;
+
+        for snail in &mut self.snails {
+            if !snail.alive {
+                continue;
+            }
+            // Realistic reef snail crawl speed (~3.5 mm/s -> ~0.45 patches/sec)
+            let speed_patches_s = (0.35 + 0.25 * snail.health)
+                * match snail.species {
+                    SnailSpecies::Trochus => 1.0,
+                    SnailSpecies::Cerith => 1.15,
+                };
+
+            if snail.target_patch_idx == snail.patch_idx {
+                snail.target_patch_idx = pick_next_snail_patch(
+                    snail.species,
+                    snail.patch_idx,
+                    snail.last_patch_idx,
+                    &mut snail.rng_state,
+                    baked,
+                    policy,
+                    &self.algae_cover,
+                    &self.detritus_g_m2,
+                    n,
+                );
+                snail.edge_progress = 0.0;
+            }
+
+            snail.edge_progress += speed_patches_s * dt;
+            if snail.edge_progress >= 1.0 {
+                snail.edge_progress -= 1.0;
+                snail.last_patch_idx = snail.patch_idx;
+                snail.patch_idx = snail.target_patch_idx;
+                snail.target_patch_idx = pick_next_snail_patch(
+                    snail.species,
+                    snail.patch_idx,
+                    snail.last_patch_idx,
+                    &mut snail.rng_state,
+                    baked,
+                    policy,
+                    &self.algae_cover,
+                    &self.detritus_g_m2,
+                    n,
+                );
+            }
+
+            let a = snail.patch_idx;
+            let b = snail.target_patch_idx;
+            let t = snail.edge_progress.clamp(0.0, 1.0);
+
+            let pa = [patches.pos_x[a], patches.pos_y[a], patches.pos_z[a]];
+            let pb = [patches.pos_x[b], patches.pos_y[b], patches.pos_z[b]];
+            let na = [patches.norm_x[a], patches.norm_y[a], patches.norm_z[a]];
+            let nb = [patches.norm_x[b], patches.norm_y[b], patches.norm_z[b]];
+
+            snail.pos = [
+                pa[0] + (pb[0] - pa[0]) * t,
+                pa[1] + (pb[1] - pa[1]) * t,
+                pa[2] + (pb[2] - pa[2]) * t,
+            ];
+            let nn = [
+                na[0] + (nb[0] - na[0]) * t,
+                na[1] + (nb[1] - na[1]) * t,
+                na[2] + (nb[2] - na[2]) * t,
+            ];
+            let nlen = (nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]).sqrt().max(1e-5);
+            snail.normal = [nn[0] / nlen, nn[1] / nlen, nn[2] / nlen];
+
+            let dir = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+            let proj = dir[0] * snail.normal[0] + dir[1] * snail.normal[1] + dir[2] * snail.normal[2];
+            let tx = dir[0] - proj * snail.normal[0];
+            let ty = dir[1] - proj * snail.normal[1];
+            let tz = dir[2] - proj * snail.normal[2];
+            let tlen = (tx * tx + ty * ty + tz * tz).sqrt();
+            if tlen > 1e-4 {
+                let target_h = [tx / tlen, ty / tlen, tz / tlen];
+                // Smooth heading turn so shell never snaps abruptly
+                let blend = (dt * 6.0).min(1.0);
+                let hx = snail.heading[0] + (target_h[0] - snail.heading[0]) * blend;
+                let hy = snail.heading[1] + (target_h[1] - snail.heading[1]) * blend;
+                let hz = snail.heading[2] + (target_h[2] - snail.heading[2]) * blend;
+                let hlen = (hx * hx + hy * hy + hz * hz).sqrt().max(1e-5);
+                snail.heading = [hx / hlen, hy / hlen, hz / hlen];
+            }
+        }
+    }
+
+    /// Advance Phase 3 detritus transport & mineralization, lower algae succession,
+    /// microfauna/meiofauna bioturbation, and discrete snail grazing/excretion by `dt_s`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(
+        &mut self,
+        baked: &BakedAquascape,
+        bed: &JaubertBedConfig,
+        flow: &FlowFieldCache,
+        light: &LightFieldCache,
+        light_cfg: &LightFixtureConfig,
+        feeding: FeedingConfig,
+        glass_policy: GlassAlgaePolicy,
+        chem: &BulkChemState,
+        sand_chem: &mut SandBedChemState,
+        cca: &CcaState,
+        bulk_temp_c: &[f32],
+        hour_of_day: f32,
+        dt_s: f32,
+        out_bulk_flux_mol: &mut [f32],
+    ) {
+        let n = self.n_patches;
+        let n_bulk = chem.bulk_dims.len();
+        let dt_days = (dt_s / 86_400.0).max(0.0);
+        if dt_days <= 0.0 {
+            return;
+        }
+        let light_mult = light_cfg.photoperiod.intensity_at_hour(hour_of_day);
+        let dp = self.detritus_params;
+        let patches = &baked.patches;
+
+        // ------------------------------------------------------------------
+        // 1. Feeding input -> Suspended Particulate Organic Matter (SPOM)
+        // ------------------------------------------------------------------
+        let feed_g = feeding.daily_feed_grams.max(0.0) * dt_days;
+        if feed_g > 0.0 {
+            self.suspended_detritus_g += feed_g;
+            self.cumulative_feed_g += feed_g as f64;
+            // Trace food silicate replenishment
+            self.silicate_umol_l = (self.silicate_umol_l + feed_g * 0.45).min(40.0);
+        }
+
+        // Compute shear-weighted settling capacities across upward-facing patches
+        let mut settle_w = vec![0.0_f32; n];
+        let mut sum_settle_w = 0.0_f64;
+        for i in 0..n {
+            let mat = PatchMaterial::from_u8(patches.material[i]);
+            if !matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) {
+                continue;
+            }
+            let sf = detritus_settling_factor(
+                patches.norm_y[i],
+                flow.patch_wall_shear_pa[i],
+                dp.tau_deposit_pa,
+            );
+            let w = sf * patches.area_m2[i];
+            settle_w[i] = w;
+            sum_settle_w += w as f64;
+        }
+
+        // Exponential settling from suspended pool onto low-shear patches
+        // (faster settling when more quiet area exists; high-flow tanks keep more in suspension)
+        let settle_rate_per_day = (sum_settle_w as f32 * 22.0).clamp(0.4, 9.0);
+        let settle_frac = 1.0 - (-settle_rate_per_day * dt_days).exp();
+        let settled_total_g = self.suspended_detritus_g * settle_frac;
+        self.suspended_detritus_g = (self.suspended_detritus_g - settled_total_g).max(0.0);
+
+        if settled_total_g > 0.0 && sum_settle_w > 1e-8 {
+            let inv_w = 1.0 / sum_settle_w as f32;
+            for i in 0..n {
+                let w = settle_w[i];
+                if w > 0.0 {
+                    let area = patches.area_m2[i].max(1e-6);
+                    let mass_i = settled_total_g * (w * inv_w);
+                    self.detritus_g_m2[i] = (self.detritus_g_m2[i] + mass_i / area).min(25.0);
+                }
+            }
+        }
+
+        // Water-column mineralization of suspended particulates (keeps high-flow tanks mass-conserving)
+        let susp_min_frac = 1.0 - (-dp.k_mineral_per_day * 1.4 * dt_days).exp();
+        let susp_min_g = self.suspended_detritus_g * susp_min_frac;
+        if susp_min_g > 1e-9 {
+            self.suspended_detritus_g -= susp_min_g;
+            let mut fluid_cells = 0usize;
+            for &ff in &flow.bulk_fluid_frac {
+                if ff > 0.25 {
+                    fluid_cells += 1;
+                }
+            }
+            if fluid_cells > 0 {
+                let per_cell = susp_min_g / fluid_cells as f32;
+                let d_doc = per_cell * dp.mol_c_per_g * dp.doc_yield_frac;
+                let d_dic = per_cell * dp.mol_c_per_g * (1.0 - dp.doc_yield_frac);
+                let d_tan = per_cell * dp.mol_n_per_g;
+                let d_po4 = per_cell * dp.mol_p_per_g;
+                for (bidx, &ff) in flow.bulk_fluid_frac.iter().enumerate() {
+                    if ff > 0.25 {
+                        out_bulk_flux_mol[SP_DOC * n_bulk + bidx] += d_doc;
+                        out_bulk_flux_mol[SP_DIC * n_bulk + bidx] += d_dic;
+                        out_bulk_flux_mol[SP_O2 * n_bulk + bidx] -= d_dic;
+                        out_bulk_flux_mol[SP_TAN * n_bulk + bidx] += d_tan;
+                        out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] += d_po4;
+                    }
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // 2. Patch-level Detritus Resuspension/Mineralization, Lower Algae & Pods
+        // ------------------------------------------------------------------
+        let prev_algae = self.algae_cover.clone();
+        let mut next_algae = self.algae_cover.clone();
+        let mut total_diatom_si_uptake_mol = 0.0_f64;
+
+        // Track per-column sand-top organic food for meiofauna
+        let mut col_sand_food = vec![0.0_f32; self.nx * self.nz];
+        let mut col_sand_cnt = vec![0u32; self.nx * self.nz];
+        let dx_b = baked.bulk_dims.dx;
+
+        for i in 0..n {
+            let mat = PatchMaterial::from_u8(patches.material[i]);
+            let bidx = patches.bulk_cell_idx[i] as usize;
+            let area = patches.area_m2[i].max(1e-6);
+            let temp = bulk_temp_c[bidx];
+            let o2 = chem.conc[SP_O2 * n_bulk + bidx];
+            let din = chem.conc[SP_TAN * n_bulk + bidx] + chem.conc[SP_NO3 * n_bulk + bidx];
+            let po4 = chem.conc[SP_PO4 * n_bulk + bidx];
+            let h2s = chem.conc[SP_H2S * n_bulk + bidx];
+            let shear = flow.patch_wall_shear_pa[i];
+            let dbl = flow.patch_dbl_thickness_m[i];
+
+            // 2a. Detritus resuspension & microbial/microfauna mineralization
+            if self.detritus_g_m2[i] > 1e-6 {
+                let resusp_r = detritus_resuspension_per_day(shear, dp.tau_resuspend_pa);
+                if resusp_r > 0.0 {
+                    let f_res = 1.0 - (-resusp_r * dt_days).exp();
+                    let moved_g = self.detritus_g_m2[i] * f_res * area;
+                    self.detritus_g_m2[i] *= 1.0 - f_res;
+                    self.suspended_detritus_g += moved_g;
+                }
+                let q10_t = 1.07_f32.powf((temp - 25.5).clamp(-10.0, 10.0));
+                let pod_boost = 1.0 + 0.85 * self.pods_density[i];
+                let min_r = dp.k_mineral_per_day * q10_t * pod_boost;
+                let f_min = 1.0 - (-min_r * dt_days).exp();
+                let min_g = self.detritus_g_m2[i] * f_min * area;
+                self.detritus_g_m2[i] *= 1.0 - f_min;
+
+                let d_doc = min_g * dp.mol_c_per_g * dp.doc_yield_frac;
+                let d_dic = min_g * dp.mol_c_per_g * (1.0 - dp.doc_yield_frac);
+                let d_tan = min_g * dp.mol_n_per_g;
+                // Aragonite CaCO3 crystal surfaces naturally adsorb/co-precipitate part of benthic
+                // remineralized PO4 (Millero et al. 2001), saturating under heavy overfeeding
+                let arag_p_bind = if matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) {
+                    0.60 / (1.0 + (po4 / 0.003).powi(2))
+                } else {
+                    0.0
+                };
+                let d_po4 = min_g * dp.mol_p_per_g * (1.0 - arag_p_bind);
+                out_bulk_flux_mol[SP_DOC * n_bulk + bidx] += d_doc;
+                out_bulk_flux_mol[SP_DIC * n_bulk + bidx] += d_dic;
+                out_bulk_flux_mol[SP_O2 * n_bulk + bidx] -= d_dic;
+                out_bulk_flux_mol[SP_TAN * n_bulk + bidx] += d_tan;
+                out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] += d_po4;
+            }
+
+            // Reversible CaCO3-aragonite phosphate surface sorption (keeps lightly fed Jaubert
+            // reefs oligotrophic at ~0.03-0.08 mg/L PO4; saturates cleanly under heavy overfeeding!)
+            if matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) && po4 > 0.00035 {
+                let excess_p = (po4 - 0.00035).min(0.0020);
+                let p_adsorb = area * excess_p * 0.018 * dt_days;
+                out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] -= p_adsorb;
+            }
+
+            // 2b. Lower Algae Succession (Diatoms, Green Turf, Red Cyano)
+            if !Self::is_patch_allowed_algae(mat, glass_policy) {
+                for a in 0..N_ALGAE_TYPES {
+                    next_algae[a * n + i] = 0.0;
+                }
+                self.algae_total[i] = 0.0;
+                self.pods_density[i] = 0.0;
+                continue;
+            }
+
+            let peak_par = light.peak_patch_par[i];
+            let red_band = light.peak_patch_band[4 * n + i];
+            let blue_band = light.peak_patch_band[1 * n + i];
+            let red_blue_ratio = red_band / (blue_band + 1.0);
+            let is_sand = mat == PatchMaterial::SandTop;
+            let is_glass = !matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop);
+
+            let rates = eval_patch_algae_rates(
+                peak_par,
+                red_blue_ratio,
+                light_mult,
+                din,
+                po4,
+                self.silicate_umol_l,
+                self.detritus_g_m2[i],
+                shear,
+                dbl,
+                temp,
+                is_sand,
+                is_glass,
+            );
+
+            let cca_c = cca.total_cover[i];
+            let prev_alg_sum =
+                prev_algae[ALGAE_DIATOM * n + i] + prev_algae[ALGAE_TURF * n + i] + prev_algae[ALGAE_CYANO * n + i];
+            // Healthy dense CCA resists colonization somewhat, while bare rock/sand is wide open;
+            // vigorous turf & cyano can partially overgrow CCA under eutrophication!
+            let open_space_diat = (1.0 - prev_alg_sum - 0.70 * cca_c).clamp(0.0, 1.0);
+            let open_space_overgrow = (1.0 - prev_alg_sum - 0.30 * cca_c).clamp(0.0, 1.0);
+
+            let mut patch_o2_mol = 0.0_f32;
+            let mut patch_biomass_growth_g = 0.0_f32;
+
+            for a in 0..N_ALGAE_TYPES {
+                let c_a = prev_algae[a * n + i];
+                let g = rates.growth_per_day[a];
+                let l = rates.loss_per_day[a];
+                let space = if a == ALGAE_DIATOM {
+                    open_space_diat
+                } else {
+                    open_space_overgrow
+                };
+
+                // Local logistic expansion
+                let mut dc = c_a * g * space * dt_days;
+
+                // CSR neighbor vegetative/mat spread
+                if space > 0.02 && g > 0.015 {
+                    let mut nbr_sum = 0.0_f32;
+                    let mut nbr_cnt = 0u32;
+                    for &nb in patches.neighbors(i) {
+                        let nb_i = nb as usize;
+                        if PatchMaterial::from_u8(patches.material[nb_i]) == mat {
+                            nbr_sum += prev_algae[a * n + nb_i];
+                            nbr_cnt += 1;
+                        }
+                    }
+                    if nbr_cnt > 0 && nbr_sum > 0.02 {
+                        let spread_k = match a {
+                            ALGAE_DIATOM => 0.45,
+                            ALGAE_TURF => 0.55,
+                            _ => 0.70, // cyano mats creep rapidly across stagnant patches
+                        };
+                        dc += spread_k * (nbr_sum / nbr_cnt as f32) * g * space * dt_days;
+                    }
+                }
+
+                // Waterborne spore/filament colonization when local niche is strongly favorable
+                if c_a < 0.03 && space > 0.30 && g > 0.035 {
+                    let h = hash_u32((i as u32).wrapping_mul(747_796_405) ^ ((a as u32) * 313));
+                    let seed_bias = (h & 0xffff) as f32 / 65535.0;
+                    if seed_bias < 0.30 {
+                        dc += 0.035 * g * space * dt_days;
+                    }
+                }
+
+                // Natural senescence + microfauna grazing on diatoms
+                let pod_graze = if a == ALGAE_DIATOM {
+                    0.18 * self.pods_density[i]
+                } else if a == ALGAE_TURF {
+                    0.025 * self.pods_density[i]
+                } else {
+                    0.01 * self.pods_density[i]
+                };
+                let loss_dc = c_a * (l + pod_graze) * dt_days;
+                let net_dc = dc - loss_dc;
+                let new_c = (c_a + net_dc).clamp(0.0, 1.0);
+                next_algae[a * n + i] = new_c;
+
+                // Biomass density per 100% cover (`g dry mass / m^2`)
+                let dry_g_per_m2 = match a {
+                    ALGAE_DIATOM => 1.8,
+                    ALGAE_TURF => 7.5,
+                    _ => 4.2,
+                };
+                if dc > 0.0 {
+                    let dg = dc * area * dry_g_per_m2;
+                    patch_biomass_growth_g += dg;
+                    if a == ALGAE_DIATOM {
+                        // Diatom opal frustule stoichiometry (~1:1 Si:N molar -> ~0.0055 mol Si / g)
+                        total_diatom_si_uptake_mol += (dg * 0.0055) as f64;
+                    }
+                }
+                if loss_dc > 0.0 && matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) {
+                    // Senesced algae returns ~65% to local benthic detritus
+                    self.detritus_g_m2[i] =
+                        (self.detritus_g_m2[i] + loss_dc * dry_g_per_m2 * 0.65).min(25.0);
+                }
+                if c_a > 0.005 {
+                    patch_o2_mol += c_a * area * rates.net_o2_mol_m2_day[a] * dt_days;
+                }
+            }
+
+            // Clamp combined lower algae cover to 1.0
+            let sum_a = next_algae[ALGAE_DIATOM * n + i]
+                + next_algae[ALGAE_TURF * n + i]
+                + next_algae[ALGAE_CYANO * n + i];
+            if sum_a > 1.0 {
+                let inv = 1.0 / sum_a;
+                for a in 0..N_ALGAE_TYPES {
+                    next_algae[a * n + i] *= inv;
+                }
+            }
+            self.algae_total[i] = sum_a.min(1.0);
+            self.cca_shade_index[i] = (0.20 * next_algae[ALGAE_DIATOM * n + i]
+                + 0.85 * next_algae[ALGAE_TURF * n + i]
+                + 0.85 * next_algae[ALGAE_CYANO * n + i])
+                .clamp(0.0, 1.0);
+
+            // Couple lower algae photosynthesis & Redfield nutrient assimilation into bulk chemistry
+            if patch_o2_mol.abs() > 1e-12 {
+                out_bulk_flux_mol[SP_O2 * n_bulk + bidx] += patch_o2_mol;
+                out_bulk_flux_mol[SP_DIC * n_bulk + bidx] -= patch_o2_mol;
+            }
+            if patch_biomass_growth_g > 1e-9 {
+                let n_req = patch_biomass_growth_g * dp.mol_n_per_g * 0.70;
+                let p_req = patch_biomass_growth_g * dp.mol_p_per_g * 0.70;
+                out_bulk_flux_mol[SP_NO3 * n_bulk + bidx] -= n_req;
+                out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] -= p_req;
+            }
+
+            // 2c. Epiphytic Microfauna (Copepods & Amphipods)
+            if matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) {
+                let food = (self.detritus_g_m2[i] * 0.5 + next_algae[ALGAE_DIATOM * n + i] * 1.4)
+                    .clamp(0.0, 2.0);
+                let shelter = if mat == PatchMaterial::LiveRock { 1.0 } else { 0.55 }
+                    / (1.0 + (shear / 0.015).powi(2));
+                let env_ok = (o2 / (0.06 + o2)) / (1.0 + (h2s / 0.005).powi(2));
+                let target_pods = (0.10 + 0.85 * (food / (0.45 + food))) * shelter * env_ok;
+                let p_cur = self.pods_density[i];
+                let p_rate = 0.22 * dt_days;
+                self.pods_density[i] = (p_cur + (target_pods - p_cur) * p_rate.min(0.6)).clamp(0.01, 1.0);
+
+                if mat == PatchMaterial::SandTop {
+                    let ix = ((patches.pos_x[i] / dx_b).floor() as isize).clamp(0, self.nx as isize - 1) as usize;
+                    let iz = ((patches.pos_z[i] / dx_b).floor() as isize).clamp(0, self.nz as isize - 1) as usize;
+                    let col = idx_2d(ix, iz, self.nx);
+                    col_sand_food[col] += self.detritus_g_m2[i] + next_algae[ALGAE_DIATOM * n + i] * 1.5;
+                    col_sand_cnt[col] += 1;
+                }
+            }
+        }
+        self.algae_cover = next_algae;
+
+        // Update dissolved reactive silicate (76 L net reef volume)
+        let si_drop_umol_l = (total_diatom_si_uptake_mol as f32 / 0.076) * 1e3; // mol / m^3 -> mmol/m^3 = umol/L
+        // Gentle slow baseline dissolution/recycling (~0.08 umol/L/day) so trace diatoms can still exist
+        self.silicate_umol_l = (self.silicate_umol_l - si_drop_umol_l + 0.08 * dt_days).clamp(0.15, 40.0);
+
+        // ------------------------------------------------------------------
+        // 3. Discrete Grazing Snails (Multi-Hop Grazing, Excretion & Sand Stirring)
+        // ------------------------------------------------------------------
+        // Decay previous sand-snail bioturbation stir impulse (~12h relaxation)
+        let stir_decay = (-dt_days * 2.0).exp();
+        for s in &mut self.snail_stir {
+            *s *= stir_decay;
+        }
+
+        // Compute tank-average environmental stress for snail vigor
+        let mut hops_per_step = ((dt_s / 720.0).round() as usize).clamp(1, 16);
+        if dt_s < 120.0 {
+            hops_per_step = 0; // Real-time 60 FPS crawl handled visually; still graze current patch!
+        }
+
+        for snail in &mut self.snails {
+            if !snail.alive {
+                continue;
+            }
+            let bidx0 = patches.bulk_cell_idx[snail.patch_idx] as usize;
+            let temp = bulk_temp_c[bidx0];
+            let o2_mg_l = chem.conc[SP_O2 * n_bulk + bidx0] * 32.0;
+            let tan_mg_l = chem.conc[SP_TAN * n_bulk + bidx0] * 14.007;
+            let h2s_mg_l = chem.conc[SP_H2S * n_bulk + bidx0] * 34.08;
+
+            // Walk along CSR graph during macro-steps
+            let visit_count = hops_per_step.max(1);
+            let sub_dt_days = dt_days / visit_count as f32;
+
+            let mut total_eaten_g = 0.0_f32;
+            for step_k in 0..visit_count {
+                if hops_per_step > 0 && step_k > 0 {
+                    let next_p = pick_next_snail_patch(
+                        snail.species,
+                        snail.patch_idx,
+                        snail.last_patch_idx,
+                        &mut snail.rng_state,
+                        baked,
+                        glass_policy,
+                        &self.algae_cover,
+                        &self.detritus_g_m2,
+                        n,
+                    );
+                    snail.last_patch_idx = snail.patch_idx;
+                    snail.patch_idx = next_p;
+                    snail.target_patch_idx = next_p;
+                    snail.edge_progress = 0.0;
+                }
+
+                let p = snail.patch_idx;
+                let area = patches.area_m2[p].max(1e-6);
+                let bidx = patches.bulk_cell_idx[p] as usize;
+
+                // Graze current patch + immediate walkable neighborhood (represents grazing swath width!)
+                let mut graze_targets = [p; 7];
+                let mut n_targets = 1usize;
+                for &nb in patches.neighbors(p) {
+                    if n_targets >= graze_targets.len() {
+                        break;
+                    }
+                    let nb_i = nb as usize;
+                    if Self::is_patch_walkable(
+                        snail.species,
+                        PatchMaterial::from_u8(patches.material[nb_i]),
+                        glass_policy,
+                    ) {
+                        graze_targets[n_targets] = nb_i;
+                        n_targets += 1;
+                    }
+                }
+
+                // Realistic reef snail grazing capacity: ~0.015 m^2/day per adult Trochus/Cerith
+                let vigor = (0.35 + 0.65 * snail.health) * snail.shell_scale;
+                let max_clear_m2 = 0.018 * vigor * sub_dt_days;
+                let clear_per_patch = max_clear_m2 / n_targets as f32;
+
+                let mut eaten_here_g = 0.0_f32;
+                for &tp in &graze_targets[..n_targets] {
+                    let tp_area = patches.area_m2[tp].max(1e-6);
+                    let frac_cap = (clear_per_patch / tp_area).clamp(0.0, 0.92);
+
+                    match snail.species {
+                        SnailSpecies::Trochus => {
+                            // Loves diatoms & green turf film; grazes cyano lightly
+                            let d_c = self.algae_cover[ALGAE_DIATOM * n + tp];
+                            let t_c = self.algae_cover[ALGAE_TURF * n + tp];
+                            let c_c = self.algae_cover[ALGAE_CYANO * n + tp];
+                            let rm_d = (d_c * frac_cap * 1.35).min(d_c);
+                            let rm_t = (t_c * frac_cap * 1.15).min(t_c);
+                            let rm_c = (c_c * frac_cap * 0.25).min(c_c);
+                            self.algae_cover[ALGAE_DIATOM * n + tp] = d_c - rm_d;
+                            self.algae_cover[ALGAE_TURF * n + tp] = t_c - rm_t;
+                            self.algae_cover[ALGAE_CYANO * n + tp] = c_c - rm_c;
+                            self.algae_total[tp] = (self.algae_cover[ALGAE_DIATOM * n + tp]
+                                + self.algae_cover[ALGAE_TURF * n + tp]
+                                + self.algae_cover[ALGAE_CYANO * n + tp])
+                                .min(1.0);
+                            self.cca_shade_index[tp] = (0.20 * self.algae_cover[ALGAE_DIATOM * n + tp]
+                                + 0.85 * self.algae_cover[ALGAE_TURF * n + tp]
+                                + 0.85 * self.algae_cover[ALGAE_CYANO * n + tp])
+                                .clamp(0.0, 1.0);
+                            eaten_here_g += (rm_d * 1.8 + rm_t * 7.5 + rm_c * 4.2) * tp_area;
+                            self.cumulative_grazed_m2 += ((rm_d + rm_t + rm_c) * tp_area) as f64;
+                        }
+                        SnailSpecies::Cerith => {
+                            // Sand-bed detritivore & diatom/cyano film grazer!
+                            let d_c = self.algae_cover[ALGAE_DIATOM * n + tp];
+                            let c_c = self.algae_cover[ALGAE_CYANO * n + tp];
+                            let rm_d = (d_c * frac_cap * 1.40).min(d_c);
+                            let rm_c = (c_c * frac_cap * 0.70).min(c_c);
+                            self.algae_cover[ALGAE_DIATOM * n + tp] = d_c - rm_d;
+                            self.algae_cover[ALGAE_CYANO * n + tp] = c_c - rm_c;
+                            self.algae_total[tp] = (self.algae_cover[ALGAE_DIATOM * n + tp]
+                                + self.algae_cover[ALGAE_TURF * n + tp]
+                                + self.algae_cover[ALGAE_CYANO * n + tp])
+                                .min(1.0);
+                            self.cca_shade_index[tp] = (0.20 * self.algae_cover[ALGAE_DIATOM * n + tp]
+                                + 0.85 * self.algae_cover[ALGAE_TURF * n + tp]
+                                + 0.85 * self.algae_cover[ALGAE_CYANO * n + tp])
+                                .clamp(0.0, 1.0);
+                            let det = self.detritus_g_m2[tp];
+                            let rm_det = (det * frac_cap * 0.90).min(det);
+                            self.detritus_g_m2[tp] = det - rm_det;
+                            eaten_here_g += (rm_d * 1.8 + rm_c * 4.2 + rm_det) * tp_area;
+                            self.cumulative_grazed_m2 += ((rm_d + rm_c) * tp_area) as f64;
+                        }
+                    }
+                }
+
+                // Stoichiometric snail respiration, excretion & fecal pellet return (mass-conserving!)
+                if eaten_here_g > 1e-9 {
+                    total_eaten_g += eaten_here_g;
+                    // ~50% respired/excreted to dissolved DIC/TAN/PO4, ~30% fine fecal detritus, ~20% tissue/shell
+                    let excrete_g = eaten_here_g * 0.50;
+                    let fecal_g = eaten_here_g * 0.30;
+                    out_bulk_flux_mol[SP_DIC * n_bulk + bidx] += excrete_g * dp.mol_c_per_g;
+                    out_bulk_flux_mol[SP_O2 * n_bulk + bidx] -= excrete_g * dp.mol_c_per_g;
+                    out_bulk_flux_mol[SP_TAN * n_bulk + bidx] += excrete_g * dp.mol_n_per_g;
+                    out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] += excrete_g * dp.mol_p_per_g;
+                    self.detritus_g_m2[p] = (self.detritus_g_m2[p] + fecal_g / area).min(25.0);
+                }
+
+                // Cerith snails actively stir the upper sand column as they plow through coral rubble!
+                if snail.species == SnailSpecies::Cerith {
+                    let ix = ((patches.pos_x[p] / dx_b).floor() as isize).clamp(0, self.nx as isize - 1) as usize;
+                    let iz = ((patches.pos_z[p] / dx_b).floor() as isize).clamp(0, self.nz as isize - 1) as usize;
+                    let col = idx_2d(ix, iz, self.nx);
+                    self.snail_stir[col] = (self.snail_stir[col] + 0.45 * vigor).min(1.6);
+                }
+            }
+
+            // Sync world pose after macro-step hops
+            if hops_per_step > 0 {
+                let p = snail.patch_idx;
+                snail.pos = [patches.pos_x[p], patches.pos_y[p], patches.pos_z[p]];
+                snail.normal = [patches.norm_x[p], patches.norm_y[p], patches.norm_z[p]];
+                snail.heading = tangent_from_normal(snail.normal, snail.rng_state);
+            }
+
+            // Update snail energy & physiological health
+            let intake_norm = (total_eaten_g / (0.004 * dt_days.max(1e-4))).clamp(0.0, 2.0);
+            snail.energy = (snail.energy + (intake_norm * 0.18 - 0.04) * dt_days).clamp(0.15, 1.0);
+            let mut stress = 0.0_f32;
+            if temp < 21.0 || temp > 29.5 {
+                stress += 0.25;
+            }
+            if o2_mg_l < 3.5 {
+                stress += (3.5 - o2_mg_l) * 0.18;
+            }
+            if tan_mg_l > 0.8 {
+                stress += (tan_mg_l - 0.8) * 0.25;
+            }
+            if h2s_mg_l > 0.15 {
+                stress += (h2s_mg_l - 0.15) * 0.8;
+            }
+            if stress > 0.02 {
+                snail.health = (snail.health - stress * dt_days).clamp(0.05, 1.0);
+            } else {
+                snail.health = (snail.health + 0.12 * snail.energy * dt_days).clamp(0.10, 1.0);
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // 4. Sand-Bed Meiofauna Dynamics & Jaubert Bioturbation Coupling
+        // ------------------------------------------------------------------
+        let n_layers = sand_chem.dims.total_layers();
+        let n_sand = sand_chem.dims.len();
+        let dy_sand = (bed.sand_mean_depth_m / sand_chem.dims.n_sand_layers as f32).max(0.003);
+        let top_k = n_layers - 1;
+        let sub_k = n_layers.saturating_sub(3);
+
+        for iz in 0..self.nz {
+            for ix in 0..self.nx {
+                let col = idx_2d(ix, iz, self.nx);
+                let open = baked.sand_open_fraction[col];
+                if open <= 0.05 {
+                    self.infauna_density[col] *= (-0.2 * dt_days).exp();
+                } else {
+                    let s_top = idx_sand(ix, sub_k, iz, self.nx, self.nz);
+                    let o2_mg_l = sand_chem.conc[SP_O2 * n_sand + s_top] * 32.0;
+                    let h2s_mg_l = sand_chem.conc[SP_H2S * n_sand + s_top] * 34.08;
+                    let food = if col_sand_cnt[col] > 0 {
+                        col_sand_food[col] / col_sand_cnt[col] as f32
+                    } else {
+                        0.15
+                    };
+                    // Meiofauna thrive in well-oxygenated coarse sand with organic food; die back if H2S rises!
+                    let f_o2 = (o2_mg_l / (1.4 + o2_mg_l)).clamp(0.0, 1.0);
+                    let f_tox = 1.0 / (1.0 + (h2s_mg_l / 0.25).powi(2));
+                    let f_grain = (bed.grain_diameter_mm / 2.2).clamp(0.20, 1.25);
+                    let f_food = (0.25 + food) / (0.65 + food);
+                    let target_inf = (open * f_o2 * f_tox * f_grain * f_food).clamp(0.02, 1.0);
+                    let cur = self.infauna_density[col];
+                    self.infauna_density[col] =
+                        (cur + (target_inf - cur) * (0.14 * dt_days).min(0.5)).clamp(0.01, 1.0);
+                }
+
+                // Write coupled bioturbation diffusivity into Phase 2 Jaubert SandBedChemState!
+                let inf = self.infauna_density[col];
+                let stir = self.snail_stir[col];
+                for k in 0..n_layers {
+                    let depth_below_top = if k == 0 {
+                        bed.sand_mean_depth_m + 0.5 * bed.plenum_height_m
+                    } else {
+                        ((top_k - k) as f32 + 0.5) * dy_sand
+                    };
+                    let sidx = idx_sand(ix, k, iz, self.nx, self.nz);
+                    sand_chem.bioturbation_diff[sidx] =
+                        bioturbation_diffusivity_m2_s(inf, depth_below_top, stir);
+                }
+            }
+        }
+    }
+
+    pub fn telemetry(&self, baked: &BakedAquascape, sand_chem: &SandBedChemState) -> EcologyTelemetry {
+        let n = self.n_patches;
+        let mut bio_area = 0.0_f64;
+        let mut det_sum = 0.0_f64;
+        let mut diat_sum = 0.0_f64;
+        let mut turf_sum = 0.0_f64;
+        let mut cyano_sum = 0.0_f64;
+        let mut pod_sum = 0.0_f64;
+
+        for i in 0..n {
+            let mat = PatchMaterial::from_u8(baked.patches.material[i]);
+            if matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) {
+                let a = baked.patches.area_m2[i] as f64;
+                bio_area += a;
+                det_sum += self.detritus_g_m2[i] as f64 * a;
+                diat_sum += self.algae_cover[ALGAE_DIATOM * n + i] as f64 * a;
+                turf_sum += self.algae_cover[ALGAE_TURF * n + i] as f64 * a;
+                cyano_sum += self.algae_cover[ALGAE_CYANO * n + i] as f64 * a;
+                pod_sum += self.pods_density[i] as f64 * a;
+            }
+        }
+        let ba = bio_area.max(1e-6);
+
+        let mut inf_sum = 0.0_f64;
+        let mut open_cols = 0usize;
+        for (col, &open) in baked.sand_open_fraction.iter().enumerate() {
+            if open > 0.10 {
+                inf_sum += self.infauna_density[col] as f64;
+                open_cols += 1;
+            }
+        }
+
+        // Mean upper-sand bioturbation diffusivity (top 3 layers, in 10^-9 m^2/s)
+        let n_layers = sand_chem.dims.total_layers();
+        let mut bio_d_sum = 0.0_f64;
+        let mut bio_d_cnt = 0usize;
+        for k in n_layers.saturating_sub(3)..n_layers {
+            for iz in 0..self.nz {
+                for ix in 0..self.nx {
+                    let sidx = idx_sand(ix, k, iz, self.nx, self.nz);
+                    bio_d_sum += sand_chem.bioturbation_diff[sidx] as f64;
+                    bio_d_cnt += 1;
+                }
+            }
+        }
+
+        let mut trochus_alive = 0usize;
+        let mut cerith_alive = 0usize;
+        let mut health_sum = 0.0_f32;
+        for s in &self.snails {
+            if s.alive {
+                match s.species {
+                    SnailSpecies::Trochus => trochus_alive += 1,
+                    SnailSpecies::Cerith => cerith_alive += 1,
+                }
+                health_sum += s.health;
+            }
+        }
+        let total_snails = trochus_alive + cerith_alive;
+
+        EcologyTelemetry {
+            daily_feed_grams: 0.0, // Filled in by ReefWorld::telemetry_from_thermal
+            suspended_detritus_mg: self.suspended_detritus_g * 1000.0,
+            mean_detritus_g_m2: (det_sum / ba) as f32,
+            silicate_umol_l: self.silicate_umol_l,
+            diatom_cover_pct: (diat_sum / ba * 100.0) as f32,
+            turf_cover_pct: (turf_sum / ba * 100.0) as f32,
+            cyano_cover_pct: (cyano_sum / ba * 100.0) as f32,
+            mean_pods_density: (pod_sum / ba) as f32,
+            mean_infauna_density: if open_cols > 0 {
+                (inf_sum / open_cols as f64) as f32
+            } else {
+                0.0
+            },
+            mean_bioturbation_e9: if bio_d_cnt > 0 {
+                (bio_d_sum / bio_d_cnt as f64 * 1e9) as f32
+            } else {
+                0.0
+            },
+            trochus_alive,
+            cerith_alive,
+            mean_snail_health: if total_snails > 0 {
+                health_sum / total_snails as f32
+            } else {
+                1.0
+            },
+        }
+    }
+}
+
+/// Chemotactic + stochastic CSR neighbor selection for grazing snails on the 2D `SurfacePatchGraph`.
+#[allow(clippy::too_many_arguments)]
+fn pick_next_snail_patch(
+    species: SnailSpecies,
+    curr: usize,
+    last: usize,
+    rng: &mut u32,
+    baked: &BakedAquascape,
+    policy: GlassAlgaePolicy,
+    algae_cover: &[f32],
+    detritus_g_m2: &[f32],
+    n_patches: usize,
+) -> usize {
+    let mut best_idx = curr;
+    let mut best_score = -1.0_f32;
+    let mut fallback = curr;
+
+    for &nb in baked.patches.neighbors(curr) {
+        let nb_i = nb as usize;
+        let mat = PatchMaterial::from_u8(baked.patches.material[nb_i]);
+        if !EcologyState::is_patch_walkable(species, mat, policy) {
+            continue;
+        }
+        // Keep sand snails slightly away from tank glass corners so shells never clip glass
+        if species == SnailSpecies::Cerith {
+            let x = baked.patches.pos_x[nb_i];
+            let z = baked.patches.pos_z[nb_i];
+            if x < 0.025 || x > 0.575 || z < 0.025 || z > 0.375 {
+                continue;
+            }
+        }
+        fallback = nb_i;
+
+        *rng = hash_u32(rng.wrapping_add(0x9e37_79b9) ^ (nb_i as u32));
+        let jitter = (*rng & 0xffff) as f32 / 65535.0;
+
+        let food = match species {
+            SnailSpecies::Trochus => {
+                algae_cover[ALGAE_DIATOM * n_patches + nb_i] * 1.3
+                    + algae_cover[ALGAE_TURF * n_patches + nb_i] * 1.6
+                    + algae_cover[ALGAE_CYANO * n_patches + nb_i] * 0.25
+            }
+            SnailSpecies::Cerith => {
+                algae_cover[ALGAE_DIATOM * n_patches + nb_i] * 1.4
+                    + algae_cover[ALGAE_CYANO * n_patches + nb_i] * 0.7
+                    + (detritus_g_m2[nb_i] * 0.35).min(1.5)
+            }
+        };
+
+        // Slight persistence penalty against immediately backtracking to `last`
+        let backtrack_pen = if nb_i == last { -0.25 } else { 0.0 };
+        let score = food + 0.45 * jitter + backtrack_pen;
+        if score > best_score {
+            best_score = score;
+            best_idx = nb_i;
+        }
+    }
+
+    if best_idx == curr {
+        fallback
+    } else {
+        best_idx
+    }
+}
+
+#[inline]
+fn tangent_from_normal(n: [f32; 3], seed: u32) -> [f32; 3] {
+    let ang = (seed & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
+    let ref_v = if n[1].abs() < 0.9 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    // u = normalize(cross(ref_v, n))
+    let ux = ref_v[1] * n[2] - ref_v[2] * n[1];
+    let uy = ref_v[2] * n[0] - ref_v[0] * n[2];
+    let uz = ref_v[0] * n[1] - ref_v[1] * n[0];
+    let ulen = (ux * ux + uy * uy + uz * uz).sqrt().max(1e-5);
+    let u = [ux / ulen, uy / ulen, uz / ulen];
+    // v = cross(n, u)
+    let v = [
+        n[1] * u[2] - n[2] * u[1],
+        n[2] * u[0] - n[0] * u[2],
+        n[0] * u[1] - n[1] * u[0],
+    ];
+    let ca = ang.cos();
+    let sa = ang.sin();
+    [u[0] * ca + v[0] * sa, u[1] * ca + v[1] * sa, u[2] * ca + v[2] * sa]
+}

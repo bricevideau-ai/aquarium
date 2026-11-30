@@ -1,5 +1,6 @@
-//! Top-level `ReefWorld` orchestrating Phase 0 bake, Phase 1 flow/light/thermal, and
-//! Phase 2 Jaubert 3D Darcy percolation, 11-species biogeochemistry, and 3-morphotype CCA.
+//! Top-level `ReefWorld` orchestrating Phase 0 bake, Phase 1 flow/light/thermal,
+//! Phase 2 Jaubert 3D Darcy percolation, 11-species biogeochemistry, 3-morphotype CCA, and
+//! Phase 3 feeding/detritus, 3-guild lower algae, microfauna bioturbation & grazing snails.
 
 use reef_kernels::chem::N_SPECIES;
 use reef_procgen::{bake_aquascape, AquascapeField, BakedAquascape};
@@ -7,6 +8,7 @@ use reef_procgen::{bake_aquascape, AquascapeField, BakedAquascape};
 use crate::cca::{CcaState, CcaTelemetry};
 use crate::chemistry::{BulkChemState, BulkChemTelemetry};
 use crate::config::TankConfig;
+use crate::ecology::{EcologyState, EcologyTelemetry};
 use crate::flow::{solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
 use crate::light::{solve_spectral_light, LightFieldCache, LightSolveOptions};
 use crate::percolation::{solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState};
@@ -17,6 +19,7 @@ pub struct WorldTelemetry {
     pub thermal: ThermalTelemetry,
     pub chem: BulkChemTelemetry,
     pub cca: CcaTelemetry,
+    pub ecology: EcologyTelemetry,
 }
 
 #[derive(Clone, Debug)]
@@ -30,6 +33,7 @@ pub struct ReefWorld {
     pub sand_chem: SandBedChemState,
     pub bulk_chem: BulkChemState,
     pub cca: CcaState,
+    pub ecology: EcologyState,
     pub sim_time_s: f64,
     pub start_hour_of_day: f32,
 }
@@ -59,6 +63,12 @@ impl ReefWorld {
         );
         let bulk_chem = BulkChemState::new(&baked, &config);
         let cca = CcaState::new(&baked, &light, config.aquascape.seed);
+        let ecology = EcologyState::new(
+            &baked,
+            config.feeding,
+            config.cleanup_crew,
+            config.aquascape.seed,
+        );
 
         Self {
             config,
@@ -70,6 +80,7 @@ impl ReefWorld {
             sand_chem,
             bulk_chem,
             cca,
+            ecology,
             sim_time_s: 0.0,
             start_hour_of_day: 8.0,
         }
@@ -94,7 +105,31 @@ impl ReefWorld {
         self.darcy = solve_jaubert_darcy_flow(&self.baked, &self.config.bed, &self.flow);
     }
 
-    /// Advance decoupled slow simulation (thermal, Jaubert percolation/chemistry, and CCA biology).
+    /// Live-update the daily dry feeding rate (`g/day`) without resetting simulation state.
+    pub fn set_daily_feed_grams(&mut self, grams: f32) {
+        self.config.feeding.daily_feed_grams = grams.clamp(0.0, 2.5);
+    }
+
+    /// Drop an immediate pinch of reef food (`g`) into the suspended organic pool.
+    pub fn feed_pinch(&mut self, grams: f32) {
+        self.ecology.add_feed_pinch(grams);
+    }
+
+    /// Live-adjust clean-up crew snail counts without resetting simulation state.
+    pub fn set_cleanup_crew(&mut self, trochus: usize, cerith: usize) {
+        self.config.cleanup_crew.trochus_count = trochus;
+        self.config.cleanup_crew.cerith_count = cerith;
+        self.ecology
+            .set_snail_counts(trochus, cerith, &self.baked, self.config.aquascape.seed);
+    }
+
+    /// Advance smooth 60 FPS visual snail crawl along the `SurfacePatchGraph`.
+    pub fn advance_snails_visual(&mut self, dt_real_s: f32) {
+        self.ecology
+            .advance_snails_visual(&self.baked, self.config.glass_algae_policy, dt_real_s);
+    }
+
+    /// Advance decoupled slow simulation (thermal, Jaubert percolation/chemistry, CCA, and Phase 3 ecology).
     pub fn step_seconds(&mut self, dt_s: f32) -> WorldTelemetry {
         let hour = self.hour_of_day();
 
@@ -130,13 +165,33 @@ impl ReefWorld {
             &self.config.light,
             &self.bulk_chem,
             &self.thermal.temp_c,
+            &self.ecology.cca_shade_index,
             self.config.glass_algae_policy,
             hour,
             dt_s,
             &mut bulk_flux_mol,
         );
 
-        // 2c. 11-species bulk water transport, live-rock 1D pore shells, and air-water gas exchange
+        // 2c. Phase 3: Detritus settling/mineralization, lower algae succession, microfauna
+        //     bioturbation (coupling into `sand_chem.bioturbation_diff`), and grazing snails
+        self.ecology.step(
+            &self.baked,
+            &self.config.bed,
+            &self.flow,
+            &self.light,
+            &self.config.light,
+            self.config.feeding,
+            self.config.glass_algae_policy,
+            &self.bulk_chem,
+            &mut self.sand_chem,
+            &self.cca,
+            &self.thermal.temp_c,
+            hour,
+            dt_s,
+            &mut bulk_flux_mol,
+        );
+
+        // 2d. 11-species bulk water transport, live-rock 1D pore shells, and air-water gas exchange
         self.bulk_chem.step(
             &self.flow,
             &self.thermal.temp_c,
@@ -175,7 +230,14 @@ impl ReefWorld {
         let sand_stats = self.sand_chem.summary_stats();
         let chem = self.bulk_chem.telemetry(&self.flow, sand_stats);
         let cca = self.cca.telemetry(&self.baked);
-        WorldTelemetry { thermal, chem, cca }
+        let mut ecology = self.ecology.telemetry(&self.baked, &self.sand_chem);
+        ecology.daily_feed_grams = self.config.feeding.daily_feed_grams;
+        WorldTelemetry {
+            thermal,
+            chem,
+            cca,
+            ecology,
+        }
     }
 }
 
@@ -419,6 +481,78 @@ mod tests {
             "Over-flushed bed must push more O2 into the plenum: blast={:.2} healthy={:.2}",
             t_blast.chem.plenum_o2_mg_l,
             t_healthy.chem.plenum_o2_mg_l
+        );
+    }
+
+    #[test]
+    fn phase3_grazing_controls_algae_and_low_flow_triggers_cyano() {
+        let fast_flow = FlowSolveOptions {
+            coarse_steps: 900,
+            warmup_steps: 160,
+            average_steps: 45,
+            ..Default::default()
+        };
+        let fast_light = LightSolveOptions {
+            direct_samples: 6,
+            bounce_samples: 6,
+            volume_samples: 4,
+            ..Default::default()
+        };
+
+        // A. Fed tank with NO clean-up crew -> lower algae bloom (diatoms + green turf)
+        let mut cfg_ungrazed = TankConfig::default();
+        cfg_ungrazed.feeding.daily_feed_grams = 0.25;
+        cfg_ungrazed.cleanup_crew.trochus_count = 0;
+        cfg_ungrazed.cleanup_crew.cerith_count = 0;
+        let mut w_ungrazed = ReefWorld::build(cfg_ungrazed, fast_flow, fast_light);
+        let t_ungrazed = w_ungrazed.step_days(35.0);
+
+        // B. Identical fed tank WITH clean-up crew (6 Trochus + 6 Cerith snails)
+        let mut cfg_grazed = TankConfig::default();
+        cfg_grazed.feeding.daily_feed_grams = 0.25;
+        cfg_grazed.cleanup_crew.trochus_count = 6;
+        cfg_grazed.cleanup_crew.cerith_count = 6;
+        let mut w_grazed = ReefWorld::build(cfg_grazed, fast_flow, fast_light);
+        let t_grazed = w_grazed.step_days(35.0);
+
+        let alg_ungrazed = t_ungrazed.ecology.diatom_cover_pct + t_ungrazed.ecology.turf_cover_pct;
+        let alg_grazed = t_grazed.ecology.diatom_cover_pct + t_grazed.ecology.turf_cover_pct;
+        assert!(
+            alg_ungrazed > alg_grazed * 1.35 + 1.5,
+            "Snails must suppress diatom+turf bloom: ungrazed={:.1}% (diat={:.1} turf={:.1}) vs grazed={:.1}% (diat={:.1} turf={:.1})",
+            alg_ungrazed,
+            t_ungrazed.ecology.diatom_cover_pct,
+            t_ungrazed.ecology.turf_cover_pct,
+            alg_grazed,
+            t_grazed.ecology.diatom_cover_pct,
+            t_grazed.ecology.turf_cover_pct,
+        );
+        assert!(
+            t_grazed.ecology.mean_bioturbation_e9 > 0.4,
+            "Meiofauna + Cerith snails must drive measurable sand bioturbation, got {:.2}e-9 m^2/s",
+            t_grazed.ecology.mean_bioturbation_e9
+        );
+
+        // C. Stagnant low-flow overfed tank (70 L/h, 0.45 g/day, no snails) -> detritus & cyano emergence
+        let mut cfg_stagnant = TankConfig::default();
+        cfg_stagnant.pumps[0].flow_rate_lph = 70.0;
+        cfg_stagnant.feeding.daily_feed_grams = 0.45;
+        cfg_stagnant.cleanup_crew.trochus_count = 0;
+        cfg_stagnant.cleanup_crew.cerith_count = 0;
+        let mut w_stagnant = ReefWorld::build(cfg_stagnant, fast_flow, fast_light);
+        let t_stagnant = w_stagnant.step_days(35.0);
+
+        assert!(
+            t_stagnant.ecology.mean_detritus_g_m2 > t_grazed.ecology.mean_detritus_g_m2 * 1.4,
+            "Stagnant overfed tank must accumulate more benthic detritus: stag={:.2} vs grazed={:.2} g/m^2",
+            t_stagnant.ecology.mean_detritus_g_m2,
+            t_grazed.ecology.mean_detritus_g_m2,
+        );
+        assert!(
+            t_stagnant.ecology.cyano_cover_pct > t_grazed.ecology.cyano_cover_pct + 1.0,
+            "Stagnant overfed dead-zones must trigger cyanobacteria mat emergence: stag={:.2}% vs grazed={:.2}%",
+            t_stagnant.ecology.cyano_cover_pct,
+            t_grazed.ecology.cyano_cover_pct,
         );
     }
 }

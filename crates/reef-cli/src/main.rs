@@ -130,7 +130,7 @@ fn run_simulation(
     let mut csv = BufWriter::new(File::create(out.join("telemetry.csv")).expect("create csv"));
     writeln!(
         csv,
-        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct"
+        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct,detritus_g_m2,silicate_umol_l,diatom_pct,turf_pct,cyano_pct,pods_density,infauna_density,bioturb_e9,trochus_n,cerith_n"
     )
     .unwrap();
 
@@ -139,7 +139,7 @@ fn run_simulation(
         let w = world.step_seconds(step_s);
         writeln!(
             csv,
-            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2}",
+            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2},{:.2},{:.2},{:.3},{:.3},{:.2},{},{}",
             w.thermal.sim_time_s / 86_400.0,
             w.thermal.hour_of_day,
             w.thermal.mean_water_temp_c,
@@ -160,6 +160,16 @@ fn run_simulation(
             w.cca.rock_purple_pct,
             w.cca.rock_burgundy_pct,
             w.cca.back_glass_cover_pct,
+            w.ecology.mean_detritus_g_m2,
+            w.ecology.silicate_umol_l,
+            w.ecology.diatom_cover_pct,
+            w.ecology.turf_cover_pct,
+            w.ecology.cyano_cover_pct,
+            w.ecology.mean_pods_density,
+            w.ecology.mean_infauna_density,
+            w.ecology.mean_bioturbation_e9,
+            w.ecology.trochus_alive,
+            w.ecology.cerith_alive,
         )
         .unwrap();
         last_t = Some(w);
@@ -194,6 +204,20 @@ fn run_simulation(
             w.cca.rock_burgundy_pct,
             w.cca.back_glass_cover_pct,
             w.cca.mean_health * 100.0,
+        );
+        println!(
+            "  Phase 3 Ecology: Feed={:.2} g/d | Detritus={:.2} g/m2 | Si={:.1} uM | Diatom={:.1}% Turf={:.1}% Cyano={:.1}% | Pods={:.2} Infauna={:.2} (Db={:.2}e-9) | Snails={}T+{}C",
+            w.ecology.daily_feed_grams,
+            w.ecology.mean_detritus_g_m2,
+            w.ecology.silicate_umol_l,
+            w.ecology.diatom_cover_pct,
+            w.ecology.turf_cover_pct,
+            w.ecology.cyano_cover_pct,
+            w.ecology.mean_pods_density,
+            w.ecology.mean_infauna_density,
+            w.ecology.mean_bioturbation_e9,
+            w.ecology.trochus_alive,
+            w.ecology.cerith_alive,
         );
     }
 
@@ -331,11 +355,60 @@ fn run_verification() {
     let _ = fs::remove_file(&tmp_snap);
 
     println!(
-        "  [OK] Diurnal CCA Swing: O2 [{:.2}..{:.2}] mg/L, pH [{:.3}..{:.3}] | All checks passed in {:.2}s!",
-        min_o2,
-        max_o2,
-        min_ph,
-        max_ph,
+        "  [OK] Diurnal CCA Swing: O2 [{:.2}..{:.2}] mg/L, pH [{:.3}..{:.3}]",
+        min_o2, max_o2, min_ph, max_ph,
+    );
+
+    // 6. Phase 3 Ecological Verification: Grazing Suppression & Low-Flow Detrital Cyano Emergence
+    let mut cfg_ungrazed = TankConfig::default();
+    cfg_ungrazed.feeding.daily_feed_grams = 0.25;
+    cfg_ungrazed.cleanup_crew.trochus_count = 0;
+    cfg_ungrazed.cleanup_crew.cerith_count = 0;
+    let mut w_ungrazed = ReefWorld::build(cfg_ungrazed, flow_opts, light_opts);
+    let t_ungrazed = w_ungrazed.step_days(40.0);
+
+    let mut cfg_grazed = TankConfig::default();
+    cfg_grazed.feeding.daily_feed_grams = 0.25;
+    cfg_grazed.cleanup_crew.trochus_count = 6;
+    cfg_grazed.cleanup_crew.cerith_count = 6;
+    let mut w_grazed = ReefWorld::build(cfg_grazed, flow_opts, light_opts);
+    let t_grazed = w_grazed.step_days(40.0);
+
+    let alg_ungrazed = t_ungrazed.ecology.diatom_cover_pct + t_ungrazed.ecology.turf_cover_pct;
+    let alg_grazed = t_grazed.ecology.diatom_cover_pct + t_grazed.ecology.turf_cover_pct;
+    assert!(
+        alg_ungrazed > alg_grazed * 1.35 + 1.5,
+        "Clean-up crew must suppress lower algae: ungrazed={:.1}% vs grazed={:.1}%",
+        alg_ungrazed,
+        alg_grazed
+    );
+    println!(
+        "  [OK] Phase 3 Grazing Control (0.25 g/d): Ungrazed Diat+Turf={:.1}% (CCA={:.1}%) vs 6T+6C Snails={:.1}% (CCA={:.1}%, Db={:.2}e-9)",
+        alg_ungrazed,
+        t_ungrazed.cca.rock_total_cover_pct,
+        alg_grazed,
+        t_grazed.cca.rock_total_cover_pct,
+        t_grazed.ecology.mean_bioturbation_e9,
+    );
+
+    let mut cfg_stagnant = TankConfig::default();
+    cfg_stagnant.pumps[0].flow_rate_lph = 70.0;
+    cfg_stagnant.feeding.daily_feed_grams = 0.45;
+    cfg_stagnant.cleanup_crew.trochus_count = 0;
+    cfg_stagnant.cleanup_crew.cerith_count = 0;
+    let mut w_stagnant = ReefWorld::build(cfg_stagnant, flow_opts, light_opts);
+    let t_stagnant = w_stagnant.step_days(40.0);
+    assert!(
+        t_stagnant.ecology.cyano_cover_pct > t_grazed.ecology.cyano_cover_pct + 1.0,
+        "Stagnant overfed dead-zones must trigger cyano bloom: stag={:.1}% vs grazed={:.1}%",
+        t_stagnant.ecology.cyano_cover_pct,
+        t_grazed.ecology.cyano_cover_pct
+    );
+    println!(
+        "  [OK] Phase 3 Dead-Zone Cyano (70 L/h, 0.45 g/d): Detritus={:.2} g/m2, Cyano={:.1}% (vs healthy {:.1}%) | All checks passed in {:.2}s!",
+        t_stagnant.ecology.mean_detritus_g_m2,
+        t_stagnant.ecology.cyano_cover_pct,
+        t_healthy.ecology.cyano_cover_pct,
         t0.elapsed().as_secs_f32()
     );
 }

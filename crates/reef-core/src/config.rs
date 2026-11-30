@@ -207,6 +207,43 @@ impl Default for ThermalEvapConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FeedingConfig {
+    /// Daily dry reef-food ration in grams/day (`0.0` = unfed cycling, `0.06..0.15` = light nano feeding,
+    /// `0.40..0.80` = heavy overfeeding stress test).
+    pub daily_feed_grams: f32,
+    /// Initial dissolved reactive silicate (`umol/L`) from fresh aragonite sand & glass (fuels early diatom phase).
+    pub initial_silicate_umol_l: f32,
+}
+
+impl Default for FeedingConfig {
+    fn default() -> Self {
+        Self {
+            // Light starter feeding for an active 96L nano reef (keeps clean-up crew & microfauna fed
+            // while remaining well within healthy Jaubert denitrification & carbonate P-binding capacity)
+            daily_feed_grams: 0.04,
+            initial_silicate_umol_l: 16.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CleanupCrewConfig {
+    /// Banded *Trochus* grazing snails (crawl on live rock & natural back glass, grazing diatoms & green turf).
+    pub trochus_count: usize,
+    /// *Cerithium* / *Nassarius*-like sand snails (patrol coarse coral sand, grazing diatoms/detritus & driving bioturbation).
+    pub cerith_count: usize,
+}
+
+impl Default for CleanupCrewConfig {
+    fn default() -> Self {
+        Self {
+            trochus_count: 4,
+            cerith_count: 4,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TankConfig {
     pub dimensions: TankDimensions,
@@ -216,6 +253,10 @@ pub struct TankConfig {
     pub light: LightFixtureConfig,
     pub thermal: ThermalEvapConfig,
     pub glass_algae_policy: GlassAlgaePolicy,
+    #[serde(default)]
+    pub feeding: FeedingConfig,
+    #[serde(default)]
+    pub cleanup_crew: CleanupCrewConfig,
 }
 
 impl Default for TankConfig {
@@ -228,6 +269,8 @@ impl Default for TankConfig {
             light: LightFixtureConfig::default(),
             thermal: ThermalEvapConfig::default(),
             glass_algae_policy: GlassAlgaePolicy::default(),
+            feeding: FeedingConfig::default(),
+            cleanup_crew: CleanupCrewConfig::default(),
         }
     }
 }

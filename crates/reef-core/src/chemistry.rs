@@ -35,12 +35,12 @@ impl Default for BiogeochemInputConfig {
     fn default() -> Self {
         Self {
             room_pco2_uatm: 450.0,
-            // Realistic cured live-rock startup + oligotrophic unfed 96L nano-tank turnover
-            // (exact mass conservation: ~0.6 mg/L week-1 curing pulse + ~0.022 mg/L/day background N)
-            curing_tan_mol_per_day: 0.00055,
-            ambient_doc_mol_per_day: 0.0014,
-            ambient_tan_mol_per_day: 0.00012,
-            ambient_po4_mol_per_day: 0.0000035,
+            // Realistic cured live-rock startup + light background mineralization
+            // (Phase 3 feeding, detritus & excretion supply the primary organic C/N/P budget)
+            curing_tan_mol_per_day: 0.00050,
+            ambient_doc_mol_per_day: 0.0010,
+            ambient_tan_mol_per_day: 0.00006,
+            ambient_po4_mol_per_day: 0.0000015,
         }
     }
 }
