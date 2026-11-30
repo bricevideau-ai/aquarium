@@ -65,6 +65,8 @@ impl ReefWorld {
         let cca = CcaState::new(&baked, &light, config.aquascape.seed);
         let ecology = EcologyState::new(
             &baked,
+            &light,
+            config.glass_algae_policy,
             config.feeding,
             config.cleanup_crew,
             config.aquascape.seed,
