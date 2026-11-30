@@ -160,20 +160,20 @@ float liquid_caustic(vec2 uv, float t) {
 	return pow(clamp(1.0 - ridge * 2.35, 0.0, 1.0), 3.4);
 }
 
-// Authentic Indo-Pacific Fiji-Pink / coarse aragonite sand palette (tank-scale calibrated!)
+// Authentic cohesive Jaubert coarse crushed coral palette (methode-jaubert-plenum-sable.jpg)
 vec3 biogenic_grain_color(float id, float micro) {
-	if (id > 0.945) {
-		// ~5.5% delicate pastel coral-pink / peach foraminifera & broken coralline specks
-		return mix(vec3(0.46, 0.28, 0.24), vec3(0.58, 0.39, 0.34), micro);
-	} else if (id > 0.84) {
-		// ~10.5% soft warm sand-beige / pale ochre skeletal coral fragments
-		return mix(vec3(0.39, 0.34, 0.25), vec3(0.49, 0.44, 0.34), micro);
-	} else if (id > 0.62) {
-		// ~22% luminous pearl-white calcitic shell chips
-		return mix(vec3(0.49, 0.48, 0.45), vec3(0.60, 0.59, 0.56), micro);
+	if (id > 0.992) {
+		// Rare (<1%) tiny warm amber-rust biogenic shell fleck
+		return mix(vec3(0.36, 0.20, 0.12), vec3(0.46, 0.28, 0.18), micro);
+	} else if (id > 0.78) {
+		// Warm sand-buff / pale oatmeal coral skeleton chips
+		return mix(vec3(0.38, 0.36, 0.27), vec3(0.48, 0.45, 0.35), micro);
+	} else if (id > 0.44) {
+		// Luminous creamy-ivory crushed coral chunks
+		return mix(vec3(0.46, 0.45, 0.36), vec3(0.57, 0.56, 0.46), micro);
 	} else {
-		// ~62% bright creamy-ivory aragonite coral gravel
-		return mix(vec3(0.47, 0.44, 0.36), vec3(0.58, 0.55, 0.46), micro);
+		// Bright warm bone-white aragonite coral gravel
+		return mix(vec3(0.51, 0.50, 0.42), vec3(0.61, 0.60, 0.51), micro);
 	}
 }
 
@@ -297,25 +297,25 @@ void fragment() {
 			bump_h = crag * 0.42 + fissure * 0.24 + (jagged_cav * 0.16 + fine_pores * 0.08) + n_micro * 0.06 + n_grit * 0.04 + total_cca_px * 0.03;
 			bump_scale = 0.0085;
 		} else if (mat_id < 1.5) {
-			// --- 3. LUMINOUS COARSE 2-4 MM ARAGONITE CORAL SAND TOP (ref_liverock_cca.jpg) ---
-			vec3 swarp = vec3(fbm3(wp * 95.0), fbm3(wp * 95.0 + 4.7), fbm3(wp * 95.0 - 3.2)) * 0.30;
-			vec3 g_coarse = voronoi3(wp * 265.0 + swarp);
-			vec3 g_med = voronoi3(wp * 460.0 + swarp * 1.3 + vec3(5.3, 2.1, 7.8));
+			// --- 3. COARSE 2-5 MM JAUBERT CRUSHED CORAL SAND TOP (methode-jaubert-plenum-sable.jpg) ---
+			vec3 swarp = vec3(fbm3(wp * 82.0), fbm3(wp * 82.0 + 4.7), fbm3(wp * 82.0 - 3.2)) * 0.28;
+			vec3 g_coarse = voronoi3(wp * 235.0 + swarp);
+			vec3 g_med = voronoi3(wp * 395.0 + swarp * 1.25 + vec3(5.3, 2.1, 7.8));
 			float fine_grit = noise3(wp * 780.0);
 
-			float use_coarse = step(0.62, g_coarse.z);
+			float use_coarse = step(0.50, g_coarse.z);
 			float grain_id = mix(g_med.z, g_coarse.z, use_coarse);
 			float grain_edge = mix(g_med.y, g_coarse.y, use_coarse);
-			float pore_gap = smoothstep(0.015, 0.18, grain_edge);
+			float pore_gap = smoothstep(0.02, 0.17, grain_edge);
 
 			vec3 g_col = biogenic_grain_color(grain_id, fine_grit);
-			// Soft underwater carbonate scatter keeps sand clean & creamy (no noisy black speckling!)
-			float ripple = sin(wp.x * 38.0 + fbm3(wp * 16.0) * 5.0) * 0.032;
-			float macro_tone = mix(0.92, 1.05, fbm3(wp * 22.0));
-			base_albedo = g_col * mix(0.68, 1.04, pore_gap) * macro_tone * (0.97 + ripple);
-			rough = mix(0.90, 0.68, pore_gap);
-			bump_h = pore_gap * 0.45 + fine_grit * 0.20 + ripple * 3.2;
-			bump_scale = 0.0036;
+			// Gentle current ripples + faint sunlit warm cream-olive patina on coarse crushed coral
+			float ripple = sin(wp.x * 36.0 + fbm3(wp * 16.0) * 5.0) * 0.028;
+			float macro_tone = mix(0.92, 1.05, fbm3(wp * 20.0));
+			base_albedo = g_col * mix(0.56, 1.05, pore_gap) * macro_tone * (0.97 + ripple);
+			rough = mix(0.92, 0.68, pore_gap);
+			bump_h = pore_gap * 0.52 + fine_grit * 0.20 + ripple * 2.8;
+			bump_scale = 0.0044;
 		} else {
 			// --- 4. BACK GLASS WITH SCALLOPED CORALLINE ROSETTES (ref_glass_cca.jpg) ---
 			vec2 gp = wp.xy;
