@@ -135,18 +135,34 @@ impl EcologyState {
             let pz = baked.patches.pos_z[i];
             let ny = baked.patches.norm_y[i];
             let ys = baked.field.sand_height(px, pz);
+            let water_top = baked.field.tank.water_surface_y;
 
-            // Exclude deep rock undersides & sand-seam crevices so Trochus stay on grazeable rock faces
-            if mat == PatchMaterial::LiveRock {
-                trochus_walkable[i] = ny > -0.22 && py > ys + 0.012 && light.peak_patch_par[i] > 2.5;
-            } else if mat == PatchMaterial::GlassBack {
-                trochus_walkable[i] = py > ys + 0.015;
-            }
-            // Exclude SandTop patches tucked underneath overhanging rocks or jammed into glass corners
-            if mat == PatchMaterial::SandTop {
-                let rock_clear = baked.field.eval_rock_sdf([px, py + 0.014, pz]) > 0.010;
-                let inside_walls = px > 0.028 && px < 0.572 && pz > 0.028 && pz < 0.372;
-                cerith_walkable[i] = rock_clear && inside_walls;
+            // Trochus can graze exposed live rock, cross open coral sand, and scale natural glass panes!
+            match mat {
+                PatchMaterial::LiveRock => {
+                    trochus_walkable[i] =
+                        ny > -0.22 && py > ys + 0.005 && light.peak_patch_par[i] > 2.5;
+                }
+                PatchMaterial::SandTop => {
+                    let rock_clear = baked.field.eval_rock_sdf([px, py + 0.012, pz]) > 0.004;
+                    trochus_walkable[i] = rock_clear
+                        && px > 0.003
+                        && px < baked.field.tank.length_x - 0.003
+                        && pz > 0.003
+                        && pz < baked.field.tank.depth_z - 0.003;
+                    let cerith_clear = baked.field.eval_rock_sdf([px, py + 0.014, pz]) > 0.010;
+                    let inside_walls = px > 0.028
+                        && px < baked.field.tank.length_x - 0.028
+                        && pz > 0.028
+                        && pz < baked.field.tank.depth_z - 0.028;
+                    cerith_walkable[i] = cerith_clear && inside_walls;
+                }
+                PatchMaterial::GlassBack
+                | PatchMaterial::GlassFront
+                | PatchMaterial::GlassLeft
+                | PatchMaterial::GlassRight => {
+                    trochus_walkable[i] = py > ys + 0.003 && py < water_top - 0.012;
+                }
             }
 
             let h = hash_u32((i as u32).wrapping_mul(1_664_525) ^ (seed as u32).wrapping_add(73));
@@ -329,9 +345,20 @@ impl EcologyState {
         }
     }
 
+    #[inline]
+    fn is_trochus_material_allowed(mat: PatchMaterial, policy: GlassAlgaePolicy) -> bool {
+        match mat {
+            PatchMaterial::LiveRock | PatchMaterial::SandTop => true,
+            PatchMaterial::GlassBack => policy.back == PanePolicy::Natural,
+            PatchMaterial::GlassFront => policy.front == PanePolicy::Natural,
+            PatchMaterial::GlassLeft => policy.left == PanePolicy::Natural,
+            PatchMaterial::GlassRight => policy.right == PanePolicy::Natural,
+        }
+    }
+
     /// Recompute geodesic max-decay olfactory scent fields (`trochus_scent`, `cerith_scent`)
-    /// along CSR surface patch edges (~18 cm sensing radius!) so snails actively climb toward
-    /// green turf, diatoms, and detritus patches instead of wandering blindly under rocks.
+    /// along CSR surface patch edges (~35 cm sensing radius across rock, sand & natural glass!)
+    /// so snails actively climb toward green turf, diatoms, and detritus on rocks AND glass.
     pub fn refresh_food_scent(
         &mut self,
         baked: &BakedAquascape,
@@ -344,20 +371,29 @@ impl EcologyState {
         // 1. Seed direct food concentrations on walkable exposed surfaces
         for i in 0..n {
             let mat = PatchMaterial::from_u8(patches.material[i]);
-            let t_ok = self.trochus_walkable[i]
-                && (mat == PatchMaterial::LiveRock
-                    || (mat == PatchMaterial::GlassBack && policy.back == PanePolicy::Natural));
+            let t_ok = self.trochus_walkable[i] && Self::is_trochus_material_allowed(mat, policy);
             let c_ok = self.cerith_walkable[i] && mat == PatchMaterial::SandTop;
 
             if t_ok {
                 let d = self.algae_cover[ALGAE_DIATOM * n + i];
                 let t = self.algae_cover[ALGAE_TURF * n + i];
                 let c = self.algae_cover[ALGAE_CYANO * n + i];
-                // Subtle baseline phototaxis toward sunlit algae-prone rock crowns when bare
-                let lit_bias = (light.peak_patch_par[i] / 180.0).clamp(0.0, 1.0)
-                    * patches.norm_y[i].clamp(0.0, 1.0)
-                    * 0.04;
-                self.trochus_scent[i] = t * 3.2 + d * 1.9 + c * 0.35 + lit_bias;
+                // Trochus love grazing biofilms off rocks & glass; they cross sand mainly as a bridge
+                let substrate_w = if mat == PatchMaterial::SandTop {
+                    0.22
+                } else {
+                    1.0
+                };
+                let lit_bias = if mat == PatchMaterial::LiveRock {
+                    (light.peak_patch_par[i] / 180.0).clamp(0.0, 1.0)
+                        * patches.norm_y[i].clamp(0.0, 1.0)
+                        * 0.04
+                } else if mat != PatchMaterial::SandTop {
+                    (light.peak_patch_par[i] / 180.0).clamp(0.0, 1.0) * 0.025
+                } else {
+                    0.0
+                };
+                self.trochus_scent[i] = (t * 3.2 + d * 1.9 + c * 0.35) * substrate_w + lit_bias;
             } else {
                 self.trochus_scent[i] = 0.0;
             }
@@ -372,19 +408,22 @@ impl EcologyState {
             }
         }
 
-        // 2. 28 geodesic max-decay CSR passes (~16-20 cm sensing range along 3D rock & sand topology)
+        // 2. 48 geodesic max-decay CSR passes (~32-38 cm range so Trochus smell algae on back glass
+        //    from the live rock, cross the sand bed, and climb right up the glass!)
         let mut next_t = self.trochus_scent.clone();
         let mut next_c = self.cerith_scent.clone();
-        const DECAY: f32 = 0.90;
+        const DECAY_T: f32 = 0.93;
+        const DECAY_C: f32 = 0.91;
 
-        for _ in 0..28 {
+        for _ in 0..48 {
             for i in 0..n {
-                if self.trochus_walkable[i] {
+                let mat_i = PatchMaterial::from_u8(patches.material[i]);
+                if self.trochus_walkable[i] && Self::is_trochus_material_allowed(mat_i, policy) {
                     let mut best = self.trochus_scent[i];
                     for &nb in patches.neighbors(i) {
                         let nb_i = nb as usize;
                         if self.trochus_walkable[nb_i] {
-                            let v = self.trochus_scent[nb_i] * DECAY;
+                            let v = self.trochus_scent[nb_i] * DECAY_T;
                             if v > best {
                                 best = v;
                             }
@@ -397,7 +436,7 @@ impl EcologyState {
                     for &nb in patches.neighbors(i) {
                         let nb_i = nb as usize;
                         if self.cerith_walkable[nb_i] {
-                            let v = self.cerith_scent[nb_i] * DECAY;
+                            let v = self.cerith_scent[nb_i] * DECAY_C;
                             if v > best {
                                 best = v;
                             }
@@ -416,9 +455,7 @@ impl EcologyState {
         let mat = PatchMaterial::from_u8(baked.patches.material[idx]);
         match species {
             SnailSpecies::Trochus => {
-                self.trochus_walkable[idx]
-                    && (mat == PatchMaterial::LiveRock
-                        || (mat == PatchMaterial::GlassBack && policy.back == PanePolicy::Natural))
+                self.trochus_walkable[idx] && Self::is_trochus_material_allowed(mat, policy)
             }
             SnailSpecies::Cerith => self.cerith_walkable[idx] && mat == PatchMaterial::SandTop,
         }
@@ -452,12 +489,28 @@ impl EcologyState {
                 SnailSpecies::Trochus => (&self.trochus_walkable, &self.trochus_scent),
                 SnailSpecies::Cerith => (&self.cerith_walkable, &self.cerith_scent),
             };
-            // Realistic reef snail crawl speed (~3.5 mm/s -> ~0.45 patches/sec)
-            let speed_patches_s = (0.35 + 0.25 * snail.health)
+            let pa_cur = [
+                patches.pos_x[snail.patch_idx],
+                patches.pos_y[snail.patch_idx],
+                patches.pos_z[snail.patch_idx],
+            ];
+            let pb_cur = [
+                patches.pos_x[snail.target_patch_idx],
+                patches.pos_y[snail.target_patch_idx],
+                patches.pos_z[snail.target_patch_idx],
+            ];
+            let edge_len_m = ((pb_cur[0] - pa_cur[0]).powi(2)
+                + (pb_cur[1] - pa_cur[1]).powi(2)
+                + (pb_cur[2] - pa_cur[2]).powi(2))
+            .sqrt()
+            .max(0.004);
+            // Consistent physical crawl speed (~3.5 mm/s) across 5mm rock, 1cm sand & 2cm glass patches
+            let speed_m_s = (0.0028 + 0.0018 * snail.health)
                 * match snail.species {
                     SnailSpecies::Trochus => 1.0,
                     SnailSpecies::Cerith => 1.15,
                 };
+            let speed_patches_s = speed_m_s / edge_len_m;
 
             if snail.target_patch_idx == snail.patch_idx {
                 snail.target_patch_idx = pick_next_snail_patch(
@@ -1281,10 +1334,7 @@ fn pick_next_snail_patch(
         let nb_i = nb as usize;
         let mat = PatchMaterial::from_u8(patches.material[nb_i]);
         let mat_ok = match species {
-            SnailSpecies::Trochus => {
-                mat == PatchMaterial::LiveRock
-                    || (mat == PatchMaterial::GlassBack && policy.back == PanePolicy::Natural)
-            }
+            SnailSpecies::Trochus => EcologyState::is_trochus_material_allowed(mat, policy),
             SnailSpecies::Cerith => mat == PatchMaterial::SandTop,
         };
         if !mat_ok {
@@ -1329,9 +1379,13 @@ fn pick_next_snail_patch(
             }
         }
 
-        // 4. Slight upward/exposed preference for Trochus so they climb out of overhangs onto lit rock
+        // 4. Habitat preference for Trochus: favor exposed rock faces & glass walls over bare sand
         let exposed_bias = if species == SnailSpecies::Trochus {
-            patches.norm_y[nb_i].clamp(-0.5, 1.0) * 0.04
+            match mat {
+                PatchMaterial::LiveRock => patches.norm_y[nb_i].clamp(-0.5, 1.0) * 0.04,
+                PatchMaterial::SandTop => -0.025,
+                _ => 0.015, // natural glass panes are great grazing walls!
+            }
         } else {
             0.0
         };

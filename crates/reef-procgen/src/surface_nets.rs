@@ -526,6 +526,58 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
         }
     }
 
+    // Stitch lightweight symmetric spatial seam bridges (LiveRock <-> SandTop <-> Glass walls)
+    // so grazing snails can traverse the entire connected 3D aquarium (rock -> sand -> glass),
+    // while CCA/algae vegetative spread remains strictly material-isolated via `nb_mat == mat`.
+    let sand_indices: Vec<usize> = (0..n_patches)
+        .filter(|&i| PatchMaterial::from_u8(quad_materials[i]) == PatchMaterial::SandTop)
+        .collect();
+    let mut link_sym = |a: usize, b: usize| {
+        let au = a as u32;
+        let bu = b as u32;
+        if a != b && !adj[a].contains(&bu) {
+            adj[a].push(bu);
+            adj[b].push(au);
+        }
+    };
+
+    for i in 0..n_patches {
+        let mat = PatchMaterial::from_u8(quad_materials[i]);
+        let cx = pos_x[i];
+        let cy = pos_y[i];
+        let cz = pos_z[i];
+        let ys = field.sand_height(cx, cz);
+
+        let max_d2 = match mat {
+            PatchMaterial::LiveRock if cy <= ys + 0.018 && norm_y[i] > -0.25 => 0.020 * 0.020,
+            PatchMaterial::GlassBack
+            | PatchMaterial::GlassFront
+            | PatchMaterial::GlassLeft
+            | PatchMaterial::GlassRight
+                if cy <= ys + 0.026 =>
+            {
+                0.024 * 0.024
+            }
+            _ => continue,
+        };
+
+        let mut best_sand = None;
+        let mut best_d2 = max_d2;
+        for &si in &sand_indices {
+            let dx = pos_x[si] - cx;
+            let dy = pos_y[si] - cy;
+            let dz = pos_z[si] - cz;
+            let d2 = dx * dx + dy * dy + dz * dz;
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best_sand = Some(si);
+            }
+        }
+        if let Some(si) = best_sand {
+            link_sym(i, si);
+        }
+    }
+
     let mut nbr_offsets = Vec::with_capacity(n_patches + 1);
     let mut nbr_indices = Vec::with_capacity(n_patches * 4);
     let mut nbr_dist_m = Vec::with_capacity(n_patches * 4);
