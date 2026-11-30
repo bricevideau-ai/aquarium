@@ -160,20 +160,17 @@ float liquid_caustic(vec2 uv, float t) {
 	return pow(clamp(1.0 - ridge * 2.35, 0.0, 1.0), 3.4);
 }
 
-// Authentic cohesive Jaubert coarse crushed coral palette (methode-jaubert-plenum-sable.jpg)
+// Cohesive warm creamy-white 2-3.5 mm Jaubert crushed coral sand palette (matched to user's tank photo)
 vec3 biogenic_grain_color(float id, float micro) {
-	if (id > 0.992) {
-		// Rare (<1%) tiny warm amber-rust biogenic shell fleck
-		return mix(vec3(0.36, 0.20, 0.12), vec3(0.46, 0.28, 0.18), micro);
-	} else if (id > 0.78) {
-		// Warm sand-buff / pale oatmeal coral skeleton chips
-		return mix(vec3(0.38, 0.36, 0.27), vec3(0.48, 0.45, 0.35), micro);
-	} else if (id > 0.44) {
-		// Luminous creamy-ivory crushed coral chunks
-		return mix(vec3(0.46, 0.45, 0.36), vec3(0.57, 0.56, 0.46), micro);
+	if (id > 0.985) {
+		// Rare subtle warm sand-tan/peach shell grain
+		return mix(vec3(0.46, 0.36, 0.26), vec3(0.56, 0.46, 0.35), micro);
+	} else if (id > 0.72) {
+		// Soft warm oatmeal-ivory aragonite grain
+		return mix(vec3(0.45, 0.42, 0.34), vec3(0.56, 0.53, 0.44), micro);
 	} else {
-		// Bright warm bone-white aragonite coral gravel
-		return mix(vec3(0.51, 0.50, 0.42), vec3(0.61, 0.60, 0.51), micro);
+		// Bright warm creamy-white crushed coral grain
+		return mix(vec3(0.52, 0.50, 0.43), vec3(0.64, 0.62, 0.55), micro);
 	}
 }
 
@@ -234,16 +231,17 @@ void fragment() {
 			float fine_pores = smoothstep(0.14, 0.38, pore_sml.x);
 			float crevice_ao = mix(0.28, 1.0, jagged_cav * 0.60 + fine_pores * 0.25 + smoothstep(0.12, 0.52, crag) * 0.15);
 
-			// Warm sun-baked Indo-Pacific reef limestone + olive-sage pioneer biofilm (ref_liverock_cca.jpg)
-			vec3 ridge_bone = vec3(0.31, 0.28, 0.22);
-			vec3 rock_mid = vec3(0.17, 0.15, 0.11);
-			vec3 crevice_dark = vec3(0.036, 0.032, 0.025);
-			vec3 rock_col = mix(rock_mid, ridge_bone, smoothstep(0.26, 0.78, crag * 0.65 + n_macro * 0.35));
+			// Warm golden-ochre / olive-umber Indo-Pacific reef limestone (matched to user's nano-Jaubert photo!)
+			vec3 ridge_bone = vec3(0.36, 0.32, 0.22);
+			vec3 rock_mid = vec3(0.16, 0.135, 0.085);
+			vec3 crevice_dark = vec3(0.022, 0.017, 0.011);
+			vec3 rock_col = mix(rock_mid, ridge_bone, smoothstep(0.24, 0.78, crag * 0.65 + n_macro * 0.35));
 
+			// Sunlit golden-olive / mossy micro-biofilm patina on upper rock faces
 			float biofilm_noise = fbm3(wp * 38.0 + vec3(5.2, -3.1, 8.7));
 			float sunlit = smoothstep(0.12, 0.62, par_norm) * smoothstep(-0.05, 0.65, wn.y);
-			float olive_mask = smoothstep(0.44, 0.74, biofilm_noise) * sunlit * 0.45;
-			vec3 olive_patina = mix(vec3(0.10, 0.14, 0.06), vec3(0.20, 0.24, 0.13), n_micro);
+			float olive_mask = smoothstep(0.38, 0.72, biofilm_noise) * sunlit * 0.52;
+			vec3 olive_patina = mix(vec3(0.11, 0.13, 0.045), vec3(0.24, 0.26, 0.10), n_micro);
 			rock_col = mix(rock_col, olive_patina, olive_mask);
 			rock_col = mix(crevice_dark, rock_col, crevice_ao);
 
@@ -271,53 +269,53 @@ void fragment() {
 			float rim_pink = exp(-abs(m_pink) * 30.0) * smoothstep(0.02, 0.18, c_pink);
 			float calc_rim = clamp(max(rim_pink, max(rim_purp, rim_burg)), 0.0, 1.0);
 
-			// Rich mottled natural coralline pigments (ref_liverock_cca.jpg & ref_liverock_tank.jpg)
+			// Realistic muted earthy coralline pigments (soft dusty mauve-lavender, rose-coral, wine-burgundy)
 			float cca_mottle = fbm3(wp * 88.0 + vec3(1.9, -4.4, 6.2)) * 0.65 + n_grit * 0.35;
-			vec3 col_burg = mix(vec3(0.09, 0.004, 0.012), vec3(0.22, 0.012, 0.028), cca_mottle);
-			vec3 col_purp = mix(vec3(0.13, 0.048, 0.19), vec3(0.30, 0.17, 0.36), cca_mottle * 0.70 + sunlit * 0.30);
-			vec3 col_pink = mix(vec3(0.26, 0.052, 0.092), vec3(0.44, 0.135, 0.185), cca_mottle);
+			vec3 col_burg = mix(vec3(0.08, 0.006, 0.016), vec3(0.19, 0.018, 0.038), cca_mottle);
+			vec3 col_purp = mix(vec3(0.14, 0.075, 0.18), vec3(0.28, 0.18, 0.30), cca_mottle * 0.70 + sunlit * 0.30);
+			vec3 col_pink = mix(vec3(0.24, 0.070, 0.105), vec3(0.38, 0.155, 0.195), cca_mottle);
 			// Natural chalky calcified micro-pores & white mottling inside pink/purple crusts
-			float chalk_speck = smoothstep(0.66, 0.88, n_micro * 0.6 + crag * 0.4);
-			col_pink = mix(col_pink, vec3(0.46, 0.36, 0.38), chalk_speck * 0.32);
-			col_purp = mix(col_purp, vec3(0.42, 0.36, 0.46), chalk_speck * 0.25);
+			float chalk_speck = smoothstep(0.64, 0.86, n_micro * 0.6 + crag * 0.4);
+			col_pink = mix(col_pink, vec3(0.42, 0.35, 0.34), chalk_speck * 0.34);
+			col_purp = mix(col_purp, vec3(0.38, 0.34, 0.40), chalk_speck * 0.28);
 
-			vec3 col_rim = vec3(0.56, 0.49, 0.53); // pale chalky lilac-white calcifying rim
-			vec3 col_bleach = vec3(0.58, 0.55, 0.49);
+			vec3 col_rim = vec3(0.50, 0.45, 0.46); // pale chalky lilac-white calcifying rim
+			vec3 col_bleach = vec3(0.56, 0.53, 0.47);
 
 			vec3 col = rock_col;
 			col = mix(col, mix(col_bleach, col_burg, cca_health), cov_burg * (0.45 + 0.55 * crevice_ao));
 			col = mix(col, mix(col_bleach, col_purp, cca_health), cov_purp * (0.35 + 0.65 * crevice_ao));
 			col = mix(col, mix(col_bleach, col_pink, cca_health), cov_pink * (0.40 + 0.60 * crevice_ao));
-			col = mix(col, col_rim, calc_rim * 0.44 * crevice_ao);
+			col = mix(col, col_rim, calc_rim * 0.42 * crevice_ao);
 
 			float total_cca_px = clamp(max(cov_pink, max(cov_purp, cov_burg)), 0.0, 1.0);
-			float micro_ao = mix(0.68, 1.08, n_micro * 0.55 + n_grit * 0.45) * mix(0.52, 1.04, crevice_ao);
+			float micro_ao = mix(0.64, 1.08, n_micro * 0.55 + n_grit * 0.45) * mix(0.46, 1.04, crevice_ao);
 			base_albedo = col * micro_ao;
-			rough = mix(0.92, 0.68, total_cca_px) + (n_grit - 0.5) * 0.08;
+			rough = mix(0.92, 0.70, total_cca_px) + (n_grit - 0.5) * 0.08;
 			bump_h = crag * 0.42 + fissure * 0.24 + (jagged_cav * 0.16 + fine_pores * 0.08) + n_micro * 0.06 + n_grit * 0.04 + total_cca_px * 0.03;
-			bump_scale = 0.0085;
+			bump_scale = 0.0088;
 		} else if (mat_id < 1.5) {
-			// --- 3. COARSE 2-5 MM JAUBERT CRUSHED CORAL SAND TOP (methode-jaubert-plenum-sable.jpg) ---
-			vec3 swarp = vec3(fbm3(wp * 82.0), fbm3(wp * 82.0 + 4.7), fbm3(wp * 82.0 - 3.2)) * 0.28;
-			vec3 g_coarse = voronoi3(wp * 235.0 + swarp);
-			vec3 g_med = voronoi3(wp * 395.0 + swarp * 1.25 + vec3(5.3, 2.1, 7.8));
-			float fine_grit = noise3(wp * 780.0);
+			// --- 3. BRIGHT CREAMY-WHITE 2-3.5 MM JAUBERT CORAL SAND TOP ---
+			vec3 swarp = vec3(fbm3(wp * 95.0), fbm3(wp * 95.0 + 4.7), fbm3(wp * 95.0 - 3.2)) * 0.24;
+			vec3 g_coarse = voronoi3(wp * 295.0 + swarp);
+			vec3 g_med = voronoi3(wp * 485.0 + swarp * 1.2 + vec3(5.3, 2.1, 7.8));
+			float fine_grit = noise3(wp * 840.0);
 
-			float use_coarse = step(0.50, g_coarse.z);
+			float use_coarse = step(0.36, g_coarse.z);
 			float grain_id = mix(g_med.z, g_coarse.z, use_coarse);
 			float grain_edge = mix(g_med.y, g_coarse.y, use_coarse);
-			float pore_gap = smoothstep(0.02, 0.17, grain_edge);
+			float pore_gap = smoothstep(0.015, 0.15, grain_edge);
 
 			vec3 g_col = biogenic_grain_color(grain_id, fine_grit);
-			// Gentle current ripples + faint sunlit warm cream-olive patina on coarse crushed coral
-			float ripple = sin(wp.x * 36.0 + fbm3(wp * 16.0) * 5.0) * 0.028;
-			float macro_tone = mix(0.92, 1.05, fbm3(wp * 20.0));
-			base_albedo = g_col * mix(0.56, 1.05, pore_gap) * macro_tone * (0.97 + ripple);
-			rough = mix(0.92, 0.68, pore_gap);
-			bump_h = pore_gap * 0.52 + fine_grit * 0.20 + ripple * 2.8;
-			bump_scale = 0.0044;
+			float ripple = sin(wp.x * 36.0 + fbm3(wp * 16.0) * 5.0) * 0.022;
+			float macro_tone = mix(0.94, 1.05, fbm3(wp * 20.0));
+			// Clean luminous warm coral sand surface with soft inter-grain shadow (matches photo top!)
+			base_albedo = g_col * mix(0.66, 1.06, pore_gap) * macro_tone * (0.98 + ripple);
+			rough = mix(0.92, 0.70, pore_gap);
+			bump_h = pore_gap * 0.46 + fine_grit * 0.20 + ripple * 2.5;
+			bump_scale = 0.0038;
 		} else {
-			// --- 4. BACK GLASS WITH SCALLOPED CORALLINE ROSETTES (ref_glass_cca.jpg) ---
+			// --- 4. BACK GLASS WITH SCALLOPED CORALLINE ROSETTES ---
 			vec2 gp = wp.xy;
 			vec2 gwarp = vec2(fbm3(vec3(gp * 24.0, 1.3)), fbm3(vec3(gp * 24.0, 5.7))) * 0.16;
 
@@ -349,15 +347,16 @@ void fragment() {
 			float rings = 0.5 + 0.5 * sin(min(r_big.x, r_med.x) * 42.0);
 			float olive_fleck = smoothstep(0.76, 0.92, fbm3(vec3(gp * 95.0, 3.2))) * 0.32;
 
+			// Natural smoky charcoal-slate / deep marine grey-blue back glass (matches real nano tank!)
 			float vert_grad = smoothstep(0.08, 0.37, wp.y);
-			vec3 glass_bg = mix(vec3(0.0025, 0.007, 0.016), vec3(0.006, 0.018, 0.042), vert_grad);
+			vec3 glass_bg = mix(vec3(0.008, 0.012, 0.018), vec3(0.022, 0.032, 0.046), vert_grad);
 
 			// Rich dusty rose-pink & mauve-lilac coralline rosette pigment with crisp pale lilac growth rim
-			vec3 disc_rose = mix(vec3(0.28, 0.075, 0.13), vec3(0.44, 0.16, 0.23), beads * 0.75 + rings * 0.25);
-			vec3 disc_mauve = mix(vec3(0.20, 0.06, 0.20), vec3(0.35, 0.14, 0.32), beads);
+			vec3 disc_rose = mix(vec3(0.28, 0.08, 0.13), vec3(0.43, 0.16, 0.23), beads * 0.75 + rings * 0.25);
+			vec3 disc_mauve = mix(vec3(0.20, 0.065, 0.20), vec3(0.34, 0.14, 0.31), beads);
 			vec3 disc_col = mix(disc_rose, disc_mauve, smoothstep(0.35, 0.70, r_big.z));
 			disc_col = mix(disc_col, vec3(0.18, 0.20, 0.05), olive_fleck);
-			vec3 rim_col = vec3(0.56, 0.50, 0.62);
+			vec3 rim_col = vec3(0.55, 0.49, 0.60);
 
 			disc_col = mix(disc_col, rim_col, clamp(rim_outer * 0.78 + collision_seam * 0.58, 0.0, 0.88));
 			disc_col = mix(vec3(0.60, 0.57, 0.52), disc_col, cca_health);

@@ -44,15 +44,16 @@ void fragment() {
 	float edge_z = min(v_world_pos.z, 0.40 - v_world_pos.z);
 	float meniscus = 1.0 - smoothstep(0.0, 0.007, min(edge_x, edge_z));
 
-	// Overhead LED reflection sparkle strictly on tilted wave crests (world space!)
-	vec3 led_dir = normalize(vec3(0.30, 0.52, 0.20) - v_world_pos);
+	// Overhead linear LED bar reflection shimmer on tilted wave crests (world space!)
+	vec3 nearest_led = vec3(clamp(v_world_pos.x, 0.14, 0.46), 0.52, 0.20);
+	vec3 led_dir = normalize(nearest_led - v_world_pos);
 	vec3 h_vec = normalize(led_dir + view_w);
-	float spec_led = pow(clamp(dot(wn, h_vec), 0.0, 1.0), 220.0);
+	float spec_led = pow(clamp(dot(wn, h_vec), 0.0, 1.0), 260.0);
 
-	vec3 water_col = mix(vec3(0.025, 0.14, 0.25), vec3(0.32, 0.60, 0.80), fresnel);
+	vec3 water_col = mix(vec3(0.025, 0.10, 0.16), vec3(0.34, 0.52, 0.68), fresnel);
 	ALBEDO = water_col;
-	EMISSION = vec3(0.45, 0.78, 1.0) * (spec_led * 0.85 + meniscus * 0.24) * light_intensity;
-	ROUGHNESS = 0.12;
-	SPECULAR = 0.45;
-	ALPHA = clamp(0.10 + fresnel * 0.44 + meniscus * 0.38 + spec_led * 0.30, 0.08, 0.74);
+	EMISSION = vec3(0.55, 0.72, 1.0) * (spec_led * 0.72 + meniscus * 0.22) * light_intensity;
+	ROUGHNESS = 0.14;
+	SPECULAR = 0.42;
+	ALPHA = clamp(0.09 + fresnel * 0.42 + meniscus * 0.36 + spec_led * 0.28, 0.08, 0.72);
 }
