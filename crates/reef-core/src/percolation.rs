@@ -389,7 +389,7 @@ impl SandBedChemState {
             } else {
                 ((n_layers - 1 - k) as f32 + 0.5) * dy_sand
             };
-            let shear_atten = (-depth_below_top / 0.032).exp();
+            let shear_atten = (-depth_below_top / 0.018).exp();
             for iz in 0..nz {
                 for ix in 0..nx {
                     let col = idx_2d(ix, iz, nx);
@@ -407,7 +407,7 @@ impl SandBedChemState {
                     };
                     // Coarse aragonite shear/pressure pumping dispersion (vanishes in fine sand or under rock!)
                     let d_benthic =
-                        open * grain_scale2 * 3.5e-8 * (0.45 + 12.0 * (darcy.mean_vp_ms * 1e4).min(4.0)) * shear_atten;
+                        open * grain_scale2 * 7.5e-9 * (0.45 + 12.0 * (darcy.mean_vp_ms * 1e4).min(4.0)) * shear_atten;
                     d_eff_cell[sidx] = d_mol_eff + alpha_l * vmag + d_benthic + d_bio;
                 }
             }
@@ -654,14 +654,19 @@ impl SandBedChemState {
                         c[s] = self.conc[s * n_sand + sidx];
                     }
                     // Gentle in-situ benthic biofilm / settled POM carbon mineralization inside
-                    // sand grains (weighted by open sand above since POM settles from water column;
-                    // fuels realistic 3-5 cm O2 profile even in oligotrophic reef water).
+                    // sand grains (Canfield/Berner oxic-enhanced hydrolysis: labile POM hydrolyzes
+                    // ~6x faster under oxic/suboxic conditions than strictly anoxic conditions,
+                    // driving a realistic 4-6 cm O2 gradient and CO2 aragonite buffering without
+                    // runaway H2S in clean coarse sand, while fine clogged beds still go sulfidic).
                     if k > 0 {
                         let col = idx_2d(ix, iz, nx);
                         let open = baked.sand_open_fraction[col];
-                        let depth_frac = (n_layers - 1 - k) as f32 / (n_layers - 1) as f32;
+                        let depth_m = ((n_layers - 1 - k) as f32 + 0.5) * dy_sand;
+                        let o2_local = c[SP_O2].max(0.0);
+                        let oxic_hydrolysis = 0.08 + 0.92 * (o2_local / (0.015 + o2_local));
+                        let pom_atten = (-depth_m / 0.065).exp();
                         let benthic_doc =
-                            3.0e-6 * (0.12 + 0.88 * open) * (1.0 - 0.65 * depth_frac) * dt_s;
+                            3.4e-6 * (0.15 + 0.85 * open) * pom_atten * oxic_hydrolysis * dt_s;
                         c[reef_kernels::chem::SP_DOC] =
                             (c[reef_kernels::chem::SP_DOC] + benthic_doc).min(0.40);
                     }

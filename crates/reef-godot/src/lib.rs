@@ -1,4 +1,6 @@
-//! Thin `gdext` bridge connecting `reef-core` + `reef-vis` (Phase 0–2) to Godot 4.
+//! Thin `gdext` bridge connecting `reef-core` + `reef-vis` (Phase 0–2) to Godot 4,
+//! including smooth per-vertex shader attributes (`UV`/`UV2`), cutaway Jaubert bed data,
+//! and real-time 60 FPS advected flow micro-particles.
 
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{ArrayMesh, Node};
@@ -9,6 +11,7 @@ use reef_core::{
     TankConfig, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE,
 };
 use reef_kernels::chem::{SP_H2S, SP_NO3, SP_O2};
+use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::{idx_3d, idx_sand, CellKind, PatchMaterial};
 use reef_procgen::AquascapePreset;
 use reef_vis::{build_field_registry, export_vtk_bundle};
@@ -18,21 +21,29 @@ struct AquariumExtension;
 #[gdextension]
 unsafe impl ExtensionLibrary for AquariumExtension {}
 
-/// Fixed physical speed scale (m/s) for flow arrows & streamlines so changing pump L/h
-/// visibly changes both vector length and color instead of auto-renormalizing to max speed.
+/// Fixed physical speed scale (m/s) for flow arrows & streamlines.
 const FLOW_VIS_REF_SPEED_MS: f32 = 0.16;
+const N_FLOW_PARTICLES: usize = 420;
 
 #[derive(GodotClass)]
 #[class(base=Node)]
 pub struct ReefController {
     base: Base<Node>,
     world: Option<ReefWorld>,
+    /// Live drifting marine-snow / micro-bubble tracer positions `(x, y, z)` in meters.
+    particle_pos: Vec<[f32; 3]>,
+    particle_rng: u32,
 }
 
 #[godot_api]
 impl INode for ReefController {
     fn init(base: Base<Node>) -> Self {
-        Self { base, world: None }
+        Self {
+            base,
+            world: None,
+            particle_pos: Vec::new(),
+            particle_rng: 0x1234_5678,
+        }
     }
 }
 
@@ -97,10 +108,10 @@ impl ReefController {
             world.darcy.mean_vp_ms,
         );
         self.world = Some(world);
+        self.seed_flow_particles();
         GString::from(&summary)
     }
 
-    /// Toggle whether the back glass allows natural CCA colonization vs. cleaned bare glass.
     #[func]
     fn set_clean_all_glass(&mut self, clean_all: bool) {
         if let Some(world) = self.world.as_mut() {
@@ -112,7 +123,6 @@ impl ReefController {
         }
     }
 
-    /// Advance decoupled simulation by `minutes` simulated minutes.
     #[func]
     fn step_minutes(&mut self, minutes: f32) -> GString {
         let Some(world) = self.world.as_mut() else {
@@ -122,7 +132,6 @@ impl ReefController {
         format_telemetry(&wt)
     }
 
-    /// Fast-forward the Jaubert tank by `days` simulated days (e.g. +7d or +30d for CCA & cycling).
     #[func]
     fn step_days(&mut self, days: f32) -> GString {
         let Some(world) = self.world.as_mut() else {
@@ -140,15 +149,91 @@ impl ReefController {
         format_telemetry(&world.telemetry())
     }
 
-    /// Build a colored `ArrayMesh` for live rock, sand top, and optional back glass patches.
-    /// `overlay_mode`:
-    /// - 0: Natural (live rock + living 3-morphotype Pink/Purple/Burgundy CCA + aragonite sand)
-    /// - 1: Peak PAR (`umol/m^2/s`)
-    /// - 2: Blue:Red Spectral Ratio
-    /// - 3: Near-Wall Flow Speed (`m/s`)
-    /// - 4: Wall Shear Stress (`Pa`, log scale)
-    /// - 5: Diffusive Boundary Layer thickness (`mm`)
-    /// - 6: Total CCA Cover (`0..100%`)
+    /// Return current diurnal light multiplier (`0.003..1.0`) for driving LED intensity & caustics.
+    #[func]
+    fn get_light_multiplier(&self) -> f32 {
+        let Some(world) = self.world.as_ref() else {
+            return 1.0;
+        };
+        world
+            .config
+            .light
+            .photoperiod
+            .intensity_at_hour(world.hour_of_day())
+    }
+
+    /// Return surface agitation scale (`0..1`) for driving animated water-surface ripple intensity.
+    #[func]
+    fn get_surface_agitation_norm(&self) -> f32 {
+        let Some(world) = self.world.as_ref() else {
+            return 0.25;
+        };
+        let mean_agit = world.flow.surface_agitation_ms.iter().copied().sum::<f32>()
+            / world.flow.surface_agitation_ms.len().max(1) as f32;
+        (mean_agit / 0.06).clamp(0.12, 1.5)
+    }
+
+    /// Advect 420 real-time marine-snow / micro-bubble tracer particles through the cached 3D LBM
+    /// velocity field (with subtle LES turbulent jitter) and return their current `PackedVector3Array`.
+    #[func]
+    fn advance_flow_particles(&mut self, dt_real_s: f32) -> PackedVector3Array {
+        let mut out = PackedVector3Array::new();
+        let Some(world) = self.world.as_ref() else {
+            return out;
+        };
+        let dims = world.flow.lbm_dims;
+        let nx = dims.nx as usize;
+        let ny = dims.ny as usize;
+        let tank = world.config.dimensions;
+        // Mild visual time-dilation (~2.2x) so gentle 320 L/h circulation is clearly legible
+        let dt = dt_real_s.clamp(0.0, 0.05) * 2.2;
+
+        for p in &mut self.particle_pos {
+            let mut respawn = false;
+            if let Some((ix, iy, iz)) = dims.world_to_cell(*p) {
+                let idx = idx_3d(ix, iy, iz, nx, ny);
+                let kind = CellKind::from_u8(world.flow.cell_kind[idx]);
+                if kind == CellKind::SolidRockOrGlass || kind == CellKind::PorousSand {
+                    respawn = true;
+                } else {
+                    let vx = world.flow.vel_x[idx];
+                    let vy = world.flow.vel_y[idx];
+                    let vz = world.flow.vel_z[idx];
+                    let jitter = (world.flow.nu_turb[idx] * 25.0).sqrt().clamp(0.001, 0.015);
+                    let jx = (next_rand(&mut self.particle_rng) - 0.5) * jitter;
+                    let jy = (next_rand(&mut self.particle_rng) - 0.5) * jitter;
+                    let jz = (next_rand(&mut self.particle_rng) - 0.5) * jitter;
+                    p[0] += (vx + jx) * dt;
+                    p[1] += (vy + jy) * dt;
+                    p[2] += (vz + jz) * dt;
+
+                    let ys = world.baked.field.sand_height(p[0].clamp(0.0, tank.length_x), p[2].clamp(0.0, tank.depth_z));
+                    if p[0] <= 0.01
+                        || p[0] >= tank.length_x - 0.01
+                        || p[2] <= 0.01
+                        || p[2] >= tank.depth_z - 0.01
+                        || p[1] <= ys + 0.008
+                        || p[1] >= tank.water_surface_y - 0.008
+                    {
+                        respawn = true;
+                    }
+                }
+            } else {
+                respawn = true;
+            }
+
+            if respawn || next_rand(&mut self.particle_rng) < 0.003 {
+                *p = random_fluid_point(world, &mut self.particle_rng);
+            }
+            out.push(Vector3::new(p[0], p[1], p[2]));
+        }
+        out
+    }
+
+    /// Build the live rock, sand top, and back-glass `ArrayMesh` with rich shader channels:
+    /// - `COLOR`: smooth vertex-blended albedo (Natural + live 3-morphotype CCA) or Viridis overlay
+    /// - `UV`: `(material_id / 5.0, cca_total)` for procedural triplanar limestone/sand/CCA PBR shading
+    /// - `UV2`: `(peak_par / 220.0, cca_health)` for shadow-masked underwater caustics & bleaching
     #[func]
     fn build_surface_mesh(&self, overlay_mode: i32, show_back_glass: bool) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
@@ -170,13 +255,139 @@ impl ReefController {
         let sm = &world.baked.mesh;
         let patches = &world.baked.patches;
         let n_p = patches.len();
+        let n_v = sm.positions.len();
         let pink = world.cca.morph_slice(CCA_PINK);
         let purple = world.cca.morph_slice(CCA_PURPLE);
         let burgundy = world.cca.morph_slice(CCA_BURGUNDY);
 
+        // Precompute per-patch color & shader channels
+        let mut patch_col = vec![[0.0_f32; 3]; n_p];
+        let mut patch_cca = vec![0.0_f32; n_p];
+        let mut patch_par_n = vec![0.0_f32; n_p];
+        let mut patch_health = vec![1.0_f32; n_p];
+
+        for p_idx in 0..n_p {
+            let mat = PatchMaterial::from_u8(patches.material[p_idx]);
+            patch_cca[p_idx] = world.cca.total_cover[p_idx].clamp(0.0, 1.0);
+            patch_par_n[p_idx] = (world.light.peak_patch_par[p_idx] / 210.0).clamp(0.0, 1.5);
+            patch_health[p_idx] = world.cca.health[p_idx].clamp(0.0, 1.0);
+
+            if let Some(field) = field_opt {
+                let v = field.data[p_idx];
+                let t = if field.log_scale {
+                    let lo = field.range_hint[0].max(1e-4).ln();
+                    let hi = field.range_hint[1].max(1e-3).ln();
+                    ((v.max(1e-4).ln() - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0)
+                } else {
+                    ((v - field.range_hint[0])
+                        / (field.range_hint[1] - field.range_hint[0]).max(1e-6))
+                    .clamp(0.0, 1.0)
+                };
+                let c = colormap_viridis(t);
+                patch_col[p_idx] = [c.r, c.g, c.b];
+            } else {
+                // Physically calibrated LINEAR RGB albedos (Godot 4 ArrayMesh vertex colors are linear!)
+                let base = match mat {
+                    PatchMaterial::LiveRock => [0.27, 0.23, 0.17],
+                    PatchMaterial::SandTop => [0.43, 0.39, 0.30],
+                    PatchMaterial::GlassBack => [0.006, 0.024, 0.062],
+                    _ => [0.22, 0.22, 0.22],
+                };
+                let tot = patch_cca[p_idx];
+                if tot > 0.005 {
+                    let c_pi = pink[p_idx];
+                    let c_pu = purple[p_idx];
+                    let c_bu = burgundy[p_idx];
+                    let inv = 1.0 / (c_pi + c_pu + c_bu).max(1e-5);
+                    // Rich velvety Indo-Pacific coralline pigments in linear RGB
+                    let lr = (c_pi * 0.62 + c_pu * 0.26 + c_bu * 0.14) * inv;
+                    let lg = (c_pi * 0.11 + c_pu * 0.035 + c_bu * 0.012) * inv;
+                    let lb = (c_pi * 0.28 + c_pu * 0.30 + c_bu * 0.036) * inv;
+                    let h = patch_health[p_idx];
+                    let cr = lr * h + 0.72 * (1.0 - h);
+                    let cg = lg * h + 0.69 * (1.0 - h);
+                    let cb = lb * h + 0.63 * (1.0 - h);
+                    patch_col[p_idx] = [
+                        base[0] * (1.0 - tot) + cr * tot,
+                        base[1] * (1.0 - tot) + cg * tot,
+                        base[2] * (1.0 - tot) + cb * tot,
+                    ];
+                } else {
+                    patch_col[p_idx] = base;
+                }
+            }
+        }
+
+        // Smooth per-vertex accumulation separately for reef+sand and back glass
+        // so there are no blocky quad seams anywhere AND dark back glass never bleeds into sand/rock.
+        let smooth_mode = overlay_mode == 0;
+        let mut v_col = vec![[0.0_f32; 3]; n_v];
+        let mut v_cca = vec![0.0_f32; n_v];
+        let mut v_par = vec![0.0_f32; n_v];
+        let mut v_hlth = vec![0.0_f32; n_v];
+        let mut v_w = vec![0.0_f32; n_v];
+
+        let mut bg_col = vec![[0.0_f32; 3]; n_v];
+        let mut bg_cca = vec![0.0_f32; n_v];
+        let mut bg_par = vec![0.0_f32; n_v];
+        let mut bg_hlth = vec![0.0_f32; n_v];
+        let mut bg_w = vec![0.0_f32; n_v];
+
+        if smooth_mode {
+            for (p_idx, q) in sm.quad_indices.iter().enumerate() {
+                let mat = PatchMaterial::from_u8(patches.material[p_idx]);
+                let area = patches.area_m2[p_idx].max(1e-6);
+                if matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) {
+                    for &vi in q {
+                        let u = vi as usize;
+                        v_col[u][0] += patch_col[p_idx][0] * area;
+                        v_col[u][1] += patch_col[p_idx][1] * area;
+                        v_col[u][2] += patch_col[p_idx][2] * area;
+                        v_cca[u] += patch_cca[p_idx] * area;
+                        v_par[u] += patch_par_n[p_idx] * area;
+                        v_hlth[u] += patch_health[p_idx] * area;
+                        v_w[u] += area;
+                    }
+                } else if mat == PatchMaterial::GlassBack {
+                    for &vi in q {
+                        let u = vi as usize;
+                        bg_col[u][0] += patch_col[p_idx][0] * area;
+                        bg_col[u][1] += patch_col[p_idx][1] * area;
+                        bg_col[u][2] += patch_col[p_idx][2] * area;
+                        bg_cca[u] += patch_cca[p_idx] * area;
+                        bg_par[u] += patch_par_n[p_idx] * area;
+                        bg_hlth[u] += patch_health[p_idx] * area;
+                        bg_w[u] += area;
+                    }
+                }
+            }
+            for u in 0..n_v {
+                if v_w[u] > 0.0 {
+                    let inv = 1.0 / v_w[u];
+                    v_col[u][0] *= inv;
+                    v_col[u][1] *= inv;
+                    v_col[u][2] *= inv;
+                    v_cca[u] *= inv;
+                    v_par[u] *= inv;
+                    v_hlth[u] *= inv;
+                }
+                if bg_w[u] > 0.0 {
+                    let inv = 1.0 / bg_w[u];
+                    bg_col[u][0] *= inv;
+                    bg_col[u][1] *= inv;
+                    bg_col[u][2] *= inv;
+                    bg_cca[u] *= inv;
+                    bg_par[u] *= inv;
+                    bg_hlth[u] *= inv;
+                }
+            }
+        }
+
         let mut verts = PackedVector3Array::new();
         let mut norms = PackedVector3Array::new();
         let mut colors = PackedColorArray::new();
+        let mut uvs = PackedVector2Array::new();
+        let mut uv2s = PackedVector2Array::new();
 
         for (p_idx, q) in sm.quad_indices.iter().enumerate() {
             let mat = PatchMaterial::from_u8(patches.material[p_idx]);
@@ -188,66 +399,29 @@ impl ReefController {
                 _ => {}
             }
 
-            let col = if let Some(field) = field_opt {
-                let v = field.data[p_idx];
-                let t = if field.log_scale {
-                    let lo = field.range_hint[0].max(1e-4).ln();
-                    let hi = field.range_hint[1].max(1e-3).ln();
-                    ((v.max(1e-4).ln() - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0)
-                } else {
-                    ((v - field.range_hint[0])
-                        / (field.range_hint[1] - field.range_hint[0]).max(1e-6))
-                    .clamp(0.0, 1.0)
-                };
-                colormap_viridis(t)
-            } else {
-                let par_shade = (world.light.peak_patch_par[p_idx] / 170.0).clamp(0.42, 1.08);
-                let base_col = match mat {
-                    PatchMaterial::LiveRock => [
-                        (0.66 * par_shade).min(1.0),
-                        (0.61 * par_shade).min(1.0),
-                        (0.53 * par_shade).min(1.0),
-                    ],
-                    PatchMaterial::SandTop => [0.92, 0.89, 0.80],
-                    PatchMaterial::GlassBack => [0.06, 0.14, 0.24],
-                    _ => [0.5, 0.5, 0.5],
-                };
-
-                // Blend living 3-morphotype Crustose Coralline Algae onto rock & natural back glass!
-                let tot = world.cca.total_cover[p_idx].clamp(0.0, 1.0);
-                if tot > 0.01 && p_idx < n_p {
-                    let c_pi = pink[p_idx];
-                    let c_pu = purple[p_idx];
-                    let c_bu = burgundy[p_idx];
-                    let inv = 1.0 / (c_pi + c_pu + c_bu).max(1e-5);
-                    // Living reef CCA pigments: pastel pink, magenta-purple, deep wine burgundy
-                    let lr = (c_pi * 0.88 + c_pu * 0.62 + c_bu * 0.44) * inv;
-                    let lg = (c_pi * 0.44 + c_pu * 0.20 + c_bu * 0.10) * inv;
-                    let lb = (c_pi * 0.64 + c_pu * 0.60 + c_bu * 0.24) * inv;
-
-                    // Bleaching blends toward chalky white CaCO3 skeleton if health drops
-                    let h = world.cca.health[p_idx].clamp(0.0, 1.0);
-                    let cr = (lr * h + 0.92 * (1.0 - h)) * par_shade.clamp(0.55, 1.08);
-                    let cg = (lg * h + 0.90 * (1.0 - h)) * par_shade.clamp(0.55, 1.08);
-                    let cb = (lb * h + 0.86 * (1.0 - h)) * par_shade.clamp(0.55, 1.08);
-
-                    Color::from_rgb(
-                        (base_col[0] * (1.0 - tot) + cr * tot).min(1.0),
-                        (base_col[1] * (1.0 - tot) + cg * tot).min(1.0),
-                        (base_col[2] * (1.0 - tot) + cb * tot).min(1.0),
-                    )
-                } else {
-                    Color::from_rgb(base_col[0], base_col[1], base_col[2])
-                }
-            };
-
+            let mat_norm = (mat as u8) as f32 / 5.0;
             let tri_corners = [q[0], q[1], q[2], q[0], q[2], q[3]];
             for &vi in &tri_corners {
-                let p = sm.positions[vi as usize];
-                let n = sm.normals[vi as usize];
+                let u = vi as usize;
+                let p = sm.positions[u];
+                let n = sm.normals[u];
                 verts.push(Vector3::new(p[0], p[1], p[2]));
                 norms.push(Vector3::new(n[0], n[1], n[2]));
-                colors.push(col);
+
+                if smooth_mode && matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) && v_w[u] > 0.0 {
+                    colors.push(Color::from_rgb(v_col[u][0], v_col[u][1], v_col[u][2]));
+                    uvs.push(Vector2::new(mat_norm, v_cca[u]));
+                    uv2s.push(Vector2::new(v_par[u], v_hlth[u]));
+                } else if smooth_mode && mat == PatchMaterial::GlassBack && bg_w[u] > 0.0 {
+                    colors.push(Color::from_rgb(bg_col[u][0], bg_col[u][1], bg_col[u][2]));
+                    uvs.push(Vector2::new(mat_norm, bg_cca[u]));
+                    uv2s.push(Vector2::new(bg_par[u], bg_hlth[u]));
+                } else {
+                    let c = patch_col[p_idx];
+                    colors.push(Color::from_rgb(c[0], c[1], c[2]));
+                    uvs.push(Vector2::new(mat_norm, patch_cca[p_idx]));
+                    uv2s.push(Vector2::new(patch_par_n[p_idx], patch_health[p_idx]));
+                }
             }
         }
 
@@ -260,17 +434,14 @@ impl ReefController {
         arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
         arrays.set(ArrayType::NORMAL.ord() as usize, &norms.to_variant());
         arrays.set(ArrayType::COLOR.ord() as usize, &colors.to_variant());
+        arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
+        arrays.set(ArrayType::TEX_UV2.ord() as usize, &uv2s.to_variant());
         mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
         mesh
     }
 
-    /// Build the live cutaway Jaubert sand bed & plenum walls colored by vertical chemistry!
-    /// `bed_mode`:
-    /// - 0: Natural aragonite + anoxic H2S blackening
-    /// - 1: Porewater O2 (`0..7 mg/L`, shows oxic -> hypoxic denitrification transition!)
-    /// - 2: Porewater pH (`7.1..8.3`, shows deep aragonite-dissolving acidic zone!)
-    /// - 3: Porewater NO3 (`0..15 mg/L`)
-    /// - 4: Porewater H2S (`0..2 mg/L`, breakdown sentinel)
+    /// Build the cutaway Jaubert sand bed + plenum skirt with smooth vertical interpolation
+    /// and UV `(is_plenum_or_hardware, depth_frac)` for coarse granular aragonite PBR shading.
     #[func]
     fn build_tank_hardware_and_bed_mesh(&self, bed_mode: i32) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
@@ -294,6 +465,7 @@ impl ReefController {
         let mut verts = PackedVector3Array::new();
         let mut norms = PackedVector3Array::new();
         let mut colors = PackedColorArray::new();
+        let mut uvs = PackedVector2Array::new();
 
         let cell_color = |ix: usize, k: usize, iz: usize| -> Color {
             let sidx = idx_sand(ix, k, iz, nx, nz);
@@ -309,19 +481,18 @@ impl ReefController {
                 4 => colormap_viridis((h2s_mg / 2.0).clamp(0.0, 1.0)),
                 _ => {
                     if k == 0 {
-                        // Plenum void (dark marine blue; darker if sulfidic)
-                        let s_dark = 1.0 - (h2s_mg / 1.0).clamp(0.0, 0.8);
-                        Color::from_rgb(0.07 * s_dark, 0.17 * s_dark, 0.27 * s_dark)
+                        let s_dark = 1.0 - ((h2s_mg - 0.3).max(0.0) / 1.5).clamp(0.0, 0.8);
+                        Color::from_rgb(0.015 * s_dark, 0.065 * s_dark, 0.13 * s_dark)
                     } else {
-                        // Natural coarse aragonite subtly shaded by O2 redox + authentic black H2S staining!
+                        // Linear-RGB warm creamy coral aragonite; blackens only when toxic H2S builds up
                         let ox = (o2_mg / 6.5).clamp(0.0, 1.0);
-                        let mut r = 0.70 + 0.17 * ox;
-                        let mut g = 0.66 + 0.17 * ox;
-                        let mut b = 0.58 + 0.16 * ox;
-                        let stain = (h2s_mg / 1.5).clamp(0.0, 0.88);
-                        r = r * (1.0 - stain) + 0.10 * stain;
-                        g = g * (1.0 - stain) + 0.10 * stain;
-                        b = b * (1.0 - stain) + 0.12 * stain;
+                        let mut r = 0.40 + 0.14 * ox;
+                        let mut g = 0.35 + 0.13 * ox;
+                        let mut b = 0.25 + 0.11 * ox;
+                        let stain = ((h2s_mg - 0.45).max(0.0) / 2.2).clamp(0.0, 0.88);
+                        r = r * (1.0 - stain) + 0.025 * stain;
+                        g = g * (1.0 - stain) + 0.025 * stain;
+                        b = b * (1.0 - stain) + 0.032 * stain;
                         Color::from_rgb(r, g, b)
                     }
                 }
@@ -345,25 +516,29 @@ impl ReefController {
         let push_quad = |verts: &mut PackedVector3Array,
                          norms: &mut PackedVector3Array,
                          colors: &mut PackedColorArray,
+                         uvs: &mut PackedVector2Array,
                          p0: [f32; 3],
                          p1: [f32; 3],
                          p2: [f32; 3],
                          p3: [f32; 3],
                          n: [f32; 3],
-                         c: Color| {
+                         c: Color,
+                         uv_tag: Vector2| {
             for p in [p0, p1, p2, p0, p2, p3] {
                 verts.push(Vector3::new(p[0], p[1], p[2]));
                 norms.push(Vector3::new(n[0], n[1], n[2]));
                 colors.push(c);
+                uvs.push(uv_tag);
             }
         };
 
-        // Front (iz = nz - 1) & Back (iz = 0) cutaway walls showing all 19 layers live
+        // uv.x tag: 0.0 = coarse aragonite sand, 0.5 = plenum water void, 1.0 = hardware/screen
         for &(iz, z, nz_dir) in &[
             (nz - 1, tank.depth_z - 0.001, 1.0_f32),
             (0, 0.001, -1.0_f32),
         ] {
             for k in 0..n_layers {
+                let uv_tag = Vector2::new(if k == 0 { 0.5 } else { 0.0 }, k as f32 / n_layers as f32);
                 for ix in 0..nx {
                     let x0 = ix as f32 * dx;
                     let x1 = ((ix + 1) as f32 * dx).min(tank.length_x);
@@ -371,20 +546,20 @@ impl ReefController {
                     let (y1a, y1b) = layer_y(x1, z, k);
                     let c = cell_color(ix, k, iz);
                     push_quad(
-                        &mut verts, &mut norms, &mut colors,
+                        &mut verts, &mut norms, &mut colors, &mut uvs,
                         [x0, y0a, z], [x1, y1a, z], [x1, y1b, z], [x0, y0b, z],
-                        [0.0, 0.0, nz_dir], c,
+                        [0.0, 0.0, nz_dir], c, uv_tag,
                     );
                 }
             }
         }
 
-        // Left (ix = 0) & Right (ix = nx - 1) cutaway walls
         for &(ix, x, nx_dir) in &[
             (0, 0.001, -1.0_f32),
             (nx - 1, tank.length_x - 0.001, 1.0_f32),
         ] {
             for k in 0..n_layers {
+                let uv_tag = Vector2::new(if k == 0 { 0.5 } else { 0.0 }, k as f32 / n_layers as f32);
                 for iz in 0..nz {
                     let z0 = iz as f32 * dx;
                     let z1 = ((iz + 1) as f32 * dx).min(tank.depth_z);
@@ -392,53 +567,85 @@ impl ReefController {
                     let (y1a, y1b) = layer_y(x, z1, k);
                     let c = cell_color(ix, k, iz);
                     push_quad(
-                        &mut verts, &mut norms, &mut colors,
+                        &mut verts, &mut norms, &mut colors, &mut uvs,
                         [x, y0a, z0], [x, y1a, z1], [x, y1b, z1], [x, y0b, z0],
-                        [nx_dir, 0.0, 0.0], c,
+                        [nx_dir, 0.0, 0.0], c, uv_tag,
                     );
                 }
             }
         }
 
-        // Thin screen mesh divider accent line at Y = plenum_y
-        let screen_col = Color::from_rgb(0.20, 0.28, 0.36);
-        let py0 = plenum_y - 0.0015;
-        let py1 = plenum_y + 0.0015;
+        // Fiberglass mesh screen divider accent line at Y = plenum_y on all 4 sides
+        let screen_col = Color::from_rgb(0.24, 0.30, 0.36);
+        let py0 = plenum_y - 0.0018;
+        let py1 = plenum_y + 0.0018;
+        let hw_uv = Vector2::new(1.0, 0.5);
         push_quad(
-            &mut verts, &mut norms, &mut colors,
-            [0.0, py0, tank.depth_z - 0.0005], [tank.length_x, py0, tank.depth_z - 0.0005],
-            [tank.length_x, py1, tank.depth_z - 0.0005], [0.0, py1, tank.depth_z - 0.0005],
-            [0.0, 0.0, 1.0], screen_col,
+            &mut verts, &mut norms, &mut colors, &mut uvs,
+            [0.0, py0, tank.depth_z - 0.0004], [tank.length_x, py0, tank.depth_z - 0.0004],
+            [tank.length_x, py1, tank.depth_z - 0.0004], [0.0, py1, tank.depth_z - 0.0004],
+            [0.0, 0.0, 1.0], screen_col, hw_uv,
+        );
+        push_quad(
+            &mut verts, &mut norms, &mut colors, &mut uvs,
+            [tank.length_x - 0.0004, py0, 0.0], [tank.length_x - 0.0004, py0, tank.depth_z],
+            [tank.length_x - 0.0004, py1, tank.depth_z], [tank.length_x - 0.0004, py1, 0.0],
+            [1.0, 0.0, 0.0], screen_col, hw_uv,
         );
 
-        // Submersible pump housing(s) + directional nozzle ring
+        // Submersible pump housing + directional nozzle + mounting bracket
         for pump in &world.config.pumps {
             let p = pump.position;
             let d = pump.normalized_dir();
-            push_cylinder(
-                &mut verts, &mut norms, &mut colors,
-                [p[0] - d[0] * 0.025, p[1] - d[1] * 0.025, p[2] - d[2] * 0.025],
+            push_cylinder_uv(
+                &mut verts, &mut norms, &mut colors, &mut uvs,
+                [p[0] - d[0] * 0.028, p[1] - d[1] * 0.028, p[2] - d[2] * 0.028],
                 [p[0] + d[0] * 0.015, p[1] + d[1] * 0.015, p[2] + d[2] * 0.015],
-                pump.nozzle_radius_m.max(0.014),
-                Color::from_rgb(0.16, 0.18, 0.22),
+                pump.nozzle_radius_m.max(0.015),
+                Color::from_rgb(0.11, 0.13, 0.16),
+                hw_uv,
             );
-            push_cylinder(
-                &mut verts, &mut norms, &mut colors,
+            push_cylinder_uv(
+                &mut verts, &mut norms, &mut colors, &mut uvs,
                 [p[0] + d[0] * 0.015, p[1] + d[1] * 0.015, p[2] + d[2] * 0.015],
                 [p[0] + d[0] * 0.022, p[1] + d[1] * 0.022, p[2] + d[2] * 0.022],
-                pump.nozzle_radius_m.max(0.012) * 0.85,
-                Color::from_rgb(0.15, 0.78, 0.92),
+                pump.nozzle_radius_m.max(0.013) * 0.86,
+                Color::from_rgb(0.18, 0.72, 0.88),
+                hw_uv,
+            );
+            // Magnetic mount stem to left wall
+            push_cylinder_uv(
+                &mut verts, &mut norms, &mut colors, &mut uvs,
+                [0.002, p[1], p[2]],
+                [p[0] - d[0] * 0.015, p[1], p[2]],
+                0.006,
+                Color::from_rgb(0.08, 0.09, 0.11),
+                hw_uv,
             );
         }
 
-        // Submersible heater rod
+        // Submersible glass heater rod with warm amber coil glow tip when heating
         let hp = world.config.thermal.heater_pos;
-        push_cylinder(
-            &mut verts, &mut norms, &mut colors,
+        let heater_col = if world.thermal.heater_on {
+            Color::from_rgb(0.75, 0.28, 0.12)
+        } else {
+            Color::from_rgb(0.14, 0.16, 0.19)
+        };
+        push_cylinder_uv(
+            &mut verts, &mut norms, &mut colors, &mut uvs,
             [hp[0], (hp[1] - 0.08).max(plenum_y + 0.10), hp[2]],
-            [hp[0], (hp[1] + 0.08).min(tank.water_surface_y - 0.02), hp[2]],
-            0.010,
-            Color::from_rgb(0.22, 0.16, 0.16),
+            [hp[0], (hp[1] + 0.08).min(tank.water_surface_y - 0.01), hp[2]],
+            0.009,
+            Color::from_rgb(0.12, 0.13, 0.15),
+            hw_uv,
+        );
+        push_cylinder_uv(
+            &mut verts, &mut norms, &mut colors, &mut uvs,
+            [hp[0], (hp[1] - 0.055).max(plenum_y + 0.11), hp[2]],
+            [hp[0], (hp[1] - 0.015).max(plenum_y + 0.14), hp[2]],
+            0.0096,
+            heater_col,
+            hw_uv,
         );
 
         let mut arrays = VarArray::new();
@@ -446,6 +653,7 @@ impl ReefController {
         arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
         arrays.set(ArrayType::NORMAL.ord() as usize, &norms.to_variant());
         arrays.set(ArrayType::COLOR.ord() as usize, &colors.to_variant());
+        arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
         mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
         mesh
     }
@@ -695,6 +903,46 @@ impl ReefController {
     }
 }
 
+impl ReefController {
+    fn seed_flow_particles(&mut self) {
+        let Some(world) = self.world.as_ref() else {
+            return;
+        };
+        self.particle_pos.clear();
+        self.particle_pos.reserve(N_FLOW_PARTICLES);
+        for _ in 0..N_FLOW_PARTICLES {
+            self.particle_pos
+                .push(random_fluid_point(world, &mut self.particle_rng));
+        }
+    }
+}
+
+fn next_rand(state: &mut u32) -> f32 {
+    *state = hash_u32(state.wrapping_add(0x9e37_79b9));
+    (*state & 0x00ff_ffff) as f32 * (1.0 / 16_777_216.0)
+}
+
+fn random_fluid_point(world: &ReefWorld, rng: &mut u32) -> [f32; 3] {
+    let tank = world.config.dimensions;
+    let dims = world.flow.lbm_dims;
+    let nx = dims.nx as usize;
+    let ny = dims.ny as usize;
+    for _ in 0..24 {
+        let x = 0.02 + next_rand(rng) * (tank.length_x - 0.04);
+        let z = 0.02 + next_rand(rng) * (tank.depth_z - 0.04);
+        let ys = world.baked.field.sand_height(x, z);
+        let y = ys + 0.015 + next_rand(rng) * (tank.water_surface_y - ys - 0.03).max(0.02);
+        if let Some((ix, iy, iz)) = dims.world_to_cell([x, y, z]) {
+            if CellKind::from_u8(world.flow.cell_kind[idx_3d(ix, iy, iz, nx, ny)])
+                == CellKind::Fluid
+            {
+                return [x, y, z];
+            }
+        }
+    }
+    [0.30, 0.28, 0.20]
+}
+
 fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     let t = &wt.thermal;
     let c = &wt.chem;
@@ -741,14 +989,17 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
     }
 }
 
-fn push_cylinder(
+#[allow(clippy::too_many_arguments)]
+fn push_cylinder_uv(
     verts: &mut PackedVector3Array,
     norms: &mut PackedVector3Array,
     colors: &mut PackedColorArray,
+    uvs: &mut PackedVector2Array,
     a: [f32; 3],
     b: [f32; 3],
     radius: f32,
     col: Color,
+    uv_tag: Vector2,
 ) {
     let axis = normalize3([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
     let up = if axis[1].abs() < 0.85 {
@@ -780,7 +1031,17 @@ fn push_cylinder(
             verts.push(Vector3::new(p[0], p[1], p[2]));
             norms.push(Vector3::new(n[0], n[1], n[2]));
             colors.push(col);
+            uvs.push(uv_tag);
         }
+    }
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    let x = c.clamp(0.0, 1.0);
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
     }
 }
 
@@ -798,8 +1059,8 @@ fn colormap_viridis(t: f32) -> Color {
     let a = STOPS[i];
     let b = STOPS[i + 1];
     Color::from_rgb(
-        a[0] + (b[0] - a[0]) * f,
-        a[1] + (b[1] - a[1]) * f,
-        a[2] + (b[2] - a[2]) * f,
+        srgb_to_linear(a[0] + (b[0] - a[0]) * f),
+        srgb_to_linear(a[1] + (b[1] - a[1]) * f),
+        srgb_to_linear(a[2] + (b[2] - a[2]) * f),
     )
 }

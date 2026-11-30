@@ -2,10 +2,10 @@ extends Camera3D
 ## Simple orbital camera centered on the 60 x 40 x 40 cm Jaubert reef tank.
 ## Left-drag: orbit | Right-drag or Shift+Left-drag: pan | Scroll: zoom
 
-@export var target: Vector3 = Vector3(0.30, 0.21, 0.20)
-@export var distance: float = 0.85
-@export var yaw: float = 0.35
-@export var pitch: float = 0.28
+@export var target: Vector3 = Vector3(0.30, 0.22, 0.20)
+@export var distance: float = 0.96
+@export var yaw: float = 0.28
+@export var pitch: float = 0.24
 
 var _dragging_orbit := false
 var _dragging_pan := false

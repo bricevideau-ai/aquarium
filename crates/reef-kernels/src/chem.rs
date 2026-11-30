@@ -303,11 +303,11 @@ pub fn step_pore_reactions_cell(
     d_denit = d_denit.min((no3 + d_nob) * 0.92);
 
     // Apply exact marine stoichiometries
-    // 1. Aerobic respiration: DOC + O2 -> DIC (+ small Redfield N/P mineralization 1/106 P, 16/106 N)
+    // 1. Aerobic respiration: DOC + O2 -> DIC + Redfield N mineralization (~16/106 = 0.14)
     conc[SP_O2] = (conc[SP_O2] - d_aero - 1.5 * d_aob - 0.5 * d_nob - 2.0 * d_h2s_ox).max(0.0);
     conc[SP_DOC] = (conc[SP_DOC] - d_aero - 1.25 * d_denit - 2.0 * d_srb).max(0.0);
     conc[SP_DIC] = (conc[SP_DIC] + d_aero + 1.25 * d_denit + 2.0 * d_srb).max(0.05);
-    conc[SP_TAN] = (conc[SP_TAN] - d_aob + d_aero * 0.04).max(0.0);
+    conc[SP_TAN] = (conc[SP_TAN] - d_aob + d_aero * 0.14).max(0.0);
     conc[SP_NO2] = (conc[SP_NO2] + d_aob - d_nob).max(0.0);
     conc[SP_NO3] = (conc[SP_NO3] + d_nob - d_denit).max(0.0);
     // Natural aragonite phosphate adsorption buffers excess PO4 release in carbonate sand
@@ -324,7 +324,11 @@ pub fn step_pore_reactions_cell(
     conc[SP_TA] = (conc[SP_TA] - 2.0 * d_aob + 1.0 * d_denit + 2.0 * d_srb - 2.0 * d_h2s_ox)
         .max(0.10);
 
-    // 2. Spontaneous aragonite dissolution wherever Omega_arag < 1.0
+    // 2. Spontaneous biogenic coral-sand carbonate dissolution:
+    //    Natural Indo-Pacific coral sand contains biogenic high-Mg calcite (~14% MgCO3,
+    //    K_sp ~ 1.75x pure aragonite) plus grain-surface biofilm micro-acidification
+    //    (Walter & Burton 1990; Tribble 1993), initiating gentle dissolution below bulk
+    //    Omega_arag < 1.75 (pH ~7.85) and accelerating sharply below Omega_arag < 1.0.
     let mut carb = solve_carbonate_system(
         conc[SP_DIC],
         conc[SP_TA],
@@ -332,10 +336,12 @@ pub fn step_pore_reactions_cell(
         temp_c,
         salinity_ppt,
     );
-    if params.has_aragonite > 0.5 && carb.omega_arag < 1.0 {
-        let undersat = (1.0 - carb.omega_arag).clamp(0.0, 1.0);
-        // Smooth damped dissolution so pH/Omega equilibrates gently without overshooting 1.0
-        let d_arag = (params.k_arag_diss * f_t * undersat.powf(1.5) * dt_s).min(0.05 * undersat);
+    const OMEGA_BIOGENIC_ONSET: f32 = 1.75;
+    if params.has_aragonite > 0.5 && carb.omega_arag < OMEGA_BIOGENIC_ONSET {
+        let undersat = ((OMEGA_BIOGENIC_ONSET - carb.omega_arag) / OMEGA_BIOGENIC_ONSET)
+            .clamp(0.0, 1.0);
+        // Smooth damped dissolution so pH/Omega equilibrates gently without overshooting
+        let d_arag = (params.k_arag_diss * f_t * undersat.powf(2.0) * dt_s).min(0.04 * undersat);
         conc[SP_CA] += d_arag;
         conc[SP_DIC] += d_arag;
         conc[SP_TA] += 2.0 * d_arag;

@@ -1,23 +1,82 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=19 format=3]
 
 [ext_resource type="Script" path="res://scripts/main_viewer.gd" id="1"]
 [ext_resource type="Script" path="res://scripts/orbit_camera.gd" id="2"]
+[ext_resource type="Shader" path="res://shaders/aquarium_glass.gdshader" id="3"]
 
 [sub_resource type="Environment" id="1"]
 background_mode = 1
-background_color = Color(0.03, 0.06, 0.1, 1)
+background_color = Color(0.024, 0.036, 0.056, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.7, 0.84, 0.96, 1)
-ambient_light_energy = 0.85
+ambient_light_color = Color(0.62, 0.76, 0.90, 1)
+ambient_light_energy = 0.26
+tonemap_mode = 3
+tonemap_exposure = 1.02
+ssao_enabled = true
+ssao_radius = 0.07
+ssao_intensity = 1.8
+glow_enabled = true
+glow_intensity = 0.32
+glow_strength = 0.72
+glow_bloom = 0.04
+glow_hdr_threshold = 1.25
 
 [sub_resource type="BoxMesh" id="2"]
-size = Vector3(0.6, 0.4, 0.4)
+size = Vector3(0.602, 0.402, 0.402)
 
-[sub_resource type="StandardMaterial3D" id="3"]
-transparency = 1
-cull_mode = 1
-albedo_color = Color(0.65, 0.85, 0.95, 0.06)
-roughness = 0.05
+[sub_resource type="ShaderMaterial" id="3"]
+shader = ExtResource("3")
+
+[sub_resource type="PlaneMesh" id="4"]
+size = Vector2(0.596, 0.396)
+subdivide_width = 48
+subdivide_depth = 32
+
+[sub_resource type="PlaneMesh" id="5"]
+size = Vector2(0.42, 0.25)
+
+[sub_resource type="BoxMesh" id="6"]
+size = Vector3(0.38, 0.022, 0.14)
+
+[sub_resource type="StandardMaterial3D" id="7"]
+albedo_color = Color(0.09, 0.1, 0.12, 1)
+metallic = 0.65
+roughness = 0.32
+
+[sub_resource type="BoxMesh" id="8"]
+size = Vector3(0.34, 0.004, 0.11)
+
+[sub_resource type="StandardMaterial3D" id="9"]
+albedo_color = Color(0.75, 0.9, 1, 1)
+emission_enabled = true
+emission = Color(0.58, 0.84, 1, 1)
+emission_energy_multiplier = 2.6
+
+[sub_resource type="BoxMesh" id="10"]
+size = Vector3(0.012, 0.15, 0.016)
+
+[sub_resource type="BoxMesh" id="11"]
+size = Vector3(1.5, 0.045, 1.05)
+
+[sub_resource type="StandardMaterial3D" id="12"]
+albedo_color = Color(0.08, 0.09, 0.11, 1)
+roughness = 0.68
+metallic = 0.08
+
+[sub_resource type="Gradient" id="13"]
+offsets = PackedFloat32Array(0, 0.25, 0.5, 0.75, 1)
+colors = PackedColorArray(0.267, 0.005, 0.329, 1, 0.23, 0.322, 0.546, 1, 0.128, 0.567, 0.551, 1, 0.369, 0.789, 0.383, 1, 0.993, 0.906, 0.144, 1)
+
+[sub_resource type="GradientTexture1D" id="14"]
+gradient = SubResource("13")
+width = 256
+
+[sub_resource type="BoxMesh" id="15"]
+size = Vector3(0.606, 0.008, 0.406)
+
+[sub_resource type="StandardMaterial3D" id="16"]
+albedo_color = Color(0.04, 0.045, 0.055, 1)
+roughness = 0.9
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1")
@@ -26,25 +85,89 @@ script = ExtResource("1")
 environment = SubResource("1")
 
 [node name="SunLight" type="DirectionalLight3D" parent="."]
-transform = Transform3D(0.96, -0.18, 0.21, 0, 0.76, 0.65, -0.28, -0.62, 0.73, 0.3, 0.9, 0.2)
-light_color = Color(0.9, 0.95, 1, 1)
-light_energy = 2.0
+transform = Transform3D(0.94, -0.22, 0.26, 0, 0.76, 0.65, -0.34, -0.61, 0.72, 0.3, 1.1, 0.2)
+light_color = Color(0.88, 0.95, 1, 1)
+light_energy = 1.05
+shadow_enabled = true
+shadow_blur = 2.0
+
+[node name="FillLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.86, 0.18, -0.48, 0, 0.94, 0.34, 0.51, -0.29, 0.81, 0.3, 0.5, 0.9)
+light_color = Color(0.95, 0.93, 0.88, 1)
+light_energy = 0.26
 
 [node name="OrbitCamera" type="Camera3D" parent="."]
+fov = 42.0
 script = ExtResource("2")
 
 [node name="ReefController" type="ReefController" parent="."]
 
 [node name="TankRoot" type="Node3D" parent="."]
 
+[node name="StandTable" type="MeshInstance3D" parent="TankRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3, -0.028, 0.2)
+mesh = SubResource("11")
+surface_material_override/0 = SubResource("12")
+
+[node name="LevelingMat" type="MeshInstance3D" parent="TankRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3, -0.004, 0.2)
+mesh = SubResource("15")
+surface_material_override/0 = SubResource("16")
+
+[node name="LedFixture" type="Node3D" parent="TankRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3, 0.52, 0.2)
+
+[node name="Housing" type="MeshInstance3D" parent="TankRoot/LedFixture"]
+mesh = SubResource("6")
+surface_material_override/0 = SubResource("7")
+
+[node name="EmitterPanel" type="MeshInstance3D" parent="TankRoot/LedFixture"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.012, 0)
+mesh = SubResource("8")
+surface_material_override/0 = SubResource("9")
+
+[node name="BracketLeft" type="MeshInstance3D" parent="TankRoot/LedFixture"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.17, -0.075, -0.195)
+mesh = SubResource("10")
+surface_material_override/0 = SubResource("7")
+
+[node name="BracketRight" type="MeshInstance3D" parent="TankRoot/LedFixture"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.17, -0.075, -0.195)
+mesh = SubResource("10")
+surface_material_override/0 = SubResource("7")
+
+[node name="ReefSpotLight" type="SpotLight3D" parent="TankRoot/LedFixture"]
+transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, -0.018, 0)
+light_color = Color(0.76, 0.92, 1, 1)
+light_energy = 0.78
+shadow_enabled = false
+spot_range = 1.4
+spot_attenuation = 1.35
+spot_angle = 58.0
+spot_angle_attenuation = 0.75
+
 [node name="GlassBox" type="MeshInstance3D" parent="TankRoot"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3, 0.2, 0.2)
 mesh = SubResource("2")
 surface_material_override/0 = SubResource("3")
 
+[node name="WaterSurface" type="MeshInstance3D" parent="TankRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3, 0.37, 0.2)
+mesh = SubResource("4")
+
+[node name="GodRaysA" type="MeshInstance3D" parent="TankRoot"]
+transform = Transform3D(0.98, 0.16, 0, 0, 0, 1, 0.16, -0.98, 0, 0.3, 0.24, 0.2)
+mesh = SubResource("5")
+
+[node name="GodRaysB" type="MeshInstance3D" parent="TankRoot"]
+transform = Transform3D(0.82, -0.14, 0.55, 0, 0, 1, -0.55, -0.21, 0.82, 0.3, 0.24, 0.2)
+mesh = SubResource("5")
+
 [node name="SurfaceMesh" type="MeshInstance3D" parent="TankRoot"]
 
 [node name="BedHardwareMesh" type="MeshInstance3D" parent="TankRoot"]
+
+[node name="FlowParticles" type="MultiMeshInstance3D" parent="TankRoot"]
 
 [node name="FlowVectors" type="MeshInstance3D" parent="TankRoot"]
 
@@ -55,16 +178,16 @@ surface_material_override/0 = SubResource("3")
 [node name="Panel" type="PanelContainer" parent="HUD"]
 offset_left = 12.0
 offset_top = 12.0
-offset_right = 475.0
-offset_bottom = 490.0
+offset_right = 468.0
+offset_bottom = 525.0
 
 [node name="VBox" type="VBoxContainer" parent="HUD/Panel"]
 layout_mode = 2
-theme_override_constants/separation = 7
+theme_override_constants/separation = 6
 
 [node name="Title" type="Label" parent="HUD/Panel/VBox"]
 layout_mode = 2
-text = "Aquarium — 96L Indo-Pacific Jaubert (Phase 2 Living POC)"
+text = "Aquarium — 96L Indo-Pacific Jaubert (Press H to hide HUD)"
 
 [node name="Controls" type="VBoxContainer" parent="HUD/Panel/VBox"]
 layout_mode = 2
@@ -97,6 +220,11 @@ value = 320.0
 [node name="FlowVal" type="Label" parent="HUD/Panel/VBox/Controls/FlowRow"]
 layout_mode = 2
 text = "320 L/h"
+
+[node name="ParticlesToggle" type="CheckBox" parent="HUD/Panel/VBox/Controls"]
+layout_mode = 2
+button_pressed = true
+text = "Live 60 FPS Flow Micro-Particles"
 
 [node name="StreamlinesToggle" type="CheckBox" parent="HUD/Panel/VBox/Controls"]
 layout_mode = 2
@@ -153,6 +281,55 @@ autowrap_mode = 2
 layout_mode = 2
 text = ""
 autowrap_mode = 2
+
+[node name="LegendPanel" type="PanelContainer" parent="HUD"]
+visible = false
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -310.0
+offset_top = -92.0
+offset_right = -16.0
+offset_bottom = -16.0
+grow_horizontal = 0
+grow_vertical = 0
+
+[node name="VBox" type="VBoxContainer" parent="HUD/LegendPanel"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="LegendTitle" type="Label" parent="HUD/LegendPanel/VBox"]
+layout_mode = 2
+text = "Field Scale"
+horizontal_alignment = 1
+
+[node name="ColorBar" type="TextureRect" parent="HUD/LegendPanel/VBox"]
+custom_minimum_size = Vector2(260, 18)
+layout_mode = 2
+texture = SubResource("14")
+expand_mode = 1
+
+[node name="Ticks" type="HBoxContainer" parent="HUD/LegendPanel/VBox"]
+layout_mode = 2
+
+[node name="MinLbl" type="Label" parent="HUD/LegendPanel/VBox/Ticks"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "0.0"
+
+[node name="MidLbl" type="Label" parent="HUD/LegendPanel/VBox/Ticks"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "0.5"
+horizontal_alignment = 1
+
+[node name="MaxLbl" type="Label" parent="HUD/LegendPanel/VBox/Ticks"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "1.0"
+horizontal_alignment = 2
 
 [connection signal="pressed" from="HUD/Panel/VBox/Controls/TimeButtons/Step7dBtn" to="." method="_on_step7d_pressed"]
 [connection signal="pressed" from="HUD/Panel/VBox/Controls/TimeButtons/Step30dBtn" to="." method="_on_step30d_pressed"]
