@@ -83,6 +83,17 @@ impl ReefWorld {
         self.sim_time_s / 86_400.0
     }
 
+    /// Live-update the primary pump flow rate (`L/h`) and re-solve only the quasi-steady LBM flow
+    /// and 3D Jaubert Darcy percolation fields, preserving simulation time, temperature,
+    /// porewater/bulk chemistry, and coralline algae state seamlessly.
+    pub fn set_pump_flow_lph(&mut self, flow_lph: f32, flow_opts: FlowSolveOptions) {
+        if let Some(pump) = self.config.pumps.first_mut() {
+            pump.flow_rate_lph = flow_lph.max(0.0);
+        }
+        self.flow = solve_quasi_steady_flow(&self.baked, &self.config.pumps, flow_opts);
+        self.darcy = solve_jaubert_darcy_flow(&self.baked, &self.config.bed, &self.flow);
+    }
+
     /// Advance decoupled slow simulation (thermal, Jaubert percolation/chemistry, and CCA biology).
     pub fn step_seconds(&mut self, dt_s: f32) -> WorldTelemetry {
         let hour = self.hour_of_day();

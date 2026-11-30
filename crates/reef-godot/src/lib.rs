@@ -95,23 +95,27 @@ impl ReefController {
         let mut world = ReefWorld::build(cfg, flow_opts, light_opts);
         // Start interactive viewer at midday (12:00) so 1x Real Time opens in bright steady daylight
         world.start_hour_of_day = 12.0;
-        let summary = format!(
-            "Preset: {:?} | Seed: {} | Pump: {:.0} L/h\nOpen Sand: {:.1}% | Patches: {} | Rock PAR: {:.1} | Sand PAR: {:.1}\nFlow Mean: {:.3} m/s | Max: {:.3} m/s | Bed dP: {:.3} Pa | Darcy: {:.1e} m/s",
-            preset,
-            seed,
-            flow_lph,
-            world.baked.total_open_sand_fraction * 100.0,
-            world.baked.patches.len(),
-            world.light.mean_rock_par,
-            world.light.mean_sand_par,
-            world.flow.mean_speed_ms,
-            world.flow.max_speed_ms,
-            world.flow.bed_pressure_std_pa,
-            world.darcy.mean_vp_ms,
-        );
+        let summary = format_summary(&world);
         self.world = Some(world);
         self.seed_flow_particles();
         GString::from(&summary)
+    }
+
+    /// Re-solve only LBM flow and 3D Darcy sand percolation for a new pump flow rate without
+    /// resetting simulation day, water chemistry, thermal state, or coralline algae growth.
+    #[func]
+    fn update_pump_flow(&mut self, flow_lph: f32) -> GString {
+        let Some(world) = self.world.as_mut() else {
+            return GString::from("No tank initialized");
+        };
+        let flow_opts = FlowSolveOptions {
+            coarse_steps: 2200,
+            warmup_steps: 380,
+            average_steps: 120,
+            ..Default::default()
+        };
+        world.set_pump_flow_lph(flow_lph, flow_opts);
+        GString::from(&format_summary(world))
     }
 
     #[func]
@@ -1041,6 +1045,29 @@ fn push_cylinder_uv(
             uvs.push(uv_tag);
         }
     }
+}
+
+fn format_summary(world: &ReefWorld) -> String {
+    let flow_lph = world
+        .config
+        .pumps
+        .first()
+        .map(|p| p.flow_rate_lph)
+        .unwrap_or(0.0);
+    format!(
+        "Preset: {:?} | Seed: {} | Pump: {:.0} L/h\nOpen Sand: {:.1}% | Patches: {} | Rock PAR: {:.1} | Sand PAR: {:.1}\nFlow Mean: {:.3} m/s | Max: {:.3} m/s | Bed dP: {:.3} Pa | Darcy: {:.1e} m/s",
+        world.config.aquascape.preset,
+        world.config.aquascape.seed,
+        flow_lph,
+        world.baked.total_open_sand_fraction * 100.0,
+        world.baked.patches.len(),
+        world.light.mean_rock_par,
+        world.light.mean_sand_par,
+        world.flow.mean_speed_ms,
+        world.flow.max_speed_ms,
+        world.flow.bed_pressure_std_pa,
+        world.darcy.mean_vp_ms,
+    )
 }
 
 fn srgb_to_linear(c: f32) -> f32 {

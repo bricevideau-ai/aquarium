@@ -192,7 +192,7 @@ func _setup_ui() -> void:
 	flow_slider.value_changed.connect(func(v): flow_val_label.text = "%d L/h" % int(v))
 	flow_slider.drag_ended.connect(func(changed):
 		if changed:
-			_rebuild_tank()
+			_update_pump_flow()
 	)
 	preset_opt.item_selected.connect(func(_i): _rebuild_tank())
 	overlay_opt.item_selected.connect(func(_i): _refresh_meshes())
@@ -212,6 +212,12 @@ func _setup_ui() -> void:
 	particles_toggle.toggled.connect(func(b): particles_multimesh.visible = b)
 	flow_toggle.toggled.connect(func(b): flow_vectors_instance.visible = b)
 	streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
+
+func _update_pump_flow() -> void:
+	status_label.text = "Re-solving LBM+Darcy flow (preserving biology & chemistry)..."
+	status_label.text = controller.update_pump_flow(float(flow_slider.value))
+	telem_label.text = controller.get_telemetry()
+	_refresh_meshes()
 
 func _rebuild_tank() -> void:
 	status_label.text = "Baking aquascape, LBM+Darcy flow, and 5-band PAR..."
