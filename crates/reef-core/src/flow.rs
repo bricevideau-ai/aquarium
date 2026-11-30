@@ -607,8 +607,48 @@ pub fn solve_quasi_steady_flow(
         }
     }
 
+    // Remove LBM grid-scale Nyquist (-1)^ix checkerboard from bottom pressure via 2 binomial
+    // smoothing passes over open-sand columns, preserving macroscopic jet/rock pressure hills.
+    for _ in 0..2 {
+        let prev = bed_pressure_pa.clone();
+        for cz in 0..bnz {
+            for cx in 0..bnx {
+                let col = idx_2d(cx, cz, bnx);
+                if baked.sand_open_fraction[col] <= 0.05 {
+                    continue;
+                }
+                let mut sum = prev[col] * 4.0;
+                let mut w = 4.0_f32;
+                for (dx_n, dz_n) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                    let nx_i = cx as isize + dx_n;
+                    let nz_i = cz as isize + dz_n;
+                    if nx_i >= 0 && nx_i < bnx as isize && nz_i >= 0 && nz_i < bnz as isize {
+                        let ncol = idx_2d(nx_i as usize, nz_i as usize, bnx);
+                        if baked.sand_open_fraction[ncol] > 0.05 {
+                            sum += prev[ncol];
+                            w += 1.0;
+                        }
+                    }
+                }
+                bed_pressure_pa[col] = sum / w;
+            }
+        }
+    }
+
+    // Recompute zero-mean dynamic bottom pressure & std over open sand columns
+    open_bed_p.clear();
+    for col in 0..n_cols {
+        if baked.sand_open_fraction[col] > 0.05 {
+            open_bed_p.push(bed_pressure_pa[col]);
+        }
+    }
     let bed_pressure_std_pa = if open_bed_p.len() > 1 {
         let mean = open_bed_p.iter().copied().sum::<f32>() / open_bed_p.len() as f32;
+        for col in 0..n_cols {
+            if baked.sand_open_fraction[col] > 0.05 {
+                bed_pressure_pa[col] -= mean;
+            }
+        }
         let var = open_bed_p
             .iter()
             .map(|&p| (p - mean) * (p - mean))

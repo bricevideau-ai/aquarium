@@ -22,6 +22,8 @@ pub struct DarcyFlowCache {
     pub dims: SandDims25D,
     pub k_sand_m2: f32,
     pub pressure_pa: Vec<f32>,
+    /// Top Dirichlet bed pressure boundary condition (30 x 20, Pa) used during SOR.
+    pub top_bed_pressure_pa: Vec<f32>,
     /// Porewater velocity `v_p = q / phi` in `m/s` (layer-major `idx_sand`).
     pub vp_x: Vec<f32>,
     pub vp_y: Vec<f32>,
@@ -36,7 +38,7 @@ pub struct DarcyFlowCache {
 /// matching measured reef carbonate sediment permeabilities `k ~ 1e-10..2e-9 m^2`, Precht & Huettel 2003).
 #[inline]
 pub fn kozeny_carman_permeability(grain_diameter_mm: f32, porosity: f32) -> f32 {
-    let d_eff = (grain_diameter_mm * 0.28 * 1e-3).max(2.5e-5);
+    let d_eff = (grain_diameter_mm * 0.20 * 1e-3).max(2.0e-5);
     let phi = porosity.clamp(0.15, 0.70);
     (d_eff * d_eff * phi.powi(3)) / (180.0 * (1.0 - phi).powi(2))
 }
@@ -249,6 +251,7 @@ pub fn solve_jaubert_darcy_flow(
         dims,
         k_sand_m2: k_sand,
         pressure_pa: p,
+        top_bed_pressure_pa: flow.bed_pressure_pa.clone(),
         vp_x,
         vp_y,
         vp_z,
@@ -355,6 +358,9 @@ impl SandBedChemState {
         let tortuosity2 = 1.0 - 2.0 * phi.ln();
         let d_mol_eff = D_MOL_SOLUTE / tortuosity2;
         let alpha_l = (bed.grain_diameter_mm * 1e-3 * 1.8).clamp(0.001, 0.02); // longitudinal dispersivity
+        // Coarse-gravel benthic boundary dispersion (Huettel & Rusch): turbulent pressure
+        // fluctuations penetrate ~2-4 cm into 2-5 mm coral sand, scaling strongly with grain^2.
+        let grain_scale2 = (bed.grain_diameter_mm / 3.5).clamp(0.05, 3.0).powi(2);
         let col_area = dx * dx;
 
         // Find the bottom-most open bulk water cell above each (ix, iz) sand column
@@ -372,9 +378,44 @@ impl SandBedChemState {
             }
         }
 
+        let mut bulk_fluid_frac_ref = bulk_fluid_frac;
+        let _ = &mut bulk_fluid_frac_ref;
+        // Precompute effective vertical diffusivity per sand cell (molecular + Darcy dispersion
+        // + coarse-aragonite benthic wave/shear dispersion + bioturbation)
+        let mut d_eff_cell = vec![d_mol_eff; n_sand];
+        for k in 0..n_layers {
+            let depth_below_top = if k == 0 {
+                bed.sand_mean_depth_m + 0.5 * bed.plenum_height_m
+            } else {
+                ((n_layers - 1 - k) as f32 + 0.5) * dy_sand
+            };
+            let shear_atten = (-depth_below_top / 0.032).exp();
+            for iz in 0..nz {
+                for ix in 0..nx {
+                    let col = idx_2d(ix, iz, nx);
+                    let sidx = idx_sand(ix, k, iz, nx, nz);
+                    let open = baked.sand_open_fraction[col];
+                    let vmag = darcy.vp_mag[sidx];
+                    let d_bio = if let Some(screen_d) = bed.mid_screen_depth_m {
+                        if depth_below_top > screen_d {
+                            0.0
+                        } else {
+                            self.bioturbation_diff[sidx]
+                        }
+                    } else {
+                        self.bioturbation_diff[sidx]
+                    };
+                    // Coarse aragonite shear/pressure pumping dispersion (vanishes in fine sand or under rock!)
+                    let d_benthic =
+                        open * grain_scale2 * 3.5e-8 * (0.45 + 12.0 * (darcy.mean_vp_ms * 1e4).min(4.0)) * shear_atten;
+                    d_eff_cell[sidx] = d_mol_eff + alpha_l * vmag + d_benthic + d_bio;
+                }
+            }
+        }
+
         // 1. Transport per species:
         //    (a) Strictly SPD implicit vertical diffusion (Thomas tridiagonal: b_i = 1 + |a_i| + |c_i| >= 1)
-        //    (b) Unconditionally stable implicit 3D upwind Darcy advection (Gauss-Seidel M-matrix)
+        //    (b) Unconditionally stable symmetric implicit 3D upwind Darcy advection (Gauss-Seidel M-matrix)
         let mut diag_a = [0.0_f32; 32];
         let mut diag_b = [0.0_f32; 32];
         let mut diag_c = [0.0_f32; 32];
@@ -405,18 +446,7 @@ impl SandBedChemState {
                         } else {
                             dy_sand
                         };
-                        let vmag = darcy.vp_mag[sidx];
-                        let depth_below_top = ((n_layers - 1 - k) as f32 + 0.5) * dy_sand;
-                        let d_bio = if let Some(screen_d) = bed.mid_screen_depth_m {
-                            if depth_below_top > screen_d {
-                                0.0
-                            } else {
-                                self.bioturbation_diff[sidx]
-                            }
-                        } else {
-                            self.bioturbation_diff[sidx]
-                        };
-                        let d_eff = d_mol_eff + alpha_l * vmag + d_bio;
+                        let d_eff = d_eff_cell[sidx];
 
                         let mut a_i = 0.0_f32;
                         let mut b_i = 1.0_f32;
@@ -431,7 +461,7 @@ impl SandBedChemState {
                                 dy_sand
                             };
                             let dy_mid = 0.5 * (dyk + dy_dn);
-                            let d_dn = 0.5 * (d_eff + d_mol_eff + alpha_l * darcy.vp_mag[sidx_dn]);
+                            let d_dn = 0.5 * (d_eff + d_eff_cell[sidx_dn]);
                             let diff_coeff = (d_dn / (dyk * dy_mid)) * dt_s;
                             a_i = -diff_coeff;
                             b_i += diff_coeff;
@@ -439,7 +469,7 @@ impl SandBedChemState {
 
                         if k + 1 < n_layers {
                             let sidx_up = idx_sand(ix, k + 1, iz, nx, nz);
-                            let d_up = 0.5 * (d_eff + d_mol_eff + alpha_l * darcy.vp_mag[sidx_up]);
+                            let d_up = 0.5 * (d_eff + d_eff_cell[sidx_up]);
                             let diff_coeff = (d_up / (dyk * dy_sand)) * dt_s;
                             c_i = -diff_coeff;
                             b_i += diff_coeff;
@@ -490,91 +520,85 @@ impl SandBedChemState {
                 }
             }
 
-            // (b) Unconditionally stable, positivity-preserving implicit 3D upwind Darcy advection
-            //     (Gauss-Seidel M-matrix solve: zero CFL checkerboard instability even at 2200+ L/h!)
+            // (b) Unconditionally stable, strictly divergence-free finite-volume implicit upwind Darcy advection.
+            //     Face velocities are computed directly from the elliptic SOR pressure field `darcy.pressure_pa`
+            //     so `sum_faces(q_f * A_f) == 0` in every cell (zero artificial dilution at extreme flows!).
+            let k_sand = darcy.k_sand_m2;
+            let k_plenum = k_sand * 25.0;
+            let layer_k = |k: usize| if k == 0 { k_plenum } else { k_sand };
+            let layer_dy = |k: usize| if k == 0 { bed.plenum_height_m.max(0.01) } else { dy_sand };
+            let layer_phi = |k: usize| if k == 0 { 0.95_f32 } else { phi };
+
             scratch.copy_from_slice(&self.conc[sp_off..sp_off + n_sand]);
-            for _ in 0..8 {
-                for k in 0..n_layers {
-                    let dyk = if k == 0 {
-                        bed.plenum_height_m.max(0.01)
-                    } else {
-                        dy_sand
-                    };
+            for sweep in 0..14 {
+                let rev = sweep % 2 == 0;
+                for step_k in 0..n_layers {
+                    let k = if rev { n_layers - 1 - step_k } else { step_k };
+                    let dyk = layer_dy(k);
+                    let kk = layer_k(k);
+                    let phik = layer_phi(k);
+                    let v_pore_cell = col_area * dyk * phik;
+
                     for iz in 0..nz {
                         for ix in 0..nx {
                             let sidx = idx_sand(ix, k, iz, nx, nz);
+                            let p0 = darcy.pressure_pa[sidx];
                             let col = idx_2d(ix, iz, nx);
                             let open = baked.sand_open_fraction[col];
                             let bidx = top_bulk_idx[col];
                             let c_water = bulk_conc[b_sp_off + bidx].max(0.0);
 
-                            let mut diag_out = 0.0_f32;
-                            let mut inflow = 0.0_f32;
+                            let mut diag_out = 0.0_f32; // volumetric outflow rate / v_pore_cell (1/s)
+                            let mut inflow = 0.0_f32;   // molar inflow rate / v_pore_cell (mol/m^3/s)
 
-                            // Vertical face below
+                            // Helper: face volumetric Darcy discharge `q_out` (m^3/s, positive leaving cell)
+                            let mut add_face = |q_out: f32, c_neighbor: f32| {
+                                if q_out >= 0.0 {
+                                    diag_out += q_out / v_pore_cell;
+                                } else {
+                                    inflow += (-q_out / v_pore_cell) * c_neighbor;
+                                }
+                            };
+
+                            // Vertical face below (k <-> k-1)
                             if k > 0 {
                                 let dn = idx_sand(ix, k - 1, iz, nx, nz);
-                                let vy = 0.5 * (darcy.vp_y[dn] + darcy.vp_y[sidx]);
-                                if vy >= 0.0 {
-                                    inflow += (vy / dyk) * self.conc[sp_off + dn];
-                                } else {
-                                    diag_out += (-vy) / dyk;
-                                }
+                                let dy_mid = 0.5 * (dyk + layer_dy(k - 1));
+                                let k_harm = 2.0 * kk * layer_k(k - 1) / (kk + layer_k(k - 1));
+                                let q_out = (k_harm / SEAWATER_MU) * (p0 - darcy.pressure_pa[dn]) / dy_mid * col_area;
+                                add_face(q_out, self.conc[sp_off + dn]);
                             }
-                            // Vertical face above (or top open water interface)
+                            // Vertical face above (k <-> k+1, or top open water interface)
                             if k + 1 < n_layers {
                                 let up = idx_sand(ix, k + 1, iz, nx, nz);
-                                let vy = 0.5 * (darcy.vp_y[sidx] + darcy.vp_y[up]);
-                                if vy >= 0.0 {
-                                    diag_out += vy / dyk;
-                                } else {
-                                    inflow += ((-vy) / dyk) * self.conc[sp_off + up];
-                                }
+                                let dy_mid = 0.5 * (dyk + layer_dy(k + 1));
+                                let k_harm = 2.0 * kk * layer_k(k + 1) / (kk + layer_k(k + 1));
+                                let q_out = (k_harm / SEAWATER_MU) * (p0 - darcy.pressure_pa[up]) / dy_mid * col_area;
+                                add_face(q_out, self.conc[sp_off + up]);
                             } else if open > 0.05 {
-                                let vy = open * darcy.vp_y[sidx];
-                                if vy >= 0.0 {
-                                    diag_out += vy / dyk;
-                                } else {
-                                    inflow += ((-vy) / dyk) * c_water;
-                                }
+                                let p_top = darcy.top_bed_pressure_pa[col];
+                                let q_out = open * (kk / SEAWATER_MU) * (p0 - p_top) / (0.5 * dyk) * col_area;
+                                add_face(q_out, c_water);
                             }
 
-                            // Horizontal faces
+                            // Horizontal faces (area = dx * dyk)
+                            let h_area = dx * dyk;
+                            let h_coeff = (kk / SEAWATER_MU) * (h_area / dx);
                             if ix > 0 {
                                 let nb = idx_sand(ix - 1, k, iz, nx, nz);
-                                let vx = 0.5 * (darcy.vp_x[nb] + darcy.vp_x[sidx]);
-                                if vx >= 0.0 {
-                                    inflow += (vx / dx) * self.conc[sp_off + nb];
-                                } else {
-                                    diag_out += (-vx) / dx;
-                                }
+                                add_face(h_coeff * (p0 - darcy.pressure_pa[nb]), self.conc[sp_off + nb]);
                             }
                             if ix + 1 < nx {
                                 let nb = idx_sand(ix + 1, k, iz, nx, nz);
-                                let vx = 0.5 * (darcy.vp_x[sidx] + darcy.vp_x[nb]);
-                                if vx >= 0.0 {
-                                    diag_out += vx / dx;
-                                } else {
-                                    inflow += ((-vx) / dx) * self.conc[sp_off + nb];
-                                }
+                                add_face(h_coeff * (p0 - darcy.pressure_pa[nb]), self.conc[sp_off + nb]);
                             }
                             if iz > 0 {
                                 let nb = idx_sand(ix, k, iz - 1, nx, nz);
-                                let vz = 0.5 * (darcy.vp_z[nb] + darcy.vp_z[sidx]);
-                                if vz >= 0.0 {
-                                    inflow += (vz / dx) * self.conc[sp_off + nb];
-                                } else {
-                                    diag_out += (-vz) / dx;
-                                }
+                                add_face(h_coeff * (p0 - darcy.pressure_pa[nb]), self.conc[sp_off + nb]);
                             }
                             if iz + 1 < nz {
                                 let nb = idx_sand(ix, k, iz + 1, nx, nz);
-                                let vz = 0.5 * (darcy.vp_z[sidx] + darcy.vp_z[nb]);
-                                if vz >= 0.0 {
-                                    diag_out += vz / dx;
-                                } else {
-                                    inflow += ((-vz) / dx) * self.conc[sp_off + nb];
-                                }
+                                add_face(h_coeff * (p0 - darcy.pressure_pa[nb]), self.conc[sp_off + nb]);
                             }
 
                             let rhs_i = scratch[sidx] + dt_s * inflow;
@@ -628,6 +652,18 @@ impl SandBedChemState {
                     let mut g = [0.0_f32; N_GUILDS];
                     for s in 0..N_SPECIES {
                         c[s] = self.conc[s * n_sand + sidx];
+                    }
+                    // Gentle in-situ benthic biofilm / settled POM carbon mineralization inside
+                    // sand grains (weighted by open sand above since POM settles from water column;
+                    // fuels realistic 3-5 cm O2 profile even in oligotrophic reef water).
+                    if k > 0 {
+                        let col = idx_2d(ix, iz, nx);
+                        let open = baked.sand_open_fraction[col];
+                        let depth_frac = (n_layers - 1 - k) as f32 / (n_layers - 1) as f32;
+                        let benthic_doc =
+                            3.0e-6 * (0.12 + 0.88 * open) * (1.0 - 0.65 * depth_frac) * dt_s;
+                        c[reef_kernels::chem::SP_DOC] =
+                            (c[reef_kernels::chem::SP_DOC] + benthic_doc).min(0.40);
                     }
                     for gi in 0..N_GUILDS {
                         g[gi] = self.guilds[gi * n_sand + sidx];
