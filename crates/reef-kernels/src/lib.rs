@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
+pub mod chem;
 pub mod grid;
 pub mod lbm;
 pub mod scalar;

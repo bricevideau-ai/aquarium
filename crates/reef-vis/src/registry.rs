@@ -1,6 +1,7 @@
 //! Self-describing `FieldRegistry` and `NaN`-masked volume helpers for Godot 4, ANARI, and VTK.
 
-use reef_core::ReefWorld;
+use reef_core::{ReefWorld, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE};
+use reef_kernels::chem::{SP_CA, SP_H2S, SP_NO2, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::CellKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,8 +41,6 @@ impl FieldRegistry {
     }
 }
 
-/// Mask solid interior voxels with `f32::NAN` so ANARI/ParaView volume raymarching
-/// and trilinear slice interpolation never bleed artificial zero halos around rock surfaces.
 pub fn mask_lbm_volume(raw: &[f32], cell_kind: &[u8]) -> Vec<f32> {
     raw.iter()
         .zip(cell_kind.iter())
@@ -62,7 +61,6 @@ pub fn mask_bulk_volume(raw: &[f32], fluid_frac: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-/// Pack SoA velocity slices into interleaved `[f32; 3]` AoS for ANARI `ANARI_FLOAT32_VEC3` / VTK vectors.
 pub fn pack_vec3_masked(vx: &[f32], vy: &[f32], vz: &[f32], cell_kind: &[u8]) -> Vec<[f32; 3]> {
     vx.iter()
         .zip(vy.iter())
@@ -78,7 +76,7 @@ pub fn pack_vec3_masked(vx: &[f32], vy: &[f32], vz: &[f32], cell_kind: &[u8]) ->
         .collect()
 }
 
-/// Build the complete self-describing `FieldRegistry` for the current `ReefWorld` state.
+/// Build the complete self-describing `FieldRegistry` (Phase 0–2) for the current `ReefWorld`.
 pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
     let hour = world.hour_of_day();
     let current_par = world.light.patch_par_at_hour(&world.config.light, hour);
@@ -95,6 +93,25 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
         .iter()
         .map(|&k| k as f32)
         .collect();
+
+    let scale_bulk = |sp: usize, factor: f32| -> Vec<f32> {
+        let scaled: Vec<f32> = world
+            .bulk_chem
+            .species_slice(sp)
+            .iter()
+            .map(|&v| v * factor)
+            .collect();
+        mask_bulk_volume(&scaled, &world.flow.bulk_fluid_frac)
+    };
+
+    let scale_sand = |sp: usize, factor: f32| -> Vec<f32> {
+        world
+            .sand_chem
+            .species_slice(sp)
+            .iter()
+            .map(|&v| v * factor)
+            .collect()
+    };
 
     let fields = vec![
         // Fine 1 cm LBM regular 3D fields (X -> Y -> Z, NaN-masked solids)
@@ -130,7 +147,7 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             log_scale: false,
             data: solid_f32,
         },
-        // Coarse 2 cm Bulk regular 3D fields (X -> Y -> Z, NaN-masked solids)
+        // Coarse 2 cm Bulk regular 3D fields (Phase 1 + Phase 2 biogeochemistry, NaN-masked solids)
         FieldDescriptor {
             name: "temperature_c",
             units: "degC",
@@ -155,7 +172,87 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             log_scale: false,
             data: world.flow.bulk_fluid_frac.clone(),
         },
-        // 2.5D Jaubert sand + plenum hexahedral fields
+        FieldDescriptor {
+            name: "o2_mg_l",
+            units: "mg/L",
+            domain: FieldDomain::Bulk3D,
+            range_hint: [0.0, 8.0],
+            log_scale: false,
+            data: scale_bulk(SP_O2, 32.0),
+        },
+        FieldDescriptor {
+            name: "ph",
+            units: "pH",
+            domain: FieldDomain::Bulk3D,
+            range_hint: [7.5, 8.5],
+            log_scale: false,
+            data: mask_bulk_volume(&world.bulk_chem.ph, &world.flow.bulk_fluid_frac),
+        },
+        FieldDescriptor {
+            name: "omega_arag",
+            units: "1",
+            domain: FieldDomain::Bulk3D,
+            range_hint: [0.5, 5.0],
+            log_scale: false,
+            data: mask_bulk_volume(&world.bulk_chem.omega_arag, &world.flow.bulk_fluid_frac),
+        },
+        FieldDescriptor {
+            name: "ta_dkh",
+            units: "dKH",
+            domain: FieldDomain::Bulk3D,
+            range_hint: [5.0, 10.0],
+            log_scale: false,
+            data: scale_bulk(SP_TA, 2.8),
+        },
+        FieldDescriptor {
+            name: "ca_mg_l",
+            units: "mg/L",
+            domain: FieldDomain::Bulk3D,
+            range_hint: [350.0, 480.0],
+            log_scale: false,
+            data: scale_bulk(SP_CA, 40.078),
+        },
+        FieldDescriptor {
+            name: "tan_mg_l",
+            units: "mg/L",
+            domain: FieldDomain::Bulk3D,
+            range_hint: [0.0, 2.0],
+            log_scale: false,
+            data: scale_bulk(SP_TAN, 14.007),
+        },
+        FieldDescriptor {
+            name: "no2_mg_l",
+            units: "mg/L",
+            domain: FieldDomain::Bulk3D,
+            range_hint: [0.0, 2.0],
+            log_scale: false,
+            data: scale_bulk(SP_NO2, 46.005),
+        },
+        FieldDescriptor {
+            name: "no3_mg_l",
+            units: "mg/L",
+            domain: FieldDomain::Bulk3D,
+            range_hint: [0.0, 25.0],
+            log_scale: false,
+            data: scale_bulk(SP_NO3, 62.004),
+        },
+        FieldDescriptor {
+            name: "po4_mg_l",
+            units: "mg/L",
+            domain: FieldDomain::Bulk3D,
+            range_hint: [0.0, 0.5],
+            log_scale: false,
+            data: scale_bulk(SP_PO4, 94.971),
+        },
+        FieldDescriptor {
+            name: "h2s_mg_l",
+            units: "mg/L",
+            domain: FieldDomain::Bulk3D,
+            range_hint: [0.0, 1.0],
+            log_scale: false,
+            data: scale_bulk(SP_H2S, 34.08),
+        },
+        // 2.5D Jaubert sand bed + plenum hexahedral fields
         FieldDescriptor {
             name: "sand_temperature_c",
             units: "degC",
@@ -164,7 +261,55 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             log_scale: false,
             data: world.thermal.sand_temp_c.clone(),
         },
-        // Native Surface Nets quad patch fields (1-to-1 with SurfaceMesh::quad_indices)
+        FieldDescriptor {
+            name: "sand_darcy_vp_ms",
+            units: "m/s",
+            domain: FieldDomain::Sand25D,
+            range_hint: [0.0, 1e-4],
+            log_scale: true,
+            data: world.darcy.vp_mag.clone(),
+        },
+        FieldDescriptor {
+            name: "sand_o2_mg_l",
+            units: "mg/L",
+            domain: FieldDomain::Sand25D,
+            range_hint: [0.0, 7.0],
+            log_scale: false,
+            data: scale_sand(SP_O2, 32.0),
+        },
+        FieldDescriptor {
+            name: "sand_ph",
+            units: "pH",
+            domain: FieldDomain::Sand25D,
+            range_hint: [7.0, 8.3],
+            log_scale: false,
+            data: world.sand_chem.ph.clone(),
+        },
+        FieldDescriptor {
+            name: "sand_omega_arag",
+            units: "1",
+            domain: FieldDomain::Sand25D,
+            range_hint: [0.3, 4.0],
+            log_scale: false,
+            data: world.sand_chem.omega_arag.clone(),
+        },
+        FieldDescriptor {
+            name: "sand_no3_mg_l",
+            units: "mg/L",
+            domain: FieldDomain::Sand25D,
+            range_hint: [0.0, 20.0],
+            log_scale: false,
+            data: scale_sand(SP_NO3, 62.004),
+        },
+        FieldDescriptor {
+            name: "sand_h2s_mg_l",
+            units: "mg/L",
+            domain: FieldDomain::Sand25D,
+            range_hint: [0.0, 2.0],
+            log_scale: false,
+            data: scale_sand(SP_H2S, 34.08),
+        },
+        // Native Surface Nets quad patch fields (Phase 1 hydrodynamics/light + Phase 2 CCA!)
         FieldDescriptor {
             name: "par_peak",
             units: "umol/m^2/s",
@@ -239,6 +384,46 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             range_hint: [0.0, 5.0],
             log_scale: false,
             data: mat_f32,
+        },
+        FieldDescriptor {
+            name: "cca_total",
+            units: "frac",
+            domain: FieldDomain::SurfacePatch,
+            range_hint: [0.0, 1.0],
+            log_scale: false,
+            data: world.cca.total_cover.clone(),
+        },
+        FieldDescriptor {
+            name: "cca_pink",
+            units: "frac",
+            domain: FieldDomain::SurfacePatch,
+            range_hint: [0.0, 1.0],
+            log_scale: false,
+            data: world.cca.morph_slice(CCA_PINK).to_vec(),
+        },
+        FieldDescriptor {
+            name: "cca_purple",
+            units: "frac",
+            domain: FieldDomain::SurfacePatch,
+            range_hint: [0.0, 1.0],
+            log_scale: false,
+            data: world.cca.morph_slice(CCA_PURPLE).to_vec(),
+        },
+        FieldDescriptor {
+            name: "cca_burgundy",
+            units: "frac",
+            domain: FieldDomain::SurfacePatch,
+            range_hint: [0.0, 1.0],
+            log_scale: false,
+            data: world.cca.morph_slice(CCA_BURGUNDY).to_vec(),
+        },
+        FieldDescriptor {
+            name: "cca_health",
+            units: "frac",
+            domain: FieldDomain::SurfacePatch,
+            range_hint: [0.0, 1.0],
+            log_scale: false,
+            data: world.cca.health.clone(),
         },
     ];
 

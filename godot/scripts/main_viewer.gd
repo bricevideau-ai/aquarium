@@ -1,5 +1,5 @@
 extends Node3D
-## Interactive Godot 4 Phase 0-1 viewer for the 96L Indo-Pacific Jaubert Reef Simulator.
+## Interactive Godot 4 Phase 0-2 viewer for the 96L Indo-Pacific Jaubert Reef Simulator.
 
 @onready var controller: ReefController = $ReefController
 @onready var surface_mesh_instance: MeshInstance3D = $TankRoot/SurfaceMesh
@@ -10,22 +10,29 @@ extends Node3D
 @onready var telem_label: Label = $HUD/Panel/VBox/TelemLabel
 @onready var preset_opt: OptionButton = $HUD/Panel/VBox/Controls/PresetOpt
 @onready var overlay_opt: OptionButton = $HUD/Panel/VBox/Controls/OverlayOpt
+@onready var bed_opt: OptionButton = $HUD/Panel/VBox/Controls/BedOpt
 @onready var flow_slider: HSlider = $HUD/Panel/VBox/Controls/FlowRow/FlowSlider
 @onready var flow_val_label: Label = $HUD/Panel/VBox/Controls/FlowRow/FlowVal
 @onready var flow_toggle: CheckBox = $HUD/Panel/VBox/Controls/FlowVecToggle
 @onready var streamlines_toggle: CheckBox = $HUD/Panel/VBox/Controls/StreamlinesToggle
 @onready var back_glass_toggle: CheckBox = $HUD/Panel/VBox/Controls/BackGlassToggle
+@onready var clean_glass_toggle: CheckBox = $HUD/Panel/VBox/Controls/CleanGlassToggle
 
 var _seed: int = 42
 var _running_time: bool = true
 var _screenshot_path: String = ""
 var _frames_until_shot: int = -1
+var _init_fast_forward_days: float = 0.0
+var _mesh_refresh_accum: float = 0.0
 
 func _ready() -> void:
 	_setup_materials()
 	_setup_ui()
 	_parse_cmdline_args()
 	_rebuild_tank()
+	if _init_fast_forward_days > 0.0:
+		telem_label.text = controller.step_days(_init_fast_forward_days)
+		_refresh_meshes()
 
 func _parse_cmdline_args() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -48,10 +55,21 @@ func _parse_cmdline_args() -> void:
 				if i + 1 < args.size():
 					overlay_opt.select(int(args[i + 1]))
 					i += 1
+			"--bed":
+				if i + 1 < args.size():
+					bed_opt.select(int(args[i + 1]))
+					i += 1
 			"--preset":
 				if i + 1 < args.size():
 					preset_opt.select(int(args[i + 1]))
 					i += 1
+			"--days":
+				if i + 1 < args.size():
+					_init_fast_forward_days = float(args[i + 1])
+					i += 1
+			"--hide-flow":
+				flow_toggle.button_pressed = false
+				streamlines_toggle.button_pressed = false
 		i += 1
 
 func _setup_materials() -> void:
@@ -82,31 +100,48 @@ func _setup_ui() -> void:
 	preset_opt.add_item("Twin Island Canyon", 1)
 	preset_opt.add_item("Reef Slope Ledge", 2)
 
-	overlay_opt.add_item("Natural Rock & Sand", 0)
-	overlay_opt.add_item("Peak PAR (umol/m^2/s)", 1)
-	overlay_opt.add_item("Blue:Red Spectral Ratio", 2)
-	overlay_opt.add_item("Near-Wall Flow Speed", 3)
-	overlay_opt.add_item("Wall Shear Stress (log)", 4)
-	overlay_opt.add_item("Boundary Layer DBL (mm)", 5)
+	overlay_opt.add_item("Surface: Natural + Live CCA", 0)
+	overlay_opt.add_item("Surface: Peak PAR (umol/m^2/s)", 1)
+	overlay_opt.add_item("Surface: Blue:Red Spectral Ratio", 2)
+	overlay_opt.add_item("Surface: Near-Wall Flow Speed", 3)
+	overlay_opt.add_item("Surface: Wall Shear Stress (log)", 4)
+	overlay_opt.add_item("Surface: Boundary Layer DBL (mm)", 5)
+	overlay_opt.add_item("Surface: Total CCA Cover (0-100%)", 6)
+
+	bed_opt.add_item("Sand Cutaway: Natural + H2S Stain", 0)
+	bed_opt.add_item("Sand Cutaway: Porewater O2 (mg/L)", 1)
+	bed_opt.add_item("Sand Cutaway: Porewater pH", 2)
+	bed_opt.add_item("Sand Cutaway: Porewater NO3 (mg/L)", 3)
+	bed_opt.add_item("Sand Cutaway: Porewater H2S (mg/L)", 4)
 
 	flow_slider.value = 320.0
 	flow_val_label.text = "320 L/h"
 	flow_slider.value_changed.connect(func(v): flow_val_label.text = "%d L/h" % int(v))
-	# Auto-rebuild tank immediately when user releases the pump slider or switches preset
 	flow_slider.drag_ended.connect(func(changed):
 		if changed:
 			_rebuild_tank()
 	)
 	preset_opt.item_selected.connect(func(_i): _rebuild_tank())
 	overlay_opt.item_selected.connect(func(_i): _refresh_meshes())
+	bed_opt.item_selected.connect(func(_i): _refresh_meshes())
 	back_glass_toggle.toggled.connect(func(_b): _refresh_meshes())
+	clean_glass_toggle.toggled.connect(func(b):
+		controller.set_clean_all_glass(b)
+		_refresh_meshes()
+	)
 	flow_toggle.toggled.connect(func(b): flow_vectors_instance.visible = b)
 	streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
 
 func _rebuild_tank() -> void:
-	status_label.text = "Baking aquascape, LBM flow, and 5-band PAR..."
-	var summary := controller.build_tank(preset_opt.selected, _seed, float(flow_slider.value))
+	status_label.text = "Baking aquascape, LBM+Darcy flow, and 5-band PAR..."
+	var summary := controller.build_tank(
+		preset_opt.selected,
+		_seed,
+		float(flow_slider.value),
+		clean_glass_toggle.button_pressed
+	)
 	status_label.text = summary
+	telem_label.text = controller.get_telemetry()
 	_refresh_meshes()
 
 func _refresh_meshes() -> void:
@@ -114,7 +149,7 @@ func _refresh_meshes() -> void:
 		overlay_opt.selected,
 		back_glass_toggle.button_pressed
 	)
-	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh()
+	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(bed_opt.selected)
 	flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(4)
 	flow_vectors_instance.visible = flow_toggle.button_pressed
 	streamlines_instance.mesh = controller.build_streamlines_mesh()
@@ -129,7 +164,24 @@ func _process(delta: float) -> void:
 			get_tree().quit()
 		return
 	if _running_time:
-		telem_label.text = controller.step_minutes(delta * 10.0)
+		# Advance ~2 simulated hours per real second and refresh CCA/redox visuals every ~1.2 s
+		telem_label.text = controller.step_minutes(delta * 120.0)
+		_mesh_refresh_accum += delta
+		if _mesh_refresh_accum >= 1.2:
+			_mesh_refresh_accum = 0.0
+			surface_mesh_instance.mesh = controller.build_surface_mesh(
+				overlay_opt.selected,
+				back_glass_toggle.button_pressed
+			)
+			bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(bed_opt.selected)
+
+func _on_step7d_pressed() -> void:
+	telem_label.text = controller.step_days(7.0)
+	_refresh_meshes()
+
+func _on_step30d_pressed() -> void:
+	telem_label.text = controller.step_days(30.0)
+	_refresh_meshes()
 
 func _on_rebuild_pressed() -> void:
 	_rebuild_tank()

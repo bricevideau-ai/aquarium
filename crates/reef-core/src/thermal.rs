@@ -128,10 +128,11 @@ impl ThermalState {
             .collect();
 
         // Use exact explicit substeps for short insulated verification runs;
-        // use unconditionally stable implicit Backward Euler (30 s substeps) for long ecological stepping.
+        // use unconditionally stable implicit Backward Euler for long ecological stepping
+        // (capped to at most 8 substeps per call so 90-day ecological fast-forward stays fast).
         let use_implicit = !insulated && dt_total > 15.0;
         let (n_sub, dt) = if use_implicit {
-            let n = ((dt_total / 30.0).ceil() as usize).max(1);
+            let n = ((dt_total / 300.0).ceil() as usize).clamp(1, 8);
             (n, dt_total / n as f32)
         } else {
             let sub_dt = compute_stable_scalar_dt(
@@ -177,18 +178,39 @@ impl ThermalState {
             source_rate.fill(0.0);
 
             if !insulated {
-                // 1. Thermostat hysteresis at heater cell
-                let t_sensor = self.temp_c[heater_idx];
-                if t_sensor < cfg.thermal.target_temp_c - cfg.thermal.hysteresis_c {
-                    self.heater_on = true;
-                } else if t_sensor > cfg.thermal.target_temp_c + cfg.thermal.hysteresis_c {
-                    self.heater_on = false;
-                }
-
-                if self.heater_on {
-                    self.heater_on_time_s += dt as f64;
-                    let ff = flow.bulk_fluid_frac[heater_idx].max(0.25);
-                    source_rate[heater_idx] += cfg.thermal.heater_power_w / (cell_heat_cap * ff);
+                // 1. Thermostat control: bang-bang at fine steps, proportional mean-T control at multi-minute macro steps
+                if dt > 60.0 {
+                    let mut sum_t = 0.0_f32;
+                    let mut sum_w = 0.0_f32;
+                    for (i, &t) in self.temp_c.iter().enumerate() {
+                        let ff = flow.bulk_fluid_frac[i];
+                        if ff > 0.05 {
+                            sum_t += t * ff;
+                            sum_w += ff;
+                        }
+                    }
+                    let mean_t = sum_t / sum_w.max(1e-6);
+                    let duty = ((cfg.thermal.target_temp_c - mean_t + 0.15) / 0.35).clamp(0.0, 1.0);
+                    self.heater_on = duty > 0.05;
+                    if duty > 0.0 {
+                        self.heater_on_time_s += (dt * duty) as f64;
+                        let ff = flow.bulk_fluid_frac[heater_idx].max(0.25);
+                        source_rate[heater_idx] +=
+                            (cfg.thermal.heater_power_w * duty) / (cell_heat_cap * ff);
+                    }
+                } else {
+                    let t_sensor = self.temp_c[heater_idx];
+                    if t_sensor < cfg.thermal.target_temp_c - cfg.thermal.hysteresis_c {
+                        self.heater_on = true;
+                    } else if t_sensor > cfg.thermal.target_temp_c + cfg.thermal.hysteresis_c {
+                        self.heater_on = false;
+                    }
+                    if self.heater_on {
+                        self.heater_on_time_s += dt as f64;
+                        let ff = flow.bulk_fluid_frac[heater_idx].max(0.25);
+                        source_rate[heater_idx] +=
+                            cfg.thermal.heater_power_w / (cell_heat_cap * ff);
+                    }
                 }
 
                 // 2. Pump waste heat

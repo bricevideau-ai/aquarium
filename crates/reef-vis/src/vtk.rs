@@ -280,11 +280,22 @@ fn write_sand_vtu(path: &Path, world: &ReefWorld) -> io::Result<()> {
     writeln!(w, r#"        </DataArray>"#)?;
     writeln!(w, r#"      </Cells>"#)?;
 
-    // Cell data: temperature, is_plenum, top_open_sand_fraction, top_bed_pressure_pa
+    // Cell data: temperature, Phase 2 redox/percolation chemistry, zone, open sand, bed pressure
     let mut temp_cells = Vec::with_capacity(n_cells);
     let mut zone_cells = Vec::with_capacity(n_cells);
     let mut open_cells = Vec::with_capacity(n_cells);
     let mut pbed_cells = Vec::with_capacity(n_cells);
+    let mut o2_cells = Vec::with_capacity(n_cells);
+    let mut ph_cells = Vec::with_capacity(n_cells);
+    let mut omega_cells = Vec::with_capacity(n_cells);
+    let mut no3_cells = Vec::with_capacity(n_cells);
+    let mut h2s_cells = Vec::with_capacity(n_cells);
+    let mut vp_cells = Vec::with_capacity(n_cells);
+
+    let o2_s = world.sand_chem.species_slice(reef_kernels::chem::SP_O2);
+    let no3_s = world.sand_chem.species_slice(reef_kernels::chem::SP_NO3);
+    let h2s_s = world.sand_chem.species_slice(reef_kernels::chem::SP_H2S);
+
     for k in 0..n_layers {
         for iz in 0..nz {
             for ix in 0..nx {
@@ -294,6 +305,12 @@ fn write_sand_vtu(path: &Path, world: &ReefWorld) -> io::Result<()> {
                 zone_cells.push(if k == 0 { 0.0 } else { 1.0 });
                 open_cells.push(world.baked.sand_open_fraction[col]);
                 pbed_cells.push(world.flow.bed_pressure_pa[col]);
+                o2_cells.push(o2_s[sidx] * 32.0);
+                ph_cells.push(world.sand_chem.ph[sidx]);
+                omega_cells.push(world.sand_chem.omega_arag[sidx]);
+                no3_cells.push(no3_s[sidx] * 62.004);
+                h2s_cells.push(h2s_s[sidx] * 34.08);
+                vp_cells.push(world.darcy.vp_mag[sidx]);
             }
         }
     }
@@ -301,6 +318,12 @@ fn write_sand_vtu(path: &Path, world: &ReefWorld) -> io::Result<()> {
     writeln!(w, r#"      <CellData>"#)?;
     for (name, data) in [
         ("sand_temperature_c", &temp_cells),
+        ("sand_o2_mg_l", &o2_cells),
+        ("sand_ph", &ph_cells),
+        ("sand_omega_arag", &omega_cells),
+        ("sand_no3_mg_l", &no3_cells),
+        ("sand_h2s_mg_l", &h2s_cells),
+        ("darcy_vp_ms", &vp_cells),
         ("zone_0plenum_1sand", &zone_cells),
         ("column_open_sand_frac", &open_cells),
         ("top_bed_pressure_pa", &pbed_cells),

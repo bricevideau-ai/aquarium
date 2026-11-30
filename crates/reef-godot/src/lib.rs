@@ -1,11 +1,15 @@
-//! Thin `gdext` bridge connecting `reef-core` + `reef-vis` to Godot 4.
+//! Thin `gdext` bridge connecting `reef-core` + `reef-vis` (Phase 0–2) to Godot 4.
 
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{ArrayMesh, Node};
 use godot::prelude::*;
 
-use reef_core::{FlowSolveOptions, LightSolveOptions, PumpConfig, ReefWorld, TankConfig};
-use reef_kernels::{idx_3d, CellKind, PatchMaterial};
+use reef_core::{
+    FlowSolveOptions, GlassAlgaePolicy, LightSolveOptions, PanePolicy, PumpConfig, ReefWorld,
+    TankConfig, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE,
+};
+use reef_kernels::chem::{SP_H2S, SP_NO3, SP_O2};
+use reef_kernels::{idx_3d, idx_sand, CellKind, PatchMaterial};
 use reef_procgen::AquascapePreset;
 use reef_vis::{build_field_registry, export_vtk_bundle};
 
@@ -34,10 +38,15 @@ impl INode for ReefController {
 
 #[godot_api]
 impl ReefController {
-    /// Bake a procedural Jaubert reef tank and solve Phase 1 flow & 5-band spectral PAR.
-    /// `preset_idx`: 0 = CentralBommie, 1 = TwinIslandCanyon, 2 = ReefSlopeLedge.
+    /// Bake a procedural Jaubert reef tank and solve Phase 1 flow/Darcy/light + Phase 2 initial state.
     #[func]
-    fn build_tank(&mut self, preset_idx: i32, seed: i64, flow_lph: f32) -> GString {
+    fn build_tank(
+        &mut self,
+        preset_idx: i32,
+        seed: i64,
+        flow_lph: f32,
+        clean_all_glass: bool,
+    ) -> GString {
         let preset = match preset_idx {
             1 => AquascapePreset::TwinIslandCanyon,
             2 => AquascapePreset::ReefSlopeLedge,
@@ -50,6 +59,14 @@ impl ReefController {
             flow_rate_lph: flow_lph.clamp(0.0, 3000.0),
             ..PumpConfig::default_jaubert_nano()
         }];
+        if clean_all_glass {
+            cfg.glass_algae_policy = GlassAlgaePolicy {
+                front: PanePolicy::Cleaned,
+                back: PanePolicy::Cleaned,
+                left: PanePolicy::Cleaned,
+                right: PanePolicy::Cleaned,
+            };
+        }
 
         let flow_opts = FlowSolveOptions {
             coarse_steps: 2200,
@@ -66,7 +83,7 @@ impl ReefController {
 
         let world = ReefWorld::build(cfg, flow_opts, light_opts);
         let summary = format!(
-            "Preset: {:?} | Seed: {} | Pump: {:.0} L/h\nOpen Sand: {:.1}% | Patches: {} | Rock PAR: {:.1} | Sand PAR: {:.1}\nMean Flow: {:.3} m/s | Max: {:.3} m/s | Bed dP std: {:.3} Pa",
+            "Preset: {:?} | Seed: {} | Pump: {:.0} L/h\nOpen Sand: {:.1}% | Patches: {} | Rock PAR: {:.1} | Sand PAR: {:.1}\nFlow Mean: {:.3} m/s | Max: {:.3} m/s | Bed dP: {:.3} Pa | Darcy: {:.1e} m/s",
             preset,
             seed,
             flow_lph,
@@ -77,34 +94,61 @@ impl ReefController {
             world.flow.mean_speed_ms,
             world.flow.max_speed_ms,
             world.flow.bed_pressure_std_pa,
+            world.darcy.mean_vp_ms,
         );
         self.world = Some(world);
         GString::from(&summary)
     }
 
-    /// Advance the decoupled slow simulation by `minutes` simulated minutes.
+    /// Toggle whether the back glass allows natural CCA colonization vs. cleaned bare glass.
+    #[func]
+    fn set_clean_all_glass(&mut self, clean_all: bool) {
+        if let Some(world) = self.world.as_mut() {
+            world.config.glass_algae_policy.back = if clean_all {
+                PanePolicy::Cleaned
+            } else {
+                PanePolicy::Natural
+            };
+        }
+    }
+
+    /// Advance decoupled simulation by `minutes` simulated minutes.
     #[func]
     fn step_minutes(&mut self, minutes: f32) -> GString {
         let Some(world) = self.world.as_mut() else {
             return GString::from("No tank initialized");
         };
-        let t = world.step_seconds((minutes * 60.0).max(1.0));
-        let line = format!(
-            "Sim: {:.2} h (Clock {:05.2}h) | Temp: {:.2} C (Plenum {:.2} C) | Heater: {} ({:.0}%)\nEvap: {:.0} mL/day | Light: {:.0}% | Salinity: {:.2} ppt",
-            t.sim_time_s / 3600.0,
-            t.hour_of_day,
-            t.mean_water_temp_c,
-            t.mean_plenum_temp_c,
-            if t.heater_on { "ON" } else { "OFF" },
-            t.heater_duty_cycle * 100.0,
-            t.evap_rate_ml_per_day,
-            t.light_multiplier * 100.0,
-            t.salinity_ppt,
-        );
-        GString::from(&line)
+        let wt = world.step_seconds((minutes * 60.0).max(1.0));
+        format_telemetry(&wt)
+    }
+
+    /// Fast-forward the Jaubert tank by `days` simulated days (e.g. +7d or +30d for CCA & cycling).
+    #[func]
+    fn step_days(&mut self, days: f32) -> GString {
+        let Some(world) = self.world.as_mut() else {
+            return GString::from("No tank initialized");
+        };
+        let wt = world.step_days(days.max(0.1));
+        format_telemetry(&wt)
+    }
+
+    #[func]
+    fn get_telemetry(&self) -> GString {
+        let Some(world) = self.world.as_ref() else {
+            return GString::from("No tank initialized");
+        };
+        format_telemetry(&world.telemetry())
     }
 
     /// Build a colored `ArrayMesh` for live rock, sand top, and optional back glass patches.
+    /// `overlay_mode`:
+    /// - 0: Natural (live rock + living 3-morphotype Pink/Purple/Burgundy CCA + aragonite sand)
+    /// - 1: Peak PAR (`umol/m^2/s`)
+    /// - 2: Blue:Red Spectral Ratio
+    /// - 3: Near-Wall Flow Speed (`m/s`)
+    /// - 4: Wall Shear Stress (`Pa`, log scale)
+    /// - 5: Diffusive Boundary Layer thickness (`mm`)
+    /// - 6: Total CCA Cover (`0..100%`)
     #[func]
     fn build_surface_mesh(&self, overlay_mode: i32, show_back_glass: bool) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
@@ -119,11 +163,16 @@ impl ReefController {
             3 => reg.get("patch_flow_speed"),
             4 => reg.get("wall_shear_pa"),
             5 => reg.get("dbl_thickness_mm"),
+            6 => reg.get("cca_total"),
             _ => None,
         };
 
         let sm = &world.baked.mesh;
         let patches = &world.baked.patches;
+        let n_p = patches.len();
+        let pink = world.cca.morph_slice(CCA_PINK);
+        let purple = world.cca.morph_slice(CCA_PURPLE);
+        let burgundy = world.cca.morph_slice(CCA_BURGUNDY);
 
         let mut verts = PackedVector3Array::new();
         let mut norms = PackedVector3Array::new();
@@ -152,18 +201,43 @@ impl ReefController {
                 };
                 colormap_viridis(t)
             } else {
-                match mat {
-                    PatchMaterial::LiveRock => {
-                        let par_shade = (world.light.peak_patch_par[p_idx] / 180.0).clamp(0.40, 1.05);
-                        Color::from_rgb(
-                            (0.66 * par_shade).min(1.0),
-                            (0.61 * par_shade).min(1.0),
-                            (0.53 * par_shade).min(1.0),
-                        )
-                    }
-                    PatchMaterial::SandTop => Color::from_rgb(0.92, 0.89, 0.80),
-                    PatchMaterial::GlassBack => Color::from_rgb(0.06, 0.14, 0.24),
-                    _ => Color::from_rgb(0.5, 0.5, 0.5),
+                let par_shade = (world.light.peak_patch_par[p_idx] / 170.0).clamp(0.42, 1.08);
+                let base_col = match mat {
+                    PatchMaterial::LiveRock => [
+                        (0.66 * par_shade).min(1.0),
+                        (0.61 * par_shade).min(1.0),
+                        (0.53 * par_shade).min(1.0),
+                    ],
+                    PatchMaterial::SandTop => [0.92, 0.89, 0.80],
+                    PatchMaterial::GlassBack => [0.06, 0.14, 0.24],
+                    _ => [0.5, 0.5, 0.5],
+                };
+
+                // Blend living 3-morphotype Crustose Coralline Algae onto rock & natural back glass!
+                let tot = world.cca.total_cover[p_idx].clamp(0.0, 1.0);
+                if tot > 0.01 && p_idx < n_p {
+                    let c_pi = pink[p_idx];
+                    let c_pu = purple[p_idx];
+                    let c_bu = burgundy[p_idx];
+                    let inv = 1.0 / (c_pi + c_pu + c_bu).max(1e-5);
+                    // Living reef CCA pigments: pastel pink, magenta-purple, deep wine burgundy
+                    let lr = (c_pi * 0.88 + c_pu * 0.62 + c_bu * 0.44) * inv;
+                    let lg = (c_pi * 0.44 + c_pu * 0.20 + c_bu * 0.10) * inv;
+                    let lb = (c_pi * 0.64 + c_pu * 0.60 + c_bu * 0.24) * inv;
+
+                    // Bleaching blends toward chalky white CaCO3 skeleton if health drops
+                    let h = world.cca.health[p_idx].clamp(0.0, 1.0);
+                    let cr = (lr * h + 0.92 * (1.0 - h)) * par_shade.clamp(0.55, 1.08);
+                    let cg = (lg * h + 0.90 * (1.0 - h)) * par_shade.clamp(0.55, 1.08);
+                    let cb = (lb * h + 0.86 * (1.0 - h)) * par_shade.clamp(0.55, 1.08);
+
+                    Color::from_rgb(
+                        (base_col[0] * (1.0 - tot) + cr * tot).min(1.0),
+                        (base_col[1] * (1.0 - tot) + cg * tot).min(1.0),
+                        (base_col[2] * (1.0 - tot) + cb * tot).min(1.0),
+                    )
+                } else {
+                    Color::from_rgb(base_col[0], base_col[1], base_col[2])
                 }
             };
 
@@ -190,22 +264,83 @@ impl ReefController {
         mesh
     }
 
-    /// Build the cutaway Jaubert substrate walls (9 cm aragonite sand skirt + 2 cm plenum void +
-    /// mesh divider) plus submersible pump nozzle & heater rod gizmos.
+    /// Build the live cutaway Jaubert sand bed & plenum walls colored by vertical chemistry!
+    /// `bed_mode`:
+    /// - 0: Natural aragonite + anoxic H2S blackening
+    /// - 1: Porewater O2 (`0..7 mg/L`, shows oxic -> hypoxic denitrification transition!)
+    /// - 2: Porewater pH (`7.1..8.3`, shows deep aragonite-dissolving acidic zone!)
+    /// - 3: Porewater NO3 (`0..15 mg/L`)
+    /// - 4: Porewater H2S (`0..2 mg/L`, breakdown sentinel)
     #[func]
-    fn build_tank_hardware_and_bed_mesh(&self) -> Gd<ArrayMesh> {
+    fn build_tank_hardware_and_bed_mesh(&self, bed_mode: i32) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
         let Some(world) = self.world.as_ref() else {
             return mesh;
         };
 
         let tank = world.config.dimensions;
-        let plenum_y = world.config.bed.plenum_height_m;
+        let sd = world.sand_chem.dims;
+        let nx = sd.nx as usize;
+        let nz = sd.nz as usize;
+        let n_layers = sd.total_layers();
+        let dx = sd.dx_horiz;
+        let plenum_y = sd.plenum_height;
         let field = &world.baked.field;
+
+        let o2_s = world.sand_chem.species_slice(SP_O2);
+        let no3_s = world.sand_chem.species_slice(SP_NO3);
+        let h2s_s = world.sand_chem.species_slice(SP_H2S);
 
         let mut verts = PackedVector3Array::new();
         let mut norms = PackedVector3Array::new();
         let mut colors = PackedColorArray::new();
+
+        let cell_color = |ix: usize, k: usize, iz: usize| -> Color {
+            let sidx = idx_sand(ix, k, iz, nx, nz);
+            let o2_mg = o2_s[sidx] * 32.0;
+            let ph = world.sand_chem.ph[sidx];
+            let no3_mg = no3_s[sidx] * 62.004;
+            let h2s_mg = h2s_s[sidx] * 34.08;
+
+            match bed_mode {
+                1 => colormap_viridis((o2_mg / 7.0).clamp(0.0, 1.0)),
+                2 => colormap_viridis(((ph - 7.1) / 1.2).clamp(0.0, 1.0)),
+                3 => colormap_viridis((no3_mg / 15.0).clamp(0.0, 1.0)),
+                4 => colormap_viridis((h2s_mg / 2.0).clamp(0.0, 1.0)),
+                _ => {
+                    if k == 0 {
+                        // Plenum void (dark marine blue; darker if sulfidic)
+                        let s_dark = 1.0 - (h2s_mg / 1.0).clamp(0.0, 0.8);
+                        Color::from_rgb(0.07 * s_dark, 0.17 * s_dark, 0.27 * s_dark)
+                    } else {
+                        // Natural coarse aragonite subtly shaded by O2 redox + authentic black H2S staining!
+                        let ox = (o2_mg / 6.5).clamp(0.0, 1.0);
+                        let mut r = 0.70 + 0.17 * ox;
+                        let mut g = 0.66 + 0.17 * ox;
+                        let mut b = 0.58 + 0.16 * ox;
+                        let stain = (h2s_mg / 1.5).clamp(0.0, 0.88);
+                        r = r * (1.0 - stain) + 0.10 * stain;
+                        g = g * (1.0 - stain) + 0.10 * stain;
+                        b = b * (1.0 - stain) + 0.12 * stain;
+                        Color::from_rgb(r, g, b)
+                    }
+                }
+            }
+        };
+
+        let layer_y = |x: f32, z: f32, k: usize| -> (f32, f32) {
+            let ys = field.sand_height(x, z);
+            if k == 0 {
+                (0.0, plenum_y)
+            } else {
+                let f0 = (k - 1) as f32 / sd.n_sand_layers as f32;
+                let f1 = k as f32 / sd.n_sand_layers as f32;
+                (
+                    plenum_y + f0 * (ys - plenum_y),
+                    plenum_y + f1 * (ys - plenum_y),
+                )
+            }
+        };
 
         let push_quad = |verts: &mut PackedVector3Array,
                          norms: &mut PackedVector3Array,
@@ -223,98 +358,72 @@ impl ReefController {
             }
         };
 
-        // 1. Cutaway perimeter sand skirt (Y = plenum_y .. y_sand) and 2 cm plenum void (Y = 0 .. plenum_y)
-        let sand_col_top = Color::from_rgb(0.84, 0.80, 0.70);
-        let sand_col_deep = Color::from_rgb(0.68, 0.64, 0.56);
-        let screen_col = Color::from_rgb(0.22, 0.28, 0.34);
-        let plenum_col = Color::from_rgb(0.07, 0.16, 0.25);
-
-        let steps = 24usize;
-        // Front (Z = depth_z) & Back (Z = 0) skirts
-        for &(z, nz) in &[(tank.depth_z - 0.001, 1.0_f32), (0.001, -1.0_f32)] {
-            for i in 0..steps {
-                let x0 = i as f32 / steps as f32 * tank.length_x;
-                let x1 = (i + 1) as f32 / steps as f32 * tank.length_x;
-                let y0 = field.sand_height(x0, z);
-                let y1 = field.sand_height(x1, z);
-                let ym0 = 0.5 * (plenum_y + y0);
-                let ym1 = 0.5 * (plenum_y + y1);
-                // Upper oxic aragonite band
-                push_quad(
-                    &mut verts, &mut norms, &mut colors,
-                    [x0, ym0, z], [x1, ym1, z], [x1, y1, z], [x0, y0, z],
-                    [0.0, 0.0, nz], sand_col_top,
-                );
-                // Lower hypoxic aragonite band
-                push_quad(
-                    &mut verts, &mut norms, &mut colors,
-                    [x0, plenum_y + 0.003, z], [x1, plenum_y + 0.003, z], [x1, ym1, z], [x0, ym0, z],
-                    [0.0, 0.0, nz], sand_col_deep,
-                );
-                // Screen mesh divider band
-                push_quad(
-                    &mut verts, &mut norms, &mut colors,
-                    [x0, plenum_y, z], [x1, plenum_y, z], [x1, plenum_y + 0.003, z], [x0, plenum_y + 0.003, z],
-                    [0.0, 0.0, nz], screen_col,
-                );
-                // 2 cm plenum void
-                push_quad(
-                    &mut verts, &mut norms, &mut colors,
-                    [x0, 0.0, z], [x1, 0.0, z], [x1, plenum_y, z], [x0, plenum_y, z],
-                    [0.0, 0.0, nz], plenum_col,
-                );
-            }
-        }
-        // Left (X = 0) & Right (X = length_x) skirts
-        for &(x, nx) in &[(0.001, -1.0_f32), (tank.length_x - 0.001, 1.0_f32)] {
-            for i in 0..steps {
-                let z0 = i as f32 / steps as f32 * tank.depth_z;
-                let z1 = (i + 1) as f32 / steps as f32 * tank.depth_z;
-                let y0 = field.sand_height(x, z0);
-                let y1 = field.sand_height(x, z1);
-                let ym0 = 0.5 * (plenum_y + y0);
-                let ym1 = 0.5 * (plenum_y + y1);
-                push_quad(
-                    &mut verts, &mut norms, &mut colors,
-                    [x, ym0, z0], [x, ym1, z1], [x, y1, z1], [x, y0, z0],
-                    [nx, 0.0, 0.0], sand_col_top,
-                );
-                push_quad(
-                    &mut verts, &mut norms, &mut colors,
-                    [x, plenum_y + 0.003, z0], [x, plenum_y + 0.003, z1], [x, ym1, z1], [x, ym0, z0],
-                    [nx, 0.0, 0.0], sand_col_deep,
-                );
-                push_quad(
-                    &mut verts, &mut norms, &mut colors,
-                    [x, plenum_y, z0], [x, plenum_y, z1], [x, plenum_y + 0.003, z1], [x, plenum_y + 0.003, z0],
-                    [nx, 0.0, 0.0], screen_col,
-                );
-                push_quad(
-                    &mut verts, &mut norms, &mut colors,
-                    [x, 0.0, z0], [x, 0.0, z1], [x, plenum_y, z1], [x, plenum_y, z0],
-                    [nx, 0.0, 0.0], plenum_col,
-                );
+        // Front (iz = nz - 1) & Back (iz = 0) cutaway walls showing all 19 layers live
+        for &(iz, z, nz_dir) in &[
+            (nz - 1, tank.depth_z - 0.001, 1.0_f32),
+            (0, 0.001, -1.0_f32),
+        ] {
+            for k in 0..n_layers {
+                for ix in 0..nx {
+                    let x0 = ix as f32 * dx;
+                    let x1 = ((ix + 1) as f32 * dx).min(tank.length_x);
+                    let (y0a, y0b) = layer_y(x0, z, k);
+                    let (y1a, y1b) = layer_y(x1, z, k);
+                    let c = cell_color(ix, k, iz);
+                    push_quad(
+                        &mut verts, &mut norms, &mut colors,
+                        [x0, y0a, z], [x1, y1a, z], [x1, y1b, z], [x0, y0b, z],
+                        [0.0, 0.0, nz_dir], c,
+                    );
+                }
             }
         }
 
-        // 2. Submersible pump housing(s) + directional nozzle ring
+        // Left (ix = 0) & Right (ix = nx - 1) cutaway walls
+        for &(ix, x, nx_dir) in &[
+            (0, 0.001, -1.0_f32),
+            (nx - 1, tank.length_x - 0.001, 1.0_f32),
+        ] {
+            for k in 0..n_layers {
+                for iz in 0..nz {
+                    let z0 = iz as f32 * dx;
+                    let z1 = ((iz + 1) as f32 * dx).min(tank.depth_z);
+                    let (y0a, y0b) = layer_y(x, z0, k);
+                    let (y1a, y1b) = layer_y(x, z1, k);
+                    let c = cell_color(ix, k, iz);
+                    push_quad(
+                        &mut verts, &mut norms, &mut colors,
+                        [x, y0a, z0], [x, y1a, z1], [x, y1b, z1], [x, y0b, z0],
+                        [nx_dir, 0.0, 0.0], c,
+                    );
+                }
+            }
+        }
+
+        // Thin screen mesh divider accent line at Y = plenum_y
+        let screen_col = Color::from_rgb(0.20, 0.28, 0.36);
+        let py0 = plenum_y - 0.0015;
+        let py1 = plenum_y + 0.0015;
+        push_quad(
+            &mut verts, &mut norms, &mut colors,
+            [0.0, py0, tank.depth_z - 0.0005], [tank.length_x, py0, tank.depth_z - 0.0005],
+            [tank.length_x, py1, tank.depth_z - 0.0005], [0.0, py1, tank.depth_z - 0.0005],
+            [0.0, 0.0, 1.0], screen_col,
+        );
+
+        // Submersible pump housing(s) + directional nozzle ring
         for pump in &world.config.pumps {
             let p = pump.position;
             let d = pump.normalized_dir();
             push_cylinder(
-                &mut verts,
-                &mut norms,
-                &mut colors,
+                &mut verts, &mut norms, &mut colors,
                 [p[0] - d[0] * 0.025, p[1] - d[1] * 0.025, p[2] - d[2] * 0.025],
                 [p[0] + d[0] * 0.015, p[1] + d[1] * 0.015, p[2] + d[2] * 0.015],
                 pump.nozzle_radius_m.max(0.014),
                 Color::from_rgb(0.16, 0.18, 0.22),
             );
-            // Bright cyan nozzle accent ring showing discharge face
             push_cylinder(
-                &mut verts,
-                &mut norms,
-                &mut colors,
+                &mut verts, &mut norms, &mut colors,
                 [p[0] + d[0] * 0.015, p[1] + d[1] * 0.015, p[2] + d[2] * 0.015],
                 [p[0] + d[0] * 0.022, p[1] + d[1] * 0.022, p[2] + d[2] * 0.022],
                 pump.nozzle_radius_m.max(0.012) * 0.85,
@@ -322,12 +431,10 @@ impl ReefController {
             );
         }
 
-        // 3. Submersible heater rod
+        // Submersible heater rod
         let hp = world.config.thermal.heater_pos;
         push_cylinder(
-            &mut verts,
-            &mut norms,
-            &mut colors,
+            &mut verts, &mut norms, &mut colors,
             [hp[0], (hp[1] - 0.08).max(plenum_y + 0.10), hp[2]],
             [hp[0], (hp[1] + 0.08).min(tank.water_surface_y - 0.02), hp[2]],
             0.010,
@@ -343,8 +450,6 @@ impl ReefController {
         mesh
     }
 
-    /// Build fixed-scale 3D flow arrows (shaft + V-fin arrowhead) so speed & direction
-    /// visibly respond to pump L/h changes across the entire tank.
     #[func]
     fn build_flow_vectors_mesh(&self, stride: i32) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
@@ -377,8 +482,6 @@ impl ReefController {
                         world.flow.vel_y[idx] / vm,
                         world.flow.vel_z[idx] / vm,
                     ];
-
-                    // Fixed physical reference scale (sqrt-compressed for readability from 0.003 to 0.20+ m/s)
                     let norm_v = (vm / FLOW_VIS_REF_SPEED_MS).clamp(0.0, 1.0);
                     let visual_t = norm_v.sqrt();
                     let len = 0.008 + visual_t * 0.036;
@@ -391,13 +494,11 @@ impl ReefController {
                     let col = colormap_viridis(visual_t);
                     let tail_col = Color::from_rgb(col.r * 0.45, col.g * 0.45, col.b * 0.55);
 
-                    // Shaft
                     verts.push(Vector3::new(c[0], c[1], c[2]));
                     verts.push(Vector3::new(tip[0], tip[1], tip[2]));
                     colors.push(tail_col);
                     colors.push(col);
 
-                    // Arrowhead V-fins
                     let up = if dir[1].abs() < 0.85 {
                         [0.0, 1.0, 0.0]
                     } else {
@@ -433,8 +534,6 @@ impl ReefController {
         mesh
     }
 
-    /// Build 3D RK2-integrated flow streamlines seeded from the pump jet & tank interior,
-    /// colored on the fixed physical speed scale (`0..0.16 m/s`).
     #[func]
     fn build_streamlines_mesh(&self) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
@@ -448,7 +547,6 @@ impl ReefController {
         let nz = dims.nz as usize;
         let mut seeds: Vec<[f32; 3]> = Vec::new();
 
-        // 1. Focused jet-core streamlines exiting the front face of each pump nozzle
         for pump in &world.config.pumps {
             let p = pump.position;
             let d = pump.normalized_dir();
@@ -471,15 +569,10 @@ impl ReefController {
             }
         }
 
-        // 2. Distributed tank-wide seeds to reveal gyre, rock wakes, and gentle bottom return flow
         for &fx in &[0.22_f32, 0.42, 0.62, 0.82] {
             for &fy in &[0.15_f32, 0.23, 0.31] {
                 for &fz in &[0.10_f32, 0.20, 0.30] {
-                    seeds.push([
-                        fx * world.config.dimensions.length_x,
-                        fy,
-                        fz,
-                    ]);
+                    seeds.push([fx * world.config.dimensions.length_x, fy, fz]);
                 }
             }
         }
@@ -501,7 +594,6 @@ impl ReefController {
             let ty = fy - iy0 as f32;
             let tz = fz - iz0 as f32;
 
-            // Check center cell isn't inside solid rock
             let c_idx = idx_3d(
                 (fx + 0.5).clamp(0.0, (nx - 1) as f32) as usize,
                 (fy + 0.5).clamp(0.0, (ny - 1) as f32) as usize,
@@ -533,12 +625,11 @@ impl ReefController {
 
         let mut verts = PackedVector3Array::new();
         let mut colors = PackedColorArray::new();
-        let ds = 0.009_f32; // fixed 9 mm spatial integration step
+        let ds = 0.009_f32;
 
         for seed in seeds {
             let mut p = seed;
             for step in 0..110 {
-                // Stop if streamline loops back into a pump intake housing
                 if step > 10
                     && world.config.pumps.iter().any(|pm| {
                         let dx = p[0] - pm.position[0];
@@ -591,7 +682,6 @@ impl ReefController {
         mesh
     }
 
-    /// Export full VTK XML SciVis bundle (`.vti` / `.vtu` / `.vtp`) for ParaView / ANARI.
     #[func]
     fn export_vtk(&self, out_dir: GString) -> GString {
         let Some(world) = self.world.as_ref() else {
@@ -603,6 +693,35 @@ impl ReefController {
             Err(e) => GString::from(&format!("VTK export failed: {}", e)),
         }
     }
+}
+
+fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
+    let t = &wt.thermal;
+    let c = &wt.chem;
+    let a = &wt.cca;
+    let s = format!(
+        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} mg/L\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Max Sand H2S: {:.3} mg/L\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%",
+        t.sim_time_s / 86_400.0,
+        t.hour_of_day,
+        t.mean_water_temp_c,
+        c.o2_mg_l,
+        c.ph,
+        c.ta_dkh,
+        c.ca_mg_l,
+        c.tan_mg_l,
+        c.no2_mg_l,
+        c.no3_mg_l,
+        c.po4_mg_l,
+        c.plenum_o2_mg_l,
+        c.plenum_ph,
+        c.sand_max_h2s_mg_l,
+        a.rock_total_cover_pct,
+        a.rock_pink_pct,
+        a.rock_purple_pct,
+        a.rock_burgundy_pct,
+        a.back_glass_cover_pct,
+    );
+    GString::from(&s)
 }
 
 fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {

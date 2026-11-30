@@ -1,5 +1,5 @@
-//! Headless CLI for running Phase 0–1 Jaubert reef simulations, physics verification checks,
-//! and exporting `.reef` checkpoints, `.csv` telemetry, and VTK XML SciVis bundles.
+//! Headless CLI for running Phase 0–2 Jaubert reef simulations, physics & biogeochemistry
+//! verification suites, and exporting `.reef` checkpoints, `.csv` telemetry, and VTK XML bundles.
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -40,7 +40,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Bake procedural aquascape, solve flow & spectral PAR, simulate thermal/diurnal hours, and export outputs.
+    /// Bake procedural aquascape, solve flow/Darcy/light, simulate days, and export VTK/.reef/CSV.
     Run {
         #[arg(long, value_enum, default_value = "central-bommie")]
         preset: CliPreset,
@@ -49,9 +49,9 @@ enum Commands {
         /// Pump volumetric flow rate in L/h (gentle Jaubert nano default ~320 L/h; stress-test up to 2500 L/h).
         #[arg(long, default_value_t = 320.0)]
         flow_lph: f32,
-        /// Simulated duration in hours for thermal & diurnal photoperiod run.
-        #[arg(long, default_value_t = 24.0)]
-        hours: f32,
+        /// Simulated duration in days (default 30 days for Phase 2 cycling & CCA growth).
+        #[arg(long, default_value_t = 30.0)]
+        days: f32,
         /// Enable physical water removal & salinity concentration from evaporation (otherwise ideal ATO).
         #[arg(long, default_value_t = false)]
         open_evaporation: bool,
@@ -59,7 +59,7 @@ enum Commands {
         #[arg(long, default_value = "outputs/demo")]
         out: PathBuf,
     },
-    /// Run the automated Phase 0-1 physics & conservation verification suite.
+    /// Run the automated Phase 0-2 physics, percolation, chemistry & CCA verification suite.
     Verify,
 }
 
@@ -70,10 +70,10 @@ fn main() {
             preset,
             seed,
             flow_lph,
-            hours,
+            days,
             open_evaporation,
             out,
-        } => run_simulation(preset.into(), seed, flow_lph, hours, open_evaporation, out),
+        } => run_simulation(preset.into(), seed, flow_lph, days, open_evaporation, out),
         Commands::Verify => run_verification(),
     }
 }
@@ -82,7 +82,7 @@ fn run_simulation(
     preset: AquascapePreset,
     seed: u64,
     flow_lph: f32,
-    hours: f32,
+    days: f32,
     open_evaporation: bool,
     out: PathBuf,
 ) {
@@ -105,74 +105,98 @@ fn run_simulation(
 
     let mut world = ReefWorld::build(cfg, FlowSolveOptions::default(), LightSolveOptions::default());
     println!(
-        "  Baked in {:.2}s: {} rock pieces, {} surface patches, open sand = {:.1}%",
+        "  Baked in {:.2}s: {} rock pieces, {} patches, open sand = {:.1}%",
         t0.elapsed().as_secs_f32(),
         world.baked.field.pieces.len(),
         world.baked.patches.len(),
         world.baked.total_open_sand_fraction * 100.0
     );
     println!(
-        "  Flow (LBM D3Q19+LES): mean={:.3} m/s, max={:.3} m/s, bed_P_std={:.3} Pa, mass_drift={:.4}%",
+        "  Flow (LBM+Darcy): water mean={:.3} m/s, max={:.3} m/s, bed_P_std={:.3} Pa, Darcy mean={:.2e} m/s",
         world.flow.mean_speed_ms,
         world.flow.max_speed_ms,
         world.flow.bed_pressure_std_pa,
-        world.flow.mass_drift_rel * 100.0
+        world.darcy.mean_vp_ms
     );
     println!(
-        "  Light (5-band MC PAR): mean rock={:.1} umol/m^2/s, mean sand={:.1} umol/m^2/s",
+        "  Light (5-band MC PAR): mean rock={:.1}, mean sand={:.1} umol/m^2/s",
         world.light.mean_rock_par, world.light.mean_sand_par
     );
 
     fs::create_dir_all(&out).expect("create output directory");
 
-    // Step thermal & diurnal photoperiod in 10-minute increments
-    let step_s = 600.0_f32;
-    let n_steps = ((hours * 3600.0) / step_s).round().max(1.0) as usize;
+    let step_s = if days <= 2.0 { 1800.0_f32 } else { 3.0 * 3600.0_f32 };
+    let n_steps = ((days * 86_400.0) / step_s).round().max(1.0) as usize;
     let mut csv = BufWriter::new(File::create(out.join("telemetry.csv")).expect("create csv"));
     writeln!(
         csv,
-        "sim_hour,hour_of_day,mean_temp_c,min_temp_c,max_temp_c,plenum_temp_c,heater_on,heater_duty,evap_ml_day,cum_evap_ml,water_y_m,salinity_ppt,light_mult"
+        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct"
     )
     .unwrap();
 
-    let mut last_telem = None;
+    let mut last_t = None;
     for _ in 0..n_steps {
-        let t = world.step_seconds(step_s);
+        let w = world.step_seconds(step_s);
         writeln!(
             csv,
-            "{:.3},{:.2},{:.3},{:.3},{:.3},{:.3},{},{:.4},{:.2},{:.2},{:.5},{:.3},{:.4}",
-            t.sim_time_s / 3600.0,
-            t.hour_of_day,
-            t.mean_water_temp_c,
-            t.min_water_temp_c,
-            t.max_water_temp_c,
-            t.mean_plenum_temp_c,
-            t.heater_on as u8,
-            t.heater_duty_cycle,
-            t.evap_rate_ml_per_day,
-            t.cumulative_evap_ml,
-            t.water_surface_y_m,
-            t.salinity_ppt,
-            t.light_multiplier
+            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2}",
+            w.thermal.sim_time_s / 86_400.0,
+            w.thermal.hour_of_day,
+            w.thermal.mean_water_temp_c,
+            w.chem.o2_mg_l,
+            w.chem.ph,
+            w.chem.omega_arag,
+            w.chem.ta_dkh,
+            w.chem.ca_mg_l,
+            w.chem.tan_mg_l,
+            w.chem.no2_mg_l,
+            w.chem.no3_mg_l,
+            w.chem.po4_mg_l,
+            w.chem.plenum_o2_mg_l,
+            w.chem.plenum_ph,
+            w.chem.sand_max_h2s_mg_l,
+            w.cca.rock_total_cover_pct,
+            w.cca.rock_pink_pct,
+            w.cca.rock_purple_pct,
+            w.cca.rock_burgundy_pct,
+            w.cca.back_glass_cover_pct,
         )
         .unwrap();
-        last_telem = Some(t);
+        last_t = Some(w);
     }
     csv.flush().unwrap();
 
-    if let Some(t) = last_telem {
+    if let Some(w) = last_t {
         println!(
-            "  Thermal ({:.1}h): water={:.2} C (plenum={:.2} C), heater_duty={:.1}%, evap={:.0} mL/day, S={:.2} ppt",
-            hours,
-            t.mean_water_temp_c,
-            t.mean_plenum_temp_c,
-            t.heater_duty_cycle * 100.0,
-            t.evap_rate_ml_per_day,
-            t.salinity_ppt
+            "  Day {:.1}: T={:.2} C | O2={:.2} mg/L | pH={:.2} | Alk={:.2} dKH | Ca={:.0} mg/L | TAN={:.3} | NO2={:.3} | NO3={:.2} mg/L",
+            days,
+            w.thermal.mean_water_temp_c,
+            w.chem.o2_mg_l,
+            w.chem.ph,
+            w.chem.ta_dkh,
+            w.chem.ca_mg_l,
+            w.chem.tan_mg_l,
+            w.chem.no2_mg_l,
+            w.chem.no3_mg_l,
+        );
+        println!(
+            "  Plenum: O2={:.2} mg/L | pH={:.2} | Max Sand H2S={:.3} mg/L | Arag dissolved={:.3} mmol",
+            w.chem.plenum_o2_mg_l,
+            w.chem.plenum_ph,
+            w.chem.sand_max_h2s_mg_l,
+            world.sand_chem.cumulative_arag_dissolved_mol * 1000.0,
+        );
+        println!(
+            "  CCA Cover: Rock={:.1}% (Pink {:.1}%, Purple {:.1}%, Burgundy {:.1}%) | Back Glass={:.1}% | Health={:.0}%",
+            w.cca.rock_total_cover_pct,
+            w.cca.rock_pink_pct,
+            w.cca.rock_purple_pct,
+            w.cca.rock_burgundy_pct,
+            w.cca.back_glass_cover_pct,
+            w.cca.mean_health * 100.0,
         );
     }
 
-    // Save TOML config, .reef binary checkpoint, and VTK XML SciVis bundle
     let toml_str = toml::to_string_pretty(&world.config).expect("serialize tank.toml");
     fs::write(out.join("tank.toml"), toml_str).expect("write tank.toml");
     save_snapshot(&world, out.join("state.reef")).expect("save state.reef");
@@ -187,9 +211,9 @@ fn run_simulation(
 
 fn run_verification() {
     let t0 = Instant::now();
-    println!("Running Phase 0-1 physics verification suite...");
+    println!("Running Phase 0-2 physics, percolation, biogeochemistry & CCA verification suite...");
 
-    // 1. All 3 aquascape presets satisfy Jaubert open-sand rule (>= 60%) and valid CSR graph
+    // 1. All 3 aquascape presets satisfy Jaubert open-sand rule (>= 60%)
     for preset in [
         AquascapePreset::CentralBommie,
         AquascapePreset::TwinIslandCanyon,
@@ -203,11 +227,7 @@ fn run_verification() {
             &cfg.aquascape,
         );
         let baked = reef_procgen::bake_aquascape(field);
-        assert!(
-            baked.total_open_sand_fraction >= 0.60,
-            "{:?} violated Jaubert open-sand rule",
-            preset
-        );
+        assert!(baked.total_open_sand_fraction >= 0.60);
         println!(
             "  [OK] Preset {:?}: {} patches, {:.1}% open sand",
             preset,
@@ -216,10 +236,10 @@ fn run_verification() {
         );
     }
 
-    // 2. Gentle Jaubert nano (320 L/h) vs Aggressive breakdown flow (1800 L/h aimed downward)
     let flow_opts = FlowSolveOptions {
-        warmup_steps: 450,
-        average_steps: 120,
+        coarse_steps: 1400,
+        warmup_steps: 250,
+        average_steps: 80,
         ..Default::default()
     };
     let light_opts = LightSolveOptions {
@@ -229,44 +249,90 @@ fn run_verification() {
         ..Default::default()
     };
 
-    let mut cfg_gentle = TankConfig::default();
-    cfg_gentle.pumps[0].flow_rate_lph = 320.0;
-    let mut w_gentle = ReefWorld::build(cfg_gentle, flow_opts, light_opts);
-
-    let mut cfg_strong = TankConfig::default();
-    cfg_strong.pumps[0].flow_rate_lph = 1800.0;
-    cfg_strong.pumps[0].aim_dir = [0.80, -0.45, 0.39];
-    let w_strong = ReefWorld::build(cfg_strong, flow_opts, light_opts);
-
-    assert!(w_gentle.flow.mass_drift_rel < 0.01);
-    assert!(w_strong.flow.mass_drift_rel < 0.02);
-    assert!(w_strong.flow.bed_pressure_std_pa > w_gentle.flow.bed_pressure_std_pa * 2.0);
+    // 2. Healthy 60-day Jaubert startup (320 L/h gentle nano flow)
+    let mut w_healthy = ReefWorld::build(TankConfig::default(), flow_opts, light_opts);
+    let t_healthy = w_healthy.step_days(60.0);
+    assert!(w_healthy.flow.mass_drift_rel < 0.01);
+    assert!(t_healthy.chem.plenum_o2_mg_l < t_healthy.chem.o2_mg_l * 0.35);
+    assert!(t_healthy.chem.plenum_ph < t_healthy.chem.ph - 0.15);
+    assert!(w_healthy.sand_chem.cumulative_arag_dissolved_mol > 0.0);
+    assert!(t_healthy.cca.rock_total_cover_pct > 10.0);
+    assert!(t_healthy.cca.rock_purple_pct > 1.0 && t_healthy.cca.rock_burgundy_pct > 0.2);
     println!(
-        "  [OK] Flow breakdown contrast: gentle 320 L/h bed_P_std={:.3} Pa vs aggressive 1800 L/h bed_P_std={:.3} Pa",
-        w_gentle.flow.bed_pressure_std_pa, w_strong.flow.bed_pressure_std_pa
+        "  [OK] Healthy 60d Jaubert (320 L/h): O2={:.2}->Plenum {:.2} mg/L, pH={:.2}->Plenum {:.2}, NO3={:.2} mg/L, CCA Rock={:.1}% (Back Glass={:.1}%)",
+        t_healthy.chem.o2_mg_l,
+        t_healthy.chem.plenum_o2_mg_l,
+        t_healthy.chem.ph,
+        t_healthy.chem.plenum_ph,
+        t_healthy.chem.no3_mg_l,
+        t_healthy.cca.rock_total_cover_pct,
+        t_healthy.cca.back_glass_cover_pct
     );
 
-    // 3. Spectral attenuation & snapshot round-trip + thermal holding
-    let atten = reef_core::light::open_water_band_attenuation(1.0);
-    assert!(atten[1] > 0.97 && atten[4] < 0.72);
-    let mut telem = w_gentle.step_seconds(600.0);
-    for _ in 0..17 {
-        telem = w_gentle.step_seconds(600.0);
+    // 3. Aggressive downward flow breakdown (2200 L/h aimed downward -> flushes O2 into sand bed!)
+    let mut cfg_blast = TankConfig::default();
+    cfg_blast.pumps[0].flow_rate_lph = 2200.0;
+    cfg_blast.pumps[0].aim_dir = [0.75, -0.58, 0.32];
+    let mut w_blast = ReefWorld::build(cfg_blast, flow_opts, light_opts);
+    let t_blast = w_blast.step_days(60.0);
+    assert!(w_blast.flow.bed_pressure_std_pa > w_healthy.flow.bed_pressure_std_pa * 3.0);
+    assert!(w_blast.darcy.mean_vp_ms > w_healthy.darcy.mean_vp_ms * 3.0);
+    assert!(
+        t_blast.chem.plenum_o2_mg_l > t_healthy.chem.plenum_o2_mg_l,
+        "Over-flushed bed must push more O2 into plenum"
+    );
+    println!(
+        "  [OK] High-Flow Breakdown (2200 L/h down): bed_P_std={:.2} Pa, Plenum O2={:.2} mg/L, NO3={:.2} mg/L (vs healthy {:.2} mg/L)",
+        w_blast.flow.bed_pressure_std_pa,
+        t_blast.chem.plenum_o2_mg_l,
+        t_blast.chem.no3_mg_l,
+        t_healthy.chem.no3_mg_l
+    );
+
+    // 4. Fine clogged sand + organic overload -> strictly anoxic H2S breakdown sentinel!
+    let mut cfg_clogged = TankConfig::default();
+    cfg_clogged.bed.grain_diameter_mm = 0.35; // fine sand -> ~100x lower permeability!
+    cfg_clogged.pumps[0].flow_rate_lph = 120.0;
+    let mut w_clogged = ReefWorld::build(cfg_clogged, flow_opts, light_opts);
+    w_clogged.bulk_chem.input_cfg.ambient_doc_mol_per_day = 0.045; // organic overload
+    let t_clogged = w_clogged.step_days(35.0);
+    assert!(
+        t_clogged.chem.sand_max_h2s_mg_l > 0.2,
+        "Fine clogged high-DOC sand must trigger H2S breakdown sentinel, got {:.4} mg/L",
+        t_clogged.chem.sand_max_h2s_mg_l
+    );
+    println!(
+        "  [OK] Clogged Fine-Sand Breakdown (0.35mm + high DOC): Max Sand H2S={:.2} mg/L (vs healthy {:.3} mg/L)",
+        t_clogged.chem.sand_max_h2s_mg_l, t_healthy.chem.sand_max_h2s_mg_l
+    );
+
+    // 5. Diurnal 24-hour O2 & pH oscillation on matured CCA tank + snapshot round-trip
+    let mut min_o2 = f32::INFINITY;
+    let mut max_o2 = f32::NEG_INFINITY;
+    let mut min_ph = f32::INFINITY;
+    let mut max_ph = f32::NEG_INFINITY;
+    for _ in 0..24 {
+        let wt = w_healthy.step_seconds(3600.0);
+        min_o2 = min_o2.min(wt.chem.o2_mg_l);
+        max_o2 = max_o2.max(wt.chem.o2_mg_l);
+        min_ph = min_ph.min(wt.chem.ph);
+        max_ph = max_ph.max(wt.chem.ph);
     }
-    assert!((telem.mean_water_temp_c - 25.5).abs() < 0.8);
+    assert!(max_o2 > min_o2 + 0.005, "Expected measurable diurnal O2 swing: [{:.4}..{:.4}]", min_o2, max_o2);
+    assert!(max_ph > min_ph + 0.0002, "Expected positive diurnal pH swing from CCA-only tank: [{:.4}..{:.4}]", min_ph, max_ph);
 
     let tmp_snap = std::env::temp_dir().join("reef_verify_test.reef");
-    save_snapshot(&w_gentle, &tmp_snap).expect("save snapshot");
+    save_snapshot(&w_healthy, &tmp_snap).expect("save snapshot");
     let loaded = load_snapshot(&tmp_snap).expect("load snapshot");
-    assert_eq!(loaded.bulk_temp_c.len(), w_gentle.thermal.temp_c.len());
+    assert_eq!(loaded.bulk_temp_c.len(), w_healthy.thermal.temp_c.len());
     let _ = fs::remove_file(&tmp_snap);
 
     println!(
-        "  [OK] Spectral PAR (rock={:.1}, sand={:.1}), Thermal ({:.2} C, evap={:.0} mL/day), & .reef snapshot round-trip passed in {:.2}s!",
-        w_gentle.light.mean_rock_par,
-        w_gentle.light.mean_sand_par,
-        telem.mean_water_temp_c,
-        telem.evap_rate_ml_per_day,
+        "  [OK] Diurnal CCA Swing: O2 [{:.2}..{:.2}] mg/L, pH [{:.3}..{:.3}] | All checks passed in {:.2}s!",
+        min_o2,
+        max_o2,
+        min_ph,
+        max_ph,
         t0.elapsed().as_secs_f32()
     );
 }

@@ -24,14 +24,14 @@ cargo test
 cargo run --release -p reef-cli -- verify
 ```
 
-### 2. Run a 24-Hour Nano Jaubert Simulation & Export SciVis Bundle
+### 2. Run a 60-Day Nano Jaubert Simulation & Export SciVis Bundle
 
 ```bash
-# Default gentle Jaubert nano circulation (320 L/h)
-cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --flow-lph 320 --hours 24 --out outputs/demo
+# Default gentle Jaubert nano circulation (320 L/h) — cycles & grows 3-morphotype CCA
+cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --flow-lph 320 --days 60 --out outputs/demo
 
-# Stress-test breakdown regime (1800 L/h wavemaker)
-cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --flow-lph 1800 --hours 24 --out outputs/high_flow
+# Stress-test breakdown regime (2200 L/h wavemaker — flushes O2 deep into sand bed)
+cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --flow-lph 2200 --days 60 --out outputs/high_flow
 ```
 
 Each run writes `tank.toml`, `state.reef`, `telemetry.csv`, and standard VTK XML files (`flow_lbm.vti`, `bulk_water.vti`, `jaubert_sand.vtu`, `surfaces.vtp`) ready for **ParaView** (including ParaView's ANARI renderer), **VisIt**, or **PyVista**.

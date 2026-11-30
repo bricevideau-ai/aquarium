@@ -55,25 +55,28 @@ surface_material_override/0 = SubResource("3")
 [node name="Panel" type="PanelContainer" parent="HUD"]
 offset_left = 12.0
 offset_top = 12.0
-offset_right = 435.0
-offset_bottom = 385.0
+offset_right = 475.0
+offset_bottom = 490.0
 
 [node name="VBox" type="VBoxContainer" parent="HUD/Panel"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 7
 
 [node name="Title" type="Label" parent="HUD/Panel/VBox"]
 layout_mode = 2
-text = "Aquarium — 96L Indo-Pacific Jaubert (Phase 0-1 POC)"
+text = "Aquarium — 96L Indo-Pacific Jaubert (Phase 2 Living POC)"
 
 [node name="Controls" type="VBoxContainer" parent="HUD/Panel/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 5
 
 [node name="PresetOpt" type="OptionButton" parent="HUD/Panel/VBox/Controls"]
 layout_mode = 2
 
 [node name="OverlayOpt" type="OptionButton" parent="HUD/Panel/VBox/Controls"]
+layout_mode = 2
+
+[node name="BedOpt" type="OptionButton" parent="HUD/Panel/VBox/Controls"]
 layout_mode = 2
 
 [node name="FlowRow" type="HBoxContainer" parent="HUD/Panel/VBox/Controls"]
@@ -97,12 +100,12 @@ text = "320 L/h"
 
 [node name="StreamlinesToggle" type="CheckBox" parent="HUD/Panel/VBox/Controls"]
 layout_mode = 2
-button_pressed = true
+button_pressed = false
 text = "Show 3D Flow Streamlines (Fixed Scale)"
 
 [node name="FlowVecToggle" type="CheckBox" parent="HUD/Panel/VBox/Controls"]
 layout_mode = 2
-button_pressed = true
+button_pressed = false
 text = "Show 3D Flow Arrows (Fixed Scale)"
 
 [node name="BackGlassToggle" type="CheckBox" parent="HUD/Panel/VBox/Controls"]
@@ -110,12 +113,28 @@ layout_mode = 2
 button_pressed = true
 text = "Show Back Glass Patches"
 
+[node name="CleanGlassToggle" type="CheckBox" parent="HUD/Panel/VBox/Controls"]
+layout_mode = 2
+button_pressed = false
+text = "Keep All Glass Cleaned (No Back-Glass CCA)"
+
+[node name="TimeButtons" type="HBoxContainer" parent="HUD/Panel/VBox/Controls"]
+layout_mode = 2
+
+[node name="Step7dBtn" type="Button" parent="HUD/Panel/VBox/Controls/TimeButtons"]
+layout_mode = 2
+text = "+7 Days"
+
+[node name="Step30dBtn" type="Button" parent="HUD/Panel/VBox/Controls/TimeButtons"]
+layout_mode = 2
+text = "+30 Days"
+
 [node name="Buttons" type="HBoxContainer" parent="HUD/Panel/VBox/Controls"]
 layout_mode = 2
 
 [node name="RebuildBtn" type="Button" parent="HUD/Panel/VBox/Controls/Buttons"]
 layout_mode = 2
-text = "Rebuild Tank"
+text = "Rebuild"
 
 [node name="ReseedBtn" type="Button" parent="HUD/Panel/VBox/Controls/Buttons"]
 layout_mode = 2
@@ -135,6 +154,8 @@ layout_mode = 2
 text = ""
 autowrap_mode = 2
 
+[connection signal="pressed" from="HUD/Panel/VBox/Controls/TimeButtons/Step7dBtn" to="." method="_on_step7d_pressed"]
+[connection signal="pressed" from="HUD/Panel/VBox/Controls/TimeButtons/Step30dBtn" to="." method="_on_step30d_pressed"]
 [connection signal="pressed" from="HUD/Panel/VBox/Controls/Buttons/RebuildBtn" to="." method="_on_rebuild_pressed"]
 [connection signal="pressed" from="HUD/Panel/VBox/Controls/Buttons/ReseedBtn" to="." method="_on_reseed_pressed"]
 [connection signal="pressed" from="HUD/Panel/VBox/Controls/Buttons/ExportVtkBtn" to="." method="_on_export_vtk_pressed"]
