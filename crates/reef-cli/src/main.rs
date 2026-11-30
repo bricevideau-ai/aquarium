@@ -252,22 +252,25 @@ fn run_verification() {
     // 2. Healthy 60-day Jaubert startup (320 L/h gentle nano flow)
     let mut w_healthy = ReefWorld::build(TankConfig::default(), flow_opts, light_opts);
     let t_healthy = w_healthy.step_days(60.0);
+    println!(
+        "  [Healthy 60d] O2={:.2}->Plenum {:.2} mg/L, pH={:.2}->Plenum {:.2}, Alk={:.2} dKH, TAN={:.3}, NO3={:.2} mg/L, Arag={:.3} mmol, CCA Rock={:.1}% (Back Glass={:.1}%)",
+        t_healthy.chem.o2_mg_l,
+        t_healthy.chem.plenum_o2_mg_l,
+        t_healthy.chem.ph,
+        t_healthy.chem.plenum_ph,
+        t_healthy.chem.ta_dkh,
+        t_healthy.chem.tan_mg_l,
+        t_healthy.chem.no3_mg_l,
+        w_healthy.sand_chem.cumulative_arag_dissolved_mol * 1000.0,
+        t_healthy.cca.rock_total_cover_pct,
+        t_healthy.cca.back_glass_cover_pct
+    );
     assert!(w_healthy.flow.mass_drift_rel < 0.01);
     assert!(t_healthy.chem.plenum_o2_mg_l < t_healthy.chem.o2_mg_l * 0.35);
     assert!(t_healthy.chem.plenum_ph < t_healthy.chem.ph - 0.15);
     assert!(w_healthy.sand_chem.cumulative_arag_dissolved_mol > 0.0);
     assert!(t_healthy.cca.rock_total_cover_pct > 10.0);
     assert!(t_healthy.cca.rock_purple_pct > 1.0 && t_healthy.cca.rock_burgundy_pct > 0.2);
-    println!(
-        "  [OK] Healthy 60d Jaubert (320 L/h): O2={:.2}->Plenum {:.2} mg/L, pH={:.2}->Plenum {:.2}, NO3={:.2} mg/L, CCA Rock={:.1}% (Back Glass={:.1}%)",
-        t_healthy.chem.o2_mg_l,
-        t_healthy.chem.plenum_o2_mg_l,
-        t_healthy.chem.ph,
-        t_healthy.chem.plenum_ph,
-        t_healthy.chem.no3_mg_l,
-        t_healthy.cca.rock_total_cover_pct,
-        t_healthy.cca.back_glass_cover_pct
-    );
 
     // 3. Aggressive downward flow breakdown (2200 L/h aimed downward -> flushes O2 into sand bed!)
     let mut cfg_blast = TankConfig::default();

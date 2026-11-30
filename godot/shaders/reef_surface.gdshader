@@ -223,16 +223,37 @@ vec3 biogenic_grain_color(float id, float micro) {
 	}
 }
 
+// True smooth rounded bulbous coral-fossil domes (1 - r^2)^2 — zero pointy cone artifacts!
+float coral_bulb_macro(vec3 wp) {
+	vec3 w = vec3(noise3(wp * 22.0), noise3(wp * 22.0 + 5.3), noise3(wp * 22.0 - 3.7)) * 0.48;
+	vec3 b1 = voronoi3(wp * 38.0 + w);
+	vec3 b2 = voronoi3(wp * 84.0 + w * 1.2 + vec3(4.1, 2.7, 7.3));
+	float r1 = clamp(b1.x * 1.18, 0.0, 1.0);
+	float r2 = clamp(b2.x * 1.18, 0.0, 1.0);
+	float dome1 = (1.0 - r1 * r1);
+	dome1 *= dome1;
+	float dome2 = (1.0 - r2 * r2);
+	dome2 *= dome2;
+	return dome1 * 0.62 + dome2 * 0.38;
+}
+
+// Crisp sub-millimeter crumbly porous fossil-coral aragonite micro-crunch
+float coral_micro_grit(vec3 wp) {
+	float f1 = ridged_fbm3(wp * 165.0);
+	float f2 = noise3(wp * 420.0);
+	float f3 = noise3(wp * 820.0);
+	return f1 * 0.50 + f2 * 0.32 + f3 * 0.18;
+}
+
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 
-	// Subtle procedural fossil-coral crag displacement on LiveRock only (watertight near sand)
+	// Smooth rounded botryoidal bulbous fossil-coral displacement on LiveRock (watertight near sand)
 	if (!overlay_mode && UV.x * 5.0 < 0.5) {
-		float sand_fade = smoothstep(0.095, 0.135, wp.y);
-		float crag = ridged_fbm3(wp * 26.0) - 0.42;
-		float fine = noise3(wp * 70.0) - 0.5;
-		float disp = (crag * 0.0046 + fine * 0.0014) * sand_fade;
+		float sand_fade = smoothstep(0.095, 0.128, wp.y);
+		float b = coral_bulb_macro(wp);
+		float disp = (b * 0.0085 - 0.0024) * sand_fade;
 		VERTEX += NORMAL * disp;
 		wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	}
@@ -264,85 +285,104 @@ void fragment() {
 		float bump_scale = 0.0055;
 
 		if (mat_id < 0.5) {
-			// --- 1. POROUS INDO-PACIFIC FIJI / PUKANI LIVE ROCK ---
-			vec3 warp_p = wp * 24.0 + vec3(fbm3(wp * 18.0), fbm3(wp * 18.0 + 7.1), fbm3(wp * 18.0 - 4.3)) * 1.15;
-			float crag = ridged_fbm3(warp_p * 1.25);
-			float fissure = ridged_fbm3(warp_p * 2.6 + vec3(4.1, -2.3, 7.8));
-			float n_macro = fbm3(wp * 34.0);
-			float n_micro = fbm3(wp * 175.0);
-			float n_grit = noise3(wp * 390.0);
+			// --- 1. BOTRYOIDAL FOSSILIZED CORAL LIVE ROCK (dual-scale 3D gradient: rounded bulbs + 0.3mm grit!) ---
+			float h_bulb = coral_bulb_macro(wp);
+			float eps_b = 0.0018;
+			vec3 grad_b = vec3(
+				coral_bulb_macro(wp + vec3(eps_b, 0.0, 0.0)) - h_bulb,
+				coral_bulb_macro(wp + vec3(0.0, eps_b, 0.0)) - h_bulb,
+				coral_bulb_macro(wp + vec3(0.0, 0.0, eps_b)) - h_bulb
+			) / eps_b;
 
-			// Domain-warped jagged coral-skeleton crevices & fissures (no round polka-dot pits!)
-			vec3 pore_warp = vec3(fbm3(wp * 44.0), fbm3(wp * 44.0 + 5.7), fbm3(wp * 44.0 - 3.9)) * 1.65;
-			vec3 pore_big = voronoi3(wp * 48.0 + pore_warp);
-			vec3 pore_sml = voronoi3(wp * 145.0 + pore_warp * 1.2);
-			float jagged_cav = smoothstep(0.10, 0.36, pore_big.x + fissure * 0.22);
-			float fine_pores = smoothstep(0.14, 0.38, pore_sml.x);
-			float crevice_ao = mix(0.28, 1.0, jagged_cav * 0.60 + fine_pores * 0.25 + smoothstep(0.12, 0.52, crag) * 0.15);
+			float h_grit = coral_micro_grit(wp);
+			float eps_g = 0.00032;
+			vec3 grad_g = vec3(
+				coral_micro_grit(wp + vec3(eps_g, 0.0, 0.0)) - h_grit,
+				coral_micro_grit(wp + vec3(0.0, eps_g, 0.0)) - h_grit,
+				coral_micro_grit(wp + vec3(0.0, 0.0, eps_g)) - h_grit
+			) / eps_g;
 
-			// Warm golden-ochre / olive-umber Indo-Pacific reef limestone (matched to user's nano-Jaubert photo!)
-			vec3 ridge_bone = vec3(0.36, 0.32, 0.22);
-			vec3 rock_mid = vec3(0.16, 0.135, 0.085);
-			vec3 crevice_dark = vec3(0.022, 0.017, 0.011);
-			vec3 rock_col = mix(rock_mid, ridge_bone, smoothstep(0.24, 0.78, crag * 0.65 + n_macro * 0.35));
+			// Combine bold rounded coral-lobe normals + razor-sharp porous aragonite micro-crunch
+			vec3 grad_comb = grad_b * 0.011 + grad_g * 0.0016;
+			vec3 grad_t = grad_comb - wn * dot(grad_comb, wn);
+			vec3 rock_norm_w = normalize(wn - clamp(grad_t, vec3(-0.75), vec3(0.75)));
+			NORMAL = normalize((VIEW_MATRIX * vec4(rock_norm_w, 0.0)).xyz);
+			bump_scale = 0.0; // exact dual-scale 3D analytical normal already set!
 
-			// Sunlit golden-olive / mossy micro-biofilm patina on upper rock faces
+			float h0 = h_bulb * 0.72 + h_grit * 0.28;
+			float n_macro = fbm3(wp * 32.0);
+			float n_micro = h_grit;
+			float n_grit = noise3(wp * 540.0);
+
+			// Real crevice AO directly from recessed valleys between protruding bulbous coral heads
+			float crevice_ao = smoothstep(0.05, 0.58, h_bulb) * mix(0.65, 1.08, h_grit);
+			float overhang_ao = mix(0.45, 1.05, smoothstep(-0.65, 0.55, wn.y));
+
+			// Warm golden-ochre / weathered bone-ivory / deep chocolate-umber fossil coral palette
+			vec3 ridge_cream = vec3(0.42, 0.35, 0.23);
+			vec3 ochre_mid = vec3(0.22, 0.16, 0.095);
+			vec3 umber_deep = vec3(0.036, 0.024, 0.014);
+			vec3 rock_col = mix(ochre_mid, ridge_cream, smoothstep(0.20, 0.78, h0 * 0.65 + n_macro * 0.35));
+
+			// Subtle sunlit golden-olive / moss biofilm patina nestled in porous hollows
 			float biofilm_noise = fbm3(wp * 38.0 + vec3(5.2, -3.1, 8.7));
-			float sunlit = smoothstep(0.12, 0.62, par_norm) * smoothstep(-0.05, 0.65, wn.y);
-			float olive_mask = smoothstep(0.38, 0.72, biofilm_noise) * sunlit * 0.52;
-			vec3 olive_patina = mix(vec3(0.11, 0.13, 0.045), vec3(0.24, 0.26, 0.10), n_micro);
+			float sunlit = smoothstep(0.10, 0.60, par_norm) * smoothstep(-0.08, 0.65, wn.y);
+			float olive_mask = smoothstep(0.42, 0.74, biofilm_noise) * sunlit * 0.50;
+			vec3 olive_patina = mix(vec3(0.12, 0.14, 0.042), vec3(0.26, 0.27, 0.088), n_micro);
 			rock_col = mix(rock_col, olive_patina, olive_mask);
-			rock_col = mix(crevice_dark, rock_col, crevice_ao);
+			rock_col = mix(umber_deep, rock_col, mix(0.25, 1.0, crevice_ao));
 
-			// --- 2. EMERGENT 3-MORPHOTYPE CRUSTOSE CORALLINE ALGAE PLATES ---
+			// --- 2. SPECKLED, CREVICE-RESPECTING ENCRUSTING CCA ON KNOBBY CORAL FOSSILS ---
 			float c_pink = clamp(v_color.r, 0.0, 1.0);
 			float c_purple = clamp(v_color.g, 0.0, 1.0);
 			float c_burg = clamp(v_color.b, 0.0, 1.0);
 
-			// Organic scalloped growth fronts (each species forms interlocking mottled calcareous plates)
-			float f_burg = fbm3(wp * 28.0 + vec3(2.3, 9.1, -5.4)) * 0.65 + (1.0 - fissure) * 0.35;
-			float f_purp = fbm3(wp * 24.0 + vec3(-8.7, 3.4, 6.2)) * 0.70 + crag * 0.30;
-			float f_pink = fbm3(wp * 30.0 + vec3(11.4, -6.2, 2.8)) * 0.68 + n_macro * 0.32;
+			float crown_bias = h0 * 0.36 + n_micro * 0.20;
+			float f_burg = fbm3(wp * 32.0 + vec3(2.3, 9.1, -5.4)) * 0.62 + (1.0 - h0) * 0.20 + n_micro * 0.18;
+			float f_purp = fbm3(wp * 26.0 + vec3(-8.7, 3.4, 6.2)) * 0.56 + crown_bias;
+			float f_pink = fbm3(wp * 30.0 + vec3(11.4, -6.2, 2.8)) * 0.56 + crown_bias;
 
 			float m_burg = c_burg * 1.24 - (1.0 - f_burg) * 0.84;
-			float m_purp = c_purple * 1.15 - (1.0 - f_purp) * 0.85;
-			float m_pink = c_pink * 1.15 - (1.0 - f_pink) * 0.86;
+			float m_purp = c_purple * 1.18 - (1.0 - f_purp) * 0.86;
+			float m_pink = c_pink * 1.18 - (1.0 - f_pink) * 0.86;
 
-			float cov_burg = smoothstep(-0.035, 0.045, m_burg) * step(0.01, c_burg);
-			float cov_purp = smoothstep(-0.035, 0.045, m_purp) * step(0.01, c_purple);
-			float cov_pink = smoothstep(-0.035, 0.045, m_pink) * step(0.01, c_pink);
+			// Organic gritty porous breakup (NO smooth latex paint!)
+			float pore_break = smoothstep(0.14, 0.54, n_micro * 0.60 + n_grit * 0.40);
+			float crease_keep = smoothstep(0.16, 0.58, crevice_ao);
+			float cov_burg = smoothstep(-0.04, 0.05, m_burg) * step(0.01, c_burg) * (0.50 + 0.50 * pore_break);
+			float cov_purp = smoothstep(-0.04, 0.05, m_purp) * step(0.01, c_purple) * pore_break * crease_keep;
+			float cov_pink = smoothstep(-0.04, 0.05, m_pink) * step(0.01, c_pink) * pore_break * crease_keep;
 
-			// Thin pale chalky calcifying growing margin right along active plate edges!
+			// Thin chalky pale-lilac growing margin on active advancing edges
 			float rim_burg = exp(-abs(m_burg) * 32.0) * smoothstep(0.02, 0.18, c_burg);
 			float rim_purp = exp(-abs(m_purp) * 30.0) * smoothstep(0.02, 0.18, c_purple);
 			float rim_pink = exp(-abs(m_pink) * 30.0) * smoothstep(0.02, 0.18, c_pink);
-			float calc_rim = clamp(max(rim_pink, max(rim_purp, rim_burg)), 0.0, 1.0);
+			float calc_rim = clamp(max(rim_pink, max(rim_purp, rim_burg)), 0.0, 1.0) * crease_keep;
 
-			// Realistic muted earthy coralline pigments (soft dusty mauve-lavender, rose-coral, wine-burgundy)
-			float cca_mottle = fbm3(wp * 88.0 + vec3(1.9, -4.4, 6.2)) * 0.65 + n_grit * 0.35;
-			vec3 col_burg = mix(vec3(0.08, 0.006, 0.016), vec3(0.19, 0.018, 0.038), cca_mottle);
-			vec3 col_purp = mix(vec3(0.14, 0.075, 0.18), vec3(0.28, 0.18, 0.30), cca_mottle * 0.70 + sunlit * 0.30);
-			vec3 col_pink = mix(vec3(0.24, 0.070, 0.105), vec3(0.38, 0.155, 0.195), cca_mottle);
-			// Natural chalky calcified micro-pores & white mottling inside pink/purple crusts
-			float chalk_speck = smoothstep(0.64, 0.86, n_micro * 0.6 + crag * 0.4);
-			col_pink = mix(col_pink, vec3(0.42, 0.35, 0.34), chalk_speck * 0.34);
-			col_purp = mix(col_purp, vec3(0.38, 0.34, 0.40), chalk_speck * 0.28);
+			// Mottled natural coralline pigments (dusty rose-magenta, mauve-purple, wine-burgundy)
+			float cca_mottle = fbm3(wp * 95.0 + vec3(1.9, -4.4, 6.2)) * 0.55 + n_grit * 0.45;
+			vec3 col_burg = mix(vec3(0.08, 0.006, 0.016), vec3(0.20, 0.018, 0.040), cca_mottle);
+			vec3 col_purp = mix(vec3(0.16, 0.062, 0.20), vec3(0.34, 0.17, 0.34), cca_mottle * 0.60 + h0 * 0.40);
+			vec3 col_pink = mix(vec3(0.26, 0.065, 0.125), vec3(0.43, 0.155, 0.225), cca_mottle * 0.60 + h0 * 0.40);
 
-			vec3 col_rim = vec3(0.50, 0.45, 0.46); // pale chalky lilac-white calcifying rim
+			// Chalky pale calcareous speckles on raised bulbous coral-nodule tips
+			float chalk_tip = smoothstep(0.56, 0.86, h0 * 0.55 + n_grit * 0.45);
+			col_pink = mix(col_pink, vec3(0.46, 0.38, 0.40), chalk_tip * 0.36);
+			col_purp = mix(col_purp, vec3(0.42, 0.37, 0.46), chalk_tip * 0.32);
+
+			vec3 col_rim = vec3(0.50, 0.45, 0.48);
 			vec3 col_bleach = vec3(0.56, 0.53, 0.47);
 
 			vec3 col = rock_col;
-			col = mix(col, mix(col_bleach, col_burg, cca_health), cov_burg * (0.45 + 0.55 * crevice_ao));
-			col = mix(col, mix(col_bleach, col_purp, cca_health), cov_purp * (0.35 + 0.65 * crevice_ao));
-			col = mix(col, mix(col_bleach, col_pink, cca_health), cov_pink * (0.40 + 0.60 * crevice_ao));
-			col = mix(col, col_rim, calc_rim * 0.42 * crevice_ao);
+			col = mix(col, mix(col_bleach, col_burg, cca_health), cov_burg * 0.88);
+			col = mix(col, mix(col_bleach, col_purp, cca_health), cov_purp * 0.88);
+			col = mix(col, mix(col_bleach, col_pink, cca_health), cov_pink * 0.88);
+			col = mix(col, col_rim, calc_rim * 0.32);
 
-			float total_cca_px = clamp(max(cov_pink, max(cov_purp, cov_burg)), 0.0, 1.0);
-			float micro_ao = mix(0.64, 1.08, n_micro * 0.55 + n_grit * 0.45) * mix(0.46, 1.04, crevice_ao);
+			// Gritty micro-texture + smooth bulbous valley AO + overhang depth
+			float micro_ao = mix(0.68, 1.12, n_micro * 0.55 + n_grit * 0.45) * mix(0.35, 1.06, crevice_ao) * overhang_ao;
 			base_albedo = col * micro_ao;
-			rough = mix(0.92, 0.70, total_cca_px) + (n_grit - 0.5) * 0.08;
-			bump_h = crag * 0.42 + fissure * 0.24 + (jagged_cav * 0.16 + fine_pores * 0.08) + n_micro * 0.06 + n_grit * 0.04 + total_cca_px * 0.03;
-			bump_scale = 0.0088;
+			rough = clamp(0.95 + (n_grit - 0.5) * 0.06, 0.88, 0.99);
 		} else if (mat_id < 1.5) {
 			// --- 3. 3D PARALLAX OCCLUSION MAPPED OVERLAPPING TUMBLED CORAL PEBBLES ---
 			// Taper POM depth smoothly near the 4 glass walls and at shallow angles to prevent edge swimming
@@ -448,8 +488,7 @@ void fragment() {
 			bump_scale = 0.0032;
 		}
 
-		// Screen-space procedural normal perturbation for rock pores & back-glass rosettes
-		// (SandTop sets exact analytical 3D pebble dome normals with bump_scale = 0.0)
+		// Clean subtle bump on back-glass coralline rosettes only (LiveRock & SandTop use exact analytical 3D normals!)
 		if (bump_scale > 0.0001) {
 			vec3 dpdx = dFdx(wp);
 			vec3 dpdy = dFdy(wp);
@@ -457,8 +496,9 @@ void fragment() {
 			float dhdy = dFdy(bump_h);
 			vec3 surf_grad = (cross(dpdy, wn) * dhdx + cross(wn, dpdx) * dhdy);
 			float det = dot(dpdx, cross(dpdy, wn));
-			if (abs(det) > 1e-8) {
-				vec3 perturbed_world = normalize(wn - (surf_grad / det) * bump_scale);
+			if (abs(det) > 1e-10) {
+				vec3 g_step = clamp((surf_grad / det) * bump_scale, vec3(-0.25), vec3(0.25));
+				vec3 perturbed_world = normalize(wn - g_step);
 				NORMAL = normalize((VIEW_MATRIX * vec4(perturbed_world, 0.0)).xyz);
 			}
 		}
@@ -493,6 +533,6 @@ void fragment() {
 		EMISSION = caustic_add * 0.46 * (final_albedo + vec3(0.06, 0.09, 0.12));
 		ROUGHNESS = clamp(rough, 0.08, 0.98);
 		METALLIC = 0.0;
-		SPECULAR = 0.26;
+		SPECULAR = mat_id < 0.5 ? 0.07 : 0.28;
 	}
 }

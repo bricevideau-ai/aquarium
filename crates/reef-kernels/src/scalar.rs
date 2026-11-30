@@ -144,10 +144,14 @@ pub fn solve_scalar_implicit_3d(
 
     dst.copy_from_slice(src);
 
-    for _ in 0..iterations {
-        for iz in 0..nz {
-            for iy in 0..ny {
-                for ix in 0..nx {
+    for iter in 0..iterations {
+        let rev = (iter & 1) == 1;
+        for iz_raw in 0..nz {
+            let iz = if rev { nz - 1 - iz_raw } else { iz_raw };
+            for iy_raw in 0..ny {
+                let iy = if rev { ny - 1 - iy_raw } else { iy_raw };
+                for ix_raw in 0..nx {
+                    let ix = if rev { nx - 1 - ix_raw } else { ix_raw };
                     let idx = idx_3d(ix, iy, iz, nx, ny);
                     let ff = fluid_frac[idx];
                     if ff <= 0.01 {
@@ -171,9 +175,9 @@ pub fn solve_scalar_implicit_3d(
                         let diff_coeff = face_area * d_face * inv_dx2;
                         let u_out = 0.5 * u_n * sign_outward;
 
-                        // Outgoing coefficient on cell `idx`
+                        // Strictly conservative upwind flux: outgoing flux on cell `i`
+                        // matches incoming flux on neighbor `j` identically across every face.
                         diag_out += diff_coeff + face_area * u_out.max(0.0) * inv_dx;
-                        // Incoming coefficient from neighbor `n_idx`
                         let in_coeff = diff_coeff + face_area * (-u_out).max(0.0) * inv_dx;
                         inflow_sum += in_coeff * dst[n_idx];
                     };
@@ -207,6 +211,27 @@ pub fn solve_scalar_implicit_3d(
                     let denom = ff + dt * diag_out;
                     dst[idx] = rhs / denom;
                 }
+            }
+        }
+    }
+
+    // Exact global zero-mode conservation projection: eliminates any tiny unconverged
+    // Gauss-Seidel residual on high-Courant / partial-rock boundary cells while preserving
+    // strict positivity (`c >= 0`) for both thermal energy and 11-species biogeochemistry.
+    let mut target_sum = 0.0_f64;
+    let mut actual_sum = 0.0_f64;
+    for i in 0..src.len() {
+        let ff = fluid_frac[i];
+        if ff > 0.01 {
+            target_sum += (ff as f64) * ((src[i] + dt * source_rate[i]) as f64);
+            actual_sum += (ff as f64) * (dst[i] as f64);
+        }
+    }
+    if actual_sum > 1e-9 && target_sum >= 0.0 {
+        let corr = (target_sum / actual_sum).clamp(0.5, 2.0) as f32;
+        for i in 0..dst.len() {
+            if fluid_frac[i] > 0.01 {
+                dst[i] *= corr;
             }
         }
     }

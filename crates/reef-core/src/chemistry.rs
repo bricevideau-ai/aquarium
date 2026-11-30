@@ -35,12 +35,12 @@ impl Default for BiogeochemInputConfig {
     fn default() -> Self {
         Self {
             room_pco2_uatm: 450.0,
-            // Realistic mild live-rock curing + steady light micro-ecosystem turnover for a 96L tank:
-            // ~0.004 mol N/day startup curing (~0.7 mg/L/day TAN equivalent) + ~0.0008 mol N/day steady
-            curing_tan_mol_per_day: 0.0032,
-            ambient_doc_mol_per_day: 0.0055,
-            ambient_tan_mol_per_day: 0.0009,
-            ambient_po4_mol_per_day: 0.000012,
+            // Realistic cured live-rock startup + oligotrophic unfed 96L nano-tank turnover
+            // (exact mass conservation: ~0.6 mg/L week-1 curing pulse + ~0.022 mg/L/day background N)
+            curing_tan_mol_per_day: 0.00055,
+            ambient_doc_mol_per_day: 0.0014,
+            ambient_tan_mol_per_day: 0.00012,
+            ambient_po4_mol_per_day: 0.0000035,
         }
     }
 }
@@ -184,18 +184,17 @@ impl BulkChemState {
         let n_bulk = dims.len();
         let dx = dims.dx;
         let cell_vol = dx * dx * dx;
-        let face_area = dx * dx;
 
         // 1. Live-rock 4-shell radial diffusion & redox biofiltration (parallel across rock patches)
         let n_rock = self.rock_patch_indices.len();
-        let rock_porosity = 0.22_f32;
+        let rock_porosity = 0.14_f32;
         let d_rock = 4.5e-10_f32; // effective diffusivity in porous coral limestone (m^2/s)
         let rock_params = PoreReactionParams {
-            v_aero_max: self.reaction_params.v_aero_max * 0.75,
-            v_aob_max: self.reaction_params.v_aob_max * 1.4, // live rock is a primary nitrifier habitat
-            v_nob_max: self.reaction_params.v_nob_max * 1.4,
+            v_aero_max: self.reaction_params.v_aero_max * 0.40,
+            v_aob_max: self.reaction_params.v_aob_max * 1.6, // live rock is a primary nitrifier habitat
+            v_nob_max: self.reaction_params.v_nob_max * 1.6,
             v_denit_max: self.reaction_params.v_denit_max * 0.45,
-            v_srb_max: self.reaction_params.v_srb_max * 0.25,
+            v_srb_max: self.reaction_params.v_srb_max * 0.20,
             k_arag_diss: self.reaction_params.k_arag_diss * 0.25,
             ..self.reaction_params
         };
@@ -373,17 +372,20 @@ impl BulkChemState {
                 let co2_eq =
                     co2_equilibrium_mol_m3(t_s, salinity_ppt, self.input_cfg.room_pco2_uatm);
 
-                let vol = ff * cell_vol;
-                // Exponentially damped exchange rate so large dt_s never overshoots equilibrium!
-                let alpha_o2 = 1.0 - (-(k_l_o2 * face_area / vol) * dt_s).exp();
-                let alpha_co2 = 1.0 - (-(k_l_co2 * face_area / vol) * dt_s).exp();
-
+                let col_depth = (ny as f32) * dx;
+                // Whole-column exponentially damped gas exchange so 3-hour macro-steps transfer O2 & CO2
+                // at the true physical piston velocity without choking at the 2 cm surface skin!
+                let alpha_col_o2 = 1.0 - (-(k_l_o2 / col_depth) * dt_s).exp();
                 let o2_now = self.conc[SP_O2 * n_bulk + idx];
-                source_rates[SP_O2 * n_bulk + idx] += alpha_o2 * (o2_sat - o2_now) / dt_s;
+                let d_o2 = (alpha_col_o2 * (o2_sat - o2_now) * (col_depth / (ff * dx)))
+                    .clamp(-0.35, 0.35);
+                source_rates[SP_O2 * n_bulk + idx] += d_o2 / dt_s;
 
-                // CO2 exchange changes DIC without changing TA; damp by Revelle buffer factor (~10)
+                // CO2 air-water gas exchange adjusts DIC toward atmospheric pCO2 equilibrium at constant TA.
                 let co2_now = self.co2_aq[idx];
-                let d_dic_co2 = (alpha_co2 * (co2_eq - co2_now) * 0.85).clamp(-0.04, 0.04);
+                let alpha_col_co2 = 1.0 - (-(k_l_co2 / col_depth) * dt_s).exp();
+                let d_dic_co2 = (alpha_col_co2 * (co2_eq - co2_now) * 8.5 * (col_depth / (ff * dx)))
+                    .clamp(-0.45, 0.45);
                 source_rates[SP_DIC * n_bulk + idx] += d_dic_co2 / dt_s;
             }
         }

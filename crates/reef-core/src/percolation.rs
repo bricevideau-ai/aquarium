@@ -666,7 +666,7 @@ impl SandBedChemState {
                         let oxic_hydrolysis = 0.08 + 0.92 * (o2_local / (0.015 + o2_local));
                         let pom_atten = (-depth_m / 0.065).exp();
                         let benthic_doc =
-                            3.4e-6 * (0.15 + 0.85 * open) * pom_atten * oxic_hydrolysis * dt_s;
+                            1.9e-6 * (0.15 + 0.85 * open) * pom_atten * oxic_hydrolysis * dt_s;
                         c[reef_kernels::chem::SP_DOC] =
                             (c[reef_kernels::chem::SP_DOC] + benthic_doc).min(0.40);
                     }

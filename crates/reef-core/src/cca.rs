@@ -303,8 +303,8 @@ impl CcaState {
 
                 // Calcification & diurnal photosynthesis stoichiometry
                 if dc > 0.0 {
-                    // ~1.4 mol CaCO3 per m^2 of new full-cover 0.15 mm calcified crust
-                    patch_calc_mol += dc * area * 1.4;
+                    // ~0.38 mol CaCO3 per m^2 for a thin (~0.08 mm) young porous high-Mg calcite CCA film
+                    patch_calc_mol += dc * area * 0.38;
                 }
                 if c_m > 0.005 {
                     // Diurnal photosynthesis vs dark respiration (Chisholm 2000 GBR CCA: P_max ~0.16 mol O2/m^2/day)

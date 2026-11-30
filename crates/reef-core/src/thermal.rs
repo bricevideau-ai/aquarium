@@ -150,6 +150,18 @@ impl ThermalState {
 
         let (hx, hy, hz) = dims.world_to_clamped_cell(cfg.thermal.heater_pos);
         let heater_idx = idx_3d(hx, hy, hz, nx, ny);
+        // Distribute heater watts physically along the vertical submersible heater tube (~14 cm)
+        let mut heater_cells = Vec::new();
+        for dy in -3_isize..=3_isize {
+            let cy = (hy as isize + dy).clamp(0, ny as isize - 1) as usize;
+            let idx = idx_3d(hx, cy, hz, nx, ny);
+            if flow.bulk_fluid_frac[idx] > 0.15 {
+                heater_cells.push(idx);
+            }
+        }
+        if heater_cells.is_empty() {
+            heater_cells.push(heater_idx);
+        }
         let light_mult = cfg.light.photoperiod.intensity_at_hour(hour_of_day);
 
         // Identify top open-water fluid cells & pump cells once per macro step
@@ -194,9 +206,12 @@ impl ThermalState {
                     self.heater_on = duty > 0.05;
                     if duty > 0.0 {
                         self.heater_on_time_s += (dt * duty) as f64;
-                        let ff = flow.bulk_fluid_frac[heater_idx].max(0.25);
-                        source_rate[heater_idx] +=
-                            (cfg.thermal.heater_power_w * duty) / (cell_heat_cap * ff);
+                        let per_cell_w =
+                            (cfg.thermal.heater_power_w * duty) / heater_cells.len() as f32;
+                        for &hidx in &heater_cells {
+                            let ff = flow.bulk_fluid_frac[hidx].max(0.25);
+                            source_rate[hidx] += per_cell_w / (cell_heat_cap * ff);
+                        }
                     }
                 } else {
                     let t_sensor = self.temp_c[heater_idx];
@@ -207,9 +222,11 @@ impl ThermalState {
                     }
                     if self.heater_on {
                         self.heater_on_time_s += dt as f64;
-                        let ff = flow.bulk_fluid_frac[heater_idx].max(0.25);
-                        source_rate[heater_idx] +=
-                            cfg.thermal.heater_power_w / (cell_heat_cap * ff);
+                        let per_cell_w = cfg.thermal.heater_power_w / heater_cells.len() as f32;
+                        for &hidx in &heater_cells {
+                            let ff = flow.bulk_fluid_frac[hidx].max(0.25);
+                            source_rate[hidx] += per_cell_w / (cell_heat_cap * ff);
+                        }
                     }
                 }
 
@@ -300,7 +317,7 @@ impl ThermalState {
                     &self.temp_c,
                     &source_rate,
                     dt,
-                    12,
+                    20,
                     &mut self.temp_scratch,
                 );
             } else {

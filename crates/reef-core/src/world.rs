@@ -346,7 +346,12 @@ mod tests {
         for _ in 0..24 {
             last = w.step_seconds(600.0);
         }
-        assert!((last.thermal.mean_water_temp_c - 25.5).abs() < 0.8);
+        assert!(
+            (last.thermal.mean_water_temp_c - 25.5).abs() < 0.8,
+            "mean_water_temp_c={} (heater_on={})",
+            last.thermal.mean_water_temp_c,
+            last.thermal.heater_on
+        );
         assert!(
             last.thermal.evap_rate_ml_per_day > 50.0
                 && last.thermal.evap_rate_ml_per_day < 1500.0

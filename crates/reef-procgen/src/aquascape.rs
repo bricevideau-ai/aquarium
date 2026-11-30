@@ -197,28 +197,48 @@ impl AquascapeField {
         }
 
         let seed32 = (piece.seed as u32) ^ (piece.id.wrapping_mul(265_443_5761));
-        let freq = 24.0;
-        let warp = fbm_3d(lp[0] * 14.0, lp[1] * 14.0, lp[2] * 14.0, 3, seed32) * 0.013;
-        // Ridged fossil-coral crags create sharp natural Fiji/Pukani live-rock ridges & shelves
-        let crag_n = fbm_3d(
-            lp[0] * 26.0 + 3.1,
-            lp[1] * 26.0 - 1.7,
-            lp[2] * 26.0 + 5.4,
-            2,
-            seed32.wrapping_add(19),
-        );
-        let crags = (0.5 - crag_n.abs()) * 0.012;
-        let strata = ((lp[1] * 58.0 + warp * 130.0).sin()) * 0.0048 * piece.strata_bias;
-        // Inverted Worley cellular carving creates deep porous limestone pits & crevices
-        let w = worley_3d(
-            lp[0] * freq,
-            lp[1] * freq * 1.25,
-            lp[2] * freq,
-            seed32.wrapping_add(55),
-        );
-        let pits = (0.48 - w).max(0.0) * 0.024 * piece.cavity_strength;
 
-        base + warp + crags + strata + pits
+        // Domain-warp slightly so fossil coral colonies grow asymmetrically on top of each other
+        let warp_x = fbm_3d(lp[0] * 13.0, lp[1] * 13.0, lp[2] * 13.0, 2, seed32) * 0.014;
+        let warp_y = fbm_3d(
+            lp[0] * 13.0 + 4.3,
+            lp[1] * 13.0 - 2.1,
+            lp[2] * 13.0 + 7.7,
+            2,
+            seed32.wrapping_add(11),
+        ) * 0.014;
+        let warp_z = fbm_3d(
+            lp[0] * 13.0 - 6.1,
+            lp[1] * 13.0 + 5.9,
+            lp[2] * 13.0 - 3.4,
+            2,
+            seed32.wrapping_add(23),
+        ) * 0.014;
+        let wp = [lp[0] + warp_x, lp[1] + warp_y, lp[2] + warp_z];
+
+        // 1. Macro bulbous fossil coral heads growing OUTWARD as smooth rounded domes (1 - r^2)^2
+        let w_macro = worley_3d(wp[0] * 21.0, wp[1] * 21.0, wp[2] * 21.0, seed32.wrapping_add(37));
+        let r_m = (w_macro / 0.85).min(1.0);
+        let macro_bulbs = -((1.0 - r_m * r_m).powi(2)) * 0.022;
+
+        // 2. Botryoidal cauliflower coral buds (~1.8-2.4 cm smooth rounded lobes, NO pointy cones!)
+        let w_buds = worley_3d(wp[0] * 46.0, wp[1] * 46.0, wp[2] * 46.0, seed32.wrapping_add(73));
+        let r_b = (w_buds / 0.78).min(1.0);
+        let coral_buds = -((1.0 - r_b * r_b).powi(2)) * 0.015;
+
+        // 3. Subtle tiered plating coral ledges (fossil Montipora / Porites growth strata)
+        let strata = ((wp[1] * 48.0 + warp_x * 95.0).sin()) * 0.0042 * piece.strata_bias;
+
+        // 4. Deep cavernous eroded coral-skeleton holes & overhangs (carved INWARD)
+        let w_cave = worley_3d(
+            wp[0] * 16.5,
+            wp[1] * 19.0,
+            wp[2] * 16.5,
+            seed32.wrapping_add(109),
+        );
+        let caves = (0.39 - w_cave).max(0.0) * 0.044 * piece.cavity_strength;
+
+        base + warp_x * 0.55 + macro_bulbs + coral_buds + strata + caves
     }
 
     /// Evaluate combined signed distance to all live-rock pieces (negative = inside solid rock).
@@ -343,93 +363,119 @@ pub fn generate_preset_pieces(
 
     match preset {
         AquascapePreset::CentralBommie => {
+            // Natural stacked Indo-Pacific fossil-coral bommie inspired by real nano-Jaubert reefs:
+            // distinct interlocking coral-fossil boulders stacked with crisp shadowed caves & overhangs
+            // (different cluster_ids create real crisp rock-on-rock crevices instead of one melted blob!)
             let cx = tank.length_x * rng.range(0.47, 0.53);
-            let cz = tank.depth_z * rng.range(0.42, 0.50);
+            let cz = tank.depth_z * rng.range(0.44, 0.51);
 
-            // Core base boulder embedded ~1 cm in sand
-            let b_rx = rng.range(0.085, 0.105);
-            let b_ry = rng.range(0.055, 0.068);
-            let b_rz = rng.range(0.070, 0.085);
+            // 1. Lower-left base fossil coral head (embedded ~1 cm in coarse sand)
             push_piece(
                 RockArchetype::Boulder,
-                [cx, sand_y + b_ry * 0.72, cz],
-                [b_rx, b_ry, b_rz],
-                rng.range(-0.4, 0.4),
-                rng.range(-0.1, 0.1),
-                rng.range(-0.1, 0.1),
+                [cx - 0.072, sand_y + 0.030, cz + 0.025],
+                [rng.range(0.056, 0.068), rng.range(0.036, 0.044), rng.range(0.050, 0.060)],
+                rng.range(-0.5, 0.5),
+                rng.range(-0.15, 0.15),
+                rng.range(-0.15, 0.15),
                 0,
-                0.75,
-                0.65,
+                0.90,
+                0.45,
                 &mut rng,
             );
 
-            // Offset secondary shoulder boulder forming a cryptic crevice
+            // 2. Lower-right core fossil base supporting the right peak
             push_piece(
                 RockArchetype::Boulder,
-                [cx - 0.075, sand_y + 0.042, cz - 0.025],
-                [rng.range(0.055, 0.070), rng.range(0.045, 0.058), rng.range(0.050, 0.062)],
-                rng.range(-0.6, 0.6),
-                0.12,
-                -0.1,
-                0,
+                [cx + 0.055, sand_y + 0.034, cz - 0.015],
+                [rng.range(0.068, 0.082), rng.range(0.042, 0.052), rng.range(0.056, 0.068)],
+                rng.range(-0.5, 0.5),
+                rng.range(-0.12, 0.12),
+                rng.range(-0.12, 0.12),
+                1,
                 0.85,
                 0.55,
                 &mut rng,
             );
 
-            // Overhanging limestone shelf creating a shaded coralline underside
+            // 3. Large overhanging upper-left bulbous fossil coral head (creates dark cave beneath!)
+            push_piece(
+                RockArchetype::Boulder,
+                [cx - 0.042, sand_y + 0.086, cz + 0.005],
+                [rng.range(0.074, 0.088), rng.range(0.044, 0.054), rng.range(0.056, 0.068)],
+                rng.range(-0.4, 0.4),
+                rng.range(-0.14, 0.10),
+                rng.range(-0.18, 0.12),
+                2,
+                0.95,
+                0.60,
+                &mut rng,
+            );
+
+            // 4. Tall stacked right-side fossil coral crag / dome rising higher than the left shoulder
+            push_piece(
+                RockArchetype::Boulder,
+                [cx + 0.052, sand_y + 0.098, cz - 0.022],
+                [rng.range(0.056, 0.068), rng.range(0.062, 0.074), rng.range(0.048, 0.058)],
+                rng.range(-0.6, 0.6),
+                rng.range(-0.18, 0.18),
+                rng.range(-0.16, 0.16),
+                1,
+                0.85,
+                0.50,
+                &mut rng,
+            );
+
+            // 5. Secondary bulbous Porites-like lobe fused on upper-left crown
+            push_piece(
+                RockArchetype::Boulder,
+                [cx - 0.078, sand_y + 0.098, cz + 0.022],
+                [rng.range(0.036, 0.046), rng.range(0.030, 0.038), rng.range(0.034, 0.044)],
+                rng.range(0.0, 3.14),
+                rng.range(-0.2, 0.2),
+                rng.range(-0.2, 0.2),
+                2,
+                0.70,
+                0.35,
+                &mut rng,
+            );
+
+            // 6. Protruding mid-right fossil coral shelf/knuckle jutting toward foreground
             push_piece(
                 RockArchetype::Shelf,
-                [cx + 0.045, sand_y + b_ry * 1.48, cz + 0.020],
-                [rng.range(0.085, 0.105), rng.range(0.018, 0.024), rng.range(0.055, 0.070)],
-                rng.range(-0.35, 0.35),
-                rng.range(-0.12, 0.15),
-                rng.range(-0.12, 0.12),
-                0,
-                0.60,
-                0.90,
-                &mut rng,
-            );
-
-            // Natural arch spanning off the side of the bommie
-            push_piece(
-                RockArchetype::Arch,
-                [cx + 0.105, sand_y + 0.045, cz - 0.01],
-                [rng.range(0.068, 0.082), rng.range(0.050, 0.062), rng.range(0.036, 0.046)],
+                [cx + 0.068, sand_y + 0.062, cz + 0.036],
+                [rng.range(0.050, 0.062), rng.range(0.022, 0.028), rng.range(0.040, 0.050)],
                 rng.range(-0.45, 0.45),
-                0.0,
-                rng.range(-0.1, 0.1),
-                0,
+                rng.range(-0.12, 0.16),
+                rng.range(-0.14, 0.14),
+                3,
                 0.80,
-                0.50,
+                0.75,
                 &mut rng,
             );
 
-            // Crown branch pinnacle
-            push_piece(
-                RockArchetype::Branch,
-                [cx - 0.02, sand_y + b_ry * 1.75, cz - 0.015],
-                [0.055, 0.055, 0.040],
-                rng.range(0.0, 3.14),
-                0.08,
-                -0.08,
-                0,
-                0.65,
-                0.40,
-                &mut rng,
-            );
-
-            // Small foreground rubble accent
+            // 7. Clustered base coral-rubble nuggets nestled right against the front-center & right foot
             push_piece(
                 RockArchetype::Rubble,
-                [cx - 0.135, sand_y + 0.015, cz + 0.075],
-                [0.032, 0.020, 0.026],
+                [cx + 0.008, sand_y + 0.018, cz + 0.068],
+                [0.034, 0.024, 0.028],
                 rng.range(0.0, 3.14),
-                0.0,
-                0.0,
-                1,
+                0.1,
+                -0.1,
+                4,
+                0.75,
+                0.30,
+                &mut rng,
+            );
+            push_piece(
+                RockArchetype::Rubble,
+                [cx + 0.118, sand_y + 0.018, cz + 0.026],
+                [0.032, 0.022, 0.028],
+                rng.range(0.0, 3.14),
+                -0.1,
+                0.15,
+                5,
                 0.70,
-                0.50,
+                0.30,
                 &mut rng,
             );
         }
