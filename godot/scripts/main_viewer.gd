@@ -3,7 +3,9 @@ extends Node3D
 ## rippled air-water surface, Starphire rimless glass, 60fps flow particles, and Viridis colorbar.
 
 @onready var controller: ReefController = $ReefController
+@onready var orbit_camera: Camera3D = $OrbitCamera
 @onready var surface_mesh_instance: MeshInstance3D = $TankRoot/SurfaceMesh
+@onready var sand_pebbles_multimesh: MultiMeshInstance3D = $TankRoot/SandPebbles
 @onready var bed_hardware_instance: MeshInstance3D = $TankRoot/BedHardwareMesh
 @onready var water_surface_instance: MeshInstance3D = $TankRoot/WaterSurface
 @onready var god_rays_a: MeshInstance3D = $TankRoot/GodRaysA
@@ -50,6 +52,7 @@ const SPEED_RATES: Array[float] = [0.0, 1.0, 60.0, 3600.0, 86400.0]
 const SPEED_QUANTA: Array[float] = [0.0, 1.0, 5.0, 120.0, 3600.0]
 
 var _reef_shader_mat: ShaderMaterial
+var _pebble_shader_mat: ShaderMaterial
 var _bed_shader_mat: ShaderMaterial
 var _water_shader_mat: ShaderMaterial
 var _godray_shader_mat: ShaderMaterial
@@ -111,12 +114,20 @@ func _parse_cmdline_args() -> void:
 				streamlines_toggle.button_pressed = true
 			"--hide-hud":
 				hud_root.visible = false
+			"--closeup":
+				orbit_camera.set_view(Vector3(0.28, 0.14, 0.24), 0.34, 0.16, 0.28)
+			"--closeup-cutaway":
+				orbit_camera.set_view(Vector3(0.30, 0.08, 0.38), 0.24, 0.08, 0.14)
 		i += 1
 
 func _setup_materials() -> void:
 	_reef_shader_mat = ShaderMaterial.new()
 	_reef_shader_mat.shader = load("res://shaders/reef_surface.gdshader")
 	surface_mesh_instance.material_override = _reef_shader_mat
+
+	_pebble_shader_mat = ShaderMaterial.new()
+	_pebble_shader_mat.shader = load("res://shaders/coral_pebble.gdshader")
+	sand_pebbles_multimesh.material_override = _pebble_shader_mat
 
 	_bed_shader_mat = ShaderMaterial.new()
 	_bed_shader_mat.shader = load("res://shaders/sand_cutaway.gdshader")
@@ -229,6 +240,7 @@ func _rebuild_tank() -> void:
 	)
 	status_label.text = summary
 	telem_label.text = controller.get_telemetry()
+	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000)
 	_refresh_meshes()
 
 func _target_light_multiplier() -> float:
@@ -243,6 +255,7 @@ func _apply_lighting(blend: float) -> void:
 	var surf_is_overlay := overlay_opt.selected != 0
 	var lm := _current_light_m
 	_reef_shader_mat.set_shader_parameter("light_intensity", lm)
+	_pebble_shader_mat.set_shader_parameter("light_intensity", lm)
 	_water_shader_mat.set_shader_parameter("light_intensity", lm)
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * lm if not surf_is_overlay else 0.0)
 	reef_spot_light.light_energy = 0.78 * lm
@@ -264,7 +277,10 @@ func _refresh_meshes() -> void:
 	var agit := controller.get_surface_agitation_norm()
 	_water_shader_mat.set_shader_parameter("agitation", agit)
 	_reef_shader_mat.set_shader_parameter("caustic_speed", 0.55 + agit * 0.75)
+	_pebble_shader_mat.set_shader_parameter("caustic_speed", 0.55 + agit * 0.75)
 	_apply_lighting(1.0)
+
+	sand_pebbles_multimesh.visible = not surf_is_overlay
 
 	surface_mesh_instance.mesh = controller.build_surface_mesh(
 		overlay_opt.selected,

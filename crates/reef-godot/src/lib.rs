@@ -3,7 +3,8 @@
 //! and real-time 60 FPS advected flow micro-particles.
 
 use godot::classes::mesh::{ArrayType, PrimitiveType};
-use godot::classes::{ArrayMesh, Node};
+use godot::classes::multi_mesh::TransformFormat;
+use godot::classes::{ArrayMesh, MultiMesh, Node};
 use godot::prelude::*;
 
 use reef_core::{
@@ -427,6 +428,96 @@ impl ReefController {
         arrays.set(ArrayType::TEX_UV2.ord() as usize, &uv2s.to_variant());
         mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
         mesh
+    }
+
+    /// Generate a GPU-instanced `MultiMesh` of real 3D tumbled water-worn coral-rubble pebbles
+    /// nestled across the open sand surface (giving real 3D silhouette relief, rock-base piling,
+    /// and crisp pebble-on-pebble shadows in a single draw call).
+    #[func]
+    fn build_sand_pebble_multimesh(&self, target_count: i32) -> Gd<MultiMesh> {
+        let mut mm = MultiMesh::new_gd();
+        mm.set_transform_format(TransformFormat::TRANSFORM_3D);
+        mm.set_use_colors(true);
+        let Some(world) = self.world.as_ref() else {
+            return mm;
+        };
+
+        let pebble_mesh = build_organic_pebble_mesh();
+        mm.set_mesh(&pebble_mesh);
+
+        let tank = world.config.dimensions;
+        let field = &world.baked.field;
+        let desired = target_count.clamp(500, 20_000) as usize;
+        let mut rng = (world.config.aquascape.seed as u32) ^ 0x9E37_79B9;
+
+        let mut transforms: Vec<Transform3D> = Vec::with_capacity(desired);
+        let mut colors: Vec<Color> = Vec::with_capacity(desired);
+
+        // Jittered stratified grid + extra scatter so the sand bed has dense, non-overlapping organic relief
+        let grid_x = ((desired as f32 * (tank.length_x / tank.depth_z)).sqrt()).round() as usize;
+        let grid_z = (desired / grid_x.max(1)).max(1);
+        let step_x = (tank.length_x - 0.014) / grid_x.max(1) as f32;
+        let step_z = (tank.depth_z - 0.014) / grid_z.max(1) as f32;
+
+        for iz in 0..grid_z {
+            for ix in 0..grid_x {
+                let jx = (next_rand(&mut rng) - 0.5) * 0.92;
+                let jz = (next_rand(&mut rng) - 0.5) * 0.92;
+                let x = (0.007 + (ix as f32 + 0.5 + jx) * step_x).clamp(0.005, tank.length_x - 0.005);
+                let z = (0.007 + (iz as f32 + 0.5 + jz) * step_z).clamp(0.005, tank.depth_z - 0.005);
+                let ys = field.sand_height(x, z);
+
+                // Skip points buried inside solid live rock, while letting pebbles pile naturally around rock base!
+                let rock_d = field.eval_rock_sdf([x, ys + 0.003, z]);
+                if rock_d < -0.0015 {
+                    continue;
+                }
+
+                // Natural 2.8-8.5 mm varied tumbled coral rubble nuggets (mix of small grains & hero chunks)
+                let base_r = 0.00125 + next_rand(&mut rng).powf(1.55) * 0.00295;
+                let sx = base_r * (1.08 + next_rand(&mut rng) * 0.72);
+                let sy = base_r * (0.55 + next_rand(&mut rng) * 0.36);
+                let sz = base_r * (0.80 + next_rand(&mut rng) * 0.48);
+
+                // Nestle naturally into the POM pebble bed underneath + gently mound near live rock base
+                let rock_bank = if rock_d < 0.028 {
+                    (1.0 - rock_d / 0.028).clamp(0.0, 1.0) * 0.0032
+                } else {
+                    0.0
+                };
+                let y = ys + sy * 0.34 + (next_rand(&mut rng) - 0.35) * 0.0018 + rock_bank;
+
+                let yaw = next_rand(&mut rng) * std::f32::consts::TAU;
+                let pitch = (next_rand(&mut rng) - 0.5) * 0.62;
+                let roll = (next_rand(&mut rng) - 0.5) * 0.62;
+
+                let rot = Basis::from_euler(EulerOrder::YXZ, Vector3::new(pitch, yaw, roll));
+                let scaled = rot * Basis::from_scale(Vector3::new(sx, sy, sz));
+                transforms.push(Transform3D::new(scaled, Vector3::new(x, y, z)));
+
+                // Luminous warm water-worn creamy-white / ivory coral pebbles (linear RGB, matched to user's photos!)
+                let c_pick = next_rand(&mut rng);
+                let tone = 0.88 + next_rand(&mut rng) * 0.20;
+                let col = if c_pick > 0.975 {
+                    // Rare (~2.5%) warm ochre-tan / pale coral-tinted fragment
+                    Color::from_rgb(0.48 * tone, 0.38 * tone, 0.28 * tone)
+                } else if c_pick > 0.72 {
+                    // Soft warm pale ivory-cream pebble
+                    Color::from_rgb(0.54 * tone, 0.52 * tone, 0.44 * tone)
+                } else {
+                    // Clean water-worn creamy-white coral pebble
+                    Color::from_rgb(0.62 * tone, 0.61 * tone, 0.55 * tone)
+                };
+                colors.push(col);
+            }
+        }
+
+        mm.set_instance_count(transforms.len() as i32);
+        for i in 0..transforms.len() {
+            mm.set_instance_transform(i as i32, transforms[i]);
+            mm.set_instance_color(i as i32, colors[i]);
+        }
+        mm
     }
 
     /// Build the cutaway Jaubert sand bed + plenum skirt with smooth vertical interpolation
@@ -1019,6 +1110,95 @@ fn push_cylinder_uv(
             uvs.push(uv_tag);
         }
     }
+}
+
+/// Build one organic water-worn coral-rubble pebble (`ArrayMesh`, 80 smooth rounded triangles)
+/// by subdividing an icosahedron once and applying subtle smooth harmonic nugget deformation.
+fn build_organic_pebble_mesh() -> Gd<ArrayMesh> {
+    let mut mesh = ArrayMesh::new_gd();
+    let phi = (1.0_f32 + 5.0_f32.sqrt()) * 0.5;
+    let raw_v: [[f32; 3]; 12] = [
+        [-1.0, phi, 0.0],
+        [1.0, phi, 0.0],
+        [-1.0, -phi, 0.0],
+        [1.0, -phi, 0.0],
+        [0.0, -1.0, phi],
+        [0.0, 1.0, phi],
+        [0.0, -1.0, -phi],
+        [0.0, 1.0, -phi],
+        [phi, 0.0, -1.0],
+        [phi, 0.0, 1.0],
+        [-phi, 0.0, -1.0],
+        [-phi, 0.0, 1.0],
+    ];
+    let faces: [[usize; 3]; 20] = [
+        [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+        [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+        [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+        [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+    ];
+
+    let deform = |u: [f32; 3]| -> [f32; 3] {
+        let d = normalize3(u);
+        // Gentle water-worn asymmetric coral-nugget harmonic shaping
+        let bump = 1.0
+            + 0.14 * (d[0] * 2.8 + 0.5).sin() * (d[2] * 2.2 - 0.3).cos()
+            + 0.09 * (d[1] * 3.4 - d[0] * 1.9).sin()
+            - 0.06 * (d[2] * 4.5 + d[1] * 2.7).cos();
+        [d[0] * bump, d[1] * bump, d[2] * bump]
+    };
+
+    let mut verts = PackedVector3Array::new();
+    let mut norms = PackedVector3Array::new();
+
+    for f in faces {
+        let a = normalize3(raw_v[f[0]]);
+        let b = normalize3(raw_v[f[1]]);
+        let c = normalize3(raw_v[f[2]]);
+        let ab = normalize3([(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5]);
+        let bc = normalize3([(b[0] + c[0]) * 0.5, (b[1] + c[1]) * 0.5, (b[2] + c[2]) * 0.5]);
+        let ca = normalize3([(c[0] + a[0]) * 0.5, (c[1] + a[1]) * 0.5, (c[2] + a[2]) * 0.5]);
+
+        for tri in [[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]] {
+            let p0 = deform(tri[0]);
+            let mut p1 = deform(tri[1]);
+            let mut p2 = deform(tri[2]);
+            let u0 = tri[0];
+            let mut u1 = tri[1];
+            let mut u2 = tri[2];
+
+            // Guarantee outward CCW winding for Godot front-face culling & proper top-down lighting!
+            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+            let mut fn_dir = cross3(e1, e2);
+            let centroid = [p0[0] + p1[0] + p2[0], p0[1] + p1[1] + p2[1], p0[2] + p1[2] + p2[2]];
+            // Godot uses CW front faces in right-handed space: check cross(p1-p0, p2-p0) vs outward
+            // Wait: in Godot ArrayMesh, front face is CLOCKWISE when viewed from outside -> (p2-p0) x (p1-p0) points OUTWARD!
+            if fn_dir[0] * centroid[0] + fn_dir[1] * centroid[1] + fn_dir[2] * centroid[2] > 0.0 {
+                std::mem::swap(&mut p1, &mut p2);
+                std::mem::swap(&mut u1, &mut u2);
+                fn_dir = [-fn_dir[0], -fn_dir[1], -fn_dir[2]];
+            }
+            let out_n = normalize3([-fn_dir[0], -fn_dir[1], -fn_dir[2]]);
+            for (p, u) in [(p0, u0), (p1, u1), (p2, u2)] {
+                // Blend radial smooth outward normal + outward face normal for natural rounded sheen
+                let n = normalize3([
+                    u[0] * 0.65 + out_n[0] * 0.35,
+                    u[1] * 0.65 + out_n[1] * 0.35,
+                    u[2] * 0.65 + out_n[2] * 0.35,
+                ]);
+                verts.push(Vector3::new(p[0], p[1], p[2]));
+                norms.push(Vector3::new(n[0], n[1], n[2]));
+            }
+        }
+    }
+
+    let mut arrays = VarArray::new();
+    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+    arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
+    arrays.set(ArrayType::NORMAL.ord() as usize, &norms.to_variant());
+    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+    mesh
 }
 
 fn format_summary(world: &ReefWorld) -> String {

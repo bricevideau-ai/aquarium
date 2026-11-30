@@ -165,6 +165,8 @@ mesh = SubResource("5")
 
 [node name="SurfaceMesh" type="MeshInstance3D" parent="TankRoot"]
 
+[node name="SandPebbles" type="MultiMeshInstance3D" parent="TankRoot"]
+
 [node name="BedHardwareMesh" type="MeshInstance3D" parent="TankRoot"]
 
 [node name="FlowParticles" type="MultiMeshInstance3D" parent="TankRoot"]

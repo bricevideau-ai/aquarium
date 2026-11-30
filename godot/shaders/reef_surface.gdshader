@@ -160,17 +160,66 @@ float liquid_caustic(vec2 uv, float t) {
 	return pow(clamp(1.0 - ridge * 2.35, 0.0, 1.0), 3.4);
 }
 
-// Cohesive warm creamy-white 2-3.5 mm Jaubert crushed coral sand palette (matched to user's tank photo)
+// Overlapping 3D water-worn oblong coral pebble layer for true POM relief on the sand bed top!
+vec4 top_pebble_layer(vec2 uv, float seed_off, float base_z, float z_scale) {
+	vec2 i = floor(uv);
+	vec2 f = fract(uv);
+	float best_h = 0.0;
+	vec2 best_grad = vec2(0.0);
+	float best_id = 0.0;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 g = vec2(float(x), float(y));
+			vec3 h3 = hash33(vec3(i + g, seed_off));
+			float h4 = hash31(vec3(i + g, seed_off + 7.3));
+			vec2 center = g + 0.18 + h3.xy * 0.64;
+			vec2 d = f - center;
+			float ang = h3.z * 6.2831;
+			float ca = cos(ang);
+			float sa = sin(ang);
+			vec2 q = vec2(ca * d.x + sa * d.y, -sa * d.x + ca * d.y);
+			float rx = mix(0.45, 0.72, h4);
+			float ry = mix(0.28, 0.46, fract(h3.z * 7.3));
+			vec2 s = q / vec2(rx, ry);
+			float asym = 0.09 * sin(atan(s.y, s.x) * 3.0 + h3.x * 19.0);
+			float r2 = dot(s, s) * (1.0 + asym);
+			if (r2 < 1.0) {
+				float dome = sqrt(max(1.0 - r2, 0.0));
+				float z_off = base_z + fract(h3.x * 13.7) * 0.16;
+				float h_val = clamp(z_off + dome * 0.86 * z_scale, 0.0, 1.0);
+				if (h_val > best_h) {
+					best_h = h_val;
+					vec2 g_loc = -s / (vec2(rx, ry) * max(dome, 0.18));
+					best_grad = vec2(ca * g_loc.x - sa * g_loc.y, sa * g_loc.x + ca * g_loc.y) * z_scale * 0.45;
+					best_id = h3.z;
+				}
+			}
+		}
+	}
+	return vec4(best_h, best_grad.x, best_grad.y, best_id);
+}
+
+vec4 sample_top_pebbles(vec2 uv) {
+	vec4 l0 = top_pebble_layer(uv * 1.40 + vec2(3.1, 7.4), 1.0, 0.05, 0.48);
+	vec4 l1 = top_pebble_layer(uv * 1.00 + vec2(17.3, 4.9), 5.0, 0.18, 0.64);
+	vec4 l2 = top_pebble_layer(uv * 0.80, 11.0, 0.25, 0.74);
+	vec4 res = l0;
+	if (l1.x > res.x) res = l1;
+	if (l2.x > res.x) res = l2;
+	return res;
+}
+
+// Cohesive warm creamy-white 3-6 mm water-worn Jaubert coral pebble palette
 vec3 biogenic_grain_color(float id, float micro) {
-	if (id > 0.985) {
-		// Rare subtle warm sand-tan/peach shell grain
-		return mix(vec3(0.46, 0.36, 0.26), vec3(0.56, 0.46, 0.35), micro);
+	if (id > 0.965) {
+		// Rare (~3.5%) warm ochre-tan / shell-striped fossil coral fragment
+		return mix(vec3(0.46, 0.34, 0.22), vec3(0.58, 0.46, 0.34), micro);
 	} else if (id > 0.72) {
-		// Soft warm oatmeal-ivory aragonite grain
-		return mix(vec3(0.45, 0.42, 0.34), vec3(0.56, 0.53, 0.44), micro);
+		// Soft pale oatmeal-ivory tumbled coral pebble
+		return mix(vec3(0.48, 0.46, 0.38), vec3(0.60, 0.58, 0.49), micro);
 	} else {
-		// Bright warm creamy-white crushed coral grain
-		return mix(vec3(0.52, 0.50, 0.43), vec3(0.64, 0.62, 0.55), micro);
+		// Luminous water-worn creamy-white coral pebble
+		return mix(vec3(0.56, 0.55, 0.48), vec3(0.70, 0.69, 0.62), micro);
 	}
 }
 
@@ -295,25 +344,53 @@ void fragment() {
 			bump_h = crag * 0.42 + fissure * 0.24 + (jagged_cav * 0.16 + fine_pores * 0.08) + n_micro * 0.06 + n_grit * 0.04 + total_cca_px * 0.03;
 			bump_scale = 0.0088;
 		} else if (mat_id < 1.5) {
-			// --- 3. BRIGHT CREAMY-WHITE 2-3.5 MM JAUBERT CORAL SAND TOP ---
-			vec3 swarp = vec3(fbm3(wp * 95.0), fbm3(wp * 95.0 + 4.7), fbm3(wp * 95.0 - 3.2)) * 0.24;
-			vec3 g_coarse = voronoi3(wp * 295.0 + swarp);
-			vec3 g_med = voronoi3(wp * 485.0 + swarp * 1.2 + vec3(5.3, 2.1, 7.8));
-			float fine_grit = noise3(wp * 840.0);
+			// --- 3. 3D PARALLAX OCCLUSION MAPPED OVERLAPPING TUMBLED CORAL PEBBLES ---
+			float p_scale = 155.0;
+			vec2 base_uv = wp.xz * p_scale;
+			vec3 view_w = normalize(CAMERA_POSITION_WORLD - wp);
+			vec2 delta_uv = -(view_w.xz / max(view_w.y, 0.22)) * 0.72 / 10.0;
 
-			float use_coarse = step(0.36, g_coarse.z);
-			float grain_id = mix(g_med.z, g_coarse.z, use_coarse);
-			float grain_edge = mix(g_med.y, g_coarse.y, use_coarse);
-			float pore_gap = smoothstep(0.015, 0.15, grain_edge);
+			vec2 cur_uv = base_uv;
+			float cur_layer = 1.0;
+			vec4 hit = sample_top_pebbles(cur_uv);
+			for (int s = 0; s < 10; s++) {
+				if (hit.x >= cur_layer) {
+					break;
+				}
+				cur_uv += delta_uv;
+				cur_layer -= 0.10;
+				hit = sample_top_pebbles(cur_uv);
+			}
+			// 2-step binary refinement
+			vec2 hs = delta_uv * 0.5;
+			float hl = 0.05;
+			for (int r = 0; r < 2; r++) {
+				if (hit.x < cur_layer) {
+					cur_uv += hs;
+					cur_layer -= hl;
+				} else {
+					cur_uv -= hs;
+					cur_layer += hl;
+				}
+				hit = sample_top_pebbles(cur_uv);
+				hs *= 0.5;
+				hl *= 0.5;
+			}
 
-			vec3 g_col = biogenic_grain_color(grain_id, fine_grit);
-			float ripple = sin(wp.x * 36.0 + fbm3(wp * 16.0) * 5.0) * 0.022;
-			float macro_tone = mix(0.94, 1.05, fbm3(wp * 20.0));
-			// Clean luminous warm coral sand surface with soft inter-grain shadow (matches photo top!)
-			base_albedo = g_col * mix(0.66, 1.06, pore_gap) * macro_tone * (0.98 + ripple);
-			rough = mix(0.92, 0.70, pore_gap);
-			bump_h = pore_gap * 0.46 + fine_grit * 0.20 + ripple * 2.5;
-			bump_scale = 0.0038;
+			// Directional self-shadowing between overlapping 3D coral pebbles!
+			vec4 sun_hit = sample_top_pebbles(cur_uv + vec2(0.18, -0.14));
+			float p_shadow = 1.0 - smoothstep(0.04, 0.26, sun_hit.x - hit.x) * 0.68;
+			float crevice_ao = smoothstep(0.02, 0.68, hit.x) * p_shadow;
+			float micro = noise3(vec3(cur_uv * 3.5, hit.w * 11.0));
+			float pits = smoothstep(0.22, 0.45, noise3(vec3(cur_uv * 6.5, 2.3)));
+
+			vec3 g_col = biogenic_grain_color(hit.w, micro) * mix(0.84, 1.04, pits);
+			base_albedo = g_col * mix(0.10, 1.06, crevice_ao);
+			rough = mix(0.92, 0.50, smoothstep(0.25, 0.85, hit.x));
+			// Override normal directly with analytical 3D rounded coral-pebble dome normal!
+			vec3 p_norm = normalize(vec3(-hit.y * 1.45, 1.0, -hit.z * 1.45));
+			NORMAL = normalize((VIEW_MATRIX * vec4(p_norm, 0.0)).xyz);
+			bump_scale = 0.0; // analytical normal already set — skip screen-space dFdx bump!
 		} else {
 			// --- 4. BACK GLASS WITH SCALLOPED CORALLINE ROSETTES ---
 			vec2 gp = wp.xy;
@@ -367,16 +444,19 @@ void fragment() {
 			bump_scale = 0.0032;
 		}
 
-		// Screen-space procedural normal perturbation for crisp rock pores, CCA plates & coral grains
-		vec3 dpdx = dFdx(wp);
-		vec3 dpdy = dFdy(wp);
-		float dhdx = dFdx(bump_h);
-		float dhdy = dFdy(bump_h);
-		vec3 surf_grad = (cross(dpdy, wn) * dhdx + cross(wn, dpdx) * dhdy);
-		float det = dot(dpdx, cross(dpdy, wn));
-		if (abs(det) > 1e-8) {
-			vec3 perturbed_world = normalize(wn - (surf_grad / det) * bump_scale);
-			NORMAL = normalize((VIEW_MATRIX * vec4(perturbed_world, 0.0)).xyz);
+		// Screen-space procedural normal perturbation for rock pores & back-glass rosettes
+		// (SandTop sets exact analytical 3D pebble dome normals with bump_scale = 0.0)
+		if (bump_scale > 0.0001) {
+			vec3 dpdx = dFdx(wp);
+			vec3 dpdy = dFdy(wp);
+			float dhdx = dFdx(bump_h);
+			float dhdy = dFdy(bump_h);
+			vec3 surf_grad = (cross(dpdy, wn) * dhdx + cross(wn, dpdx) * dhdy);
+			float det = dot(dpdx, cross(dpdy, wn));
+			if (abs(det) > 1e-8) {
+				vec3 perturbed_world = normalize(wn - (surf_grad / det) * bump_scale);
+				NORMAL = normalize((VIEW_MATRIX * vec4(perturbed_world, 0.0)).xyz);
+			}
 		}
 
 		// Domain-warped undulating liquid underwater caustics (gated by real Phase 1 PAR!)

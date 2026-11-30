@@ -40,6 +40,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			target += up * event.relative.y * 0.0008 * distance
 			_update_transform()
 
+func set_view(new_target: Vector3, new_distance: float, new_yaw: float, new_pitch: float) -> void:
+	target = new_target
+	distance = new_distance
+	yaw = new_yaw
+	pitch = new_pitch
+	_update_transform()
+
 func _update_transform() -> void:
 	var offset := Vector3(
 		cos(pitch) * sin(yaw),
