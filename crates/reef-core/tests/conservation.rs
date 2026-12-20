@@ -1,0 +1,120 @@
+//! Numerical invariants of the coupled transport: uniform fields stay uniform, conservative
+//! tracers are conserved across bulk water / sand / plenum / live-rock pores, and results do
+//! not depend strongly on the macro timestep.
+
+use reef_core::config::TankConfig;
+use reef_core::flow::FlowSolveOptions;
+use reef_core::light::LightSolveOptions;
+use reef_core::world::ReefWorld;
+use reef_kernels::chem::SP_MG;
+use reef_kernels::scalar::{solve_scalar_implicit_3d, MIN_FLUID_FRAC};
+
+fn fast_world() -> ReefWorld {
+    ReefWorld::build(
+        TankConfig::default(),
+        FlowSolveOptions {
+            coarse_steps: 900,
+            warmup_steps: 160,
+            average_steps: 45,
+            ..Default::default()
+        },
+        LightSolveOptions {
+            direct_samples: 4,
+            bounce_samples: 4,
+            volume_samples: 4,
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn bulk_flow_face_fluxes_are_divergence_free_and_keep_uniform_fields_uniform() {
+    let w = fast_world();
+    assert!(
+        w.flow.bulk_flux_divergence_rel < 1e-4,
+        "projected 2 cm face fluxes must be divergence-free, got {:.2e}",
+        w.flow.bulk_flux_divergence_rel
+    );
+
+    let d = w.bulk_chem.bulk_dims;
+    let n = d.len();
+    let diff: Vec<f32> = w.flow.bulk_nu_turb.iter().map(|&nt| 2.0e-9 + nt / 0.85).collect();
+    let src = vec![1.0_f32; n];
+    let zero = vec![0.0_f32; n];
+    for &dt in &[600.0_f32, 10_800.0] {
+        let mut dst = src.clone();
+        solve_scalar_implicit_3d(
+            &d,
+            &w.flow.bulk_fluid_frac,
+            &w.flow.bulk_face_fluxes(),
+            &diff,
+            &zero,
+            &src,
+            &zero,
+            dt,
+            200,
+            1e-10,
+            &mut dst,
+        );
+        let worst = (0..n)
+            .filter(|&i| w.flow.bulk_fluid_frac[i] > MIN_FLUID_FRAC)
+            .map(|i| (dst[i] - 1.0).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(worst < 1e-4, "uniform field drifted by {worst} after dt={dt}s");
+    }
+}
+
+#[test]
+fn magnesium_is_conserved_across_all_compartments() {
+    let mut w = fast_world();
+    let mg0 = w.total_species_mol(SP_MG);
+    w.step_days(10.0);
+    let mg1 = w.total_species_mol(SP_MG);
+    // Only sink: high-Mg calcite in CCA crusts (0.12 mol Mg / mol CaCO3)
+    // (plus any requested uptake the water could not supply, tallied as a defect)
+    let expected = -0.12 * w.cca.cumulative_calcification_mol + w.bulk_chem.exchange_defect_mol[SP_MG];
+    let err = ((mg1 - mg0) - expected).abs() / mg0;
+    assert!(
+        err < 2e-4,
+        "Mg budget not closed: start {mg0:.5} mol, change {:.6}, expected {expected:.6} (rel err {err:.2e})",
+        mg1 - mg0
+    );
+
+    // ...and it must stay spatially uniform (it is not consumed anywhere in the water or sand)
+    let ns = w.sand_chem.dims.len();
+    let sand = &w.sand_chem.conc[SP_MG * ns..(SP_MG + 1) * ns];
+    let (lo, hi) = sand.iter().fold((f32::MAX, 0.0_f32), |(a, b), &v| (a.min(v), b.max(v)));
+    assert!(lo > 52.5 && hi < 54.5, "sand porewater Mg should stay ~53.5, got {lo:.2}..{hi:.2}");
+}
+
+/// The default 1 h macro step stays close to a 20-minute reference over 3 days.
+#[test]
+fn hourly_macro_steps_match_a_twenty_minute_reference() {
+    let base = fast_world();
+    let run = |dt: f32| {
+        let mut w = base.clone();
+        let n = (3.0 * 86_400.0 / dt).round() as usize;
+        let mut last = w.step_seconds(dt);
+        for _ in 1..n {
+            last = w.step_seconds(dt);
+        }
+        last
+    };
+    let coarse = run(ReefWorld::MACRO_STEP_S);
+    let fine = run(1200.0);
+    let rel = |a: f32, b: f32| ((a - b) / b.abs().max(1e-9)).abs();
+    let (c, f) = (&coarse.chem, &fine.chem);
+    assert!((c.ph - f.ph).abs() < 0.02, "pH {} vs {}", c.ph, f.ph);
+    assert!(rel(c.ta_dkh, f.ta_dkh) < 0.01, "TA {} vs {}", c.ta_dkh, f.ta_dkh);
+    assert!(rel(c.o2_mg_l, f.o2_mg_l) < 0.03, "O2 {} vs {}", c.o2_mg_l, f.o2_mg_l);
+    assert!(rel(c.tan_mg_l, f.tan_mg_l) < 0.10, "TAN {} vs {}", c.tan_mg_l, f.tan_mg_l);
+    assert!(rel(c.no2_mg_l, f.no2_mg_l) < 0.30, "NO2 {} vs {}", c.no2_mg_l, f.no2_mg_l);
+    assert!(rel(c.no3_mg_l, f.no3_mg_l) < 0.05, "NO3 {} vs {}", c.no3_mg_l, f.no3_mg_l);
+    assert!(rel(c.po4_mg_l, f.po4_mg_l) < 0.03, "PO4 {} vs {}", c.po4_mg_l, f.po4_mg_l);
+    assert!(
+        rel(c.plenum_o2_mg_l, f.plenum_o2_mg_l) < 0.05,
+        "plenum O2 {} vs {}",
+        c.plenum_o2_mg_l,
+        f.plenum_o2_mg_l
+    );
+}

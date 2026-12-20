@@ -125,7 +125,7 @@ fn run_simulation(
 
     fs::create_dir_all(&out).expect("create output directory");
 
-    let step_s = if days <= 2.0 { 1800.0_f32 } else { 3.0 * 3600.0_f32 };
+    let step_s = if days <= 2.0 { 1800.0_f32 } else { ReefWorld::MACRO_STEP_S };
     let n_steps = ((days * 86_400.0) / step_s).round().max(1.0) as usize;
     let mut csv = BufWriter::new(File::create(out.join("telemetry.csv")).expect("create csv"));
     writeln!(

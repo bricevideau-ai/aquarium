@@ -138,6 +138,22 @@ impl PhotoperiodConfig {
             self.moonlight_frac
         }
     }
+
+    /// Mean intensity multiplier over `[hour, hour + duration_h]` (trapezoid rule on 5-minute
+    /// samples). Long biogeochemical steps use this instead of the value at the step start, so
+    /// results do not depend on which hours a fixed step size happens to land on.
+    pub fn mean_intensity(&self, hour: f32, duration_h: f32) -> f32 {
+        if duration_h <= 1.0 / 60.0 {
+            return self.intensity_at_hour(hour);
+        }
+        let n = ((duration_h * 12.0).ceil() as usize).max(1);
+        let dh = duration_h / n as f32;
+        let mut acc = 0.5 * (self.intensity_at_hour(hour) + self.intensity_at_hour(hour + duration_h));
+        for i in 1..n {
+            acc += self.intensity_at_hour(hour + i as f32 * dh);
+        }
+        acc / n as f32
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -52,8 +52,9 @@ impl ReefWorld {
         config.aquascape.pieces = field.pieces.clone();
 
         let baked = bake_aquascape(field);
-        let flow = solve_quasi_steady_flow(&baked, &config.pumps, flow_opts);
+        let mut flow = solve_quasi_steady_flow(&baked, &config.pumps, flow_opts);
         let darcy = solve_jaubert_darcy_flow(&baked, &config.bed, &flow);
+        flow.couple_bed_exchange(&darcy.top_bulk_idx, &darcy.q_top);
         let light = solve_spectral_light(&baked, &flow, &config.light, light_opts);
         let thermal = ThermalState::new(&baked, &config, &flow);
         let sand_chem = SandBedChemState::new(
@@ -105,6 +106,8 @@ impl ReefWorld {
         }
         self.flow = solve_quasi_steady_flow(&self.baked, &self.config.pumps, flow_opts);
         self.darcy = solve_jaubert_darcy_flow(&self.baked, &self.config.bed, &self.flow);
+        self.flow
+            .couple_bed_exchange(&self.darcy.top_bulk_idx, &self.darcy.q_top);
     }
 
     /// Live-update the daily dry feeding rate (`g/day`) without resetting simulation state.
@@ -144,19 +147,15 @@ impl ReefWorld {
         let n_bulk = self.baked.bulk_dims.len();
         let mut bulk_flux_mol = vec![0.0_f32; N_SPECIES * n_bulk];
 
-        // 2a. 2.5D Jaubert sand bed + plenum Darcy advection, diffusion, redox & aragonite dissolution
-        self.sand_chem.step(
+        // 2a. 2.5D Jaubert sand bed + plenum redox ladder, aragonite dissolution & benthic input
+        //     (porewater transport is solved together with the water column in step 2d)
+        self.sand_chem.react(
             &self.baked,
             &self.config.bed,
-            &self.darcy,
-            self.baked.bulk_dims,
-            &self.bulk_chem.conc,
-            &self.flow.bulk_fluid_frac,
             &self.thermal.sand_temp_c,
             self.thermal.current_salinity_ppt,
             &self.bulk_chem.reaction_params,
             dt_s,
-            &mut bulk_flux_mol,
         );
 
         // 2b. 3-Morphotype Indo-Pacific CCA growth, spread, bleaching & calcification/photosynthesis
@@ -193,9 +192,14 @@ impl ReefWorld {
             &mut bulk_flux_mol,
         );
 
-        // 2d. 11-species bulk water transport, live-rock 1D pore shells, and air-water gas exchange
+        // 2d. Coupled water-column + sand-bed transport of all 11 species, live-rock 1D pore
+        //     shells, and air-water gas exchange
         self.bulk_chem.step(
             &self.flow,
+            &self.darcy,
+            &mut self.sand_chem,
+            &self.config.bed,
+            &self.baked,
             &self.thermal.temp_c,
             self.thermal.current_salinity_ppt,
             self.sim_time_s,
@@ -207,10 +211,15 @@ impl ReefWorld {
         self.telemetry_from_thermal(thermal)
     }
 
-    /// Fast-forward by `days` simulated days using 3-hour biogeochemical macro-steps (8 steps/day),
-    /// resolving diurnal light/O2/pH cycles cleanly while running 60–90 days in seconds.
+    /// Macro timestep used by [`ReefWorld::step_days`] and the CLI.
+    pub const MACRO_STEP_S: f32 = 3600.0;
+
+    /// Fast-forward by `days` simulated days using 1-hour biogeochemical macro-steps (24 steps/day).
+
     pub fn step_days(&mut self, days: f32) -> WorldTelemetry {
-        let step_s = 3.0 * 3600.0; // 3 hours
+        // 1 h macro steps: operator splitting between reactions, ecology and transport keeps
+        // the nitrogen cycle within ~20% of a 20-minute reference (3 h steps were ~60% off)
+        let step_s = Self::MACRO_STEP_S;
         let total_s = (days * 86_400.0).max(step_s);
         let n_steps = (total_s / step_s).round().max(1.0) as usize;
         let dt = total_s / n_steps as f32;
@@ -219,6 +228,11 @@ impl ReefWorld {
             last = self.step_seconds(dt);
         }
         last
+    }
+
+    /// Total moles of chemical species `sp` across bulk water, live-rock pores, sand and plenum.
+    pub fn total_species_mol(&self, sp: usize) -> f64 {
+        self.bulk_chem.total_mol(&self.flow, sp) + self.sand_chem.total_mol(&self.config.bed, sp)
     }
 
     pub fn telemetry(&self) -> WorldTelemetry {
