@@ -9,6 +9,7 @@
 
 use rayon::prelude::*;
 use reef_kernels::lbm::{feq, lbm_init_cell, lbm_step_cell, LbmParams, CS2, Q};
+use reef_kernels::scalar::{FaceFluxes, MIN_FLUID_FRAC};
 use reef_kernels::{idx_2d, idx_3d, CellKind, GridDims2D, GridDims3D};
 use reef_procgen::BakedAquascape;
 
@@ -63,6 +64,24 @@ pub struct FlowFieldCache {
     pub bulk_vel_z: Vec<f32>,
     pub bulk_nu_turb: Vec<f32>,
     pub bulk_fluid_frac: Vec<f32>,
+    /// Divergence-free volumetric face fluxes (`m^3/s`) on the `2 cm` grid: one value per cell
+    /// for its `+x` / `+y` / `+z` face (see `reef_kernels::scalar::FaceFluxes`).
+    pub bulk_face_flux_x: Vec<f64>,
+    pub bulk_face_flux_y: Vec<f64>,
+    pub bulk_face_flux_z: Vec<f64>,
+    /// Max cell divergence of the projected face fluxes, relative to the max face flux.
+    pub bulk_flux_divergence_rel: f32,
+    /// Number of open `1 cm` faces on each `2 cm` face (projection conductance), `[x, y, z]`.
+    pub bulk_face_weight: [Vec<f64>; 3],
+    /// Face fluxes used for solute transport: the closed-tank fluxes re-projected so that water
+    /// drawn down into the sand bed by Darcy percolation, and returned elsewhere, is balanced by
+    /// the bulk circulation (`[x, y, z]`, `m^3/s`). Set by `couple_bed_exchange`.
+    pub chem_face_flux: [Vec<f64>; 3],
+    /// `true` for `2 cm` cells connected (through open faces) to the main body of tank water;
+    /// small enclosed pockets (e.g. a cave sealed by rock and sand) are `false`.
+    pub bulk_main_water: Vec<bool>,
+    /// Remaining mismatch of `chem_face_flux` against its bed-exchange target (relative).
+    pub chem_flux_mismatch_rel: f32,
 
     // 2D interface fields (30 x 20) for Phase 1B/1C and Phase 2 Darcy percolation
     pub bed_pressure_pa: Vec<f32>,
@@ -351,6 +370,368 @@ fn run_lbm_grid(
     (acc_ux, acc_uy, acc_uz, acc_rho, acc_nut, mass_drift_rel)
 }
 
+/// Borrow the projected `2 cm` face fluxes in the form the scalar transport kernels expect.
+impl FlowFieldCache {
+    pub fn bulk_face_fluxes(&self) -> FaceFluxes<'_> {
+        FaceFluxes {
+            x: &self.bulk_face_flux_x,
+            y: &self.bulk_face_flux_y,
+            z: &self.bulk_face_flux_z,
+        }
+    }
+
+    /// Face fluxes for solute transport, including the sand-bed exchange (see `chem_face_flux`).
+    pub fn chem_face_fluxes(&self) -> FaceFluxes<'_> {
+        FaceFluxes {
+            x: &self.chem_face_flux[0],
+            y: &self.chem_face_flux[1],
+            z: &self.chem_face_flux[2],
+        }
+    }
+
+    /// Couple the bulk circulation to the Darcy porewater exchange through the open sand surface.
+    ///
+    /// `top_bulk_idx[col]` is the bulk cell above sand column `col` and `q_top[col]` the discharge
+    /// out of the bed into that cell (`m^3/s`, negative = water drawn down into the bed). Each bulk
+    /// cell must then send `sum q_top` more water to its neighbours than it receives, so the
+    /// solute face fluxes are re-projected to that target: with it, a uniform concentration
+    /// stays uniform while water and solutes circulate through the bed.
+    pub fn couple_bed_exchange(&mut self, top_bulk_idx: &[usize], q_top: &[f32]) {
+        let bn = self.bulk_dims.len();
+        let mut target = vec![0.0_f64; bn];
+        for (col, &bi) in top_bulk_idx.iter().enumerate() {
+            target[bi] += q_top[col] as f64;
+        }
+        let mut flux = [
+            self.bulk_face_flux_x.clone(),
+            self.bulk_face_flux_y.clone(),
+            self.bulk_face_flux_z.clone(),
+        ];
+        self.chem_flux_mismatch_rel =
+            project_face_fluxes(self.bulk_dims, &self.bulk_fluid_frac, &mut flux, &self.bulk_face_weight, &target);
+        self.chem_face_flux = flux;
+    }
+}
+
+#[inline]
+fn is_open_fine(kind: u8) -> bool {
+    let k = CellKind::from_u8(kind);
+    k == CellKind::Fluid || k == CellKind::TopFreeSlip
+}
+
+/// Build volumetric face fluxes on the `2 cm` bulk grid from the time-averaged `1 cm` LBM field,
+/// then remove their discrete divergence with a weighted pressure projection so that every
+/// open `2 cm` cell has exactly zero net volumetric flux.
+///
+/// 1. Each coarse face flux is the sum of the four fine-face fluxes `0.5 (u_a + u_b) dx_f^2`
+///    between open fine cells (a closed fine face carries nothing).
+/// 2. Solve `sum_f w_f (phi_i - phi_j) = div_i` (conjugate gradient, per connected fluid
+///    component, `w_f` = open fine-face count) and correct `q_f += w_f (phi_j - phi_i)`.
+///
+/// Returns the `[x, y, z]` flux arrays and the remaining max relative divergence.
+#[allow(clippy::too_many_arguments)]
+fn build_bulk_face_fluxes(
+    fdims: GridDims3D,
+    bdims: GridDims3D,
+    kind_fine: &[u8],
+    vel_x: &[f32],
+    vel_y: &[f32],
+    vel_z: &[f32],
+    bulk_fluid_frac: &[f32],
+) -> ([Vec<f64>; 3], [Vec<f64>; 3], f32) {
+    let fnx = fdims.nx as usize;
+    let fny = fdims.ny as usize;
+    let fnz = fdims.nz as usize;
+    let bnx = bdims.nx as usize;
+    let bny = bdims.ny as usize;
+    let bnz = bdims.nz as usize;
+    let bn = bdims.len();
+    let dxf2 = fdims.dx * fdims.dx;
+    let open_c = |i: usize| bulk_fluid_frac[i] > MIN_FLUID_FRAC;
+
+    // flux[axis][cell] and conductance weight[axis][cell] (open fine faces on that coarse face)
+    let mut flux = [vec![0.0_f64; bn], vec![0.0_f64; bn], vec![0.0_f64; bn]];
+    let mut weight = [vec![0.0_f64; bn], vec![0.0_f64; bn], vec![0.0_f64; bn]];
+
+    for bz in 0..bnz {
+        for by in 0..bny {
+            for bx in 0..bnx {
+                let bi = idx_3d(bx, by, bz, bnx, bny);
+                if !open_c(bi) {
+                    continue;
+                }
+                for axis in 0..3 {
+                    let (nbx, nby, nbz) = match axis {
+                        0 => (bx + 1, by, bz),
+                        1 => (bx, by + 1, bz),
+                        _ => (bx, by, bz + 1),
+                    };
+                    if nbx >= bnx || nby >= bny || nbz >= bnz {
+                        continue;
+                    }
+                    if !open_c(idx_3d(nbx, nby, nbz, bnx, bny)) {
+                        continue;
+                    }
+                    let mut q = 0.0_f64;
+                    let mut w = 0.0_f64;
+                    for a in 0..2 {
+                        for b in 0..2 {
+                            // fine cell on the low side of the coarse face, and its neighbour across it
+                            let (fx, fy, fz) = match axis {
+                                0 => (2 * bx + 1, 2 * by + a, 2 * bz + b),
+                                1 => (2 * bx + a, 2 * by + 1, 2 * bz + b),
+                                _ => (2 * bx + a, 2 * by + b, 2 * bz + 1),
+                            };
+                            let (gx, gy, gz) = match axis {
+                                0 => (fx + 1, fy, fz),
+                                1 => (fx, fy + 1, fz),
+                                _ => (fx, fy, fz + 1),
+                            };
+                            if gx >= fnx || gy >= fny || gz >= fnz {
+                                continue;
+                            }
+                            let fa = idx_3d(fx, fy, fz, fnx, fny);
+                            let fb = idx_3d(gx, gy, gz, fnx, fny);
+                            if !is_open_fine(kind_fine[fa]) || !is_open_fine(kind_fine[fb]) {
+                                continue;
+                            }
+                            let u = match axis {
+                                0 => 0.5 * (vel_x[fa] + vel_x[fb]),
+                                1 => 0.5 * (vel_y[fa] + vel_y[fb]),
+                                _ => 0.5 * (vel_z[fa] + vel_z[fb]),
+                            };
+                            q += (u * dxf2) as f64;
+                            w += 1.0;
+                        }
+                    }
+                    flux[axis][bi] = q;
+                    weight[axis][bi] = w;
+                }
+            }
+        }
+    }
+
+    let zero_target = vec![0.0_f64; bn];
+    let div_rel = project_face_fluxes(bdims, bulk_fluid_frac, &mut flux, &weight, &zero_target);
+    (flux, weight, div_rel)
+}
+
+/// Label the largest face-connected component of open `2 cm` cells (the main tank water).
+fn main_water_mask(bdims: GridDims3D, bulk_fluid_frac: &[f32], weight: &[Vec<f64>; 3]) -> Vec<bool> {
+    let bnx = bdims.nx as usize;
+    let bny = bdims.ny as usize;
+    let bn = bdims.len();
+    let strides = [1usize, bnx, bnx * bny];
+    let mut comp = vec![usize::MAX; bn];
+    let mut sizes = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..bn {
+        if bulk_fluid_frac[start] <= MIN_FLUID_FRAC || comp[start] != usize::MAX {
+            continue;
+        }
+        let id = sizes.len();
+        let mut size = 0usize;
+        comp[start] = id;
+        stack.push(start);
+        while let Some(c) = stack.pop() {
+            size += 1;
+            for axis in 0..3 {
+                let st = strides[axis];
+                if weight[axis][c] > 0.0 && comp[c + st] == usize::MAX {
+                    comp[c + st] = id;
+                    stack.push(c + st);
+                }
+                if c >= st && weight[axis][c - st] > 0.0 && comp[c - st] == usize::MAX {
+                    comp[c - st] = id;
+                    stack.push(c - st);
+                }
+            }
+        }
+        sizes.push(size);
+    }
+    let main = (0..sizes.len()).max_by_key(|&i| sizes[i]);
+    comp.iter().map(|&c| Some(c) == main && c != usize::MAX).collect()
+}
+
+/// Weighted pressure projection of `2 cm` face fluxes: adjust `flux` so that every open cell's
+/// net outflow to its bulk neighbours equals `target[i]` (`m^3/s`; zero for a closed tank, or the
+/// net porewater discharge the sand bed returns into that cell). The target is made consistent
+/// by removing its mean over each connected fluid component. Returns the remaining max
+/// mismatch relative to the max face flux.
+fn project_face_fluxes(
+    bdims: GridDims3D,
+    bulk_fluid_frac: &[f32],
+    flux: &mut [Vec<f64>; 3],
+    weight: &[Vec<f64>; 3],
+    target: &[f64],
+) -> f32 {
+    let bnx = bdims.nx as usize;
+    let bny = bdims.ny as usize;
+    let bnz = bdims.nz as usize;
+    let bn = bdims.len();
+    let open_c = |i: usize| bulk_fluid_frac[i] > MIN_FLUID_FRAC;
+
+    // Neighbour iteration helper over weighted faces: (neighbour, weight, outward flux)
+    let neighbours = |bi: usize, flux: &[Vec<f64>; 3], out: &mut [(usize, f64, f64); 6]| -> usize {
+        let bx = bi % bnx;
+        let by = (bi / bnx) % bny;
+        let bz = bi / (bnx * bny);
+        let mut k = 0;
+        let mut push = |n: usize, w: f64, q: f64, k: &mut usize| {
+            if w > 0.0 {
+                out[*k] = (n, w, q);
+                *k += 1;
+            }
+        };
+        if bx + 1 < bnx {
+            push(bi + 1, weight[0][bi], flux[0][bi], &mut k);
+        }
+        if bx > 0 {
+            push(bi - 1, weight[0][bi - 1], -flux[0][bi - 1], &mut k);
+        }
+        if by + 1 < bny {
+            push(bi + bnx, weight[1][bi], flux[1][bi], &mut k);
+        }
+        if by > 0 {
+            push(bi - bnx, weight[1][bi - bnx], -flux[1][bi - bnx], &mut k);
+        }
+        if bz + 1 < bnz {
+            push(bi + bnx * bny, weight[2][bi], flux[2][bi], &mut k);
+        }
+        if bz > 0 {
+            push(bi - bnx * bny, weight[2][bi - bnx * bny], -flux[2][bi - bnx * bny], &mut k);
+        }
+        k
+    };
+
+    // Mismatch between the current net outflow and the target, per open cell
+    let mut nb = [(0usize, 0.0_f64, 0.0_f64); 6];
+    let mut div = vec![0.0_f64; bn];
+    for bi in 0..bn {
+        if open_c(bi) {
+            let k = neighbours(bi, flux, &mut nb);
+            div[bi] = nb[..k].iter().map(|e| e.2).sum::<f64>() - target[bi];
+        }
+    }
+
+    // Connected components (closed boundaries => each component's divergence sums to zero);
+    // remove any round-off mean per component so the singular system stays consistent.
+    let mut comp = vec![usize::MAX; bn];
+    let mut n_comp = 0;
+    let mut stack = Vec::new();
+    for start in 0..bn {
+        if !open_c(start) || comp[start] != usize::MAX {
+            continue;
+        }
+        comp[start] = n_comp;
+        stack.push(start);
+        while let Some(c) = stack.pop() {
+            let k = neighbours(c, flux, &mut nb);
+            for e in &nb[..k] {
+                if comp[e.0] == usize::MAX {
+                    comp[e.0] = n_comp;
+                    stack.push(e.0);
+                }
+            }
+        }
+        n_comp += 1;
+    }
+    let mut comp_sum = vec![0.0_f64; n_comp];
+    let mut comp_cnt = vec![0usize; n_comp];
+    for bi in 0..bn {
+        if comp[bi] != usize::MAX {
+            comp_sum[comp[bi]] += div[bi];
+            comp_cnt[comp[bi]] += 1;
+        }
+    }
+    for bi in 0..bn {
+        if comp[bi] != usize::MAX {
+            div[bi] -= comp_sum[comp[bi]] / comp_cnt[comp[bi]] as f64;
+        }
+    }
+
+    // Conjugate gradient on L phi = div, with (L phi)_i = sum_f w_f (phi_i - phi_j)
+    let apply = |x: &[f64], y: &mut [f64], nb: &mut [(usize, f64, f64); 6]| {
+        for bi in 0..bn {
+            if comp[bi] == usize::MAX {
+                y[bi] = 0.0;
+                continue;
+            }
+            let k = neighbours(bi, flux, nb);
+            let mut acc = 0.0;
+            for e in &nb[..k] {
+                acc += e.1 * (x[bi] - x[e.0]);
+            }
+            y[bi] = acc;
+        }
+    };
+    let mut phi = vec![0.0_f64; bn];
+    let mut r = div.clone();
+    let mut p = r.clone();
+    let mut ap = vec![0.0_f64; bn];
+    let mut rr: f64 = r.iter().map(|v| v * v).sum();
+    // Absolute stopping criterion tied to the face-flux scale, so a tiny correction (e.g. the
+    // bed-exchange target) is still resolved to round-off relative to the circulation.
+    let q_scale = flux
+        .iter()
+        .flat_map(|f| f.iter())
+        .fold(0.0_f64, |a, &v| a.max(v.abs()))
+        .max(1e-30);
+    let rr_stop = (1e-13 * q_scale).powi(2) * bn as f64;
+    for _ in 0..20000 {
+        if rr <= rr_stop {
+            break;
+        }
+        apply(&p, &mut ap, &mut nb);
+        let pap: f64 = p.iter().zip(&ap).map(|(a, b)| a * b).sum();
+        if pap <= 0.0 {
+            break;
+        }
+        let alpha = rr / pap;
+        for i in 0..bn {
+            phi[i] += alpha * p[i];
+            r[i] -= alpha * ap[i];
+        }
+        let rr_new: f64 = r.iter().map(|v| v * v).sum();
+        let beta = rr_new / rr;
+        for i in 0..bn {
+            p[i] = r[i] + beta * p[i];
+        }
+        rr = rr_new;
+    }
+
+    // Correct fluxes: q_f += w_f (phi_j - phi_i) on the face from i to its + neighbour j. Each cell's
+    // net outflow then changes by -(L phi)_i, so the corrected divergence is div - L phi = 0.
+    let strides = [1usize, bnx, bnx * bny];
+    for axis in 0..3 {
+        for bi in 0..bn {
+            let w = weight[axis][bi];
+            if w > 0.0 {
+                let j = bi + strides[axis];
+                flux[axis][bi] += w * (phi[j] - phi[bi]);
+            }
+        }
+    }
+
+    // Report the remaining divergence
+    let mut max_q = 1e-30_f64;
+    for axis in 0..3 {
+        for v in &flux[axis] {
+            max_q = max_q.max(v.abs());
+        }
+    }
+    let mut max_div = 0.0_f64;
+    for bi in 0..bn {
+        if open_c(bi) {
+            let k = neighbours(bi, flux, &mut nb);
+            let d: f64 = nb[..k].iter().map(|e| e.2).sum::<f64>() - target[bi];
+            max_div = max_div.max(d.abs());
+        }
+    }
+
+    (max_div / max_q) as f32
+}
+
 pub fn solve_quasi_steady_flow(
     baked: &BakedAquascape,
     pumps: &[PumpConfig],
@@ -553,6 +934,12 @@ pub fn solve_quasi_steady_flow(
         }
     }
 
+    // 5b. Divergence-free 2 cm face fluxes for conservative scalar transport (heat & solutes)
+    let ([bulk_face_flux_x, bulk_face_flux_y, bulk_face_flux_z], bulk_face_weight, bulk_flux_divergence_rel) =
+        build_bulk_face_fluxes(dims, bdims, &cell_kind_fine, &vel_x, &vel_y, &vel_z, &bulk_fluid_frac);
+
+    let bulk_main_water = main_water_mask(bdims, &bulk_fluid_frac, &bulk_face_weight);
+
     // 6. Extract 2D sand-bed interface pressure/shear & top surface agitation (30 x 20)
     let col_dims = baked.col_dims;
     let n_cols = col_dims.len();
@@ -717,6 +1104,18 @@ pub fn solve_quasi_steady_flow(
         bulk_vel_z,
         bulk_nu_turb,
         bulk_fluid_frac,
+        bulk_flux_divergence_rel,
+        chem_flux_mismatch_rel: 0.0,
+        bulk_main_water,
+        chem_face_flux: [
+            bulk_face_flux_x.clone(),
+            bulk_face_flux_y.clone(),
+            bulk_face_flux_z.clone(),
+        ],
+        bulk_face_flux_x,
+        bulk_face_flux_y,
+        bulk_face_flux_z,
+        bulk_face_weight,
         bed_pressure_pa,
         bed_shear_pa,
         surface_agitation_ms,
