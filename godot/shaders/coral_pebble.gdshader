@@ -4,6 +4,11 @@ render_mode depth_draw_opaque;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 uniform float caustic_strength : hint_range(0.0, 2.0) = 0.90;
 uniform float caustic_speed : hint_range(0.1, 3.0) = 0.85;
+// Light guided down the glass into the sand: e-folding depth (m), strength, and the share of
+// light left deep down (room light through the front glass)
+uniform float glass_guide_depth : hint_range(0.002, 0.08) = 0.011;
+uniform float glass_guide_gain : hint_range(0.0, 2.0) = 0.85;
+uniform float glass_deep_floor : hint_range(0.0, 1.0) = 0.12;
 
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/caustic_light.gdshaderinc"
@@ -141,20 +146,25 @@ void fragment() {
 		col = mix(col, vec3(0.62, 0.55, 0.52), smoothstep(0.6, 0.8, noise3(lp * 5.0)) * 0.5);
 	}
 
-	// Grains buried against the glass carry (glass normal, -depth) instead of films. They touch
-	// their neighbours all round, which the shadow map is far too coarse to resolve: darken the
-	// faces turned away from the glass (into the contacts) and dim slowly with depth.
+	// Grains buried against the glass carry (glass normal, -depth) instead of films. Light
+	// reaches them only along the glass: it enters the pane and the thin water film at the sand
+	// line and is lost into the grains it touches on the way down, so it falls off roughly
+	// exponentially with depth (`glass_guide_depth`). The faces pressed to the glass get it;
+	// faces turned into the grain contacts stay dark (the shadow map cannot resolve those).
 	bool buried = v_eco.a < 0.0;
 	float contact = 1.0;
 	float bury = 0.0;
+	float guided = 0.0;
+	float deep = 0.0;
 	if (buried) {
 		vec3 gn = normalize(vec3(v_eco.r, 0.0, v_eco.b));
 		float facing = dot(wn, gn);
 		float bdepth = -v_eco.a;
-		// Ramp in over the first 2 cm so the grains at the surface and below it match
-		bury = smoothstep(0.003, 0.025, bdepth);
-		float c = mix(0.50, 1.0, smoothstep(0.0, 0.75, facing))
-			* mix(0.80, 1.0, exp(-bdepth / 0.05));
+		bury = smoothstep(0.002, 0.012, bdepth);
+		float fall = exp(-bdepth / glass_guide_depth);
+		deep = (1.0 - fall) * bury;
+		guided = fall * smoothstep(-0.1, 0.8, facing);
+		float c = mix(0.35, 1.0, smoothstep(0.0, 0.75, facing)) * mix(glass_deep_floor, 1.0, fall);
 		contact = mix(1.0, c, bury);
 	}
 	vec4 eco = buried ? vec4(0.0) : v_eco;
@@ -203,11 +213,14 @@ void fragment() {
 	float sss_warm = mix(0.025, 0.065, smoothstep(-0.3, 0.8, wn.y)) * light_intensity;
 	if (buried) {
 		caustic_add = vec3(0.0);
-		// Overhead light reaches buried grains only down the glass, past the grains above
-		v_caustic = mix(1.0, 0.70, bury);
+		// The overhead light itself is blocked by the grains above; what is left arrives guided
+		v_caustic = mix(1.0, 0.12, bury);
 	}
+	// What light survives deep in the sand has crossed many wet, film-coated grains: warm olive
+	col *= mix(vec3(1.0), vec3(0.88, 0.80, 0.58), deep);
 	ALBEDO = col * 0.80 * contact;
-	EMISSION = (col * sss_warm + caustic_add * 0.44 * (col + vec3(0.05, 0.08, 0.10))) * contact;
+	EMISSION = (col * sss_warm + caustic_add * 0.44 * (col + vec3(0.05, 0.08, 0.10))) * contact
+		+ col * guided * bury * glass_guide_gain * light_intensity;
 	ROUGHNESS = clamp(mix(0.80, 0.58, pits) + rough_kind, 0.15, 1.0);
 	SPECULAR = 0.40;
 	METALLIC = 0.0;
