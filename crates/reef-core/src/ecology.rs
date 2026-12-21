@@ -616,7 +616,9 @@ impl EcologyState {
         if dt_days <= 0.0 {
             return;
         }
-        let light_mult = light_cfg.photoperiod.intensity_at_hour(hour_of_day);
+        let light_mult = light_cfg
+            .photoperiod
+            .mean_intensity(hour_of_day, dt_s / 3600.0);
         let dp = self.detritus_params;
         let patches = &baked.patches;
 

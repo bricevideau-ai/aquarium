@@ -36,6 +36,10 @@ impl GridDims3D {
         (self.nx as usize) * (self.ny as usize) * (self.nz as usize)
     }
 
+    pub const fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     #[inline]
     pub const fn idx(&self, ix: usize, iy: usize, iz: usize) -> usize {
         idx_3d(ix, iy, iz, self.nx as usize, self.ny as usize)
@@ -109,6 +113,10 @@ impl GridDims2D {
         (self.nx as usize) * (self.nz as usize)
     }
 
+    pub const fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     #[inline]
     pub const fn idx(&self, ix: usize, iz: usize) -> usize {
         idx_2d(ix, iz, self.nx as usize)
@@ -142,6 +150,10 @@ impl SandDims25D {
     #[inline]
     pub const fn len(&self) -> usize {
         self.total_layers() * self.columns()
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     #[inline]

@@ -3,16 +3,23 @@
 use rayon::prelude::*;
 use reef_kernels::chem::{
     co2_equilibrium_mol_m3, o2_saturation_mol_m3, solve_carbonate_system,
-    step_pore_reactions_cell, PoreReactionParams, GUILD_AERO, GUILD_AOB, GUILD_DENIT, GUILD_NOB,
+    step_pore_reactions_substepped, PoreReactionParams, GUILD_AERO, GUILD_AOB, GUILD_DENIT, GUILD_NOB,
     INDO_PACIFIC_BASELINE, N_GUILDS, N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_H2S, SP_MG, SP_NO2,
     SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
 };
-use reef_kernels::scalar::solve_scalar_implicit_3d;
-use reef_kernels::{idx_2d, idx_3d, GridDims3D, PatchMaterial};
-use reef_procgen::BakedAquascape;
+use reef_kernels::scalar::{for_each_face, solve_sparse_m_matrix, MAX_OFFDIAG, MIN_FLUID_FRAC};
+
+/// Krylov iteration limit and relative residual tolerance for the implicit bulk solute transport.
+const IMPLICIT_MAX_SWEEPS: usize = 200;
+const IMPLICIT_TOL: f64 = 1.0e-9;
+/// Effective porosity of the live-rock pore shells.
+const ROCK_POROSITY: f32 = 0.14;
+use reef_kernels::{idx_2d, idx_3d, idx_sand, GridDims3D, PatchMaterial};
+use reef_procgen::{BakedAquascape, JaubertBedConfig};
 
 use crate::config::TankConfig;
 use crate::flow::FlowFieldCache;
+use crate::percolation::{DarcyFlowCache, SandBedChemState};
 
 pub const N_ROCK_SHELLS: usize = 4;
 
@@ -65,6 +72,61 @@ pub struct BulkChemTelemetry {
     pub sand_max_h2s_mg_l: f32,
 }
 
+/// Sparse M-matrix under assembly for the coupled water-column + sand transport solve:
+/// `diag` holds the outflow / conductance part of each row (the `V/dt` term is added per species).
+struct CoupledMatrix {
+    diag: Vec<f64>,
+    off_idx: Vec<[u32; MAX_OFFDIAG]>,
+    off_val: Vec<[f64; MAX_OFFDIAG]>,
+}
+
+impl CoupledMatrix {
+    fn new(n: usize) -> Self {
+        Self {
+            diag: vec![0.0; n],
+            off_idx: vec![[u32::MAX; MAX_OFFDIAG]; n],
+            off_val: vec![[0.0; MAX_OFFDIAG]; n],
+        }
+    }
+
+    /// Row `i` gains `v * x[j]` (repeated neighbours share one slot).
+    fn push(&mut self, i: usize, j: usize, v: f64) {
+        for k in 0..MAX_OFFDIAG {
+            if self.off_idx[i][k] == j as u32 {
+                self.off_val[i][k] += v;
+                return;
+            }
+            if self.off_idx[i][k] == u32::MAX {
+                self.off_idx[i][k] = j as u32;
+                self.off_val[i][k] = v;
+                return;
+            }
+        }
+        panic!("coupled transport row {i} exceeds {MAX_OFFDIAG} neighbours");
+    }
+
+    /// Upwind advection of volumetric flux `q_ij` (`m^3/s`, positive from `i` to `j`).
+    fn flow(&mut self, i: usize, j: usize, q_ij: f64) {
+        if q_ij >= 0.0 {
+            self.diag[i] += q_ij;
+            self.push(j, i, q_ij);
+        } else {
+            self.diag[j] -= q_ij;
+            self.push(i, j, -q_ij);
+        }
+    }
+
+    /// Symmetric diffusive conductance `g` (`m^3/s`) between `i` and `j`.
+    fn conduct(&mut self, i: usize, j: usize, g: f64) {
+        if g > 0.0 {
+            self.diag[i] += g;
+            self.diag[j] += g;
+            self.push(i, j, g);
+            self.push(j, i, g);
+        }
+    }
+}
+
 /// 11-species bulk water chemistry + 4-shell radial live-rock internal pore biofiltration.
 #[derive(Clone, Debug)]
 pub struct BulkChemState {
@@ -89,6 +151,10 @@ pub struct BulkChemState {
     rock_guilds: Vec<f32>,
 
     pub input_cfg: BiogeochemInputConfig,
+    /// Cumulative moles per species that biology / sand exchange asked to remove from the water
+    /// but that the positivity-preserving implicit sinks could not supply (diagnostic; ~0 when
+    /// uptake is not limited by availability).
+    pub exchange_defect_mol: [f64; N_SPECIES],
     pub reaction_params: PoreReactionParams,
 }
 
@@ -155,8 +221,30 @@ impl BulkChemState {
             rock_conc,
             rock_guilds,
             input_cfg: BiogeochemInputConfig::default(),
+            exchange_defect_mol: [0.0; N_SPECIES],
             reaction_params: PoreReactionParams::default(),
         }
+    }
+
+    /// Total moles of species `sp` held in open bulk water plus the live-rock pore shells.
+    pub fn total_mol(&self, flow: &FlowFieldCache, sp: usize) -> f64 {
+        let n = self.bulk_dims.len();
+        let cell_vol = (self.bulk_dims.dx as f64).powi(3);
+        let mut total = 0.0_f64;
+        for i in 0..n {
+            let ff = flow.bulk_fluid_frac[i];
+            if ff > MIN_FLUID_FRAC {
+                total += self.conc[sp * n + i] as f64 * ff as f64 * cell_vol;
+            }
+        }
+        for ri in 0..self.rock_patch_indices.len() {
+            let dr = self.rock_depths[ri].clamp(0.008, 0.045) / N_ROCK_SHELLS as f32;
+            let v = (self.rock_areas[ri] * dr * ROCK_POROSITY) as f64;
+            for sh in 0..N_ROCK_SHELLS {
+                total += self.rock_conc[(ri * N_ROCK_SHELLS + sh) * N_SPECIES + sp] as f64 * v;
+            }
+        }
+        total
     }
 
     #[inline]
@@ -171,6 +259,10 @@ impl BulkChemState {
     pub fn step(
         &mut self,
         flow: &FlowFieldCache,
+        darcy: &DarcyFlowCache,
+        sand: &mut SandBedChemState,
+        bed: &JaubertBedConfig,
+        baked: &BakedAquascape,
         bulk_temp_c: &[f32],
         salinity_ppt: f32,
         sim_time_s: f64,
@@ -187,7 +279,7 @@ impl BulkChemState {
 
         // 1. Live-rock 4-shell radial diffusion & redox biofiltration (parallel across rock patches)
         let n_rock = self.rock_patch_indices.len();
-        let rock_porosity = 0.14_f32;
+        let rock_porosity = ROCK_POROSITY;
         let d_rock = 4.5e-10_f32; // effective diffusivity in porous coral limestone (m^2/s)
         let rock_params = PoreReactionParams {
             v_aero_max: self.reaction_params.v_aero_max * 0.40,
@@ -273,7 +365,7 @@ impl BulkChemState {
                     let mut g_arr = [0.0_f32; N_GUILDS];
                     c_arr.copy_from_slice(&rc[sh * N_SPECIES..(sh + 1) * N_SPECIES]);
                     g_arr.copy_from_slice(&rg[sh * N_GUILDS..(sh + 1) * N_GUILDS]);
-                    step_pore_reactions_cell(
+                    step_pore_reactions_substepped(
                         &mut c_arr,
                         &mut g_arr,
                         temp,
@@ -298,23 +390,27 @@ impl BulkChemState {
         // 2. Build per-cell volumetric source/sink rates (`mol / m^3 / s`) for all 11 species
         let mut source_rates = vec![0.0_f32; N_SPECIES * n_bulk];
 
-        // 2a. External fluxes (Jaubert sand bed + CCA) + live-rock pore fluxes
+        // 2a. External fluxes (Jaubert sand bed + CCA + ecology) + live-rock pore fluxes.
+        //     Gains are explicit sources. Losses become implicit first-order sinks
+        //     (`k = loss / c_old`), so a cell can never be driven negative; the moles actually
+        //     removed are then `k c_new dt`, and any difference from the requested loss is
+        //     tallied in `exchange_defect_mol` instead of being silently created or destroyed.
+        let mut sink_coeff = vec![0.0_f32; N_SPECIES * n_bulk]; // m^3/s
         for sp in 0..N_SPECIES {
             let off = sp * n_bulk;
             for i in 0..n_bulk {
                 let ff = flow.bulk_fluid_frac[i];
-                if ff <= 0.01 {
+                if ff <= MIN_FLUID_FRAC {
                     continue;
                 }
                 let vol = ff * cell_vol;
                 let total_mol = external_flux_mol[off + i] + rock_bulk_flux[off + i];
-                let mut rate = total_mol / (vol * dt_s);
-                // Prevent a single cell sink from over-depleting below zero within one macro step
-                let max_sink = -0.85 * self.conc[off + i].max(0.0) / dt_s;
-                if rate < max_sink {
-                    rate = max_sink;
+                if total_mol >= 0.0 {
+                    source_rates[off + i] += total_mol / (vol * dt_s);
+                } else {
+                    let c_old = self.conc[off + i].max(1e-12);
+                    sink_coeff[off + i] = -total_mol / (c_old * dt_s);
                 }
-                source_rates[off + i] += rate;
             }
         }
 
@@ -338,7 +434,7 @@ impl BulkChemState {
             self.input_cfg.ambient_po4_mol_per_day / (86_400.0 * total_fluid_vol);
 
         for i in 0..n_bulk {
-            if flow.bulk_fluid_frac[i] > 0.01 {
+            if flow.bulk_fluid_frac[i] > MIN_FLUID_FRAC {
                 source_rates[SP_TAN * n_bulk + i] += tan_rate_vol;
                 source_rates[SP_DOC * n_bulk + i] += doc_rate_vol;
                 source_rates[SP_PO4 * n_bulk + i] += po4_rate_vol;
@@ -373,7 +469,7 @@ impl BulkChemState {
                     co2_equilibrium_mol_m3(t_s, salinity_ppt, self.input_cfg.room_pco2_uatm);
 
                 let col_depth = (ny as f32) * dx;
-                // Whole-column exponentially damped gas exchange so 3-hour macro-steps transfer O2 & CO2
+                // Whole-column exponentially damped gas exchange so hour-long macro-steps transfer O2 & CO2
                 // at the true physical piston velocity without choking at the 2 cm surface skin!
                 let alpha_col_o2 = 1.0 - (-(k_l_o2 / col_depth) * dt_s).exp();
                 let o2_now = self.conc[SP_O2 * n_bulk + idx];
@@ -397,32 +493,126 @@ impl BulkChemState {
             .map(|&nt| 2.0e-9 + nt / 0.85)
             .collect();
 
-        let mut next_conc = vec![0.0_f32; N_SPECIES * n_bulk];
-        next_conc
-            .par_chunks_mut(n_bulk)
-            .enumerate()
-            .for_each(|(sp, dst)| {
-                let src = &self.conc[sp * n_bulk..(sp + 1) * n_bulk];
-                let sr = &source_rates[sp * n_bulk..(sp + 1) * n_bulk];
-                solve_scalar_implicit_3d(
-                    &dims,
-                    &flow.bulk_fluid_frac,
-                    &flow.bulk_vel_x,
-                    &flow.bulk_vel_y,
-                    &flow.bulk_vel_z,
-                    &diffusivity,
-                    src,
-                    sr,
-                    dt_s,
-                    10,
-                    dst,
-                );
-                for v in dst.iter_mut() {
-                    if *v < 0.0 {
-                        *v = 0.0;
+        // 3b. Coupled implicit transport of the water column AND the sand bed / plenum porewater.
+        //     One M-matrix per species: bulk advection-diffusion on the bed-coupled circulation,
+        //     Darcy advection + vertical dispersion in the sand, and the exchange through every
+        //     open sand surface (water drawn down, porewater returned, diffusive pumping). Solving
+        //     both domains together keeps the exchange exactly conservative and positive at any dt.
+        let flux = flow.chem_face_fluxes();
+        let sd = sand.dims;
+        let snx = sd.nx as usize;
+        let snz = sd.nz as usize;
+        let n_layers = sd.total_layers();
+        let n_sand = sd.len();
+        let n_tot = n_bulk + n_sand;
+        let cond = sand.transport_conductances(baked, bed, darcy);
+
+        let mut vol = vec![0.0_f64; n_tot]; // 0 = closed cell (identity row)
+        let mut m = CoupledMatrix::new(n_tot);
+
+        for iz in 0..nz {
+            for iy in 0..ny {
+                for ix in 0..nx {
+                    let i = idx_3d(ix, iy, iz, nx, ny);
+                    let ff = flow.bulk_fluid_frac[i];
+                    if ff <= MIN_FLUID_FRAC {
+                        continue;
+                    }
+                    vol[i] = (ff * cell_vol) as f64;
+                    for_each_face(ix, iy, iz, &dims, &flow.bulk_fluid_frac, &flux, &diffusivity, |nb, q, g| {
+                        // Each face is visited from both sides, so add only this row's terms
+                        m.diag[i] += q.max(0.0) + g;
+                        m.push(i, nb, (-q).max(0.0) + g);
+                    });
+                }
+            }
+        }
+        // Sand interior: upwind Darcy advection on face discharges + vertical dispersion
+        for k in 0..n_layers {
+            let v_pore = sand.layer_pore_volume(bed, k) as f64;
+            for iz in 0..snz {
+                for ix in 0..snx {
+                    let s_loc = idx_sand(ix, k, iz, snx, snz);
+                    let si = n_bulk + s_loc;
+                    vol[si] = v_pore;
+                    if ix + 1 < snx {
+                        let sj = n_bulk + idx_sand(ix + 1, k, iz, snx, snz);
+                        m.flow(si, sj, darcy.q_x[s_loc] as f64);
+                    }
+                    if iz + 1 < snz {
+                        let sj = n_bulk + idx_sand(ix, k, iz + 1, snx, snz);
+                        m.flow(si, sj, darcy.q_z[s_loc] as f64);
+                    }
+                    if k + 1 < n_layers {
+                        let sj = n_bulk + idx_sand(ix, k + 1, iz, snx, snz);
+                        m.flow(si, sj, darcy.q_up[s_loc] as f64);
+                        m.conduct(si, sj, cond.g_up[s_loc]);
+                    } else {
+                        // Exchange with the water cell above this sand column
+                        let col = idx_2d(ix, iz, snx);
+                        let bi = darcy.top_bulk_idx[col];
+                        if vol[bi] == 0.0 {
+                            continue;
+                        }
+                        m.flow(si, bi, darcy.q_top[col] as f64);
+                        m.conduct(si, bi, cond.g_top[col]);
                     }
                 }
-            });
+            }
+        }
+        let CoupledMatrix {
+            diag: base_diag,
+            off_idx,
+            off_val,
+        } = m;
+
+        let mut next_conc = self.conc.clone();
+        let mut next_sand = sand.conc.clone();
+        let results: Vec<(Vec<f64>, f64)> = (0..N_SPECIES)
+            .into_par_iter()
+            .map(|sp| {
+                let off = sp * n_bulk;
+                let mut diag = vec![1.0_f64; n_tot];
+                let mut rhs = vec![0.0_f64; n_tot];
+                let mut x = vec![0.0_f64; n_tot];
+                for i in 0..n_tot {
+                    if vol[i] == 0.0 {
+                        continue;
+                    }
+                    let (c_old, s_rate, sink) = if i < n_bulk {
+                        (self.conc[off + i] as f64, source_rates[off + i] as f64, sink_coeff[off + i] as f64)
+                    } else {
+                        (sand.conc[sp * n_sand + (i - n_bulk)] as f64, 0.0, 0.0)
+                    };
+                    diag[i] = vol[i] / dt_s as f64 + base_diag[i] + sink;
+                    rhs[i] = vol[i] * (c_old / dt_s as f64 + s_rate);
+                    x[i] = c_old;
+                }
+                let _stats = solve_sparse_m_matrix(&diag, &off_idx, &off_val, &rhs, &mut x, IMPLICIT_MAX_SWEEPS, IMPLICIT_TOL);
+                // Requested minus actual removal by the first-order sinks
+                let mut defect = 0.0_f64;
+                for i in 0..n_bulk {
+                    let sink = sink_coeff[off + i];
+                    if sink > 0.0 {
+                        let requested = -(external_flux_mol[off + i] + rock_bulk_flux[off + i]) as f64;
+                        defect += requested - sink as f64 * x[i] * dt_s as f64;
+                    }
+                }
+                (x, defect)
+            })
+            .collect();
+        for (sp, (x, defect)) in results.into_iter().enumerate() {
+            for i in 0..n_bulk {
+                if vol[i] > 0.0 {
+                    next_conc[sp * n_bulk + i] = x[i] as f32;
+                }
+            }
+            for s_loc in 0..n_sand {
+                next_sand[sp * n_sand + s_loc] = x[n_bulk + s_loc] as f32;
+            }
+            self.exchange_defect_mol[sp] += defect;
+        }
+        sand.conc = next_sand;
         self.conc = next_conc;
 
         // 4. Recompute derived carbonate equilibrium (pH, Omega_arag, CO2*) across open water cells

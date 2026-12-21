@@ -205,3 +205,15 @@ Before moving to Phase 2, Phase 1 should let us inspect and sanity-check the phy
    - **Rust:** Keep core crates cleanly compatible with stable Rust while staying nightly-ready so `claspr` (which uses Rust nightly) can be gated cleanly behind a Cargo feature flag later.
    - **Godot 4 + `gdext`:** Use the latest stable Godot 4.x supported by `godot` (`gdext 0.5+`, e.g., **Godot 4.6** via `features = ["api-4-6"]`).
 
+
+---
+
+## 9. Conservative Slow-Transport Numerics
+
+The slow dynamics (thermal, chemistry, sand/plenum, ecology) advance in **1-hour macro steps** (`ReefWorld::MACRO_STEP_S`). Each step runs, in order: thermal → sand-bed reactions → CCA → ecology → coupled transport. The transport step is built so that a conservative tracer (Mg²⁺) is conserved to round-off across bulk water, live-rock pores, sand and plenum, and a uniform field stays uniform:
+
+- **Bulk face fluxes.** The 1 cm LBM velocities are summed over each 2 cm coarse face, then a weighted conjugate-gradient pressure projection removes the residual divergence (stored in `f64`). Water pockets enclosed by rock are flagged and excluded from bed exchange.
+- **Darcy flow.** Sand/plenum pore-water pressure is solved by conjugate gradient, giving exactly divergence-free face discharges (`q_x`, `q_z`, `q_up`, `q_top`). The bulk projection is then re-run with the bed exchange `q_top` as its divergence target, so water drawn into the sand leaves the column exactly.
+- **One coupled solve per species.** Water column and sand/plenum form a single backward-Euler M-matrix (upwind advection, diffusive conductances, top exchange) solved with ILU(0)-preconditioned BiCGSTAB in `f64` to `1e-9`.
+- **Sources and sinks.** Gains are explicit sources; losses become implicit first-order sinks, so concentrations cannot go negative and nothing is clamped or rescaled. Any shortfall between a requested and an applied loss is reported in `BulkChemState::exchange_defect_mol`.
+- **Timestep robustness.** Light is averaged over each step (`PhotoperiodConfig::mean_intensity`), and pore-water reactions are sub-stepped at ≤ 15 minutes. `tests/conservation.rs` checks divergence, uniform-field preservation, Mg conservation, and that 1 h steps stay close to a 20-minute reference.

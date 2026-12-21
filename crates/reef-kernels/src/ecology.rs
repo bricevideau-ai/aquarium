@@ -189,7 +189,7 @@ pub fn bioturbation_diffusivity_m2_s(
     depth_below_top_m: f32,
     snail_stir: f32,
 ) -> f32 {
-    if depth_below_top_m < 0.0 || depth_below_top_m > 0.075 {
+    if !(0.0..=0.075).contains(&depth_below_top_m) {
         return 0.0;
     }
     let atten_infauna = (-depth_below_top_m / 0.022).exp();

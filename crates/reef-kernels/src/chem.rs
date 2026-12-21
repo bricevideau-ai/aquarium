@@ -370,6 +370,30 @@ pub fn step_pore_reactions_cell(
     carb
 }
 
+/// Longest reaction sub-step (`s`) used by `step_pore_reactions_substepped`.
+pub const MAX_REACTION_SUBSTEP_S: f32 = 900.0;
+
+/// Advance `step_pore_reactions_cell` over `dt_s` in equal sub-steps of at most
+/// `MAX_REACTION_SUBSTEP_S`, so the per-step availability caps inside the redox ladder rarely
+/// bind and the result does not depend on the caller's macro timestep.
+#[inline]
+pub fn step_pore_reactions_substepped(
+    conc: &mut [f32; N_SPECIES],
+    guilds: &mut [f32; N_GUILDS],
+    temp_c: f32,
+    salinity_ppt: f32,
+    params: &PoreReactionParams,
+    dt_s: f32,
+) -> CarbonateState {
+    let n = ((dt_s / MAX_REACTION_SUBSTEP_S).ceil() as usize).max(1);
+    let sub = dt_s / n as f32;
+    let mut carb = step_pore_reactions_cell(conc, guilds, temp_c, salinity_ppt, params, sub);
+    for _ in 1..n {
+        carb = step_pore_reactions_cell(conc, guilds, temp_c, salinity_ppt, params, sub);
+    }
+    carb
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,6 +9,11 @@ use crate::config::{
     AquascapeConfig, AquascapePreset, JaubertBedConfig, RockArchetype, RockPiece, TankDimensions,
 };
 
+/// Upper bound of random rock rotation angles. Kept at 3.14 rather than `PI` so that
+/// existing preset seeds keep producing the same aquascapes.
+#[allow(clippy::approx_constant)]
+const ROTATION_RANGE_RAD: f32 = 3.14;
+
 /// Fast deterministic SplitMix64 PRNG (identical across Windows & Linux).
 #[derive(Clone, Debug)]
 pub struct SplitMix64 {
@@ -196,7 +201,7 @@ impl AquascapeField {
             return base;
         }
 
-        let seed32 = (piece.seed as u32) ^ (piece.id.wrapping_mul(265_443_5761));
+        let seed32 = (piece.seed as u32) ^ (piece.id.wrapping_mul(2_654_435_761));
 
         // Domain-warp slightly so fossil coral colonies grow asymmetrically on top of each other
         let warp_x = fbm_3d(lp[0] * 13.0, lp[1] * 13.0, lp[2] * 13.0, 2, seed32) * 0.014;
@@ -430,7 +435,7 @@ pub fn generate_preset_pieces(
                 RockArchetype::Boulder,
                 [cx - 0.078, sand_y + 0.098, cz + 0.022],
                 [rng.range(0.036, 0.046), rng.range(0.030, 0.038), rng.range(0.034, 0.044)],
-                rng.range(0.0, 3.14),
+                rng.range(0.0, ROTATION_RANGE_RAD),
                 rng.range(-0.2, 0.2),
                 rng.range(-0.2, 0.2),
                 2,
@@ -458,7 +463,7 @@ pub fn generate_preset_pieces(
                 RockArchetype::Rubble,
                 [cx + 0.008, sand_y + 0.018, cz + 0.068],
                 [0.034, 0.024, 0.028],
-                rng.range(0.0, 3.14),
+                rng.range(0.0, ROTATION_RANGE_RAD),
                 0.1,
                 -0.1,
                 4,
@@ -470,7 +475,7 @@ pub fn generate_preset_pieces(
                 RockArchetype::Rubble,
                 [cx + 0.118, sand_y + 0.018, cz + 0.026],
                 [0.032, 0.022, 0.028],
-                rng.range(0.0, 3.14),
+                rng.range(0.0, ROTATION_RANGE_RAD),
                 -0.1,
                 0.15,
                 5,
@@ -512,7 +517,7 @@ pub fn generate_preset_pieces(
                 RockArchetype::Branch,
                 [lx - 0.015, sand_y + 0.125, lz - 0.010],
                 [0.048, 0.052, 0.038],
-                rng.range(0.0, 3.14),
+                rng.range(0.0, ROTATION_RANGE_RAD),
                 0.0,
                 0.1,
                 0,
@@ -606,7 +611,7 @@ pub fn generate_preset_pieces(
                 RockArchetype::Rubble,
                 [bx + 0.195, sand_y + 0.018, bz + 0.095],
                 [0.036, 0.022, 0.028],
-                rng.range(0.0, 3.14),
+                rng.range(0.0, ROTATION_RANGE_RAD),
                 0.0,
                 0.0,
                 1,

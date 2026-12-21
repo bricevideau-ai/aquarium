@@ -126,21 +126,22 @@ impl ThermalState {
             .iter()
             .map(|&nt| SEAWATER_ALPHA_T + nt / 0.85)
             .collect();
+        // Heat transport uses the closed-tank circulation (sand temperatures are modelled separately)
+        let no_outlet = vec![0.0_f32; dims.len()];
 
         // Use exact explicit substeps for short insulated verification runs;
-        // use unconditionally stable implicit Backward Euler for long ecological stepping
-        // (capped to at most 8 substeps per call so 90-day ecological fast-forward stays fast).
+        // use unconditionally stable implicit Backward Euler for long ecological stepping.
         let use_implicit = !insulated && dt_total > 15.0;
         let (n_sub, dt) = if use_implicit {
-            let n = ((dt_total / 300.0).ceil() as usize).clamp(1, 8);
+            // Backward Euler is solved to tolerance, so sub-steps only need to resolve the
+            // heater thermostat and diurnal light (30 min)
+            let n = ((dt_total / 1800.0).ceil() as usize).clamp(1, 8);
             (n, dt_total / n as f32)
         } else {
             let sub_dt = compute_stable_scalar_dt(
                 &dims,
                 &flow.bulk_fluid_frac,
-                &flow.bulk_vel_x,
-                &flow.bulk_vel_y,
-                &flow.bulk_vel_z,
+                &flow.bulk_face_fluxes(),
                 &diffusivity,
                 2.0,
             );
@@ -162,7 +163,10 @@ impl ThermalState {
         if heater_cells.is_empty() {
             heater_cells.push(heater_idx);
         }
-        let light_mult = cfg.light.photoperiod.intensity_at_hour(hour_of_day);
+        let light_mult = cfg
+            .light
+            .photoperiod
+            .mean_intensity(hour_of_day, dt_total / 3600.0);
 
         // Identify top open-water fluid cells & pump cells once per macro step
         let mut top_cells = Vec::with_capacity(nx * nz);
@@ -307,17 +311,18 @@ impl ThermalState {
 
             // 6. Advance 3D bulk temperature with generic conservative scalar transport kernel
             if use_implicit {
+                self.temp_scratch.copy_from_slice(&self.temp_c);
                 solve_scalar_implicit_3d(
                     &dims,
                     &flow.bulk_fluid_frac,
-                    &flow.bulk_vel_x,
-                    &flow.bulk_vel_y,
-                    &flow.bulk_vel_z,
+                    &flow.bulk_face_fluxes(),
                     &diffusivity,
+                    &no_outlet,
                     &self.temp_c,
                     &source_rate,
                     dt,
-                    20,
+                    200,
+                    1.0e-9,
                     &mut self.temp_scratch,
                 );
             } else {
@@ -331,10 +336,9 @@ impl ThermalState {
                                 iz,
                                 &dims,
                                 &flow.bulk_fluid_frac,
-                                &flow.bulk_vel_x,
-                                &flow.bulk_vel_y,
-                                &flow.bulk_vel_z,
+                                &flow.bulk_face_fluxes(),
                                 &diffusivity,
+                                &no_outlet,
                                 &self.temp_c,
                                 &source_rate,
                                 dt,

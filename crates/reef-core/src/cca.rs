@@ -173,7 +173,9 @@ impl CcaState {
         let n = self.n_patches;
         let n_bulk = chem.bulk_dims.len();
         let dt_days = dt_s / 86_400.0;
-        let light_mult = light_cfg.photoperiod.intensity_at_hour(hour_of_day);
+        let light_mult = light_cfg
+            .photoperiod
+            .mean_intensity(hour_of_day, dt_s / 3600.0);
 
         // Compute current tank-wide spore source strength per morphotype
         let mut spore_pool = [0.0_f32; N_CCA_MORPHS];
