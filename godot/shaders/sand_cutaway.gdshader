@@ -166,7 +166,9 @@ void fragment() {
 		vec3 view_w = normalize(CAMERA_POSITION_WORLD - wp);
 		float ndotv = clamp(dot(view_w, wn), 0.0, 1.0);
 		float u_len = abs(wn.z) > 0.5 ? 0.60 : 0.40;
-		float corner_dist = min(u_coord, u_len - u_coord);
+		// The cutaway walls meet 8.5 mm inside the glass (sandvis::CUTAWAY_INSET_M), behind the
+		// corner grains: no parallax near that inner corner, where walls are seen edge-on
+		float corner_dist = abs(min(u_coord - 0.0085, u_len - 0.0085 - u_coord));
 		float edge_fade = smoothstep(0.0, 0.012, corner_dist) * smoothstep(0.020, 0.028, wp.y) * smoothstep(0.0, 0.008, v_uv2.x * 0.1);
 		float angle_fade = smoothstep(0.14, 0.52, ndotv);
 		vec3 v_tan = vec3(dot(view_w, t_right), dot(view_w, t_up), max(ndotv, 0.38));
@@ -249,6 +251,8 @@ void fragment() {
 		pebble_col = mix(pebble_col, pebble_col * vec3(0.82, 0.82, 0.80), clamp(v_age, 0.0, 1.0) * 0.6);
 
 		vec3 final_col = pebble_col * shadow_hue * light_profile * mix(0.06, 1.08, crevice_ao) * dome_light;
+		// Near the inner corner the cutaway is only seen through the gaps between corner grains
+		final_col *= mix(0.25, 1.0, smoothstep(0.0, 0.012, corner_dist));
 
 		ALBEDO = final_col;
 		EMISSION = final_col * mix(0.05, 0.34, top_lip_lit);

@@ -1752,13 +1752,8 @@ fn glass_pebbles(
                     if row == 1 && keep > 0.55 {
                         continue;
                     }
-                    // Front and back rows run into the corners; the side rows stop short of
-                    // them so the two never interpenetrate there
-                    let end = if along_x {
-                        a_long + 0.0012
-                    } else {
-                        crate::sandvis::CUTAWAY_INSET_M + a_long
-                    };
+                    // Both rows stop short of the corners, which get their own grains
+                    let end = CORNER_M + a_long * 0.5;
                     let u = (iu as f32 + 0.5 + ju + 0.5 * row as f32) * STEP;
                     if u < end || u > len - end {
                         continue;
@@ -1810,6 +1805,79 @@ fn glass_pebbles(
                         col.a,
                     ));
                 }
+            }
+        }
+    }
+    corner_pebbles(world, rng, y_floor, transforms, colors, &stain_at);
+}
+
+/// Side of the square column of sand in each glass corner that gets its own grains (m).
+const CORNER_M: f32 = crate::sandvis::CUTAWAY_INSET_M;
+
+/// Grains filling the square sand column in each glass corner: a jittered 3 x 3 per layer,
+/// rounder than the wall grains and turned to any yaw, as grains wedge into a corner.
+fn corner_pebbles(
+    world: &ReefWorld,
+    rng: &mut u32,
+    y_floor: f32,
+    transforms: &mut Vec<Transform3D>,
+    colors: &mut Vec<Color>,
+    stain_at: &dyn Fn(f32, f32, f32) -> f32,
+) {
+    let tank = world.config.dimensions;
+    let field = &world.baked.field;
+    let top = field.bed.plenum_height_m + field.bed.sand_mean_depth_m + 0.03;
+    let corners = [
+        (0.0, 0.0, 1.0f32, 1.0f32),
+        (tank.length_x, 0.0, -1.0, 1.0),
+        (0.0, tank.depth_z, 1.0, -1.0),
+        (tank.length_x, tank.depth_z, -1.0, -1.0),
+    ];
+    const STEP_Y: f32 = 0.0036;
+    let ny = ((top - y_floor) / STEP_Y) as usize;
+    for (cx, cz, sx_dir, sz_dir) in corners {
+        for jy in 0..ny {
+            for cell in 0..9 {
+                let base_r = (0.00125 + next_rand(rng).powf(1.55) * 0.00295).min(0.0019);
+                let a = base_r * (1.0 + next_rand(rng) * 0.35);
+                let b = base_r * (0.85 + next_rand(rng) * 0.3);
+                let h = base_r * (0.62 + next_rand(rng) * 0.36);
+                let yaw = next_rand(rng) * std::f32::consts::TAU;
+                let roll = (next_rand(rng) - 0.5) * 1.0;
+                let tone = 0.86 + next_rand(rng) * 0.22;
+                let c_pick = next_rand(rng);
+                let third = CORNER_M / 3.0;
+                let du = (cell % 3) as f32 * third + 0.5 * third + (next_rand(rng) - 0.5) * 0.0012;
+                let dv = (cell / 3) as f32 * third + 0.5 * third + (next_rand(rng) - 0.5) * 0.0012;
+                let reach = 0.0012 + a.max(b);
+                let x = cx + sx_dir * du.max(reach);
+                let z = cz + sz_dir * dv.max(reach);
+                let y = y_floor + (jy as f32 + 0.5 + (next_rand(rng) - 0.5) * 0.8) * STEP_Y;
+                let ys = world.sand.height_at(x, z);
+                if y - h * 0.4 > ys || y - h < y_floor - 0.0005 {
+                    continue;
+                }
+                if field.eval_rock_sdf([x, y, z]) < 0.0005 {
+                    continue;
+                }
+                let rot = Basis::from_euler(EulerOrder::YXZ, Vector3::new(0.0, yaw, 0.0))
+                    * Basis::from_axis_angle(Vector3::RIGHT, roll);
+                let scaled = rot * Basis::from_scale(Vector3::new(a, h, b));
+                let col = if c_pick > 0.975 {
+                    Color::from_rgba(0.40 * tone, 0.28 * tone, 0.19 * tone, 1.0)
+                } else if c_pick > 0.80 {
+                    Color::from_rgba(0.54 * tone, 0.51 * tone, 0.43 * tone, 0.0)
+                } else {
+                    Color::from_rgba(0.66 * tone, 0.62 * tone, 0.52 * tone, 0.0)
+                };
+                let dark = 1.0 - stain_at(x, y, z);
+                transforms.push(Transform3D::new(scaled, Vector3::new(x, y, z)));
+                colors.push(Color::from_rgba(
+                    col.r * dark,
+                    col.g * dark,
+                    col.b * dark,
+                    col.a,
+                ));
             }
         }
     }
