@@ -114,10 +114,13 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         || ck.darcy.dims != ck.sand_chem.dims
     {
         return Err(invalid(
-            "The .reef checkpoint does not match the aquascape rebuilt from its config",
+            "The .reef checkpoint does not match the aquascape rebuilt from its config \
+             (saves made before floating rock fragments were removed need a new tank)",
         ));
     }
 
+    let mut ecology = ck.ecology;
+    ecology.refresh_walkable(&baked);
     Ok(ReefWorld {
         config,
         baked,
@@ -128,7 +131,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         sand_chem: ck.sand_chem,
         bulk_chem: ck.bulk_chem,
         cca: ck.cca,
-        ecology: ck.ecology,
+        ecology,
         sim_time_s: ck.sim_time_s,
         start_hour_of_day: ck.start_hour_of_day,
     })

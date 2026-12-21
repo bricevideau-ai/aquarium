@@ -68,6 +68,140 @@ pub struct AquascapeField {
     pub pieces: Vec<RockPiece>,
     /// Precomputed world-space AABBs `[min_x, min_y, min_z, max_x, max_y, max_z]` per piece.
     piece_aabbs: Vec<[f32; 6]>,
+    /// Which rock is connected to the sand bed; rock that is not (floating fragments cut off by
+    /// cave carving, or pieces stacked out of contact) is removed from the field.
+    support: Option<SupportGrid>,
+}
+
+/// Voxel labels of the rock: fluid, rock connected to the sand bed, or detached rock.
+#[derive(Clone, Debug)]
+struct SupportGrid {
+    origin: [f32; 3],
+    h: f32,
+    n: [usize; 3],
+    /// 0 = no rock, 1 = rock resting on the bed (directly or through other rock), 2 = detached.
+    label: Vec<u8>,
+}
+
+impl SupportGrid {
+    /// Rock voxel size used for the connectivity check (m).
+    const H: f32 = 0.004;
+
+    #[inline]
+    fn idx(&self, i: usize, j: usize, k: usize) -> usize {
+        (k * self.n[1] + j) * self.n[0] + i
+    }
+
+    fn build(field: &AquascapeField) -> Option<Self> {
+        if field.pieces.is_empty() {
+            return None;
+        }
+        let h = Self::H;
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        for bb in &field.piece_aabbs {
+            for a in 0..3 {
+                lo[a] = lo[a].min(bb[a]);
+                hi[a] = hi[a].max(bb[a + 3]);
+            }
+        }
+        let tank_hi = [
+            field.tank.length_x,
+            field.tank.water_surface_y,
+            field.tank.depth_z,
+        ];
+        for a in 0..3 {
+            lo[a] = lo[a].max(0.0) - h;
+            hi[a] = hi[a].min(tank_hi[a]) + h;
+        }
+        let n = [
+            ((hi[0] - lo[0]) / h).ceil() as usize + 1,
+            ((hi[1] - lo[1]) / h).ceil() as usize + 1,
+            ((hi[2] - lo[2]) / h).ceil() as usize + 1,
+        ];
+        let mut grid = Self {
+            origin: lo,
+            h,
+            n,
+            label: vec![0; n[0] * n[1] * n[2]],
+        };
+        let mut stack = Vec::new();
+        for k in 0..n[2] {
+            let z = lo[2] + k as f32 * h;
+            for i in 0..n[0] {
+                let x = lo[0] + i as f32 * h;
+                let ys = field.sand_height(x, z);
+                for j in 0..n[1] {
+                    let y = lo[1] + j as f32 * h;
+                    if field.eval_rock_sdf_raw([x, y, z]) <= 0.0 {
+                        let id = grid.idx(i, j, k);
+                        // Rock at or below the sand surface rests on the bed.
+                        if y <= ys + 0.5 * h {
+                            grid.label[id] = 1;
+                            stack.push((i, j, k));
+                        } else {
+                            grid.label[id] = 2;
+                        }
+                    }
+                }
+            }
+        }
+        // Flood the "supported" label through touching rock voxels (faces, edges and corners).
+        while let Some((i, j, k)) = stack.pop() {
+            for c in 0..27 {
+                let (di, dj, dk) = (c % 3, (c / 3) % 3, c / 9);
+                let (a, b, cz) = (
+                    (i + di).wrapping_sub(1),
+                    (j + dj).wrapping_sub(1),
+                    (k + dk).wrapping_sub(1),
+                );
+                if a < n[0] && b < n[1] && cz < n[2] {
+                    let id = grid.idx(a, b, cz);
+                    if grid.label[id] == 2 {
+                        grid.label[id] = 1;
+                        stack.push((a, b, cz));
+                    }
+                }
+            }
+        }
+        if grid.label.iter().any(|&l| l == 2) {
+            Some(grid)
+        } else {
+            None
+        }
+    }
+
+    /// True when `p` lies in detached rock (and in no supported rock voxel around it).
+    #[inline]
+    fn is_detached(&self, p: [f32; 3]) -> bool {
+        let f = [
+            (p[0] - self.origin[0]) / self.h,
+            (p[1] - self.origin[1]) / self.h,
+            (p[2] - self.origin[2]) / self.h,
+        ];
+        if f.iter().any(|&v| v < 0.0) {
+            return false;
+        }
+        let b = [f[0] as usize, f[1] as usize, f[2] as usize];
+        let mut detached = false;
+        for c in 0..8 {
+            let (i, j, k) = (b[0] + (c & 1), b[1] + ((c >> 1) & 1), b[2] + ((c >> 2) & 1));
+            if i >= self.n[0] || j >= self.n[1] || k >= self.n[2] {
+                continue;
+            }
+            match self.label[self.idx(i, j, k)] {
+                1 => return false,
+                2 => detached = true,
+                _ => {}
+            }
+        }
+        detached
+    }
+
+    /// Volume of detached rock voxels (m^3), for diagnostics and tests.
+    fn detached_volume(&self) -> f32 {
+        self.label.iter().filter(|&&l| l == 2).count() as f32 * self.h.powi(3)
+    }
 }
 
 impl AquascapeField {
@@ -127,13 +261,24 @@ impl AquascapeField {
                 ]
             })
             .collect();
-        Self {
+        let mut field = Self {
             tank,
             bed,
             seed,
             pieces,
             piece_aabbs,
-        }
+            support: None,
+        };
+        field.support = SupportGrid::build(&field);
+        field
+    }
+
+    /// Volume of rock (m^3) that the SDF composition left unconnected to the sand bed and that
+    /// is therefore removed. Zero when every fragment rests on the bed.
+    pub fn detached_rock_volume(&self) -> f32 {
+        self.support
+            .as_ref()
+            .map_or(0.0, SupportGrid::detached_volume)
     }
 
     /// Mean sand surface height `y_sand(x, z)` in meters.
@@ -262,7 +407,17 @@ impl AquascapeField {
     }
 
     /// Evaluate combined signed distance to all live-rock pieces (negative = inside solid rock).
+    /// Rock that does not rest on the sand bed, directly or through other rock, is left out.
     pub fn eval_rock_sdf(&self, p: [f32; 3]) -> f32 {
+        let d = self.eval_rock_sdf_raw(p);
+        match &self.support {
+            Some(g) if d < g.h && g.is_detached(p) => d.abs().max(0.5 * g.h),
+            _ => d,
+        }
+    }
+
+    /// Signed distance of the composed pieces before floating fragments are removed.
+    fn eval_rock_sdf_raw(&self, p: [f32; 3]) -> f32 {
         let mut best_global = 1e6_f32;
         // Group smooth-min by cluster_id (small count: typically 1..4 clusters)
         let mut cluster_d = [1e6_f32; 8];
@@ -662,4 +817,54 @@ pub fn generate_preset_pieces(
     }
 
     pieces
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detached_rock_is_removed_from_the_field() {
+        let presets = [
+            AquascapePreset::CentralBommie,
+            AquascapePreset::TwinIslandCanyon,
+            AquascapePreset::ReefSlopeLedge,
+        ];
+        for preset in presets {
+            for seed in [1u64, 7, 42] {
+                let cfg = AquascapeConfig {
+                    preset,
+                    seed,
+                    ..Default::default()
+                };
+                let field = AquascapeField::from_config(
+                    TankDimensions::default(),
+                    JaubertBedConfig::default(),
+                    &cfg,
+                );
+                let Some(g) = &field.support else { continue };
+                let mut checked = 0;
+                for k in 0..g.n[2] {
+                    for j in 0..g.n[1] {
+                        for i in 0..g.n[0] {
+                            if g.label[g.idx(i, j, k)] != 2 {
+                                continue;
+                            }
+                            let p = [
+                                g.origin[0] + i as f32 * g.h,
+                                g.origin[1] + j as f32 * g.h,
+                                g.origin[2] + k as f32 * g.h,
+                            ];
+                            assert!(field.eval_rock_sdf(p) > 0.0, "detached rock kept at {p:?}");
+                            checked += 1;
+                        }
+                    }
+                }
+                println!(
+                    "{preset:?} seed {seed}: removed {:.1} cm^3 of floating rock ({checked} voxels)",
+                    field.detached_rock_volume() * 1e6
+                );
+            }
+        }
+    }
 }

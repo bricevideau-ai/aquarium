@@ -439,7 +439,60 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
         }
     }
     smooth_and_renormal(&mut mesh, 2);
+    drop_floating_fragments(&mut mesh, field, ds);
     mesh
+}
+
+/// Remove mesh pieces that touch neither the sand nor other rock: erosion detail can pinch off
+/// millimetre crumbs that would otherwise hang in the water.
+fn drop_floating_fragments(mesh: &mut ProcMesh, field: &AquascapeField, cell_m: f32) {
+    let n = mesh.positions.len();
+    let mut parent: Vec<u32> = (0..n as u32).collect();
+    fn find(p: &mut [u32], mut i: u32) -> u32 {
+        while p[i as usize] != i {
+            p[i as usize] = p[p[i as usize] as usize];
+            i = p[i as usize];
+        }
+        i
+    }
+    fn union(p: &mut [u32], a: u32, b: u32) {
+        let (ra, rb) = (find(p, a), find(p, b));
+        if ra != rb {
+            p[rb as usize] = ra;
+        }
+    }
+    // Weld coincident vertices (brick seams) so pieces split only where the surface does.
+    let q = 1.0 / (cell_m * 0.05);
+    let mut welded = std::collections::HashMap::with_capacity(n);
+    for (i, p) in mesh.positions.iter().enumerate() {
+        let key = [
+            (p[0] * q).round() as i32,
+            (p[1] * q).round() as i32,
+            (p[2] * q).round() as i32,
+        ];
+        let first = *welded.entry(key).or_insert(i as u32);
+        union(&mut parent, first, i as u32);
+    }
+    for t in mesh.indices.chunks(3) {
+        union(&mut parent, t[0], t[1]);
+        union(&mut parent, t[0], t[2]);
+    }
+    let mut lowest_gap = vec![f32::MAX; n];
+    for i in 0..n {
+        let r = find(&mut parent, i as u32) as usize;
+        let p = mesh.positions[i];
+        let gap = p[1] - field.sand_height(p[0], p[2]);
+        lowest_gap[r] = lowest_gap[r].min(gap);
+    }
+    let rest_gap = 2.0 * cell_m;
+    let mut kept = Vec::with_capacity(mesh.indices.len());
+    for t in mesh.indices.chunks(3) {
+        let r = find(&mut parent, t[0]) as usize;
+        if lowest_gap[r] <= rest_gap {
+            kept.extend_from_slice(t);
+        }
+    }
+    mesh.indices = kept;
 }
 
 /// Taubin (λ|μ) smoothing to take the grid staircase off carved hole rims without shrinking
@@ -563,5 +616,65 @@ mod tests {
             worst < 0.0055,
             "visual surface strays {worst} m from the simulated rock"
         );
+    }
+
+    #[test]
+    fn visual_rock_has_no_floating_fragments() {
+        let field = AquascapeField::from_config(
+            TankDimensions::default(),
+            JaubertBedConfig::default(),
+            &AquascapeConfig::default(),
+        );
+        let opts = VisualRockOptions {
+            cell_m: 0.003,
+            ..Default::default()
+        };
+        let mesh = build_visual_rock_mesh(&field, &opts);
+        let n = mesh.positions.len();
+        let mut parent: Vec<usize> = (0..n).collect();
+        fn find(p: &mut [usize], mut i: usize) -> usize {
+            while p[i] != i {
+                p[i] = p[p[i]];
+                i = p[i];
+            }
+            i
+        }
+        let mut welded = std::collections::HashMap::new();
+        for (i, p) in mesh.positions.iter().enumerate() {
+            let key = [
+                (p[0] * 1e4) as i32,
+                (p[1] * 1e4) as i32,
+                (p[2] * 1e4) as i32,
+            ];
+            let first = *welded.entry(key).or_insert(i);
+            let (a, b) = (find(&mut parent, first), find(&mut parent, i));
+            parent[b] = a;
+        }
+        for t in mesh.indices.chunks(3) {
+            let a = find(&mut parent, t[0] as usize);
+            for &v in &t[1..] {
+                let b = find(&mut parent, v as usize);
+                parent[b] = a;
+            }
+        }
+        // Lowest point of each connected piece of the mesh, relative to the sand under it.
+        let mut used = vec![false; n];
+        for &v in &mesh.indices {
+            used[v as usize] = true;
+        }
+        let mut lowest = std::collections::HashMap::new();
+        for (i, p) in mesh.positions.iter().enumerate() {
+            if !used[i] {
+                continue;
+            }
+            let r = find(&mut parent, i);
+            let gap = p[1] - field.sand_height(p[0], p[2]);
+            let e = lowest.entry(r).or_insert((f32::MAX, 0usize));
+            e.0 = e.0.min(gap);
+            e.1 += 1;
+        }
+        let floating: Vec<_> = lowest.values().filter(|(gap, _)| *gap > 0.0061).collect();
+        println!("{} mesh pieces, floating: {:?}", lowest.len(), floating);
+        assert!(floating.is_empty(), "floating rock fragments: {floating:?}");
     }
 }
