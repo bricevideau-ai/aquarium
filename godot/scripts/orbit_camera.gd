@@ -11,6 +11,8 @@ var _dragging_orbit := false
 var _dragging_pan := false
 
 func _ready() -> void:
+	# Close enough to inspect snails and rock pores
+	near = 0.004
 	_update_transform()
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -23,10 +25,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			_dragging_pan = event.pressed
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
-			distance = clamp(distance * 0.9, 0.20, 3.0)
+			distance = clamp(distance * 0.9, 0.03, 3.0)
 			_update_transform()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
-			distance = clamp(distance * 1.1, 0.20, 3.0)
+			distance = clamp(distance * 1.1, 0.03, 3.0)
 			_update_transform()
 	elif event is InputEventMouseMotion:
 		if _dragging_orbit:

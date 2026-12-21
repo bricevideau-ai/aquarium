@@ -10,6 +10,9 @@ varying vec3 v_world_pos;
 varying vec3 v_world_norm;
 varying vec3 v_color;
 varying vec4 v_eco;
+varying vec3 v_local;
+varying float v_kind;
+varying float v_seed;
 
 float hash31(vec3 p) {
 	p = fract(p * 0.1031);
@@ -67,7 +70,46 @@ float liquid_caustic(vec2 uv, float t) {
 	return pow(clamp(1.0 - ridge * 2.35, 0.0, 1.0), 3.4);
 }
 
+vec3 hash3i(float n) {
+	return fract(sin(vec3(n * 12.9898, n * 78.233, n * 37.719)) * 43758.5453);
+}
+
+// Radius of a fractured, water-worn grain along unit direction `d`: a convex polytope cut by
+// six random fracture planes, partly rounded off by tumbling, with a little lumpiness.
+float grain_radius(vec3 d, float seed) {
+	float r = 1.25;
+	for (int k = 0; k < 6; k++) {
+		vec3 h = hash3i(seed * 7.13 + float(k) * 1.618);
+		vec3 n = normalize(h * 2.0 - 1.0 + vec3(0.0001));
+		float o = mix(0.55, 0.92, fract(h.x * 13.7 + h.z));
+		float c = dot(d, n);
+		if (c > 0.02) {
+			r = min(r, o / c);
+		}
+	}
+	float wear = mix(0.08, 0.38, fract(seed * 0.3183));
+	r = mix(min(r, 1.0), 0.85, wear);
+	return r * (1.0 + 0.07 * (noise3(d * 2.7 + seed) - 0.5));
+}
+
 void vertex() {
+	v_seed = float(INSTANCE_ID) * 0.6180339 + 3.0;
+	vec3 d = normalize(VERTEX);
+	vec3 t1 = normalize(cross(d, abs(d.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+	vec3 t2 = cross(d, t1);
+	float e = 0.03;
+	vec3 p0 = d * grain_radius(d, v_seed);
+	vec3 d1 = normalize(d + t1 * e);
+	vec3 d2 = normalize(d + t2 * e);
+	vec3 p1 = d1 * grain_radius(d1, v_seed);
+	vec3 p2 = d2 * grain_radius(d2, v_seed);
+	VERTEX = p0;
+	NORMAL = normalize(cross(p1 - p0, p2 - p0));
+	if (dot(NORMAL, d) < 0.0) {
+		NORMAL = -NORMAL;
+	}
+	v_local = p0;
+	v_kind = COLOR.a;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_norm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	v_color = COLOR.rgb;
@@ -78,10 +120,23 @@ void fragment() {
 	vec3 wp = v_world_pos;
 	vec3 wn = normalize(v_world_norm);
 
-	// Subtle porous coral-skeleton micro-pits on each real 3D tumbled aragonite pebble
-	float micro = noise3(wp * 680.0);
-	float pits = smoothstep(0.20, 0.44, noise3(wp * 420.0));
-	vec3 col = v_color * mix(0.84, 1.06, micro * 0.5 + pits * 0.5);
+	// Porous coral skeleton: corallite pits and micro-grain, in grain space so they stay put
+	vec3 lp = v_local * 3.0 + v_seed;
+	float micro = noise3(lp * 6.0);
+	float pits = smoothstep(0.20, 0.44, noise3(lp * 3.2));
+	// Corallite pores: small dark pits scattered over the grain
+	float pore = smoothstep(0.78, 0.9, noise3(lp * 9.0)) * smoothstep(0.4, 0.7, noise3(lp * 1.7)) * 0.35;
+	vec3 col = v_color * mix(0.80, 1.06, micro * 0.5 + pits * 0.5) * (1.0 - pore);
+	float rough_kind = 0.0;
+	if (v_kind > 0.75) {
+		// Shell fragment: banded brown, smoother and glossier
+		float band = 0.5 + 0.5 * sin(v_local.x * 9.0 + noise3(lp) * 2.0);
+		col = mix(col, vec3(0.70, 0.62, 0.50), band * 0.55);
+		rough_kind = -0.3;
+	} else if (v_kind > 0.25) {
+		// Coralline-encrusted fragment: pink with chalky speckles
+		col = mix(col, vec3(0.62, 0.55, 0.52), smoothstep(0.6, 0.8, noise3(lp * 5.0)) * 0.5);
+	}
 
 	// Phase 3 living benthic films on real 3D coral pebbles (golden diatoms, red dead-zone cyano, organic detritus)
 	float up_face = smoothstep(-0.10, 0.65, wn.y);
@@ -121,9 +176,9 @@ void fragment() {
 
 	// Subtle translucent aragonite bounce so undersides stay warm cream while preserving crisp 3D shadows & caustics!
 	float sss_warm = mix(0.025, 0.065, smoothstep(-0.3, 0.8, wn.y)) * light_intensity;
-	ALBEDO = col * 0.86;
+	ALBEDO = col * 0.80;
 	EMISSION = col * sss_warm + caustic_add * 0.44 * (col + vec3(0.05, 0.08, 0.10));
-	ROUGHNESS = mix(0.76, 0.48, pits); // smooth wet tumbled carbonate surface!
+	ROUGHNESS = clamp(mix(0.80, 0.58, pits) + rough_kind, 0.15, 1.0);
 	SPECULAR = 0.40;
 	METALLIC = 0.0;
 }

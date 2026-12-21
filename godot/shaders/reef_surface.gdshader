@@ -13,6 +13,7 @@ varying vec3 v_color;
 varying vec2 v_uv;
 varying vec2 v_uv2;
 varying vec4 v_eco;
+varying float v_cavity;
 
 float hash31(vec3 p) {
 	p = fract(p * 0.1031);
@@ -265,6 +266,7 @@ void vertex() {
 	v_uv = UV;
 	v_uv2 = UV2;
 	v_eco = CUSTOM0;
+	v_cavity = CUSTOM1.r;
 }
 
 void fragment() {
@@ -274,7 +276,7 @@ void fragment() {
 		ROUGHNESS = 0.85;
 		METALLIC = 0.0;
 	} else {
-		float mat_id = v_uv.x * 5.0; // 0 = LiveRock, 1 = SandTop, >=2 = BackGlass
+		float mat_id = v_uv.x * 5.0; // 0 = LiveRock (0.6 = fine visual rock), 1 = SandTop, >=2 = BackGlass
 		float cca_tot = clamp(v_uv.y, 0.0, 1.0);
 		float par_norm = clamp(v_uv2.x, 0.0, 1.5);
 		float cca_health = clamp(v_uv2.y, 0.0, 1.0);
@@ -286,7 +288,7 @@ void fragment() {
 		float bump_h = 0.0;
 		float bump_scale = 0.0055;
 
-		if (mat_id < 0.5) {
+		if (mat_id < 0.8) {
 			// --- 1. BOTRYOIDAL FOSSILIZED CORAL LIVE ROCK (dual-scale 3D gradient: rounded bulbs + 0.3mm grit!) ---
 			float h_bulb = coral_bulb_macro(wp);
 			float eps_b = 0.0018;
@@ -304,8 +306,16 @@ void fragment() {
 				coral_micro_grit(wp + vec3(0.0, 0.0, eps_g)) - h_grit
 			) / eps_g;
 
+			// The fine visual rock (mat 0.6) carries knobs and bore holes in its geometry: drop the
+			// shader-only coral lobes there and add sub-millimetre pores instead.
+			float vis = step(0.5, mat_id);
+			h_bulb = mix(h_bulb, 0.55, vis);
+			vec3 pore = voronoi3(wp * 700.0);
+			// Sub-millimetre pits too small for the mesh: soft, irregular, in clusters
+			float pore_pit = (1.0 - smoothstep(0.04, 0.24, pore.x)) * vis * step(0.55, pore.z) * smoothstep(0.45, 0.75, noise3(wp * 140.0)) * 0.6;
+			h_grit = h_grit - pore_pit * 0.8;
 			// Combine bold rounded coral-lobe normals + razor-sharp porous aragonite micro-crunch
-			vec3 grad_comb = grad_b * 0.011 + grad_g * 0.0016;
+			vec3 grad_comb = grad_b * 0.011 * (1.0 - vis) + grad_g * 0.0016;
 			vec3 grad_t = grad_comb - wn * dot(grad_comb, wn);
 			vec3 rock_norm_w = normalize(wn - clamp(grad_t, vec3(-0.75), vec3(0.75)));
 			NORMAL = normalize((VIEW_MATRIX * vec4(rock_norm_w, 0.0)).xyz);
@@ -321,9 +331,9 @@ void fragment() {
 			float overhang_ao = mix(0.45, 1.05, smoothstep(-0.65, 0.55, wn.y));
 
 			// Warm golden-ochre / weathered bone-ivory / deep chocolate-umber fossil coral palette
-			vec3 ridge_cream = vec3(0.42, 0.35, 0.23);
-			vec3 ochre_mid = vec3(0.22, 0.16, 0.095);
-			vec3 umber_deep = vec3(0.036, 0.024, 0.014);
+			vec3 ridge_cream = mix(vec3(0.42, 0.35, 0.23), vec3(0.56, 0.45, 0.30), vis);
+			vec3 ochre_mid = mix(vec3(0.22, 0.16, 0.095), vec3(0.36, 0.27, 0.16), vis);
+			vec3 umber_deep = mix(vec3(0.036, 0.024, 0.014), vec3(0.12, 0.10, 0.075), vis);
 			vec3 rock_col = mix(ochre_mid, ridge_cream, smoothstep(0.20, 0.78, h0 * 0.65 + n_macro * 0.35));
 
 			// Subtle sunlit golden-olive / moss biofilm patina nestled in porous hollows
@@ -383,7 +393,9 @@ void fragment() {
 
 			// Gritty micro-texture + smooth bulbous valley AO + overhang depth
 			float micro_ao = mix(0.68, 1.12, n_micro * 0.55 + n_grit * 0.45) * mix(0.35, 1.06, crevice_ao) * overhang_ao;
-			base_albedo = col * micro_ao;
+			// Cavity occlusion baked from the fine distance field (bore holes, knob gaps)
+			float cav = mix(1.0, smoothstep(0.05, 0.95, v_cavity), vis);
+			base_albedo = col * micro_ao * (1.0 - pore_pit * 0.6) * mix(0.25, 1.0, cav);
 			rough = clamp(0.95 + (n_grit - 0.5) * 0.06, 0.88, 0.99);
 
 			// --- 2b. PHASE 3 LIVING BENTHIC ECOLOGY ON LIVE ROCK (Diatoms, Green Turf, Red Cyano, Detritus) ---
@@ -582,6 +594,6 @@ void fragment() {
 		EMISSION = caustic_add * 0.46 * (final_albedo + vec3(0.06, 0.09, 0.12));
 		ROUGHNESS = clamp(rough, 0.08, 0.98);
 		METALLIC = 0.0;
-		SPECULAR = mat_id < 0.5 ? 0.07 : 0.28;
+		SPECULAR = mat_id < 0.8 ? 0.07 : 0.28;
 	}
 }

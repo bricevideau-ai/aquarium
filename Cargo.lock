@@ -459,6 +459,7 @@ dependencies = [
 name = "reef-procgen"
 version = "0.1.0"
 dependencies = [
+ "rayon",
  "reef-kernels",
  "serde",
 ]

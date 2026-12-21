@@ -57,3 +57,14 @@ godot --path godot
 *(Or open `godot/project.godot` in Godot 4 (`4.6+`) and press Play `F5`.)*
 
 The simulation runs on a background thread, so the viewer stays responsive while it builds a tank, re-solves the flow or fast-forwards days. **Save** and **Load** in the HUD write and read a full checkpoint at `user://tank.reef`.
+
+#### Procedural visuals
+
+Everything drawn is generated, with render-only detail kept separate from what the simulation uses (`reef-procgen`: `shell`, `snail`, `visual_rock`):
+
+- **Snail shells** grow as a generating curve swept along a logarithmic helico-spiral (Raup / Cortie model as written up by Picado), with spiral cords, Gaussian beads, axial ribs, varices and an oblique, thickened lip. Their colour patterns are the space-time record of a reaction-diffusion (Barkley excitable) medium running along the growing lip (Meinhardt, *The Algorithmic Beauty of Sea Shells*), which writes the oblique flames and chevrons of trochids. Each species has four individuals in its pigment atlas, plus per-snail colour jitter and algal fouling. Bodies have the foot, head, cephalic and epipodial tentacles, eyes and operculum.
+- **Live rock** is re-meshed at 1.6 mm from the simulation's rock field plus erosion (solution cavities, sponge/worm bore holes, knobs, roughness), with cavity occlusion baked from the distance field. It stays within ~5 mm of the 5 mm simulation surface, so snails still sit on it; its ecology colours come from the nearest simulation patch.
+- **Sand grains** are fractured and partly tumbled per instance in the shader (six random fracture planes), with corallite pores, coralline fragments and shell bits.
+- **Water**: overhead LED lighting, AgX tonemapping and an in-tank fog volume for depth haze and light shafts.
+
+`godot --path godot res://scenes/shell_gallery.tscn` opens a close-up gallery of the snails (`-- --view 1` Trochus, `2` / `6` Cerith, `4` side, `5` from below). In the main viewer, `-- --view tx,ty,tz,distance,yaw,pitch` places the camera, and the scroll wheel now zooms in to 3 cm.

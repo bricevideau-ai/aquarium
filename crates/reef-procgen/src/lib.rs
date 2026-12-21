@@ -9,3 +9,12 @@ pub use config::{
     AquascapeConfig, AquascapePreset, JaubertBedConfig, RockArchetype, RockPiece, TankDimensions,
 };
 pub use surface_nets::{bake_aquascape, BakedAquascape, SurfaceMesh, SurfacePatchGraph};
+
+// Render-only generators (viewer meshes; the simulation never reads these)
+#[allow(clippy::needless_range_loop)]
+pub mod proc_mesh;
+#[allow(clippy::needless_range_loop)]
+pub mod shell;
+#[allow(clippy::needless_range_loop)]
+pub mod snail;
+pub mod visual_rock;

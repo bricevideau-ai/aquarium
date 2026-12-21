@@ -8,3 +8,4 @@ description = "Composable SDF procedural Indo-Pacific live-rock aquascape and Su
 [dependencies]
 reef-kernels.workspace = true
 serde.workspace = true
+rayon.workspace = true
