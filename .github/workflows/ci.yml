@@ -26,5 +26,22 @@ jobs:
         run: cargo clippy --workspace --all-targets
       - name: Run workspace unit & physics tests
         run: cargo test --workspace
-      - name: Run release headless physics verification
-        run: cargo run --release -p reef-cli -- verify
+
+  # The long-horizon scenario suite, split into independent groups that run side by side.
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [jaubert, ecology, clogged]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: verify
+      - name: Release headless verification (${{ matrix.group }})
+        run: cargo run --release -p reef-cli -- verify --group ${{ matrix.group }}
+      - name: Aquascape presets
+        if: matrix.group == 'clogged'
+        run: cargo run --release -p reef-cli -- verify --group presets
