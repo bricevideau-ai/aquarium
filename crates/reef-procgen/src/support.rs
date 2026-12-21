@@ -7,9 +7,11 @@
 //! then detached: on screen it reads as a rock floating in the water.
 
 /// Node labels.
-pub(crate) const NOT_CORE: u8 = 0;
+pub(crate) const NOT_ROCK: u8 = 0;
 pub(crate) const SUPPORTED: u8 = 1;
 pub(crate) const DETACHED: u8 = 2;
+/// Rock that is not core (the outer skin, and necks thinner than the core depth).
+pub(crate) const SKIN: u8 = 3;
 
 /// Node index on an `n[0] x n[1] x n[2]` grid, x fastest.
 #[inline]
@@ -17,102 +19,85 @@ pub(crate) fn node_index(n: [usize; 3], i: usize, j: usize, k: usize) -> usize {
     (k * n[1] + j) * n[0] + i
 }
 
+/// Face neighbours of node `id`.
+#[inline]
+fn neighbours(n: [usize; 3], id: usize) -> impl Iterator<Item = usize> {
+    let sz = n[0] * n[1];
+    let (i, j, k) = (id % n[0], (id / n[0]) % n[1], id / sz);
+    [
+        (i > 0).then(|| id - 1),
+        (i + 1 < n[0]).then(|| id + 1),
+        (j > 0).then(|| id - n[0]),
+        (j + 1 < n[1]).then(|| id + n[0]),
+        (k > 0).then(|| id - sz),
+        (k + 1 < n[2]).then(|| id + sz),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 /// Flood `SUPPORTED` from the seeds through face-adjacent `DETACHED` core nodes. `label` holds
-/// `NOT_CORE`, `SUPPORTED` (core resting on the bed) or `DETACHED` (other core) on entry.
-/// Returns the removal mask, `None` when every core node is supported: a node is removed when
-/// detached core lies within `reach` nodes of it (per axis) and supported core does not, which
-/// covers the skin and the neck around a detached core.
-pub(crate) fn detached_removal_mask(
-    n: [usize; 3],
-    label: &mut [u8],
-    reach: isize,
-) -> Option<Vec<bool>> {
+/// `NOT_ROCK`, `SKIN`, `SUPPORTED` (core resting on the bed) or `DETACHED` (other core) on
+/// entry. Returns the removal mask, `None` when every core node is supported. Every rock node
+/// goes with the core it is nearest to through the rock (a breadth-first search from all core
+/// at once), so a detached lobe is cut at its neck, skin included, without leaving shells.
+/// Skin that no core reaches (thin flakes) is kept.
+pub(crate) fn detached_removal_mask(n: [usize; 3], label: &mut [u8]) -> Option<Vec<bool>> {
     let mut stack: Vec<usize> = (0..label.len())
         .filter(|&id| label[id] == SUPPORTED)
         .collect();
-    let (sx, sy) = (1, n[0]);
-    let sz = n[0] * n[1];
     while let Some(id) = stack.pop() {
-        let (i, j, k) = (id % n[0], (id / n[0]) % n[1], id / sz);
-        let mut visit = |q: usize| {
+        for q in neighbours(n, id) {
             if label[q] == DETACHED {
                 label[q] = SUPPORTED;
                 stack.push(q);
             }
-        };
-        if i > 0 {
-            visit(id - sx);
-        }
-        if i + 1 < n[0] {
-            visit(id + sx);
-        }
-        if j > 0 {
-            visit(id - sy);
-        }
-        if j + 1 < n[1] {
-            visit(id + sy);
-        }
-        if k > 0 {
-            visit(id - sz);
-        }
-        if k + 1 < n[2] {
-            visit(id + sz);
         }
     }
     if !label.contains(&DETACHED) {
         return None;
     }
-    let mut near_detached = vec![false; label.len()];
-    for (id, _) in label.iter().enumerate().filter(|(_, &l)| l == DETACHED) {
-        for_reach(n, id, reach, |q| near_detached[q] = true);
-    }
-    let remove = near_detached
+    // Owner of every rock node: the label of the nearest core
+    let mut owner: Vec<u8> = label
         .iter()
-        .enumerate()
-        .map(|(id, &near)| {
-            let mut supported = false;
-            if near {
-                for_reach(n, id, reach, |q| supported |= label[q] == SUPPORTED);
+        .map(|&l| {
+            if l == SUPPORTED || l == DETACHED {
+                l
+            } else {
+                NOT_ROCK
             }
-            near && !supported
         })
         .collect();
-    Some(remove)
-}
-
-/// Call `f` for every node within `r` nodes (per axis) of node `id`.
-fn for_reach(n: [usize; 3], id: usize, r: isize, mut f: impl FnMut(usize)) {
-    let (i, j, k) = (id % n[0], (id / n[0]) % n[1], id / (n[0] * n[1]));
-    for dk in -r..=r {
-        let c = k.wrapping_add_signed(dk);
-        if c >= n[2] {
-            continue;
-        }
-        for dj in -r..=r {
-            let b = j.wrapping_add_signed(dj);
-            if b >= n[1] {
-                continue;
-            }
-            for di in -r..=r {
-                let a = i.wrapping_add_signed(di);
-                if a < n[0] {
-                    f(node_index(n, a, b, c));
+    let mut front: Vec<usize> = (0..label.len())
+        .filter(|&id| owner[id] != NOT_ROCK)
+        .collect();
+    while !front.is_empty() {
+        // Supported core wins ties: it claims first
+        front.sort_by_key(|&id| owner[id] != SUPPORTED);
+        let mut next = Vec::new();
+        for &id in &front {
+            for q in neighbours(n, id) {
+                if label[q] == SKIN && owner[q] == NOT_ROCK {
+                    owner[q] = owner[id];
+                    next.push(q);
                 }
             }
         }
+        front = next;
     }
+    Some(owner.iter().map(|&o| o == DETACHED).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A ball resting on the floor with a second ball hanging off it by a one-node neck that
-    /// is not core: the hanging ball is removed, the resting one is kept.
+    /// A ball resting on the floor with a second ball touching it by skin only: the hanging
+    /// ball is removed, skin included, the resting one is kept.
     #[test]
     fn thin_neck_lobe_is_removed() {
         let n = [30, 16, 12];
-        let mut label = vec![NOT_CORE; n[0] * n[1] * n[2]];
+        let mut label = vec![NOT_ROCK; n[0] * n[1] * n[2]];
         let ball = |c: [f32; 3], r: f32, label: &mut Vec<u8>, l: u8| {
             for k in 0..n[2] {
                 for j in 0..n[1] {
@@ -121,21 +106,25 @@ mod tests {
                             + (j as f32 - c[1]).powi(2)
                             + (k as f32 - c[2]).powi(2))
                         .sqrt();
-                        if d <= r {
-                            label[node_index(n, i, j, k)] = if j == 0 { SUPPORTED } else { l };
+                        let id = node_index(n, i, j, k);
+                        if d <= r - 1.5 {
+                            label[id] = if j == 0 { SUPPORTED } else { l };
+                        } else if d <= r && label[id] == NOT_ROCK {
+                            label[id] = SKIN;
                         }
                     }
                 }
             }
         };
-        ball([8.0, 4.0, 6.0], 4.5, &mut label, DETACHED);
+        ball([8.0, 3.0, 6.0], 4.5, &mut label, DETACHED);
         ball([21.0, 9.0, 6.0], 4.0, &mut label, DETACHED);
-        let remove = detached_removal_mask(n, &mut label, 2).expect("lobe is detached");
-        assert_eq!(label[node_index(n, 8, 4, 6)], SUPPORTED);
+        let remove = detached_removal_mask(n, &mut label).expect("lobe is detached");
+        assert_eq!(label[node_index(n, 8, 3, 6)], SUPPORTED);
         assert_eq!(label[node_index(n, 21, 9, 6)], DETACHED);
         assert!(remove[node_index(n, 21, 9, 6)]);
-        assert!(!remove[node_index(n, 8, 4, 6)]);
-        // Skin just outside the core of the resting ball is kept
-        assert!(!remove[node_index(n, 13, 4, 6)]);
+        assert!(!remove[node_index(n, 8, 3, 6)]);
+        // Skin of the resting ball is kept, skin of the hanging one goes
+        assert!(!remove[node_index(n, 12, 3, 6)]);
+        assert!(remove[node_index(n, 24, 9, 6)]);
     }
 }

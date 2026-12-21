@@ -75,30 +75,28 @@ pub struct AquascapeField {
 }
 
 /// Which rock rests on the sand bed. Connectivity runs through the rock's core (points at
-/// least `CORE` inside it) on a 6-connected grid, so a lobe that hangs off the rest only by a
-/// hair-thin neck, or that merely grazes other rock, counts as detached: it would read as a
-/// rock floating in the water.
+/// least `CORE` inside it, above the sand) on a 6-connected grid, so a lobe that hangs off the
+/// rest by a neck thinner than about `2 CORE`, merely grazes other rock, or stands on a thin
+/// stalk in the sand counts as detached: it would read as a rock floating in the water.
 #[derive(Clone, Debug)]
 struct SupportGrid {
     origin: [f32; 3],
     h: f32,
     n: [usize; 3],
-    /// 0 = not core rock, 1 = core resting on the bed (directly or through other core),
-    /// 2 = detached core.
+    /// `support` labels: not rock, supported core, detached core, skin.
     label: Vec<u8>,
-    /// Nodes whose rock is removed: detached core lies within `REACH` nodes and no supported
-    /// core does (covers the skin and the neck around a detached core).
+    /// Rock nodes that are removed: those nearer (through the rock) to detached core than to
+    /// supported core.
     remove: Vec<bool>,
 }
 
 impl SupportGrid {
     /// Node spacing of the connectivity check (m).
     const H: f32 = 0.002;
-    /// Depth inside the rock that counts as core (m). With `H = 2 CORE` the core balls of
-    /// neighbouring nodes touch, so a chain of core nodes is a solid path through the rock.
-    const CORE: f32 = 0.001;
-    /// Skin reach around core nodes, in nodes.
-    const REACH: isize = 2;
+    /// Depth inside the rock that counts as core (m): lobes held by necks thinner than about
+    /// twice this are cut. A 1-3 cm lobe on a 6 mm stalk still reads as floating, so this is
+    /// well above the node spacing (core balls of neighbouring nodes then overlap).
+    const CORE: f32 = 0.004;
 
     #[inline]
     fn idx(&self, i: usize, j: usize, k: usize) -> usize {
@@ -145,9 +143,14 @@ impl SupportGrid {
                 (0..n[1])
                     .map(|j| {
                         let y = lo[1] + j as f32 * h;
-                        if field.eval_rock_sdf_raw([x, y, z]) > -Self::CORE {
-                            support::NOT_CORE
-                        } else if y <= ys + 0.5 * h {
+                        // Rock below the sand surface does not count: a lobe has to rest on
+                        // the bed with a thick contact, not on a thin stalk buried in it.
+                        let d = field.eval_rock_sdf_raw([x, y, z]).max(ys - 0.002 - y);
+                        if d > 0.0 {
+                            support::NOT_ROCK
+                        } else if d > -Self::CORE {
+                            support::SKIN
+                        } else if y <= ys + Self::CORE + h {
                             support::SUPPORTED
                         } else {
                             support::DETACHED
@@ -156,14 +159,14 @@ impl SupportGrid {
                     .collect()
             })
             .collect();
-        let mut label = vec![support::NOT_CORE; n[0] * n[1] * n[2]];
+        let mut label = vec![support::NOT_ROCK; n[0] * n[1] * n[2]];
         for (c, col) in columns.iter().enumerate() {
             let (i, k) = (c % n[0], c / n[0]);
             for (j, &l) in col.iter().enumerate() {
                 label[support::node_index(n, i, j, k)] = l;
             }
         }
-        let remove = support::detached_removal_mask(n, &mut label, Self::REACH)?;
+        let remove = support::detached_removal_mask(n, &mut label)?;
         Some(Self {
             origin: lo,
             h,
@@ -173,18 +176,31 @@ impl SupportGrid {
         })
     }
 
-    /// True when `p` lies in rock that is removed (nearest node in the removal zone).
+    /// Trilinear weight (0..1) of removed rock around `p`.
     #[inline]
-    fn is_detached(&self, p: [f32; 3]) -> bool {
-        let mut ijk = [0usize; 3];
+    fn removed_weight(&self, p: [f32; 3]) -> f32 {
+        let mut b = [0usize; 3];
+        let mut t = [0.0f32; 3];
         for a in 0..3 {
-            let f = ((p[a] - self.origin[a]) / self.h).round();
-            if f < 0.0 || f as usize >= self.n[a] {
-                return false;
+            let f = (p[a] - self.origin[a]) / self.h;
+            if f < 0.0 || f >= (self.n[a] - 1) as f32 {
+                return 0.0;
             }
-            ijk[a] = f as usize;
+            b[a] = f as usize;
+            t[a] = f - b[a] as f32;
         }
-        self.remove[self.idx(ijk[0], ijk[1], ijk[2])]
+        let mut w = 0.0;
+        for c in 0..8 {
+            let o = [c & 1, (c >> 1) & 1, (c >> 2) & 1];
+            if self.remove[self.idx(b[0] + o[0], b[1] + o[1], b[2] + o[2])] {
+                let mut f = 1.0;
+                for a in 0..3 {
+                    f *= if o[a] == 1 { t[a] } else { 1.0 - t[a] };
+                }
+                w += f;
+            }
+        }
+        w
     }
 
     /// Volume of removed rock nodes (m^3), for diagnostics and tests.
@@ -192,7 +208,7 @@ impl SupportGrid {
         self.label
             .iter()
             .zip(&self.remove)
-            .filter(|(&l, &r)| l == support::DETACHED && r)
+            .filter(|(&l, &r)| l != support::NOT_ROCK && r)
             .count() as f32
             * self.h.powi(3)
     }
@@ -400,12 +416,17 @@ impl AquascapeField {
         base + warp_x * 0.55 + macro_bulbs + coral_buds + strata + caves
     }
 
+    /// How far a fully removed node pushes the rock SDF out (m): more than any lobe is thick.
+    const CUT_PUSH_M: f32 = 0.05;
+
     /// Evaluate combined signed distance to all live-rock pieces (negative = inside solid rock).
     /// Rock that does not rest on the sand bed, directly or through other rock, is left out.
     pub fn eval_rock_sdf(&self, p: [f32; 3]) -> f32 {
         let d = self.eval_rock_sdf_raw(p);
         match &self.support {
-            Some(g) if d < g.h && g.is_detached(p) => d.abs().max(0.5 * g.h),
+            // Push removed rock out smoothly (a cut face along the weight's level set rather
+            // than node-sized steps)
+            Some(g) if d < g.h => d + g.removed_weight(p) * Self::CUT_PUSH_M,
             _ => d,
         }
     }
