@@ -20,9 +20,12 @@ A bottom-up, physically and biologically grounded simulation of a procedurally g
 ### 1. Run Unit & Physics Verification (Headless)
 
 ```bash
-cargo test
-cargo run --release -p reef-cli -- verify
+cargo test                                  # fast unit, conservation & checkpoint tests (~3 min)
+cargo run --release -p reef-cli -- verify   # long-horizon scenarios (~15 min on 4 cores)
+cargo run --release -p reef-cli -- verify --group ecology   # one group: presets, jaubert, clogged, ecology
 ```
+
+CI runs `cargo test` on Ubuntu and Windows and the `verify` groups as parallel Ubuntu jobs.
 
 ### 2. Run a 60-Day Nano Jaubert Simulation & Export SciVis Bundle
 
