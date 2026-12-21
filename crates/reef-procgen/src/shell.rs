@@ -1,0 +1,904 @@
+//! Procedural gastropod shells grown the way real shells grow.
+//!
+//! **Form.** A shell is the surface swept by its aperture outline (the *generating curve*) as it
+//! grows along a logarithmic helico-spiral. We use the Raup (1966) / Cortie (1989) model in the
+//! form given by Picado ("Seashells: the plainness and beauty of their mathematical
+//! description"): at growth angle `θ ≤ 0` (0 = aperture) every length is scaled by
+//! `g(θ) = exp(θ·cot α)`, and the curve centre sits on a cone of half-angle `β` around the
+//! coiling axis. Successive whorls touch when the whorl height along the cone is
+//! `2h = 2(G-1)/(G+1)` with `G = exp(2π cot α)` the size gain per whorl, which is how the
+//! presets below are sized. Sculpture (spiral cords, beads, axial ribs, varices, the Picado
+//! nodule term) displaces the curve along its own normal; it is expressed in units of the
+//! local whorl size, so it grows with the shell.
+//!
+//! **Colour.** Pigment is laid down only at the growing lip, so the colour pattern is the
+//! space-time record of a 1-D reaction-diffusion system running along the lip (Meinhardt,
+//! "The Algorithmic Beauty of Sea Shells"). We run Barkley's excitable medium with sparse
+//! spontaneous pacemakers: travelling pigment waves write oblique lines, colliding waves
+//! annihilate into Λ chevrons and new pacemakers open V's, the flame and zigzag patterns of
+//! trochids and many other shells. Rows of the texture are growth time, columns the position
+//! along the generating curve.
+
+use crate::proc_mesh::*;
+use std::f32::consts::{PI, TAU};
+
+/// Spiral ridge running along the shell (constant position on the generating curve).
+#[derive(Clone, Copy, Debug)]
+pub struct SpiralCord {
+    /// Position on the generating curve (control-point parameter, see [`ShellParams::profile`]).
+    pub u: f32,
+    /// Half-width in control-point units.
+    pub width: f32,
+    /// Height in units of the local whorl half-height.
+    pub height: f32,
+    /// Beads per whorl on this cord (0 = smooth cord).
+    pub beads_per_turn: f32,
+    /// 0..1: how much of the cord height is concentrated in the beads.
+    pub bead_contrast: f32,
+}
+
+/// Parameters of one shell form. Lengths are relative; the mesh is scaled to `size_m`.
+#[derive(Clone, Debug)]
+pub struct ShellParams {
+    /// Number of whorls from apex to aperture.
+    pub turns: f32,
+    /// Size gain per whorl `G` (sets α via `G = exp(2π cot α)`).
+    pub gain_per_turn: f32,
+    /// Spire half-angle β in degrees (half the apical angle).
+    pub spire_half_angle_deg: f32,
+    /// Generating curve control points `(dr, dz)` relative to the curve centre, in units of the
+    /// whorl half-height `h` (radial outward, axial toward the apex). Whorls abut when the upper
+    /// suture is at `(-sin β, cos β)` and the lower at `(sin β, -cos β)`. Closed Catmull-Rom
+    /// loop, control point 0 = upper suture.
+    pub profile: Vec<[f32; 2]>,
+    /// Sampling weight of each profile segment (segment `i` runs from control point `i` to
+    /// `i + 1`): visible faces get more vertices and texels than surfaces hidden inside the
+    /// spire. Missing entries default to 1.
+    pub profile_weights: Vec<f32>,
+    pub cords: Vec<SpiralCord>,
+    /// Axial ribs per whorl and their height (units of `h`), sharpness exponent.
+    pub axial_ribs_per_turn: f32,
+    pub axial_rib_height: f32,
+    pub axial_rib_sharpness: f32,
+    /// Range of the profile (control-point parameter) that carries axial ribs.
+    pub axial_rib_u: [f32; 2],
+    /// Varices (thickened former lips): spacing in whorls and height in units of `h`.
+    pub varix_every_turns: f32,
+    pub varix_height: f32,
+    /// Obliquity of the aperture: how far (radians of growth) the columellar side of the lip
+    /// lags behind the outer lip. 0 = lip in a radial plane.
+    pub lip_obliquity: f32,
+    /// Control-point parameter of the most advanced point of the lip.
+    pub lip_lead_u: f32,
+    /// Outer lip thickening (units of `h`) over the last fraction of a whorl.
+    pub lip_flare: f32,
+    /// Shell wall thickness at the lip (units of `h`).
+    pub wall_thickness: f32,
+    /// Whorls at the apex that stay smooth (protoconch).
+    pub protoconch_turns: f32,
+    /// Largest dimension of the finished shell in metres.
+    pub size_m: f32,
+    /// Samples along the generating curve and along the growth spiral.
+    pub profile_samples: usize,
+    pub growth_samples: usize,
+}
+
+/// Pigment pattern parameters (Barkley excitable medium along the growing lip).
+#[derive(Clone, Debug)]
+pub struct PigmentParams {
+    /// Diffusion of the excitable variable (sets wave speed, so line obliquity).
+    pub diffusion: f32,
+    /// Barkley `a`, `b`, `ε`.
+    pub a: f32,
+    pub b: f32,
+    pub eps: f32,
+    /// Probability per cell per growth row that a resting cell fires spontaneously.
+    pub pacemaker_rate: f32,
+    /// Integration sub-steps per texture row (more = more growth time between rows).
+    pub substeps: usize,
+    /// Per-row persistence of pigment secretion after a wave passes (0 = thin lines, toward 1 =
+    /// broad flames trailing behind each wave).
+    pub trail: f32,
+}
+
+/// Colour scheme of a shell pattern (sRGB 0..1).
+#[derive(Clone, Debug)]
+pub struct ShellPalette {
+    pub ground: [f32; 3],
+    pub ground_alt: [f32; 3],
+    pub pigment: [f32; 3],
+    pub pigment_alt: [f32; 3],
+    /// Dark spiral lines between cords (strength 0..1).
+    pub spiral_line_strength: f32,
+    /// Range of the profile parameter where the pigment pattern is drawn at full strength.
+    pub pattern_u: [f32; 2],
+}
+
+/// A shell species preset: form, pigment model and colours.
+#[derive(Clone, Debug)]
+pub struct ShellSpecies {
+    pub name: &'static str,
+    pub form: ShellParams,
+    pub pigment: PigmentParams,
+    pub palette: ShellPalette,
+}
+
+/// Indo-Pacific top shell as sold for reef tanks (*Trochus* / *Tectus*): straight-sided cone of
+/// ~8 flat whorls with an apical angle near 70°, sharp angulated periphery, flat base with a
+/// pearly aperture nearly in the basal plane, granulose spiral cords and oblique red-brown
+/// flames on cream.
+pub fn trochus() -> ShellSpecies {
+    ShellSpecies {
+        name: "Trochus",
+        form: ShellParams {
+            turns: 8.0,
+            gain_per_turn: 1.30,
+            spire_half_angle_deg: 30.0,
+            // (dr, dz) in units of h from the curve centre: upper suture, flat outer face, keel,
+            // gently convex base running in to a narrow umbilicus, columella, roof (hidden).
+            profile: vec![
+                [-0.50, 0.87],
+                [0.02, 0.04],
+                [0.50, -0.87],
+                [0.56, -0.98],
+                [-0.6, -1.12],
+                [-1.9, -1.22],
+                [-3.3, -1.12],
+                [-3.85, -0.75],
+                [-3.85, 0.4],
+                [-2.4, 0.86],
+                [-1.2, 0.86],
+            ],
+            profile_weights: vec![4.0, 4.0, 3.0, 1.6, 1.4, 1.2, 0.8, 0.25, 0.2, 0.2, 0.2],
+            cords: vec![
+                SpiralCord {
+                    u: 0.15,
+                    width: 0.13,
+                    height: 0.10,
+                    beads_per_turn: 30.0,
+                    bead_contrast: 0.9,
+                },
+                SpiralCord {
+                    u: 0.55,
+                    width: 0.12,
+                    height: 0.07,
+                    beads_per_turn: 36.0,
+                    bead_contrast: 0.85,
+                },
+                SpiralCord {
+                    u: 1.0,
+                    width: 0.12,
+                    height: 0.07,
+                    beads_per_turn: 38.0,
+                    bead_contrast: 0.85,
+                },
+                SpiralCord {
+                    u: 1.45,
+                    width: 0.12,
+                    height: 0.08,
+                    beads_per_turn: 38.0,
+                    bead_contrast: 0.85,
+                },
+                SpiralCord {
+                    u: 2.2,
+                    width: 0.22,
+                    height: 0.12,
+                    beads_per_turn: 24.0,
+                    bead_contrast: 0.6,
+                },
+                SpiralCord {
+                    u: 3.6,
+                    width: 0.07,
+                    height: 0.04,
+                    beads_per_turn: 0.0,
+                    bead_contrast: 0.0,
+                },
+                SpiralCord {
+                    u: 4.0,
+                    width: 0.07,
+                    height: 0.04,
+                    beads_per_turn: 0.0,
+                    bead_contrast: 0.0,
+                },
+                SpiralCord {
+                    u: 4.4,
+                    width: 0.07,
+                    height: 0.04,
+                    beads_per_turn: 0.0,
+                    bead_contrast: 0.0,
+                },
+                SpiralCord {
+                    u: 4.8,
+                    width: 0.07,
+                    height: 0.04,
+                    beads_per_turn: 0.0,
+                    bead_contrast: 0.0,
+                },
+                SpiralCord {
+                    u: 5.2,
+                    width: 0.07,
+                    height: 0.04,
+                    beads_per_turn: 0.0,
+                    bead_contrast: 0.0,
+                },
+                SpiralCord {
+                    u: 5.6,
+                    width: 0.07,
+                    height: 0.03,
+                    beads_per_turn: 0.0,
+                    bead_contrast: 0.0,
+                },
+            ],
+            axial_ribs_per_turn: 0.0,
+            axial_rib_height: 0.0,
+            axial_rib_sharpness: 1.0,
+            axial_rib_u: [0.0, 3.0],
+            varix_every_turns: 0.0,
+            varix_height: 0.0,
+            lip_obliquity: 0.8,
+            lip_lead_u: 2.6,
+            lip_flare: 0.03,
+            wall_thickness: 0.10,
+            protoconch_turns: 1.2,
+            size_m: 0.019,
+            profile_samples: 96,
+            growth_samples: 340,
+        },
+        pigment: PigmentParams {
+            diffusion: 6.0,
+            a: 0.75,
+            b: 0.06,
+            eps: 0.045,
+            pacemaker_rate: 0.0004,
+            substeps: 80,
+            trail: 0.88,
+        },
+        palette: ShellPalette {
+            ground: [0.86, 0.80, 0.69],
+            ground_alt: [0.78, 0.70, 0.58],
+            pigment: [0.50, 0.12, 0.10],
+            pigment_alt: [0.36, 0.25, 0.20],
+            spiral_line_strength: 0.15,
+            pattern_u: [0.0, 3.2],
+        },
+    }
+}
+
+/// Reef-tank cerith (*Cerithium* sp.): tall turreted spire of ~11 convex whorls, a beaded
+/// central spiral cord with weaker cords either side, occasional varices, an oval aperture
+/// with a short anterior siphonal canal, mottled brown with pale beads.
+pub fn cerith() -> ShellSpecies {
+    ShellSpecies {
+        name: "Cerithium",
+        form: ShellParams {
+            turns: 10.5,
+            gain_per_turn: 1.20,
+            spire_half_angle_deg: 9.0,
+            // (dr, dz) in units of h: upper suture, sub-sutural ramp, shoulder, convex face,
+            // lower suture, siphonal canal, columella, inner wall (hidden).
+            profile: vec![
+                [-0.16, 0.99],
+                [0.12, 0.80],
+                [0.33, 0.25],
+                [0.30, -0.45],
+                [0.16, -0.99],
+                [-0.25, -1.75],
+                [-0.75, -1.55],
+                [-1.3, -1.2],
+                [-1.68, -0.4],
+                [-1.65, 0.6],
+                [-0.9, 0.99],
+            ],
+            profile_weights: vec![2.5, 3.0, 3.0, 3.0, 2.0, 1.5, 0.5, 0.3, 0.2, 0.2, 0.2],
+            cords: vec![
+                SpiralCord {
+                    u: 0.55,
+                    width: 0.22,
+                    height: 0.07,
+                    beads_per_turn: 16.0,
+                    bead_contrast: 0.7,
+                },
+                SpiralCord {
+                    u: 1.55,
+                    width: 0.30,
+                    height: 0.16,
+                    beads_per_turn: 13.0,
+                    bead_contrast: 0.95,
+                },
+                SpiralCord {
+                    u: 2.45,
+                    width: 0.22,
+                    height: 0.08,
+                    beads_per_turn: 16.0,
+                    bead_contrast: 0.7,
+                },
+                SpiralCord {
+                    u: 3.25,
+                    width: 0.20,
+                    height: 0.05,
+                    beads_per_turn: 20.0,
+                    bead_contrast: 0.5,
+                },
+                SpiralCord {
+                    u: 4.30,
+                    width: 0.20,
+                    height: 0.04,
+                    beads_per_turn: 0.0,
+                    bead_contrast: 0.0,
+                },
+            ],
+            axial_ribs_per_turn: 13.0,
+            axial_rib_height: 0.05,
+            axial_rib_sharpness: 2.0,
+            axial_rib_u: [0.4, 3.6],
+            varix_every_turns: 0.66,
+            varix_height: 0.10,
+            lip_obliquity: 0.15,
+            lip_lead_u: 2.0,
+            lip_flare: 0.05,
+            wall_thickness: 0.14,
+            protoconch_turns: 1.6,
+            size_m: 0.024,
+            profile_samples: 80,
+            growth_samples: 420,
+        },
+        pigment: PigmentParams {
+            diffusion: 0.25,
+            a: 0.75,
+            b: 0.09,
+            eps: 0.05,
+            pacemaker_rate: 0.003,
+            substeps: 20,
+            trail: 0.5,
+        },
+        palette: ShellPalette {
+            // Dark brown-grey ground, pale specks laid down by the pigment waves
+            ground: [0.30, 0.24, 0.18],
+            ground_alt: [0.42, 0.36, 0.28],
+            pigment: [0.86, 0.82, 0.72],
+            pigment_alt: [0.74, 0.66, 0.55],
+            spiral_line_strength: 0.35,
+            pattern_u: [0.0, 4.2],
+        },
+    }
+}
+
+/// Closed centripetal-ish (uniform) Catmull-Rom loop through `pts`, evaluated at `u ∈ [0, n)`.
+fn catmull_rom_closed(pts: &[[f32; 2]], u: f32) -> [f32; 2] {
+    let n = pts.len() as i32;
+    let i = u.floor() as i32;
+    let t = u - i as f32;
+    let p = |k: i32| pts[k.rem_euclid(n) as usize];
+    let (p0, p1, p2, p3) = (p(i - 1), p(i), p(i + 1), p(i + 2));
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let mut out = [0.0; 2];
+    for k in 0..2 {
+        out[k] = 0.5
+            * ((2.0 * p1[k])
+                + (-p0[k] + p2[k]) * t
+                + (2.0 * p0[k] - 5.0 * p1[k] + 4.0 * p2[k] - p3[k]) * t2
+                + (-p0[k] + 3.0 * p1[k] - 3.0 * p2[k] + p3[k]) * t3);
+    }
+    out
+}
+
+/// Sample the generating curve uniformly by weighted arc length. Returns
+/// `(point, outward normal, u)`.
+fn sample_profile(
+    pts: &[[f32; 2]],
+    weights: &[f32],
+    samples: usize,
+) -> Vec<([f32; 2], [f32; 2], f32)> {
+    let n = pts.len() as f32;
+    let fine = samples * 16;
+    let mut cum = vec![0.0f32; fine + 1];
+    let mut prev = catmull_rom_closed(pts, 0.0);
+    for i in 1..=fine {
+        let uq = i as f32 / fine as f32 * n;
+        let q = catmull_rom_closed(pts, uq);
+        let w = weights
+            .get(((uq - 1e-6).max(0.0)) as usize)
+            .copied()
+            .unwrap_or(1.0);
+        cum[i] = cum[i - 1] + w * ((q[0] - prev[0]).powi(2) + (q[1] - prev[1]).powi(2)).sqrt();
+        prev = q;
+    }
+    let total = cum[fine];
+    // Signed area to orient normals outward regardless of control point order
+    let mut area = 0.0;
+    for i in 0..pts.len() {
+        let a = pts[i];
+        let b = pts[(i + 1) % pts.len()];
+        area += a[0] * b[1] - b[0] * a[1];
+    }
+    let orient = if area > 0.0 { 1.0 } else { -1.0 };
+    let mut out = Vec::with_capacity(samples);
+    let mut j = 0usize;
+    for s in 0..samples {
+        let target = s as f32 / samples as f32 * total;
+        while j < fine && cum[j + 1] < target {
+            j += 1;
+        }
+        let seg = (cum[j + 1] - cum[j]).max(1e-9);
+        let u = (j as f32 + (target - cum[j]) / seg) / fine as f32 * n;
+        let p = catmull_rom_closed(pts, u);
+        let e = 1e-3;
+        let a = catmull_rom_closed(pts, u - e);
+        let b = catmull_rom_closed(pts, u + e);
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-12);
+        // Outward normal of a counter-clockwise loop is (dy, -dx)
+        let nrm = [orient * d[1] / l, -orient * d[0] / l];
+        out.push((p, nrm, u));
+    }
+    out
+}
+
+/// Periodic distance between two control-point parameters on a loop of length `n`.
+fn loop_dist(a: f32, b: f32, n: f32) -> f32 {
+    let d = (a - b).rem_euclid(n);
+    d.min(n - d)
+}
+
+/// Sculpture displacement (units of `h`) at profile parameter `u` and growth turn `turn`
+/// (whorls from the apex).
+fn sculpture(p: &ShellParams, u: f32, turn: f32, n_ctrl: f32) -> f32 {
+    let mut d = 0.0;
+    for c in &p.cords {
+        let w = loop_dist(u, c.u, n_ctrl) / c.width.max(1e-4);
+        if w > 3.0 {
+            continue;
+        }
+        let profile = (-w * w).exp();
+        let bead = if c.beads_per_turn > 0.0 {
+            // Picado nodule term: Gaussian bumps repeating along the growth spiral
+            let ph = (turn * c.beads_per_turn).fract() - 0.5;
+            let g = (-(ph * 4.5).powi(2)).exp();
+            (1.0 - c.bead_contrast) + c.bead_contrast * 1.6 * g
+        } else {
+            1.0
+        };
+        d += c.height * profile * bead;
+    }
+    if p.axial_ribs_per_turn > 0.0 && u >= p.axial_rib_u[0] && u <= p.axial_rib_u[1] {
+        let span = p.axial_rib_u[1] - p.axial_rib_u[0];
+        let along = ((u - p.axial_rib_u[0]) / span * PI).sin();
+        let rib =
+            (0.5 + 0.5 * (turn * p.axial_ribs_per_turn * TAU).cos()).powf(p.axial_rib_sharpness);
+        d += p.axial_rib_height * rib * along;
+    }
+    if p.varix_every_turns > 0.0 && p.varix_height > 0.0 {
+        let ph = (turn / p.varix_every_turns).fract();
+        let dist = ph.min(1.0 - ph) * p.varix_every_turns; // whorls
+        d += p.varix_height * (-(dist / 0.025).powi(2)).exp();
+    }
+    // Smooth protoconch, sculpture fading in over the first whorls
+    d * smoothstep(p.protoconch_turns * 0.6, p.protoconch_turns + 0.8, turn)
+}
+
+/// Result of growing a shell.
+#[derive(Clone, Debug)]
+pub struct ShellMesh {
+    /// Outer surface, inner (nacreous) wall and lip, in metres, apex up `+Y`, coiling axis on `Y`,
+    /// aperture facing `+Z`. `uv = (position along generating curve 0..1, growth 0..1)`,
+    /// `uv2 = (sculpture relief 0..1, region)` with region 0 outer, 1 inner wall, 0.5 lip.
+    pub mesh: ProcMesh,
+    /// Height of the shell along its axis (m) and its largest radius (m).
+    pub height_m: f32,
+    pub radius_m: f32,
+    /// Lowest point on the axis (m) relative to the apex at the origin (negative).
+    pub base_y: f32,
+    /// Centre of the aperture (m).
+    pub aperture_center: [f32; 3],
+    /// Unit normal of the aperture plane, pointing out of the shell.
+    pub aperture_normal: [f32; 3],
+}
+
+/// Grow the shell surface described by `p`.
+pub fn grow_shell(p: &ShellParams) -> ShellMesh {
+    let g_turn = p.gain_per_turn.max(1.01);
+    let cot_alpha = g_turn.ln() / TAU;
+    let h = (g_turn - 1.0) / (g_turn + 1.0);
+    let beta = p.spire_half_angle_deg.to_radians();
+    // Cone frame in the radial plane (r, z): generatrix down-and-out, outward cone normal.
+    let t_hat = [beta.sin(), -beta.cos()];
+    let n_hat = [beta.cos(), beta.sin()];
+    let center = t_hat; // A = 1
+
+    let n_ctrl = p.profile.len() as f32;
+    let prof = sample_profile(&p.profile, &p.profile_weights, p.profile_samples);
+    let cols = prof.len();
+    let theta_min = -p.turns * TAU;
+
+    // Growth sampling: denser where the whorl is large (step ∝ 1 / max(g, floor)).
+    let fine = p.growth_samples * 8;
+    let mut cumw = vec![0.0f32; fine + 1];
+    for i in 1..=fine {
+        let th = theta_min + (i as f32 - 0.5) / fine as f32 * (-theta_min);
+        let g = (th * cot_alpha).exp();
+        cumw[i] = cumw[i - 1] + g.max(0.06).powf(0.75);
+    }
+    let rows = p.growth_samples;
+    let mut tau = Vec::with_capacity(rows);
+    let mut j = 0usize;
+    for r in 0..rows {
+        let target = r as f32 / (rows - 1) as f32 * cumw[fine];
+        while j < fine && cumw[j + 1] < target {
+            j += 1;
+        }
+        let seg = (cumw[j + 1] - cumw[j]).max(1e-12);
+        tau.push(((j as f32 + (target - cumw[j]) / seg) / fine as f32).clamp(0.0, 1.0));
+    }
+
+    // Per-column end of growth: the lip is oblique, leading at `lip_lead_u`.
+    let theta_end: Vec<f32> = prof
+        .iter()
+        .map(|(_, _, u)| {
+            let d = loop_dist(*u, p.lip_lead_u, n_ctrl) / (n_ctrl * 0.5);
+            -p.lip_obliquity * smoothstep(0.0, 1.0, d)
+        })
+        .collect();
+
+    let point = |th: f32, k: usize, extra: f32| -> ([f32; 3], f32) {
+        let (pt, nrm, u) = prof[k];
+        let g = (th * cot_alpha).exp();
+        let turn = (th - theta_min) / TAU;
+        let mut d = sculpture(p, u, turn, n_ctrl);
+        // Outer-lip flare in the last 8% of a whorl before the lip
+        let to_lip = (theta_end[k] - th) / TAU;
+        d += p.lip_flare * (1.0 - smoothstep(0.0, 0.08, to_lip));
+        let relief = d;
+        d += extra;
+        let r = center[0] + h * (pt[0] + nrm[0] * d);
+        let z = center[1] + h * (pt[1] + nrm[1] * d);
+        // Dextral coiling: seen from the apex the whorls run clockwise, so the aperture lies on
+        // the right when the apex points up and the aperture faces the viewer.
+        let (s, c) = th.sin_cos();
+        ([g * r * c, g * z, -g * r * s], relief)
+    };
+
+    let mut mesh = ProcMesh::default();
+    // Outer surface
+    let mut outer = Vec::with_capacity(rows * cols);
+    let mut relief = Vec::with_capacity(rows * cols);
+    for (r, &tv) in tau.iter().enumerate() {
+        let _ = r;
+        for k in 0..cols {
+            let th = theta_min + (theta_end[k] - theta_min) * tv;
+            let (q, rel) = point(th, k, 0.0);
+            outer.push(q);
+            relief.push(rel);
+        }
+    }
+    // Inner wall, offset inward by the wall thickness (thins toward the apex like real shells)
+    let mut inner = Vec::with_capacity(rows * cols);
+    for &tv in tau.iter() {
+        for k in 0..cols {
+            let th = theta_min + (theta_end[k] - theta_min) * tv;
+            let (q, _) = point(
+                th,
+                k,
+                -p.wall_thickness - sculpture(p, prof[k].2, (th - theta_min) / TAU, n_ctrl),
+            );
+            inner.push(q);
+        }
+    }
+
+    // Orientation: outward normal of the generating loop maps to the surface normal whose sign we
+    // fix by testing against the radial direction at the periphery of the last whorl.
+    let mut n_out = grid_normals(&outer, rows, cols, true, 1.0);
+    {
+        let probe_row = rows - 2;
+        let mut score = 0.0;
+        for k in 0..cols {
+            let q = outer[probe_row * cols + k];
+            let radial = normalize([q[0], 0.0, q[2]]);
+            let (_, nrm, _) = prof[k];
+            // Profile points facing out of the cone should agree with radial outward
+            let w = nrm[0] * n_hat[0] + nrm[1] * n_hat[1];
+            score += dot(n_out[probe_row * cols + k], radial) * w;
+        }
+        if score < 0.0 {
+            for n in &mut n_out {
+                *n = scale3(*n, -1.0);
+            }
+        }
+    }
+    let n_in: Vec<[f32; 3]> = grid_normals(&inner, rows, cols, true, 1.0);
+    // Inner normals must point into the cavity: opposite of the matching outer normals.
+    let flip_in = {
+        let mut s = 0.0;
+        for i in (rows / 2) * cols..rows * cols {
+            s += dot(n_in[i], n_out[i]);
+        }
+        s > 0.0
+    };
+    let n_in: Vec<[f32; 3]> = n_in
+        .into_iter()
+        .map(|n| if flip_in { scale3(n, -1.0) } else { n })
+        .collect();
+
+    let max_rel = relief.iter().cloned().fold(1e-6f32, f32::max);
+    let base_outer = mesh.vertex_count() as u32;
+    for r in 0..rows {
+        for k in 0..cols {
+            let i = r * cols + k;
+            mesh.push_vertex(
+                outer[i],
+                n_out[i],
+                [k as f32 / cols as f32, tau[r]],
+                [(relief[i] / max_rel).clamp(0.0, 1.0), 0.0],
+                [1.0, 1.0, 1.0, 1.0],
+            );
+        }
+    }
+    grid_indices(&mut mesh, base_outer, rows, cols, true);
+    // The inner wall is only ever visible through the last whorl; skip the hidden spire.
+    let first_inner_row = rows.saturating_sub(rows / 3);
+    let base_inner = mesh.vertex_count() as u32;
+    for r in first_inner_row..rows {
+        for k in 0..cols {
+            let i = r * cols + k;
+            mesh.push_vertex(
+                inner[i],
+                n_in[i],
+                [k as f32 / cols as f32, tau[r]],
+                [0.0, 1.0],
+                [1.0, 1.0, 1.0, 1.0],
+            );
+        }
+    }
+    grid_indices(&mut mesh, base_inner, rows - first_inner_row, cols, true);
+    // Lip: a rounded strip joining outer and inner edge of the last row.
+    let last = rows - 1;
+    let lip_steps = 4;
+    let base_lip = mesh.vertex_count() as u32;
+    for sidx in 0..=lip_steps {
+        let f = sidx as f32 / lip_steps as f32;
+        for k in 0..cols {
+            let a = outer[last * cols + k];
+            let b = inner[last * cols + k];
+            let mid = lerp3(a, b, f);
+            // Bulge forward along the growth direction to round the lip edge.
+            let fwd = normalize(sub(outer[last * cols + k], outer[(last - 1) * cols + k]));
+            let bulge = (f * PI).sin() * length(sub(a, b)) * 0.45;
+            let q = add(mid, scale3(fwd, bulge));
+            let na = n_out[last * cols + k];
+            let nb = n_in[last * cols + k];
+            let nrm = normalize(add(
+                add(scale3(na, (1.0 - f) * (1.0 - f)), scale3(nb, f * f)),
+                scale3(fwd, (f * PI).sin() * 1.5),
+            ));
+            mesh.push_vertex(
+                q,
+                nrm,
+                [k as f32 / cols as f32, 1.0],
+                [0.3, 0.5],
+                [1.0, 1.0, 1.0, 1.0],
+            );
+        }
+    }
+    grid_indices(&mut mesh, base_lip, lip_steps + 1, cols, true);
+
+    // Scale to the requested size. Apex at origin, axis = +Y.
+    let (lo, hi) = mesh.bounds();
+    let height = hi[1] - lo[1];
+    let radius = mesh
+        .positions
+        .iter()
+        .map(|q| (q[0] * q[0] + q[2] * q[2]).sqrt())
+        .fold(0.0f32, f32::max);
+    let largest = height.max(2.0 * radius).max(1e-6);
+    let s = p.size_m / largest;
+    for q in &mut mesh.positions {
+        *q = scale3(*q, s);
+    }
+    let mut ap = [0.0f32; 3];
+    for k in 0..cols {
+        ap = add(ap, mesh.positions[base_outer as usize + last * cols + k]);
+    }
+    ap = scale3(ap, 1.0 / cols as f32);
+    // Newell's method on the lip ring, signed along the growth direction
+    let mut an = [0.0f32; 3];
+    let mut grow = [0.0f32; 3];
+    for k in 0..cols {
+        let a = mesh.positions[base_outer as usize + last * cols + k];
+        let b = mesh.positions[base_outer as usize + last * cols + (k + 1) % cols];
+        an[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        an[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        an[2] += (a[0] - b[0]) * (a[1] + b[1]);
+        grow = add(
+            grow,
+            sub(
+                a,
+                mesh.positions[base_outer as usize + (last - 1) * cols + k],
+            ),
+        );
+    }
+    let mut an = normalize(an);
+    if dot(an, grow) < 0.0 {
+        an = scale3(an, -1.0);
+    }
+    ShellMesh {
+        mesh,
+        height_m: height * s,
+        radius_m: radius * s,
+        base_y: lo[1] * s,
+        aperture_center: ap,
+        aperture_normal: an,
+    }
+}
+
+/// Run the Barkley excitable medium along a periodic lip of `width` cells for `height` growth
+/// rows. Returns pigment intensity `0..1` per texel (row-major, row 0 = apex).
+pub fn pigment_pattern(pg: &PigmentParams, width: usize, height: usize, seed: u32) -> Vec<f32> {
+    let mut rng = seed.wrapping_mul(0x9e37_79b9) ^ 0x85eb_ca6b;
+    let mut next = || {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        (rng >> 8) as f32 / 16_777_216.0
+    };
+    let mut u = vec![0.0f32; width];
+    let mut v = vec![0.0f32; width];
+    let mut lap = vec![0.0f32; width];
+    // A few initial pacemakers so the pattern starts at the protoconch
+    for _ in 0..(width / 48).max(2) {
+        let i = (next() * width as f32) as usize % width;
+        u[i] = 1.0;
+    }
+    let dt = 0.01f32;
+    let mut out = vec![0.0f32; width * height];
+    let mut trail = vec![0.0f32; width];
+    for row in 0..height {
+        for i in 0..width {
+            if v[i] < 0.1 && next() < pg.pacemaker_rate {
+                // A pacemaker is a small group of cells, so it can overcome diffusive leakage
+                for d in 0..3 {
+                    u[(i + d) % width] = 1.0;
+                }
+            }
+        }
+        for _ in 0..pg.substeps {
+            for i in 0..width {
+                let l = u[(i + width - 1) % width] + u[(i + 1) % width] - 2.0 * u[i];
+                lap[i] = l;
+            }
+            for i in 0..width {
+                let uth = (v[i] + pg.b) / pg.a;
+                let du = u[i] * (1.0 - u[i]) * (u[i] - uth) / pg.eps + pg.diffusion * lap[i];
+                u[i] = (u[i] + dt * du).clamp(0.0, 1.0);
+                v[i] += dt * (u[i] - v[i]);
+            }
+        }
+        for i in 0..width {
+            // Secretion keeps going for a while after the wave front passes, fading out
+            trail[i] = u[i].max(trail[i] * pg.trail);
+            out[row * width + i] = trail[i].clamp(0.0, 1.0);
+        }
+    }
+    out
+}
+
+/// Albedo atlas for `variants` individuals of a species, stacked vertically, sRGB RGBA8.
+/// Alpha carries the raw pigment (shaders use it for wear / fouling contrast).
+pub fn shell_albedo_atlas(
+    sp: &ShellSpecies,
+    width: usize,
+    height: usize,
+    variants: usize,
+    seed: u32,
+) -> Vec<u8> {
+    let prof = sample_profile(&sp.form.profile, &sp.form.profile_weights, width);
+    let n_ctrl = sp.form.profile.len() as f32;
+    let mut out = vec![0u8; width * height * variants * 4];
+    for var in 0..variants {
+        let vseed = seed.wrapping_add(var as u32 * 7919);
+        let mut pg = sp.pigment.clone();
+        // Individuals differ in pacemaker density and wave speed, like siblings of one species
+        let jitter =
+            |k: u32| reef_kernels::sdf_math::hash_f32(reef_kernels::sdf_math::hash_u32(vseed ^ k));
+        pg.pacemaker_rate *= 0.6 + 0.9 * jitter(1);
+        pg.diffusion *= 0.7 + 0.6 * jitter(2);
+        let pig = pigment_pattern(&pg, width, height, vseed);
+        let hue_mix = jitter(3);
+        let ground_mix = jitter(4) * 0.6;
+        let pal = &sp.palette;
+        for row in 0..height {
+            for col in 0..width {
+                let u = prof[col].2;
+                let mut a = pig[row * width + col];
+                // Pattern fades outside its region of the generating curve (e.g. trochid base)
+                let in_pat = if u >= pal.pattern_u[0] && u <= pal.pattern_u[1] {
+                    1.0
+                } else {
+                    let d = (u - pal.pattern_u[1])
+                        .min(n_ctrl - u + pal.pattern_u[0])
+                        .abs();
+                    0.25 + 0.75 * (1.0 - smoothstep(0.0, 0.6, d))
+                };
+                a *= in_pat;
+                // Thin dark spiral lines in the grooves between cords
+                let mut groove = 1.0f32;
+                for c in &sp.form.cords {
+                    let w = loop_dist(u, c.u, n_ctrl) / c.width.max(1e-4);
+                    groove = groove.min(smoothstep(0.6, 1.6, w));
+                }
+                let between = 1.0 - groove; // 1 on cords
+                let gcol = lerp3(
+                    pal.ground,
+                    pal.ground_alt,
+                    (ground_mix + 0.25 * (1.0 - between)).min(1.0),
+                );
+                let pcol = lerp3(pal.pigment, pal.pigment_alt, hue_mix);
+                let mut col3 = lerp3(gcol, pcol, smoothstep(0.12, 0.6, a));
+                // Spiral lines darken the grooves for patterned species
+                col3 = lerp3(
+                    col3,
+                    pcol,
+                    pal.spiral_line_strength * (groove * 0.5) * (0.5 + 0.5 * a),
+                );
+                let o = ((var * height + row) * width + col) * 4;
+                out[o] = (col3[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+                out[o + 1] = (col3[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+                out[o + 2] = (col3[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+                out[o + 3] = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shells_are_valid_and_sized() {
+        for sp in [trochus(), cerith()] {
+            let s = grow_shell(&sp.form);
+            s.mesh.validate().unwrap();
+            let largest = s.height_m.max(2.0 * s.radius_m);
+            assert!(
+                (largest - sp.form.size_m).abs() < 1e-4,
+                "{}: {largest}",
+                sp.name
+            );
+            assert!(s.mesh.indices.len() > 10_000);
+        }
+        // Trochus is about as wide as tall; a cerith is a tall spire.
+        let t = grow_shell(&trochus().form);
+        let c = grow_shell(&cerith().form);
+        let t_ratio = t.height_m / (2.0 * t.radius_m);
+        let c_ratio = c.height_m / (2.0 * c.radius_m);
+        assert!(t_ratio > 0.7 && t_ratio < 1.4, "trochus h/d {t_ratio}");
+        assert!(c_ratio > 2.2, "cerith h/d {c_ratio}");
+    }
+
+    #[test]
+    fn pigment_has_lines_not_noise_or_blank() {
+        let sp = trochus();
+        let pig = pigment_pattern(&sp.pigment, 128, 256, 7);
+        let mean = pig.iter().sum::<f32>() / pig.len() as f32;
+        assert!(mean > 0.03 && mean < 0.6, "mean pigment {mean}");
+        // Travelling waves: neighbouring cells are strongly correlated
+        let mut same = 0usize;
+        for r in 0..256 {
+            for c in 0..127 {
+                let a = pig[r * 128 + c] > 0.4;
+                let b = pig[r * 128 + c + 1] > 0.4;
+                if a == b {
+                    same += 1;
+                }
+            }
+        }
+        assert!(same as f32 / (256.0 * 127.0) > 0.85);
+    }
+
+    #[test]
+    fn atlas_has_expected_size() {
+        let a = shell_albedo_atlas(&cerith(), 64, 128, 3, 1);
+        assert_eq!(a.len(), 64 * 128 * 3 * 4);
+    }
+}

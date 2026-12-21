@@ -1,0 +1,567 @@
+//! Render-only high-resolution live rock surface.
+//!
+//! The simulation meshes the rock on a 5 mm grid, which is right for patch ecology but turns
+//! every rock into smooth rounded lumps. Real live rock (dead coral limestone, worked over by
+//! boring sponges, worms and bivalves) is knobby and riddled with round bore holes and
+//! cavities. Here we add that erosion on top of the simulation's signed distance field and
+//! re-extract the surface on a fine grid. The added detail stays within a few millimetres of
+//! the simulated surface, so snails crawling the 5 mm patch graph still sit on the rock.
+//!
+//! Detail, all in metres of the signed distance (positive = outside rock):
+//! - bore holes: spheres subtracted at Worley feature points (two size classes), so holes
+//!   have crisp round rims like sponge and worm borings;
+//! - knobby nodules (encrusting coralline / coral knobs) as Worley domes;
+//! - fine fractal roughness.
+
+use rayon::prelude::*;
+use reef_kernels::sdf_math::{fbm_3d, hash3, hash_f32, hash_u32};
+
+use crate::aquascape::AquascapeField;
+use crate::proc_mesh::{normalize, ProcMesh};
+
+/// Fine-grid meshing options.
+#[derive(Clone, Copy, Debug)]
+pub struct VisualRockOptions {
+    /// Fine grid spacing (m).
+    pub cell_m: f32,
+    /// Fine cells per refinement brick edge.
+    pub brick: usize,
+    /// Scale of all erosion detail (1 = default).
+    pub detail: f32,
+}
+
+impl Default for VisualRockOptions {
+    fn default() -> Self {
+        Self {
+            cell_m: 0.0016,
+            brick: 6,
+            detail: 1.0,
+        }
+    }
+}
+
+/// Worley nearest feature: returns (distance, feature hash) in cell units.
+fn worley_feature(x: f32, y: f32, z: f32, seed: u32) -> (f32, u32) {
+    let ix = x.floor() as i32;
+    let iy = y.floor() as i32;
+    let iz = z.floor() as i32;
+    let mut best = 1e9_f32;
+    let mut best_h = 0u32;
+    for dz in -1..=1 {
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (cx, cy, cz) = (ix + dx, iy + dy, iz + dz);
+                let h0 = hash3(cx, cy, cz, seed);
+                let h1 = hash_u32(h0 ^ 0x9e37_79b9);
+                let h2 = hash_u32(h1 ^ 0x85eb_ca6b);
+                let vx = cx as f32 + hash_f32(h0) - x;
+                let vy = cy as f32 + hash_f32(h1) - y;
+                let vz = cz as f32 + hash_f32(h2) - z;
+                let d2 = vx * vx + vy * vy + vz * vz;
+                if d2 < best {
+                    best = d2;
+                    best_h = hash_u32(h2 ^ 0x27d4_eb2f);
+                }
+            }
+        }
+    }
+    (best.sqrt(), best_h)
+}
+
+/// Largest outward displacement the detail can add (m); used to size the refinement band.
+pub fn max_detail_m(opts: &VisualRockOptions) -> f32 {
+    0.005 * opts.detail
+}
+
+/// Erosion detail added to the simulation SDF at `p` (m, positive = carve away).
+pub fn erosion_detail(p: [f32; 3], d_sim: f32, seed: u32, opts: &VisualRockOptions) -> f32 {
+    let k = opts.detail;
+    if k <= 0.0 {
+        return d_sim;
+    }
+    let mut d = d_sim;
+    // Knobby nodules ~6 mm across, up to 1.6 mm proud
+    let nc = 0.0062;
+    let (f, h) = worley_feature(p[0] / nc, p[1] / nc, p[2] / nc, seed ^ 0x51);
+    let r = (f / 0.75).min(1.0);
+    let knob = (1.0 - r * r).powi(2) * (0.6 + 0.4 * hash_f32(h));
+    d -= 0.0016 * k * knob;
+    // Fine fractal roughness (~0.4 mm)
+    d += 0.00045 * k * fbm_3d(p[0] / 0.0022, p[1] / 0.0022, p[2] / 0.0022, 3, seed ^ 0x77);
+    // Irregular solution cavities and channels: where band-limited noise is high the
+    // limestone is eaten away (connected, tunnel-like voids), at most 4.5 mm deep.
+    let cs = 0.010;
+    let c = fbm_3d(
+        p[0] / cs + 3.1,
+        p[1] / cs - 7.7,
+        p[2] / cs + 1.3,
+        3,
+        seed ^ 0xca,
+    );
+    let cav = (c - 0.22) * cs * 0.55 * k;
+    d = d.max(cav.min(d_sim + 0.0045 * k));
+    // Round bore holes of sponges and worms (cells of 8 mm, radius 1.3..3 mm, ~70% of cells)
+    let bc = 0.008;
+    let (fb, hb) = worley_feature(p[0] / bc, p[1] / bc, p[2] / bc, seed ^ 0xb0);
+    if hash_f32(hb) < 0.7 {
+        let rad = (0.0013 + 0.0017 * hash_f32(hash_u32(hb))) * k;
+        // Intersect the ball with a shallow layer so only holes opening at the surface are cut
+        // (no hidden bubbles inside the rock); depth up to 1.5 radii.
+        d = d.max((rad - fb * bc).min(d_sim + 1.5 * rad));
+    }
+    // Small pores (cells of 4 mm, radius 0.6..1.1 mm, ~55% of cells)
+    let sc = 0.004;
+    let (fs, hs) = worley_feature(p[0] / sc, p[1] / sc, p[2] / sc, seed ^ 0x5c);
+    if hash_f32(hs) < 0.55 {
+        let rad = (0.0006 + 0.0005 * hash_f32(hash_u32(hs))) * k;
+        d = d.max((rad - fs * sc).min(d_sim + 1.5 * rad));
+    }
+    d
+}
+
+/// Fine signed distance used for the visual rock: simulation rock SDF clipped at the sand
+/// (as the simulation mesh is), plus erosion detail.
+pub fn visual_rock_sdf(field: &AquascapeField, p: [f32; 3], opts: &VisualRockOptions) -> f32 {
+    let d_rock = field.eval_rock_sdf(p);
+    let ys = field.sand_height(p[0], p[2]) - 0.002;
+    let d_sim = d_rock.max(ys - p[1]);
+    // Detail only matters near the surface; fade it out right at the sand line so rock bases
+    // stay sealed into the bed.
+    if d_sim.abs() > 0.012 {
+        return d_sim;
+    }
+    let fade = ((p[1] - ys - 0.001) / 0.006).clamp(0.0, 1.0);
+    let o = VisualRockOptions {
+        detail: opts.detail * fade,
+        ..*opts
+    };
+    erosion_detail(p, d_rock, (field.seed as u32) ^ 0x0ca1_c17e, &o).max(ys - p[1])
+}
+
+/// Extract the visual rock surface with Surface Nets on a narrow-band fine grid.
+/// Normals point out of the rock; `colors[0]` holds cavity occlusion, `uv`/`uv2` are left
+/// at zero for the caller.
+pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) -> ProcMesh {
+    let tank = field.tank;
+    let ds = opts.cell_m;
+    let b = opts.brick.max(2);
+    let y0 = field.bed.plenum_height_m + 0.05;
+    let nx = (tank.length_x / ds).ceil() as usize + 1;
+    let ny = ((tank.water_surface_y - y0) / ds).ceil() as usize + 1;
+    let nz = (tank.depth_z / ds).ceil() as usize + 1;
+    let bx = (nx - 1).div_ceil(b);
+    let by = (ny - 1).div_ceil(b);
+    let bz = (nz - 1).div_ceil(b);
+    let node = |i: usize, j: usize, k: usize| [i as f32 * ds, y0 + j as f32 * ds, k as f32 * ds];
+
+    // 1. Coarse classification of bricks from the (cheap) simulation SDF at brick corners and
+    //    centre: a brick needs fine samples if the surface may pass within the detail band.
+    // Generous margin: the rock SDF is only approximately Lipschitz-1 (domain warping)
+    let band = (b as f32 * ds) * 1.6 + max_detail_m(opts) + ds;
+    let brick_ids: Vec<(usize, usize, usize)> = (0..bz)
+        .flat_map(|kz| (0..by).flat_map(move |jy| (0..bx).map(move |ix| (ix, jy, kz))))
+        .collect();
+    let active: Vec<bool> = brick_ids
+        .par_iter()
+        .map(|&(ix, jy, kz)| {
+            let c = node(ix * b + b / 2, jy * b + b / 2, kz * b + b / 2);
+            let d_rock = field.eval_rock_sdf(c);
+            let ys = field.sand_height(c[0], c[2]) - 0.002;
+            let d = d_rock.max(ys - c[1]);
+            d.abs() < band
+        })
+        .collect();
+    // Sign of inactive bricks (inside / outside) from their centre
+    let inside_sign: Vec<f32> = brick_ids
+        .par_iter()
+        .zip(active.par_iter())
+        .map(|(&(ix, jy, kz), &act)| {
+            if act {
+                return 0.0;
+            }
+            let c = node(ix * b + b / 2, jy * b + b / 2, kz * b + b / 2);
+            let d = field
+                .eval_rock_sdf(c)
+                .max(field.sand_height(c[0], c[2]) - 0.002 - c[1]);
+            if d < 0.0 {
+                -1.0
+            } else {
+                1.0
+            }
+        })
+        .collect();
+
+    // 2. Fine samples for active bricks (nodes on shared faces are computed twice; harmless)
+    let brick_of = |ix: usize, jy: usize, kz: usize| ix + bx * (jy + by * kz);
+    let fine: Vec<Option<Vec<f32>>> = brick_ids
+        .par_iter()
+        .enumerate()
+        .map(|(bi, &(ix, jy, kz))| {
+            if !active[bi] {
+                return None;
+            }
+            let mut v = Vec::with_capacity((b + 1) * (b + 1) * (b + 1));
+            for k in 0..=b {
+                for j in 0..=b {
+                    for i in 0..=b {
+                        let (gi, gj, gk) = (ix * b + i, jy * b + j, kz * b + k);
+                        v.push(visual_rock_sdf(field, node(gi, gj, gk), opts));
+                    }
+                }
+            }
+            Some(v)
+        })
+        .collect();
+    let sample = |gi: usize, gj: usize, gk: usize| -> f32 {
+        let ix = (gi / b).min(bx - 1);
+        let jy = (gj / b).min(by - 1);
+        let kz = (gk / b).min(bz - 1);
+        let bi = brick_of(ix, jy, kz);
+        match &fine[bi] {
+            Some(v) => {
+                let (i, j, k) = (gi - ix * b, gj - jy * b, gk - kz * b);
+                v[i + (b + 1) * (j + (b + 1) * k)]
+            }
+            None => inside_sign[bi] * 0.02,
+        }
+    };
+
+    // 3. Surface Nets: one vertex per sign-changing fine cell inside active bricks
+    let cell_id = |i: usize, j: usize, k: usize| i + (nx - 1) * (j + (ny - 1) * k);
+    let mut cell_vert: std::collections::HashMap<usize, u32> = std::collections::HashMap::new();
+    let mut mesh = ProcMesh::default();
+    const CORNERS: [[usize; 3]; 8] = [
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 1, 0],
+        [1, 1, 0],
+        [0, 0, 1],
+        [1, 0, 1],
+        [0, 1, 1],
+        [1, 1, 1],
+    ];
+    const EDGES: [[usize; 2]; 12] = [
+        [0, 1],
+        [2, 3],
+        [4, 5],
+        [6, 7],
+        [0, 2],
+        [1, 3],
+        [4, 6],
+        [5, 7],
+        [0, 4],
+        [1, 5],
+        [2, 6],
+        [3, 7],
+    ];
+    // Per-brick vertex placement in parallel, then sequential numbering
+    type CellVerts = Vec<(usize, [f32; 3], [f32; 3])>;
+    let placed: Vec<CellVerts> = brick_ids
+        .par_iter()
+        .enumerate()
+        .map(|(bi, &(ix, jy, kz))| {
+            let mut out = Vec::new();
+            if !active[bi] {
+                return out;
+            }
+            for k in kz * b..((kz + 1) * b).min(nz - 1) {
+                for j in jy * b..((jy + 1) * b).min(ny - 1) {
+                    for i in ix * b..((ix + 1) * b).min(nx - 1) {
+                        let mut vals = [0.0f32; 8];
+                        let mut mask = 0u8;
+                        for (c, o) in CORNERS.iter().enumerate() {
+                            vals[c] = sample(i + o[0], j + o[1], k + o[2]);
+                            if vals[c] < 0.0 {
+                                mask |= 1 << c;
+                            }
+                        }
+                        if mask == 0 || mask == 0xff {
+                            continue;
+                        }
+                        let mut acc = [0.0f32; 3];
+                        let mut cnt = 0.0;
+                        for [a, e] in EDGES {
+                            let (va, vb) = (vals[a], vals[e]);
+                            if (va < 0.0) != (vb < 0.0) {
+                                let t = (va / (va - vb)).clamp(0.0, 1.0);
+                                for d in 0..3 {
+                                    acc[d] += CORNERS[a][d] as f32
+                                        + t * (CORNERS[e][d] as f32 - CORNERS[a][d] as f32);
+                                }
+                                cnt += 1.0;
+                            }
+                        }
+                        let f = [acc[0] / cnt, acc[1] / cnt, acc[2] / cnt];
+                        let p = [
+                            (i as f32 + f[0]) * ds,
+                            y0 + (j as f32 + f[1]) * ds,
+                            (k as f32 + f[2]) * ds,
+                        ];
+                        // Gradient from the cell's corner values (trilinear derivative)
+                        let lerp = |a: f32, c: f32, t: f32| a + (c - a) * t;
+                        let gx = lerp(
+                            lerp(vals[1] - vals[0], vals[3] - vals[2], f[1]),
+                            lerp(vals[5] - vals[4], vals[7] - vals[6], f[1]),
+                            f[2],
+                        );
+                        let gy = lerp(
+                            lerp(vals[2] - vals[0], vals[3] - vals[1], f[0]),
+                            lerp(vals[6] - vals[4], vals[7] - vals[5], f[0]),
+                            f[2],
+                        );
+                        let gz = lerp(
+                            lerp(vals[4] - vals[0], vals[5] - vals[1], f[0]),
+                            lerp(vals[6] - vals[2], vals[7] - vals[3], f[0]),
+                            f[1],
+                        );
+                        out.push((cell_id(i, j, k), p, normalize([gx, gy, gz])));
+                    }
+                }
+            }
+            out
+        })
+        .collect();
+    // Cavity occlusion from the fine distance field (marching out along the normal): holes,
+    // pores and the gaps between knobs get dark interiors that screen-space AO cannot resolve
+    // at this scale. Stored in `colors[0]` (1 = open, 0 = fully occluded).
+    let trilinear = |p: [f32; 3]| -> f32 {
+        let fx = (p[0] / ds).clamp(0.0, (nx - 2) as f32);
+        let fy = ((p[1] - y0) / ds).clamp(0.0, (ny - 2) as f32);
+        let fz = (p[2] / ds).clamp(0.0, (nz - 2) as f32);
+        let (i, j, k) = (fx as usize, fy as usize, fz as usize);
+        let (tx, ty, tz) = (fx - i as f32, fy - j as f32, fz - k as f32);
+        let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let c00 = l(sample(i, j, k), sample(i + 1, j, k), tx);
+        let c10 = l(sample(i, j + 1, k), sample(i + 1, j + 1, k), tx);
+        let c01 = l(sample(i, j, k + 1), sample(i + 1, j, k + 1), tx);
+        let c11 = l(sample(i, j + 1, k + 1), sample(i + 1, j + 1, k + 1), tx);
+        l(l(c00, c10, ty), l(c01, c11, ty), tz)
+    };
+    type CellVertsAo = Vec<(usize, [f32; 3], [f32; 3], f32)>;
+    let with_ao: Vec<CellVertsAo> = placed
+        .into_par_iter()
+        .map(|list| {
+            list.into_iter()
+                .map(|(cid, p, n)| {
+                    let mut occ = 0.0f32;
+                    let mut wsum = 0.0f32;
+                    for step in 1..=5 {
+                        let h = step as f32 * 1.1 * ds;
+                        let q = [p[0] + n[0] * h, p[1] + n[1] * h, p[2] + n[2] * h];
+                        let w = 1.0 / step as f32;
+                        occ += w * ((h - trilinear(q)) / h).clamp(0.0, 1.0);
+                        wsum += w;
+                    }
+                    (cid, p, n, (1.0 - occ / wsum).clamp(0.0, 1.0))
+                })
+                .collect()
+        })
+        .collect();
+    for list in with_ao {
+        for (cid, p, n, ao) in list {
+            let vi = mesh.push_vertex(p, n, [0.0, 0.0], [0.0, 0.0], [ao, ao, ao, 1.0]);
+            cell_vert.insert(cid, vi);
+        }
+    }
+
+    // 4. Quads across sign-changing fine edges; skip the flat underside caps on the sand clip
+    let mut quads: Vec<[u32; 4]> = Vec::new();
+    for (bi, &(ix, jy, kz)) in brick_ids.iter().enumerate() {
+        if !active[bi] {
+            continue;
+        }
+        for k in (kz * b).max(1)..((kz + 1) * b).min(nz - 1) {
+            for j in (jy * b).max(1)..((jy + 1) * b).min(ny - 1) {
+                for i in (ix * b).max(1)..((ix + 1) * b).min(nx - 1) {
+                    let s0 = sample(i, j, k);
+                    let dirs: [([usize; 3], [[isize; 3]; 4]); 3] = [
+                        ([1, 0, 0], [[0, -1, -1], [0, 0, -1], [0, 0, 0], [0, -1, 0]]),
+                        ([0, 1, 0], [[-1, 0, -1], [-1, 0, 0], [0, 0, 0], [0, 0, -1]]),
+                        ([0, 0, 1], [[-1, -1, 0], [0, -1, 0], [0, 0, 0], [-1, 0, 0]]),
+                    ];
+                    for (d, cells) in dirs {
+                        let s1 = sample(i + d[0], j + d[1], k + d[2]);
+                        if (s0 < 0.0) == (s1 < 0.0) {
+                            continue;
+                        }
+                        let mut q = [u32::MAX; 4];
+                        for (c, off) in cells.iter().enumerate() {
+                            let ci = (i as isize + off[0]) as usize;
+                            let cj = (j as isize + off[1]) as usize;
+                            let ck = (k as isize + off[2]) as usize;
+                            if let Some(&v) = cell_vert.get(&cell_id(ci, cj, ck)) {
+                                q[c] = v;
+                            }
+                        }
+                        if q.contains(&u32::MAX) {
+                            continue;
+                        }
+                        // The listed order winds counter-clockwise about +axis; the outside is
+                        // on the +axis side when the lower node is inside.
+                        if s0 >= 0.0 {
+                            q = [q[0], q[3], q[2], q[1]];
+                        }
+                        quads.push(q);
+                    }
+                }
+            }
+        }
+    }
+    for q in quads {
+        let p = [
+            mesh.positions[q[0] as usize],
+            mesh.positions[q[1] as usize],
+            mesh.positions[q[2] as usize],
+            mesh.positions[q[3] as usize],
+        ];
+        let c = [
+            0.25 * (p[0][0] + p[1][0] + p[2][0] + p[3][0]),
+            0.25 * (p[0][1] + p[1][1] + p[2][1] + p[3][1]),
+            0.25 * (p[0][2] + p[1][2] + p[2][2] + p[3][2]),
+        ];
+        let n = {
+            let a = mesh.normals[q[0] as usize];
+            let b2 = mesh.normals[q[2] as usize];
+            normalize([a[0] + b2[0], a[1] + b2[1], a[2] + b2[2]])
+        };
+        if n[1] < -0.75 && c[1] < field.sand_height(c[0], c[2]) + 0.0005 {
+            continue;
+        }
+        // Split along the shorter diagonal (fewer folded triangles)
+        let d02 = crate::proc_mesh::length(crate::proc_mesh::sub(p[0], p[2]));
+        let d13 = crate::proc_mesh::length(crate::proc_mesh::sub(p[1], p[3]));
+        if d02 <= d13 {
+            mesh.indices
+                .extend_from_slice(&[q[0], q[1], q[2], q[0], q[2], q[3]]);
+        } else {
+            mesh.indices
+                .extend_from_slice(&[q[0], q[1], q[3], q[1], q[2], q[3]]);
+        }
+    }
+    smooth_and_renormal(&mut mesh, 2);
+    mesh
+}
+
+/// Taubin (λ|μ) smoothing to take the grid staircase off carved hole rims without shrinking
+/// the surface, then area-weighted face normals blended with the field normals.
+fn smooth_and_renormal(mesh: &mut ProcMesh, iterations: usize) {
+    let n = mesh.positions.len();
+    let mut adj: Vec<Vec<u32>> = vec![Vec::new(); n];
+    for t in mesh.indices.chunks(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            if !adj[a as usize].contains(&b) {
+                adj[a as usize].push(b);
+            }
+            if !adj[b as usize].contains(&a) {
+                adj[b as usize].push(a);
+            }
+        }
+    }
+    for _ in 0..iterations {
+        for factor in [0.5f32, -0.53] {
+            let src = mesh.positions.clone();
+            mesh.positions
+                .par_iter_mut()
+                .enumerate()
+                .for_each(|(i, p)| {
+                    let nb = &adj[i];
+                    if nb.is_empty() {
+                        return;
+                    }
+                    let mut c = [0.0f32; 3];
+                    for &j in nb {
+                        let q = src[j as usize];
+                        c = [c[0] + q[0], c[1] + q[1], c[2] + q[2]];
+                    }
+                    let inv = 1.0 / nb.len() as f32;
+                    for k in 0..3 {
+                        p[k] += factor * (c[k] * inv - src[i][k]);
+                    }
+                });
+        }
+    }
+    // Blur the cavity occlusion over the surface so single-vertex pits don't show as facets
+    for _ in 0..2 {
+        let src: Vec<f32> = mesh.colors.iter().map(|c| c[0]).collect();
+        for (i, c) in mesh.colors.iter_mut().enumerate() {
+            let nb = &adj[i];
+            let mut sum = src[i];
+            for &j in nb {
+                sum += src[j as usize];
+            }
+            let v = sum / (nb.len() + 1) as f32;
+            *c = [v, v, v, 1.0];
+        }
+    }
+    let mut acc = vec![[0.0f32; 3]; n];
+    for t in mesh.indices.chunks(3) {
+        let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
+        let e1 = crate::proc_mesh::sub(mesh.positions[b], mesh.positions[a]);
+        let e2 = crate::proc_mesh::sub(mesh.positions[c], mesh.positions[a]);
+        let f = crate::proc_mesh::cross(e1, e2);
+        for v in [a, b, c] {
+            acc[v] = [acc[v][0] + f[0], acc[v][1] + f[1], acc[v][2] + f[2]];
+        }
+    }
+    for (i, nrm) in mesh.normals.iter_mut().enumerate() {
+        let f = normalize(acc[i]);
+        // Faces are oriented to the field normals, so the two agree in sign
+        *nrm = normalize([
+            f[0] * 0.7 + nrm[0] * 0.3,
+            f[1] * 0.7 + nrm[1] * 0.3,
+            f[2] * 0.7 + nrm[2] * 0.3,
+        ]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{AquascapeConfig, JaubertBedConfig, TankDimensions};
+
+    #[test]
+    fn visual_rock_stays_close_to_the_simulated_surface() {
+        let tank = TankDimensions::default();
+        let bed = JaubertBedConfig::default();
+        let field = AquascapeField::from_config(tank, bed, &AquascapeConfig::default());
+        let opts = VisualRockOptions {
+            cell_m: 0.003,
+            ..Default::default()
+        };
+        let mesh = build_visual_rock_mesh(&field, &opts);
+        mesh.validate().unwrap();
+        assert!(mesh.indices.len() > 30_000, "{}", mesh.indices.len());
+        // Every visual vertex lies within the detail band of the simulated rock surface
+        let mut worst = 0.0f32;
+        let mut at = [0.0; 3];
+        for p in mesh.positions.iter().step_by(37) {
+            let d = field.eval_rock_sdf(*p);
+            let e = d.abs().min((field.sand_height(p[0], p[2]) - p[1]).abs());
+            if e > worst {
+                worst = e;
+                at = *p;
+            }
+        }
+        println!("worst {worst} at {at:?} d_rock {}", field.eval_rock_sdf(at));
+        let deep = mesh
+            .positions
+            .iter()
+            .filter(|p| field.eval_rock_sdf(**p) < -0.0015)
+            .count();
+        let proud = mesh
+            .positions
+            .iter()
+            .filter(|p| field.eval_rock_sdf(**p) > 0.001)
+            .count();
+        println!(
+            "verts {} deep {} proud {}",
+            mesh.positions.len(),
+            deep,
+            proud
+        );
+        assert!(
+            worst < 0.0055,
+            "visual surface strays {worst} m from the simulated rock"
+        );
+    }
+}

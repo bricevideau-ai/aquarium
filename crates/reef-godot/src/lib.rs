@@ -19,6 +19,8 @@ use reef_kernels::{idx_2d, idx_3d, idx_sand, CellKind, PatchMaterial};
 use reef_procgen::AquascapePreset;
 use reef_vis::{build_field_registry, export_vtk_bundle};
 
+mod procvis;
+
 struct AquariumExtension;
 
 #[gdextension]
@@ -39,6 +41,10 @@ pub struct ReefController {
     /// Live drifting marine-snow / micro-bubble tracer positions `(x, y, z)` in meters.
     particle_pos: Vec<[f32; 3]>,
     particle_rng: u32,
+    /// Render-only fine rock surface for the current tank (built on a helper thread after
+    /// each build/load; `None` until ready, the simulation mesh is drawn meanwhile).
+    visual_rock: Option<std::sync::Arc<procvis::VisualRock>>,
+    visual_rock_rx: Option<std::sync::mpsc::Receiver<procvis::VisualRock>>,
 }
 
 #[godot_api]
@@ -49,6 +55,8 @@ impl INode for ReefController {
             sim: SimSession::new(),
             particle_pos: Vec::new(),
             particle_rng: 0x1234_5678,
+            visual_rock: None,
+            visual_rock_rx: None,
         }
     }
 }
@@ -178,7 +186,8 @@ impl ReefController {
     fn build_trochus_multimesh(&self) -> Gd<MultiMesh> {
         let mut mm = MultiMesh::new_gd();
         mm.set_transform_format(TransformFormat::TRANSFORM_3D);
-        mm.set_mesh(&build_trochus_snail_mesh());
+        mm.set_use_custom_data(true);
+        mm.set_mesh(&procvis::snail_array_mesh(0));
         self.populate_snail_multimesh(&mut mm, SnailSpecies::Trochus);
         mm
     }
@@ -188,9 +197,29 @@ impl ReefController {
     fn build_cerith_multimesh(&self) -> Gd<MultiMesh> {
         let mut mm = MultiMesh::new_gd();
         mm.set_transform_format(TransformFormat::TRANSFORM_3D);
-        mm.set_mesh(&build_cerith_snail_mesh());
+        mm.set_use_custom_data(true);
+        mm.set_mesh(&procvis::snail_array_mesh(1));
         self.populate_snail_multimesh(&mut mm, SnailSpecies::Cerith);
         mm
+    }
+
+    /// Procedural snail (`0` = Trochus, `1` = Cerith): surface 0 is the grown shell, surface 1
+    /// the soft body. Shell `UV` indexes the pigment atlas from `build_shell_texture`.
+    #[func]
+    fn build_snail_mesh(species: i32) -> Gd<ArrayMesh> {
+        procvis::snail_array_mesh(species)
+    }
+
+    /// Reaction-diffusion pigment atlas for a species (`SHELL_VARIANTS` individuals stacked).
+    #[func]
+    fn build_shell_texture(species: i32) -> Gd<godot::classes::ImageTexture> {
+        procvis::shell_texture(species)
+    }
+
+    /// Number of individuals in each shell pigment atlas.
+    #[func]
+    fn shell_variant_count() -> i32 {
+        procvis::SHELL_VARIANTS as i32
     }
 
     /// Fast per-frame transform refresh for both snail `MultiMesh`es without rebuilding geometry.
@@ -305,12 +334,23 @@ impl ReefController {
     }
 
     /// Pick up a finished simulation job, if any. Returns `""` when nothing finished, else one of
-    /// `"built"`, `"loaded"`, `"flow"`, `"advanced"`, `"days"`, `"saved"`, or `"error: ..."`.
+    /// `"built"`, `"loaded"`, `"flow"`, `"advanced"`, `"days"`, `"saved"`, `"visual"` (the fine
+    /// render-only rock surface is ready: rebuild the surface mesh), or `"error: ..."`.
     #[func]
     fn poll_sim(&mut self) -> GString {
         let ev = match self.sim.poll() {
             Ok(Some(ev)) => ev,
-            Ok(None) => return GString::new(),
+            Ok(None) => {
+                // The fine visual rock surface finishing is reported as "visual"
+                if let Some(rx) = &self.visual_rock_rx {
+                    if let Ok(vr) = rx.try_recv() {
+                        self.visual_rock = Some(std::sync::Arc::new(vr));
+                        self.visual_rock_rx = None;
+                        return GString::from("visual");
+                    }
+                }
+                return GString::new();
+            }
             Err(e) => return GString::from(&format!("error: {}", e)),
         };
         if let Some(e) = ev.error {
@@ -326,8 +366,15 @@ impl ReefController {
         };
         if matches!(ev.kind, JobKind::Built | JobKind::Loaded) {
             self.seed_flow_particles();
+            self.start_visual_rock();
         }
         GString::from(name)
+    }
+
+    /// True while the fine visual rock surface is still being meshed.
+    #[func]
+    fn is_visual_pending(&self) -> bool {
+        self.visual_rock_rx.is_some()
     }
 
     /// True while the simulation thread is working on a job.
@@ -569,7 +616,9 @@ impl ReefController {
         let mut bg_eco = vec![[0.0_f32; 4]; n_v];
         let mut bg_w = vec![0.0_f32; n_v];
 
-        if smooth_mode {
+        // The fine visual rock reads per-vertex values in every mode, so accumulate always
+        let visual = self.visual_rock.clone();
+        if smooth_mode || visual.is_some() {
             for (p_idx, q) in sm.quad_indices.iter().enumerate() {
                 let mat = PatchMaterial::from_u8(patches.material[p_idx]);
                 let area = patches.area_m2[p_idx].max(1e-6);
@@ -637,6 +686,8 @@ impl ReefController {
         let mut uvs = PackedVector2Array::new();
         let mut uv2s = PackedVector2Array::new();
         let mut custom0 = PackedByteArray::new();
+        // Cavity occlusion of the fine visual rock (CUSTOM1.r); 1 for everything else
+        let mut custom1 = PackedByteArray::new();
 
         for (p_idx, q) in sm.quad_indices.iter().enumerate() {
             let mat = PatchMaterial::from_u8(patches.material[p_idx]);
@@ -645,6 +696,8 @@ impl ReefController {
                     continue;
                 }
                 PatchMaterial::GlassBack if !show_back_glass => continue,
+                // Drawn from the fine visual rock below once it is ready
+                PatchMaterial::LiveRock if visual.is_some() => continue,
                 _ => {}
             }
 
@@ -680,6 +733,39 @@ impl ReefController {
                 for c in eco4 {
                     custom0.push((c.clamp(0.0, 1.0) * 255.0).round() as u8);
                 }
+                custom1.extend_array(&PackedByteArray::from(&[255u8, 255, 255, 255][..]));
+            }
+        }
+
+        if let Some(vr) = visual.as_ref() {
+            // Fine eroded rock: material code 0.6 tells the shader the geometry already carries
+            // the relief (no vertex displacement).
+            let mat_code = 0.6 / 5.0;
+            for t in 0..vr.mesh.indices.len() / 3 {
+                // Godot front faces are clockwise
+                for &vi in &[
+                    vr.mesh.indices[3 * t],
+                    vr.mesh.indices[3 * t + 2],
+                    vr.mesh.indices[3 * t + 1],
+                ] {
+                    let vi = vi as usize;
+                    let p = vr.mesh.positions[vi];
+                    let n = vr.mesh.normals[vi];
+                    let u = vr.coarse_vertex[vi] as usize;
+                    verts.push(Vector3::new(p[0], p[1], p[2]));
+                    norms.push(Vector3::new(n[0], n[1], n[2]));
+                    let c = v_col[u];
+                    colors.push(Color::from_rgb(c[0], c[1], c[2]));
+                    uvs.push(Vector2::new(mat_code, v_cca[u]));
+                    uv2s.push(Vector2::new(v_par[u], v_hlth[u]));
+                    for c in v_eco[u] {
+                        custom0.push((c.clamp(0.0, 1.0) * 255.0).round() as u8);
+                    }
+                    let ao = (vr.mesh.colors[vi][0].clamp(0.0, 1.0) * 255.0).round() as u8;
+                    for b in [ao, 0, 0, 255] {
+                        custom1.push(b);
+                    }
+                }
             }
         }
 
@@ -695,8 +781,11 @@ impl ReefController {
         arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
         arrays.set(ArrayType::TEX_UV2.ord() as usize, &uv2s.to_variant());
         arrays.set(ArrayType::CUSTOM0.ord() as usize, &custom0.to_variant());
+        arrays.set(ArrayType::CUSTOM1.ord() as usize, &custom1.to_variant());
         let custom_flags = ArrayFormat::from_ord(
-            (ArrayCustomFormat::RGBA8_UNORM.ord() as u64) << ArrayFormat::CUSTOM0_SHIFT.ord(),
+            ((ArrayCustomFormat::RGBA8_UNORM.ord() as u64) << ArrayFormat::CUSTOM0_SHIFT.ord())
+                | ((ArrayCustomFormat::RGBA8_UNORM.ord() as u64)
+                    << ArrayFormat::CUSTOM1_SHIFT.ord()),
         );
         mesh.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &arrays)
             .flags(custom_flags)
@@ -717,7 +806,9 @@ impl ReefController {
             return mm;
         };
 
-        let pebble_mesh = build_organic_pebble_mesh();
+        // Unit icosphere; the pebble shader fractures and rounds every instance differently
+        let mut pebble_mesh = ArrayMesh::new_gd();
+        procvis::add_proc_surface(&mut pebble_mesh, &reef_procgen::proc_mesh::icosphere(2));
         mm.set_mesh(&pebble_mesh);
 
         let tank = world.config.dimensions;
@@ -775,18 +866,21 @@ impl ReefController {
                 let scaled = rot * Basis::from_scale(Vector3::new(sx, sy * border_scale, sz));
                 transforms.push(Transform3D::new(scaled, Vector3::new(x, y, z)));
 
-                // Luminous warm water-worn creamy-white / ivory coral pebbles (linear RGB, matched to user's photos!)
+                // Aragonite reef sand: mostly cream-white coral grains, some greyer or
+                // yellowed ones, a few coralline-pink fragments and bits of brown shell.
+                // Alpha tags the fragment kind for the shader (0 coral, 0.5 coralline, 1 shell).
                 let c_pick = next_rand(&mut rng);
-                let tone = 0.88 + next_rand(&mut rng) * 0.20;
+                let tone = 0.86 + next_rand(&mut rng) * 0.22;
                 let col = if c_pick > 0.975 {
-                    // Rare (~2.5%) warm ochre-tan / pale coral-tinted fragment
-                    Color::from_rgb(0.48 * tone, 0.38 * tone, 0.28 * tone)
-                } else if c_pick > 0.72 {
-                    // Soft warm pale ivory-cream pebble
-                    Color::from_rgb(0.54 * tone, 0.52 * tone, 0.44 * tone)
+                    Color::from_rgba(0.40 * tone, 0.28 * tone, 0.19 * tone, 1.0)
+                } else if c_pick > 0.955 {
+                    Color::from_rgba(0.52 * tone, 0.36 * tone, 0.38 * tone, 0.5)
+                } else if c_pick > 0.80 {
+                    Color::from_rgba(0.54 * tone, 0.51 * tone, 0.43 * tone, 0.0)
+                } else if c_pick > 0.68 {
+                    Color::from_rgba(0.58 * tone, 0.53 * tone, 0.42 * tone, 0.0)
                 } else {
-                    // Clean water-worn creamy-white coral pebble
-                    Color::from_rgb(0.62 * tone, 0.61 * tone, 0.55 * tone)
+                    Color::from_rgba(0.66 * tone, 0.62 * tone, 0.52 * tone, 0.0)
                 };
                 colors.push(col);
             }
@@ -1275,6 +1369,21 @@ impl ReefController {
         }
     }
 
+    /// Re-extract the fine visual rock for the current tank on a helper thread.
+    fn start_visual_rock(&mut self) {
+        self.visual_rock = None;
+        self.visual_rock_rx = None;
+        let Some(world) = self.sim.view.as_ref() else {
+            return;
+        };
+        let baked = world.baked.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(procvis::build_visual_rock(&baked));
+        });
+        self.visual_rock_rx = Some(rx);
+    }
+
     fn populate_snail_multimesh(&self, mm: &mut Gd<MultiMesh>, species: SnailSpecies) {
         let Some(world) = self.sim.view.as_ref() else {
             mm.set_instance_count(0);
@@ -1315,6 +1424,15 @@ impl ReefController {
                 s.pos[2] + up[2] * lift,
             );
             mm.set_instance_transform(i as i32, Transform3D::new(basis, origin));
+            // Per-individual look: pigment variant, colour jitter, algal fouling of the shell
+            let h = hash_u32(s.id.wrapping_mul(0x2c1b_3c6d) ^ 0x51ed_270b);
+            let variant = (h % procvis::SHELL_VARIANTS as u32) as f32;
+            let jitter = ((h >> 8) & 0xff) as f32 / 255.0;
+            let fouling = ((h >> 16) & 0xff) as f32 / 255.0;
+            mm.set_instance_custom_data(
+                i as i32,
+                Color::from_rgba(variant, jitter, fouling, s.health),
+            );
         }
     }
 }
@@ -1447,376 +1565,6 @@ fn push_cylinder_uv(
             uvs.push(uv_tag);
         }
     }
-}
-
-/// Build one organic water-worn coral-rubble pebble (`ArrayMesh`, 80 smooth rounded triangles)
-/// by subdividing an icosahedron once and applying subtle smooth harmonic nugget deformation.
-fn build_organic_pebble_mesh() -> Gd<ArrayMesh> {
-    let mut mesh = ArrayMesh::new_gd();
-    let phi = (1.0_f32 + 5.0_f32.sqrt()) * 0.5;
-    let raw_v: [[f32; 3]; 12] = [
-        [-1.0, phi, 0.0],
-        [1.0, phi, 0.0],
-        [-1.0, -phi, 0.0],
-        [1.0, -phi, 0.0],
-        [0.0, -1.0, phi],
-        [0.0, 1.0, phi],
-        [0.0, -1.0, -phi],
-        [0.0, 1.0, -phi],
-        [phi, 0.0, -1.0],
-        [phi, 0.0, 1.0],
-        [-phi, 0.0, -1.0],
-        [-phi, 0.0, 1.0],
-    ];
-    let faces: [[usize; 3]; 20] = [
-        [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
-        [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
-        [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
-        [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
-    ];
-
-    let deform = |u: [f32; 3]| -> [f32; 3] {
-        let d = normalize3(u);
-        // Gentle water-worn asymmetric coral-nugget harmonic shaping
-        let bump = 1.0
-            + 0.14 * (d[0] * 2.8 + 0.5).sin() * (d[2] * 2.2 - 0.3).cos()
-            + 0.09 * (d[1] * 3.4 - d[0] * 1.9).sin()
-            - 0.06 * (d[2] * 4.5 + d[1] * 2.7).cos();
-        [d[0] * bump, d[1] * bump, d[2] * bump]
-    };
-
-    let mut verts = PackedVector3Array::new();
-    let mut norms = PackedVector3Array::new();
-
-    for f in faces {
-        let a = normalize3(raw_v[f[0]]);
-        let b = normalize3(raw_v[f[1]]);
-        let c = normalize3(raw_v[f[2]]);
-        let ab = normalize3([(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5]);
-        let bc = normalize3([(b[0] + c[0]) * 0.5, (b[1] + c[1]) * 0.5, (b[2] + c[2]) * 0.5]);
-        let ca = normalize3([(c[0] + a[0]) * 0.5, (c[1] + a[1]) * 0.5, (c[2] + a[2]) * 0.5]);
-
-        for tri in [[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]] {
-            let p0 = deform(tri[0]);
-            let mut p1 = deform(tri[1]);
-            let mut p2 = deform(tri[2]);
-            let u0 = tri[0];
-            let mut u1 = tri[1];
-            let mut u2 = tri[2];
-
-            // Guarantee outward CCW winding for Godot front-face culling & proper top-down lighting!
-            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-            let mut fn_dir = cross3(e1, e2);
-            let centroid = [p0[0] + p1[0] + p2[0], p0[1] + p1[1] + p2[1], p0[2] + p1[2] + p2[2]];
-            // Godot uses CW front faces in right-handed space: check cross(p1-p0, p2-p0) vs outward
-            // Wait: in Godot ArrayMesh, front face is CLOCKWISE when viewed from outside -> (p2-p0) x (p1-p0) points OUTWARD!
-            if fn_dir[0] * centroid[0] + fn_dir[1] * centroid[1] + fn_dir[2] * centroid[2] > 0.0 {
-                std::mem::swap(&mut p1, &mut p2);
-                std::mem::swap(&mut u1, &mut u2);
-                fn_dir = [-fn_dir[0], -fn_dir[1], -fn_dir[2]];
-            }
-            let out_n = normalize3([-fn_dir[0], -fn_dir[1], -fn_dir[2]]);
-            for (p, u) in [(p0, u0), (p1, u1), (p2, u2)] {
-                // Blend radial smooth outward normal + outward face normal for natural rounded sheen
-                let n = normalize3([
-                    u[0] * 0.65 + out_n[0] * 0.35,
-                    u[1] * 0.65 + out_n[1] * 0.35,
-                    u[2] * 0.65 + out_n[2] * 0.35,
-                ]);
-                verts.push(Vector3::new(p[0], p[1], p[2]));
-                norms.push(Vector3::new(n[0], n[1], n[2]));
-            }
-        }
-    }
-
-    let mut arrays = VarArray::new();
-    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
-    arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
-    arrays.set(ArrayType::NORMAL.ord() as usize, &norms.to_variant());
-    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
-    mesh
-}
-
-/// Push a triangle guaranteed to have Godot clockwise outward front-face winding relative to `out_dir`.
-#[allow(clippy::too_many_arguments)]
-fn push_tri_cw_col(
-    verts: &mut PackedVector3Array,
-    norms: &mut PackedVector3Array,
-    colors: &mut PackedColorArray,
-    p0: [f32; 3],
-    mut p1: [f32; 3],
-    mut p2: [f32; 3],
-    n0: [f32; 3],
-    mut n1: [f32; 3],
-    mut n2: [f32; 3],
-    c0: Color,
-    mut c1: Color,
-    mut c2: Color,
-) {
-    let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-    let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-    // In Godot right-handed CW front faces, cross(p2-p0, p1-p0) points outward!
-    let cw_n = cross3(e2, e1);
-    let avg_n = [n0[0] + n1[0] + n2[0], n0[1] + n1[1] + n2[1], n0[2] + n1[2] + n2[2]];
-    if cw_n[0] * avg_n[0] + cw_n[1] * avg_n[1] + cw_n[2] * avg_n[2] < 0.0 {
-        std::mem::swap(&mut p1, &mut p2);
-        std::mem::swap(&mut n1, &mut n2);
-        std::mem::swap(&mut c1, &mut c2);
-    }
-    for (p, n, c) in [(p0, n0, c0), (p1, n1, c1), (p2, n2, c2)] {
-        verts.push(Vector3::new(p[0], p[1], p[2]));
-        norms.push(Vector3::new(n[0], n[1], n[2]));
-        colors.push(c);
-    }
-}
-
-/// Push a smooth ellipsoid lobe (e.g., muscular snail foot or antennae) with outward CW winding.
-fn push_ellipsoid_part(
-    verts: &mut PackedVector3Array,
-    norms: &mut PackedVector3Array,
-    colors: &mut PackedColorArray,
-    center: [f32; 3],
-    radii: [f32; 3],
-    col: Color,
-    rings: usize,
-    segs: usize,
-) {
-    let eval = |iv: usize, iu: usize| -> ([f32; 3], [f32; 3]) {
-        let v = iv as f32 / rings as f32 * std::f32::consts::PI;
-        let u = iu as f32 / segs as f32 * std::f32::consts::TAU;
-        let nx = v.sin() * u.cos();
-        let ny = v.cos();
-        let nz = v.sin() * u.sin();
-        let p = [
-            center[0] + nx * radii[0],
-            center[1] + ny * radii[1],
-            center[2] + nz * radii[2],
-        ];
-        let n = normalize3([nx / radii[0], ny / radii[1], nz / radii[2]]);
-        (p, n)
-    };
-    for iv in 0..rings {
-        for iu in 0..segs {
-            let (p00, n00) = eval(iv, iu);
-            let (p10, n10) = eval(iv + 1, iu);
-            let (p11, n11) = eval(iv + 1, iu + 1);
-            let (p01, n01) = eval(iv, iu + 1);
-            push_tri_cw_col(verts, norms, colors, p00, p10, p11, n00, n10, n11, col, col, col);
-            push_tri_cw_col(verts, norms, colors, p00, p11, p01, n00, n11, n01, col, col, col);
-        }
-    }
-}
-
-/// Procedurally generate an anatomically recognizable Indo-Pacific Banded *Trochus* Top-Shell
-/// (`~15 mm` conical spiral shell with ivory-cream & radiating crimson-burgundy chevron bands + soft foot).
-fn build_trochus_snail_mesh() -> Gd<ArrayMesh> {
-    let mut mesh = ArrayMesh::new_gd();
-    let mut verts = PackedVector3Array::new();
-    let mut norms = PackedVector3Array::new();
-    let mut colors = PackedColorArray::new();
-
-    // 1. Soft muscular olive-taupe foot + twin forward cephalic tentacles (`alpha = 0.0` -> fleshy roughness)
-    let foot_col = Color::from_rgba(0.20, 0.18, 0.13, 0.0);
-    push_ellipsoid_part(
-        &mut verts,
-        &mut norms,
-        &mut colors,
-        [0.0, 0.0014, 0.0012],
-        [0.0052, 0.0016, 0.0076],
-        foot_col,
-        6,
-        10,
-    );
-    let tent_col = Color::from_rgba(0.14, 0.12, 0.09, 0.0);
-    for side in [-1.0_f32, 1.0_f32] {
-        push_ellipsoid_part(
-            &mut verts,
-            &mut norms,
-            &mut colors,
-            [side * 0.0022, 0.0018, 0.0086],
-            [0.0007, 0.0006, 0.0028],
-            tent_col,
-            4,
-            6,
-        );
-    }
-
-    // 2. 3.5-whorl conical banded Trochus top-shell (tilted gently backward by 14 deg)
-    let turns = 3.5_f32;
-    let n_u = 42usize;
-    let n_v = 10usize;
-    let tilt = -0.24_f32;
-    let ct = tilt.cos();
-    let st = tilt.sin();
-
-    let eval_shell = |iu: usize, iv: usize| -> ([f32; 3], [f32; 3], Color) {
-        let s = iu as f32 / n_u as f32; // 0 = wide base whorl, 1 = pointed apex
-        let theta = s * turns * std::f32::consts::TAU;
-        let phi = iv as f32 / n_v as f32 * std::f32::consts::TAU;
-
-        let t = 1.0 - s; // 1 at base -> 0 at apex
-        let major_r = 0.0046 * t.powf(1.08);
-        let tube_r = (0.0031 * t.powf(1.05)).max(0.00025);
-        let rib = 1.0 + 0.06 * (theta * 9.0 + phi * 1.2).sin();
-        let r_loc = tube_r * rib;
-
-        let cy = 0.0032 + s * 0.0112;
-        let cx = major_r * theta.cos();
-        let cz = major_r * theta.sin();
-
-        let dir_r = [theta.cos(), 0.0, theta.sin()];
-        let nx_l = dir_r[0] * phi.cos();
-        let ny_l = phi.sin() * 0.90 + 0.25;
-        let nz_l = dir_r[2] * phi.cos();
-        let n_l = normalize3([nx_l, ny_l, nz_l]);
-
-        let px_l = cx + n_l[0] * r_loc;
-        let py_l = cy + n_l[1] * r_loc;
-        let pz_l = cz + n_l[2] * r_loc;
-
-        // Tilt gently back over foot along -Z
-        let px = px_l;
-        let py = 0.0020 + (py_l - 0.0020) * ct - pz_l * st;
-        let pz = -0.0012 + (py_l - 0.0020) * st + pz_l * ct;
-        let n = normalize3([n_l[0], n_l[1] * ct - n_l[2] * st, n_l[1] * st + n_l[2] * ct]);
-
-        // Classic Indo-Pacific Banded Trochus radiating burgundy-terracotta stripes on weathered ivory shell!
-        let band = (theta * 5.0 + s * 7.5 + phi.cos() * 0.45).sin();
-        let stripe = ((band + 0.15) * 3.0).clamp(0.0, 1.0);
-        let cream = [0.30, 0.26, 0.19];
-        let crimson = [0.14, 0.018, 0.022];
-        let col = Color::from_rgba(
-            cream[0] + (crimson[0] - cream[0]) * stripe,
-            cream[1] + (crimson[1] - cream[1]) * stripe,
-            cream[2] + (crimson[2] - cream[2]) * stripe,
-            1.0, // calcareous shell
-        );
-        ([px, py, pz], n, col)
-    };
-
-    for iu in 0..n_u {
-        for iv in 0..n_v {
-            let (p00, n00, c00) = eval_shell(iu, iv);
-            let (p10, n10, c10) = eval_shell(iu + 1, iv);
-            let (p11, n11, c11) = eval_shell(iu + 1, iv + 1);
-            let (p01, n01, c01) = eval_shell(iu, iv + 1);
-            push_tri_cw_col(&mut verts, &mut norms, &mut colors, p00, p10, p11, n00, n10, n11, c00, c10, c11);
-            push_tri_cw_col(&mut verts, &mut norms, &mut colors, p00, p11, p01, n00, n11, n01, c00, c11, c01);
-        }
-    }
-
-    let mut arrays = VarArray::new();
-    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
-    arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
-    arrays.set(ArrayType::NORMAL.ord() as usize, &norms.to_variant());
-    arrays.set(ArrayType::COLOR.ord() as usize, &colors.to_variant());
-    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
-    mesh
-}
-
-/// Procedurally generate an elongated spired *Cerithium* / *Nassarius* sand snail
-/// (`~17 mm` turreted 5-whorl ribbed shell mottled in ivory, ochre & dark umber + sandy siphon foot).
-fn build_cerith_snail_mesh() -> Gd<ArrayMesh> {
-    let mut mesh = ArrayMesh::new_gd();
-    let mut verts = PackedVector3Array::new();
-    let mut norms = PackedVector3Array::new();
-    let mut colors = PackedColorArray::new();
-
-    // 1. Compact sandy-beige foot + upturned anterior siphon peeking forward (+Z)
-    let foot_col = Color::from_rgba(0.22, 0.19, 0.14, 0.0);
-    push_ellipsoid_part(
-        &mut verts,
-        &mut norms,
-        &mut colors,
-        [0.0, 0.0012, 0.0028],
-        [0.0028, 0.0013, 0.0052],
-        foot_col,
-        5,
-        8,
-    );
-    push_ellipsoid_part(
-        &mut verts,
-        &mut norms,
-        &mut colors,
-        [0.0, 0.0022, 0.0082],
-        [0.0007, 0.0009, 0.0026],
-        foot_col,
-        4,
-        6,
-    );
-
-    // 2. Elongated 5-whorl turreted spire trailing backward along -Z (pitched up ~16 deg)
-    let turns = 5.0_f32;
-    let n_u = 48usize;
-    let n_v = 10usize;
-    let pitch = 0.26_f32;
-    let cp = pitch.cos();
-    let sp = pitch.sin();
-
-    let eval_spire = |iu: usize, iv: usize| -> ([f32; 3], [f32; 3], Color) {
-        let s = iu as f32 / n_u as f32; // 0 = aperture front, 1 = sharp trailing apex
-        let theta = s * turns * std::f32::consts::TAU;
-        let phi = iv as f32 / n_v as f32 * std::f32::consts::TAU;
-        let t = 1.0 - s;
-
-        let major_r = 0.0014 * t.powf(1.15);
-        let tube_r = (0.0028 * t.powf(1.08)).max(0.00022);
-        let bead = 1.0 + 0.11 * (theta * 7.0).sin() * (phi * 2.0).cos();
-        let r_loc = tube_r * bead;
-
-        // Axis runs backward along -Z from +0.004 to -0.013
-        let ax_z = 0.0042 - s * 0.0168;
-        let cx = major_r * theta.cos();
-        let cy = 0.0028 + major_r * theta.sin();
-
-        let n_l = normalize3([
-            theta.cos() * phi.cos(),
-            theta.sin() * phi.cos(),
-            phi.sin() * 0.85,
-        ]);
-        let px_l = cx + n_l[0] * r_loc;
-        let py_l = cy + n_l[1] * r_loc;
-        let pz_l = ax_z + n_l[2] * r_loc;
-
-        // Slight upward pitch toward the rear spire tip
-        let dz = pz_l - 0.003;
-        let px = px_l;
-        let py = py_l - dz * sp;
-        let pz = 0.003 + dz * cp;
-        let n = normalize3([n_l[0], n_l[1] * cp - n_l[2] * sp, n_l[1] * sp + n_l[2] * cp]);
-
-        // Mottled weathered bone-ivory, warm caramel & dark chocolate-umber Cerith spiral banding
-        let mot = 0.5 + 0.5 * (theta * 3.0 + s * 11.0).sin() * (phi * 1.5).cos();
-        let ivory = [0.34, 0.30, 0.23];
-        let umber = [0.09, 0.055, 0.030];
-        let col = Color::from_rgba(
-            ivory[0] + (umber[0] - ivory[0]) * mot,
-            ivory[1] + (umber[1] - ivory[1]) * mot,
-            ivory[2] + (umber[2] - ivory[2]) * mot,
-            1.0,
-        );
-        ([px, py, pz], n, col)
-    };
-
-    for iu in 0..n_u {
-        for iv in 0..n_v {
-            let (p00, n00, c00) = eval_spire(iu, iv);
-            let (p10, n10, c10) = eval_spire(iu + 1, iv);
-            let (p11, n11, c11) = eval_spire(iu + 1, iv + 1);
-            let (p01, n01, c01) = eval_spire(iu, iv + 1);
-            push_tri_cw_col(&mut verts, &mut norms, &mut colors, p00, p10, p11, n00, n10, n11, c00, c10, c11);
-            push_tri_cw_col(&mut verts, &mut norms, &mut colors, p00, p11, p01, n00, n11, n01, c00, c11, c01);
-        }
-    }
-
-    let mut arrays = VarArray::new();
-    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
-    arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
-    arrays.set(ArrayType::NORMAL.ord() as usize, &norms.to_variant());
-    arrays.set(ArrayType::COLOR.ord() as usize, &colors.to_variant());
-    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
-    mesh
 }
 
 fn format_summary(world: &ReefWorld) -> String {

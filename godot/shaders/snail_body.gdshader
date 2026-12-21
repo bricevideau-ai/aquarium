@@ -1,0 +1,96 @@
+shader_type spatial;
+render_mode depth_draw_opaque;
+
+// Soft body of the procedural snails (reef_procgen::snail). COLOR = base skin colour (linear),
+// UV2.x = region (0 skin, 0.2 sole, 0.4 tentacle, 0.6 eye, 0.8 operculum), UV2.y = dorsal-ness.
+
+uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
+uniform float water_surface_y = 0.37;
+uniform vec3 speckle_color : source_color = vec3(0.78, 0.74, 0.55);
+uniform float speckle_amount = 0.6;
+
+varying vec3 v_local;
+varying vec3 v_world_pos;
+varying float v_jitter;
+
+float hash31(vec3 p) {
+	p = fract(p * 0.1031);
+	p += dot(p, p.yzx + 33.33);
+	return fract((p.x + p.y) * p.z);
+}
+
+float noise3(vec3 x) {
+	vec3 i = floor(x);
+	vec3 f = fract(x);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x),
+	               mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x), f.y),
+	           mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x),
+	               mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+
+void vertex() {
+	v_local = VERTEX;
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_jitter = INSTANCE_CUSTOM.g;
+}
+
+void fragment() {
+	float region = UV2.x;
+	vec3 lp = v_local * 1000.0;
+	vec3 col = COLOR.rgb;
+	float rough = 0.48;
+	float sss = 0.35;
+	float bump_h = 0.0;
+	if (region < 0.1 || (region > 0.3 && region < 0.5)) {
+		// Skin: mottled, with pale speckles and a fine wrinkled texture
+		float mott = noise3(lp * 0.9 + v_jitter * 11.0);
+		col *= mix(0.65, 1.35, mott);
+		float spk = smoothstep(0.83, 0.90, noise3(lp * 3.2 + 7.0));
+		col = mix(col, speckle_color * 0.6, spk * speckle_amount * UV2.y);
+		if (region > 0.3) {
+			// Banded tentacles
+			col *= mix(0.75, 1.2, smoothstep(0.3, 0.7, abs(fract(UV2.y * 5.0) - 0.5) * 2.0));
+		}
+		bump_h = noise3(lp * 5.0) * 0.6 + noise3(lp * 13.0) * 0.3;
+	} else if (region < 0.3) {
+		// Sole: smooth, pale, slightly translucent
+		sss = 0.6;
+		rough = 0.45;
+		bump_h = noise3(lp * 6.0) * 0.2;
+	} else if (region < 0.7) {
+		// Eye: glossy black
+		col = vec3(0.004);
+		rough = 0.08;
+		sss = 0.0;
+	} else {
+		// Corneous operculum: amber-brown with concentric growth rings
+		float rings = sin(UV.y * 110.0) * 0.5 + 0.5;
+		col *= mix(0.75, 1.25, rings);
+		rough = 0.25;
+		sss = 0.15;
+		bump_h = rings * 0.4;
+	}
+	vec3 dpdx = dFdx(v_world_pos);
+	vec3 dpdy = dFdy(v_world_pos);
+	float dhx = dFdx(bump_h);
+	float dhy = dFdy(bump_h);
+	vec3 wn = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	vec3 sg = cross(dpdy, wn) * dhx + cross(wn, dpdx) * dhy;
+	float det = dot(dpdx, cross(dpdy, wn));
+	if (abs(det) > 1e-14) {
+		vec3 g = clamp(sg / det * 0.00004, vec3(-0.4), vec3(0.4));
+		NORMAL = normalize((VIEW_MATRIX * vec4(normalize(wn - g), 0.0)).xyz);
+	}
+	float depth = max(water_surface_y - v_world_pos.y, 0.0);
+	float cam_dist = length(CAMERA_POSITION_WORLD - v_world_pos);
+	float tint = clamp((cam_dist - 0.30) * 0.10 + depth * 0.10, 0.0, 0.16);
+	col = mix(col, vec3(0.015, 0.065, 0.13), tint);
+	ALBEDO = col;
+	ROUGHNESS = rough;
+	SPECULAR = 0.5;
+	CLEARCOAT = 0.15;
+	CLEARCOAT_ROUGHNESS = 0.3;
+	SSS_STRENGTH = sss;
+	EMISSION = col * 0.02 * light_intensity;
+}

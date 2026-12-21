@@ -66,11 +66,14 @@ const SPEED_QUANTA: Array[float] = [0.0, 1.0, 5.0, 120.0, 3600.0]
 var _reef_shader_mat: ShaderMaterial
 var _pebble_shader_mat: ShaderMaterial
 var _snail_shader_mat: ShaderMaterial
+var _cerith_shell_mat: ShaderMaterial
+var _snail_body_mat: ShaderMaterial
 var _bed_shader_mat: ShaderMaterial
 var _water_shader_mat: ShaderMaterial
 var _godray_shader_mat: ShaderMaterial
 
 func _ready() -> void:
+	_setup_lighting_and_water()
 	_setup_materials()
 	_setup_particles_multimesh()
 	_setup_ui()
@@ -128,6 +131,13 @@ func _parse_cmdline_args() -> void:
 				hud_root.visible = false
 			"--closeup":
 				orbit_camera.set_view(Vector3(0.28, 0.14, 0.24), 0.34, 0.16, 0.28)
+			"--view":
+				# --view tx,ty,tz,distance,yaw,pitch (orbit camera, metres / radians)
+				if i + 1 < args.size():
+					var v := args[i + 1].split_floats(",")
+					if v.size() == 6:
+						orbit_camera.set_view(Vector3(v[0], v[1], v[2]), v[3], v[4], v[5])
+					i += 1
 			"--closeup-cutaway":
 				orbit_camera.set_view(Vector3(0.30, 0.08, 0.38), 0.24, 0.08, 0.14)
 			"--feed":
@@ -146,6 +156,47 @@ func _parse_cmdline_args() -> void:
 					i += 1
 		i += 1
 
+## Reef LEDs light from overhead, and the water itself scatters and absorbs: a fog volume
+## filling the tank gives the blue-green depth haze and soft light shafts of a real tank.
+func _setup_lighting_and_water() -> void:
+	sun_light.global_transform.basis = Basis.looking_at(Vector3(0.18, -1.0, -0.28).normalized(), Vector3(0, 0, -1))
+	sun_light.light_color = Color(0.86, 0.93, 1.0)
+	# The whole scene is ~1 m across: keep the shadow cascades on it, or millimetre rock
+	# detail gets blocky shadow-map facets.
+	sun_light.directional_shadow_max_distance = 1.6
+	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun_light.shadow_normal_bias = 0.6
+	sun_light.shadow_bias = 0.02
+	sun_light.shadow_blur = 1.0
+	reef_spot_light.shadow_enabled = true
+	reef_spot_light.shadow_bias = 0.005
+	reef_spot_light.shadow_normal_bias = 0.5
+	var env: Environment = $WorldEnvironment.environment
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.0
+	env.ssao_radius = 0.02
+	env.ssao_intensity = 2.2
+	env.ssao_detail = 1.0
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_density = 0.0
+	env.volumetric_fog_albedo = Color(0.70, 0.88, 1.0)
+	env.volumetric_fog_length = 2.5
+	env.volumetric_fog_detail_spread = 1.5
+	env.volumetric_fog_gi_inject = 0.0
+	var water_y := water_surface_instance.position.y
+	var fog := FogVolume.new()
+	fog.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
+	fog.size = Vector3(0.596, water_y, 0.396)
+	fog.position = Vector3(0.3, water_y * 0.5, 0.2)
+	var fmat := FogMaterial.new()
+	# Clear reef water: ~12% loss over the 40 cm tank depth, scattering tinted blue-green
+	fmat.density = 0.35
+	fmat.albedo = Color(0.55, 0.80, 0.95)
+	fmat.height_falloff = 0.0
+	fmat.edge_fade = 0.02
+	fog.material = fmat
+	$TankRoot.add_child(fog)
+
 func _setup_materials() -> void:
 	_reef_shader_mat = ShaderMaterial.new()
 	_reef_shader_mat.shader = load("res://shaders/reef_surface.gdshader")
@@ -155,10 +206,20 @@ func _setup_materials() -> void:
 	_pebble_shader_mat.shader = load("res://shaders/coral_pebble.gdshader")
 	sand_pebbles_multimesh.material_override = _pebble_shader_mat
 
+	# Procedural snails: surface 0 = grown shell (per-species pigment atlas), 1 = soft body
+	var shell_shader := load("res://shaders/snail_shell.gdshader")
 	_snail_shader_mat = ShaderMaterial.new()
-	_snail_shader_mat.shader = load("res://shaders/snail_shell.gdshader")
-	trochus_multimesh.material_override = _snail_shader_mat
-	cerith_multimesh.material_override = _snail_shader_mat
+	_snail_shader_mat.shader = shell_shader
+	_snail_shader_mat.set_shader_parameter("pigment_atlas", ReefController.build_shell_texture(0))
+	_snail_shader_mat.set_shader_parameter("variants", ReefController.shell_variant_count())
+	_snail_shader_mat.set_shader_parameter("nacreous_interior", true)
+	_cerith_shell_mat = ShaderMaterial.new()
+	_cerith_shell_mat.shader = shell_shader
+	_cerith_shell_mat.set_shader_parameter("pigment_atlas", ReefController.build_shell_texture(1))
+	_cerith_shell_mat.set_shader_parameter("variants", ReefController.shell_variant_count())
+	_cerith_shell_mat.set_shader_parameter("nacreous_interior", false)
+	_snail_body_mat = ShaderMaterial.new()
+	_snail_body_mat.shader = load("res://shaders/snail_body.gdshader")
 
 	_bed_shader_mat = ShaderMaterial.new()
 	_bed_shader_mat.shader = load("res://shaders/sand_cutaway.gdshader")
@@ -303,8 +364,17 @@ func _on_tank_ready() -> void:
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000)
 	trochus_multimesh.multimesh = controller.build_trochus_multimesh()
 	cerith_multimesh.multimesh = controller.build_cerith_multimesh()
+	_assign_snail_materials(trochus_multimesh.multimesh, _snail_shader_mat)
+	_assign_snail_materials(cerith_multimesh.multimesh, _cerith_shell_mat)
 	_refresh_meshes()
 	_update_particles(0.016)
+
+func _assign_snail_materials(mm: MultiMesh, shell_mat: ShaderMaterial) -> void:
+	if mm == null or mm.mesh == null:
+		return
+	mm.mesh.surface_set_material(0, shell_mat)
+	if mm.mesh.get_surface_count() > 1:
+		mm.mesh.surface_set_material(1, _snail_body_mat)
 
 ## Sync the HUD controls to a tank loaded from a checkpoint without re-triggering their handlers.
 func _sync_controls_to_tank() -> void:
@@ -349,6 +419,9 @@ func _poll_sim() -> void:
 				status_label.text = controller.get_summary()
 				telem_label.text = controller.get_telemetry()
 				_refresh_meshes()
+			"visual":
+				# Fine eroded rock surface finished meshing on its helper thread
+				_refresh_meshes()
 			"saved":
 				_long_job_label = ""
 				status_label.text = "Saved checkpoint to %s" % ProjectSettings.globalize_path(CHECKPOINT_PATH)
@@ -377,6 +450,8 @@ func _apply_lighting(blend: float) -> void:
 	_reef_shader_mat.set_shader_parameter("light_intensity", lm)
 	_pebble_shader_mat.set_shader_parameter("light_intensity", lm)
 	_snail_shader_mat.set_shader_parameter("light_intensity", lm)
+	_cerith_shell_mat.set_shader_parameter("light_intensity", lm)
+	_snail_body_mat.set_shader_parameter("light_intensity", lm)
 	_water_shader_mat.set_shader_parameter("light_intensity", lm)
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * lm if not surf_is_overlay else 0.0)
 	reef_spot_light.light_energy = 0.78 * lm
@@ -539,8 +614,8 @@ func _process(delta: float) -> void:
 		if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
 			controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
 	if _frames_until_shot > 0:
-		# Wait for queued fast-forwarding to finish before counting down to the screenshot
-		if controller.is_busy():
+		# Wait for queued fast-forwarding and the fine rock mesh before counting down
+		if controller.is_busy() or controller.is_visual_pending():
 			return
 		_frames_until_shot -= 1
 		if _frames_until_shot == 0 and _screenshot_path != "":
