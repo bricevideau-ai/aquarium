@@ -157,8 +157,8 @@ void fragment() {
 		vec3 t_right = abs(wn.z) > 0.5 ? vec3(sign(wn.z), 0.0, 0.0) : vec3(0.0, 0.0, -sign(wn.x));
 		vec3 t_up = vec3(0.0, 1.0, 0.0);
 		float u_coord = abs(wn.z) > 0.5 ? wp.x : wp.z;
-		// ~145 pebbles/m -> realistic ~4-6 mm tumbled coral pebbles!
-		float pebble_scale = 155.0;
+		// Grain size matched to the 3D pebbles on the sand top (mostly 4-7 mm long)
+		float pebble_scale = 215.0;
 		vec2 base_uv = vec2(u_coord, wp.y) * pebble_scale;
 
 		// View vector projected into tangent space for 10-step Parallax Occlusion Mapping

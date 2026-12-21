@@ -113,6 +113,14 @@ fn node_value(s: &SandSurface, f: &[f32], i: usize, k: usize) -> f32 {
 /// same shader channels as the rest of the reef surface. `CUSTOM1` is
 /// `(1, fines, fresh, 1)`: the surface fines fraction (x4, saturating) and how freshly the
 /// grains were turned over.
+/// How far the sand top mesh dips at the glass, below the top of the cutaway (m).
+const GLASS_RIM_DROP_M: f32 = 0.003;
+/// How far inside the glass the textured cutaway is drawn: behind the real pebbles packed
+/// against the glass (see `glass_pebbles` in lib.rs), so it only shows in their gaps.
+pub const CUTAWAY_INSET_M: f32 = 0.0085;
+/// How far inside the glass the sand top mesh ends: just behind the cutaway.
+const GLASS_RIM_INSET_M: f32 = CUTAWAY_INSET_M + 0.0005;
+
 pub fn add_sand_top_surface(mesh: &mut Gd<ArrayMesh>, world: &ReefWorld, ch: &PatchChannels) {
     let s = &world.sand;
     let (nnx, nnz) = (s.nx + 1, s.nz + 1);
@@ -130,13 +138,20 @@ pub fn add_sand_top_surface(mesh: &mut Gd<ArrayMesh>, world: &ReefWorld, ch: &Pa
     for k in 0..nnz {
         for i in 0..nnx {
             hn[i + nnx * k] = node_height(s, i, k);
+            // Tuck the rim under the top of the cutaway: drawn level with it, the last strip of
+            // flat sand shows through the glass as a bright line above the grains
+            if i == 0 || k == 0 || i == nnx - 1 || k == nnz - 1 {
+                hn[i + nnx * k] -= GLASS_RIM_DROP_M;
+            }
         }
     }
     let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let tank = world.config.dimensions;
     for k in 0..nnz {
         for i in 0..nnx {
-            let x = i as f32 * s.dx;
-            let z = k as f32 * s.dx;
+            // The rim sits just behind the cutaway
+            let x = (i as f32 * s.dx).clamp(GLASS_RIM_INSET_M, tank.length_x - GLASS_RIM_INSET_M);
+            let z = (k as f32 * s.dx).clamp(GLASS_RIM_INSET_M, tank.depth_z - GLASS_RIM_INSET_M);
             let y = hn[i + nnx * k];
             let hx = hn[(i + 1).min(nnx - 1) + nnx * k] - hn[i.saturating_sub(1) + nnx * k];
             let hz = hn[i + nnx * (k + 1).min(nnz - 1)] - hn[i + nnx * k.saturating_sub(1)];
@@ -241,28 +256,28 @@ fn walls(s: &SandSurface, world: &ReefWorld) -> Vec<Wall> {
             cells: (0..s.nx).map(|i| idx_2d(i, s.nz - 1, s.nx)).collect(),
             edges: ex(s.nx),
             along_x: true,
-            plane: tank.depth_z - 0.001,
+            plane: tank.depth_z - CUTAWAY_INSET_M,
             normal: [0.0, 0.0, 1.0],
         },
         Wall {
             cells: (0..s.nx).map(|i| idx_2d(i, 0, s.nx)).collect(),
             edges: ex(s.nx),
             along_x: true,
-            plane: 0.001,
+            plane: CUTAWAY_INSET_M,
             normal: [0.0, 0.0, -1.0],
         },
         Wall {
             cells: (0..s.nz).map(|k| idx_2d(0, k, s.nx)).collect(),
             edges: ex(s.nz),
             along_x: false,
-            plane: 0.001,
+            plane: CUTAWAY_INSET_M,
             normal: [-1.0, 0.0, 0.0],
         },
         Wall {
             cells: (0..s.nz).map(|k| idx_2d(s.nx - 1, k, s.nx)).collect(),
             edges: ex(s.nz),
             along_x: false,
-            plane: tank.length_x - 0.001,
+            plane: tank.length_x - CUTAWAY_INSET_M,
             normal: [1.0, 0.0, 0.0],
         },
     ]

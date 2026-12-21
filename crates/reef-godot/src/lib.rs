@@ -286,6 +286,18 @@ impl ReefController {
             let ix = ((p.x / dx).floor() as isize).clamp(0, nx as isize - 1) as usize;
             let iz = ((p.z / dx).floor() as isize).clamp(0, nz as isize - 1) as usize;
             let e = grid_eco[idx_2d(ix, iz, nx)];
+            let depth = world.sand.height_at(p.x, p.z) - p.y;
+            if depth > 0.0015 {
+                // Buried grain against the glass: no film. Tell the shader instead which way the
+                // glass faces and how deep the grain is (negative alpha), for contact shading.
+                let tank = world.config.dimensions;
+                let d = [p.z, tank.depth_z - p.z, p.x, tank.length_x - p.x];
+                let k = (0..4).min_by(|&a, &b| d[a].total_cmp(&d[b])).unwrap_or(0);
+                let n = [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)][k];
+                pebble_mm
+                    .set_instance_custom_data(i, Color::from_rgba(n.0, 0.0, n.1, -(depth + 0.001)));
+                continue;
+            }
             // Grains just turned over by snails, slumps or the flow have no film yet
             let clean = 1.0 - world.sand.fresh_at(p.x, p.z);
             pebble_mm.set_instance_custom_data(
@@ -962,8 +974,9 @@ impl ReefController {
                 let sy = base_r * (0.55 + next_rand(&mut rng) * 0.36);
                 let sz = base_r * (0.80 + next_rand(&mut rng) * 0.48);
 
-                // Keep every 3D pebble strictly inside the glass walls & cutaway lip (zero glass poke-through!)
-                let max_r = sx.max(sz) + 0.0028;
+                // Pebbles reach the glass, as real grains do, so no bare strip of sand shows
+                // between the last row and the cutaway (which is drawn 1 mm inside the glass)
+                let max_r = sx.max(sz) + 0.0012;
                 let x =
                     (0.007 + (ix as f32 + 0.5 + jx) * step_x).clamp(max_r, tank.length_x - max_r);
                 let z =
@@ -982,9 +995,8 @@ impl ReefController {
                 } else {
                     0.0
                 };
-                // Gently taper vertical protrusion right next to glass border for a crisp rimless transition
-                let glass_dist = x.min(tank.length_x - x).min(z).min(tank.depth_z - z);
-                let border_scale = ((glass_dist - max_r) / 0.012).clamp(0.35, 1.0);
+                // Same pebble relief right up to the glass, where the cutaway carries the same grains on
+                let border_scale = 1.0;
                 let y = ys
                     + sy * 0.34 * border_scale
                     + (next_rand(&mut rng) - 0.35) * 0.0015 * border_scale
@@ -1029,6 +1041,10 @@ impl ReefController {
                 colors.push(col);
             }
         }
+
+        // Real grains packed against the glass from the plenum to the surface, so the sand seen
+        // through the glass is lit like the sand top instead of being a painted backdrop
+        glass_pebbles(world, &mut rng, &mut transforms, &mut colors);
 
         mm.set_instance_count(transforms.len() as i32);
         for i in 0..transforms.len() {
@@ -1675,6 +1691,126 @@ impl ReefController {
                 i as i32,
                 Color::from_rgba(variant, jitter, fouling, s.health),
             );
+        }
+    }
+}
+
+/// Pebbles packed against the four glass walls, from the plenum screen up to the sand surface:
+/// a jittered layer touching the glass and a sparser one behind it to close the gaps. Same size
+/// and colour mix as the surface pebbles; grains in sulfidic sand are stained black like the
+/// cutaway, which stays behind them as the fine matrix seen in the gaps.
+fn glass_pebbles(
+    world: &ReefWorld,
+    rng: &mut u32,
+    transforms: &mut Vec<Transform3D>,
+    colors: &mut Vec<Color>,
+) {
+    let tank = world.config.dimensions;
+    let field = &world.baked.field;
+    let sd = world.sand_chem.dims;
+    let h2s_s = world.sand_chem.species_slice(SP_H2S);
+    let (snx, snz) = (sd.nx as usize, sd.nz as usize);
+    let plenum_y = sd.plenum_height;
+    // Thin plate under the sand: grains start a little above it
+    let y_floor = plenum_y + 0.001;
+    let stain_at = |x: f32, y: f32, z: f32| -> f32 {
+        let ix = ((x / sd.dx_horiz) as usize).min(snx - 1);
+        let iz = ((z / sd.dx_horiz) as usize).min(snz - 1);
+        let ys = field.sand_height(x, z);
+        let f = ((y - plenum_y) / (ys - plenum_y).max(1e-3)).clamp(0.0, 0.999);
+        let k = 1 + (f * sd.n_sand_layers as f32) as usize;
+        let h2s_mg = h2s_s[idx_sand(ix, k, iz, snx, snz)] * 34.08;
+        ((h2s_mg - 0.50).max(0.0) / 2.2).clamp(0.0, 0.92)
+    };
+    // (along-wall length, glass plane, inward normal sign, wall runs along x)
+    let walls = [
+        (tank.length_x, tank.depth_z, -1.0f32, true),
+        (tank.length_x, 0.0, 1.0, true),
+        (tank.depth_z, 0.0, 1.0, false),
+        (tank.depth_z, tank.length_x, -1.0, false),
+    ];
+    const STEP: f32 = 0.0046;
+    for (len, plane, inward, along_x) in walls {
+        let top = field.bed.plenum_height_m + field.bed.sand_mean_depth_m + 0.03;
+        let nu = (len / STEP) as usize;
+        let ny = ((top - y_floor) / (STEP * 0.8)) as usize;
+        for row in 0..2 {
+            for jy in 0..ny {
+                for iu in 0..nu {
+                    let ju = (next_rand(rng) - 0.5) * 0.9;
+                    let jv = (next_rand(rng) - 0.5) * 0.9;
+                    let base_r = 0.00125 + next_rand(rng).powf(1.55) * 0.00295;
+                    // Long axis mostly along the glass, flattest axis into it
+                    let a_long = base_r * (1.08 + next_rand(rng) * 0.72);
+                    let a_up = base_r * (0.62 + next_rand(rng) * 0.36);
+                    let a_in = base_r * (0.55 + next_rand(rng) * 0.30);
+                    let roll = (next_rand(rng) - 0.5) * 1.4;
+                    let yaw = (next_rand(rng) - 0.5) * 0.5;
+                    let c_pick = next_rand(rng);
+                    let tone = 0.86 + next_rand(rng) * 0.22;
+                    let keep = next_rand(rng);
+                    if row == 1 && keep > 0.55 {
+                        continue;
+                    }
+                    // Front and back rows run into the corners; the side rows stop short of
+                    // them so the two never interpenetrate there
+                    let end = if along_x {
+                        a_long + 0.0012
+                    } else {
+                        crate::sandvis::CUTAWAY_INSET_M + a_long
+                    };
+                    let u = (iu as f32 + 0.5 + ju + 0.5 * row as f32) * STEP;
+                    if u < end || u > len - end {
+                        continue;
+                    }
+                    let y = y_floor + (jy as f32 + 0.5 + jv + 0.4 * row as f32) * STEP * 0.8;
+                    let off = 0.0012 + a_in + row as f32 * 0.0035;
+                    let w = plane + inward * off;
+                    let (x, z) = if along_x { (u, w) } else { (w, u) };
+                    let ys = world.sand.height_at(x, z);
+                    // Up to the surface; the top row may stand a little proud, as grains do
+                    if y - a_up * 0.4 > ys || y - a_up < y_floor - 0.0005 {
+                        continue;
+                    }
+                    if field.eval_rock_sdf([x, y, z]) < 0.0005 {
+                        continue;
+                    }
+                    let (sx, sz) = if along_x {
+                        (a_long, a_in)
+                    } else {
+                        (a_in, a_long)
+                    };
+                    let rot = Basis::from_euler(EulerOrder::YXZ, Vector3::new(0.0, yaw, 0.0))
+                        * Basis::from_axis_angle(
+                            if along_x {
+                                Vector3::BACK
+                            } else {
+                                Vector3::RIGHT
+                            },
+                            roll,
+                        );
+                    let scaled = rot * Basis::from_scale(Vector3::new(sx, a_up, sz));
+                    let col = if c_pick > 0.975 {
+                        Color::from_rgba(0.40 * tone, 0.28 * tone, 0.19 * tone, 1.0)
+                    } else if c_pick > 0.955 {
+                        Color::from_rgba(0.52 * tone, 0.36 * tone, 0.38 * tone, 0.5)
+                    } else if c_pick > 0.80 {
+                        Color::from_rgba(0.54 * tone, 0.51 * tone, 0.43 * tone, 0.0)
+                    } else if c_pick > 0.68 {
+                        Color::from_rgba(0.58 * tone, 0.53 * tone, 0.42 * tone, 0.0)
+                    } else {
+                        Color::from_rgba(0.66 * tone, 0.62 * tone, 0.52 * tone, 0.0)
+                    };
+                    let dark = 1.0 - stain_at(x, y, z);
+                    transforms.push(Transform3D::new(scaled, Vector3::new(x, y, z)));
+                    colors.push(Color::from_rgba(
+                        col.r * dark,
+                        col.g * dark,
+                        col.b * dark,
+                        col.a,
+                    ));
+                }
+            }
         }
     }
 }
