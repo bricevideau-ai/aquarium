@@ -115,8 +115,11 @@ fn node_value(s: &SandSurface, f: &[f32], i: usize, k: usize) -> f32 {
 /// grains were turned over.
 /// How far the sand top mesh dips at the glass, below the top of the cutaway (m).
 const GLASS_RIM_DROP_M: f32 = 0.003;
-/// How far inside the glass the sand top mesh ends: behind the cutaway (drawn at 1 mm).
-const GLASS_RIM_INSET_M: f32 = 0.0015;
+/// How far inside the glass the textured cutaway is drawn: behind the real pebbles packed
+/// against the glass (see `glass_pebbles` in lib.rs), so it only shows in their gaps.
+pub const CUTAWAY_INSET_M: f32 = 0.0085;
+/// How far inside the glass the sand top mesh ends: just behind the cutaway.
+const GLASS_RIM_INSET_M: f32 = CUTAWAY_INSET_M + 0.0005;
 
 pub fn add_sand_top_surface(mesh: &mut Gd<ArrayMesh>, world: &ReefWorld, ch: &PatchChannels) {
     let s = &world.sand;
@@ -146,7 +149,7 @@ pub fn add_sand_top_surface(mesh: &mut Gd<ArrayMesh>, world: &ReefWorld, ch: &Pa
     let tank = world.config.dimensions;
     for k in 0..nnz {
         for i in 0..nnx {
-            // The rim sits just behind the cutaway, which is drawn 1 mm inside the glass
+            // The rim sits just behind the cutaway
             let x = (i as f32 * s.dx).clamp(GLASS_RIM_INSET_M, tank.length_x - GLASS_RIM_INSET_M);
             let z = (k as f32 * s.dx).clamp(GLASS_RIM_INSET_M, tank.depth_z - GLASS_RIM_INSET_M);
             let y = hn[i + nnx * k];
@@ -253,28 +256,28 @@ fn walls(s: &SandSurface, world: &ReefWorld) -> Vec<Wall> {
             cells: (0..s.nx).map(|i| idx_2d(i, s.nz - 1, s.nx)).collect(),
             edges: ex(s.nx),
             along_x: true,
-            plane: tank.depth_z - 0.001,
+            plane: tank.depth_z - CUTAWAY_INSET_M,
             normal: [0.0, 0.0, 1.0],
         },
         Wall {
             cells: (0..s.nx).map(|i| idx_2d(i, 0, s.nx)).collect(),
             edges: ex(s.nx),
             along_x: true,
-            plane: 0.001,
+            plane: CUTAWAY_INSET_M,
             normal: [0.0, 0.0, -1.0],
         },
         Wall {
             cells: (0..s.nz).map(|k| idx_2d(0, k, s.nx)).collect(),
             edges: ex(s.nz),
             along_x: false,
-            plane: 0.001,
+            plane: CUTAWAY_INSET_M,
             normal: [-1.0, 0.0, 0.0],
         },
         Wall {
             cells: (0..s.nz).map(|k| idx_2d(s.nx - 1, k, s.nx)).collect(),
             edges: ex(s.nz),
             along_x: false,
-            plane: tank.length_x - 0.001,
+            plane: tank.length_x - CUTAWAY_INSET_M,
             normal: [1.0, 0.0, 0.0],
         },
     ]

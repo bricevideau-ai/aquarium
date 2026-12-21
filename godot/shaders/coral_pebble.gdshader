@@ -141,12 +141,30 @@ void fragment() {
 		col = mix(col, vec3(0.62, 0.55, 0.52), smoothstep(0.6, 0.8, noise3(lp * 5.0)) * 0.5);
 	}
 
+	// Grains buried against the glass carry (glass normal, -depth) instead of films. They touch
+	// their neighbours all round, which the shadow map is far too coarse to resolve: darken the
+	// faces turned away from the glass (into the contacts) and dim slowly with depth.
+	bool buried = v_eco.a < 0.0;
+	float contact = 1.0;
+	float bury = 0.0;
+	if (buried) {
+		vec3 gn = normalize(vec3(v_eco.r, 0.0, v_eco.b));
+		float facing = dot(wn, gn);
+		float bdepth = -v_eco.a;
+		// Ramp in over the first 2 cm so the grains at the surface and below it match
+		bury = smoothstep(0.003, 0.025, bdepth);
+		float c = mix(0.50, 1.0, smoothstep(0.0, 0.75, facing))
+			* mix(0.80, 1.0, exp(-bdepth / 0.05));
+		contact = mix(1.0, c, bury);
+	}
+	vec4 eco = buried ? vec4(0.0) : v_eco;
+
 	// Phase 3 living benthic films on real 3D coral pebbles (golden diatoms, red dead-zone cyano, organic detritus)
 	float up_face = smoothstep(-0.10, 0.65, wn.y);
 	float eco_n = noise3(wp * 85.0);
-	float diat = clamp(v_eco.r, 0.0, 1.0);
-	float cyano = clamp(v_eco.b, 0.0, 1.0);
-	float det = clamp(v_eco.a, 0.0, 1.0);
+	float diat = clamp(eco.r, 0.0, 1.0);
+	float cyano = clamp(eco.b, 0.0, 1.0);
+	float det = clamp(eco.a, 0.0, 1.0);
 	// Golden-amber diatom dusting on sunlit upper pebble faces (cleared cleanly along Cerith snail trails!)
 	float diat_mask = smoothstep(0.06, 0.58, diat * (0.72 + 0.55 * eco_n)) * up_face;
 	vec3 diat_col = mix(vec3(0.26, 0.16, 0.045), vec3(0.42, 0.27, 0.085), micro);
@@ -183,8 +201,13 @@ void fragment() {
 
 	// Subtle translucent aragonite bounce so undersides stay warm cream while preserving crisp 3D shadows & caustics!
 	float sss_warm = mix(0.025, 0.065, smoothstep(-0.3, 0.8, wn.y)) * light_intensity;
-	ALBEDO = col * 0.80;
-	EMISSION = col * sss_warm + caustic_add * 0.44 * (col + vec3(0.05, 0.08, 0.10));
+	if (buried) {
+		caustic_add = vec3(0.0);
+		// Overhead light reaches buried grains only down the glass, past the grains above
+		v_caustic = mix(1.0, 0.70, bury);
+	}
+	ALBEDO = col * 0.80 * contact;
+	EMISSION = (col * sss_warm + caustic_add * 0.44 * (col + vec3(0.05, 0.08, 0.10))) * contact;
 	ROUGHNESS = clamp(mix(0.80, 0.58, pits) + rough_kind, 0.15, 1.0);
 	SPECULAR = 0.40;
 	METALLIC = 0.0;
