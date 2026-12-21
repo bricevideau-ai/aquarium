@@ -16,6 +16,10 @@ varying vec2 v_uv;
 varying vec2 v_uv2;
 varying vec4 v_eco;
 varying float v_cavity;
+// Live sand surface: fines fraction of the top layer (x4, saturating) and how freshly the
+// grains were turned over (snail furrows, slumps, scour), from CUSTOM1.gb
+varying float v_fines;
+varying float v_fresh;
 
 float hash31(vec3 p) {
 	p = fract(p * 0.1031);
@@ -269,6 +273,8 @@ void vertex() {
 	v_uv2 = UV2;
 	v_eco = CUSTOM0;
 	v_cavity = CUSTOM1.r;
+	v_fines = CUSTOM1.g * 0.25;
+	v_fresh = CUSTOM1.b;
 }
 
 void fragment() {
@@ -439,7 +445,9 @@ void fragment() {
 			vec3 view_w = normalize(CAMERA_POSITION_WORLD - wp);
 			float wall_dist = min(min(wp.x, 0.60 - wp.x), min(wp.z, 0.40 - wp.z));
 			float border_fade = smoothstep(0.0, 0.014, wall_dist) * smoothstep(0.12, 0.48, view_w.y);
-			float top_pom = mix(0.08, 0.60, border_fade);
+			// Fines filling the pores between coarse grains flatten the pebble relief
+			float fines_cov = smoothstep(0.06, 0.32, v_fines);
+			float top_pom = mix(0.08, 0.60, border_fade) * (1.0 - 0.6 * fines_cov);
 			vec2 delta_uv = -(view_w.xz / max(view_w.y, 0.36)) * top_pom / 10.0;
 
 			vec2 cur_uv = base_uv;
@@ -479,18 +487,29 @@ void fragment() {
 			vec3 g_col = biogenic_grain_color(hit.w, micro) * mix(0.84, 1.04, pits);
 			// Phase 3 benthic films on POM sand bed underlayer (matching the 3D instanced pebbles!)
 			float sand_eco_n = noise3(wp * 65.0);
-			float s_diat = smoothstep(0.06, 0.55, clamp(v_eco.r, 0.0, 1.0) * (0.70 + 0.60 * sand_eco_n));
-			float s_cy = smoothstep(0.08, 0.42, clamp(v_eco.b, 0.0, 1.0) * (0.72 + 0.55 * sand_eco_n));
-			float s_det = smoothstep(0.16, 0.85, clamp(v_eco.a, 0.0, 1.0));
+			// Freshly turned grains (furrows, slumps) have not been recolonised by films yet
+			float film_keep = 1.0 - clamp(v_fresh, 0.0, 1.0);
+			float s_diat = smoothstep(0.06, 0.55, clamp(v_eco.r, 0.0, 1.0) * (0.70 + 0.60 * sand_eco_n)) * film_keep;
+			float s_cy = smoothstep(0.08, 0.42, clamp(v_eco.b, 0.0, 1.0) * (0.72 + 0.55 * sand_eco_n)) * mix(1.0, film_keep, 0.7);
+			float s_det = smoothstep(0.16, 0.85, clamp(v_eco.a, 0.0, 1.0)) * film_keep;
 			g_col = mix(g_col, mix(vec3(0.24, 0.15, 0.042), vec3(0.38, 0.25, 0.08), micro), s_diat * 0.78);
 			g_col = mix(g_col, vec3(0.13, 0.11, 0.08), s_det * (1.0 - smoothstep(0.2, 0.8, hit.x)) * 0.65);
 			g_col = mix(g_col, mix(vec3(0.052, 0.003, 0.006), vec3(0.125, 0.010, 0.016), micro), s_cy * 0.92);
 
+			// 0.4 mm fines fill the crevices between the coarse grains
+			float fine_n = noise3(wp * 900.0) * 0.6 + noise3(wp * 2300.0) * 0.4;
+			vec3 fine_col = mix(vec3(0.50, 0.48, 0.41), vec3(0.64, 0.62, 0.54), fine_n);
+			float fill = fines_cov * (1.0 - smoothstep(0.30, 0.72, hit.x));
+			g_col = mix(g_col, fine_col, fill);
+			crevice_ao = mix(crevice_ao, 0.80, fill);
 			base_albedo = g_col * mix(0.10, 1.06, crevice_ao);
 			rough = mix(0.92, 0.50, smoothstep(0.25, 0.85, hit.x));
 			rough = mix(rough, 0.44, s_cy);
 			// Override normal directly with analytical 3D rounded coral-pebble dome normal!
-			vec3 p_norm = normalize(vec3(-hit.y * 1.45, 1.0, -hit.z * 1.45));
+			// Pebble dome normal around the live sand surface normal (slopes, furrows, mounds)
+			vec3 s_t = normalize(vec3(1.0, 0.0, 0.0) - wn * wn.x);
+			vec3 s_b = normalize(cross(s_t, wn));
+			vec3 p_norm = normalize(wn + s_t * (-hit.y * 1.45) + s_b * (-hit.z * 1.45));
 			NORMAL = normalize((VIEW_MATRIX * vec4(p_norm, 0.0)).xyz);
 			bump_scale = 0.0; // analytical normal already set — skip screen-space dFdx bump!
 		} else {

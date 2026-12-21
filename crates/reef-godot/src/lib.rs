@@ -20,6 +20,7 @@ use reef_procgen::AquascapePreset;
 use reef_vis::{build_field_registry, export_vtk_bundle};
 
 mod procvis;
+mod sandvis;
 
 struct AquariumExtension;
 
@@ -285,7 +286,12 @@ impl ReefController {
             let ix = ((p.x / dx).floor() as isize).clamp(0, nx as isize - 1) as usize;
             let iz = ((p.z / dx).floor() as isize).clamp(0, nz as isize - 1) as usize;
             let e = grid_eco[idx_2d(ix, iz, nx)];
-            pebble_mm.set_instance_custom_data(i, Color::from_rgba(e[0], e[1], e[2], e[3]));
+            // Grains just turned over by snails, slumps or the flow have no film yet
+            let clean = 1.0 - world.sand.fresh_at(p.x, p.z);
+            pebble_mm.set_instance_custom_data(
+                i,
+                Color::from_rgba(e[0] * clean, e[1] * clean, e[2] * clean, e[3] * clean),
+            );
         }
     }
 
@@ -597,7 +603,7 @@ impl ReefController {
                     p[1] += (vy + jy) * dt;
                     p[2] += (vz + jz) * dt;
 
-                    let ys = world.baked.field.sand_height(
+                    let ys = world.sand.height_at(
                         p[0].clamp(0.0, tank.length_x),
                         p[2].clamp(0.0, tank.depth_z),
                     );
@@ -804,6 +810,8 @@ impl ReefController {
                     continue;
                 }
                 PatchMaterial::GlassBack if !show_back_glass => continue,
+                // Drawn from the live sand heightfield below
+                PatchMaterial::SandTop => continue,
                 // Drawn from the fine visual rock below once it is ready
                 PatchMaterial::LiveRock if visual.is_some() => continue,
                 _ => {}
@@ -898,6 +906,17 @@ impl ReefController {
         mesh.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &arrays)
             .flags(custom_flags)
             .done();
+        sandvis::add_sand_top_surface(
+            &mut mesh,
+            world,
+            &sandvis::PatchChannels {
+                col: &patch_col,
+                cca: &patch_cca,
+                par: &patch_par_n,
+                health: &patch_health,
+                eco: &patch_eco,
+            },
+        );
         mesh
     }
 
@@ -949,10 +968,10 @@ impl ReefController {
                     (0.007 + (ix as f32 + 0.5 + jx) * step_x).clamp(max_r, tank.length_x - max_r);
                 let z =
                     (0.007 + (iz as f32 + 0.5 + jz) * step_z).clamp(max_r, tank.depth_z - max_r);
-                let ys = field.sand_height(x, z);
+                let ys = world.sand.height_at(x, z);
 
                 // Skip points buried inside solid live rock, while letting pebbles pile naturally around rock base!
-                let rock_d = field.eval_rock_sdf([x, ys + 0.003, z]);
+                let rock_d = field.eval_rock_sdf([x, field.sand_height(x, z) + 0.003, z]);
                 if rock_d < -0.0015 {
                     continue;
                 }
@@ -972,12 +991,17 @@ impl ReefController {
                     + rock_bank;
 
                 let yaw = next_rand(&mut rng) * std::f32::consts::TAU;
+                // Sand surface slope: pebbles lie on it
+                let sn = world.sand.normal_at(x, z);
                 let pitch = (next_rand(&mut rng) - 0.5) * 0.62;
                 let roll = (next_rand(&mut rng) - 0.5) * 0.62;
 
-                let rot = Basis::from_euler(EulerOrder::YXZ, Vector3::new(pitch, yaw, roll));
+                let tilt = Basis::from_euler(
+                    EulerOrder::YXZ,
+                    Vector3::new(sn[2].atan2(sn[1]), 0.0, -sn[0].atan2(sn[1])),
+                );
+                let rot = tilt * Basis::from_euler(EulerOrder::YXZ, Vector3::new(pitch, yaw, roll));
                 let scaled = rot * Basis::from_scale(Vector3::new(sx, sy * border_scale, sz));
-                transforms.push(Transform3D::new(scaled, Vector3::new(x, y, z)));
 
                 // Aragonite reef sand: mostly cream-white coral grains, some greyer or
                 // yellowed ones, a few coralline-pink fragments and bits of brown shell.
@@ -995,6 +1019,13 @@ impl ReefController {
                 } else {
                     Color::from_rgba(0.66 * tone, 0.62 * tone, 0.52 * tone, 0.0)
                 };
+                // Where fines fill the pores, fewer coarse grains show at the surface (decided
+                // after every draw so the other pebbles keep their places as the sand changes)
+                let fines_cover = ((world.sand.fines_at(x, z) - 0.06) / 0.30).clamp(0.0, 0.85);
+                if next_rand(&mut rng) < fines_cover {
+                    continue;
+                }
+                transforms.push(Transform3D::new(scaled, Vector3::new(x, y, z)));
                 colors.push(col);
             }
         }
@@ -1035,6 +1066,7 @@ impl ReefController {
         let mut norms = PackedVector3Array::new();
         let mut colors = PackedColorArray::new();
         let mut uvs = PackedVector2Array::new();
+        let mut uv2s = PackedVector2Array::new();
 
         let cell_color = |ix: usize, k: usize, iz: usize| -> Color {
             let sidx = idx_sand(ix, k, iz, nx, nz);
@@ -1100,12 +1132,33 @@ impl ReefController {
             }
         };
 
+        // The sand behind the glass, slice by slice from the live wall record (drawn first so
+        // `UV2` lines up with its vertices; everything after gets zeros)
+        let chem_at = |x: f32, y: f32, z: f32| -> Color {
+            let ix = ((x / dx) as usize).min(nx - 1);
+            let iz = ((z / dx) as usize).min(nz - 1);
+            let ys = field.sand_height(x, z);
+            let frac = ((y - plenum_y) / (ys - plenum_y).max(1e-3)).clamp(0.0, 0.999);
+            let k = 1 + (frac * sd.n_sand_layers as f32) as usize;
+            cell_color(ix, k.min(n_layers - 1), iz)
+        };
+        sandvis::push_wall_strata(
+            world,
+            bed_mode,
+            &mut verts,
+            &mut norms,
+            &mut colors,
+            &mut uvs,
+            &mut uv2s,
+            &chem_at,
+        );
+
         // uv.x tag: 0.0 = coarse aragonite sand, 0.5 = plenum water void, 1.0 = hardware/screen
         for &(iz, z, nz_dir) in &[
             (nz - 1, tank.depth_z - 0.001, 1.0_f32),
             (0, 0.001, -1.0_f32),
         ] {
-            for k in 0..n_layers {
+            for k in 0..1 {
                 let uv_tag =
                     Vector2::new(if k == 0 { 0.5 } else { 0.0 }, k as f32 / n_layers as f32);
                 for ix in 0..nx {
@@ -1135,7 +1188,7 @@ impl ReefController {
             (0, 0.001, -1.0_f32),
             (nx - 1, tank.length_x - 0.001, 1.0_f32),
         ] {
-            for k in 0..n_layers {
+            for k in 0..1 {
                 let uv_tag =
                     Vector2::new(if k == 0 { 0.5 } else { 0.0 }, k as f32 / n_layers as f32);
                 for iz in 0..nz {
@@ -1289,6 +1342,10 @@ impl ReefController {
         arrays.set(ArrayType::NORMAL.ord() as usize, &norms.to_variant());
         arrays.set(ArrayType::COLOR.ord() as usize, &colors.to_variant());
         arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
+        while uv2s.len() < verts.len() {
+            uv2s.push(Vector2::ZERO);
+        }
+        arrays.set(ArrayType::TEX_UV2.ord() as usize, &uv2s.to_variant());
         mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
         mesh
     }
@@ -1635,7 +1692,7 @@ fn random_fluid_point(world: &ReefWorld, rng: &mut u32) -> [f32; 3] {
     for _ in 0..24 {
         let x = 0.02 + next_rand(rng) * (tank.length_x - 0.04);
         let z = 0.02 + next_rand(rng) * (tank.depth_z - 0.04);
-        let ys = world.baked.field.sand_height(x, z);
+        let ys = world.sand.height_at(x, z);
         let y = ys + 0.015 + next_rand(rng) * (tank.water_surface_y - ys - 0.03).max(0.02);
         if let Some((ix, iy, iz)) = dims.world_to_cell([x, y, z]) {
             if CellKind::from_u8(world.flow.cell_kind[idx_3d(ix, iy, iz, nx, ny)])
@@ -1807,7 +1864,7 @@ fn srgb_to_linear(c: f32) -> f32 {
     }
 }
 
-fn colormap_viridis(t: f32) -> Color {
+pub(crate) fn colormap_viridis(t: f32) -> Color {
     const STOPS: [[f32; 3]; 5] = [
         [0.267, 0.005, 0.329],
         [0.230, 0.322, 0.546],

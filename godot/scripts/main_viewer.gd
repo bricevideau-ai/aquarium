@@ -77,6 +77,7 @@ var _snow: GPUParticles3D
 var _flow_refine: int = 0
 var _water_warmup_s: float = 3.0
 # Wave box amplitude at the end walls (mm); 0 = none
+var _init_load_path: String = ""
 var _wavebox_mm: float = 0.0
 const WAVEBOX_DEFAULT_MM: float = 4.0
 var _wavebox_toggle: CheckBox
@@ -88,7 +89,11 @@ func _ready() -> void:
 	_setup_ui()
 	_parse_cmdline_args()
 	_setup_water_motion()
-	_rebuild_tank()
+	if _init_load_path != "":
+		# Resume a saved tank instead of building one (--load path.reef)
+		_long_job_label = controller.load_checkpoint(_init_load_path)
+	else:
+		_rebuild_tank()
 	if _init_fast_forward_days > 0.0:
 		# Queued after the build on the simulation thread
 		_long_job_label = controller.request_days(_init_fast_forward_days)
@@ -137,6 +142,10 @@ func _parse_cmdline_args() -> void:
 			"--show-flow":
 				flow_toggle.button_pressed = true
 				streamlines_toggle.button_pressed = true
+			"--load":
+				if i + 1 < args.size():
+					_init_load_path = args[i + 1]
+					i += 1
 			"--hide-hud":
 				hud_root.visible = false
 			"--closeup":
@@ -324,6 +333,8 @@ func _setup_ui() -> void:
 	bed_opt.add_item("Sand Cutaway: Porewater NO3 (mg/L)", 3)
 	bed_opt.add_item("Sand Cutaway: Porewater H2S (mg/L)", 4)
 	bed_opt.add_item("Sand Cutaway: Meiofauna Bioturbation", 5)
+	bed_opt.add_item("Sand Cutaway: Fines Fraction (layers)", 6)
+	bed_opt.add_item("Sand Cutaway: Time Since Surfaced", 7)
 
 	speed_opt.add_item("Paused (0x)", 0)
 	speed_opt.add_item("1x Real Time (Default)", 1)
@@ -595,8 +606,8 @@ func _refresh_meshes() -> void:
 	_apply_lighting(1.0)
 
 	sand_pebbles_multimesh.visible = not surf_is_overlay
-	if sand_pebbles_multimesh.multimesh != null:
-		controller.update_sand_pebble_ecology(sand_pebbles_multimesh.multimesh)
+	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films)
+	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000)
 	if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
 		controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
 
@@ -704,6 +715,16 @@ func _update_legend() -> void:
 				legend_min.text = "0.0"
 				legend_mid.text = "2.5"
 				legend_max.text = "5.0+"
+			6:
+				legend_title.text = "Sand Fines Fraction (0.4 mm grains)"
+				legend_min.text = "0 %"
+				legend_mid.text = "4 %"
+				legend_max.text = "8 %+"
+			7:
+				legend_title.text = "Time Since Sand Was At The Surface"
+				legend_min.text = "Fresh"
+				legend_mid.text = "4 weeks"
+				legend_max.text = "Months"
 	elif streamlines_toggle.button_pressed or flow_toggle.button_pressed:
 		legend_panel.visible = true
 		legend_title.text = "3D Flow Speed (m/s, fixed scale)"
