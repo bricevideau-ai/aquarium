@@ -25,11 +25,10 @@ float water_caustic_at(vec3 wp) {
 	// Walk back up the (refracted) light ray to where it crossed the surface.
 	vec2 xz = wp.xz - depth * water_caustic_shift;
 	float w = sqrt(clamp(depth / water_caustic_depth, 0.0, 1.0));
+	// Rays that would cross the surface beyond a side wall are mirrored back into the tank
+	// (the glass reflects them), so the pattern stays continuous up to every wall instead of
+	// stretching edge texels (wrong-way shift) or going flat (plain fade).
 	vec2 uv = xz / water_tank_xz;
-	float c = texture(water_caustics, vec3(clamp(uv, 0.0, 1.0), w)).r;
-	// Light that entered beyond the water surface (through the glass rim) saw no ripples:
-	// fade to unmodulated light instead of stretching the edge texels.
-	vec2 out_m = max(-xz, xz - water_tank_xz);
-	float inside = 1.0 - smoothstep(0.0, 0.01, max(out_m.x, out_m.y));
-	return mix(1.0, c, inside);
+	uv = 1.0 - abs(1.0 - mod(uv, 2.0));
+	return texture(water_caustics, vec3(uv, w)).r;
 }
