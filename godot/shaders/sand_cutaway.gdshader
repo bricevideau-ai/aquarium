@@ -223,7 +223,8 @@ void fragment() {
 		float lip_noise = (fbm2(vec2(u_coord * 24.0, wp.y * 24.0)) - 0.5) * 0.055;
 		float d_eff = clamp(smooth_depth + lip_noise, 0.0, 1.0);
 		float top_lip_lit = smoothstep(0.24, 0.02, d_eff);
-		float depth_atten = mix(0.16, 0.56, exp(-d_eff * 2.1));
+		// Same falloff as the glass-guided light on the pebbles in front (coral_pebble.gdshader)
+		float depth_atten = mix(0.10, 0.56, exp(-(v_uv2.x * 0.1) / 0.015));
 		vec3 shadow_hue = mix(vec3(0.74, 0.70, 0.56), vec3(1.02, 1.00, 0.96), top_lip_lit);
 		float light_profile = mix(depth_atten, 1.08, top_lip_lit);
 
