@@ -7,6 +7,7 @@ use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh, Node};
 use godot::prelude::*;
 
+use reef_core::worker::{Job, JobKind, SimSession, Tweak};
 use reef_core::{
     FlowSolveOptions, GlassAlgaePolicy, LightSolveOptions, PanePolicy, PumpConfig, ReefWorld,
     SnailSpecies, TankConfig, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE,
@@ -31,7 +32,10 @@ const N_FLOW_PARTICLES: usize = 420;
 #[class(base=Node)]
 pub struct ReefController {
     base: Base<Node>,
-    world: Option<ReefWorld>,
+    /// Simulation thread plus the copy of the world this node draws from (`sim.view`).
+    /// Heavy work (building, flow re-solves, stepping, save/load) runs on the thread; call
+    /// `poll_sim` every frame to pick up results.
+    sim: SimSession,
     /// Live drifting marine-snow / micro-bubble tracer positions `(x, y, z)` in meters.
     particle_pos: Vec<[f32; 3]>,
     particle_rng: u32,
@@ -42,7 +46,7 @@ impl INode for ReefController {
     fn init(base: Base<Node>) -> Self {
         Self {
             base,
-            world: None,
+            sim: SimSession::new(),
             particle_pos: Vec::new(),
             particle_rng: 0x1234_5678,
         }
@@ -51,7 +55,8 @@ impl INode for ReefController {
 
 #[godot_api]
 impl ReefController {
-    /// Bake a procedural Jaubert reef tank and solve Phase 1 flow/Darcy/light + Phase 2 initial state.
+    /// Start baking a procedural Jaubert reef tank and solving Phase 1 flow/Darcy/light + Phase 2
+    /// initial state on the simulation thread. `poll_sim` returns `"built"` when it is ready.
     #[func]
     fn build_tank(
         &mut self,
@@ -94,77 +99,76 @@ impl ReefController {
             ..Default::default()
         };
 
-        let mut world = ReefWorld::build(cfg, flow_opts, light_opts);
-        // Start interactive viewer at midday (12:00) so 1x Real Time opens in bright steady daylight
-        world.start_hour_of_day = 12.0;
-        let summary = format_summary(&world);
-        self.world = Some(world);
-        self.seed_flow_particles();
-        GString::from(&summary)
+        self.sim.submit(Job::Build {
+            config: Box::new(cfg),
+            flow_opts,
+            light_opts,
+            // Start interactive viewer at midday (12:00) so 1x Real Time opens in bright steady daylight
+            start_hour_of_day: 12.0,
+        });
+        GString::from("Building tank (baking rock, solving flow and light)...")
     }
 
     /// Re-solve only LBM flow and 3D Darcy sand percolation for a new pump flow rate without
     /// resetting simulation day, water chemistry, thermal state, or coralline algae growth.
+    /// Runs on the simulation thread; `poll_sim` returns `"flow"` when done.
     #[func]
     fn update_pump_flow(&mut self, flow_lph: f32) -> GString {
-        let Some(world) = self.world.as_mut() else {
+        if self.sim.view.is_none() {
             return GString::from("No tank initialized");
-        };
+        }
         let flow_opts = FlowSolveOptions {
             coarse_steps: 2200,
             warmup_steps: 380,
             average_steps: 120,
             ..Default::default()
         };
-        world.set_pump_flow_lph(flow_lph, flow_opts);
-        GString::from(&format_summary(world))
+        self.sim.submit(Job::SetPumpFlow { flow_lph, flow_opts });
+        GString::from(&format!("Re-solving flow for {:.0} L/h...", flow_lph))
     }
 
     #[func]
     fn set_clean_all_glass(&mut self, clean_all: bool) {
-        if let Some(world) = self.world.as_mut() {
-            world.config.glass_algae_policy.back = if clean_all {
-                PanePolicy::Cleaned
-            } else {
-                PanePolicy::Natural
-            };
-        }
+        self.sim.tweak(Tweak::BackGlassCleaned(clean_all));
     }
 
     /// Live-update daily dry reef feeding rate (`g/day`) without resetting simulation state.
     #[func]
     fn set_daily_feed_grams(&mut self, grams: f32) -> GString {
-        let Some(world) = self.world.as_mut() else {
+        if self.sim.view.is_none() {
             return GString::from("No tank initialized");
-        };
-        world.set_daily_feed_grams(grams);
-        format_telemetry(&world.telemetry())
+        }
+        self.sim.tweak(Tweak::DailyFeedGrams(grams));
+        self.get_telemetry()
     }
 
     /// Drop an immediate pinch of reef food (`g`) into the suspended detritus pool.
     #[func]
     fn feed_pinch(&mut self, grams: f32) -> GString {
-        let Some(world) = self.world.as_mut() else {
+        if self.sim.view.is_none() {
             return GString::from("No tank initialized");
-        };
-        world.feed_pinch(grams);
-        format_telemetry(&world.telemetry())
+        }
+        self.sim.tweak(Tweak::FeedPinch(grams));
+        self.get_telemetry()
     }
 
     /// Live-adjust clean-up crew grazing snail counts without resetting simulation state.
     #[func]
     fn set_cleanup_crew(&mut self, trochus: i32, cerith: i32) -> GString {
-        let Some(world) = self.world.as_mut() else {
+        if self.sim.view.is_none() {
             return GString::from("No tank initialized");
-        };
-        world.set_cleanup_crew(trochus.clamp(0, 24) as usize, cerith.clamp(0, 24) as usize);
-        format_telemetry(&world.telemetry())
+        }
+        self.sim.tweak(Tweak::CleanupCrew {
+            trochus: trochus.clamp(0, 24) as usize,
+            cerith: cerith.clamp(0, 24) as usize,
+        });
+        self.get_telemetry()
     }
 
     /// Advance 60 FPS smooth snail crawling along the 2D `SurfacePatchGraph` edges.
     #[func]
     fn advance_snails(&mut self, dt_real_s: f32) {
-        if let Some(world) = self.world.as_mut() {
+        if let Some(world) = self.sim.view.as_mut() {
             world.advance_snails_visual(dt_real_s);
         }
     }
@@ -204,7 +208,7 @@ impl ReefController {
     /// 3D coral-rubble pebbles so they reflect live Phase 3 benthic films and clean snail trails.
     #[func]
     fn update_sand_pebble_ecology(&self, mut pebble_mm: Gd<MultiMesh>) {
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.sim.view.as_ref() else {
             return;
         };
         let nx = world.baked.bulk_dims.nx as usize;
@@ -253,32 +257,133 @@ impl ReefController {
         }
     }
 
+    /// Ask the simulation thread to take `steps` steps of `step_s` seconds. Returns `false`
+    /// (and does nothing) while another job is running or before a tank exists, so callers can
+    /// keep accumulating time. `poll_sim` returns `"advanced"` when done.
     #[func]
-    fn step_seconds(&mut self, seconds: f32) -> GString {
-        let Some(world) = self.world.as_mut() else {
-            return GString::from("No tank initialized");
-        };
-        let wt = world.step_seconds(seconds.max(0.1));
-        format_telemetry(&wt)
+    fn request_advance(&mut self, steps: i32, step_s: f32) -> bool {
+        if self.sim.view.is_none() || self.sim.is_busy() || steps <= 0 {
+            return false;
+        }
+        self.sim.submit(Job::Advance {
+            steps: steps as u32,
+            step_s: step_s.max(0.1),
+            snails: Vec::new(),
+        });
+        true
     }
 
+    /// Fast-forward `days` on the simulation thread (1 h steps). `poll_sim` returns `"days"`.
     #[func]
-    fn step_minutes(&mut self, minutes: f32) -> GString {
-        self.step_seconds(minutes * 60.0)
+    fn request_days(&mut self, days: f32) -> GString {
+        if self.sim.view.is_none() {
+            return GString::from("No tank initialized");
+        }
+        self.sim.submit(Job::AdvanceDays(days.max(0.0)));
+        GString::from(&format!("Fast-forwarding {:.0} days...", days))
     }
 
+    /// Save a full `.reef` checkpoint (absolute path) on the simulation thread.
+    /// `poll_sim` returns `"saved"` or an error.
     #[func]
-    fn step_days(&mut self, days: f32) -> GString {
-        let Some(world) = self.world.as_mut() else {
+    fn save_checkpoint(&mut self, path: GString) -> GString {
+        if self.sim.view.is_none() {
             return GString::from("No tank initialized");
+        }
+        let path = path.to_string();
+        self.sim.submit(Job::Save(path.clone().into()));
+        GString::from(&format!("Saving {}...", path))
+    }
+
+    /// Load a `.reef` checkpoint (absolute path), replacing the current tank.
+    /// `poll_sim` returns `"loaded"` or an error.
+    #[func]
+    fn load_checkpoint(&mut self, path: GString) -> GString {
+        let path = path.to_string();
+        self.sim.submit(Job::Load(path.clone().into()));
+        GString::from(&format!("Loading {}...", path))
+    }
+
+    /// Pick up a finished simulation job, if any. Returns `""` when nothing finished, else one of
+    /// `"built"`, `"loaded"`, `"flow"`, `"advanced"`, `"days"`, `"saved"`, or `"error: ..."`.
+    #[func]
+    fn poll_sim(&mut self) -> GString {
+        let ev = match self.sim.poll() {
+            Ok(Some(ev)) => ev,
+            Ok(None) => return GString::new(),
+            Err(e) => return GString::from(&format!("error: {}", e)),
         };
-        let wt = world.step_days(days.max(0.1));
-        format_telemetry(&wt)
+        if let Some(e) = ev.error {
+            return GString::from(&format!("error: {}", e));
+        }
+        let name = match ev.kind {
+            JobKind::Built => "built",
+            JobKind::Loaded => "loaded",
+            JobKind::FlowUpdated => "flow",
+            JobKind::Advanced => "advanced",
+            JobKind::AdvancedDays => "days",
+            JobKind::Saved => "saved",
+        };
+        if matches!(ev.kind, JobKind::Built | JobKind::Loaded) {
+            self.seed_flow_particles();
+        }
+        GString::from(name)
+    }
+
+    /// True while the simulation thread is working on a job.
+    #[func]
+    fn is_busy(&self) -> bool {
+        self.sim.is_busy()
+    }
+
+    /// Fraction `0..1` of the running job done.
+    #[func]
+    fn get_progress(&self) -> f32 {
+        self.sim.progress()
+    }
+
+    /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
+    /// `feed_g_per_day`, `trochus`, `cerith`, `flow_lph`, `preset`, `seed`, `clean_back_glass`.
+    #[func]
+    fn get_tank_settings(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let Some(world) = self.sim.view.as_ref() else {
+            return d;
+        };
+        let cfg = &world.config;
+        d.set("feed_g_per_day", cfg.feeding.daily_feed_grams);
+        d.set("trochus", cfg.cleanup_crew.trochus_count as i64);
+        d.set("cerith", cfg.cleanup_crew.cerith_count as i64);
+        d.set("flow_lph", cfg.pumps.first().map(|p| p.flow_rate_lph).unwrap_or(0.0));
+        let preset = match cfg.aquascape.preset {
+            AquascapePreset::TwinIslandCanyon => 1,
+            AquascapePreset::ReefSlopeLedge => 2,
+            _ => 0,
+        };
+        d.set("preset", preset as i64);
+        d.set("seed", cfg.aquascape.seed as i64);
+        d.set(
+            "clean_back_glass",
+            cfg.glass_algae_policy.back == PanePolicy::Cleaned,
+        );
+        d
+    }
+
+    /// One-line tank summary (rock, flow, light) for the status label.
+    #[func]
+    fn get_summary(&self) -> GString {
+        match self.sim.view.as_ref() {
+            Some(world) => GString::from(&format_summary(world)),
+            None => GString::from("No tank initialized"),
+        }
     }
 
     #[func]
     fn get_telemetry(&self) -> GString {
-        let Some(world) = self.world.as_ref() else {
+        if let Some(t) = self.sim.last_telemetry.as_ref() {
+            return format_telemetry(t);
+        }
+        let Some(world) = self.sim.view.as_ref() else {
             return GString::from("No tank initialized");
         };
         format_telemetry(&world.telemetry())
@@ -287,7 +392,7 @@ impl ReefController {
     /// Return current diurnal light multiplier (`0.003..1.0`) for driving LED intensity & caustics.
     #[func]
     fn get_light_multiplier(&self) -> f32 {
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.sim.view.as_ref() else {
             return 1.0;
         };
         world
@@ -300,7 +405,7 @@ impl ReefController {
     /// Return surface agitation scale (`0..1`) for driving animated water-surface ripple intensity.
     #[func]
     fn get_surface_agitation_norm(&self) -> f32 {
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.sim.view.as_ref() else {
             return 0.25;
         };
         let mean_agit = world.flow.surface_agitation_ms.iter().copied().sum::<f32>()
@@ -313,7 +418,7 @@ impl ReefController {
     #[func]
     fn advance_flow_particles(&mut self, dt_real_s: f32) -> PackedVector3Array {
         let mut out = PackedVector3Array::new();
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.sim.view.as_ref() else {
             return out;
         };
         let dims = world.flow.lbm_dims;
@@ -372,7 +477,7 @@ impl ReefController {
     #[func]
     fn build_surface_mesh(&self, overlay_mode: i32, show_back_glass: bool) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.sim.view.as_ref() else {
             return mesh;
         };
 
@@ -608,7 +713,7 @@ impl ReefController {
         mm.set_transform_format(TransformFormat::TRANSFORM_3D);
         mm.set_use_colors(true);
         mm.set_use_custom_data(true);
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.sim.view.as_ref() else {
             return mm;
         };
 
@@ -702,7 +807,7 @@ impl ReefController {
     #[func]
     fn build_tank_hardware_and_bed_mesh(&self, bed_mode: i32) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.sim.view.as_ref() else {
             return mesh;
         };
 
@@ -915,7 +1020,7 @@ impl ReefController {
     #[func]
     fn build_flow_vectors_mesh(&self, stride: i32) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.sim.view.as_ref() else {
             return mesh;
         };
         let dims = world.flow.lbm_dims;
@@ -999,7 +1104,7 @@ impl ReefController {
     #[func]
     fn build_streamlines_mesh(&self) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.sim.view.as_ref() else {
             return mesh;
         };
 
@@ -1146,7 +1251,7 @@ impl ReefController {
 
     #[func]
     fn export_vtk(&self, out_dir: GString) -> GString {
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.sim.view.as_ref() else {
             return GString::from("No tank initialized");
         };
         let path = out_dir.to_string();
@@ -1159,7 +1264,7 @@ impl ReefController {
 
 impl ReefController {
     fn seed_flow_particles(&mut self) {
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.sim.view.as_ref() else {
             return;
         };
         self.particle_pos.clear();
@@ -1171,7 +1276,7 @@ impl ReefController {
     }
 
     fn populate_snail_multimesh(&self, mm: &mut Gd<MultiMesh>, species: SnailSpecies) {
-        let Some(world) = self.world.as_ref() else {
+        let Some(world) = self.sim.view.as_ref() else {
             mm.set_instance_count(0);
             return;
         };

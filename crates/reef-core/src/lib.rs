@@ -11,6 +11,7 @@ pub mod percolation;
 pub mod snapshot;
 pub mod thermal;
 pub mod world;
+pub mod worker;
 
 pub use cca::{CcaState, CcaTelemetry, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE, N_CCA_MORPHS};
 pub use chemistry::{BiogeochemInputConfig, BulkChemState, BulkChemTelemetry};

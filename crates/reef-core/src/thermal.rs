@@ -34,7 +34,7 @@ pub struct ThermalTelemetry {
     pub light_multiplier: f32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ThermalState {
     pub bulk_dims: GridDims3D,
     pub sand_dims: SandDims25D,

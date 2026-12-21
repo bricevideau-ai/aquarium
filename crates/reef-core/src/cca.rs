@@ -79,7 +79,7 @@ pub struct CcaTelemetry {
 }
 
 /// Flat SoA per-patch Crustose Coralline Algae state on the 2D `SurfacePatchGraph`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CcaState {
     pub n_patches: usize,
     /// Fractional area cover per morphotype (`morph * n_patches + patch_idx`, sum <= 1.0).

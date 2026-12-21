@@ -175,6 +175,7 @@ pub fn solve_carbonate_system(
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PoreReactionParams {
     /// Max aerobic heterotrophic respiration rate (`mol C / m^3_pore / s`).
     pub v_aero_max: f32,

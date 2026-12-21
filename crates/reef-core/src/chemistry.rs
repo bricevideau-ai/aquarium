@@ -24,7 +24,7 @@ use crate::percolation::{DarcyFlowCache, SandBedChemState};
 pub const N_ROCK_SHELLS: usize = 4;
 
 /// Configurable ambient / startup biogeochemical inputs for Phase 2.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct BiogeochemInputConfig {
     /// Atmospheric CO2 partial pressure in ppm/uatm (indoor room ~450 ppm).
     pub room_pco2_uatm: f32,
@@ -128,7 +128,7 @@ impl CoupledMatrix {
 }
 
 /// 11-species bulk water chemistry + 4-shell radial live-rock internal pore biofiltration.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct BulkChemState {
     pub bulk_dims: GridDims3D,
     /// Flat SoA concentrations (`sp * n_bulk + bulk_idx`, `mol/m^3`).

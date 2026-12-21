@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use reef_core::snapshot::{load_snapshot, save_snapshot};
+use reef_core::snapshot::{load_checkpoint, save_checkpoint};
 use reef_core::{
     FlowSolveOptions, LightSolveOptions, PumpConfig, ReefWorld, TankConfig, WaterLevelMode,
 };
@@ -58,9 +58,17 @@ enum Commands {
         /// Output directory for `tank.toml`, `state.reef`, `telemetry.csv`, and VTK XML files.
         #[arg(long, default_value = "outputs/demo")]
         out: PathBuf,
+        /// Continue from a `.reef` checkpoint (e.g. a previous run's `state.reef`) instead of
+        /// building a new tank. Preset, seed, flow and evaporation options are then ignored.
+        #[arg(long)]
+        resume: Option<PathBuf>,
     },
-    /// Run the automated Phase 0-2 physics, percolation, chemistry & CCA verification suite.
-    Verify,
+    /// Run the automated Phase 0-3 physics, percolation, chemistry, CCA & ecology verification suite.
+    Verify {
+        /// Run only one group (CI runs the groups as parallel jobs).
+        #[arg(long, value_enum, default_value = "all")]
+        group: VerifyGroup,
+    },
 }
 
 fn main() {
@@ -73,8 +81,9 @@ fn main() {
             days,
             open_evaporation,
             out,
-        } => run_simulation(preset.into(), seed, flow_lph, days, open_evaporation, out),
-        Commands::Verify => run_verification(),
+            resume,
+        } => run_simulation(preset.into(), seed, flow_lph, days, open_evaporation, out, resume),
+        Commands::Verify { group } => run_verification(group),
     }
 }
 
@@ -85,6 +94,7 @@ fn run_simulation(
     days: f32,
     open_evaporation: bool,
     out: PathBuf,
+    resume: Option<PathBuf>,
 ) {
     let t0 = Instant::now();
     let mut cfg = TankConfig::default();
@@ -98,12 +108,18 @@ fn run_simulation(
         cfg.thermal.water_level_mode = WaterLevelMode::OpenEvaporation;
     }
 
-    println!(
-        "Building 96L Indo-Pacific Jaubert tank (preset={:?}, seed={}, flow={:.0} L/h)...",
-        preset, seed, flow_lph
-    );
-
-    let mut world = ReefWorld::build(cfg, FlowSolveOptions::default(), LightSolveOptions::default());
+    let mut world = if let Some(path) = &resume {
+        println!("Resuming tank from checkpoint {:?}...", path);
+        let w = load_checkpoint(path).expect("load .reef checkpoint");
+        println!("  Resumed at day {:.2}", w.sim_time_s / 86_400.0);
+        w
+    } else {
+        println!(
+            "Building 96L Indo-Pacific Jaubert tank (preset={:?}, seed={}, flow={:.0} L/h)...",
+            preset, seed, flow_lph
+        );
+        ReefWorld::build(cfg, FlowSolveOptions::default(), LightSolveOptions::default())
+    };
     println!(
         "  Baked in {:.2}s: {} rock pieces, {} patches, open sand = {:.1}%",
         t0.elapsed().as_secs_f32(),
@@ -223,7 +239,7 @@ fn run_simulation(
 
     let toml_str = toml::to_string_pretty(&world.config).expect("serialize tank.toml");
     fs::write(out.join("tank.toml"), toml_str).expect("write tank.toml");
-    save_snapshot(&world, out.join("state.reef")).expect("save state.reef");
+    save_checkpoint(&world, out.join("state.reef")).expect("save state.reef");
     export_vtk_bundle(&world, &out).expect("export VTK XML bundle");
 
     println!(
@@ -233,11 +249,85 @@ fn run_simulation(
     );
 }
 
-fn run_verification() {
+/// Independent parts of `reef-cli verify`, so CI can run them as parallel jobs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum VerifyGroup {
+    /// Everything (default).
+    All,
+    /// Aquascape presets keep the Jaubert open-sand rule.
+    Presets,
+    /// Healthy 60-day startup vs high-flow breakdown, diurnal swing, checkpoint round-trip.
+    Jaubert,
+    /// Fine clogged sand with organic overload turns sulfidic.
+    Clogged,
+    /// Snail grazing and low-flow detrital cyano.
+    Ecology,
+}
+
+/// Build and run one scenario.
+fn run_scenario(
+    cfg: TankConfig,
+    days: f32,
+    flow_opts: FlowSolveOptions,
+    light_opts: LightSolveOptions,
+    tweak: impl FnOnce(&mut ReefWorld),
+) -> (ReefWorld, reef_core::WorldTelemetry) {
+    let mut w = ReefWorld::build(cfg, flow_opts, light_opts);
+    tweak(&mut w);
+    let t = w.step_days(days);
+    (w, t)
+}
+
+fn run_verification(group: VerifyGroup) {
     let t0 = Instant::now();
-    println!("Running Phase 0-2 physics, percolation, biogeochemistry & CCA verification suite...");
+    let run = |g: VerifyGroup| group == VerifyGroup::All || group == g;
+    println!(
+        "Running Phase 0-3 physics, percolation, biogeochemistry, CCA & ecology verification ({:?})...",
+        group
+    );
 
     // 1. All 3 aquascape presets satisfy Jaubert open-sand rule (>= 60%)
+    if run(VerifyGroup::Presets) {
+        verify_presets();
+    }
+
+    let flow_opts = FlowSolveOptions {
+        coarse_steps: 1400,
+        warmup_steps: 250,
+        average_steps: 80,
+        ..Default::default()
+    };
+    let light_opts = LightSolveOptions {
+        direct_samples: 12,
+        bounce_samples: 16,
+        volume_samples: 6,
+        ..Default::default()
+    };
+
+    // Scenarios are independent worlds: run them side by side (about 1.6x the throughput of
+    // running them one after another on 4 cores).
+    std::thread::scope(|sc| {
+        let mut jobs = Vec::new();
+        if run(VerifyGroup::Jaubert) {
+            jobs.push(sc.spawn(move || verify_jaubert(flow_opts, light_opts)));
+        }
+        if run(VerifyGroup::Clogged) {
+            jobs.push(sc.spawn(move || verify_clogged(flow_opts, light_opts)));
+        }
+        if run(VerifyGroup::Ecology) {
+            jobs.push(sc.spawn(move || verify_ecology(flow_opts, light_opts)));
+        }
+        for j in jobs {
+            if let Err(e) = j.join() {
+                std::panic::resume_unwind(e);
+            }
+        }
+    });
+
+    println!("All checks passed in {:.2}s!", t0.elapsed().as_secs_f32());
+}
+
+fn verify_presets() {
     for preset in [
         AquascapePreset::CentralBommie,
         AquascapePreset::TwinIslandCanyon,
@@ -259,23 +349,19 @@ fn run_verification() {
             baked.total_open_sand_fraction * 100.0
         );
     }
+}
 
-    let flow_opts = FlowSolveOptions {
-        coarse_steps: 1400,
-        warmup_steps: 250,
-        average_steps: 80,
-        ..Default::default()
-    };
-    let light_opts = LightSolveOptions {
-        direct_samples: 12,
-        bounce_samples: 16,
-        volume_samples: 6,
-        ..Default::default()
-    };
-
+fn verify_jaubert(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
     // 2. Healthy 60-day Jaubert startup (320 L/h gentle nano flow)
-    let mut w_healthy = ReefWorld::build(TankConfig::default(), flow_opts, light_opts);
-    let t_healthy = w_healthy.step_days(60.0);
+    // 3. Aggressive downward flow breakdown (2200 L/h aimed downward -> flushes O2 into sand bed!)
+    let mut cfg_blast = TankConfig::default();
+    cfg_blast.pumps[0].flow_rate_lph = 2200.0;
+    cfg_blast.pumps[0].aim_dir = [0.75, -0.58, 0.32];
+    let ((mut w_healthy, t_healthy), (w_blast, t_blast)) = std::thread::scope(|sc| {
+        let h = sc.spawn(move || run_scenario(TankConfig::default(), 60.0, flow_opts, light_opts, |_| {}));
+        let b = sc.spawn(move || run_scenario(cfg_blast, 60.0, flow_opts, light_opts, |_| {}));
+        (h.join().unwrap(), b.join().unwrap())
+    });
     println!(
         "  [Healthy 60d] O2={:.2}->Plenum {:.2} mg/L, pH={:.2}->Plenum {:.2}, Alk={:.2} dKH, TAN={:.3}, NO3={:.2} mg/L, Arag={:.3} mmol, CCA Rock={:.1}% (Back Glass={:.1}%)",
         t_healthy.chem.o2_mg_l,
@@ -296,12 +382,6 @@ fn run_verification() {
     assert!(t_healthy.cca.rock_total_cover_pct > 10.0);
     assert!(t_healthy.cca.rock_purple_pct > 1.0 && t_healthy.cca.rock_burgundy_pct > 0.2);
 
-    // 3. Aggressive downward flow breakdown (2200 L/h aimed downward -> flushes O2 into sand bed!)
-    let mut cfg_blast = TankConfig::default();
-    cfg_blast.pumps[0].flow_rate_lph = 2200.0;
-    cfg_blast.pumps[0].aim_dir = [0.75, -0.58, 0.32];
-    let mut w_blast = ReefWorld::build(cfg_blast, flow_opts, light_opts);
-    let t_blast = w_blast.step_days(60.0);
     assert!(w_blast.flow.bed_pressure_std_pa > w_healthy.flow.bed_pressure_std_pa * 3.0);
     assert!(w_blast.darcy.mean_vp_ms > w_healthy.darcy.mean_vp_ms * 3.0);
     assert!(
@@ -314,23 +394,6 @@ fn run_verification() {
         t_blast.chem.plenum_o2_mg_l,
         t_blast.chem.no3_mg_l,
         t_healthy.chem.no3_mg_l
-    );
-
-    // 4. Fine clogged sand + organic overload -> strictly anoxic H2S breakdown sentinel!
-    let mut cfg_clogged = TankConfig::default();
-    cfg_clogged.bed.grain_diameter_mm = 0.35; // fine sand -> ~100x lower permeability!
-    cfg_clogged.pumps[0].flow_rate_lph = 120.0;
-    let mut w_clogged = ReefWorld::build(cfg_clogged, flow_opts, light_opts);
-    w_clogged.bulk_chem.input_cfg.ambient_doc_mol_per_day = 0.045; // organic overload
-    let t_clogged = w_clogged.step_days(35.0);
-    assert!(
-        t_clogged.chem.sand_max_h2s_mg_l > 0.2,
-        "Fine clogged high-DOC sand must trigger H2S breakdown sentinel, got {:.4} mg/L",
-        t_clogged.chem.sand_max_h2s_mg_l
-    );
-    println!(
-        "  [OK] Clogged Fine-Sand Breakdown (0.35mm + high DOC): Max Sand H2S={:.2} mg/L (vs healthy {:.3} mg/L)",
-        t_clogged.chem.sand_max_h2s_mg_l, t_healthy.chem.sand_max_h2s_mg_l
     );
 
     // 5. Diurnal 24-hour O2 & pH oscillation on matured CCA tank + snapshot round-trip
@@ -349,30 +412,66 @@ fn run_verification() {
     assert!(max_ph > min_ph + 0.0002, "Expected positive diurnal pH swing from CCA-only tank: [{:.4}..{:.4}]", min_ph, max_ph);
 
     let tmp_snap = std::env::temp_dir().join("reef_verify_test.reef");
-    save_snapshot(&w_healthy, &tmp_snap).expect("save snapshot");
-    let loaded = load_snapshot(&tmp_snap).expect("load snapshot");
-    assert_eq!(loaded.bulk_temp_c.len(), w_healthy.thermal.temp_c.len());
+    save_checkpoint(&w_healthy, &tmp_snap).expect("save checkpoint");
+    let mut loaded = load_checkpoint(&tmp_snap).expect("load checkpoint");
     let _ = fs::remove_file(&tmp_snap);
+    let a = w_healthy.clone().step_seconds(3600.0);
+    let b = loaded.step_seconds(3600.0);
+    assert_eq!(
+        (a.chem.ph, a.chem.o2_mg_l, a.chem.no3_mg_l),
+        (b.chem.ph, b.chem.o2_mg_l, b.chem.no3_mg_l),
+        "Resumed checkpoint must continue exactly like the saved world"
+    );
 
     println!(
         "  [OK] Diurnal CCA Swing: O2 [{:.2}..{:.2}] mg/L, pH [{:.3}..{:.3}]",
         min_o2, max_o2, min_ph, max_ph,
     );
+}
 
+fn verify_clogged(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
+    // 4. Fine clogged sand + organic overload -> strictly anoxic H2S breakdown sentinel!
+    let mut cfg_clogged = TankConfig::default();
+    cfg_clogged.bed.grain_diameter_mm = 0.35; // fine sand -> ~100x lower permeability!
+    cfg_clogged.pumps[0].flow_rate_lph = 120.0;
+    let (_, t_clogged) = run_scenario(cfg_clogged, 35.0, flow_opts, light_opts, |w| {
+        w.bulk_chem.input_cfg.ambient_doc_mol_per_day = 0.045; // organic overload
+    });
+    assert!(
+        t_clogged.chem.sand_max_h2s_mg_l > 0.2,
+        "Fine clogged high-DOC sand must trigger H2S breakdown sentinel, got {:.4} mg/L",
+        t_clogged.chem.sand_max_h2s_mg_l
+    );
+    println!(
+        "  [OK] Clogged Fine-Sand Breakdown (0.35mm + high DOC): Max Sand H2S={:.2} mg/L",
+        t_clogged.chem.sand_max_h2s_mg_l
+    );
+}
+
+fn verify_ecology(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
     // 6. Phase 3 Ecological Verification: Grazing Suppression & Low-Flow Detrital Cyano Emergence
     let mut cfg_ungrazed = TankConfig::default();
     cfg_ungrazed.feeding.daily_feed_grams = 0.25;
     cfg_ungrazed.cleanup_crew.trochus_count = 0;
     cfg_ungrazed.cleanup_crew.cerith_count = 0;
-    let mut w_ungrazed = ReefWorld::build(cfg_ungrazed, flow_opts, light_opts);
-    let t_ungrazed = w_ungrazed.step_days(40.0);
 
     let mut cfg_grazed = TankConfig::default();
     cfg_grazed.feeding.daily_feed_grams = 0.25;
     cfg_grazed.cleanup_crew.trochus_count = 6;
     cfg_grazed.cleanup_crew.cerith_count = 6;
-    let mut w_grazed = ReefWorld::build(cfg_grazed, flow_opts, light_opts);
-    let t_grazed = w_grazed.step_days(40.0);
+
+    let mut cfg_stagnant = TankConfig::default();
+    cfg_stagnant.pumps[0].flow_rate_lph = 70.0;
+    cfg_stagnant.feeding.daily_feed_grams = 0.45;
+    cfg_stagnant.cleanup_crew.trochus_count = 0;
+    cfg_stagnant.cleanup_crew.cerith_count = 0;
+
+    let ((_, t_ungrazed), (_, t_grazed), (_, t_stagnant)) = std::thread::scope(|sc| {
+        let u = sc.spawn(move || run_scenario(cfg_ungrazed, 40.0, flow_opts, light_opts, |_| {}));
+        let g = sc.spawn(move || run_scenario(cfg_grazed, 40.0, flow_opts, light_opts, |_| {}));
+        let st = sc.spawn(move || run_scenario(cfg_stagnant, 40.0, flow_opts, light_opts, |_| {}));
+        (u.join().unwrap(), g.join().unwrap(), st.join().unwrap())
+    });
 
     let alg_ungrazed = t_ungrazed.ecology.diatom_cover_pct + t_ungrazed.ecology.turf_cover_pct;
     let alg_grazed = t_grazed.ecology.diatom_cover_pct + t_grazed.ecology.turf_cover_pct;
@@ -381,6 +480,11 @@ fn run_verification() {
         "Clean-up crew must suppress lower algae: ungrazed={:.1}% vs grazed={:.1}%",
         alg_ungrazed,
         alg_grazed
+    );
+    assert!(
+        t_grazed.ecology.mean_bioturbation_e9 > 0.4,
+        "Meiofauna + Cerith snails must drive measurable sand bioturbation, got {:.2}e-9 m^2/s",
+        t_grazed.ecology.mean_bioturbation_e9
     );
     println!(
         "  [OK] Phase 3 Grazing Control (0.25 g/d): Ungrazed Diat+Turf={:.1}% (CCA={:.1}%) vs 6T+6C Snails={:.1}% (CCA={:.1}%, Db={:.2}e-9)",
@@ -391,13 +495,12 @@ fn run_verification() {
         t_grazed.ecology.mean_bioturbation_e9,
     );
 
-    let mut cfg_stagnant = TankConfig::default();
-    cfg_stagnant.pumps[0].flow_rate_lph = 70.0;
-    cfg_stagnant.feeding.daily_feed_grams = 0.45;
-    cfg_stagnant.cleanup_crew.trochus_count = 0;
-    cfg_stagnant.cleanup_crew.cerith_count = 0;
-    let mut w_stagnant = ReefWorld::build(cfg_stagnant, flow_opts, light_opts);
-    let t_stagnant = w_stagnant.step_days(40.0);
+    assert!(
+        t_stagnant.ecology.mean_detritus_g_m2 > t_grazed.ecology.mean_detritus_g_m2 * 1.4,
+        "Stagnant overfed tank must accumulate more benthic detritus: stag={:.2} vs grazed={:.2} g/m^2",
+        t_stagnant.ecology.mean_detritus_g_m2,
+        t_grazed.ecology.mean_detritus_g_m2,
+    );
     assert!(
         t_stagnant.ecology.cyano_cover_pct > t_grazed.ecology.cyano_cover_pct + 1.0,
         "Stagnant overfed dead-zones must trigger cyano bloom: stag={:.1}% vs grazed={:.1}%",
@@ -405,10 +508,10 @@ fn run_verification() {
         t_grazed.ecology.cyano_cover_pct
     );
     println!(
-        "  [OK] Phase 3 Dead-Zone Cyano (70 L/h, 0.45 g/d): Detritus={:.2} g/m2, Cyano={:.1}% (vs healthy {:.1}%) | All checks passed in {:.2}s!",
+        "  [OK] Phase 3 Dead-Zone Cyano (70 L/h, 0.45 g/d): Detritus={:.2} g/m2 (vs grazed {:.2}), Cyano={:.1}% (vs grazed {:.1}%)",
         t_stagnant.ecology.mean_detritus_g_m2,
+        t_grazed.ecology.mean_detritus_g_m2,
         t_stagnant.ecology.cyano_cover_pct,
-        t_healthy.ecology.cyano_cover_pct,
-        t0.elapsed().as_secs_f32()
+        t_grazed.ecology.cyano_cover_pct,
     );
 }
