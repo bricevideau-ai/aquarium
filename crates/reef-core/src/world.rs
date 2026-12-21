@@ -12,6 +12,7 @@ use crate::ecology::{EcologyState, EcologyTelemetry};
 use crate::flow::{solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
 use crate::light::{solve_spectral_light, LightFieldCache, LightSolveOptions};
 use crate::percolation::{solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState};
+use crate::sandbed::{SandSurface, SandSurfaceStats};
 use crate::thermal::{ThermalState, ThermalTelemetry};
 
 #[derive(Clone, Debug)]
@@ -20,6 +21,7 @@ pub struct WorldTelemetry {
     pub chem: BulkChemTelemetry,
     pub cca: CcaTelemetry,
     pub ecology: EcologyTelemetry,
+    pub sand: SandSurfaceStats,
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +36,8 @@ pub struct ReefWorld {
     pub bulk_chem: BulkChemState,
     pub cca: CcaState,
     pub ecology: EcologyState,
+    /// Live granular sand surface (bed load, creep, avalanches, digging, wall layers).
+    pub sand: SandSurface,
     pub sim_time_s: f64,
     pub start_hour_of_day: f32,
 }
@@ -55,6 +59,7 @@ impl ReefWorld {
         flow.couple_bed_exchange(&darcy.top_bulk_idx, &darcy.q_top);
         let light = solve_spectral_light(&baked, &flow, &config.light, light_opts);
         let thermal = ThermalState::new(&baked, &config, &flow);
+        let sand = SandSurface::new(&baked, &flow);
         let sand_chem = SandBedChemState::new(
             &darcy,
             config.thermal.initial_salinity_ppt,
@@ -82,6 +87,7 @@ impl ReefWorld {
             bulk_chem,
             cca,
             ecology,
+            sand,
             sim_time_s: 0.0,
             start_hour_of_day: 8.0,
         }
@@ -108,6 +114,7 @@ impl ReefWorld {
         self.darcy = solve_jaubert_darcy_flow(&self.baked, &self.config.bed, &self.flow);
         self.flow
             .couple_bed_exchange(&self.darcy.top_bulk_idx, &self.darcy.q_top);
+        self.sand.refresh_forcing(&self.baked, &self.flow);
     }
 
     /// Add, change or remove the wave box. Only the oscillatory flow statistics (near-wall
@@ -116,6 +123,7 @@ impl ReefWorld {
         self.config.wavebox = wavebox;
         let wave = wave_for(&self.config, &self.baked);
         self.flow.apply_wave_box(&self.baked, wave.as_ref());
+        self.sand.refresh_forcing(&self.baked, &self.flow);
     }
 
     /// The wave box's standing wave, if one is fitted.
@@ -186,6 +194,8 @@ impl ReefWorld {
             &mut bulk_flux_mol,
         );
 
+        let cerith_before = self.cerith_sand_positions();
+
         // 2c. Phase 3: Detritus settling/mineralization, lower algae succession, microfauna
         //     bioturbation (coupling into `sand_chem.bioturbation_diff`), and grazing snails
         self.ecology.step(
@@ -205,6 +215,18 @@ impl ReefWorld {
             &mut bulk_flux_mol,
         );
 
+        // 2c'. Live sand surface: ceriths plough furrows along their path, then bed load,
+        //      bioturbation creep, avalanches and the wall layers advance
+        self.plough_cerith_trails(&cerith_before);
+        self.sand.step(
+            dt_s,
+            &self.ecology.infauna_density,
+            &self.ecology.snail_stir,
+            self.ecology.nx,
+            self.ecology.nz,
+            self.baked.col_dims.dx,
+        );
+
         // 2d. Coupled water-column + sand-bed transport of all 11 species, live-rock 1D pore
         //     shells, and air-water gas exchange
         self.bulk_chem.step(
@@ -222,6 +244,43 @@ impl ReefWorld {
 
         self.sim_time_s += dt_s as f64;
         self.telemetry_from_thermal(thermal)
+    }
+
+    /// `(id, x, z)` of the living ceriths that sit on open sand.
+    fn cerith_sand_positions(&self) -> Vec<(u32, f32, f32)> {
+        let patches = &self.baked.patches;
+        self.ecology
+            .snails
+            .iter()
+            .filter(|s| {
+                s.alive
+                    && s.species == crate::ecology::SnailSpecies::Cerith
+                    && patches.material[s.patch_idx] == reef_kernels::PatchMaterial::SandTop as u8
+            })
+            .map(|s| (s.id, s.pos[0], s.pos[2]))
+            .collect()
+    }
+
+    /// Each cerith that moved across the sand this step ploughs a furrow along its path.
+    fn plough_cerith_trails(&mut self, before: &[(u32, f32, f32)]) {
+        let after = self.cerith_sand_positions();
+        for &(id, x1, z1) in &after {
+            let Some(&(_, x0, z0)) = before.iter().find(|b| b.0 == id) else {
+                continue;
+            };
+            let d = ((x1 - x0).powi(2) + (z1 - z0).powi(2)).sqrt();
+            if !(0.002..0.12).contains(&d) {
+                continue;
+            }
+            let scale = self
+                .ecology
+                .snails
+                .iter()
+                .find(|s| s.id == id)
+                .map_or(1.0, |s| s.shell_scale);
+            // A ~2.5 cm cerith ploughs a furrow about as wide as its shell aperture
+            self.sand.plough([x0, z0], [x1, z1], 0.008 * scale, 0.0025);
+        }
     }
 
     /// Macro timestep used by [`ReefWorld::step_days`] and the CLI.
@@ -265,6 +324,7 @@ impl ReefWorld {
             chem,
             cca,
             ecology,
+            sand: self.sand.stats(),
         }
     }
 }

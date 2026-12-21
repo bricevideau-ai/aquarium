@@ -8,6 +8,7 @@ pub mod ecology;
 pub mod flow;
 pub mod light;
 pub mod percolation;
+pub mod sandbed;
 pub mod snapshot;
 pub mod thermal;
 pub mod wavebox;

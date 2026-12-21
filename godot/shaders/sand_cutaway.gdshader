@@ -7,6 +7,10 @@ varying vec3 v_world_pos;
 varying vec3 v_world_norm;
 varying vec3 v_color;
 varying vec2 v_uv;
+// Live wall record: (depth below the sand surface / 0.1 m, fines fraction), and how long the
+// slice has been buried (0 fresh .. 1 after ~6 weeks)
+varying vec2 v_uv2;
+varying float v_age;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -129,6 +133,8 @@ void vertex() {
 	v_world_norm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	v_color = COLOR.rgb;
 	v_uv = UV;
+	v_uv2 = UV2;
+	v_age = COLOR.a;
 }
 
 void fragment() {
@@ -161,7 +167,7 @@ void fragment() {
 		float ndotv = clamp(dot(view_w, wn), 0.0, 1.0);
 		float u_len = abs(wn.z) > 0.5 ? 0.60 : 0.40;
 		float corner_dist = min(u_coord, u_len - u_coord);
-		float edge_fade = smoothstep(0.0, 0.012, corner_dist) * smoothstep(0.020, 0.028, wp.y) * smoothstep(0.114, 0.104, wp.y);
+		float edge_fade = smoothstep(0.0, 0.012, corner_dist) * smoothstep(0.020, 0.028, wp.y) * smoothstep(0.0, 0.008, v_uv2.x * 0.1);
 		float angle_fade = smoothstep(0.14, 0.52, ndotv);
 		vec3 v_tan = vec3(dot(view_w, t_right), dot(view_w, t_up), max(ndotv, 0.38));
 		float pom_depth = mix(0.10, 0.62, angle_fade * edge_fade);
@@ -213,7 +219,7 @@ void fragment() {
 		vec3 pebble_col = coral_pebble_color(id, cur_uv);
 
 		// Smooth continuous depth below sand top (eliminates discrete layer-band line!)
-		float smooth_depth = clamp((0.112 - wp.y) / 0.092, 0.0, 1.0);
+		float smooth_depth = clamp(v_uv2.x * 0.1 / 0.092, 0.0, 1.0);
 		float lip_noise = (fbm2(vec2(u_coord * 24.0, wp.y * 24.0)) - 0.5) * 0.055;
 		float d_eff = clamp(smooth_depth + lip_noise, 0.0, 1.0);
 		float top_lip_lit = smoothstep(0.24, 0.02, d_eff);
@@ -229,6 +235,17 @@ void fragment() {
 
 		// Charcoal-black iron-sulfide staining ONLY where simulated H2S builds up
 		pebble_col = mix(pebble_col, vec3(0.015, 0.016, 0.018), h2s_stain);
+
+		// Fine-rich slices: 0.4 mm grains fill the dark gaps between coarse pebbles
+		float fines = clamp(v_uv2.y, 0.0, 1.0);
+		float fill = smoothstep(0.05, 0.25, fines) * (1.0 - smoothstep(0.30, 0.72, h));
+		float fine_n = noise2(cur_uv * 9.0) * 0.6 + noise2(cur_uv * 23.0) * 0.4;
+		vec3 fine_col = mix(vec3(0.44, 0.42, 0.36), vec3(0.58, 0.56, 0.48), fine_n);
+		fine_col = mix(fine_col, vec3(0.015, 0.016, 0.018), h2s_stain);
+		pebble_col = mix(pebble_col, fine_col, fill);
+		crevice_ao = mix(crevice_ao, 0.72, fill);
+		// Long-buried sand dulls and greys; freshly reworked sand stays bright
+		pebble_col = mix(pebble_col, pebble_col * vec3(0.82, 0.82, 0.80), clamp(v_age, 0.0, 1.0) * 0.6);
 
 		vec3 final_col = pebble_col * shadow_hue * light_profile * mix(0.06, 1.08, crevice_ao) * dome_light;
 

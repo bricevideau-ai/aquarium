@@ -9,6 +9,7 @@
 
 pub mod chem;
 pub mod ecology;
+pub mod granular;
 pub mod grid;
 pub mod lbm;
 pub mod scalar;

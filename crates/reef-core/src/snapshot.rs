@@ -23,12 +23,13 @@ use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::percolation::{DarcyFlowCache, SandBedChemState};
+use crate::sandbed::SandSurface;
 use crate::thermal::ThermalState;
 use crate::world::ReefWorld;
 
 const MAGIC: &[u8; 4] = b"REEF";
 /// Version 1 only stored temperatures and a few cached fields and could not restore a world.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -44,6 +45,7 @@ struct CheckpointRef<'a> {
     bulk_chem: &'a BulkChemState,
     cca: &'a CcaState,
     ecology: &'a EcologyState,
+    sand: &'a SandSurface,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +61,7 @@ struct Checkpoint {
     bulk_chem: BulkChemState,
     cca: CcaState,
     ecology: EcologyState,
+    sand: SandSurface,
 }
 
 fn invalid(msg: impl Into<String>) -> io::Error {
@@ -81,6 +84,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
         bulk_chem: &world.bulk_chem,
         cca: &world.cca,
         ecology: &world.ecology,
+        sand: &world.sand,
     };
     let mut out = Vec::with_capacity(8 << 20);
     out.extend_from_slice(MAGIC);
@@ -98,7 +102,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     if version != FORMAT_VERSION {
         return Err(invalid(format!(
             "Unsupported .reef format version {version} (this build reads version {FORMAT_VERSION}; \
-             version 1 files did not hold enough state to resume a tank; version 2 lacks turbulence and wave box state)"
+             version 1 files did not hold enough state to resume a tank; version 2 lacks turbulence and wave box state; version 3 lacks the live sand surface)"
         )));
     }
     let ck: Checkpoint =
@@ -132,6 +136,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         bulk_chem: ck.bulk_chem,
         cca: ck.cca,
         ecology,
+        sand: ck.sand,
         sim_time_s: ck.sim_time_s,
         start_hour_of_day: ck.start_hour_of_day,
     })
