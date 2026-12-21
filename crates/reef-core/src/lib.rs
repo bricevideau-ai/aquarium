@@ -20,7 +20,7 @@ pub use config::{
     PhotoperiodConfig, PumpConfig, PumpSchedule, TankConfig, ThermalEvapConfig, WaterLevelMode,
 };
 pub use ecology::{EcologyState, EcologyTelemetry, SnailAgent, SnailSpecies};
-pub use flow::{solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
+pub use flow::{live_flow_setup, solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions, LiveFlowSetup};
 pub use light::{
     solve_spectral_light, LightFieldCache, LightSolveOptions, BAND_KD_OLIGOTROPHIC, N_BANDS,
 };

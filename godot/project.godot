@@ -18,3 +18,46 @@ window/size/viewport_height=900
 
 renderer/rendering_method="forward_plus"
 anti_aliasing/quality/msaa_3d=2
+
+[shader_globals]
+
+water_motion_on={
+"type": "float",
+"value": 0.0
+}
+water_velocity={
+"type": "sampler3D",
+"value": ""
+}
+water_surface={
+"type": "sampler2D",
+"value": ""
+}
+water_caustics={
+"type": "sampler3D",
+"value": ""
+}
+water_box_min={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+water_box_size={
+"type": "vec3",
+"value": Vector3(0.6, 0.3, 0.4)
+}
+water_surface_y={
+"type": "float",
+"value": 0.37
+}
+water_tank_xz={
+"type": "vec2",
+"value": Vector2(0.6, 0.4)
+}
+water_caustic_depth={
+"type": "float",
+"value": 0.34
+}
+water_caustic_shift={
+"type": "vec2",
+"value": Vector2(-0.18, 0.28)
+}

@@ -4,6 +4,8 @@ render_mode blend_mix, depth_draw_never, cull_disabled;
 uniform float agitation : hint_range(0.05, 2.0) = 0.35;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 
+#include "res://shaders/water_common.gdshaderinc"
+
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
 
@@ -19,6 +21,15 @@ float wave_height(vec2 p, float t) {
 
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	if (water_motion_on > 0.5) {
+		// Live ripple field (height and slope) from the GPU wave solver
+		vec4 s = textureLod(water_surface, wp.xz / water_tank_xz, 0.0);
+		VERTEX.y += s.r;
+		vec3 n = normalize(vec3(-s.g, 1.0, -s.b));
+		NORMAL = n;
+		v_world_norm = normalize((MODEL_MATRIX * vec4(n, 0.0)).xyz);
+		v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	} else {
 	float t = TIME * (0.9 + 0.55 * agitation);
 	float h = wave_height(wp.xz, t);
 	VERTEX.y += h;
@@ -30,10 +41,17 @@ void vertex() {
 	NORMAL = wn;
 	v_world_norm = normalize((MODEL_MATRIX * vec4(wn, 0.0)).xyz);
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	}
 }
 
 void fragment() {
 	vec3 wn = normalize(v_world_norm);
+	if (water_motion_on > 0.5) {
+		// Per-pixel normal from the ripple slopes (the mesh is coarser than the ripples)
+		vec4 s = texture(water_surface, v_world_pos.xz / water_tank_xz);
+		wn = normalize(vec3(-s.g, 1.0, -s.b));
+		NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
+	}
 	vec3 view_w = normalize(CAMERA_POSITION_WORLD - v_world_pos);
 	float ndotv = clamp(abs(dot(wn, view_w)), 0.0, 1.0);
 	// Physical water Schlick Fresnel (F0 = 0.02)

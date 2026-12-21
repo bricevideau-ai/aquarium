@@ -71,6 +71,11 @@ var _snail_body_mat: ShaderMaterial
 var _bed_shader_mat: ShaderMaterial
 var _water_shader_mat: ShaderMaterial
 var _godray_shader_mat: ShaderMaterial
+# Live GPU water (LES flow, surface ripples, caustics); null when compute is unavailable.
+var _water: WaterMotion
+var _snow: GPUParticles3D
+var _flow_refine: int = 0
+var _water_warmup_s: float = 3.0
 
 func _ready() -> void:
 	_setup_lighting_and_water()
@@ -78,6 +83,7 @@ func _ready() -> void:
 	_setup_particles_multimesh()
 	_setup_ui()
 	_parse_cmdline_args()
+	_setup_water_motion()
 	_rebuild_tank()
 	if _init_fast_forward_days > 0.0:
 		# Queued after the build on the simulation thread
@@ -140,6 +146,16 @@ func _parse_cmdline_args() -> void:
 					i += 1
 			"--closeup-cutaway":
 				orbit_camera.set_view(Vector3(0.30, 0.08, 0.38), 0.24, 0.08, 0.14)
+			"--flow-refine":
+				# Live GPU flow lattice: 1 = 1 cm (simulation grid), 2 = 5 mm
+				if i + 1 < args.size():
+					_flow_refine = int(args[i + 1])
+					i += 1
+			"--water-warmup":
+				# Seconds of live water to run before a screenshot
+				if i + 1 < args.size():
+					_water_warmup_s = float(args[i + 1])
+					i += 1
 			"--feed":
 				if i + 1 < args.size():
 					var f := float(args[i + 1])
@@ -327,7 +343,7 @@ func _setup_ui() -> void:
 			hold_midday_toggle.button_pressed = true
 	)
 	hold_midday_toggle.toggled.connect(func(_b): _apply_lighting(1.0))
-	particles_toggle.toggled.connect(func(b): particles_multimesh.visible = b)
+	particles_toggle.toggled.connect(func(b): particles_multimesh.visible = b and _snow == null)
 	flow_toggle.toggled.connect(func(b): flow_vectors_instance.visible = b)
 	streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
 
@@ -367,7 +383,74 @@ func _on_tank_ready() -> void:
 	_assign_snail_materials(trochus_multimesh.multimesh, _snail_shader_mat)
 	_assign_snail_materials(cerith_multimesh.multimesh, _cerith_shell_mat)
 	_refresh_meshes()
+	_start_water_motion()
 	_update_particles(0.016)
+
+func _setup_water_motion() -> void:
+	WaterMotion.set_placeholder_globals()
+	if not WaterMotion.supported():
+		return
+	_water = WaterMotion.new()
+	_water.name = "WaterMotion"
+	add_child(_water)
+	_water.set_light_direction(-sun_light.global_transform.basis.z)
+
+## (Re)start the live water from the current tank's flow. Software renderers get the 1 cm
+## lattice; real GPUs the 5 mm one unless --flow-refine says otherwise.
+func _start_water_motion() -> void:
+	if _water == null:
+		return
+	var refine := _flow_refine
+	if refine <= 0:
+		var adapter := RenderingServer.get_video_adapter_name().to_lower()
+		refine = 1 if adapter.contains("llvmpipe") or adapter.contains("lavapipe") else 2
+	_water.refine = refine
+	if not _water.start(controller.live_flow_setup(refine)):
+		return
+	water_surface_instance.mesh = _make_water_surface_mesh()
+	_setup_marine_snow()
+	if _screenshot_path != "" and _water_warmup_s > 0.0:
+		var dbg := OS.get_environment("REEF_WATER_DEBUG")
+		if dbg != "":
+			# Dump snapshots every half second of water time
+			var t := 0.0
+			while t < _water_warmup_s - 1e-3:
+				var t0 := Time.get_ticks_msec()
+				_water.warm_up(0.5)
+				var st := _water.debug_stats()
+				t += 0.5
+				print("water t=%.1f s (%d ms): %s" % [t, Time.get_ticks_msec() - t0, st])
+				_water.debug_dump("%s_%04.1f" % [dbg, t], 0.75)
+		else:
+			_water.warm_up(_water_warmup_s)
+
+## Particles carried by the live flow on the GPU (replace the CPU ones fed by the mean flow).
+func _setup_marine_snow() -> void:
+	if _snow == null:
+		_snow = GPUParticles3D.new()
+		_snow.name = "MarineSnow"
+		_snow.amount = 1600
+		_snow.lifetime = 30.0
+		_snow.preprocess = 30.0
+		_snow.randomness = 1.0
+		_snow.local_coords = false
+		_snow.visibility_aabb = AABB(Vector3(-0.05, -0.05, -0.05), Vector3(0.7, 0.5, 0.5))
+		var pm := ShaderMaterial.new()
+		pm.shader = load("res://shaders/marine_snow.gdshader")
+		_snow.process_material = pm
+		_snow.draw_pass_1 = particles_multimesh.multimesh.mesh
+		$TankRoot.add_child(_snow)
+		particles_toggle.toggled.connect(func(b): _snow.visible = b)
+	_snow.visible = particles_toggle.button_pressed
+	_snow.restart()
+	particles_multimesh.visible = false
+
+func _make_water_surface_mesh() -> PlaneMesh:
+	var m := PlaneMesh.new()
+	m.size = Vector2(0.596, 0.396)
+	m.subdivide_width = 298
+	m.subdivide_depth = 198
+	return m
 
 func _assign_snail_materials(mm: MultiMesh, shell_mat: ShaderMaterial) -> void:
 	if mm == null or mm.mesh == null:
@@ -414,6 +497,7 @@ func _poll_sim() -> void:
 				status_label.text = controller.get_summary()
 				telem_label.text = controller.get_telemetry()
 				_refresh_meshes()
+				_start_water_motion()
 			"days":
 				_long_job_label = ""
 				status_label.text = controller.get_summary()
@@ -491,7 +575,7 @@ func _refresh_meshes() -> void:
 	flow_vectors_instance.visible = flow_toggle.button_pressed
 	streamlines_instance.mesh = controller.build_streamlines_mesh()
 	streamlines_instance.visible = streamlines_toggle.button_pressed
-	particles_multimesh.visible = particles_toggle.button_pressed
+	particles_multimesh.visible = particles_toggle.button_pressed and _snow == null
 	_update_legend()
 
 func _update_legend() -> void:
@@ -608,6 +692,8 @@ func _process(delta: float) -> void:
 	_poll_sim()
 	if not _tank_ready:
 		return
+	if _water != null and _frames_until_shot < 0:
+		_water.advance(delta)
 	_update_particles(delta)
 	if _running_time and speed_opt.selected != 0:
 		controller.advance_snails(delta)

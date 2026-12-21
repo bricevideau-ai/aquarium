@@ -67,4 +67,15 @@ Everything drawn is generated, with render-only detail kept separate from what t
 - **Sand grains** are fractured and partly tumbled per instance in the shader (six random fracture planes), with corallite pores, coralline fragments and shell bits.
 - **Water**: overhead LED lighting, AgX tonemapping and an in-tank fog volume for depth haze and light shafts.
 
+#### Live water motion (GPU)
+
+The simulation keeps a time-averaged flow (it steps an hour at a time). The viewer instead runs the same lattice-Boltzmann LES live on the GPU (`godot/scripts/water_motion.gd`, compute shaders in `godot/shaders/compute/`):
+
+- **Flow**: `lbm_step.glsl` is a port of `reef_kernels::lbm::lbm_step_cell` (D3Q19, regularized collision, Smagorinsky, Guo forcing, Brinkman sand, free-slip lid), started from the simulation's mean flow and driven by the same pump jets with their pulse schedules. `ReefController.live_flow_setup(refine)` / `reef_core::live_flow_setup` build its inputs: `refine` 1 is the 1 cm simulation lattice, 2 (default on a real GPU) is 5 mm, with the time step shrinking to keep the lattice velocity scale. It runs in real time while the GPU keeps up (at most `max_steps_per_frame` steps a frame, then slow motion).
+- **Surface**: `surface_waves.glsl` is a damped capillary-gravity ripple field (1.25 mm grid), forced by upwelling under the lid (kinematic condition), sub-grid turbulence and surface-current shear, and carried by the surface current.
+- **Caustics**: `caustics.glsl` turns the ripples into irradiance under the surface from the Jacobian of the refraction map (24 depth slices, blurred by the LED's apparent size). Rock and sand multiply their direct light by it in a `light()` function (`caustic_light.gdshaderinc`), so caustics respect shadows; the light shafts sample the same field.
+- **Particles**: marine snow is advected by the live velocity on the GPU, with a random walk for unresolved eddies.
+
+The fields are global shader uniforms (`water_velocity`, `water_surface`, `water_caustics`, see `water_common.gdshaderinc`) so future corals, algae and animals can sample the live flow. Compute shaders need importing: open the project in the editor once, or run `godot --headless --import --path godot`. `--flow-refine N` overrides the lattice; `--water-warmup S` runs S seconds of water before a `--screenshot`; `REEF_WATER_DEBUG=/tmp/prefix` also dumps slices of the fields.
+
 `godot --path godot res://scenes/shell_gallery.tscn` opens a close-up gallery of the snails (`-- --view 1` Trochus, `2` / `6` Cerith, `4` side, `5` from below). In the main viewer, `-- --view tx,ty,tz,distance,yaw,pitch` places the camera, and the scroll wheel now zooms in to 3 cm.

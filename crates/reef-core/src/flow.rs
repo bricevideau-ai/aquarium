@@ -1128,3 +1128,133 @@ pub fn solve_quasi_steady_flow(
         mass_drift_rel,
     }
 }
+
+/// Everything a time-resolved (live) LBM run needs, on a grid `refine` times finer than the
+/// simulation's `1 cm` lattice. Used by the viewer to run the same regularized Smagorinsky LES
+/// continuously (on the GPU) instead of freezing a time average.
+///
+/// The lattice velocity scale is the same as in [`solve_quasi_steady_flow`] (acoustic scaling:
+/// the time step shrinks with the cell size), so jets keep the same lattice Mach number.
+#[derive(Clone, Debug)]
+pub struct LiveFlowSetup {
+    pub dims: GridDims3D,
+    pub dt_s: f32,
+    /// Metres per second per lattice velocity unit.
+    pub u_scale: f32,
+    pub tau0: f32,
+    pub smagorinsky_cs: f32,
+    /// [`CellKind`] per cell, `X -> Y -> Z`.
+    pub cell_kind: Vec<u8>,
+    pub brinkman_drag: Vec<f32>,
+    /// Pump actuator per cell: target lattice velocity `xyz` and relaxation gain `w` (0 = none).
+    pub actuator: Vec<[f32; 4]>,
+    /// Index into `pumps` of the actuator in each cell (`u8::MAX` = none).
+    pub actuator_pump: Vec<u8>,
+    /// Initial lattice velocity (the cached mean flow, trilinearly resampled).
+    pub init_velocity: Vec<[f32; 3]>,
+}
+
+/// Build a [`LiveFlowSetup`] for `refine` (1 = the simulation grid, 2 = `5 mm`, ...).
+pub fn live_flow_setup(
+    baked: &BakedAquascape,
+    pumps: &[PumpConfig],
+    cache: &FlowFieldCache,
+    smagorinsky_cs: f32,
+    refine: u32,
+) -> LiveFlowSetup {
+    let refine = refine.max(1);
+    let base = cache.lbm_dims;
+    let dims = GridDims3D::new(
+        base.nx * refine,
+        base.ny * refine,
+        base.nz * refine,
+        base.dx / refine as f32,
+        base.origin,
+    );
+    let dt_s = cache.dt_lbm_s / refine as f32;
+    let u_scale = dims.dx / dt_s;
+    let nu_lat0 = (SEAWATER_NU * dt_s / (dims.dx * dims.dx)).max(1e-4);
+    let tau0 = 3.0 * nu_lat0 + 0.5;
+
+    let (cell_kind, brinkman_drag) = classify_grid(baked, dims);
+    let mut actuator = vec![[0.0_f32; 4]; dims.len()];
+    let mut actuator_pump = vec![u8::MAX; dims.len()];
+    for (pi, pump) in pumps.iter().enumerate() {
+        for act in build_pump_actuators(dims, &cell_kind, std::slice::from_ref(pump), u_scale) {
+            let t = act.target_u_lat;
+            actuator[act.idx] = [t[0], t[1], t[2], act.gain];
+            actuator_pump[act.idx] = pi.min(254) as u8;
+        }
+    }
+
+    let (bnx, bny, bnz) = (base.nx as usize, base.ny as usize, base.nz as usize);
+    let sample = |field: &[f32], p: [f32; 3]| -> f32 {
+        let fx = ((p[0] - base.origin[0]) / base.dx - 0.5).clamp(0.0, (bnx - 1) as f32);
+        let fy = ((p[1] - base.origin[1]) / base.dx - 0.5).clamp(0.0, (bny - 1) as f32);
+        let fz = ((p[2] - base.origin[2]) / base.dx - 0.5).clamp(0.0, (bnz - 1) as f32);
+        let (x0, y0, z0) = (fx as usize, fy as usize, fz as usize);
+        let (x1, y1, z1) = ((x0 + 1).min(bnx - 1), (y0 + 1).min(bny - 1), (z0 + 1).min(bnz - 1));
+        let (tx, ty, tz) = (fx - x0 as f32, fy - y0 as f32, fz - z0 as f32);
+        let v = |x, y, z| field[idx_3d(x, y, z, bnx, bny)];
+        let lx = |y, z| v(x0, y, z) * (1.0 - tx) + v(x1, y, z) * tx;
+        let ly = |z| lx(y0, z) * (1.0 - ty) + lx(y1, z) * ty;
+        ly(z0) * (1.0 - tz) + ly(z1) * tz
+    };
+    let (nx, ny, nz) = (dims.nx as usize, dims.ny as usize, dims.nz as usize);
+    let mut init_velocity = vec![[0.0_f32; 3]; dims.len()];
+    for iz in 0..nz {
+        for iy in 0..ny {
+            for ix in 0..nx {
+                let i = idx_3d(ix, iy, iz, nx, ny);
+                if CellKind::from_u8(cell_kind[i]) == CellKind::SolidRockOrGlass {
+                    continue;
+                }
+                let c = dims.cell_center(ix, iy, iz);
+                init_velocity[i] = [
+                    (sample(&cache.vel_x, c) / u_scale).clamp(-0.1, 0.1),
+                    (sample(&cache.vel_y, c) / u_scale).clamp(-0.1, 0.1),
+                    (sample(&cache.vel_z, c) / u_scale).clamp(-0.1, 0.1),
+                ];
+            }
+        }
+    }
+
+    LiveFlowSetup {
+        dims,
+        dt_s,
+        u_scale,
+        tau0,
+        smagorinsky_cs,
+        cell_kind,
+        brinkman_drag,
+        actuator,
+        actuator_pump,
+        init_velocity,
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    #[test]
+    fn live_setup_keeps_lattice_velocity_scale() {
+        let config = crate::config::TankConfig::default();
+        let field = reef_procgen::AquascapeField::from_config(
+            config.dimensions,
+            config.bed.clone(),
+            &config.aquascape,
+        );
+        let baked = reef_procgen::bake_aquascape(field);
+        let opts = FlowSolveOptions { coarse_steps: 0, warmup_steps: 2, average_steps: 2, smagorinsky_cs: 0.1 };
+        let cache = solve_quasi_steady_flow(&baked, &config.pumps, opts);
+        let s1 = live_flow_setup(&baked, &config.pumps, &cache, 0.1, 1);
+        let s2 = live_flow_setup(&baked, &config.pumps, &cache, 0.1, 2);
+        assert_eq!(s1.cell_kind, cache.cell_kind);
+        assert_eq!(s2.dims.len(), 8 * s1.dims.len());
+        assert!((s1.u_scale - s2.u_scale).abs() < 1e-4 * s1.u_scale);
+        assert!(s1.actuator.iter().any(|a| a[3] > 0.0));
+        assert!(s2.actuator.iter().any(|a| a[3] > 0.0));
+        assert!(s2.tau0 > 0.5);
+    }
+}
