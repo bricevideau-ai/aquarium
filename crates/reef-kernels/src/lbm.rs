@@ -14,15 +14,9 @@ pub const Q: usize = 19;
 pub const CS2: f32 = 1.0 / 3.0;
 pub const INV_CS2: f32 = 3.0;
 
-pub const CX: [i32; Q] = [
-    0, 1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0,
-];
-pub const CY: [i32; Q] = [
-    0, 0, 0, 1, -1, 0, 0, 1, -1, -1, 1, 0, 0, 0, 0, 1, -1, 1, -1,
-];
-pub const CZ: [i32; Q] = [
-    0, 0, 0, 0, 0, 1, -1, 0, 0, 0, 0, 1, -1, -1, 1, 1, -1, -1, 1,
-];
+pub const CX: [i32; Q] = [0, 1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0];
+pub const CY: [i32; Q] = [0, 0, 0, 1, -1, 0, 0, 1, -1, -1, 1, 0, 0, 0, 0, 1, -1, 1, -1];
+pub const CZ: [i32; Q] = [0, 0, 0, 0, 0, 1, -1, 0, 0, 0, 0, 1, -1, -1, 1, 1, -1, -1, 1];
 
 pub const W: [f32; Q] = [
     1.0 / 3.0,
@@ -229,11 +223,12 @@ pub fn lbm_step_cell(
         pyz += cy * cz * fneq;
     }
 
-    let pi_norm = (pxx * pxx + pyy * pyy + pzz * pzz + 2.0 * (pxy * pxy + pxz * pxz + pyz * pyz))
-        .sqrt();
+    let pi_norm =
+        (pxx * pxx + pyy * pyy + pzz * pzz + 2.0 * (pxy * pxy + pxz * pxz + pyz * pyz)).sqrt();
     let cs = params.smagorinsky_cs;
     let tau0 = params.tau0;
-    let disc = (tau0 * tau0 + 18.0 * core::f32::consts::SQRT_2 * cs * cs * pi_norm * inv_rho).max(tau0 * tau0);
+    let disc = (tau0 * tau0 + 18.0 * core::f32::consts::SQRT_2 * cs * cs * pi_norm * inv_rho)
+        .max(tau0 * tau0);
     let tau_eff = (0.5 * (tau0 + disc.sqrt())).max(0.5025);
     let omega = 1.0 / tau_eff;
     let nu_turb_lat = ((tau_eff - tau0) * CS2).max(0.0);

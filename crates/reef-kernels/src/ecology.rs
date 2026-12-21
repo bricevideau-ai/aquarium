@@ -157,7 +157,13 @@ pub fn eval_patch_algae_rates(
     let f_cy_light = (peak_par / (18.0 + peak_par)).clamp(0.0, 1.0);
     let cy_sub = if is_glass { 0.35 } else { 1.0 };
     let g_cyano = if peak_par > 3.0 {
-        0.52 * f_stagnant * (0.20 + 0.80 * f_det) * f_cy_po4 * f_low_np * f_cy_light * f_temp * cy_sub
+        0.52 * f_stagnant
+            * (0.20 + 0.80 * f_det)
+            * f_cy_po4
+            * f_low_np
+            * f_cy_light
+            * f_temp
+            * cy_sub
     } else {
         0.0
     };

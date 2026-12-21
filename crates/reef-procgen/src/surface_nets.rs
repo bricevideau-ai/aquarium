@@ -255,17 +255,23 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
                         let t = (va / (va - vb)).clamp(0.0, 1.0);
                         let ca = CUBE_CORNERS[a];
                         let cb = CUBE_CORNERS[b];
-                        acc[0] += (ix as f32 + ca[0] as f32 + t * (cb[0] as f32 - ca[0] as f32)) * ds;
+                        acc[0] +=
+                            (ix as f32 + ca[0] as f32 + t * (cb[0] as f32 - ca[0] as f32)) * ds;
                         acc[1] += y0
                             + (iy as f32 + ca[1] as f32 + t * (cb[1] as f32 - ca[1] as f32)) * ds;
-                        acc[2] += (iz as f32 + ca[2] as f32 + t * (cb[2] as f32 - ca[2] as f32)) * ds;
+                        acc[2] +=
+                            (iz as f32 + ca[2] as f32 + t * (cb[2] as f32 - ca[2] as f32)) * ds;
                         count += 1;
                     }
                 }
                 if count == 0 {
                     continue;
                 }
-                let p = [acc[0] / count as f32, acc[1] / count as f32, acc[2] / count as f32];
+                let p = [
+                    acc[0] / count as f32,
+                    acc[1] / count as f32,
+                    acc[2] / count as f32,
+                ];
                 let n = field.eval_rock_normal(p);
                 let v_idx = positions.len() as u32;
                 positions.push(p);

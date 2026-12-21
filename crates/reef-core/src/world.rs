@@ -44,15 +44,13 @@ impl ReefWorld {
         flow_opts: FlowSolveOptions,
         light_opts: LightSolveOptions,
     ) -> Self {
-        let field = AquascapeField::from_config(
-            config.dimensions,
-            config.bed.clone(),
-            &config.aquascape,
-        );
+        let field =
+            AquascapeField::from_config(config.dimensions, config.bed.clone(), &config.aquascape);
         config.aquascape.pieces = field.pieces.clone();
 
         let baked = bake_aquascape(field);
         let mut flow = solve_quasi_steady_flow(&baked, &config.pumps, flow_opts);
+        flow.apply_wave_box(&baked, wave_for(&config, &baked).as_ref());
         let darcy = solve_jaubert_darcy_flow(&baked, &config.bed, &flow);
         flow.couple_bed_exchange(&darcy.top_bulk_idx, &darcy.q_top);
         let light = solve_spectral_light(&baked, &flow, &config.light, light_opts);
@@ -105,9 +103,24 @@ impl ReefWorld {
             pump.flow_rate_lph = flow_lph.max(0.0);
         }
         self.flow = solve_quasi_steady_flow(&self.baked, &self.config.pumps, flow_opts);
+        self.flow
+            .apply_wave_box(&self.baked, wave_for(&self.config, &self.baked).as_ref());
         self.darcy = solve_jaubert_darcy_flow(&self.baked, &self.config.bed, &self.flow);
         self.flow
             .couple_bed_exchange(&self.darcy.top_bulk_idx, &self.darcy.q_top);
+    }
+
+    /// Add, change or remove the wave box. Only the oscillatory flow statistics (near-wall
+    /// speeds, boundary layers, surface agitation) change: the mean flow is kept.
+    pub fn set_wavebox(&mut self, wavebox: Option<crate::wavebox::WaveBoxConfig>) {
+        self.config.wavebox = wavebox;
+        let wave = wave_for(&self.config, &self.baked);
+        self.flow.apply_wave_box(&self.baked, wave.as_ref());
+    }
+
+    /// The wave box's standing wave, if one is fitted.
+    pub fn wave(&self) -> Option<crate::wavebox::StandingWave> {
+        wave_for(&self.config, &self.baked)
     }
 
     /// Live-update the daily dry feeding rate (`g/day`) without resetting simulation state.
@@ -430,12 +443,24 @@ mod tests {
             last.thermal.heater_on
         );
         assert!(
-            last.thermal.evap_rate_ml_per_day > 50.0
-                && last.thermal.evap_rate_ml_per_day < 1500.0
+            last.thermal.evap_rate_ml_per_day > 50.0 && last.thermal.evap_rate_ml_per_day < 1500.0
         );
         assert!((last.thermal.salinity_ppt - 35.0).abs() < 1e-5);
     }
 
     // The long-horizon Jaubert breakdown and Phase 3 ecology scenarios (healthy vs high flow,
     // grazing, low-flow cyano) live in `reef-cli verify`, which CI runs as parallel jobs.
+}
+
+/// The standing wave a tank's wave box makes over its sand bed (mean bed height from the baked
+/// sand surface).
+fn wave_for(config: &TankConfig, baked: &BakedAquascape) -> Option<crate::wavebox::StandingWave> {
+    let cfg = config.wavebox.as_ref()?;
+    let n = baked.sand_height_2d.len().max(1) as f32;
+    let mean_bed_y = baked.sand_height_2d.iter().sum::<f32>() / n;
+    Some(crate::wavebox::StandingWave::new(
+        cfg,
+        &config.dimensions,
+        mean_bed_y,
+    ))
 }

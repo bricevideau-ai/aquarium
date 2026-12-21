@@ -17,6 +17,12 @@ use crate::config::PumpConfig;
 
 const SEAWATER_RHO: f32 = 1023.3; // kg/m^3 at 25.5 C, 35 ppt
 const SEAWATER_NU: f32 = 9.2e-7; // m^2/s kinematic viscosity
+/// Yoshizawa constant relating Smagorinsky eddy viscosity to sub-grid TKE.
+const SGS_CK: f32 = 0.094;
+/// Mass-transfer gain of purely oscillatory flow over steady flow of the same speed
+/// (Falter et al. 2004 used 1.3-1.4 for a wave-driven reef flat; Reidenbach et al. 2006 measured
+/// 1.6-2.9 inside branching corals at 1-5 s periods). The conservative end is used.
+const WAVE_MASS_TRANSFER_GAIN: f32 = 0.4;
 
 #[derive(Clone, Copy, Debug)]
 pub struct FlowSolveOptions {
@@ -86,12 +92,27 @@ pub struct FlowFieldCache {
     // 2D interface fields (30 x 20) for Phase 1B/1C and Phase 2 Darcy percolation
     pub bed_pressure_pa: Vec<f32>,
     pub bed_shear_pa: Vec<f32>,
+    /// Near-surface water speed driving gas exchange and evaporation: the mean flow under the
+    /// lid combined (in quadrature) with the wave box's surface orbital velocity, if any.
     pub surface_agitation_ms: Vec<f32>,
+    /// The mean-flow part of `surface_agitation_ms`.
+    pub surface_agitation_flow_ms: Vec<f32>,
+
+    /// Turbulent kinetic energy (m^2/s^2) on the `1 cm` grid: velocity variance resolved over the
+    /// averaging window plus the Smagorinsky sub-grid part.
+    pub tke_m2s2: Vec<f32>,
 
     // Per-surface-patch cached hydrodynamics
+    /// Mean tangential speed beside the patch.
     pub patch_flow_speed_ms: Vec<f32>,
+    /// RMS of the turbulent velocity fluctuations along the patch.
+    pub patch_turb_rms_ms: Vec<f32>,
+    /// RMS of the wave box's oscillatory velocity along the patch.
+    pub patch_wave_rms_ms: Vec<f32>,
     pub patch_wall_shear_pa: Vec<f32>,
     pub patch_dbl_thickness_m: Vec<f32>,
+    /// Wave box standing wave the patch statistics include.
+    pub wave: Option<crate::wavebox::StandingWave>,
 
     // Summary diagnostics
     pub mean_speed_ms: f32,
@@ -218,7 +239,7 @@ fn run_lbm_grid(
     init_vel_rho: Option<(&[f32], &[f32], &[f32], &[f32])>,
     warmup_steps: usize,
     average_steps: usize,
-) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, f32) {
+) -> LbmAverages {
     let nx = dims.nx as usize;
     let ny = dims.ny as usize;
     let n_cells = dims.len();
@@ -264,6 +285,7 @@ fn run_lbm_grid(
     let mut acc_uz = vec![0.0_f32; n_cells];
     let mut acc_rho = vec![0.0_f32; n_cells];
     let mut acc_nut = vec![0.0_f32; n_cells];
+    let mut acc_u2 = vec![0.0_f32; n_cells];
 
     let total_steps = warmup_steps + average_steps.max(1);
     let slab_size = nx * ny;
@@ -298,36 +320,34 @@ fn run_lbm_grid(
             .zip(uz_buf.par_chunks_mut(slab_size))
             .zip(nut_buf.par_chunks_mut(slab_size))
             .enumerate()
-            .for_each(
-                |(iz, (((((f_slab, rho_s), ux_s), uy_s), uz_s), nut_s))| {
-                    for iy in 0..ny {
-                        for ix in 0..nx {
-                            let local = ix + nx * iy;
-                            let mut out_f = [0.0_f32; Q];
-                            lbm_step_cell(
-                                ix,
-                                iy,
-                                iz,
-                                params,
-                                cell_kind,
-                                brinkman_drag,
-                                &force_x,
-                                &force_y,
-                                &force_z,
-                                &f_curr,
-                                &mut out_f,
-                                &mut rho_s[local],
-                                &mut ux_s[local],
-                                &mut uy_s[local],
-                                &mut uz_s[local],
-                                &mut nut_s[local],
-                            );
-                            let dst = &mut f_slab[local * Q..(local + 1) * Q];
-                            dst.copy_from_slice(&out_f);
-                        }
+            .for_each(|(iz, (((((f_slab, rho_s), ux_s), uy_s), uz_s), nut_s))| {
+                for iy in 0..ny {
+                    for ix in 0..nx {
+                        let local = ix + nx * iy;
+                        let mut out_f = [0.0_f32; Q];
+                        lbm_step_cell(
+                            ix,
+                            iy,
+                            iz,
+                            params,
+                            cell_kind,
+                            brinkman_drag,
+                            &force_x,
+                            &force_y,
+                            &force_z,
+                            &f_curr,
+                            &mut out_f,
+                            &mut rho_s[local],
+                            &mut ux_s[local],
+                            &mut uy_s[local],
+                            &mut uz_s[local],
+                            &mut nut_s[local],
+                        );
+                        let dst = &mut f_slab[local * Q..(local + 1) * Q];
+                        dst.copy_from_slice(&out_f);
                     }
-                },
-            );
+                }
+            });
 
         f_next
             .par_chunks_mut(n_cells)
@@ -346,6 +366,7 @@ fn run_lbm_grid(
                 acc_uz[i] += uz_buf[i];
                 acc_rho[i] += rho_buf[i];
                 acc_nut[i] += nut_buf[i];
+                acc_u2[i] += ux_buf[i] * ux_buf[i] + uy_buf[i] * uy_buf[i] + uz_buf[i] * uz_buf[i];
             }
         }
     }
@@ -365,9 +386,37 @@ fn run_lbm_grid(
         acc_uz[i] *= inv_avg;
         acc_rho[i] *= inv_avg;
         acc_nut[i] *= inv_avg;
+        acc_u2[i] *= inv_avg;
     }
+    // Resolved turbulent kinetic energy over the window: (<|u|^2> - |<u>|^2) / 2
+    let acc_tke: Vec<f32> = (0..n_cells)
+        .map(|i| {
+            let m2 = acc_ux[i] * acc_ux[i] + acc_uy[i] * acc_uy[i] + acc_uz[i] * acc_uz[i];
+            (0.5 * (acc_u2[i] - m2)).max(0.0)
+        })
+        .collect();
 
-    (acc_ux, acc_uy, acc_uz, acc_rho, acc_nut, mass_drift_rel)
+    LbmAverages {
+        ux: acc_ux,
+        uy: acc_uy,
+        uz: acc_uz,
+        rho: acc_rho,
+        nu_turb: acc_nut,
+        tke: acc_tke,
+        mass_drift_rel,
+    }
+}
+
+/// Time averages of one LBM run (lattice units).
+struct LbmAverages {
+    ux: Vec<f32>,
+    uy: Vec<f32>,
+    uz: Vec<f32>,
+    rho: Vec<f32>,
+    nu_turb: Vec<f32>,
+    /// Resolved turbulent kinetic energy (velocity variance / 2) over the averaging window.
+    tke: Vec<f32>,
+    mass_drift_rel: f32,
 }
 
 /// Borrow the projected `2 cm` face fluxes in the form the scalar transport kernels expect.
@@ -396,6 +445,103 @@ impl FlowFieldCache {
     /// cell must then send `sum q_top` more water to its neighbours than it receives, so the
     /// solute face fluxes are re-projected to that target: with it, a uniform concentration
     /// stays uniform while water and solutes circulate through the bed.
+    /// Include (or remove) a wave box's standing wave in the patch statistics and surface
+    /// agitation. The mean flow is unchanged: a linear standing wave has no mean.
+    pub fn apply_wave_box(
+        &mut self,
+        baked: &BakedAquascape,
+        wave: Option<&crate::wavebox::StandingWave>,
+    ) {
+        self.wave = wave.copied();
+        let n_cols = self.surface_agitation_flow_ms.len();
+        let cd = baked.col_dims;
+        for col in 0..n_cols {
+            let base = self.surface_agitation_flow_ms[col];
+            let wave_rms = match wave {
+                Some(w) => {
+                    let cx = col % cd.nx as usize;
+                    let cz = col / cd.nx as usize;
+                    let p = [
+                        (cx as f32 + 0.5) * cd.dx,
+                        w.surface_y - 1e-4,
+                        (cz as f32 + 0.5) * cd.dx,
+                    ];
+                    let a = w.velocity_amplitude(p);
+                    (a[0] * a[0] + a[2] * a[2]).sqrt() * std::f32::consts::FRAC_1_SQRT_2
+                }
+                None => 0.0,
+            };
+            self.surface_agitation_ms[col] = (base * base + wave_rms * wave_rms).sqrt();
+        }
+        self.update_patch_hydrodynamics(baked);
+    }
+
+    /// Near-wall speed, turbulence, wave motion, wall shear and diffusive boundary layer (DBL)
+    /// thickness for every surface patch.
+    ///
+    /// The DBL follows a laminar boundary layer over a ~4 cm element, `1.6 sqrt(nu L / U) Sc^-1/3`,
+    /// with `U` the RMS speed seen by the surface: the mean tangential flow, the turbulent
+    /// fluctuations and the wave's oscillatory velocity combined in quadrature (mass transfer
+    /// scales with the time-averaged speed, Falter et al. 2004). Oscillatory flow thins the DBL
+    /// further at the same speed (`WAVE_MASS_TRANSFER_GAIN`, weighted by the wave's share of the
+    /// kinetic energy).
+    pub fn update_patch_hydrodynamics(&mut self, baked: &BakedAquascape) {
+        let dims = self.lbm_dims;
+        let (nx, ny) = (dims.nx as usize, dims.ny as usize);
+        let dx = dims.dx;
+        let wave = self.wave;
+        let sc_factor = 500.0_f32.powf(-1.0 / 3.0);
+        let l_char = 0.04_f32;
+        let n_patches = baked.patches.len();
+        self.patch_flow_speed_ms.resize(n_patches, 0.0);
+        self.patch_turb_rms_ms.resize(n_patches, 0.0);
+        self.patch_wave_rms_ms.resize(n_patches, 0.0);
+        self.patch_wall_shear_pa.resize(n_patches, 0.0);
+        self.patch_dbl_thickness_m.resize(n_patches, 0.003);
+
+        for i in 0..n_patches {
+            let n = [
+                baked.patches.norm_x[i],
+                baked.patches.norm_y[i],
+                baked.patches.norm_z[i],
+            ];
+            let sp = [
+                baked.patches.pos_x[i] + n[0] * (1.2 * dx),
+                baked.patches.pos_y[i] + n[1] * (1.2 * dx),
+                baked.patches.pos_z[i] + n[2] * (1.2 * dx),
+            ];
+            let (ix, iy, iz) = dims.world_to_clamped_cell(sp);
+            let fi = idx_3d(ix, iy, iz, nx, ny);
+            let tangential = |v: [f32; 3]| -> f32 {
+                let vn = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
+                let t = [v[0] - vn * n[0], v[1] - vn * n[1], v[2] - vn * n[2]];
+                (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt()
+            };
+            let ut = tangential([self.vel_x[fi], self.vel_y[fi], self.vel_z[fi]]);
+            // Isotropic fluctuations: two tangential components of variance 2k/3 each.
+            let u_turb = (4.0 / 3.0 * self.tke_m2s2[fi]).sqrt();
+            let u_wave = wave
+                .map(|w| tangential(w.velocity_amplitude(sp)) * std::f32::consts::FRAC_1_SQRT_2)
+                .unwrap_or(0.0);
+            let u_eff = (ut * ut + u_turb * u_turb + u_wave * u_wave).sqrt();
+            let wave_share = if u_eff > 1e-6 {
+                (u_wave * u_wave) / (u_eff * u_eff)
+            } else {
+                0.0
+            };
+            let gain = 1.0 + WAVE_MASS_TRANSFER_GAIN * wave_share;
+
+            self.patch_flow_speed_ms[i] = ut;
+            self.patch_turb_rms_ms[i] = u_turb;
+            self.patch_wave_rms_ms[i] = u_wave;
+            self.patch_wall_shear_pa[i] = SEAWATER_RHO
+                * (0.0035 * u_eff * u_eff + (SEAWATER_NU + self.nu_turb[fi]) * u_eff / dx);
+            self.patch_dbl_thickness_m[i] =
+                (1.6 * (SEAWATER_NU * l_char / u_eff.max(1e-4)).sqrt() * sc_factor / gain)
+                    .clamp(5.0e-5, 3.0e-3);
+        }
+    }
+
     pub fn couple_bed_exchange(&mut self, top_bulk_idx: &[usize], q_top: &[f32]) {
         let bn = self.bulk_dims.len();
         let mut target = vec![0.0_f64; bn];
@@ -407,8 +553,13 @@ impl FlowFieldCache {
             self.bulk_face_flux_y.clone(),
             self.bulk_face_flux_z.clone(),
         ];
-        self.chem_flux_mismatch_rel =
-            project_face_fluxes(self.bulk_dims, &self.bulk_fluid_frac, &mut flux, &self.bulk_face_weight, &target);
+        self.chem_flux_mismatch_rel = project_face_fluxes(
+            self.bulk_dims,
+            &self.bulk_fluid_frac,
+            &mut flux,
+            &self.bulk_face_weight,
+            &target,
+        );
         self.chem_face_flux = flux;
     }
 }
@@ -517,7 +668,11 @@ fn build_bulk_face_fluxes(
 }
 
 /// Label the largest face-connected component of open `2 cm` cells (the main tank water).
-fn main_water_mask(bdims: GridDims3D, bulk_fluid_frac: &[f32], weight: &[Vec<f64>; 3]) -> Vec<bool> {
+fn main_water_mask(
+    bdims: GridDims3D,
+    bulk_fluid_frac: &[f32],
+    weight: &[Vec<f64>; 3],
+) -> Vec<bool> {
     let bnx = bdims.nx as usize;
     let bny = bdims.ny as usize;
     let bn = bdims.len();
@@ -550,7 +705,9 @@ fn main_water_mask(bdims: GridDims3D, bulk_fluid_frac: &[f32], weight: &[Vec<f64
         sizes.push(size);
     }
     let main = (0..sizes.len()).max_by_key(|&i| sizes[i]);
-    comp.iter().map(|&c| Some(c) == main && c != usize::MAX).collect()
+    comp.iter()
+        .map(|&c| Some(c) == main && c != usize::MAX)
+        .collect()
 }
 
 /// Weighted pressure projection of `2 cm` face fluxes: adjust `flux` so that every open cell's
@@ -599,7 +756,12 @@ fn project_face_fluxes(
             push(bi + bnx * bny, weight[2][bi], flux[2][bi], &mut k);
         }
         if bz > 0 {
-            push(bi - bnx * bny, weight[2][bi - bnx * bny], -flux[2][bi - bnx * bny], &mut k);
+            push(
+                bi - bnx * bny,
+                weight[2][bi - bnx * bny],
+                -flux[2][bi - bnx * bny],
+                &mut k,
+            );
         }
         k
     };
@@ -778,7 +940,13 @@ pub fn solve_quasi_steady_flow(
             _pad: 0.0,
         };
         let act_c = build_pump_actuators(bdims, &cell_kind_c, pumps, u_scale);
-        let (c_ux, c_uy, c_uz, c_rho, _, _) = run_lbm_grid(
+        let LbmAverages {
+            ux: c_ux,
+            uy: c_uy,
+            uz: c_uz,
+            rho: c_rho,
+            ..
+        } = run_lbm_grid(
             bdims,
             &cell_kind_c,
             &drag_c,
@@ -833,7 +1001,15 @@ pub fn solve_quasi_steady_flow(
         _pad: 0.0,
     };
     let act_fine = build_pump_actuators(dims, &cell_kind_fine, pumps, u_scale);
-    let (avg_ux, avg_uy, avg_uz, avg_rho, avg_nut, mass_drift_rel) = run_lbm_grid(
+    let LbmAverages {
+        ux: avg_ux,
+        uy: avg_uy,
+        uz: avg_uz,
+        rho: avg_rho,
+        nu_turb: avg_nut,
+        tke: avg_tke,
+        mass_drift_rel,
+    } = run_lbm_grid(
         dims,
         &cell_kind_fine,
         &drag_fine,
@@ -856,6 +1032,8 @@ pub fn solve_quasi_steady_flow(
     let mut vel_mag = vec![0.0_f32; n_cells];
     let mut pressure_pa = vec![0.0_f32; n_cells];
     let mut nu_turb = vec![0.0_f32; n_cells];
+    let mut tke_m2s2 = vec![0.0_f32; n_cells];
+    let nu_floor_lat = ((0.5025 - params_fine.tau0).max(0.0)) * CS2;
 
     let mut speed_sum = 0.0_f64;
     let mut fluid_open_count = 0usize;
@@ -876,6 +1054,12 @@ pub fn solve_quasi_steady_flow(
         vel_mag[i] = vm;
         pressure_pa[i] = (avg_rho[i] - 1.0) * p_scale;
         nu_turb[i] = avg_nut[i] * nu_scale;
+        // Resolved TKE over the window + sub-grid TKE from the Smagorinsky eddy viscosity,
+        // nu_t = C_k dx sqrt(k_sgs) (Yoshizawa, C_k = 0.094); in lattice units dx = 1.
+        // The kernel's eddy viscosity includes the stability floor (tau >= 0.5025), which is
+        // numerical viscosity, not turbulence: only the excess counts.
+        let k_sgs_lat = ((avg_nut[i] - nu_floor_lat).max(0.0) / SGS_CK).powi(2);
+        tke_m2s2[i] = (avg_tke[i] + k_sgs_lat) * u_scale * u_scale;
 
         if kind == CellKind::Fluid || kind == CellKind::TopFreeSlip {
             speed_sum += vm as f64;
@@ -935,8 +1119,19 @@ pub fn solve_quasi_steady_flow(
     }
 
     // 5b. Divergence-free 2 cm face fluxes for conservative scalar transport (heat & solutes)
-    let ([bulk_face_flux_x, bulk_face_flux_y, bulk_face_flux_z], bulk_face_weight, bulk_flux_divergence_rel) =
-        build_bulk_face_fluxes(dims, bdims, &cell_kind_fine, &vel_x, &vel_y, &vel_z, &bulk_fluid_frac);
+    let (
+        [bulk_face_flux_x, bulk_face_flux_y, bulk_face_flux_z],
+        bulk_face_weight,
+        bulk_flux_divergence_rel,
+    ) = build_bulk_face_fluxes(
+        dims,
+        bdims,
+        &cell_kind_fine,
+        &vel_x,
+        &vel_y,
+        &vel_z,
+        &bulk_fluid_frac,
+    );
 
     let bulk_main_water = main_water_mask(bdims, &bulk_fluid_frac, &bulk_face_weight);
 
@@ -952,8 +1147,8 @@ pub fn solve_quasi_steady_flow(
         for cx in 0..bnx {
             let col = idx_2d(cx, cz, bnx);
             let ys = baked.sand_height_2d[col];
-            let iy_bed = (((ys - dims.origin[1]) / dx).ceil() as isize).clamp(0, ny as isize - 1)
-                as usize;
+            let iy_bed =
+                (((ys - dims.origin[1]) / dx).ceil() as isize).clamp(0, ny as isize - 1) as usize;
 
             let mut p_acc = 0.0_f32;
             let mut u_bed_acc = 0.0_f32;
@@ -1046,48 +1241,10 @@ pub fn solve_quasi_steady_flow(
         0.0
     };
 
-    // 7. Sample near-wall tangential speed, wall shear, and DBL thickness onto every surface patch
     let n_patches = baked.patches.len();
-    let mut patch_flow_speed_ms = vec![0.0_f32; n_patches];
-    let mut patch_wall_shear_pa = vec![0.0_f32; n_patches];
-    let mut patch_dbl_thickness_m = vec![0.003_f32; n_patches];
+    let surface_agitation_flow_ms = surface_agitation_ms.clone();
 
-    let sc_factor = 500.0_f32.powf(-1.0 / 3.0);
-    let l_char = 0.04_f32;
-
-    for i in 0..n_patches {
-        let px = baked.patches.pos_x[i];
-        let py = baked.patches.pos_y[i];
-        let pz = baked.patches.pos_z[i];
-        let nx_p = baked.patches.norm_x[i];
-        let ny_p = baked.patches.norm_y[i];
-        let nz_p = baked.patches.norm_z[i];
-
-        let sp = [
-            px + nx_p * (1.2 * dx),
-            py + ny_p * (1.2 * dx),
-            pz + nz_p * (1.2 * dx),
-        ];
-        let (ix, iy, iz) = dims.world_to_clamped_cell(sp);
-        let fi = idx_3d(ix, iy, iz, nx, ny);
-        let vx = vel_x[fi];
-        let vy = vel_y[fi];
-        let vz = vel_z[fi];
-        let vn = vx * nx_p + vy * ny_p + vz * nz_p;
-        let tx = vx - vn * nx_p;
-        let ty = vy - vn * ny_p;
-        let tz = vz - vn * nz_p;
-        let ut = (tx * tx + ty * ty + tz * tz).sqrt();
-
-        patch_flow_speed_ms[i] = ut;
-        patch_wall_shear_pa[i] =
-            SEAWATER_RHO * (0.0035 * ut * ut + (SEAWATER_NU + nu_turb[fi]) * ut / dx);
-        let dbl = (1.6 * (SEAWATER_NU * l_char / ut.max(1e-4)).sqrt() * sc_factor)
-            .clamp(5.0e-5, 3.0e-3);
-        patch_dbl_thickness_m[i] = dbl;
-    }
-
-    FlowFieldCache {
+    let mut cache = FlowFieldCache {
         lbm_dims: dims,
         bulk_dims: bdims,
         col_dims,
@@ -1119,14 +1276,21 @@ pub fn solve_quasi_steady_flow(
         bed_pressure_pa,
         bed_shear_pa,
         surface_agitation_ms,
-        patch_flow_speed_ms,
-        patch_wall_shear_pa,
-        patch_dbl_thickness_m,
+        surface_agitation_flow_ms,
+        tke_m2s2,
+        patch_flow_speed_ms: vec![0.0; n_patches],
+        patch_turb_rms_ms: vec![0.0; n_patches],
+        patch_wave_rms_ms: vec![0.0; n_patches],
+        patch_wall_shear_pa: vec![0.0; n_patches],
+        patch_dbl_thickness_m: vec![0.003; n_patches],
+        wave: None,
         mean_speed_ms,
         max_speed_ms,
         bed_pressure_std_pa,
         mass_drift_rel,
-    }
+    };
+    cache.update_patch_hydrodynamics(baked);
+    cache
 }
 
 /// Everything a time-resolved (live) LBM run needs, on a grid `refine` times finer than the
@@ -1193,7 +1357,11 @@ pub fn live_flow_setup(
         let fy = ((p[1] - base.origin[1]) / base.dx - 0.5).clamp(0.0, (bny - 1) as f32);
         let fz = ((p[2] - base.origin[2]) / base.dx - 0.5).clamp(0.0, (bnz - 1) as f32);
         let (x0, y0, z0) = (fx as usize, fy as usize, fz as usize);
-        let (x1, y1, z1) = ((x0 + 1).min(bnx - 1), (y0 + 1).min(bny - 1), (z0 + 1).min(bnz - 1));
+        let (x1, y1, z1) = (
+            (x0 + 1).min(bnx - 1),
+            (y0 + 1).min(bny - 1),
+            (z0 + 1).min(bnz - 1),
+        );
         let (tx, ty, tz) = (fx - x0 as f32, fy - y0 as f32, fz - z0 as f32);
         let v = |x, y, z| field[idx_3d(x, y, z, bnx, bny)];
         let lx = |y, z| v(x0, y, z) * (1.0 - tx) + v(x1, y, z) * tx;
@@ -1246,7 +1414,12 @@ mod live_tests {
             &config.aquascape,
         );
         let baked = reef_procgen::bake_aquascape(field);
-        let opts = FlowSolveOptions { coarse_steps: 0, warmup_steps: 2, average_steps: 2, smagorinsky_cs: 0.1 };
+        let opts = FlowSolveOptions {
+            coarse_steps: 0,
+            warmup_steps: 2,
+            average_steps: 2,
+            smagorinsky_cs: 0.1,
+        };
         let cache = solve_quasi_steady_flow(&baked, &config.pumps, opts);
         let s1 = live_flow_setup(&baked, &config.pumps, &cache, 0.1, 1);
         let s2 = live_flow_setup(&baked, &config.pumps, &cache, 0.1, 2);
@@ -1256,5 +1429,41 @@ mod live_tests {
         assert!(s1.actuator.iter().any(|a| a[3] > 0.0));
         assert!(s2.actuator.iter().any(|a| a[3] > 0.0));
         assert!(s2.tau0 > 0.5);
+    }
+
+    #[test]
+    fn wave_box_thins_boundary_layers_and_is_reversible() {
+        let config = crate::config::TankConfig::default();
+        let field = reef_procgen::AquascapeField::from_config(
+            config.dimensions,
+            config.bed.clone(),
+            &config.aquascape,
+        );
+        let baked = reef_procgen::bake_aquascape(field);
+        let opts = FlowSolveOptions {
+            coarse_steps: 200,
+            warmup_steps: 20,
+            average_steps: 20,
+            smagorinsky_cs: 0.1,
+        };
+        let mut cache = solve_quasi_steady_flow(&baked, &config.pumps, opts);
+        assert!(cache.tke_m2s2.iter().all(|k| k.is_finite() && *k >= 0.0));
+        let dbl0 = cache.patch_dbl_thickness_m.clone();
+        let agit0 = cache.surface_agitation_ms.clone();
+        let n = baked.sand_height_2d.len() as f32;
+        let bed_y = baked.sand_height_2d.iter().sum::<f32>() / n;
+        let wave = crate::wavebox::StandingWave::new(
+            &crate::wavebox::WaveBoxConfig::default(),
+            &config.dimensions,
+            bed_y,
+        );
+        cache.apply_wave_box(&baked, Some(&wave));
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        assert!(mean(&cache.patch_dbl_thickness_m) < 0.9 * mean(&dbl0));
+        assert!(mean(&cache.surface_agitation_ms) > mean(&agit0));
+        assert!(cache.patch_wave_rms_ms.iter().cloned().fold(0.0, f32::max) > 0.005);
+        cache.apply_wave_box(&baked, None);
+        assert_eq!(cache.patch_dbl_thickness_m, dbl0);
+        assert_eq!(cache.surface_agitation_ms, agit0);
     }
 }

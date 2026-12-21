@@ -88,12 +88,7 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
         .iter()
         .map(|&m| m as f32)
         .collect();
-    let solid_f32: Vec<f32> = world
-        .flow
-        .cell_kind
-        .iter()
-        .map(|&k| k as f32)
-        .collect();
+    let solid_f32: Vec<f32> = world.flow.cell_kind.iter().map(|&k| k as f32).collect();
 
     let scale_bulk = |sp: usize, factor: f32| -> Vec<f32> {
         let scaled: Vec<f32> = world

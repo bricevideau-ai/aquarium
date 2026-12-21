@@ -76,6 +76,10 @@ var _water: WaterMotion
 var _snow: GPUParticles3D
 var _flow_refine: int = 0
 var _water_warmup_s: float = 3.0
+# Wave box amplitude at the end walls (mm); 0 = none
+var _wavebox_mm: float = 0.0
+const WAVEBOX_DEFAULT_MM: float = 4.0
+var _wavebox_toggle: CheckBox
 
 func _ready() -> void:
 	_setup_lighting_and_water()
@@ -150,6 +154,12 @@ func _parse_cmdline_args() -> void:
 				# Live GPU flow lattice: 1 = 1 cm (simulation grid), 2 = 5 mm
 				if i + 1 < args.size():
 					_flow_refine = int(args[i + 1])
+					i += 1
+			"--wavebox":
+				# Wave box amplitude at the end walls in mm (single wave along the length)
+				if i + 1 < args.size():
+					_wavebox_mm = float(args[i + 1])
+					_wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
 					i += 1
 			"--water-warmup":
 				# Seconds of live water to run before a screenshot
@@ -281,6 +291,15 @@ func _setup_particles_multimesh() -> void:
 	particles_multimesh.multimesh = mm
 
 func _setup_ui() -> void:
+	_wavebox_toggle = CheckBox.new()
+	_wavebox_toggle.text = "Wave Box (standing wave, %.0f mm)" % WAVEBOX_DEFAULT_MM
+	_wavebox_toggle.tooltip_text = "A pump rocking the water at the tank's sloshing period (~1 s)"
+	clean_glass_toggle.add_sibling(_wavebox_toggle)
+	_wavebox_toggle.toggled.connect(func(b):
+		_wavebox_mm = WAVEBOX_DEFAULT_MM if b else 0.0
+		_apply_wavebox()
+		if _tank_ready:
+			_refresh_meshes())
 	preset_opt.add_item("Central Bommie", 0)
 	preset_opt.add_item("Twin Island Canyon", 1)
 	preset_opt.add_item("Reef Slope Ledge", 2)
@@ -383,8 +402,21 @@ func _on_tank_ready() -> void:
 	_assign_snail_materials(trochus_multimesh.multimesh, _snail_shader_mat)
 	_assign_snail_materials(cerith_multimesh.multimesh, _cerith_shell_mat)
 	_refresh_meshes()
+	if _wavebox_mm > 0.0:
+		_apply_wavebox()
 	_start_water_motion()
 	_update_particles(0.016)
+
+## Fit or remove the wave box in the simulation and the live water.
+func _apply_wavebox() -> void:
+	if not _tank_ready:
+		return
+	var wave: Dictionary = controller.set_wavebox(_wavebox_mm, 1, false)
+	if _water != null:
+		_water.set_wave(wave)
+	if not wave.is_empty():
+		status_label.text = "Wave box: %.1f mm standing wave, period %.2f s" % [
+			float(wave["amplitude_m"]) * 1000.0, float(wave["period_s"])]
 
 func _setup_water_motion() -> void:
 	WaterMotion.set_placeholder_globals()
@@ -471,6 +503,8 @@ func _sync_controls_to_tank() -> void:
 	trochus_spin.set_value_no_signal(float(s["trochus"]))
 	cerith_spin.set_value_no_signal(float(s["cerith"]))
 	clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
+	_wavebox_mm = float(s.get("wavebox_mm", 0.0))
+	_wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
 	preset_opt.select(int(s["preset"]))
 	_seed = int(s["seed"])
 

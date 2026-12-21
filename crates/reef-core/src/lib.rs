@@ -10,8 +10,9 @@ pub mod light;
 pub mod percolation;
 pub mod snapshot;
 pub mod thermal;
-pub mod world;
+pub mod wavebox;
 pub mod worker;
+pub mod world;
 
 pub use cca::{CcaState, CcaTelemetry, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE, N_CCA_MORPHS};
 pub use chemistry::{BiogeochemInputConfig, BulkChemState, BulkChemTelemetry};
@@ -20,7 +21,9 @@ pub use config::{
     PhotoperiodConfig, PumpConfig, PumpSchedule, TankConfig, ThermalEvapConfig, WaterLevelMode,
 };
 pub use ecology::{EcologyState, EcologyTelemetry, SnailAgent, SnailSpecies};
-pub use flow::{live_flow_setup, solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions, LiveFlowSetup};
+pub use flow::{
+    live_flow_setup, solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions, LiveFlowSetup,
+};
 pub use light::{
     solve_spectral_light, LightFieldCache, LightSolveOptions, BAND_KD_OLIGOTROPHIC, N_BANDS,
 };
@@ -28,4 +31,5 @@ pub use percolation::{
     kozeny_carman_permeability, solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState,
 };
 pub use thermal::{ThermalState, ThermalTelemetry};
+pub use wavebox::{StandingWave, WaveBoxConfig};
 pub use world::{ReefWorld, WorldTelemetry};

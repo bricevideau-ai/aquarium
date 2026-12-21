@@ -25,6 +25,8 @@ layout(push_constant, std430) uniform Params {
 	vec4 wave; // dx (m), dt (s), phase speed c (m/s), damping (1/s)
 	vec4 force; // v-coord of the layer under the lid, v-coord of the lid, kinematic gain (1/s), turbulence gain
 	vec4 misc; // sub-grid velocity scale factor 1/(C_s dx) (1/m), restoring (1/s^2), wall damping width (texels), time (s)
+	// Wave box standing wave added to the output: eta = x cos(y s), s (m) along X (z = 0) or Z.
+	vec4 wavebox;
 } pc;
 
 uint hash(uint x) {
@@ -121,6 +123,15 @@ void main() {
 	if (pc.grid.w != 0) {
 		float hx = (state(p + ivec2(1, 0)).x - state(p - ivec2(1, 0)).x) / (2.0 * dx);
 		float hz = (state(p + ivec2(0, 1)).x - state(p - ivec2(0, 1)).x) / (2.0 * dx);
-		imageStore(surf_img, p, vec4(h, hx, hz, nu_t));
+		// The wave box's long standing wave (analytic, linear theory) on top of the ripples.
+		float s_axis = pc.wavebox.z > 0.5 ? pos.y : pos.x;
+		float eta = pc.wavebox.x * cos(pc.wavebox.y * s_axis);
+		float deta = -pc.wavebox.x * pc.wavebox.y * sin(pc.wavebox.y * s_axis);
+		if (pc.wavebox.z > 0.5) {
+			hz += deta;
+		} else {
+			hx += deta;
+		}
+		imageStore(surf_img, p, vec4(h + eta, hx, hz, nu_t));
 	}
 }

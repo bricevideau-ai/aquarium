@@ -3,7 +3,7 @@
 
 // Live D3Q19 regularized lattice Boltzmann + Smagorinsky LES step: a GLSL port of
 // reef_kernels::lbm::lbm_step_cell (same lattice, collision, Guo forcing, Brinkman sand drag,
-// bounce-back walls and free-slip lid), run continuously so the flow keeps its eddies instead
+// bounce-back walls and free-slip lid, which a wave box can move), run continuously so the flow keeps its eddies instead
 // of being time-averaged. Pump jets are the same velocity-relaxation actuators, scaled per pump
 // by its pulse schedule. Mode 1 initializes populations to equilibrium at the cached mean flow.
 
@@ -23,6 +23,9 @@ layout(push_constant, std430) uniform Params {
 	ivec4 dims; // nx, ny, nz, mode (0 step, 1 init)
 	vec4 phys; // tau0, smagorinsky cs, u_scale (m/s per lattice unit), nu_scale (m^2/s per lattice unit)
 	vec4 pump_scale; // pulse multiplier for pumps 0..3
+	// Wave box: the lid moves with the standing wave's surface velocity
+	// v_lid = x * cos(y * (s + 0.5)), s = cell index along the wave axis (z = 1: along Z).
+	vec4 wave;
 } pc;
 
 const int Q = 19;
@@ -81,7 +84,13 @@ void main() {
 		return;
 	}
 
-	// 1. Pull streaming with half-way bounce-back on solids/walls and free-slip on the lid.
+	// Vertical velocity of the lid above this column (lattice units): a wave box's standing wave.
+	float s_axis = (pc.wave.z > 0.5 ? float(c.z) : float(c.x)) + 0.5;
+	float v_lid = pc.wave.x * cos(pc.wave.y * s_axis);
+
+	// 1. Pull streaming with half-way bounce-back on solids/walls and free-slip on the lid. A
+	// moving lid adds Ladd's moving-wall term, -6 w rho (c . u_lid), which lets water in and out
+	// through the surface as it rises and falls (kinematic surface condition).
 	float fi[Q];
 	for (int q = 0; q < Q; q++) {
 		int sx = c.x - CX[q];
@@ -93,6 +102,7 @@ void main() {
 			int rz = clamp(c.z - CZ[rq], 0, nz - 1);
 			int r_idx = rx + nx * (c.y + ny * rz);
 			fi[q] = kind_at(r_idx) == SOLID ? f_in[OPP[q] * n + idx] : f_in[rq * n + r_idx];
+			fi[q] -= 6.0 * W[rq] * float(CY[rq]) * v_lid;
 		} else if (sx < 0 || sx >= nx || sy < 0 || sz < 0 || sz >= nz) {
 			fi[q] = f_in[OPP[q] * n + idx];
 		} else {
@@ -128,7 +138,7 @@ void main() {
 		u *= damp;
 	}
 	if (kind == TOP) {
-		u.y = 0.0;
+		u.y = v_lid;
 		force.y = 0.0;
 	}
 	float u2 = dot(u, u);

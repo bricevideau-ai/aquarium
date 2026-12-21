@@ -1,9 +1,7 @@
 //! Phase 3: Feeding, Shear-Driven Detritus Dynamics, 3-Guild Lower Algae Succession,
 //! Microfauna/Meiofauna Bioturbation, and Discrete Grazing Snails on the 2D Surface Patch Graph.
 
-use reef_kernels::chem::{
-    SP_DIC, SP_DOC, SP_H2S, SP_NO3, SP_O2, SP_PO4, SP_TAN,
-};
+use reef_kernels::chem::{SP_DIC, SP_DOC, SP_H2S, SP_NO3, SP_O2, SP_PO4, SP_TAN};
 use reef_kernels::ecology::{
     bioturbation_diffusivity_m2_s, detritus_resuspension_per_day, detritus_settling_factor,
     eval_patch_algae_rates, DetritusParams, ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF, N_ALGAE_TYPES,
@@ -330,8 +328,18 @@ impl EcologyState {
             }
         };
 
-        adjust_species(&mut self.snails, &mut self.next_snail_id, SnailSpecies::Trochus, target_trochus);
-        adjust_species(&mut self.snails, &mut self.next_snail_id, SnailSpecies::Cerith, target_cerith);
+        adjust_species(
+            &mut self.snails,
+            &mut self.next_snail_id,
+            SnailSpecies::Trochus,
+            target_trochus,
+        );
+        adjust_species(
+            &mut self.snails,
+            &mut self.next_snail_id,
+            SnailSpecies::Cerith,
+            target_cerith,
+        );
     }
 
     #[inline]
@@ -451,7 +459,13 @@ impl EcologyState {
     }
 
     #[inline]
-    fn is_patch_walkable_checked(&self, species: SnailSpecies, idx: usize, baked: &BakedAquascape, policy: GlassAlgaePolicy) -> bool {
+    fn is_patch_walkable_checked(
+        &self,
+        species: SnailSpecies,
+        idx: usize,
+        baked: &BakedAquascape,
+        policy: GlassAlgaePolicy,
+    ) -> bool {
         let mat = PatchMaterial::from_u8(baked.patches.material[idx]);
         match species {
             SnailSpecies::Trochus => {
@@ -466,7 +480,10 @@ impl EcologyState {
     /// frame-rate crawl done on the viewer's copy carries over into the simulated copy.
     pub fn adopt_snail_motion(&mut self, from: &[SnailAgent]) {
         for snail in &mut self.snails {
-            if let Some(src) = from.iter().find(|s| s.id == snail.id && s.species == snail.species) {
+            if let Some(src) = from
+                .iter()
+                .find(|s| s.id == snail.id && s.species == snail.species)
+            {
                 if !(snail.alive && src.alive) {
                     continue;
                 }
@@ -589,11 +606,14 @@ impl EcologyState {
                 na[1] + (nb[1] - na[1]) * t,
                 na[2] + (nb[2] - na[2]) * t,
             ];
-            let nlen = (nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]).sqrt().max(1e-5);
+            let nlen = (nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2])
+                .sqrt()
+                .max(1e-5);
             snail.normal = [nn[0] / nlen, nn[1] / nlen, nn[2] / nlen];
 
             let dir = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
-            let proj = dir[0] * snail.normal[0] + dir[1] * snail.normal[1] + dir[2] * snail.normal[2];
+            let proj =
+                dir[0] * snail.normal[0] + dir[1] * snail.normal[1] + dir[2] * snail.normal[2];
             let tx = dir[0] - proj * snail.normal[0];
             let ty = dir[1] - proj * snail.normal[1];
             let tz = dir[2] - proj * snail.normal[2];
@@ -765,7 +785,8 @@ impl EcologyState {
                 let d_tan = min_g * dp.mol_n_per_g;
                 // Aragonite CaCO3 crystal surfaces naturally adsorb/co-precipitate part of benthic
                 // remineralized PO4 (Millero et al. 2001), saturating under heavy overfeeding
-                let arag_p_bind = if matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) {
+                let arag_p_bind = if matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop)
+                {
                     0.60 / (1.0 + (po4 / 0.003).powi(2))
                 } else {
                     0.0
@@ -819,8 +840,9 @@ impl EcologyState {
             );
 
             let cca_c = cca.total_cover[i];
-            let prev_alg_sum =
-                prev_algae[ALGAE_DIATOM * n + i] + prev_algae[ALGAE_TURF * n + i] + prev_algae[ALGAE_CYANO * n + i];
+            let prev_alg_sum = prev_algae[ALGAE_DIATOM * n + i]
+                + prev_algae[ALGAE_TURF * n + i]
+                + prev_algae[ALGAE_CYANO * n + i];
             // Healthy dense CCA resists colonization somewhat, while bare rock/sand is wide open;
             // vigorous turf & cyano can partially overgrow CCA under eutrophication!
             let open_space_diat = (1.0 - prev_alg_sum - 0.70 * cca_c).clamp(0.0, 1.0);
@@ -899,7 +921,8 @@ impl EcologyState {
                         total_diatom_si_uptake_mol += (dg * 0.0055) as f64;
                     }
                 }
-                if loss_dc > 0.0 && matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) {
+                if loss_dc > 0.0 && matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop)
+                {
                     // Senesced algae returns ~65% to local benthic detritus
                     self.detritus_g_m2[i] =
                         (self.detritus_g_m2[i] + loss_dc * dry_g_per_m2 * 0.65).min(25.0);
@@ -941,19 +964,26 @@ impl EcologyState {
             if matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) {
                 let food = (self.detritus_g_m2[i] * 0.5 + next_algae[ALGAE_DIATOM * n + i] * 1.4)
                     .clamp(0.0, 2.0);
-                let shelter = if mat == PatchMaterial::LiveRock { 1.0 } else { 0.55 }
-                    / (1.0 + (shear / 0.015).powi(2));
+                let shelter = if mat == PatchMaterial::LiveRock {
+                    1.0
+                } else {
+                    0.55
+                } / (1.0 + (shear / 0.015).powi(2));
                 let env_ok = (o2 / (0.06 + o2)) / (1.0 + (h2s / 0.005).powi(2));
                 let target_pods = (0.10 + 0.85 * (food / (0.45 + food))) * shelter * env_ok;
                 let p_cur = self.pods_density[i];
                 let p_rate = 0.22 * dt_days;
-                self.pods_density[i] = (p_cur + (target_pods - p_cur) * p_rate.min(0.6)).clamp(0.01, 1.0);
+                self.pods_density[i] =
+                    (p_cur + (target_pods - p_cur) * p_rate.min(0.6)).clamp(0.01, 1.0);
 
                 if mat == PatchMaterial::SandTop {
-                    let ix = ((patches.pos_x[i] / dx_b).floor() as isize).clamp(0, self.nx as isize - 1) as usize;
-                    let iz = ((patches.pos_z[i] / dx_b).floor() as isize).clamp(0, self.nz as isize - 1) as usize;
+                    let ix = ((patches.pos_x[i] / dx_b).floor() as isize)
+                        .clamp(0, self.nx as isize - 1) as usize;
+                    let iz = ((patches.pos_z[i] / dx_b).floor() as isize)
+                        .clamp(0, self.nz as isize - 1) as usize;
                     let col = idx_2d(ix, iz, self.nx);
-                    col_sand_food[col] += self.detritus_g_m2[i] + next_algae[ALGAE_DIATOM * n + i] * 1.5;
+                    col_sand_food[col] +=
+                        self.detritus_g_m2[i] + next_algae[ALGAE_DIATOM * n + i] * 1.5;
                     col_sand_cnt[col] += 1;
                 }
             }
@@ -962,8 +992,9 @@ impl EcologyState {
 
         // Update dissolved reactive silicate (76 L net reef volume)
         let si_drop_umol_l = (total_diatom_si_uptake_mol as f32 / 0.076) * 1e3; // mol / m^3 -> mmol/m^3 = umol/L
-        // Gentle slow baseline dissolution/recycling (~0.08 umol/L/day) so trace diatoms can still exist
-        self.silicate_umol_l = (self.silicate_umol_l - si_drop_umol_l + 0.08 * dt_days).clamp(0.15, 40.0);
+                                                                                // Gentle slow baseline dissolution/recycling (~0.08 umol/L/day) so trace diatoms can still exist
+        self.silicate_umol_l =
+            (self.silicate_umol_l - si_drop_umol_l + 0.08 * dt_days).clamp(0.15, 40.0);
 
         // ------------------------------------------------------------------
         // 3. Discrete Grazing Snails (Geodesic Chemotaxis, Multi-Hop Grazing & Sand Stirring)
@@ -1071,7 +1102,8 @@ impl EcologyState {
                 }
 
                 // Realistic reef snail grazing capacity: ~0.018 m^2/day per adult Trochus/Cerith
-                let vigor = (0.35 + 0.65 * self.snails[s_idx].health) * self.snails[s_idx].shell_scale;
+                let vigor =
+                    (0.35 + 0.65 * self.snails[s_idx].health) * self.snails[s_idx].shell_scale;
                 let max_clear_m2 = 0.020 * vigor * sub_dt_days;
                 let clear_per_patch = max_clear_m2 / n_targets as f32;
 
@@ -1096,7 +1128,8 @@ impl EcologyState {
                                 + self.algae_cover[ALGAE_TURF * n + tp]
                                 + self.algae_cover[ALGAE_CYANO * n + tp])
                                 .min(1.0);
-                            self.cca_shade_index[tp] = (0.20 * self.algae_cover[ALGAE_DIATOM * n + tp]
+                            self.cca_shade_index[tp] = (0.20
+                                * self.algae_cover[ALGAE_DIATOM * n + tp]
                                 + 0.85 * self.algae_cover[ALGAE_TURF * n + tp]
                                 + 0.85 * self.algae_cover[ALGAE_CYANO * n + tp])
                                 .clamp(0.0, 1.0);
@@ -1117,7 +1150,8 @@ impl EcologyState {
                                 + self.algae_cover[ALGAE_TURF * n + tp]
                                 + self.algae_cover[ALGAE_CYANO * n + tp])
                                 .min(1.0);
-                            self.cca_shade_index[tp] = (0.20 * self.algae_cover[ALGAE_DIATOM * n + tp]
+                            self.cca_shade_index[tp] = (0.20
+                                * self.algae_cover[ALGAE_DIATOM * n + tp]
                                 + 0.85 * self.algae_cover[ALGAE_TURF * n + tp]
                                 + 0.85 * self.algae_cover[ALGAE_CYANO * n + tp])
                                 .clamp(0.0, 1.0);
@@ -1146,8 +1180,10 @@ impl EcologyState {
 
                 // Cerith snails actively stir the upper sand column as they plow through coral rubble!
                 if species == SnailSpecies::Cerith {
-                    let ix = ((patches.pos_x[p] / dx_b).floor() as isize).clamp(0, self.nx as isize - 1) as usize;
-                    let iz = ((patches.pos_z[p] / dx_b).floor() as isize).clamp(0, self.nz as isize - 1) as usize;
+                    let ix = ((patches.pos_x[p] / dx_b).floor() as isize)
+                        .clamp(0, self.nx as isize - 1) as usize;
+                    let iz = ((patches.pos_z[p] / dx_b).floor() as isize)
+                        .clamp(0, self.nz as isize - 1) as usize;
                     let col = idx_2d(ix, iz, self.nx);
                     self.snail_stir[col] = (self.snail_stir[col] + 0.45 * vigor).min(1.6);
                 }
@@ -1239,7 +1275,11 @@ impl EcologyState {
         }
     }
 
-    pub fn telemetry(&self, baked: &BakedAquascape, sand_chem: &SandBedChemState) -> EcologyTelemetry {
+    pub fn telemetry(
+        &self,
+        baked: &BakedAquascape,
+        sand_chem: &SandBedChemState,
+    ) -> EcologyTelemetry {
         let n = self.n_patches;
         let mut bio_area = 0.0_f64;
         let mut det_sum = 0.0_f64;
@@ -1414,7 +1454,8 @@ fn pick_next_snail_patch(
         };
 
         let backtrack_pen = if nb_i == last { -0.18 } else { 0.0 };
-        let score = food_scent + momentum + crowd_pen + exposed_bias + 0.045 * jitter + backtrack_pen;
+        let score =
+            food_scent + momentum + crowd_pen + exposed_bias + 0.045 * jitter + backtrack_pen;
         if score > best_score {
             best_score = score;
             best_idx = nb_i;
@@ -1450,5 +1491,9 @@ fn tangent_from_normal(n: [f32; 3], seed: u32) -> [f32; 3] {
     ];
     let ca = ang.cos();
     let sa = ang.sin();
-    [u[0] * ca + v[0] * sa, u[1] * ca + v[1] * sa, u[2] * ca + v[2] * sa]
+    [
+        u[0] * ca + v[0] * sa,
+        u[1] * ca + v[1] * sa,
+        u[2] * ca + v[2] * sa,
+    ]
 }

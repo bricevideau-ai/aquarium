@@ -46,6 +46,8 @@ var _dt: float = 0.0
 var _acc: float = 0.0
 var _parity: int = 0
 var _pump_scales := PackedFloat32Array([1, 1, 1, 1])
+# Wave box standing wave (empty = none): amplitude_m, k, omega, along_z
+var _wave: Dictionary = {}
 
 var _rids: Array[RID] = []
 var _lbm_pipeline: RID
@@ -63,6 +65,7 @@ var _wave_seed: int = 1
 var _wave_dt: float = 0.0025
 var _wave_acc: float = 0.0
 var _wave_time: float = 0.0
+var _lbm_time: float = 0.0
 
 var _vel_texture: Texture3DRD
 var _surf_texture: Texture2DRD
@@ -102,6 +105,7 @@ func start(setup: Dictionary) -> bool:
 		return false
 	stop()
 	_setup = setup
+	_wave = setup.get("wave", {})
 	_dims = Vector3i(setup["nx"], setup["ny"], setup["nz"])
 	_n = _dims.x * _dims.y * _dims.z
 	_dt = setup["dt"]
@@ -202,14 +206,29 @@ func _publish_globals() -> void:
 	RenderingServer.global_shader_parameter_set("water_motion_on", 1.0)
 
 
-## Direction light travels (world space); caustics are looked up along it.
+## Change the wave box without restarting the water (Dictionary from ReefController.set_wavebox).
+func set_wave(wave: Dictionary) -> void:
+	_wave = wave
+
+
+## Wave box surface elevation amplitude now (m), times cos(k s): eta = this * cos(k s).
+func _wave_eta_scale(t: float) -> float:
+	if _wave.is_empty():
+		return 0.0
+	return -float(_wave["amplitude_m"]) * cos(float(_wave["omega"]) * t)
+
+
+## Direction light travels in air (world space). Caustics are looked up along the ray refracted
+## into the water (Snell, n = 1.34): horizontal offset per metre of depth.
 func set_light_direction(dir: Vector3) -> void:
 	var d := dir.normalized()
 	if d.y > -0.05:
 		return
-	RenderingServer.global_shader_parameter_set(
-		"water_caustic_shift", Vector2(d.x / -d.y, d.z / -d.y)
-	)
+	var horiz := Vector2(d.x, d.z)
+	var sin_w := horiz.length() / 1.34
+	var cos_w := sqrt(1.0 - sin_w * sin_w)
+	var shift := Vector2.ZERO if horiz.length() < 1e-6 else horiz.normalized() * (sin_w / cos_w)
+	RenderingServer.global_shader_parameter_set("water_caustic_shift", shift)
 
 
 # --- render thread ---------------------------------------------------------------------------
@@ -345,7 +364,7 @@ func _free_resources() -> void:
 
 func _lbm_dispatch(steps: int, mode: int) -> void:
 	var push := PackedByteArray()
-	push.resize(48)
+	push.resize(64)
 	push.encode_s32(0, _dims.x)
 	push.encode_s32(4, _dims.y)
 	push.encode_s32(8, _dims.z)
@@ -357,17 +376,25 @@ func _lbm_dispatch(steps: int, mode: int) -> void:
 	push.encode_float(28, dx * dx / _dt)
 	for i in range(4):
 		push.encode_float(32 + 4 * i, _pump_scales[i])
+	var omega: float = _wave.get("omega", 0.0)
+	var v_amp: float = float(_wave.get("amplitude_m", 0.0)) * omega / float(_setup["u_scale"])
+	push.encode_float(52, float(_wave.get("k", 0.0)) * dx)
+	push.encode_float(56, 1.0 if _wave.get("along_z", false) else 0.0)
 	var groups := Vector3i(ceili(_dims.x / 8.0), ceili(_dims.y / 4.0), ceili(_dims.z / 4.0))
 	var cl := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(cl, _lbm_pipeline)
 	for s in range(steps):
 		if s > 0:
 			_rd.compute_list_add_barrier(cl)
+		# Lid velocity at this step's time (the water clock was advanced for the whole batch).
+		var t := _lbm_time + s * _dt
+		push.encode_float(48, v_amp * sin(omega * t))
 		_rd.compute_list_bind_uniform_set(cl, _lbm_sets[_parity], 0)
 		_rd.compute_list_set_push_constant(cl, push, push.size())
 		_rd.compute_list_dispatch(cl, groups.x, groups.y, groups.z)
 		_parity = 1 - _parity
 	_rd.compute_list_end()
+	_lbm_time += steps * _dt
 
 
 func _run(steps: int, wave_steps: int) -> void:
@@ -384,7 +411,7 @@ func _run(steps: int, wave_steps: int) -> void:
 	var v_lid := (surf_y - origin.y - 0.5 * dx) / height
 	var v_sub := (surf_y - origin.y - 1.5 * dx) / height
 	var push := PackedByteArray()
-	push.resize(64)
+	push.resize(80)
 	push.encode_s32(0, _wave_grid.x)
 	push.encode_s32(4, _wave_grid.y)
 	push.encode_float(16, wave_dx)
@@ -409,6 +436,9 @@ func _run(steps: int, wave_steps: int) -> void:
 		push.encode_s32(12, 1 if s == wave_steps - 1 else 0)
 		_wave_time += _wave_dt
 		push.encode_float(60, fmod(_wave_time, 1000.0))
+		push.encode_float(64, _wave_eta_scale(_lbm_time))
+		push.encode_float(68, float(_wave.get("k", 0.0)))
+		push.encode_float(72, 1.0 if _wave.get("along_z", false) else 0.0)
 		_rd.compute_list_bind_uniform_set(cl, _wave_sets[_wave_parity], 0)
 		_rd.compute_list_set_push_constant(cl, push, push.size())
 		_rd.compute_list_dispatch(cl, groups.x, groups.y, 1)

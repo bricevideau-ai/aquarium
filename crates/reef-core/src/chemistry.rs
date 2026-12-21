@@ -3,9 +3,9 @@
 use rayon::prelude::*;
 use reef_kernels::chem::{
     co2_equilibrium_mol_m3, o2_saturation_mol_m3, solve_carbonate_system,
-    step_pore_reactions_substepped, PoreReactionParams, GUILD_AERO, GUILD_AOB, GUILD_DENIT, GUILD_NOB,
-    INDO_PACIFIC_BASELINE, N_GUILDS, N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_H2S, SP_MG, SP_NO2,
-    SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
+    step_pore_reactions_substepped, PoreReactionParams, GUILD_AERO, GUILD_AOB, GUILD_DENIT,
+    GUILD_NOB, INDO_PACIFIC_BASELINE, N_GUILDS, N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_H2S, SP_MG,
+    SP_NO2, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
 };
 use reef_kernels::scalar::{for_each_face, solve_sparse_m_matrix, MAX_OFFDIAG, MIN_FLUID_FRAC};
 
@@ -346,7 +346,8 @@ impl BulkChemState {
                         b[sh] -= m * c[sh - 1];
                         r[sh] -= m * r[sh - 1];
                     }
-                    let mut next = (r[N_ROCK_SHELLS - 1] / b[N_ROCK_SHELLS - 1].max(1e-12)).max(0.0);
+                    let mut next =
+                        (r[N_ROCK_SHELLS - 1] / b[N_ROCK_SHELLS - 1].max(1e-12)).max(0.0);
                     rc[(N_ROCK_SHELLS - 1) * N_SPECIES + sp] = next;
                     let mut mass_after = next;
                     for sh in (0..N_ROCK_SHELLS - 1).rev() {
@@ -427,11 +428,9 @@ impl BulkChemState {
         let tan_rate_vol = (self.input_cfg.ambient_tan_mol_per_day
             + self.input_cfg.curing_tan_mol_per_day * curing_decay)
             / (86_400.0 * total_fluid_vol);
-        let doc_rate_vol = (self.input_cfg.ambient_doc_mol_per_day
-            * (1.0 + 1.5 * curing_decay))
+        let doc_rate_vol = (self.input_cfg.ambient_doc_mol_per_day * (1.0 + 1.5 * curing_decay))
             / (86_400.0 * total_fluid_vol);
-        let po4_rate_vol =
-            self.input_cfg.ambient_po4_mol_per_day / (86_400.0 * total_fluid_vol);
+        let po4_rate_vol = self.input_cfg.ambient_po4_mol_per_day / (86_400.0 * total_fluid_vol);
 
         for i in 0..n_bulk {
             if flow.bulk_fluid_frac[i] > MIN_FLUID_FRAC {
@@ -442,7 +441,9 @@ impl BulkChemState {
                 let h2s = self.conc[SP_H2S * n_bulk + i];
                 let o2 = self.conc[SP_O2 * n_bulk + i];
                 if h2s > 1e-6 && o2 > 1e-6 {
-                    let r_ox = (0.02 * h2s * o2).min(h2s * 0.5 / dt_s).min(o2 * 0.25 / dt_s);
+                    let r_ox = (0.02 * h2s * o2)
+                        .min(h2s * 0.5 / dt_s)
+                        .min(o2 * 0.25 / dt_s);
                     source_rates[SP_H2S * n_bulk + i] -= r_ox;
                     source_rates[SP_O2 * n_bulk + i] -= 2.0 * r_ox;
                     source_rates[SP_TA * n_bulk + i] -= 2.0 * r_ox;
@@ -473,15 +474,16 @@ impl BulkChemState {
                 // at the true physical piston velocity without choking at the 2 cm surface skin!
                 let alpha_col_o2 = 1.0 - (-(k_l_o2 / col_depth) * dt_s).exp();
                 let o2_now = self.conc[SP_O2 * n_bulk + idx];
-                let d_o2 = (alpha_col_o2 * (o2_sat - o2_now) * (col_depth / (ff * dx)))
-                    .clamp(-0.35, 0.35);
+                let d_o2 =
+                    (alpha_col_o2 * (o2_sat - o2_now) * (col_depth / (ff * dx))).clamp(-0.35, 0.35);
                 source_rates[SP_O2 * n_bulk + idx] += d_o2 / dt_s;
 
                 // CO2 air-water gas exchange adjusts DIC toward atmospheric pCO2 equilibrium at constant TA.
                 let co2_now = self.co2_aq[idx];
                 let alpha_col_co2 = 1.0 - (-(k_l_co2 / col_depth) * dt_s).exp();
-                let d_dic_co2 = (alpha_col_co2 * (co2_eq - co2_now) * 8.5 * (col_depth / (ff * dx)))
-                    .clamp(-0.45, 0.45);
+                let d_dic_co2 =
+                    (alpha_col_co2 * (co2_eq - co2_now) * 8.5 * (col_depth / (ff * dx)))
+                        .clamp(-0.45, 0.45);
                 source_rates[SP_DIC * n_bulk + idx] += d_dic_co2 / dt_s;
             }
         }
@@ -519,11 +521,20 @@ impl BulkChemState {
                         continue;
                     }
                     vol[i] = (ff * cell_vol) as f64;
-                    for_each_face(ix, iy, iz, &dims, &flow.bulk_fluid_frac, &flux, &diffusivity, |nb, q, g| {
-                        // Each face is visited from both sides, so add only this row's terms
-                        m.diag[i] += q.max(0.0) + g;
-                        m.push(i, nb, (-q).max(0.0) + g);
-                    });
+                    for_each_face(
+                        ix,
+                        iy,
+                        iz,
+                        &dims,
+                        &flow.bulk_fluid_frac,
+                        &flux,
+                        &diffusivity,
+                        |nb, q, g| {
+                            // Each face is visited from both sides, so add only this row's terms
+                            m.diag[i] += q.max(0.0) + g;
+                            m.push(i, nb, (-q).max(0.0) + g);
+                        },
+                    );
                 }
             }
         }
@@ -580,7 +591,11 @@ impl BulkChemState {
                         continue;
                     }
                     let (c_old, s_rate, sink) = if i < n_bulk {
-                        (self.conc[off + i] as f64, source_rates[off + i] as f64, sink_coeff[off + i] as f64)
+                        (
+                            self.conc[off + i] as f64,
+                            source_rates[off + i] as f64,
+                            sink_coeff[off + i] as f64,
+                        )
                     } else {
                         (sand.conc[sp * n_sand + (i - n_bulk)] as f64, 0.0, 0.0)
                     };
@@ -588,13 +603,22 @@ impl BulkChemState {
                     rhs[i] = vol[i] * (c_old / dt_s as f64 + s_rate);
                     x[i] = c_old;
                 }
-                let _stats = solve_sparse_m_matrix(&diag, &off_idx, &off_val, &rhs, &mut x, IMPLICIT_MAX_SWEEPS, IMPLICIT_TOL);
+                let _stats = solve_sparse_m_matrix(
+                    &diag,
+                    &off_idx,
+                    &off_val,
+                    &rhs,
+                    &mut x,
+                    IMPLICIT_MAX_SWEEPS,
+                    IMPLICIT_TOL,
+                );
                 // Requested minus actual removal by the first-order sinks
                 let mut defect = 0.0_f64;
                 for i in 0..n_bulk {
                     let sink = sink_coeff[off + i];
                     if sink > 0.0 {
-                        let requested = -(external_flux_mol[off + i] + rock_bulk_flux[off + i]) as f64;
+                        let requested =
+                            -(external_flux_mol[off + i] + rock_bulk_flux[off + i]) as f64;
                         defect += requested - sink as f64 * x[i] * dt_s as f64;
                     }
                 }

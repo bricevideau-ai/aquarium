@@ -127,7 +127,8 @@ impl PhotoperiodConfig {
         if h >= self.peak_start_h && h <= self.peak_end_h {
             1.0
         } else if h > self.sunrise_start_h && h < self.peak_start_h {
-            let t = (h - self.sunrise_start_h) / (self.peak_start_h - self.sunrise_start_h).max(1e-3);
+            let t =
+                (h - self.sunrise_start_h) / (self.peak_start_h - self.sunrise_start_h).max(1e-3);
             let s = 0.5 - 0.5 * (std::f32::consts::PI * t).cos();
             self.moonlight_frac + (1.0 - self.moonlight_frac) * s
         } else if h > self.peak_end_h && h < self.sunset_end_h {
@@ -148,7 +149,8 @@ impl PhotoperiodConfig {
         }
         let n = ((duration_h * 12.0).ceil() as usize).max(1);
         let dh = duration_h / n as f32;
-        let mut acc = 0.5 * (self.intensity_at_hour(hour) + self.intensity_at_hour(hour + duration_h));
+        let mut acc =
+            0.5 * (self.intensity_at_hour(hour) + self.intensity_at_hour(hour + duration_h));
         for i in 1..n {
             acc += self.intensity_at_hour(hour + i as f32 * dh);
         }
@@ -273,6 +275,9 @@ pub struct TankConfig {
     pub feeding: FeedingConfig,
     #[serde(default)]
     pub cleanup_crew: CleanupCrewConfig,
+    /// Optional wave box making a standing wave (see [`crate::wavebox`]).
+    #[serde(default)]
+    pub wavebox: Option<crate::wavebox::WaveBoxConfig>,
 }
 
 impl Default for TankConfig {
@@ -287,6 +292,7 @@ impl Default for TankConfig {
             glass_algae_policy: GlassAlgaePolicy::default(),
             feeding: FeedingConfig::default(),
             cleanup_crew: CleanupCrewConfig::default(),
+            wavebox: None,
         }
     }
 }
