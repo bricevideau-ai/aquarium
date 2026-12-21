@@ -9,6 +9,7 @@
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GridDims3D {
     pub nx: u32,
     pub ny: u32,
@@ -86,6 +87,7 @@ impl GridDims3D {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GridDims2D {
     pub nx: u32,
     pub nz: u32,
@@ -125,6 +127,7 @@ impl GridDims2D {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SandDims25D {
     pub nx: u32,
     pub nz: u32,

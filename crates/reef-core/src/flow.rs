@@ -42,7 +42,7 @@ impl Default for FlowSolveOptions {
 
 /// Quasi-steady cached flow state spanning the `1 cm` LBM grid, `2 cm` bulk grid,
 /// `30 x 20` sand/surface interfaces, and 2D surface patches.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FlowFieldCache {
     pub lbm_dims: GridDims3D,
     pub bulk_dims: GridDims3D,

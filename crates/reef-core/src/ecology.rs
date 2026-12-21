@@ -22,7 +22,7 @@ use crate::light::LightFieldCache;
 use crate::percolation::SandBedChemState;
 
 /// Discrete clean-up crew snail species navigating the 2D `SurfacePatchGraph`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SnailSpecies {
     /// Banded *Trochus* top-shell: rock & natural back-glass herbivore (grazes diatoms & green turf).
     Trochus,
@@ -31,7 +31,7 @@ pub enum SnailSpecies {
 }
 
 /// Discrete macro-invertebrate grazer navigating CSR surface patch edges in 3D world space.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SnailAgent {
     pub id: u32,
     pub species: SnailSpecies,
@@ -70,7 +70,7 @@ pub struct EcologyTelemetry {
 }
 
 /// Complete Phase 3 ecological state coupled to Phase 1 flow/light and Phase 2 chemistry/CCA.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct EcologyState {
     pub n_patches: usize,
     pub nx: usize,
@@ -458,6 +458,27 @@ impl EcologyState {
                 self.trochus_walkable[idx] && Self::is_trochus_material_allowed(mat, policy)
             }
             SnailSpecies::Cerith => self.cerith_walkable[idx] && mat == PatchMaterial::SandTop,
+        }
+    }
+
+    /// Copy where each snail is and where it is heading (position, edge, heading, path RNG) from
+    /// `from`, matched by snail id. Used when the simulation runs on another thread so the
+    /// frame-rate crawl done on the viewer's copy carries over into the simulated copy.
+    pub fn adopt_snail_motion(&mut self, from: &[SnailAgent]) {
+        for snail in &mut self.snails {
+            if let Some(src) = from.iter().find(|s| s.id == snail.id && s.species == snail.species) {
+                if !(snail.alive && src.alive) {
+                    continue;
+                }
+                snail.patch_idx = src.patch_idx;
+                snail.target_patch_idx = src.target_patch_idx;
+                snail.last_patch_idx = src.last_patch_idx;
+                snail.edge_progress = src.edge_progress;
+                snail.pos = src.pos;
+                snail.normal = src.normal;
+                snail.heading = src.heading;
+                snail.rng_state = src.rng_state;
+            }
         }
     }
 

@@ -8,5 +8,8 @@ description = "no_std-friendly, claspr-ready pure compute kernels and SoA POD la
 [features]
 default = ["std"]
 std = []
+# Serde derives on POD parameter & grid types (used by reef-core checkpoints)
+serde = ["dep:serde"]
 
 [dependencies]
+serde = { workspace = true, optional = true }

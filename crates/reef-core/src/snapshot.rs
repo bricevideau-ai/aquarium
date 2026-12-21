@@ -1,117 +1,150 @@
-//! Versioned `.reef` binary checkpoint save/load for headless restarts and Godot replay.
+//! Versioned `.reef` binary checkpoints for headless restarts and Godot save/resume.
+//!
+//! A checkpoint holds the tank config plus every piece of state that evolves or is expensive to
+//! solve: the quasi-steady flow, Darcy and light caches, temperature, all chemistry
+//! (bulk water, live-rock pores, sand and plenum), CCA, ecology (detritus, algae, microfauna,
+//! snails and their RNG state) and the clock. Only the procedural aquascape bake is redone on
+//! load, because it is cheap and deterministic from the config. A loaded world continues
+//! bit-for-bit like the world that was saved.
+//!
+//! Layout: `b"REEF"`, `u32` format version (LE), then a [postcard] payload of the checkpoint.
 
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
+use reef_procgen::{bake_aquascape, AquascapeField};
+use serde::{Deserialize, Serialize};
+
+use crate::cca::CcaState;
+use crate::chemistry::BulkChemState;
 use crate::config::TankConfig;
+use crate::ecology::EcologyState;
+use crate::flow::FlowFieldCache;
+use crate::light::LightFieldCache;
+use crate::percolation::{DarcyFlowCache, SandBedChemState};
+use crate::thermal::ThermalState;
 use crate::world::ReefWorld;
 
 const MAGIC: &[u8; 4] = b"REEF";
-const FORMAT_VERSION: u32 = 1;
+/// Version 1 only stored temperatures and a few cached fields and could not restore a world.
+pub const FORMAT_VERSION: u32 = 2;
 
-fn write_f32_slice<W: Write>(w: &mut W, data: &[f32]) -> io::Result<()> {
-    w.write_all(&(data.len() as u64).to_le_bytes())?;
-    for &v in data {
-        w.write_all(&v.to_le_bytes())?;
-    }
-    Ok(())
+#[derive(Serialize)]
+struct CheckpointRef<'a> {
+    /// JSON, so config fields added later with `#[serde(default)]` still load
+    config_json: String,
+    sim_time_s: f64,
+    start_hour_of_day: f32,
+    flow: &'a FlowFieldCache,
+    darcy: &'a DarcyFlowCache,
+    light: &'a LightFieldCache,
+    thermal: &'a ThermalState,
+    sand_chem: &'a SandBedChemState,
+    bulk_chem: &'a BulkChemState,
+    cca: &'a CcaState,
+    ecology: &'a EcologyState,
 }
 
-fn read_f32_vec<R: Read>(r: &mut R) -> io::Result<Vec<f32>> {
-    let mut len_b = [0u8; 8];
-    r.read_exact(&mut len_b)?;
-    let len = u64::from_le_bytes(len_b) as usize;
-    let mut out = vec![0.0_f32; len];
-    let mut buf = [0u8; 4];
-    for slot in &mut out {
-        r.read_exact(&mut buf)?;
-        *slot = f32::from_le_bytes(buf);
-    }
+#[derive(Deserialize)]
+struct Checkpoint {
+    config_json: String,
+    sim_time_s: f64,
+    start_hour_of_day: f32,
+    flow: FlowFieldCache,
+    darcy: DarcyFlowCache,
+    light: LightFieldCache,
+    thermal: ThermalState,
+    sand_chem: SandBedChemState,
+    bulk_chem: BulkChemState,
+    cca: CcaState,
+    ecology: EcologyState,
+}
+
+fn invalid(msg: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, msg.into())
+}
+
+/// Serialize the full simulation state of `world` into `.reef` bytes.
+pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
+    let config_json =
+        serde_json::to_string(&world.config).map_err(|e| invalid(format!("encode config: {e}")))?;
+    let ck = CheckpointRef {
+        config_json,
+        sim_time_s: world.sim_time_s,
+        start_hour_of_day: world.start_hour_of_day,
+        flow: &world.flow,
+        darcy: &world.darcy,
+        light: &world.light,
+        thermal: &world.thermal,
+        sand_chem: &world.sand_chem,
+        bulk_chem: &world.bulk_chem,
+        cca: &world.cca,
+        ecology: &world.ecology,
+    };
+    let mut out = Vec::with_capacity(8 << 20);
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+    postcard::to_io(&ck, &mut out).map_err(|e| invalid(format!("encode .reef: {e}")))?;
     Ok(out)
 }
 
-#[derive(Clone, Debug)]
-pub struct ReefSnapshot {
-    pub format_version: u32,
-    pub sim_time_s: f64,
-    pub config: TankConfig,
-    pub bulk_temp_c: Vec<f32>,
-    pub sand_temp_c: Vec<f32>,
-    pub peak_patch_par: Vec<f32>,
-    pub patch_flow_speed_ms: Vec<f32>,
-    pub bed_pressure_pa: Vec<f32>,
+/// Rebuild a world from `.reef` bytes produced by [`checkpoint_to_bytes`].
+pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
+    if bytes.len() < 8 || &bytes[..4] != MAGIC {
+        return Err(invalid("Invalid .reef checkpoint magic header"));
+    }
+    let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    if version != FORMAT_VERSION {
+        return Err(invalid(format!(
+            "Unsupported .reef format version {version} (this build reads version {FORMAT_VERSION}; \
+             version 1 files did not hold enough state to resume a tank)"
+        )));
+    }
+    let ck: Checkpoint =
+        postcard::from_bytes(&bytes[8..]).map_err(|e| invalid(format!("decode .reef: {e}")))?;
+
+    let config: TankConfig = serde_json::from_str(&ck.config_json)
+        .map_err(|e| invalid(format!("decode config: {e}")))?;
+    let field =
+        AquascapeField::from_config(config.dimensions, config.bed.clone(), &config.aquascape);
+    let baked = bake_aquascape(field);
+    if baked.bulk_dims != ck.flow.bulk_dims
+        || baked.patches.len() != ck.light.n_patches
+        || ck.darcy.dims != ck.sand_chem.dims
+    {
+        return Err(invalid(
+            "The .reef checkpoint does not match the aquascape rebuilt from its config",
+        ));
+    }
+
+    Ok(ReefWorld {
+        config,
+        baked,
+        flow: ck.flow,
+        darcy: ck.darcy,
+        light: ck.light,
+        thermal: ck.thermal,
+        sand_chem: ck.sand_chem,
+        bulk_chem: ck.bulk_chem,
+        cca: ck.cca,
+        ecology: ck.ecology,
+        sim_time_s: ck.sim_time_s,
+        start_hour_of_day: ck.start_hour_of_day,
+    })
 }
 
-pub fn save_snapshot(world: &ReefWorld, path: impl AsRef<Path>) -> io::Result<()> {
-    let file = File::create(path)?;
-    let mut w = BufWriter::new(file);
-    w.write_all(MAGIC)?;
-    w.write_all(&FORMAT_VERSION.to_le_bytes())?;
-    w.write_all(&world.sim_time_s.to_le_bytes())?;
-
-    let cfg_json = serde_json::to_vec(&world.config)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    w.write_all(&(cfg_json.len() as u64).to_le_bytes())?;
-    w.write_all(&cfg_json)?;
-
-    write_f32_slice(&mut w, &world.thermal.temp_c)?;
-    write_f32_slice(&mut w, &world.thermal.sand_temp_c)?;
-    write_f32_slice(&mut w, &world.light.peak_patch_par)?;
-    write_f32_slice(&mut w, &world.flow.patch_flow_speed_ms)?;
-    write_f32_slice(&mut w, &world.flow.bed_pressure_pa)?;
+/// Save a full checkpoint of `world` to `path`.
+pub fn save_checkpoint(world: &ReefWorld, path: impl AsRef<Path>) -> io::Result<()> {
+    let bytes = checkpoint_to_bytes(world)?;
+    let mut w = BufWriter::new(File::create(path)?);
+    w.write_all(&bytes)?;
     w.flush()
 }
 
-pub fn load_snapshot(path: impl AsRef<Path>) -> io::Result<ReefSnapshot> {
-    let file = File::open(path)?;
-    let mut r = BufReader::new(file);
-
-    let mut magic = [0u8; 4];
-    r.read_exact(&mut magic)?;
-    if &magic != MAGIC {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Invalid .reef snapshot magic header",
-        ));
-    }
-
-    let mut ver_b = [0u8; 4];
-    r.read_exact(&mut ver_b)?;
-    let format_version = u32::from_le_bytes(ver_b);
-    if format_version != FORMAT_VERSION {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("Unsupported .reef format version {}", format_version),
-        ));
-    }
-
-    let mut time_b = [0u8; 8];
-    r.read_exact(&mut time_b)?;
-    let sim_time_s = f64::from_le_bytes(time_b);
-
-    let mut cfg_len_b = [0u8; 8];
-    r.read_exact(&mut cfg_len_b)?;
-    let cfg_len = u64::from_le_bytes(cfg_len_b) as usize;
-    let mut cfg_bytes = vec![0u8; cfg_len];
-    r.read_exact(&mut cfg_bytes)?;
-    let config: TankConfig = serde_json::from_slice(&cfg_bytes)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-
-    let bulk_temp_c = read_f32_vec(&mut r)?;
-    let sand_temp_c = read_f32_vec(&mut r)?;
-    let peak_patch_par = read_f32_vec(&mut r)?;
-    let patch_flow_speed_ms = read_f32_vec(&mut r)?;
-    let bed_pressure_pa = read_f32_vec(&mut r)?;
-
-    Ok(ReefSnapshot {
-        format_version,
-        sim_time_s,
-        config,
-        bulk_temp_c,
-        sand_temp_c,
-        peak_patch_par,
-        patch_flow_speed_ms,
-        bed_pressure_pa,
-    })
+/// Load a full checkpoint written by [`save_checkpoint`] and resume the world it holds.
+pub fn load_checkpoint(path: impl AsRef<Path>) -> io::Result<ReefWorld> {
+    let mut bytes = Vec::new();
+    BufReader::new(File::open(path)?).read_to_end(&mut bytes)?;
+    checkpoint_from_bytes(&bytes)
 }

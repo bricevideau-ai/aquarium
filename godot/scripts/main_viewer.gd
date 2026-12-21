@@ -51,6 +51,12 @@ var _init_fast_forward_days: float = 0.0
 var _sim_accum_s: float = 0.0
 var _sim_since_mesh_refresh_s: float = 0.0
 var _current_light_m: float = 1.0
+# The simulation runs on a background thread (ReefController). These track what was asked of it.
+var _tank_ready: bool = false
+var _inflight_sim_s: float = 0.0
+var _long_job_label: String = ""
+const MAX_STEPS_PER_JOB: int = 24
+const CHECKPOINT_PATH := "user://tank.reef"
 
 # Sim seconds per real second matching SpeedOpt indices:
 # 0: Pause | 1: 1x Real Time | 2: 1 min/s (60x) | 3: 1 hr/s (3600x) | 4: 1 day/s (86400x)
@@ -71,9 +77,8 @@ func _ready() -> void:
 	_parse_cmdline_args()
 	_rebuild_tank()
 	if _init_fast_forward_days > 0.0:
-		telem_label.text = controller.step_days(_init_fast_forward_days)
-		_refresh_meshes()
-	_update_particles(0.016)
+		# Queued after the build on the simulation thread
+		_long_job_label = controller.request_days(_init_fast_forward_days)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -266,10 +271,9 @@ func _setup_ui() -> void:
 	streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
 
 func _update_pump_flow() -> void:
-	status_label.text = "Re-solving LBM+Darcy flow (preserving biology & chemistry)..."
-	status_label.text = controller.update_pump_flow(float(flow_slider.value))
-	telem_label.text = controller.get_telemetry()
-	_refresh_meshes()
+	# Re-solves LBM+Darcy flow on the simulation thread, preserving biology & chemistry
+	_long_job_label = controller.update_pump_flow(float(flow_slider.value))
+	status_label.text = _long_job_label
 
 func _update_cleanup_crew() -> void:
 	telem_label.text = controller.set_cleanup_crew(int(trochus_spin.value), int(cerith_spin.value))
@@ -277,20 +281,87 @@ func _update_cleanup_crew() -> void:
 		controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
 
 func _rebuild_tank() -> void:
-	status_label.text = "Baking aquascape, LBM+Darcy flow, and 5-band PAR..."
-	var summary := controller.build_tank(
+	# Baking aquascape, LBM+Darcy flow and 5-band PAR run on the simulation thread;
+	# _on_tank_ready() finishes the scene when poll_sim() reports "built".
+	_tank_ready = false
+	_sim_accum_s = 0.0
+	_long_job_label = controller.build_tank(
 		preset_opt.selected,
 		_seed,
 		float(flow_slider.value),
 		clean_glass_toggle.button_pressed
 	)
-	status_label.text = summary
+	status_label.text = _long_job_label
+	# Queued behind the build, so they apply to the new tank
 	controller.set_daily_feed_grams(float(feed_slider.value))
-	telem_label.text = controller.set_cleanup_crew(int(trochus_spin.value), int(cerith_spin.value))
+	controller.set_cleanup_crew(int(trochus_spin.value), int(cerith_spin.value))
+
+func _on_tank_ready() -> void:
+	_tank_ready = true
+	status_label.text = controller.get_summary()
+	telem_label.text = controller.get_telemetry()
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000)
 	trochus_multimesh.multimesh = controller.build_trochus_multimesh()
 	cerith_multimesh.multimesh = controller.build_cerith_multimesh()
 	_refresh_meshes()
+	_update_particles(0.016)
+
+## Sync the HUD controls to a tank loaded from a checkpoint without re-triggering their handlers.
+func _sync_controls_to_tank() -> void:
+	var s: Dictionary = controller.get_tank_settings()
+	if s.is_empty():
+		return
+	feed_slider.set_value_no_signal(float(s["feed_g_per_day"]))
+	feed_val_label.text = "%.2f g/d" % float(s["feed_g_per_day"])
+	flow_slider.set_value_no_signal(float(s["flow_lph"]))
+	flow_val_label.text = "%d L/h" % int(s["flow_lph"])
+	trochus_spin.set_value_no_signal(float(s["trochus"]))
+	cerith_spin.set_value_no_signal(float(s["cerith"]))
+	clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
+	preset_opt.select(int(s["preset"]))
+	_seed = int(s["seed"])
+
+## Pick up finished simulation-thread jobs (called every frame).
+func _poll_sim() -> void:
+	while true:
+		var ev: String = controller.poll_sim()
+		if ev == "":
+			break
+		if ev.begins_with("error"):
+			_long_job_label = ""
+			status_label.text = ev
+			continue
+		match ev:
+			"built":
+				_long_job_label = ""
+				_on_tank_ready()
+			"loaded":
+				_long_job_label = ""
+				_sync_controls_to_tank()
+				_on_tank_ready()
+			"flow":
+				_long_job_label = ""
+				status_label.text = controller.get_summary()
+				telem_label.text = controller.get_telemetry()
+				_refresh_meshes()
+			"days":
+				_long_job_label = ""
+				status_label.text = controller.get_summary()
+				telem_label.text = controller.get_telemetry()
+				_refresh_meshes()
+			"saved":
+				_long_job_label = ""
+				status_label.text = "Saved checkpoint to %s" % ProjectSettings.globalize_path(CHECKPOINT_PATH)
+			"advanced":
+				telem_label.text = controller.get_telemetry()
+				_sim_since_mesh_refresh_s += _inflight_sim_s
+				_inflight_sim_s = 0.0
+				# Refresh biology & sand cutaway meshes only when meaningful sim time has passed (>= 15 min)
+				if _sim_since_mesh_refresh_s >= 900.0:
+					_sim_since_mesh_refresh_s = 0.0
+					_refresh_meshes()
+	if _long_job_label != "" and controller.is_busy():
+		status_label.text = "%s %d%%" % [_long_job_label, int(controller.get_progress() * 100.0)]
 
 func _target_light_multiplier() -> float:
 	if _screenshot_path != "" or hold_midday_toggle.button_pressed:
@@ -459,12 +530,18 @@ func _update_particles(delta: float) -> void:
 		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, positions[i]))
 
 func _process(delta: float) -> void:
+	_poll_sim()
+	if not _tank_ready:
+		return
 	_update_particles(delta)
 	if _running_time and speed_opt.selected != 0:
 		controller.advance_snails(delta)
 		if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
 			controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
 	if _frames_until_shot > 0:
+		# Wait for queued fast-forwarding to finish before counting down to the screenshot
+		if controller.is_busy():
+			return
 		_frames_until_shot -= 1
 		if _frames_until_shot == 0 and _screenshot_path != "":
 			var img := get_viewport().get_texture().get_image()
@@ -476,18 +553,13 @@ func _process(delta: float) -> void:
 		var rate := SPEED_RATES[idx]
 		var quantum := SPEED_QUANTA[idx]
 		if rate > 0.0 and quantum > 0.0:
-			_sim_accum_s += delta * rate
-			# Cap substeps per frame so fast time-lapse stays responsive at 60 FPS
-			var steps := 0
-			while _sim_accum_s >= quantum and steps < 2:
-				telem_label.text = controller.step_seconds(quantum)
-				_sim_accum_s -= quantum
-				_sim_since_mesh_refresh_s += quantum
-				steps += 1
-			# Refresh biology & sand cutaway meshes only when meaningful sim time has passed (>= 15 min)
-			if _sim_since_mesh_refresh_s >= 900.0:
-				_sim_since_mesh_refresh_s = 0.0
-				_refresh_meshes()
+			# Steps run on the simulation thread; if it can't keep up, time-lapse slows down
+			# instead of the frame rate (the backlog is capped).
+			_sim_accum_s = minf(_sim_accum_s + delta * rate, quantum * MAX_STEPS_PER_JOB)
+			var steps := mini(int(_sim_accum_s / quantum), MAX_STEPS_PER_JOB)
+			if steps > 0 and controller.request_advance(steps, quantum):
+				_sim_accum_s -= steps * quantum
+				_inflight_sim_s = steps * quantum
 		# Smoothly update LED, directional light, water, caustics & god-rays every frame (no jerky jumps!)
 		_apply_lighting(minf(delta * 8.0, 1.0))
 
@@ -495,12 +567,21 @@ func _on_feed_pinch_pressed() -> void:
 	telem_label.text = controller.feed_pinch(0.10)
 
 func _on_step7d_pressed() -> void:
-	telem_label.text = controller.step_days(7.0)
-	_refresh_meshes()
+	_long_job_label = controller.request_days(7.0)
 
 func _on_step30d_pressed() -> void:
-	telem_label.text = controller.step_days(30.0)
-	_refresh_meshes()
+	_long_job_label = controller.request_days(30.0)
+
+func _on_save_pressed() -> void:
+	_long_job_label = controller.save_checkpoint(ProjectSettings.globalize_path(CHECKPOINT_PATH))
+
+func _on_load_pressed() -> void:
+	if not FileAccess.file_exists(CHECKPOINT_PATH):
+		status_label.text = "No saved checkpoint yet (%s)" % ProjectSettings.globalize_path(CHECKPOINT_PATH)
+		return
+	_tank_ready = false
+	_sim_accum_s = 0.0
+	_long_job_label = controller.load_checkpoint(ProjectSettings.globalize_path(CHECKPOINT_PATH))
 
 func _on_rebuild_pressed() -> void:
 	_rebuild_tank()

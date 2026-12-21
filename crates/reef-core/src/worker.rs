@@ -1,0 +1,486 @@
+//! Background simulation thread for interactive front-ends (the Godot viewer).
+//!
+//! The worker thread owns the simulated [`ReefWorld`]. The front-end keeps its own copy for
+//! drawing and sends commands; long work (building a tank, re-solving the flow, stepping hours
+//! or days, saving and loading checkpoints) runs on the worker, and each finished job sends back
+//! a fresh copy of the world. The front-end's frame loop never waits on the simulation.
+//!
+//! Small live tweaks (feeding, snail counts, glass cleaning) are applied by the front-end to its
+//! own copy right away and also queued to the worker. Every command carries a sequence number,
+//! and every reply says which command it answers, so the front-end can re-apply tweaks the reply
+//! has not seen yet ([`Tweak::apply`]).
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use crate::config::{PanePolicy, TankConfig};
+use crate::ecology::SnailAgent;
+use crate::flow::FlowSolveOptions;
+use crate::light::LightSolveOptions;
+use crate::snapshot::{load_checkpoint, save_checkpoint};
+use crate::world::{ReefWorld, WorldTelemetry};
+
+/// A small live change that the front-end applies to its own copy and the worker to its world.
+#[derive(Clone, Debug)]
+pub enum Tweak {
+    DailyFeedGrams(f32),
+    FeedPinch(f32),
+    CleanupCrew { trochus: usize, cerith: usize },
+    BackGlassCleaned(bool),
+}
+
+impl Tweak {
+    pub fn apply(&self, world: &mut ReefWorld) {
+        match *self {
+            Tweak::DailyFeedGrams(g) => world.set_daily_feed_grams(g),
+            Tweak::FeedPinch(g) => world.feed_pinch(g),
+            Tweak::CleanupCrew { trochus, cerith } => world.set_cleanup_crew(trochus, cerith),
+            Tweak::BackGlassCleaned(clean) => {
+                world.config.glass_algae_policy.back = if clean {
+                    PanePolicy::Cleaned
+                } else {
+                    PanePolicy::Natural
+                }
+            }
+        }
+    }
+}
+
+/// Work the simulation thread can be asked to do.
+#[derive(Debug)]
+pub enum Job {
+    Build {
+        config: Box<TankConfig>,
+        flow_opts: FlowSolveOptions,
+        light_opts: LightSolveOptions,
+        start_hour_of_day: f32,
+    },
+    /// Step `steps` times by `step_s` seconds. `snails` carries the front-end's visual snail
+    /// motion so it continues in the simulated world.
+    Advance {
+        steps: u32,
+        step_s: f32,
+        snails: Vec<SnailAgent>,
+    },
+    /// Fast-forward with [`ReefWorld::MACRO_STEP_S`] steps.
+    AdvanceDays(f32),
+    SetPumpFlow {
+        flow_lph: f32,
+        flow_opts: FlowSolveOptions,
+    },
+    Save(PathBuf),
+    Load(PathBuf),
+}
+
+/// What a finished job reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobKind {
+    Built,
+    Advanced,
+    AdvancedDays,
+    FlowUpdated,
+    Saved,
+    Loaded,
+}
+
+#[derive(Debug)]
+pub struct JobResult {
+    /// Sequence number of the last command the worker had applied when this job finished.
+    pub seq: u64,
+    pub kind: JobKind,
+    /// The simulated world after the job, or `None` for jobs that do not change it (save) and for
+    /// failures.
+    pub world: Option<Box<ReefWorld>>,
+    pub telemetry: Option<WorldTelemetry>,
+    /// Set when the job failed (no tank yet, bad file...).
+    pub error: Option<String>,
+    /// The job stopped early because a newer build or load was requested.
+    pub cancelled: bool,
+}
+
+enum Msg {
+    Job(u64, Job),
+    Tweak(u64, Tweak),
+}
+
+/// Handle to the background simulation thread. Dropping it stops the thread after its current
+/// step.
+pub struct SimWorker {
+    tx: Option<Sender<Msg>>,
+    rx: Receiver<JobResult>,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU64>,
+    handle: Option<JoinHandle<()>>,
+    next_seq: u64,
+    in_flight: usize,
+}
+
+impl Default for SimWorker {
+    fn default() -> Self {
+        Self::spawn()
+    }
+}
+
+impl SimWorker {
+    pub fn spawn() -> Self {
+        let (tx, worker_rx) = mpsc::channel::<Msg>();
+        let (worker_tx, rx) = mpsc::channel::<JobResult>();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicU64::new(0));
+        let (c, p) = (cancel.clone(), progress.clone());
+        let handle = std::thread::Builder::new()
+            .name("reef-sim".into())
+            .spawn(move || worker_loop(worker_rx, worker_tx, c, p))
+            .expect("spawn reef simulation thread");
+        Self {
+            tx: Some(tx),
+            rx,
+            cancel,
+            progress,
+            handle: Some(handle),
+            next_seq: 0,
+            in_flight: 0,
+        }
+    }
+
+    fn send(&mut self, msg: impl FnOnce(u64) -> Msg) -> u64 {
+        self.next_seq += 1;
+        let seq = self.next_seq;
+        if let Some(tx) = &self.tx {
+            // A send only fails if the thread died; `poll` reports that.
+            let _ = tx.send(msg(seq));
+        }
+        seq
+    }
+
+    /// Queue a job. Build and load first cancel whatever long job is running.
+    pub fn submit(&mut self, job: Job) -> u64 {
+        if matches!(job, Job::Build { .. } | Job::Load(_)) {
+            self.cancel.store(true, Ordering::SeqCst);
+        }
+        self.in_flight += 1;
+        self.send(|seq| Msg::Job(seq, job))
+    }
+
+    /// Queue a live tweak for the simulated world. Returns its sequence number.
+    pub fn tweak(&mut self, tweak: Tweak) -> u64 {
+        self.send(|seq| Msg::Tweak(seq, tweak))
+    }
+
+    /// True while a submitted job has not reported back.
+    pub fn is_busy(&self) -> bool {
+        self.in_flight > 0
+    }
+
+    /// Fraction `0..1` of the running job done (meaningful for multi-step jobs).
+    pub fn progress(&self) -> f32 {
+        f32::from_bits(self.progress.load(Ordering::Relaxed) as u32)
+    }
+
+    /// Take a finished job's result, if any, without waiting.
+    pub fn poll(&mut self) -> Result<Option<JobResult>, String> {
+        match self.rx.try_recv() {
+            Ok(r) => {
+                self.in_flight = self.in_flight.saturating_sub(1);
+                Ok(Some(r))
+            }
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => {
+                self.in_flight = 0;
+                Err("simulation thread stopped".into())
+            }
+        }
+    }
+
+    /// Wait for the next finished job (for tests and scripted runs).
+    pub fn wait(&mut self) -> Result<JobResult, String> {
+        let r = self
+            .rx
+            .recv()
+            .map_err(|_| "simulation thread stopped".to_string())?;
+        self.in_flight = self.in_flight.saturating_sub(1);
+        Ok(r)
+    }
+}
+
+impl Drop for SimWorker {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        self.tx.take();
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+fn worker_loop(
+    rx: Receiver<Msg>,
+    tx: Sender<JobResult>,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU64>,
+) {
+    let mut world: Option<ReefWorld> = None;
+    // Messages read ahead while collecting tweaks after a job, handled before the channel.
+    let mut backlog: VecDeque<Msg> = VecDeque::new();
+    let set_progress = |f: f32| progress.store(f.to_bits() as u64, Ordering::Relaxed);
+    loop {
+        let msg = match backlog.pop_front() {
+            Some(m) => m,
+            None => match rx.recv() {
+                Ok(m) => m,
+                Err(_) => return,
+            },
+        };
+        let (seq, job) = match msg {
+            Msg::Tweak(_, t) => {
+                if let Some(w) = world.as_mut() {
+                    t.apply(w);
+                }
+                continue;
+            }
+            Msg::Job(seq, job) => (seq, job),
+        };
+        set_progress(0.0);
+        let mut result = run_job(job, &mut world, &cancel, &set_progress);
+
+        // Tweaks queued while the job ran (and before any later job) are applied before the
+        // world is sent back, so the reply is as current as possible.
+        let mut last_seq = seq;
+        if backlog.is_empty() {
+            while let Ok(m) = rx.try_recv() {
+                match m {
+                    Msg::Tweak(s, t) if backlog.is_empty() => {
+                        if let Some(w) = world.as_mut() {
+                            t.apply(w);
+                        }
+                        last_seq = s;
+                    }
+                    other => backlog.push_back(other),
+                }
+            }
+        }
+        result.seq = last_seq;
+        if result.kind != JobKind::Saved && result.error.is_none() {
+            result.world = world.as_ref().map(|w| Box::new(w.clone()));
+        }
+        set_progress(1.0);
+        if tx.send(result).is_err() {
+            return;
+        }
+    }
+}
+
+fn run_job(
+    job: Job,
+    world: &mut Option<ReefWorld>,
+    cancel: &AtomicBool,
+    set_progress: &dyn Fn(f32),
+) -> JobResult {
+    let mut result = JobResult {
+        seq: 0,
+        kind: JobKind::Advanced,
+        world: None,
+        telemetry: None,
+        error: None,
+        cancelled: false,
+    };
+    let no_tank = || Some("No tank initialized".to_string());
+    // Step `n` times, stopping early if a newer build or load cancels the job.
+    let run_steps = |w: &mut ReefWorld, n: u32, step_s: f32, result: &mut JobResult| {
+        for i in 0..n {
+            if cancel.load(Ordering::Relaxed) {
+                result.cancelled = true;
+                break;
+            }
+            result.telemetry = Some(w.step_seconds(step_s));
+            set_progress((i + 1) as f32 / n.max(1) as f32);
+        }
+    };
+    match job {
+        Job::Build {
+            config,
+            flow_opts,
+            light_opts,
+            start_hour_of_day,
+        } => {
+            cancel.store(false, Ordering::SeqCst);
+            result.kind = JobKind::Built;
+            let mut w = ReefWorld::build(*config, flow_opts, light_opts);
+            w.start_hour_of_day = start_hour_of_day;
+            *world = Some(w);
+        }
+        Job::Load(path) => {
+            cancel.store(false, Ordering::SeqCst);
+            result.kind = JobKind::Loaded;
+            match load_checkpoint(&path) {
+                Ok(w) => *world = Some(w),
+                Err(e) => result.error = Some(format!("Could not load {}: {e}", path.display())),
+            }
+        }
+        Job::Save(path) => {
+            result.kind = JobKind::Saved;
+            match world.as_ref() {
+                Some(w) => {
+                    if let Err(e) = save_checkpoint(w, &path) {
+                        result.error = Some(format!("Could not save {}: {e}", path.display()));
+                    }
+                }
+                None => result.error = no_tank(),
+            }
+        }
+        Job::Advance {
+            steps,
+            step_s,
+            snails,
+        } => {
+            result.kind = JobKind::Advanced;
+            match world.as_mut() {
+                Some(w) => {
+                    w.ecology.adopt_snail_motion(&snails);
+                    run_steps(w, steps, step_s.max(0.1), &mut result);
+                }
+                None => result.error = no_tank(),
+            }
+        }
+        Job::AdvanceDays(days) => {
+            result.kind = JobKind::AdvancedDays;
+            match world.as_mut() {
+                Some(w) => {
+                    let step_s = ReefWorld::MACRO_STEP_S;
+                    let n = ((days.max(0.0) * 86_400.0) / step_s).round().max(1.0) as u32;
+                    run_steps(w, n, step_s, &mut result);
+                }
+                None => result.error = no_tank(),
+            }
+        }
+        Job::SetPumpFlow {
+            flow_lph,
+            flow_opts,
+        } => {
+            result.kind = JobKind::FlowUpdated;
+            match world.as_mut() {
+                Some(w) => w.set_pump_flow_lph(flow_lph, flow_opts),
+                None => result.error = no_tank(),
+            }
+        }
+    }
+    result
+}
+
+/// What [`SimSession::poll`] reports after taking a job's result.
+#[derive(Debug)]
+pub struct SessionEvent {
+    pub kind: JobKind,
+    pub error: Option<String>,
+    pub cancelled: bool,
+}
+
+/// Front-end side of the worker: the copy of the world to draw from, plus the bookkeeping that
+/// keeps it in step with the simulated world.
+pub struct SimSession {
+    worker: SimWorker,
+    /// The world the front-end reads (meshes, overlays, particles, visual snail crawl).
+    pub view: Option<ReefWorld>,
+    /// Telemetry from the last finished step, if any.
+    pub last_telemetry: Option<WorldTelemetry>,
+    pending_tweaks: Vec<(u64, Tweak)>,
+    /// Results answering commands older than the latest build or load are dropped.
+    accept_from_seq: u64,
+}
+
+impl Default for SimSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SimSession {
+    pub fn new() -> Self {
+        Self {
+            worker: SimWorker::spawn(),
+            view: None,
+            last_telemetry: None,
+            pending_tweaks: Vec::new(),
+            accept_from_seq: 0,
+        }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.worker.is_busy()
+    }
+
+    pub fn progress(&self) -> f32 {
+        self.worker.progress()
+    }
+
+    /// Queue a job. Advance jobs pick up the view's snail motion automatically.
+    pub fn submit(&mut self, mut job: Job) -> u64 {
+        if let (Job::Advance { snails, .. }, Some(view)) = (&mut job, self.view.as_ref()) {
+            *snails = view.ecology.snails.clone();
+        }
+        let resets = matches!(job, Job::Build { .. } | Job::Load(_));
+        let seq = self.worker.submit(job);
+        if resets {
+            self.accept_from_seq = seq;
+            self.pending_tweaks.clear();
+        }
+        seq
+    }
+
+    /// Apply a live tweak to the view now and to the simulated world in order.
+    pub fn tweak(&mut self, tweak: Tweak) {
+        if let Some(view) = self.view.as_mut() {
+            tweak.apply(view);
+        }
+        let seq = self.worker.tweak(tweak.clone());
+        self.pending_tweaks.push((seq, tweak));
+    }
+
+    /// Take a finished job, swap in its world, and report it. Returns `Ok(None)` when nothing
+    /// new has finished.
+    pub fn poll(&mut self) -> Result<Option<SessionEvent>, String> {
+        while let Some(r) = self.worker.poll()? {
+            if let Some(ev) = self.absorb(r) {
+                return Ok(Some(ev));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Block until every submitted job has finished, applying their results.
+    pub fn wait_idle(&mut self) -> Result<Vec<SessionEvent>, String> {
+        let mut events = Vec::new();
+        while self.worker.is_busy() {
+            let r = self.worker.wait()?;
+            events.extend(self.absorb(r));
+        }
+        Ok(events)
+    }
+
+    fn absorb(&mut self, r: JobResult) -> Option<SessionEvent> {
+        if r.seq < self.accept_from_seq {
+            return None;
+        }
+        if let Some(mut w) = r.world {
+            self.pending_tweaks.retain(|(s, _)| *s > r.seq);
+            for (_, t) in &self.pending_tweaks {
+                t.apply(&mut w);
+            }
+            self.view = Some(*w);
+        }
+        if r.telemetry.is_some() {
+            self.last_telemetry = r.telemetry;
+        } else if matches!(r.kind, JobKind::Built | JobKind::Loaded) && r.error.is_none() {
+            self.last_telemetry = None;
+        }
+        Some(SessionEvent {
+            kind: r.kind,
+            error: r.error,
+            cancelled: r.cancelled,
+        })
+    }
+}

@@ -215,7 +215,6 @@ impl ReefWorld {
     pub const MACRO_STEP_S: f32 = 3600.0;
 
     /// Fast-forward by `days` simulated days using 1-hour biogeochemical macro-steps (24 steps/day).
-
     pub fn step_days(&mut self, days: f32) -> WorldTelemetry {
         // 1 h macro steps: operator splitting between reactions, ecology and transport keeps
         // the nitrogen cycle within ~20% of a 20-minute reference (3 h steps were ~60% off)

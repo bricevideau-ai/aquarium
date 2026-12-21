@@ -36,6 +36,12 @@ cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --flow-
 
 Each run writes `tank.toml`, `state.reef`, `telemetry.csv`, and standard VTK XML files (`flow_lbm.vti`, `bulk_water.vti`, `jaubert_sand.vtu`, `surfaces.vtp`) ready for **ParaView** (including ParaView's ANARI renderer), **VisIt**, or **PyVista**.
 
+`state.reef` is a full checkpoint: flow, light, temperature, all chemistry, CCA, algae, detritus, microfauna and snails. Continue a run from it with `--resume`:
+
+```bash
+cargo run --release -p reef-cli -- run --resume outputs/demo/state.reef --days 30 --out outputs/demo_day90
+```
+
 ### 3. Open the Interactive Godot 4 Viewer
 
 ```bash
@@ -46,3 +52,5 @@ godot --path godot
 ```
 
 *(Or open `godot/project.godot` in Godot 4 (`4.6+`) and press Play `F5`.)*
+
+The simulation runs on a background thread, so the viewer stays responsive while it builds a tank, re-solves the flow or fast-forwards days. **Save** and **Load** in the HUD write and read a full checkpoint at `user://tank.reef`.

@@ -11,6 +11,7 @@ pub const ALGAE_CYANO: usize = 2;
 /// `#[repr(C)]` parameters for shear-driven detritus deposition, resuspension, and decay.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DetritusParams {
     /// Critical bed/rock wall shear stress below which suspended particulates settle (`Pa`).
     pub tau_deposit_pa: f32,

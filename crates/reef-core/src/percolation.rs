@@ -21,7 +21,7 @@ const PLENUM_POROSITY: f32 = 0.95;
 const D_MOL_SOLUTE: f32 = 1.6e-9; // m^2/s representative marine solute molecular diffusivity
 
 /// Cached quasi-steady 3D Darcy pressure & porewater velocity field inside the sand bed & plenum.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DarcyFlowCache {
     pub dims: SandDims25D,
     pub k_sand_m2: f32,
@@ -329,7 +329,7 @@ pub struct SandConductances {
 }
 
 /// 2.5D Jaubert sand bed + plenum biogeochemical state (`30 x 19 x 20` cells).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SandBedChemState {
     pub dims: SandDims25D,
     /// Conservative species concentrations (`species * n_cells + idx_sand`, `mol/m^3`).

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use reef_core::snapshot::{load_snapshot, save_snapshot};
+use reef_core::snapshot::{load_checkpoint, save_checkpoint};
 use reef_core::{
     FlowSolveOptions, LightSolveOptions, PumpConfig, ReefWorld, TankConfig, WaterLevelMode,
 };
@@ -58,6 +58,10 @@ enum Commands {
         /// Output directory for `tank.toml`, `state.reef`, `telemetry.csv`, and VTK XML files.
         #[arg(long, default_value = "outputs/demo")]
         out: PathBuf,
+        /// Continue from a `.reef` checkpoint (e.g. a previous run's `state.reef`) instead of
+        /// building a new tank. Preset, seed, flow and evaporation options are then ignored.
+        #[arg(long)]
+        resume: Option<PathBuf>,
     },
     /// Run the automated Phase 0-2 physics, percolation, chemistry & CCA verification suite.
     Verify,
@@ -73,7 +77,8 @@ fn main() {
             days,
             open_evaporation,
             out,
-        } => run_simulation(preset.into(), seed, flow_lph, days, open_evaporation, out),
+            resume,
+        } => run_simulation(preset.into(), seed, flow_lph, days, open_evaporation, out, resume),
         Commands::Verify => run_verification(),
     }
 }
@@ -85,6 +90,7 @@ fn run_simulation(
     days: f32,
     open_evaporation: bool,
     out: PathBuf,
+    resume: Option<PathBuf>,
 ) {
     let t0 = Instant::now();
     let mut cfg = TankConfig::default();
@@ -98,12 +104,18 @@ fn run_simulation(
         cfg.thermal.water_level_mode = WaterLevelMode::OpenEvaporation;
     }
 
-    println!(
-        "Building 96L Indo-Pacific Jaubert tank (preset={:?}, seed={}, flow={:.0} L/h)...",
-        preset, seed, flow_lph
-    );
-
-    let mut world = ReefWorld::build(cfg, FlowSolveOptions::default(), LightSolveOptions::default());
+    let mut world = if let Some(path) = &resume {
+        println!("Resuming tank from checkpoint {:?}...", path);
+        let w = load_checkpoint(path).expect("load .reef checkpoint");
+        println!("  Resumed at day {:.2}", w.sim_time_s / 86_400.0);
+        w
+    } else {
+        println!(
+            "Building 96L Indo-Pacific Jaubert tank (preset={:?}, seed={}, flow={:.0} L/h)...",
+            preset, seed, flow_lph
+        );
+        ReefWorld::build(cfg, FlowSolveOptions::default(), LightSolveOptions::default())
+    };
     println!(
         "  Baked in {:.2}s: {} rock pieces, {} patches, open sand = {:.1}%",
         t0.elapsed().as_secs_f32(),
@@ -223,7 +235,7 @@ fn run_simulation(
 
     let toml_str = toml::to_string_pretty(&world.config).expect("serialize tank.toml");
     fs::write(out.join("tank.toml"), toml_str).expect("write tank.toml");
-    save_snapshot(&world, out.join("state.reef")).expect("save state.reef");
+    save_checkpoint(&world, out.join("state.reef")).expect("save state.reef");
     export_vtk_bundle(&world, &out).expect("export VTK XML bundle");
 
     println!(
@@ -349,10 +361,16 @@ fn run_verification() {
     assert!(max_ph > min_ph + 0.0002, "Expected positive diurnal pH swing from CCA-only tank: [{:.4}..{:.4}]", min_ph, max_ph);
 
     let tmp_snap = std::env::temp_dir().join("reef_verify_test.reef");
-    save_snapshot(&w_healthy, &tmp_snap).expect("save snapshot");
-    let loaded = load_snapshot(&tmp_snap).expect("load snapshot");
-    assert_eq!(loaded.bulk_temp_c.len(), w_healthy.thermal.temp_c.len());
+    save_checkpoint(&w_healthy, &tmp_snap).expect("save checkpoint");
+    let mut loaded = load_checkpoint(&tmp_snap).expect("load checkpoint");
     let _ = fs::remove_file(&tmp_snap);
+    let a = w_healthy.clone().step_seconds(3600.0);
+    let b = loaded.step_seconds(3600.0);
+    assert_eq!(
+        (a.chem.ph, a.chem.o2_mg_l, a.chem.no3_mg_l),
+        (b.chem.ph, b.chem.o2_mg_l, b.chem.no3_mg_l),
+        "Resumed checkpoint must continue exactly like the saved world"
+    );
 
     println!(
         "  [OK] Diurnal CCA Swing: O2 [{:.2}..{:.2}] mg/L, pH [{:.3}..{:.3}]",

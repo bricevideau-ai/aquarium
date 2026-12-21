@@ -50,7 +50,7 @@ impl Default for LightSolveOptions {
 
 /// Cached spectral irradiance maps (at 100% midday peak fixture output).
 /// Diurnal PAR at any hour is `unit_irrad_band * photoperiod.intensity_at_hour(h)`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct LightFieldCache {
     pub n_patches: usize,
     pub bulk_dims: GridDims3D,
