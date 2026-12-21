@@ -962,8 +962,9 @@ impl ReefController {
                 let sy = base_r * (0.55 + next_rand(&mut rng) * 0.36);
                 let sz = base_r * (0.80 + next_rand(&mut rng) * 0.48);
 
-                // Keep every 3D pebble strictly inside the glass walls & cutaway lip (zero glass poke-through!)
-                let max_r = sx.max(sz) + 0.0028;
+                // Pebbles reach the glass, as real grains do, so no bare strip of sand shows
+                // between the last row and the cutaway (which is drawn 1 mm inside the glass)
+                let max_r = sx.max(sz) + 0.0012;
                 let x =
                     (0.007 + (ix as f32 + 0.5 + jx) * step_x).clamp(max_r, tank.length_x - max_r);
                 let z =
@@ -982,9 +983,8 @@ impl ReefController {
                 } else {
                     0.0
                 };
-                // Gently taper vertical protrusion right next to glass border for a crisp rimless transition
-                let glass_dist = x.min(tank.length_x - x).min(z).min(tank.depth_z - z);
-                let border_scale = ((glass_dist - max_r) / 0.012).clamp(0.35, 1.0);
+                // Same pebble relief right up to the glass, where the cutaway carries the same grains on
+                let border_scale = 1.0;
                 let y = ys
                     + sy * 0.34 * border_scale
                     + (next_rand(&mut rng) - 0.35) * 0.0015 * border_scale

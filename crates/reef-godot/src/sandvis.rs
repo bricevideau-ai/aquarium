@@ -113,6 +113,11 @@ fn node_value(s: &SandSurface, f: &[f32], i: usize, k: usize) -> f32 {
 /// same shader channels as the rest of the reef surface. `CUSTOM1` is
 /// `(1, fines, fresh, 1)`: the surface fines fraction (x4, saturating) and how freshly the
 /// grains were turned over.
+/// How far the sand top mesh dips at the glass, below the top of the cutaway (m).
+const GLASS_RIM_DROP_M: f32 = 0.003;
+/// How far inside the glass the sand top mesh ends: behind the cutaway (drawn at 1 mm).
+const GLASS_RIM_INSET_M: f32 = 0.0015;
+
 pub fn add_sand_top_surface(mesh: &mut Gd<ArrayMesh>, world: &ReefWorld, ch: &PatchChannels) {
     let s = &world.sand;
     let (nnx, nnz) = (s.nx + 1, s.nz + 1);
@@ -130,13 +135,20 @@ pub fn add_sand_top_surface(mesh: &mut Gd<ArrayMesh>, world: &ReefWorld, ch: &Pa
     for k in 0..nnz {
         for i in 0..nnx {
             hn[i + nnx * k] = node_height(s, i, k);
+            // Tuck the rim under the top of the cutaway: drawn level with it, the last strip of
+            // flat sand shows through the glass as a bright line above the grains
+            if i == 0 || k == 0 || i == nnx - 1 || k == nnz - 1 {
+                hn[i + nnx * k] -= GLASS_RIM_DROP_M;
+            }
         }
     }
     let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let tank = world.config.dimensions;
     for k in 0..nnz {
         for i in 0..nnx {
-            let x = i as f32 * s.dx;
-            let z = k as f32 * s.dx;
+            // The rim sits just behind the cutaway, which is drawn 1 mm inside the glass
+            let x = (i as f32 * s.dx).clamp(GLASS_RIM_INSET_M, tank.length_x - GLASS_RIM_INSET_M);
+            let z = (k as f32 * s.dx).clamp(GLASS_RIM_INSET_M, tank.depth_z - GLASS_RIM_INSET_M);
             let y = hn[i + nnx * k];
             let hx = hn[(i + 1).min(nnx - 1) + nnx * k] - hn[i.saturating_sub(1) + nnx * k];
             let hz = hn[i + nnx * (k + 1).min(nnz - 1)] - hn[i + nnx * k.saturating_sub(1)];
