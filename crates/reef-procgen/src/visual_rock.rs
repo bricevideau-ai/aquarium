@@ -119,6 +119,9 @@ pub fn erosion_detail(p: [f32; 3], d_sim: f32, seed: u32, opts: &VisualRockOptio
     d
 }
 
+/// Probe depths of the rock thickness estimate (m).
+const THICKNESS_PROBES_M: [f32; 2] = [0.005, 0.009];
+
 /// Fine signed distance used for the visual rock: simulation rock SDF clipped at the sand
 /// (as the simulation mesh is), plus erosion detail.
 pub fn visual_rock_sdf(field: &AquascapeField, p: [f32; 3], opts: &VisualRockOptions) -> f32 {
@@ -131,8 +134,28 @@ pub fn visual_rock_sdf(field: &AquascapeField, p: [f32; 3], opts: &VisualRockOpt
         return d_sim;
     }
     let fade = ((p[1] - ys - 0.001) / 0.006).clamp(0.0, 1.0);
+    // Pits and cavities would eat through thin rock and leave lobes hanging by threads, so
+    // carve less where the rock is thin: probe the simulated rock 5 and 9 mm inward along its
+    // normal; the deepest probe says how thick the rock behind `p` is.
+    let e = 0.001;
+    let g = [
+        field.eval_rock_sdf([p[0] + e, p[1], p[2]]) - d_rock,
+        field.eval_rock_sdf([p[0], p[1] + e, p[2]]) - d_rock,
+        field.eval_rock_sdf([p[0], p[1], p[2] + e]) - d_rock,
+    ];
+    let gl = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt().max(1e-9);
+    let mut depth = 0.0f32;
+    for l in THICKNESS_PROBES_M {
+        let q = [
+            p[0] - g[0] / gl * l,
+            p[1] - g[1] / gl * l,
+            p[2] - g[2] / gl * l,
+        ];
+        depth = depth.max(-field.eval_rock_sdf(q));
+    }
+    let thin = ((depth - 0.0015) / 0.0035).clamp(0.2, 1.0);
     let o = VisualRockOptions {
-        detail: opts.detail * fade,
+        detail: opts.detail * fade * thin,
         ..*opts
     };
     erosion_detail(p, d_rock, (field.seed as u32) ^ 0x0ca1_c17e, &o).max(ys - p[1])
@@ -454,6 +477,9 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
     mesh
 }
 
+/// Core depth for the thin-neck cut (m).
+const NECK_CORE_M: f32 = 0.0008;
+
 /// Cut away rock lobes that the erosion detail left hanging by hair-thin necks (or that only
 /// graze other rock): seen from most angles they float in the water. Works on the fine samples
 /// before Surface Nets, so the cut is a closed surface; each node is read from the brick that
@@ -469,9 +495,10 @@ fn remove_thin_necked_lobes(
     ds: f32,
     y0: f32,
 ) {
-    use crate::support::{self, DETACHED, NOT_CORE, SUPPORTED};
-    // Core depth: half the node spacing, so the core balls of neighbouring nodes touch
-    let core = 0.5 * ds;
+    use crate::support::{self, DETACHED, NOT_ROCK, SKIN, SUPPORTED};
+    // Core depth, as for the simulation rock (`support`): lobes on necks thinner than about
+    // 6 mm are cut. At least half the node spacing, so neighbouring core balls touch.
+    let core = NECK_CORE_M.max(0.5 * ds);
     let owner = |g: usize, a: usize| -> (usize, usize) {
         let ib = (g / b).min(nb[a] - 1);
         (ib, g - ib * b)
@@ -483,7 +510,7 @@ fn remove_thin_necked_lobes(
         .into_par_iter()
         .map(|gk| {
             let (kz, lk) = owner(gk, 2);
-            let mut out = vec![NOT_CORE; n[0] * n[1]];
+            let mut out = vec![NOT_ROCK; n[0] * n[1]];
             for gi in 0..n[0] {
                 let (ix, li) = owner(gi, 0);
                 let ys = field.sand_height(gi as f32 * ds, gk as f32 * ds);
@@ -494,9 +521,17 @@ fn remove_thin_necked_lobes(
                         Some(v) => v[local(li, lj, lk)],
                         None => inside_sign[bi] * 0.02,
                     };
-                    if v < -core {
+                    if v < 0.0 && v >= -core {
+                        out[gi + n[0] * gj] = SKIN;
+                    } else if v < -core {
                         let y = y0 + gj as f32 * ds;
-                        out[gi + n[0] * gj] = if y <= ys + ds { SUPPORTED } else { DETACHED };
+                        // The rock is clipped 2 mm below the sand, so its lowest core sits
+                        // about `core` above that
+                        out[gi + n[0] * gj] = if y <= ys + core + 2.0 * ds {
+                            SUPPORTED
+                        } else {
+                            DETACHED
+                        };
                     }
                 }
             }
@@ -504,7 +539,7 @@ fn remove_thin_necked_lobes(
         })
         .collect();
     let mut label = slices.concat();
-    let Some(remove) = support::detached_removal_mask(n, &mut label, 2) else {
+    let Some(remove) = support::detached_removal_mask(n, &mut label) else {
         return;
     };
     if std::env::var_os("REEF_DEBUG_LOBES").is_some() {
