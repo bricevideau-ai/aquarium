@@ -1592,7 +1592,7 @@ fn walkable_masks(baked: &BakedAquascape) -> (Vec<bool>, Vec<bool>) {
             | PatchMaterial::GlassFront
             | PatchMaterial::GlassLeft
             | PatchMaterial::GlassRight => {
-                trochus_walkable[i] = py > ys + 0.003 && py < water_top - 0.012;
+                trochus_walkable[i] = py > ys + 0.003 && py < water_top - 0.004;
             }
         }
     }

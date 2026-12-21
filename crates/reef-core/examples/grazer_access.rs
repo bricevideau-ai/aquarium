@@ -54,6 +54,22 @@ fn main() {
             );
         }
     }
+    // Glass rows off-limits to Trochus
+    {
+        let tw = eco.walkable_mask(SnailSpecies::Trochus);
+        let mut rows = std::collections::BTreeMap::new();
+        for i in 0..n {
+            if PatchMaterial::from_u8(p.material[i]) != PatchMaterial::GlassBack {
+                continue;
+            }
+            let e = rows.entry((p.pos_y[i] * 1000.0) as i32).or_insert((0, 0));
+            e.0 += 1;
+            if tw[i] {
+                e.1 += 1;
+            }
+        }
+        println!("back glass rows (y mm: walkable/total): {:?}", rows);
+    }
     // Why rock is off-limits to Trochus
     let tw0 = eco.walkable_mask(SnailSpecies::Trochus);
     let (mut low, mut tight, mut inv, mut tot) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
