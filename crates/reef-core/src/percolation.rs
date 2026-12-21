@@ -157,7 +157,8 @@ pub fn solve_jaubert_darcy_flow(
                     // Rock-covered columns (open <= 0.05) stay impermeable (no-flux cap), and so
                     // do columns under an enclosed water pocket that cannot exchange with the tank.
                     if open > 0.05 && flow.bulk_main_water[top_bulk_idx[col]] {
-                        g_top[col] = open as f64 * kk * dxd * dxd / (SEAWATER_MU as f64 * 0.5 * dyk);
+                        g_top[col] =
+                            open as f64 * kk * dxd * dxd / (SEAWATER_MU as f64 * 0.5 * dyk);
                     }
                 }
             }
@@ -203,7 +204,8 @@ pub fn solve_jaubert_darcy_flow(
     for iz in 0..nz {
         for ix in 0..nx {
             let col = idx_2d(ix, iz, nx);
-            b[idx_sand(ix, n_layers - 1, iz, nx, nz)] = g_top[col] * flow.bed_pressure_pa[col] as f64;
+            b[idx_sand(ix, n_layers - 1, iz, nx, nz)] =
+                g_top[col] * flow.bed_pressure_pa[col] as f64;
         }
     }
 
@@ -273,16 +275,36 @@ pub fn solve_jaubert_darcy_flow(
     let mut max_div = 0.0_f64;
     let mut max_q = 1e-30_f64;
     for k in 0..n_layers {
-        let phi = if k == 0 { PLENUM_POROSITY } else { bed.porosity.clamp(0.15, 0.70) };
+        let phi = if k == 0 {
+            PLENUM_POROSITY
+        } else {
+            bed.porosity.clamp(0.15, 0.70)
+        };
         let dyk = layer_dy(k);
         for iz in 0..nz {
             for ix in 0..nx {
                 let i = idx_sand(ix, k, iz, nx, nz);
                 let col = idx_2d(ix, iz, nx);
-                let qxm = if ix > 0 { q_x[idx_sand(ix - 1, k, iz, nx, nz)] } else { 0.0 };
-                let qzm = if iz > 0 { q_z[idx_sand(ix, k, iz - 1, nx, nz)] } else { 0.0 };
-                let qym = if k > 0 { q_up[idx_sand(ix, k - 1, iz, nx, nz)] } else { 0.0 };
-                let qyp = if k + 1 < n_layers { q_up[i] } else { q_top[col] };
+                let qxm = if ix > 0 {
+                    q_x[idx_sand(ix - 1, k, iz, nx, nz)]
+                } else {
+                    0.0
+                };
+                let qzm = if iz > 0 {
+                    q_z[idx_sand(ix, k, iz - 1, nx, nz)]
+                } else {
+                    0.0
+                };
+                let qym = if k > 0 {
+                    q_up[idx_sand(ix, k - 1, iz, nx, nz)]
+                } else {
+                    0.0
+                };
+                let qyp = if k + 1 < n_layers {
+                    q_up[i]
+                } else {
+                    q_top[col]
+                };
                 let vx = 0.5 * (qxm + q_x[i]) / (dx * dyk * phi);
                 let vz = 0.5 * (qzm + q_z[i]) / (dx * dyk * phi);
                 let vy = 0.5 * (qym + qyp) / (dx * dx * phi);
@@ -446,11 +468,17 @@ impl SandBedChemState {
         let tortuosity2 = 1.0 - 2.0 * phi.ln();
         let d_mol_eff = D_MOL_SOLUTE / tortuosity2;
         let alpha_l = (bed.grain_diameter_mm * 1e-3 * 1.8).clamp(0.001, 0.02); // longitudinal dispersivity
-        // Coarse-gravel benthic boundary dispersion (Huettel & Rusch): turbulent pressure
-        // fluctuations penetrate ~2-4 cm into 2-5 mm coral sand, scaling strongly with grain^2.
+                                                                               // Coarse-gravel benthic boundary dispersion (Huettel & Rusch): turbulent pressure
+                                                                               // fluctuations penetrate ~2-4 cm into 2-5 mm coral sand, scaling strongly with grain^2.
         let grain_scale2 = (bed.grain_diameter_mm / 3.5).clamp(0.05, 3.0).powi(2);
         let col_area = dx * dx;
-        let layer_dy = |k: usize| if k == 0 { bed.plenum_height_m.max(0.01) } else { dy_sand };
+        let layer_dy = |k: usize| {
+            if k == 0 {
+                bed.plenum_height_m.max(0.01)
+            } else {
+                dy_sand
+            }
+        };
         let layer_phi = |k: usize| if k == 0 { PLENUM_POROSITY } else { phi };
 
         // Effective vertical diffusivity per sand cell (molecular + Darcy dispersion
@@ -479,13 +507,15 @@ impl SandBedChemState {
                         self.bioturbation_diff[sidx]
                     };
                     // Coarse aragonite shear/pressure pumping dispersion (vanishes in fine sand or under rock!)
-                    let d_benthic =
-                        open * grain_scale2 * 7.5e-9 * (0.45 + 12.0 * (darcy.mean_vp_ms * 1e4).min(4.0)) * shear_atten;
+                    let d_benthic = open
+                        * grain_scale2
+                        * 7.5e-9
+                        * (0.45 + 12.0 * (darcy.mean_vp_ms * 1e4).min(4.0))
+                        * shear_atten;
                     d_eff_cell[sidx] = d_mol_eff + alpha_l * vmag + d_benthic + d_bio;
                 }
             }
         }
-
 
         // Conductance G = phi_face * D_face * A / dy_mid (flux = G * (c_j - c_i), mol/s per mol/m^3)
         let mut g_up = vec![0.0_f64; n_sand];
@@ -505,7 +535,8 @@ impl SandBedChemState {
                         let open = baked.sand_open_fraction[col];
                         if open > 0.05 {
                             g_top[col] = (open * phi * d_eff_cell[sidx] * col_area
-                                / (0.5 * layer_dy(k))) as f64;
+                                / (0.5 * layer_dy(k)))
+                                as f64;
                         }
                     }
                 }
@@ -586,8 +617,8 @@ impl SandBedChemState {
                     ));
                 }
                 let carb = carb.expect("at least one reaction sub-step");
-                let dissolved = (c[SP_CA] - ca_before).max(0.0) as f64
-                    * self.layer_pore_volume(bed, k) as f64;
+                let dissolved =
+                    (c[SP_CA] - ca_before).max(0.0) as f64 * self.layer_pore_volume(bed, k) as f64;
                 (c, g, carb.ph, carb.omega_arag, dissolved)
             })
             .collect();

@@ -4,7 +4,9 @@
 //! (same kernel Phase 2 will use for all 11 chemical solutes) and couples to the
 //! 2.5D Jaubert sand bed via slow vertical thermal conduction.
 
-use reef_kernels::scalar::{compute_stable_scalar_dt, solve_scalar_implicit_3d, step_scalar_cell_3d};
+use reef_kernels::scalar::{
+    compute_stable_scalar_dt, solve_scalar_implicit_3d, step_scalar_cell_3d,
+};
 use reef_kernels::{idx_2d, idx_3d, idx_sand, GridDims3D, SandDims25D};
 use reef_procgen::BakedAquascape;
 
@@ -301,11 +303,11 @@ impl ThermalState {
                     let dh = (evap_ml * 1e-6) / surf_area;
                     self.current_water_surface_y_m =
                         (self.current_water_surface_y_m - dh as f32).max(0.20);
-                    let rem_l = (self.initial_water_volume_l - self.cumulative_evap_ml * 1e-3)
-                        .max(10.0);
-                    self.current_salinity_ppt =
-                        (cfg.thermal.initial_salinity_ppt as f64 * self.initial_water_volume_l
-                            / rem_l) as f32;
+                    let rem_l =
+                        (self.initial_water_volume_l - self.cumulative_evap_ml * 1e-3).max(10.0);
+                    self.current_salinity_ppt = (cfg.thermal.initial_salinity_ppt as f64
+                        * self.initial_water_volume_l
+                        / rem_l) as f32;
                 }
             }
 
@@ -352,8 +354,8 @@ impl ThermalState {
             // 7. Vertical thermal conduction into the 2.5D Jaubert sand bed & plenum
             if !insulated {
                 let n_layers = self.sand_dims.total_layers();
-                let dz_sand = (cfg.bed.sand_mean_depth_m / self.sand_dims.n_sand_layers as f32)
-                    .max(0.004);
+                let dz_sand =
+                    (cfg.bed.sand_mean_depth_m / self.sand_dims.n_sand_layers as f32).max(0.004);
                 let r_cond = (SAND_ALPHA_T * dt / (dz_sand * dz_sand)).min(0.25);
 
                 for iz in 0..nz {
@@ -409,8 +411,8 @@ impl ThermalState {
             }
         }
         let n_cols = self.sand_dims.columns();
-        let plenum_mean = self.sand_temp_c[..n_cols].iter().copied().sum::<f32>()
-            / n_cols.max(1) as f32;
+        let plenum_mean =
+            self.sand_temp_c[..n_cols].iter().copied().sum::<f32>() / n_cols.max(1) as f32;
 
         ThermalTelemetry {
             sim_time_s: self.total_time_s,
@@ -435,9 +437,8 @@ impl ThermalState {
 
     /// Total fluid thermal energy relative to 0 °C (Joules), used in conservation tests.
     pub fn total_bulk_thermal_energy_j(&self, flow: &FlowFieldCache) -> f64 {
-        let cell_cap = SEAWATER_RHO as f64
-            * SEAWATER_CP as f64
-            * (self.bulk_dims.dx as f64).powi(3);
+        let cell_cap =
+            SEAWATER_RHO as f64 * SEAWATER_CP as f64 * (self.bulk_dims.dx as f64).powi(3);
         self.temp_c
             .iter()
             .enumerate()

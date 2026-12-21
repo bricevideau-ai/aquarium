@@ -32,7 +32,10 @@ impl From<CliPreset> for AquascapePreset {
 }
 
 #[derive(Parser)]
-#[command(name = "reef-cli", about = "Headless Indo-Pacific Jaubert reef simulator")]
+#[command(
+    name = "reef-cli",
+    about = "Headless Indo-Pacific Jaubert reef simulator"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -82,7 +85,15 @@ fn main() {
             open_evaporation,
             out,
             resume,
-        } => run_simulation(preset.into(), seed, flow_lph, days, open_evaporation, out, resume),
+        } => run_simulation(
+            preset.into(),
+            seed,
+            flow_lph,
+            days,
+            open_evaporation,
+            out,
+            resume,
+        ),
         Commands::Verify { group } => run_verification(group),
     }
 }
@@ -118,7 +129,11 @@ fn run_simulation(
             "Building 96L Indo-Pacific Jaubert tank (preset={:?}, seed={}, flow={:.0} L/h)...",
             preset, seed, flow_lph
         );
-        ReefWorld::build(cfg, FlowSolveOptions::default(), LightSolveOptions::default())
+        ReefWorld::build(
+            cfg,
+            FlowSolveOptions::default(),
+            LightSolveOptions::default(),
+        )
     };
     println!(
         "  Baked in {:.2}s: {} rock pieces, {} patches, open sand = {:.1}%",
@@ -141,7 +156,11 @@ fn run_simulation(
 
     fs::create_dir_all(&out).expect("create output directory");
 
-    let step_s = if days <= 2.0 { 1800.0_f32 } else { ReefWorld::MACRO_STEP_S };
+    let step_s = if days <= 2.0 {
+        1800.0_f32
+    } else {
+        ReefWorld::MACRO_STEP_S
+    };
     let n_steps = ((days * 86_400.0) / step_s).round().max(1.0) as usize;
     let mut csv = BufWriter::new(File::create(out.join("telemetry.csv")).expect("create csv"));
     writeln!(
@@ -358,7 +377,9 @@ fn verify_jaubert(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
     cfg_blast.pumps[0].flow_rate_lph = 2200.0;
     cfg_blast.pumps[0].aim_dir = [0.75, -0.58, 0.32];
     let ((mut w_healthy, t_healthy), (w_blast, t_blast)) = std::thread::scope(|sc| {
-        let h = sc.spawn(move || run_scenario(TankConfig::default(), 60.0, flow_opts, light_opts, |_| {}));
+        let h = sc.spawn(move || {
+            run_scenario(TankConfig::default(), 60.0, flow_opts, light_opts, |_| {})
+        });
         let b = sc.spawn(move || run_scenario(cfg_blast, 60.0, flow_opts, light_opts, |_| {}));
         (h.join().unwrap(), b.join().unwrap())
     });
@@ -408,8 +429,18 @@ fn verify_jaubert(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
         min_ph = min_ph.min(wt.chem.ph);
         max_ph = max_ph.max(wt.chem.ph);
     }
-    assert!(max_o2 > min_o2 + 0.005, "Expected measurable diurnal O2 swing: [{:.4}..{:.4}]", min_o2, max_o2);
-    assert!(max_ph > min_ph + 0.0002, "Expected positive diurnal pH swing from CCA-only tank: [{:.4}..{:.4}]", min_ph, max_ph);
+    assert!(
+        max_o2 > min_o2 + 0.005,
+        "Expected measurable diurnal O2 swing: [{:.4}..{:.4}]",
+        min_o2,
+        max_o2
+    );
+    assert!(
+        max_ph > min_ph + 0.0002,
+        "Expected positive diurnal pH swing from CCA-only tank: [{:.4}..{:.4}]",
+        min_ph,
+        max_ph
+    );
 
     let tmp_snap = std::env::temp_dir().join("reef_verify_test.reef");
     save_checkpoint(&w_healthy, &tmp_snap).expect("save checkpoint");

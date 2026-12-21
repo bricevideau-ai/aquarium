@@ -119,9 +119,18 @@ pub fn compute_stable_scalar_dt(
                     continue;
                 }
                 let mut out = 0.0_f64;
-                for_each_face(ix, iy, iz, dims, fluid_frac, flux, diffusivity, |_, q, d| {
-                    out += q.max(0.0) + d;
-                });
+                for_each_face(
+                    ix,
+                    iy,
+                    iz,
+                    dims,
+                    fluid_frac,
+                    flux,
+                    diffusivity,
+                    |_, q, d| {
+                        out += q.max(0.0) + d;
+                    },
+                );
                 let r = (out / (ff * cell_vol) as f64) as f32;
                 if r > max_rate {
                     max_rate = r;
@@ -159,11 +168,20 @@ pub fn step_scalar_cell_3d(
     let c0 = src[idx] as f64;
     let vol = (ff * dims.dx * dims.dx * dims.dx) as f64;
     let mut net = -(out_q[idx] as f64) * c0; // mol/s (or K m^3/s) entering the cell
-    for_each_face(ix, iy, iz, dims, fluid_frac, flux, diffusivity, |n, q, d| {
-        let cn = src[n] as f64;
-        let upwind = if q >= 0.0 { c0 } else { cn };
-        net += -q * upwind + d * (cn - c0);
-    });
+    for_each_face(
+        ix,
+        iy,
+        iz,
+        dims,
+        fluid_frac,
+        flux,
+        diffusivity,
+        |n, q, d| {
+            let cn = src[n] as f64;
+            let upwind = if q >= 0.0 { c0 } else { cn };
+            net += -q * upwind + d * (cn - c0);
+        },
+    );
     (c0 + dt as f64 * (net / vol + source_rate[idx] as f64)) as f32
 }
 
@@ -218,12 +236,21 @@ pub fn solve_scalar_implicit_3d(
                 let vol = ff as f64 * cell_vol;
                 let mut d = vol / dt + out_q[i] as f64;
                 let mut k = 0;
-                for_each_face(ix, iy, iz, dims, fluid_frac, flux, diffusivity, |nb, q, g| {
-                    d += q.max(0.0) + g;
-                    off_idx[i][k] = nb as u32;
-                    off_val[i][k] = (-q).max(0.0) + g;
-                    k += 1;
-                });
+                for_each_face(
+                    ix,
+                    iy,
+                    iz,
+                    dims,
+                    fluid_frac,
+                    flux,
+                    diffusivity,
+                    |nb, q, g| {
+                        d += q.max(0.0) + g;
+                        off_idx[i][k] = nb as u32;
+                        off_val[i][k] = (-q).max(0.0) + g;
+                        k += 1;
+                    },
+                );
                 diag[i] = d;
                 rhs[i] = vol * (src[i] as f64 / dt + source_rate[i] as f64);
             }
@@ -231,11 +258,23 @@ pub fn solve_scalar_implicit_3d(
     }
 
     let mut x: Vec<f64> = (0..n)
-        .map(|i| if fluid_frac[i] > MIN_FLUID_FRAC { dst[i] as f64 } else { 0.0 })
+        .map(|i| {
+            if fluid_frac[i] > MIN_FLUID_FRAC {
+                dst[i] as f64
+            } else {
+                0.0
+            }
+        })
         .collect();
-    let stats = solve_sparse_m_matrix(&diag, &off_idx, &off_val, &rhs, &mut x, max_iters, tol as f64);
+    let stats = solve_sparse_m_matrix(
+        &diag, &off_idx, &off_val, &rhs, &mut x, max_iters, tol as f64,
+    );
     for i in 0..n {
-        dst[i] = if fluid_frac[i] > MIN_FLUID_FRAC { x[i] as f32 } else { src[i] };
+        dst[i] = if fluid_frac[i] > MIN_FLUID_FRAC {
+            x[i] as f32
+        } else {
+            src[i]
+        };
     }
     stats
 }
@@ -256,7 +295,11 @@ pub struct Ilu0 {
 
 #[cfg(feature = "std")]
 impl Ilu0 {
-    pub fn new(diag: &[f64], off_idx: &[[u32; MAX_OFFDIAG]], off_val: &[[f64; MAX_OFFDIAG]]) -> Self {
+    pub fn new(
+        diag: &[f64],
+        off_idx: &[[u32; MAX_OFFDIAG]],
+        off_val: &[[f64; MAX_OFFDIAG]],
+    ) -> Self {
         use std::vec;
         let n = diag.len();
         let mut cols = vec![[u32::MAX; MAX_OFFDIAG]; n];
@@ -309,7 +352,12 @@ impl Ilu0 {
                 }
             }
         }
-        Self { cols, vals, n_lower, udiag }
+        Self {
+            cols,
+            vals,
+            n_lower,
+            udiag,
+        }
     }
 
     /// `z = (LU)^-1 r`
@@ -480,21 +528,32 @@ mod tests {
     fn implicit_solver_preserves_uniform_field_and_mass() {
         let (dims, ff, [fx, fy, fz]) = loop_case();
         let n = dims.len();
-        let flux = FaceFluxes { x: &fx, y: &fy, z: &fz };
+        let flux = FaceFluxes {
+            x: &fx,
+            y: &fy,
+            z: &fz,
+        };
         let diff = std::vec![1e-6_f32; n];
         let zero = std::vec![0.0_f32; n];
 
         let src = std::vec![1.0_f32; n];
         let mut dst = src.clone();
-        solve_scalar_implicit_3d(&dims, &ff, &flux, &diff, &zero, &src, &zero, 10_800.0, 500, 1e-10, &mut dst);
+        solve_scalar_implicit_3d(
+            &dims, &ff, &flux, &diff, &zero, &src, &zero, 10_800.0, 500, 1e-10, &mut dst,
+        );
         for v in &dst {
-            assert!((v - 1.0).abs() < 1e-5, "uniform field must stay uniform, got {v}");
+            assert!(
+                (v - 1.0).abs() < 1e-5,
+                "uniform field must stay uniform, got {v}"
+            );
         }
 
         let mut blob = std::vec![0.0_f32; n];
         blob[0] = 8.0;
         let mut out = blob.clone();
-        solve_scalar_implicit_3d(&dims, &ff, &flux, &diff, &zero, &blob, &zero, 600.0, 2000, 1e-10, &mut out);
+        solve_scalar_implicit_3d(
+            &dims, &ff, &flux, &diff, &zero, &blob, &zero, 600.0, 2000, 1e-10, &mut out,
+        );
         let m0: f32 = blob.iter().sum();
         let m1: f32 = out.iter().sum();
         assert!((m1 - m0).abs() / m0 < 1e-5, "mass {m0} -> {m1}");
@@ -505,7 +564,11 @@ mod tests {
     fn explicit_step_preserves_uniform_field() {
         let (dims, ff, [fx, fy, fz]) = loop_case();
         let n = dims.len();
-        let flux = FaceFluxes { x: &fx, y: &fy, z: &fz };
+        let flux = FaceFluxes {
+            x: &fx,
+            y: &fy,
+            z: &fz,
+        };
         let diff = std::vec![1e-6_f32; n];
         let zero = std::vec![0.0_f32; n];
         let src = std::vec![3.0_f32; n];
@@ -513,7 +576,9 @@ mod tests {
         for iz in 0..2 {
             for iy in 0..3 {
                 for ix in 0..4 {
-                    let v = step_scalar_cell_3d(ix, iy, iz, &dims, &ff, &flux, &diff, &zero, &src, &zero, dt);
+                    let v = step_scalar_cell_3d(
+                        ix, iy, iz, &dims, &ff, &flux, &diff, &zero, &src, &zero, dt,
+                    );
                     assert!((v - 3.0).abs() < 1e-5);
                 }
             }

@@ -131,7 +131,10 @@ impl ReefController {
             average_steps: 120,
             ..Default::default()
         };
-        self.sim.submit(Job::SetPumpFlow { flow_lph, flow_opts });
+        self.sim.submit(Job::SetPumpFlow {
+            flow_lph,
+            flow_opts,
+        });
         GString::from(&format!("Re-solving flow for {:.0} L/h...", flow_lph))
     }
 
@@ -401,7 +404,10 @@ impl ReefController {
         d.set("feed_g_per_day", cfg.feeding.daily_feed_grams);
         d.set("trochus", cfg.cleanup_crew.trochus_count as i64);
         d.set("cerith", cfg.cleanup_crew.cerith_count as i64);
-        d.set("flow_lph", cfg.pumps.first().map(|p| p.flow_rate_lph).unwrap_or(0.0));
+        d.set(
+            "flow_lph",
+            cfg.pumps.first().map(|p| p.flow_rate_lph).unwrap_or(0.0),
+        );
         let preset = match cfg.aquascape.preset {
             AquascapePreset::TwinIslandCanyon => 1,
             AquascapePreset::ReefSlopeLedge => 2,
@@ -412,6 +418,10 @@ impl ReefController {
         d.set(
             "clean_back_glass",
             cfg.glass_algae_policy.back == PanePolicy::Cleaned,
+        );
+        d.set(
+            "wavebox_mm",
+            cfg.wavebox.map(|w| w.amplitude_m * 1e3).unwrap_or(0.0),
         );
         d
     }
@@ -447,6 +457,99 @@ impl ReefController {
             .light
             .photoperiod
             .intensity_at_hour(world.hour_of_day())
+    }
+
+    /// Inputs for the viewer's live (time-resolved) GPU LBM: the same lattice and pump forcing as
+    /// the simulation, `refine` times finer. Empty when no tank is loaded. Keys: `nx ny nz dx`
+    /// `origin` (Vector3), `dt`, `u_scale`, `tau0`, `cs`, `cells` (u32 per cell: kind | pump << 8 |
+    /// drag * 255 << 16), `actuators` (vec4 f32 per cell), `init_velocity` (vec4 f32 per cell,
+    /// lattice units), `water_surface_y`, `pumps` (Array of Dictionary with the pulse schedule).
+    #[func]
+    fn live_flow_setup(&self, refine: i32) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let Some(world) = self.sim.view.as_ref() else {
+            return d;
+        };
+        let s = reef_core::live_flow_setup(
+            &world.baked,
+            &world.config.pumps,
+            &world.flow,
+            FlowSolveOptions::default().smagorinsky_cs,
+            refine.max(1) as u32,
+        );
+        let n = s.dims.len();
+        let mut cells: Vec<u8> = Vec::with_capacity(n * 4);
+        for i in 0..n {
+            let drag = (s.brinkman_drag[i].clamp(0.0, 1.0) * 255.0).round() as u32;
+            let word = s.cell_kind[i] as u32 | (s.actuator_pump[i] as u32) << 8 | drag << 16;
+            cells.extend_from_slice(&word.to_le_bytes());
+        }
+        let mut act: Vec<u8> = Vec::with_capacity(n * 16);
+        let mut init: Vec<u8> = Vec::with_capacity(n * 16);
+        for i in 0..n {
+            for v in s.actuator[i] {
+                act.extend_from_slice(&v.to_le_bytes());
+            }
+            let u = s.init_velocity[i];
+            for v in [u[0], u[1], u[2], 1.0] {
+                init.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        d.set("nx", s.dims.nx as i64);
+        d.set("ny", s.dims.ny as i64);
+        d.set("nz", s.dims.nz as i64);
+        d.set("dx", s.dims.dx);
+        d.set(
+            "origin",
+            Vector3::new(s.dims.origin[0], s.dims.origin[1], s.dims.origin[2]),
+        );
+        d.set("dt", s.dt_s);
+        d.set("u_scale", s.u_scale);
+        d.set("tau0", s.tau0);
+        d.set("cs", s.smagorinsky_cs);
+        d.set("cells", &PackedByteArray::from(cells.as_slice()));
+        d.set("actuators", &PackedByteArray::from(act.as_slice()));
+        d.set("init_velocity", &PackedByteArray::from(init.as_slice()));
+        d.set("water_surface_y", world.config.dimensions.water_surface_y);
+        d.set("tank_x", world.config.dimensions.length_x);
+        d.set("tank_z", world.config.dimensions.depth_z);
+        let mut pumps = VarArray::new();
+        for p in &world.config.pumps {
+            let mut pd = VarDictionary::new();
+            let (lo, hi, period, phase) = match p.schedule {
+                reef_core::config::PumpSchedule::Steady => (1.0, 1.0, 1.0, 0.0),
+                reef_core::config::PumpSchedule::Pulse {
+                    min_frac,
+                    max_frac,
+                    period_s,
+                    phase_s,
+                } => (min_frac, max_frac, period_s, phase_s),
+            };
+            pd.set("min_frac", lo);
+            pd.set("max_frac", hi);
+            pd.set("period_s", period);
+            pd.set("phase_s", phase);
+            pumps.push(&pd.to_variant());
+        }
+        d.set("pumps", &pumps);
+        d.set("wave", &wave_dict(world.wave()));
+        d
+    }
+
+    /// Fit, change or remove the wave box: a standing wave of `amplitude_mm` at the end walls
+    /// (at resonance), `mode` 1 (single) or 2 (double), along the tank's length or (`along_z`)
+    /// front to back, driven at its resonant period. `amplitude_mm <= 0` removes it. Returns the
+    /// wave's parameters for the live water (see `live_flow_setup`'s `wave`).
+    #[func]
+    fn set_wavebox(&mut self, amplitude_mm: f32, mode: i32, along_z: bool) -> VarDictionary {
+        let cfg = (amplitude_mm > 0.0).then(|| reef_core::WaveBoxConfig {
+            amplitude_m: amplitude_mm * 1e-3,
+            mode: mode.clamp(1, 4) as u32,
+            along_z,
+            period_s: None,
+        });
+        self.sim.tweak(Tweak::WaveBox(cfg));
+        wave_dict(self.sim.view.as_ref().and_then(|w| w.wave()))
     }
 
     /// Return surface agitation scale (`0..1`) for driving animated water-surface ripple intensity.
@@ -494,7 +597,10 @@ impl ReefController {
                     p[1] += (vy + jy) * dt;
                     p[2] += (vz + jz) * dt;
 
-                    let ys = world.baked.field.sand_height(p[0].clamp(0.0, tank.length_x), p[2].clamp(0.0, tank.depth_z));
+                    let ys = world.baked.field.sand_height(
+                        p[0].clamp(0.0, tank.length_x),
+                        p[2].clamp(0.0, tank.depth_z),
+                    );
                     if p[0] <= 0.01
                         || p[0] >= tank.length_x - 0.01
                         || p[2] <= 0.01
@@ -692,7 +798,9 @@ impl ReefController {
         for (p_idx, q) in sm.quad_indices.iter().enumerate() {
             let mat = PatchMaterial::from_u8(patches.material[p_idx]);
             match mat {
-                PatchMaterial::GlassFront | PatchMaterial::GlassLeft | PatchMaterial::GlassRight => {
+                PatchMaterial::GlassFront
+                | PatchMaterial::GlassLeft
+                | PatchMaterial::GlassRight => {
                     continue;
                 }
                 PatchMaterial::GlassBack if !show_back_glass => continue,
@@ -837,8 +945,10 @@ impl ReefController {
 
                 // Keep every 3D pebble strictly inside the glass walls & cutaway lip (zero glass poke-through!)
                 let max_r = sx.max(sz) + 0.0028;
-                let x = (0.007 + (ix as f32 + 0.5 + jx) * step_x).clamp(max_r, tank.length_x - max_r);
-                let z = (0.007 + (iz as f32 + 0.5 + jz) * step_z).clamp(max_r, tank.depth_z - max_r);
+                let x =
+                    (0.007 + (ix as f32 + 0.5 + jx) * step_x).clamp(max_r, tank.length_x - max_r);
+                let z =
+                    (0.007 + (iz as f32 + 0.5 + jz) * step_z).clamp(max_r, tank.depth_z - max_r);
                 let ys = field.sand_height(x, z);
 
                 // Skip points buried inside solid live rock, while letting pebbles pile naturally around rock base!
@@ -856,7 +966,10 @@ impl ReefController {
                 // Gently taper vertical protrusion right next to glass border for a crisp rimless transition
                 let glass_dist = x.min(tank.length_x - x).min(z).min(tank.depth_z - z);
                 let border_scale = ((glass_dist - max_r) / 0.012).clamp(0.35, 1.0);
-                let y = ys + sy * 0.34 * border_scale + (next_rand(&mut rng) - 0.35) * 0.0015 * border_scale + rock_bank;
+                let y = ys
+                    + sy * 0.34 * border_scale
+                    + (next_rand(&mut rng) - 0.35) * 0.0015 * border_scale
+                    + rock_bank;
 
                 let yaw = next_rand(&mut rng) * std::f32::consts::TAU;
                 let pitch = (next_rand(&mut rng) - 0.5) * 0.62;
@@ -935,7 +1048,9 @@ impl ReefController {
                 2 => colormap_viridis(((ph - 7.1) / 1.2).clamp(0.0, 1.0)),
                 3 => colormap_viridis((no3_mg / 15.0).clamp(0.0, 1.0)),
                 4 => colormap_viridis((h2s_mg / 2.0).clamp(0.0, 1.0)),
-                5 => colormap_viridis((world.sand_chem.bioturbation_diff[sidx] * 1e9 / 5.0).clamp(0.0, 1.0)),
+                5 => colormap_viridis(
+                    (world.sand_chem.bioturbation_diff[sidx] * 1e9 / 5.0).clamp(0.0, 1.0),
+                ),
                 _ => {
                     if k == 0 {
                         let s_dark = 1.0 - ((h2s_mg - 0.3).max(0.0) / 1.5).clamp(0.0, 0.8);
@@ -991,7 +1106,8 @@ impl ReefController {
             (0, 0.001, -1.0_f32),
         ] {
             for k in 0..n_layers {
-                let uv_tag = Vector2::new(if k == 0 { 0.5 } else { 0.0 }, k as f32 / n_layers as f32);
+                let uv_tag =
+                    Vector2::new(if k == 0 { 0.5 } else { 0.0 }, k as f32 / n_layers as f32);
                 for ix in 0..nx {
                     let x0 = ix as f32 * dx;
                     let x1 = ((ix + 1) as f32 * dx).min(tank.length_x);
@@ -999,9 +1115,17 @@ impl ReefController {
                     let (y1a, y1b) = layer_y(x1, z, k);
                     let c = cell_color(ix, k, iz);
                     push_quad(
-                        &mut verts, &mut norms, &mut colors, &mut uvs,
-                        [x0, y0a, z], [x1, y1a, z], [x1, y1b, z], [x0, y0b, z],
-                        [0.0, 0.0, nz_dir], c, uv_tag,
+                        &mut verts,
+                        &mut norms,
+                        &mut colors,
+                        &mut uvs,
+                        [x0, y0a, z],
+                        [x1, y1a, z],
+                        [x1, y1b, z],
+                        [x0, y0b, z],
+                        [0.0, 0.0, nz_dir],
+                        c,
+                        uv_tag,
                     );
                 }
             }
@@ -1012,7 +1136,8 @@ impl ReefController {
             (nx - 1, tank.length_x - 0.001, 1.0_f32),
         ] {
             for k in 0..n_layers {
-                let uv_tag = Vector2::new(if k == 0 { 0.5 } else { 0.0 }, k as f32 / n_layers as f32);
+                let uv_tag =
+                    Vector2::new(if k == 0 { 0.5 } else { 0.0 }, k as f32 / n_layers as f32);
                 for iz in 0..nz {
                     let z0 = iz as f32 * dx;
                     let z1 = ((iz + 1) as f32 * dx).min(tank.depth_z);
@@ -1020,9 +1145,17 @@ impl ReefController {
                     let (y1a, y1b) = layer_y(x, z1, k);
                     let c = cell_color(ix, k, iz);
                     push_quad(
-                        &mut verts, &mut norms, &mut colors, &mut uvs,
-                        [x, y0a, z0], [x, y1a, z1], [x, y1b, z1], [x, y0b, z0],
-                        [nx_dir, 0.0, 0.0], c, uv_tag,
+                        &mut verts,
+                        &mut norms,
+                        &mut colors,
+                        &mut uvs,
+                        [x, y0a, z0],
+                        [x, y1a, z1],
+                        [x, y1b, z1],
+                        [x, y0b, z0],
+                        [nx_dir, 0.0, 0.0],
+                        c,
+                        uv_tag,
                     );
                 }
             }
@@ -1034,16 +1167,30 @@ impl ReefController {
         let py1 = plenum_y + 0.0018;
         let hw_uv = Vector2::new(1.0, 0.5);
         push_quad(
-            &mut verts, &mut norms, &mut colors, &mut uvs,
-            [0.0, py0, tank.depth_z - 0.0004], [tank.length_x, py0, tank.depth_z - 0.0004],
-            [tank.length_x, py1, tank.depth_z - 0.0004], [0.0, py1, tank.depth_z - 0.0004],
-            [0.0, 0.0, 1.0], screen_col, hw_uv,
+            &mut verts,
+            &mut norms,
+            &mut colors,
+            &mut uvs,
+            [0.0, py0, tank.depth_z - 0.0004],
+            [tank.length_x, py0, tank.depth_z - 0.0004],
+            [tank.length_x, py1, tank.depth_z - 0.0004],
+            [0.0, py1, tank.depth_z - 0.0004],
+            [0.0, 0.0, 1.0],
+            screen_col,
+            hw_uv,
         );
         push_quad(
-            &mut verts, &mut norms, &mut colors, &mut uvs,
-            [tank.length_x - 0.0004, py0, 0.0], [tank.length_x - 0.0004, py0, tank.depth_z],
-            [tank.length_x - 0.0004, py1, tank.depth_z], [tank.length_x - 0.0004, py1, 0.0],
-            [1.0, 0.0, 0.0], screen_col, hw_uv,
+            &mut verts,
+            &mut norms,
+            &mut colors,
+            &mut uvs,
+            [tank.length_x - 0.0004, py0, 0.0],
+            [tank.length_x - 0.0004, py0, tank.depth_z],
+            [tank.length_x - 0.0004, py1, tank.depth_z],
+            [tank.length_x - 0.0004, py1, 0.0],
+            [1.0, 0.0, 0.0],
+            screen_col,
+            hw_uv,
         );
 
         // Submersible pump housing + directional nozzle + mounting bracket
@@ -1051,24 +1198,49 @@ impl ReefController {
             let p = pump.position;
             let d = pump.normalized_dir();
             push_cylinder_uv(
-                &mut verts, &mut norms, &mut colors, &mut uvs,
-                [p[0] - d[0] * 0.028, p[1] - d[1] * 0.028, p[2] - d[2] * 0.028],
-                [p[0] + d[0] * 0.015, p[1] + d[1] * 0.015, p[2] + d[2] * 0.015],
+                &mut verts,
+                &mut norms,
+                &mut colors,
+                &mut uvs,
+                [
+                    p[0] - d[0] * 0.028,
+                    p[1] - d[1] * 0.028,
+                    p[2] - d[2] * 0.028,
+                ],
+                [
+                    p[0] + d[0] * 0.015,
+                    p[1] + d[1] * 0.015,
+                    p[2] + d[2] * 0.015,
+                ],
                 pump.nozzle_radius_m.max(0.015),
                 Color::from_rgb(0.11, 0.13, 0.16),
                 hw_uv,
             );
             push_cylinder_uv(
-                &mut verts, &mut norms, &mut colors, &mut uvs,
-                [p[0] + d[0] * 0.015, p[1] + d[1] * 0.015, p[2] + d[2] * 0.015],
-                [p[0] + d[0] * 0.022, p[1] + d[1] * 0.022, p[2] + d[2] * 0.022],
+                &mut verts,
+                &mut norms,
+                &mut colors,
+                &mut uvs,
+                [
+                    p[0] + d[0] * 0.015,
+                    p[1] + d[1] * 0.015,
+                    p[2] + d[2] * 0.015,
+                ],
+                [
+                    p[0] + d[0] * 0.022,
+                    p[1] + d[1] * 0.022,
+                    p[2] + d[2] * 0.022,
+                ],
                 pump.nozzle_radius_m.max(0.013) * 0.86,
                 Color::from_rgb(0.18, 0.72, 0.88),
                 hw_uv,
             );
             // Magnetic mount stem to left wall
             push_cylinder_uv(
-                &mut verts, &mut norms, &mut colors, &mut uvs,
+                &mut verts,
+                &mut norms,
+                &mut colors,
+                &mut uvs,
                 [0.002, p[1], p[2]],
                 [p[0] - d[0] * 0.015, p[1], p[2]],
                 0.006,
@@ -1085,15 +1257,25 @@ impl ReefController {
             Color::from_rgb(0.14, 0.16, 0.19)
         };
         push_cylinder_uv(
-            &mut verts, &mut norms, &mut colors, &mut uvs,
+            &mut verts,
+            &mut norms,
+            &mut colors,
+            &mut uvs,
             [hp[0], (hp[1] - 0.08).max(plenum_y + 0.10), hp[2]],
-            [hp[0], (hp[1] + 0.08).min(tank.water_surface_y - 0.01), hp[2]],
+            [
+                hp[0],
+                (hp[1] + 0.08).min(tank.water_surface_y - 0.01),
+                hp[2],
+            ],
             0.009,
             Color::from_rgb(0.12, 0.13, 0.15),
             hw_uv,
         );
         push_cylinder_uv(
-            &mut verts, &mut norms, &mut colors, &mut uvs,
+            &mut verts,
+            &mut norms,
+            &mut colors,
+            &mut uvs,
             [hp[0], (hp[1] - 0.055).max(plenum_y + 0.11), hp[2]],
             [hp[0], (hp[1] - 0.015).max(plenum_y + 0.14), hp[2]],
             0.0096,
@@ -1222,9 +1404,12 @@ impl ReefController {
                 let n_ang = if ring == 0.0 { 1 } else { 6 };
                 for k in 0..n_ang {
                     let ang = k as f32 / n_ang as f32 * std::f32::consts::TAU;
-                    let sx = p[0] + d[0] * 0.055 + (u_ax[0] * ang.cos() + v_ax[0] * ang.sin()) * ring;
-                    let sy = p[1] + d[1] * 0.055 + (u_ax[1] * ang.cos() + v_ax[1] * ang.sin()) * ring;
-                    let sz = p[2] + d[2] * 0.055 + (u_ax[2] * ang.cos() + v_ax[2] * ang.sin()) * ring;
+                    let sx =
+                        p[0] + d[0] * 0.055 + (u_ax[0] * ang.cos() + v_ax[0] * ang.sin()) * ring;
+                    let sy =
+                        p[1] + d[1] * 0.055 + (u_ax[1] * ang.cos() + v_ax[1] * ang.sin()) * ring;
+                    let sz =
+                        p[2] + d[2] * 0.055 + (u_ax[2] * ang.cos() + v_ax[2] * ang.sin()) * ring;
                     seeds.push([sx, sy, sz]);
                 }
             }
@@ -1554,11 +1739,34 @@ fn push_cylinder_uv(
             u[1] * a1.cos() + v[1] * a1.sin(),
             u[2] * a1.cos() + v[2] * a1.sin(),
         ];
-        let p00 = [a[0] + n0[0] * radius, a[1] + n0[1] * radius, a[2] + n0[2] * radius];
-        let p10 = [a[0] + n1[0] * radius, a[1] + n1[1] * radius, a[2] + n1[2] * radius];
-        let p11 = [b[0] + n1[0] * radius, b[1] + n1[1] * radius, b[2] + n1[2] * radius];
-        let p01 = [b[0] + n0[0] * radius, b[1] + n0[1] * radius, b[2] + n0[2] * radius];
-        for (p, n) in [(p00, n0), (p10, n1), (p11, n1), (p00, n0), (p11, n1), (p01, n0)] {
+        let p00 = [
+            a[0] + n0[0] * radius,
+            a[1] + n0[1] * radius,
+            a[2] + n0[2] * radius,
+        ];
+        let p10 = [
+            a[0] + n1[0] * radius,
+            a[1] + n1[1] * radius,
+            a[2] + n1[2] * radius,
+        ];
+        let p11 = [
+            b[0] + n1[0] * radius,
+            b[1] + n1[1] * radius,
+            b[2] + n1[2] * radius,
+        ];
+        let p01 = [
+            b[0] + n0[0] * radius,
+            b[1] + n0[1] * radius,
+            b[2] + n0[2] * radius,
+        ];
+        for (p, n) in [
+            (p00, n0),
+            (p10, n1),
+            (p11, n1),
+            (p00, n0),
+            (p11, n1),
+            (p01, n0),
+        ] {
             verts.push(Vector3::new(p[0], p[1], p[2]));
             norms.push(Vector3::new(n[0], n[1], n[2]));
             colors.push(col);
@@ -1617,4 +1825,19 @@ fn colormap_viridis(t: f32) -> Color {
         srgb_to_linear(a[1] + (b[1] - a[1]) * f),
         srgb_to_linear(a[2] + (b[2] - a[2]) * f),
     )
+}
+
+/// A standing wave as a Dictionary for the viewer (`amplitude_m`, `k`, `omega`, `along_z`,
+/// `depth_m`, `period_s`); empty when there is none.
+fn wave_dict(wave: Option<reef_core::StandingWave>) -> VarDictionary {
+    let mut d = VarDictionary::new();
+    if let Some(w) = wave {
+        d.set("amplitude_m", w.amplitude_m);
+        d.set("k", w.k);
+        d.set("omega", w.omega);
+        d.set("along_z", w.along_z);
+        d.set("depth_m", w.depth_m);
+        d.set("period_s", w.period_s());
+    }
+    d
 }

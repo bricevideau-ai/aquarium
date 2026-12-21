@@ -125,7 +125,11 @@ fn eval_direct_nee(
     let panel_w = fixture.panel_size_xz[0];
     let panel_d = fixture.panel_size_xz[1];
     let panel_area = (panel_w * panel_d).max(1e-4);
-    let cos_beam_edge = fixture.beam_half_angle_deg.to_radians().cos().clamp(0.1, 0.99);
+    let cos_beam_edge = fixture
+        .beam_half_angle_deg
+        .to_radians()
+        .cos()
+        .clamp(0.1, 0.99);
     // Beam intensity normalization: peak intensity I_0 = Phi / (pi * (1 - cos^2(theta_beam)))
     // Using Lambertian-like cosine lobe cos^m(theta) where m fits beam half-angle.
     let beam_exp = (-std::f32::consts::LN_2 / cos_beam_edge.ln()).clamp(1.0, 16.0);
@@ -133,10 +137,10 @@ fn eval_direct_nee(
 
     // Virtual mirror emitters across the 4 interior glass walls for glass TIR reflections
     let mirrors: [(f32, f32, f32, f32, bool); 5] = [
-        (1.0, 0.0, 1.0, 0.0, false),               // direct overhead emitter
-        (-1.0, 0.0, 1.0, 0.0, true),               // mirror X = 0
+        (1.0, 0.0, 1.0, 0.0, false),                 // direct overhead emitter
+        (-1.0, 0.0, 1.0, 0.0, true),                 // mirror X = 0
         (-1.0, 2.0 * tank.length_x, 1.0, 0.0, true), // mirror X = Lx
-        (1.0, 0.0, -1.0, 0.0, true),               // mirror Z = 0
+        (1.0, 0.0, -1.0, 0.0, true),                 // mirror Z = 0
         (1.0, 0.0, -1.0, 2.0 * tank.depth_z, true),  // mirror Z = Lz
     ];
     let n_emitters = if opts.include_glass_tir { 5 } else { 1 };
@@ -184,7 +188,11 @@ fn eval_direct_nee(
             let mut tir_factor = 1.0_f32;
             if *is_mirror {
                 // Grazing angle against glass normal -> high reflectance above critical angle
-                let cos_glass = if *sx < 0.0 { dir[0].abs() } else { dir[2].abs() };
+                let cos_glass = if *sx < 0.0 {
+                    dir[0].abs()
+                } else {
+                    dir[2].abs()
+                };
                 // Water-air critical cos(48.6 deg) ~ 0.66 -> TIR when cos_glass < 0.66
                 if cos_glass < 0.66 {
                     tir_factor = 0.88; // internal reflection minus slight glass absorption
@@ -217,7 +225,8 @@ fn eval_direct_nee(
             let beam = cos_emit.powf(beam_exp);
 
             // Geometric coupling (solid angle = panel_area * cos_emit / dist^2)
-            let geom = panel_area * flux_norm * beam * cos_surf * transmittance * tir_factor / dist2;
+            let geom =
+                panel_area * flux_norm * beam * cos_surf * transmittance * tir_factor / dist2;
 
             for b in 0..N_BANDS {
                 let atten = (-BAND_KD_OLIGOTROPHIC[b] * d_water).exp();
@@ -244,7 +253,12 @@ fn dist_to_tank_wall(p: [f32; 3], d: [f32; 3], tank: reef_procgen::TankDimension
     t.max(0.0)
 }
 
-fn is_occluded_by_rock(field: &AquascapeField, origin: [f32; 3], dir: [f32; 3], max_t: f32) -> bool {
+fn is_occluded_by_rock(
+    field: &AquascapeField,
+    origin: [f32; 3],
+    dir: [f32; 3],
+    max_t: f32,
+) -> bool {
     let mut t = 0.006_f32;
     for _ in 0..48 {
         if t >= max_t {
@@ -293,7 +307,11 @@ fn trace_underwater_ray(
         if p[1] >= tank.water_surface_y {
             return None;
         }
-        if p[0] <= 0.001 || p[0] >= tank.length_x - 0.001 || p[2] <= 0.001 || p[2] >= tank.depth_z - 0.001 {
+        if p[0] <= 0.001
+            || p[0] >= tank.length_x - 0.001
+            || p[2] <= 0.001
+            || p[2] >= tank.depth_z - 0.001
+        {
             return None; // glass wall (handled by TIR in direct NEE)
         }
 
@@ -312,7 +330,11 @@ fn trace_underwater_ray(
         if d_rock <= 0.002 {
             let n = field.eval_rock_normal(p);
             return Some(BounceHit {
-                pos: [p[0] + n[0] * 0.003, p[1] + n[1] * 0.003, p[2] + n[2] * 0.003],
+                pos: [
+                    p[0] + n[0] * 0.003,
+                    p[1] + n[1] * 0.003,
+                    p[2] + n[2] * 0.003,
+                ],
                 normal: n,
                 albedo: opts.rock_albedo,
                 dist: t,

@@ -38,7 +38,12 @@ fn bulk_flow_face_fluxes_are_divergence_free_and_keep_uniform_fields_uniform() {
 
     let d = w.bulk_chem.bulk_dims;
     let n = d.len();
-    let diff: Vec<f32> = w.flow.bulk_nu_turb.iter().map(|&nt| 2.0e-9 + nt / 0.85).collect();
+    let diff: Vec<f32> = w
+        .flow
+        .bulk_nu_turb
+        .iter()
+        .map(|&nt| 2.0e-9 + nt / 0.85)
+        .collect();
     let src = vec![1.0_f32; n];
     let zero = vec![0.0_f32; n];
     for &dt in &[600.0_f32, 10_800.0] {
@@ -60,7 +65,10 @@ fn bulk_flow_face_fluxes_are_divergence_free_and_keep_uniform_fields_uniform() {
             .filter(|&i| w.flow.bulk_fluid_frac[i] > MIN_FLUID_FRAC)
             .map(|i| (dst[i] - 1.0).abs())
             .fold(0.0_f32, f32::max);
-        assert!(worst < 1e-4, "uniform field drifted by {worst} after dt={dt}s");
+        assert!(
+            worst < 1e-4,
+            "uniform field drifted by {worst} after dt={dt}s"
+        );
     }
 }
 
@@ -72,7 +80,8 @@ fn magnesium_is_conserved_across_all_compartments() {
     let mg1 = w.total_species_mol(SP_MG);
     // Only sink: high-Mg calcite in CCA crusts (0.12 mol Mg / mol CaCO3)
     // (plus any requested uptake the water could not supply, tallied as a defect)
-    let expected = -0.12 * w.cca.cumulative_calcification_mol + w.bulk_chem.exchange_defect_mol[SP_MG];
+    let expected =
+        -0.12 * w.cca.cumulative_calcification_mol + w.bulk_chem.exchange_defect_mol[SP_MG];
     let err = ((mg1 - mg0) - expected).abs() / mg0;
     assert!(
         err < 2e-4,
@@ -83,8 +92,13 @@ fn magnesium_is_conserved_across_all_compartments() {
     // ...and it must stay spatially uniform (it is not consumed anywhere in the water or sand)
     let ns = w.sand_chem.dims.len();
     let sand = &w.sand_chem.conc[SP_MG * ns..(SP_MG + 1) * ns];
-    let (lo, hi) = sand.iter().fold((f32::MAX, 0.0_f32), |(a, b), &v| (a.min(v), b.max(v)));
-    assert!(lo > 52.5 && hi < 54.5, "sand porewater Mg should stay ~53.5, got {lo:.2}..{hi:.2}");
+    let (lo, hi) = sand
+        .iter()
+        .fold((f32::MAX, 0.0_f32), |(a, b), &v| (a.min(v), b.max(v)));
+    assert!(
+        lo > 52.5 && hi < 54.5,
+        "sand porewater Mg should stay ~53.5, got {lo:.2}..{hi:.2}"
+    );
 }
 
 /// The default 1 h macro step stays close to a 20-minute reference over 3 days.
@@ -105,12 +119,42 @@ fn hourly_macro_steps_match_a_twenty_minute_reference() {
     let rel = |a: f32, b: f32| ((a - b) / b.abs().max(1e-9)).abs();
     let (c, f) = (&coarse.chem, &fine.chem);
     assert!((c.ph - f.ph).abs() < 0.02, "pH {} vs {}", c.ph, f.ph);
-    assert!(rel(c.ta_dkh, f.ta_dkh) < 0.01, "TA {} vs {}", c.ta_dkh, f.ta_dkh);
-    assert!(rel(c.o2_mg_l, f.o2_mg_l) < 0.03, "O2 {} vs {}", c.o2_mg_l, f.o2_mg_l);
-    assert!(rel(c.tan_mg_l, f.tan_mg_l) < 0.10, "TAN {} vs {}", c.tan_mg_l, f.tan_mg_l);
-    assert!(rel(c.no2_mg_l, f.no2_mg_l) < 0.30, "NO2 {} vs {}", c.no2_mg_l, f.no2_mg_l);
-    assert!(rel(c.no3_mg_l, f.no3_mg_l) < 0.05, "NO3 {} vs {}", c.no3_mg_l, f.no3_mg_l);
-    assert!(rel(c.po4_mg_l, f.po4_mg_l) < 0.03, "PO4 {} vs {}", c.po4_mg_l, f.po4_mg_l);
+    assert!(
+        rel(c.ta_dkh, f.ta_dkh) < 0.01,
+        "TA {} vs {}",
+        c.ta_dkh,
+        f.ta_dkh
+    );
+    assert!(
+        rel(c.o2_mg_l, f.o2_mg_l) < 0.03,
+        "O2 {} vs {}",
+        c.o2_mg_l,
+        f.o2_mg_l
+    );
+    assert!(
+        rel(c.tan_mg_l, f.tan_mg_l) < 0.10,
+        "TAN {} vs {}",
+        c.tan_mg_l,
+        f.tan_mg_l
+    );
+    assert!(
+        rel(c.no2_mg_l, f.no2_mg_l) < 0.30,
+        "NO2 {} vs {}",
+        c.no2_mg_l,
+        f.no2_mg_l
+    );
+    assert!(
+        rel(c.no3_mg_l, f.no3_mg_l) < 0.05,
+        "NO3 {} vs {}",
+        c.no3_mg_l,
+        f.no3_mg_l
+    );
+    assert!(
+        rel(c.po4_mg_l, f.po4_mg_l) < 0.03,
+        "PO4 {} vs {}",
+        c.po4_mg_l,
+        f.po4_mg_l
+    );
     assert!(
         rel(c.plenum_o2_mg_l, f.plenum_o2_mg_l) < 0.05,
         "plenum O2 {} vs {}",

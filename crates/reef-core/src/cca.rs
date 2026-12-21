@@ -5,9 +5,7 @@
 //! - `1`: Mid-light Purple (`Lithophyllum / Titanoderma`-like): vertical rock faces & back glass, `opt PAR ~65`
 //! - `2`: Cryptic Burgundy (`Mesophyllum / Peyssonnelia`-like): shaded overhangs & arch undersides, `opt PAR ~22`
 
-use reef_kernels::chem::{
-    SP_CA, SP_DIC, SP_MG, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
-};
+use reef_kernels::chem::{SP_CA, SP_DIC, SP_MG, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
 use reef_procgen::BakedAquascape;
@@ -238,7 +236,11 @@ impl CcaState {
             }
 
             let tot_prev: f32 = (0..N_CCA_MORPHS).map(|m| prev_cover[m * n + i]).sum();
-            let algae_cov = lower_algae_total.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+            let algae_cov = lower_algae_total
+                .get(i)
+                .copied()
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0);
             // Lower algae (turf / cyano mats) compete for benthic space & shade calcifying CCA
             let algal_shade = (1.0 - 0.72 * algae_cov).clamp(0.12, 1.0);
             let free_space = (1.0 - tot_prev - 0.65 * algae_cov).clamp(0.0, 1.0);

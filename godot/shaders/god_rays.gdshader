@@ -3,6 +3,8 @@ render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
 
 uniform float intensity : hint_range(0.0, 1.0) = 0.16;
 
+#include "res://shaders/water_common.gdshaderinc"
+
 varying vec2 v_uv;
 varying vec3 v_world_pos;
 
@@ -16,6 +18,11 @@ void fragment() {
 	float shaft1 = 0.5 + 0.5 * sin(v_uv.x * 22.0 + v_uv.y * 2.5 + TIME * 0.75);
 	float shaft2 = 0.5 + 0.5 * sin(v_uv.x * 37.0 - v_uv.y * 1.8 - TIME * 0.52);
 	float rays = pow(shaft1 * 0.6 + shaft2 * 0.4, 2.2);
+	if (water_motion_on > 0.5) {
+		// Shafts are the caustic light field seen edge-on: the irradiance the live surface
+		// focuses at this point of the water column.
+		rays = clamp((water_caustic_at(v_world_pos) - 0.7) * 0.6, 0.0, 2.0);
+	}
 
 	// Soft edge fade horizontally and vertically (strongest near water surface, fading toward sand)
 	float horiz_fade = smoothstep(0.0, 0.22, v_uv.x) * smoothstep(1.0, 0.78, v_uv.x);

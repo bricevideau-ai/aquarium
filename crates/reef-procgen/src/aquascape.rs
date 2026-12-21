@@ -71,11 +71,7 @@ pub struct AquascapeField {
 }
 
 impl AquascapeField {
-    pub fn from_config(
-        tank: TankDimensions,
-        bed: JaubertBedConfig,
-        cfg: &AquascapeConfig,
-    ) -> Self {
+    pub fn from_config(tank: TankDimensions, bed: JaubertBedConfig, cfg: &AquascapeConfig) -> Self {
         let mut pieces = if cfg.pieces.is_empty() {
             generate_preset_pieces(tank, &bed, cfg.seed, cfg.preset)
         } else {
@@ -86,7 +82,9 @@ impl AquascapeField {
 
         // Enforce Jaubert open-sand rule: trim peripheral/rubble pieces if coverage exceeds budget.
         let mut guard = 0;
-        while field.estimate_sand_coverage() > cfg.max_sand_coverage && pieces.len() > 2 && guard < 12
+        while field.estimate_sand_coverage() > cfg.max_sand_coverage
+            && pieces.len() > 2
+            && guard < 12
         {
             // Prefer dropping rubble or shrinking base pieces gently
             if let Some(idx) = pieces
@@ -115,11 +113,10 @@ impl AquascapeField {
         let piece_aabbs = pieces
             .iter()
             .map(|p| {
-                let r_max = (p.scale[0] * p.scale[0]
-                    + p.scale[1] * p.scale[1]
-                    + p.scale[2] * p.scale[2])
-                    .sqrt()
-                    + 0.03;
+                let r_max =
+                    (p.scale[0] * p.scale[0] + p.scale[1] * p.scale[1] + p.scale[2] * p.scale[2])
+                        .sqrt()
+                        + 0.03;
                 [
                     p.position[0] - r_max,
                     p.position[1] - r_max,
@@ -170,14 +167,22 @@ impl AquascapeField {
                 let r = s[1].min(s[0] * 0.35).min(s[2] * 0.35);
                 sd_round_box(
                     lp,
-                    [(s[0] - r).max(0.005), (s[1] - r).max(0.003), (s[2] - r).max(0.005)],
+                    [
+                        (s[0] - r).max(0.005),
+                        (s[1] - r).max(0.003),
+                        (s[2] - r).max(0.005),
+                    ],
                     r,
                 )
             }
             RockArchetype::Arch => {
                 let major = s[0] * 0.72;
                 let minor = s[1].min(s[2]) * 0.45;
-                sd_arch([lp[0], lp[1] + major * 0.25, lp[2]], major, minor.max(0.014))
+                sd_arch(
+                    [lp[0], lp[1] + major * 0.25, lp[2]],
+                    major,
+                    minor.max(0.014),
+                )
             }
             RockArchetype::Branch => {
                 let d1 = sd_capsule(
@@ -222,12 +227,22 @@ impl AquascapeField {
         let wp = [lp[0] + warp_x, lp[1] + warp_y, lp[2] + warp_z];
 
         // 1. Macro bulbous fossil coral heads growing OUTWARD as smooth rounded domes (1 - r^2)^2
-        let w_macro = worley_3d(wp[0] * 21.0, wp[1] * 21.0, wp[2] * 21.0, seed32.wrapping_add(37));
+        let w_macro = worley_3d(
+            wp[0] * 21.0,
+            wp[1] * 21.0,
+            wp[2] * 21.0,
+            seed32.wrapping_add(37),
+        );
         let r_m = (w_macro / 0.85).min(1.0);
         let macro_bulbs = -((1.0 - r_m * r_m).powi(2)) * 0.022;
 
         // 2. Botryoidal cauliflower coral buds (~1.8-2.4 cm smooth rounded lobes, NO pointy cones!)
-        let w_buds = worley_3d(wp[0] * 46.0, wp[1] * 46.0, wp[2] * 46.0, seed32.wrapping_add(73));
+        let w_buds = worley_3d(
+            wp[0] * 46.0,
+            wp[1] * 46.0,
+            wp[2] * 46.0,
+            seed32.wrapping_add(73),
+        );
         let r_b = (w_buds / 0.78).min(1.0);
         let coral_buds = -((1.0 - r_b * r_b).powi(2)) * 0.015;
 
@@ -288,12 +303,12 @@ impl AquascapeField {
     /// Outward unit surface normal of the rock SDF at `p`.
     pub fn eval_rock_normal(&self, p: [f32; 3]) -> [f32; 3] {
         let eps = 0.002_f32;
-        let gx =
-            self.eval_rock_sdf([p[0] + eps, p[1], p[2]]) - self.eval_rock_sdf([p[0] - eps, p[1], p[2]]);
-        let gy =
-            self.eval_rock_sdf([p[0], p[1] + eps, p[2]]) - self.eval_rock_sdf([p[0], p[1] - eps, p[2]]);
-        let gz =
-            self.eval_rock_sdf([p[0], p[1], p[2] + eps]) - self.eval_rock_sdf([p[0], p[1], p[2] - eps]);
+        let gx = self.eval_rock_sdf([p[0] + eps, p[1], p[2]])
+            - self.eval_rock_sdf([p[0] - eps, p[1], p[2]]);
+        let gy = self.eval_rock_sdf([p[0], p[1] + eps, p[2]])
+            - self.eval_rock_sdf([p[0], p[1] - eps, p[2]]);
+        let gz = self.eval_rock_sdf([p[0], p[1], p[2] + eps])
+            - self.eval_rock_sdf([p[0], p[1], p[2] - eps]);
         let len = (gx * gx + gy * gy + gz * gz).sqrt();
         if len > 1e-8 {
             [gx / len, gy / len, gz / len]
@@ -378,7 +393,11 @@ pub fn generate_preset_pieces(
             push_piece(
                 RockArchetype::Boulder,
                 [cx - 0.072, sand_y + 0.030, cz + 0.025],
-                [rng.range(0.056, 0.068), rng.range(0.036, 0.044), rng.range(0.050, 0.060)],
+                [
+                    rng.range(0.056, 0.068),
+                    rng.range(0.036, 0.044),
+                    rng.range(0.050, 0.060),
+                ],
                 rng.range(-0.5, 0.5),
                 rng.range(-0.15, 0.15),
                 rng.range(-0.15, 0.15),
@@ -392,7 +411,11 @@ pub fn generate_preset_pieces(
             push_piece(
                 RockArchetype::Boulder,
                 [cx + 0.055, sand_y + 0.034, cz - 0.015],
-                [rng.range(0.068, 0.082), rng.range(0.042, 0.052), rng.range(0.056, 0.068)],
+                [
+                    rng.range(0.068, 0.082),
+                    rng.range(0.042, 0.052),
+                    rng.range(0.056, 0.068),
+                ],
                 rng.range(-0.5, 0.5),
                 rng.range(-0.12, 0.12),
                 rng.range(-0.12, 0.12),
@@ -406,7 +429,11 @@ pub fn generate_preset_pieces(
             push_piece(
                 RockArchetype::Boulder,
                 [cx - 0.042, sand_y + 0.086, cz + 0.005],
-                [rng.range(0.074, 0.088), rng.range(0.044, 0.054), rng.range(0.056, 0.068)],
+                [
+                    rng.range(0.074, 0.088),
+                    rng.range(0.044, 0.054),
+                    rng.range(0.056, 0.068),
+                ],
                 rng.range(-0.4, 0.4),
                 rng.range(-0.14, 0.10),
                 rng.range(-0.18, 0.12),
@@ -420,7 +447,11 @@ pub fn generate_preset_pieces(
             push_piece(
                 RockArchetype::Boulder,
                 [cx + 0.052, sand_y + 0.098, cz - 0.022],
-                [rng.range(0.056, 0.068), rng.range(0.062, 0.074), rng.range(0.048, 0.058)],
+                [
+                    rng.range(0.056, 0.068),
+                    rng.range(0.062, 0.074),
+                    rng.range(0.048, 0.058),
+                ],
                 rng.range(-0.6, 0.6),
                 rng.range(-0.18, 0.18),
                 rng.range(-0.16, 0.16),
@@ -434,7 +465,11 @@ pub fn generate_preset_pieces(
             push_piece(
                 RockArchetype::Boulder,
                 [cx - 0.078, sand_y + 0.098, cz + 0.022],
-                [rng.range(0.036, 0.046), rng.range(0.030, 0.038), rng.range(0.034, 0.044)],
+                [
+                    rng.range(0.036, 0.046),
+                    rng.range(0.030, 0.038),
+                    rng.range(0.034, 0.044),
+                ],
                 rng.range(0.0, ROTATION_RANGE_RAD),
                 rng.range(-0.2, 0.2),
                 rng.range(-0.2, 0.2),
@@ -448,7 +483,11 @@ pub fn generate_preset_pieces(
             push_piece(
                 RockArchetype::Shelf,
                 [cx + 0.068, sand_y + 0.062, cz + 0.036],
-                [rng.range(0.050, 0.062), rng.range(0.022, 0.028), rng.range(0.040, 0.050)],
+                [
+                    rng.range(0.050, 0.062),
+                    rng.range(0.022, 0.028),
+                    rng.range(0.040, 0.050),
+                ],
                 rng.range(-0.45, 0.45),
                 rng.range(-0.12, 0.16),
                 rng.range(-0.14, 0.14),

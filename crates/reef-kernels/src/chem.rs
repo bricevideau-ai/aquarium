@@ -69,10 +69,7 @@ pub fn o2_saturation_mol_m3(temp_c: f32, salinity_ppt: f32) -> f32 {
     let tk = (temp_c + 273.15).clamp(273.15, 315.0) as f64;
     let t100 = tk * 0.01;
     let s = salinity_ppt.clamp(0.0, 45.0) as f64;
-    let ln_c_ml_l = -173.4292
-        + 249.6339 / t100
-        + 143.3483 * t100.ln()
-        - 21.8492 * t100
+    let ln_c_ml_l = -173.4292 + 249.6339 / t100 + 143.3483 * t100.ln() - 21.8492 * t100
         + s * (-0.033096 + 0.014259 * t100 - 0.0017000 * t100 * t100);
     let ml_l = ln_c_ml_l.exp();
     // 1 mol O2 occupies 22391.6 mL at STP -> mmol/L == mol/m^3
@@ -90,7 +87,7 @@ pub fn co2_equilibrium_mol_m3(temp_c: f32, salinity_ppt: f32, pco2_uatm: f32) ->
         + 22.2940 * t100.ln()
         + s * (0.027766 - 0.025888 * t100 + 0.0050578 * t100 * t100);
     let k0_mol_l_atm = ln_k0.exp(); // mol / (L * atm)
-    // pco2_uatm * 1e-6 atm * k0 [mol/(L*atm)] * 1000 [L/m^3] = mol/m^3
+                                    // pco2_uatm * 1e-6 atm * k0 [mol/(L*atm)] * 1000 [L/m^3] = mol/m^3
     (k0_mol_l_atm * (pco2_uatm as f64) * 1e-3) as f32
 }
 
@@ -147,7 +144,8 @@ pub fn solve_carbonate_system(
             h_hi = h; // TA too low -> pH too low -> H too high
         }
         let d_num = k1 * d - (k1 * h + 2.0 * k1 * k2) * (2.0 * h + k1);
-        let df_dh = dic * d_num * (inv_d * inv_d) - bt * kb * (inv_hb * inv_hb) - kw / (h * h) - 1.0;
+        let df_dh =
+            dic * d_num * (inv_d * inv_d) - bt * kb * (inv_hb * inv_hb) - kw / (h * h) - 1.0;
         let h_next = h - f / df_dh;
         if h_next > h_lo && h_next < h_hi {
             h = h_next;
@@ -253,8 +251,7 @@ pub fn step_pore_reactions_cell(
     let g_denit = guilds[GUILD_DENIT].clamp(0.01, 1.0);
 
     // Raw rates (mol / m^3 / s)
-    let r_aero =
-        params.v_aero_max * f_t * g_aero * (o2 / (K_O2_AERO + o2)) * (doc / (K_DOC + doc));
+    let r_aero = params.v_aero_max * f_t * g_aero * (o2 / (K_O2_AERO + o2)) * (doc / (K_DOC + doc));
     let r_aob = params.v_aob_max * f_t * g_aob * (o2 / (K_O2_NIT + o2)) * (tan / (K_TAN + tan));
     let r_nob = params.v_nob_max * f_t * g_nob * (o2 / (K_O2_NIT + o2)) * (no2 / (K_NO2 + no2));
 
@@ -322,37 +319,26 @@ pub fn step_pore_reactions_cell(
 
     // Alkalinity balance:
     // Nitrification: -2 TA | Denitrification: +1 TA | Sulfate red: +2 TA | H2S ox: -2 TA
-    conc[SP_TA] = (conc[SP_TA] - 2.0 * d_aob + 1.0 * d_denit + 2.0 * d_srb - 2.0 * d_h2s_ox)
-        .max(0.10);
+    conc[SP_TA] =
+        (conc[SP_TA] - 2.0 * d_aob + 1.0 * d_denit + 2.0 * d_srb - 2.0 * d_h2s_ox).max(0.10);
 
     // 2. Spontaneous biogenic coral-sand carbonate dissolution:
     //    Natural Indo-Pacific coral sand contains biogenic high-Mg calcite (~14% MgCO3,
     //    K_sp ~ 1.75x pure aragonite) plus grain-surface biofilm micro-acidification
     //    (Walter & Burton 1990; Tribble 1993), initiating gentle dissolution below bulk
     //    Omega_arag < 1.75 (pH ~7.85) and accelerating sharply below Omega_arag < 1.0.
-    let mut carb = solve_carbonate_system(
-        conc[SP_DIC],
-        conc[SP_TA],
-        conc[SP_CA],
-        temp_c,
-        salinity_ppt,
-    );
+    let mut carb =
+        solve_carbonate_system(conc[SP_DIC], conc[SP_TA], conc[SP_CA], temp_c, salinity_ppt);
     const OMEGA_BIOGENIC_ONSET: f32 = 1.75;
     if params.has_aragonite > 0.5 && carb.omega_arag < OMEGA_BIOGENIC_ONSET {
-        let undersat = ((OMEGA_BIOGENIC_ONSET - carb.omega_arag) / OMEGA_BIOGENIC_ONSET)
-            .clamp(0.0, 1.0);
+        let undersat =
+            ((OMEGA_BIOGENIC_ONSET - carb.omega_arag) / OMEGA_BIOGENIC_ONSET).clamp(0.0, 1.0);
         // Smooth damped dissolution so pH/Omega equilibrates gently without overshooting
         let d_arag = (params.k_arag_diss * f_t * undersat.powf(2.0) * dt_s).min(0.04 * undersat);
         conc[SP_CA] += d_arag;
         conc[SP_DIC] += d_arag;
         conc[SP_TA] += 2.0 * d_arag;
-        carb = solve_carbonate_system(
-            conc[SP_DIC],
-            conc[SP_TA],
-            conc[SP_CA],
-            temp_c,
-            salinity_ppt,
-        );
+        carb = solve_carbonate_system(conc[SP_DIC], conc[SP_TA], conc[SP_CA], temp_c, salinity_ppt);
     }
 
     // 3. Slow microbial guild maturation (reproduces classic 2-4 week startup cycling curve)
@@ -448,9 +434,20 @@ mod tests {
         for _ in 0..24 {
             step_pore_reactions_cell(&mut c_denit, &mut guilds, 25.5, 35.0, &params, 1800.0);
         }
-        assert!(c_denit[SP_NO3] < 0.22 && c_denit[SP_NO3] > 0.02, "Expected partial denitrification of NO3, got {}", c_denit[SP_NO3]);
-        assert!(c_denit[SP_TA] > ta0, "Denitrification + dissolution should generate alkalinity");
-        assert!(c_denit[SP_H2S] < 0.005, "NO3 presence should suppress sulfate reduction, got {}", c_denit[SP_H2S]);
+        assert!(
+            c_denit[SP_NO3] < 0.22 && c_denit[SP_NO3] > 0.02,
+            "Expected partial denitrification of NO3, got {}",
+            c_denit[SP_NO3]
+        );
+        assert!(
+            c_denit[SP_TA] > ta0,
+            "Denitrification + dissolution should generate alkalinity"
+        );
+        assert!(
+            c_denit[SP_H2S] < 0.005,
+            "NO3 presence should suppress sulfate reduction, got {}",
+            c_denit[SP_H2S]
+        );
 
         // Strictly anoxic cell with O2=0, NO3=0, high DOC -> must produce H2S breakdown sentinel
         let mut c_anoxic = INDO_PACIFIC_BASELINE;

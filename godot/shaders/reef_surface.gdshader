@@ -5,7 +5,9 @@ uniform bool overlay_mode = false;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 uniform float caustic_strength : hint_range(0.0, 2.0) = 0.95;
 uniform float caustic_speed : hint_range(0.1, 3.0) = 0.85;
-uniform float water_surface_y = 0.37;
+
+#include "res://shaders/water_common.gdshaderinc"
+#include "res://shaders/caustic_light.gdshaderinc"
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -270,6 +272,7 @@ void vertex() {
 }
 
 void fragment() {
+	v_caustic = 1.0;
 	if (overlay_mode) {
 		ALBEDO = v_color;
 		EMISSION = v_color * 0.16;
@@ -581,6 +584,11 @@ void fragment() {
 		float depth_fade = exp(-depth * 1.40);
 		float non_glass = step(mat_id, 1.5);
 		vec3 caustic_add = caustic_rgb * up_mask * par_gate * depth_fade * non_glass * caustic_strength * light_intensity;
+		if (water_motion_on > 0.5) {
+			// Physical caustics from the live water surface modulate the direct light instead.
+			v_caustic = mix(1.0, water_caustic_at(wp), non_glass);
+			caustic_add = vec3(0.0);
+		}
 
 		// Subtle Indo-Pacific underwater Beer-Lambert scattering in linear RGB
 		float cam_dist = length(CAMERA_POSITION_WORLD - wp);
@@ -588,7 +596,9 @@ void fragment() {
 		vec3 water_tint = vec3(0.010, 0.055, 0.12);
 		vec3 final_albedo = mix(base_albedo, water_tint, water_tint_amt);
 		float caustic_lum = (caustic_add.r + caustic_add.g + caustic_add.b) * 0.333;
-		final_albedo *= mix(1.0, 0.90 + 0.30 * clamp(caustic_lum, 0.0, 1.5), non_glass * up_mask * par_gate);
+		if (water_motion_on < 0.5) {
+			final_albedo *= mix(1.0, 0.90 + 0.30 * clamp(caustic_lum, 0.0, 1.5), non_glass * up_mask * par_gate);
+		}
 
 		ALBEDO = final_albedo;
 		EMISSION = caustic_add * 0.46 * (final_albedo + vec3(0.06, 0.09, 0.12));

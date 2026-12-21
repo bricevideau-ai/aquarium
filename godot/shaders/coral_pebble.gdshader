@@ -4,7 +4,9 @@ render_mode depth_draw_opaque;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 uniform float caustic_strength : hint_range(0.0, 2.0) = 0.90;
 uniform float caustic_speed : hint_range(0.1, 3.0) = 0.85;
-uniform float water_surface_y = 0.37;
+
+#include "res://shaders/water_common.gdshaderinc"
+#include "res://shaders/caustic_light.gdshaderinc"
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -117,6 +119,7 @@ void vertex() {
 }
 
 void fragment() {
+	v_caustic = 1.0;
 	vec3 wp = v_world_pos;
 	vec3 wn = normalize(v_world_norm);
 
@@ -168,6 +171,10 @@ void fragment() {
 	float up_mask = smoothstep(-0.05, 0.60, wn.y);
 	float depth_fade = exp(-depth * 1.45);
 	vec3 caustic_add = caustic_rgb * up_mask * depth_fade * caustic_strength * light_intensity;
+	if (water_motion_on > 0.5) {
+		v_caustic = water_caustic_at(wp);
+		caustic_add = vec3(0.0);
+	}
 
 	// Subtle Beer-Lambert underwater depth tint (very light so white coral pebbles stay luminous!)
 	float cam_dist = length(CAMERA_POSITION_WORLD - wp);

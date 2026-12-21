@@ -31,6 +31,7 @@ pub enum Tweak {
     FeedPinch(f32),
     CleanupCrew { trochus: usize, cerith: usize },
     BackGlassCleaned(bool),
+    WaveBox(Option<crate::wavebox::WaveBoxConfig>),
 }
 
 impl Tweak {
@@ -39,6 +40,7 @@ impl Tweak {
             Tweak::DailyFeedGrams(g) => world.set_daily_feed_grams(g),
             Tweak::FeedPinch(g) => world.feed_pinch(g),
             Tweak::CleanupCrew { trochus, cerith } => world.set_cleanup_crew(trochus, cerith),
+            Tweak::WaveBox(cfg) => world.set_wavebox(cfg),
             Tweak::BackGlassCleaned(clean) => {
                 world.config.glass_algae_policy.back = if clean {
                     PanePolicy::Cleaned

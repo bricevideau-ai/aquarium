@@ -28,7 +28,7 @@ use crate::world::ReefWorld;
 
 const MAGIC: &[u8; 4] = b"REEF";
 /// Version 1 only stored temperatures and a few cached fields and could not restore a world.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -98,7 +98,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     if version != FORMAT_VERSION {
         return Err(invalid(format!(
             "Unsupported .reef format version {version} (this build reads version {FORMAT_VERSION}; \
-             version 1 files did not hold enough state to resume a tank)"
+             version 1 files did not hold enough state to resume a tank; version 2 lacks turbulence and wave box state)"
         )));
     }
     let ck: Checkpoint =
