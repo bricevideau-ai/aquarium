@@ -212,6 +212,17 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
             Some(v)
         })
         .collect();
+    let mut fine = fine;
+    remove_thin_necked_lobes(
+        field,
+        &mut fine,
+        &inside_sign,
+        [nx, ny, nz],
+        [bx, by, bz],
+        b,
+        ds,
+        y0,
+    );
     let sample = |gi: usize, gj: usize, gk: usize| -> f32 {
         let ix = (gi / b).min(bx - 1);
         let jy = (gj / b).min(by - 1);
@@ -443,6 +454,77 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
     mesh
 }
 
+/// Cut away rock lobes that the erosion detail left hanging by hair-thin necks (or that only
+/// graze other rock): seen from most angles they float in the water. Works on the fine samples
+/// before Surface Nets, so the cut is a closed surface; each node is read from the brick that
+/// owns it, as the mesher does.
+#[allow(clippy::too_many_arguments)]
+fn remove_thin_necked_lobes(
+    field: &AquascapeField,
+    fine: &mut [Option<Vec<f32>>],
+    inside_sign: &[f32],
+    n: [usize; 3],
+    nb: [usize; 3],
+    b: usize,
+    ds: f32,
+    y0: f32,
+) {
+    use crate::support::{self, DETACHED, NOT_CORE, SUPPORTED};
+    // Core depth: half the node spacing, so the core balls of neighbouring nodes touch
+    let core = 0.5 * ds;
+    let owner = |g: usize, a: usize| -> (usize, usize) {
+        let ib = (g / b).min(nb[a] - 1);
+        (ib, g - ib * b)
+    };
+    let brick_of = |ix: usize, jy: usize, kz: usize| ix + nb[0] * (jy + nb[1] * kz);
+    let local = |i: usize, j: usize, k: usize| i + (b + 1) * (j + (b + 1) * k);
+    // Labels per z slice in parallel
+    let slices: Vec<Vec<u8>> = (0..n[2])
+        .into_par_iter()
+        .map(|gk| {
+            let (kz, lk) = owner(gk, 2);
+            let mut out = vec![NOT_CORE; n[0] * n[1]];
+            for gi in 0..n[0] {
+                let (ix, li) = owner(gi, 0);
+                let ys = field.sand_height(gi as f32 * ds, gk as f32 * ds);
+                for gj in 0..n[1] {
+                    let (jy, lj) = owner(gj, 1);
+                    let bi = brick_of(ix, jy, kz);
+                    let v = match &fine[bi] {
+                        Some(v) => v[local(li, lj, lk)],
+                        None => inside_sign[bi] * 0.02,
+                    };
+                    if v < -core {
+                        let y = y0 + gj as f32 * ds;
+                        out[gi + n[0] * gj] = if y <= ys + ds { SUPPORTED } else { DETACHED };
+                    }
+                }
+            }
+            out
+        })
+        .collect();
+    let mut label = slices.concat();
+    let Some(remove) = support::detached_removal_mask(n, &mut label, 2) else {
+        return;
+    };
+    if std::env::var_os("REEF_DEBUG_LOBES").is_some() {
+        eprintln!(
+            "visual rock: {} detached core nodes, {} nodes cut",
+            label.iter().filter(|&&l| l == DETACHED).count(),
+            remove.iter().filter(|&&r| r).count()
+        );
+    }
+    for (id, _) in remove.iter().enumerate().filter(|(_, &r)| r) {
+        let (gi, gj, gk) = (id % n[0], (id / n[0]) % n[1], id / (n[0] * n[1]));
+        let ((ix, li), (jy, lj), (kz, lk)) = (owner(gi, 0), owner(gj, 1), owner(gk, 2));
+        // Lobes sit in the surface band, so their bricks are sampled
+        if let Some(v) = &mut fine[brick_of(ix, jy, kz)] {
+            let s = &mut v[local(li, lj, lk)];
+            *s = s.abs().max(0.5 * ds);
+        }
+    }
+}
+
 /// Remove mesh pieces that touch neither the sand nor other rock: erosion detail can pinch off
 /// millimetre crumbs that would otherwise hang in the water.
 fn drop_floating_fragments(mesh: &mut ProcMesh, field: &AquascapeField, cell_m: f32) {
@@ -585,16 +667,23 @@ mod tests {
         mesh.validate().unwrap();
         assert!(mesh.indices.len() > 30_000, "{}", mesh.indices.len());
         // Every visual vertex lies within the detail band of the simulated rock surface
+        // except where a lobe hanging by a thin neck was cut away (a few cut faces)
         let mut worst = 0.0f32;
         let mut at = [0.0; 3];
-        for p in mesh.positions.iter().step_by(37) {
+        let (mut sampled, mut strays) = (0usize, 0usize);
+        for p in mesh.positions.iter().step_by(7) {
             let d = field.eval_rock_sdf(*p);
             let e = d.abs().min((field.sand_height(p[0], p[2]) - p[1]).abs());
+            sampled += 1;
+            if e > 0.0055 {
+                strays += 1;
+            }
             if e > worst {
                 worst = e;
                 at = *p;
             }
         }
+        println!("{strays} of {sampled} sampled vertices outside the detail band");
         println!("worst {worst} at {at:?} d_rock {}", field.eval_rock_sdf(at));
         let deep = mesh
             .positions
@@ -613,7 +702,11 @@ mod tests {
             proud
         );
         assert!(
-            worst < 0.0055,
+            strays * 100 < sampled,
+            "{strays} of {sampled} visual vertices stray from the simulated rock"
+        );
+        assert!(
+            worst < 0.02,
             "visual surface strays {worst} m from the simulated rock"
         );
     }

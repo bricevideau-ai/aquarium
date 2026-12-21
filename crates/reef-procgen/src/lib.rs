@@ -2,6 +2,7 @@
 
 pub mod aquascape;
 pub mod config;
+mod support;
 pub mod surface_nets;
 
 pub use aquascape::{AquascapeField, SplitMix64};
