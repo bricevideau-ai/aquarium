@@ -29,7 +29,7 @@ use crate::world::ReefWorld;
 
 const MAGIC: &[u8; 4] = b"REEF";
 /// Version 1 only stored temperatures and a few cached fields and could not restore a world.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -102,7 +102,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     if version != FORMAT_VERSION {
         return Err(invalid(format!(
             "Unsupported .reef format version {version} (this build reads version {FORMAT_VERSION}; \
-             version 1 files did not hold enough state to resume a tank; version 2 lacks turbulence and wave box state; version 3 lacks the live sand surface)"
+             version 1 files did not hold enough state to resume a tank; version 2 lacks turbulence and wave box state; version 3 lacks the live sand surface; version 4 was saved with rock lobes that hung by thin necks, since cut away)"
         )));
     }
     let ck: Checkpoint =
@@ -119,7 +119,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     {
         return Err(invalid(
             "The .reef checkpoint does not match the aquascape rebuilt from its config \
-             (saves made before floating rock fragments were removed need a new tank)",
+             (the rock generator changed since it was saved: start a new tank)",
         ));
     }
 

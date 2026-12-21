@@ -8,6 +8,7 @@ use reef_kernels::sdf_math::{
 use crate::config::{
     AquascapeConfig, AquascapePreset, JaubertBedConfig, RockArchetype, RockPiece, TankDimensions,
 };
+use crate::support;
 
 /// Upper bound of random rock rotation angles. Kept at 3.14 rather than `PI` so that
 /// existing preset seeds keep producing the same aquascapes.
@@ -73,26 +74,39 @@ pub struct AquascapeField {
     support: Option<SupportGrid>,
 }
 
-/// Voxel labels of the rock: fluid, rock connected to the sand bed, or detached rock.
+/// Which rock rests on the sand bed. Connectivity runs through the rock's core (points at
+/// least `CORE` inside it) on a 6-connected grid, so a lobe that hangs off the rest only by a
+/// hair-thin neck, or that merely grazes other rock, counts as detached: it would read as a
+/// rock floating in the water.
 #[derive(Clone, Debug)]
 struct SupportGrid {
     origin: [f32; 3],
     h: f32,
     n: [usize; 3],
-    /// 0 = no rock, 1 = rock resting on the bed (directly or through other rock), 2 = detached.
+    /// 0 = not core rock, 1 = core resting on the bed (directly or through other core),
+    /// 2 = detached core.
     label: Vec<u8>,
+    /// Nodes whose rock is removed: detached core lies within `REACH` nodes and no supported
+    /// core does (covers the skin and the neck around a detached core).
+    remove: Vec<bool>,
 }
 
 impl SupportGrid {
-    /// Rock voxel size used for the connectivity check (m).
-    const H: f32 = 0.004;
+    /// Node spacing of the connectivity check (m).
+    const H: f32 = 0.002;
+    /// Depth inside the rock that counts as core (m). With `H = 2 CORE` the core balls of
+    /// neighbouring nodes touch, so a chain of core nodes is a solid path through the rock.
+    const CORE: f32 = 0.001;
+    /// Skin reach around core nodes, in nodes.
+    const REACH: isize = 2;
 
     #[inline]
     fn idx(&self, i: usize, j: usize, k: usize) -> usize {
-        (k * self.n[1] + j) * self.n[0] + i
+        support::node_index(self.n, i, j, k)
     }
 
     fn build(field: &AquascapeField) -> Option<Self> {
+        use rayon::prelude::*;
         if field.pieces.is_empty() {
             return None;
         }
@@ -119,88 +133,68 @@ impl SupportGrid {
             ((hi[1] - lo[1]) / h).ceil() as usize + 1,
             ((hi[2] - lo[2]) / h).ceil() as usize + 1,
         ];
-        let mut grid = Self {
+        // Core labels, one (x, z) column per task: 1 = core at or below the sand surface
+        // (rests on the bed), 2 = other core.
+        let columns: Vec<Vec<u8>> = (0..n[0] * n[2])
+            .into_par_iter()
+            .map(|c| {
+                let (i, k) = (c % n[0], c / n[0]);
+                let x = lo[0] + i as f32 * h;
+                let z = lo[2] + k as f32 * h;
+                let ys = field.sand_height(x, z);
+                (0..n[1])
+                    .map(|j| {
+                        let y = lo[1] + j as f32 * h;
+                        if field.eval_rock_sdf_raw([x, y, z]) > -Self::CORE {
+                            support::NOT_CORE
+                        } else if y <= ys + 0.5 * h {
+                            support::SUPPORTED
+                        } else {
+                            support::DETACHED
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut label = vec![support::NOT_CORE; n[0] * n[1] * n[2]];
+        for (c, col) in columns.iter().enumerate() {
+            let (i, k) = (c % n[0], c / n[0]);
+            for (j, &l) in col.iter().enumerate() {
+                label[support::node_index(n, i, j, k)] = l;
+            }
+        }
+        let remove = support::detached_removal_mask(n, &mut label, Self::REACH)?;
+        Some(Self {
             origin: lo,
             h,
             n,
-            label: vec![0; n[0] * n[1] * n[2]],
-        };
-        let mut stack = Vec::new();
-        for k in 0..n[2] {
-            let z = lo[2] + k as f32 * h;
-            for i in 0..n[0] {
-                let x = lo[0] + i as f32 * h;
-                let ys = field.sand_height(x, z);
-                for j in 0..n[1] {
-                    let y = lo[1] + j as f32 * h;
-                    if field.eval_rock_sdf_raw([x, y, z]) <= 0.0 {
-                        let id = grid.idx(i, j, k);
-                        // Rock at or below the sand surface rests on the bed.
-                        if y <= ys + 0.5 * h {
-                            grid.label[id] = 1;
-                            stack.push((i, j, k));
-                        } else {
-                            grid.label[id] = 2;
-                        }
-                    }
-                }
-            }
-        }
-        // Flood the "supported" label through touching rock voxels (faces, edges and corners).
-        while let Some((i, j, k)) = stack.pop() {
-            for c in 0..27 {
-                let (di, dj, dk) = (c % 3, (c / 3) % 3, c / 9);
-                let (a, b, cz) = (
-                    (i + di).wrapping_sub(1),
-                    (j + dj).wrapping_sub(1),
-                    (k + dk).wrapping_sub(1),
-                );
-                if a < n[0] && b < n[1] && cz < n[2] {
-                    let id = grid.idx(a, b, cz);
-                    if grid.label[id] == 2 {
-                        grid.label[id] = 1;
-                        stack.push((a, b, cz));
-                    }
-                }
-            }
-        }
-        if grid.label.iter().any(|&l| l == 2) {
-            Some(grid)
-        } else {
-            None
-        }
+            label,
+            remove,
+        })
     }
 
-    /// True when `p` lies in detached rock (and in no supported rock voxel around it).
+    /// True when `p` lies in rock that is removed (nearest node in the removal zone).
     #[inline]
     fn is_detached(&self, p: [f32; 3]) -> bool {
-        let f = [
-            (p[0] - self.origin[0]) / self.h,
-            (p[1] - self.origin[1]) / self.h,
-            (p[2] - self.origin[2]) / self.h,
-        ];
-        if f.iter().any(|&v| v < 0.0) {
-            return false;
-        }
-        let b = [f[0] as usize, f[1] as usize, f[2] as usize];
-        let mut detached = false;
-        for c in 0..8 {
-            let (i, j, k) = (b[0] + (c & 1), b[1] + ((c >> 1) & 1), b[2] + ((c >> 2) & 1));
-            if i >= self.n[0] || j >= self.n[1] || k >= self.n[2] {
-                continue;
+        let mut ijk = [0usize; 3];
+        for a in 0..3 {
+            let f = ((p[a] - self.origin[a]) / self.h).round();
+            if f < 0.0 || f as usize >= self.n[a] {
+                return false;
             }
-            match self.label[self.idx(i, j, k)] {
-                1 => return false,
-                2 => detached = true,
-                _ => {}
-            }
+            ijk[a] = f as usize;
         }
-        detached
+        self.remove[self.idx(ijk[0], ijk[1], ijk[2])]
     }
 
-    /// Volume of detached rock voxels (m^3), for diagnostics and tests.
+    /// Volume of removed rock nodes (m^3), for diagnostics and tests.
     fn detached_volume(&self) -> f32 {
-        self.label.iter().filter(|&&l| l == 2).count() as f32 * self.h.powi(3)
+        self.label
+            .iter()
+            .zip(&self.remove)
+            .filter(|(&l, &r)| l == support::DETACHED && r)
+            .count() as f32
+            * self.h.powi(3)
     }
 }
 
@@ -847,7 +841,8 @@ mod tests {
                 for k in 0..g.n[2] {
                     for j in 0..g.n[1] {
                         for i in 0..g.n[0] {
-                            if g.label[g.idx(i, j, k)] != 2 {
+                            let id = g.idx(i, j, k);
+                            if g.label[id] != 2 || !g.remove[id] {
                                 continue;
                             }
                             let p = [
