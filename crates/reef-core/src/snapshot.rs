@@ -29,7 +29,7 @@ use crate::world::ReefWorld;
 
 const MAGIC: &[u8; 4] = b"REEF";
 /// Version 1 only stored temperatures and a few cached fields and could not restore a world.
-pub const FORMAT_VERSION: u32 = 6;
+pub const FORMAT_VERSION: u32 = 7;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {

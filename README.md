@@ -30,8 +30,8 @@ CI runs `cargo test` on Ubuntu and Windows and the `verify` groups as parallel U
 ### 2. Run a 60-Day Nano Jaubert Simulation & Export SciVis Bundle
 
 ```bash
-# Default gentle Jaubert nano circulation (320 L/h) — cycles & grows 3-morphotype CCA
-cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --flow-lph 320 --days 60 --out outputs/demo
+# Default gentle Jaubert nano circulation (two pumps, 800 L/h in all) — cycles & grows 3-morphotype CCA
+cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --flow-lph 800 --days 60 --out outputs/demo
 
 # Stress-test breakdown regime (2200 L/h wavemaker — flushes O2 deep into sand bed)
 cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --flow-lph 2200 --days 60 --out outputs/high_flow

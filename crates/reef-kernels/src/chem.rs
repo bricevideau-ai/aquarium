@@ -91,6 +91,47 @@ pub fn co2_equilibrium_mol_m3(temp_c: f32, salinity_ppt: f32, pco2_uatm: f32) ->
     (k0_mol_l_atm * (pco2_uatm as f64) * 1e-3) as f32
 }
 
+/// Share of dissolved sulfide present as the volatile gas `H2S` (the rest is `HS-`), with the
+/// first dissociation constant of Millero (1995): about 9% at pH 7.5 and 2% at pH 8.2.
+#[inline]
+pub fn h2s_gas_fraction(ph: f32, temp_c: f32, salinity_ppt: f32) -> f32 {
+    let tk = temp_c + 273.15;
+    let ln_k1 = 225.838 + 0.3449 * salinity_ppt.max(0.0).sqrt()
+        - 0.0274 * salinity_ppt
+        - 13275.3 / tk
+        - 34.6435 * tk.ln();
+    let h = 10.0_f32.powf(-ph);
+    h / (h + ln_k1.exp())
+}
+
+/// Second-order rate constant (`m^3 / (mol s)`) of sulfide oxidation by dissolved oxygen in open
+/// seawater, without a biofilm (Millero et al. 1987). Half-life ~1 day in aerated seawater.
+#[inline]
+pub fn h2s_open_water_oxidation(ph: f32, temp_c: f32, salinity_ppt: f32) -> f32 {
+    let tk = temp_c + 273.15;
+    let s = salinity_ppt.max(0.0);
+    let ionic = 19.924 * s / (1000.0 - 1.005 * s);
+    let log_k = 10.50 + 0.16 * ph - 3000.0 / tk + 0.44 * ionic.sqrt(); // kg / (mol h)
+    10.0_f32.powf(log_k) * 1e-3 / 3600.0
+}
+
+/// Molecular diffusion coefficients (`m^2/s`) at 25.5 C, 35 ppt, in species order. Boudreau (1997)
+/// as tabulated in the R package `marelac`; alkalinity moves with bicarbonate, DOC is a guess for
+/// small organic molecules.
+pub const D_MOL: [f32; N_SPECIES] = [
+    2.25e-9, // O2
+    1.12e-9, // DIC (HCO3-)
+    1.12e-9, // TA (HCO3-)
+    0.76e-9, // Ca
+    0.67e-9, // Mg
+    1.86e-9, // TAN (NH4+)
+    1.75e-9, // NO2
+    1.80e-9, // NO3
+    0.58e-9, // PO4 (HPO4 2-)
+    0.70e-9, // DOC
+    1.61e-9, // H2S (HS-)
+];
+
 /// Fast, strictly monotone marine carbonate equilibrium solver (`f64` inner precision).
 ///
 /// Uses 6 safeguarded Newton-Raphson steps directly on `[H+]` (zero `powf` inside the loop,
@@ -204,7 +245,9 @@ impl Default for PoreReactionParams {
             v_nob_max: 1.8e-5,
             v_denit_max: 7.5e-6,
             v_srb_max: 9.0e-7,
-            k_h2s_ox: 0.030,
+            // Microbial oxidation in sand: top of the 320-320,000 /(mM yr) range used by sediment
+            // models (Krumins et al. 2013, Biogeosciences 10, 371)
+            k_h2s_ox: 0.010,
             k_arag_diss: 1.2e-6,
             has_aragonite: 1.0,
         }
@@ -462,5 +505,15 @@ mod tests {
             "Expected strictly anoxic high-DOC cell to generate H2S, got {}",
             c_anoxic[SP_H2S]
         );
+    }
+
+    #[test]
+    fn sulfide_speciation_and_oxidation_match_published_values() {
+        // pK1 6.50 at 25.5 C, 35 ppt: half of the sulfide is gas there, ~2% at pH 8.2
+        assert!((h2s_gas_fraction(6.50, 25.5, 35.0) - 0.5).abs() < 0.02);
+        assert!((0.015..0.025).contains(&h2s_gas_fraction(8.2, 25.5, 35.0)));
+        // Half-life of about a day in aerated seawater (0.21 mol O2/m^3)
+        let half_life_h = 2f32.ln() / (h2s_open_water_oxidation(8.1, 25.0, 35.0) * 0.21) / 3600.0;
+        assert!((18.0..36.0).contains(&half_life_h), "{half_life_h} h");
     }
 }

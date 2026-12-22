@@ -2,10 +2,10 @@
 
 use rayon::prelude::*;
 use reef_kernels::chem::{
-    co2_equilibrium_mol_m3, o2_saturation_mol_m3, solve_carbonate_system,
-    step_pore_reactions_substepped, PoreReactionParams, GUILD_AERO, GUILD_AOB, GUILD_DENIT,
-    GUILD_NOB, INDO_PACIFIC_BASELINE, N_GUILDS, N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_H2S, SP_MG,
-    SP_NO2, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
+    co2_equilibrium_mol_m3, h2s_gas_fraction, h2s_open_water_oxidation, o2_saturation_mol_m3,
+    solve_carbonate_system, step_pore_reactions_substepped, PoreReactionParams, D_MOL, GUILD_AERO,
+    GUILD_AOB, GUILD_DENIT, GUILD_NOB, INDO_PACIFIC_BASELINE, N_GUILDS, N_SPECIES, SP_CA, SP_DIC,
+    SP_DOC, SP_H2S, SP_MG, SP_NO2, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
 };
 use reef_kernels::scalar::{for_each_face, solve_sparse_m_matrix, MAX_OFFDIAG, MIN_FLUID_FRAC};
 
@@ -74,6 +74,7 @@ pub struct BulkChemTelemetry {
 
 /// Sparse M-matrix under assembly for the coupled water-column + sand transport solve:
 /// `diag` holds the outflow / conductance part of each row (the `V/dt` term is added per species).
+#[derive(Clone)]
 struct CoupledMatrix {
     diag: Vec<f64>,
     off_idx: Vec<[u32; MAX_OFFDIAG]>,
@@ -155,6 +156,8 @@ pub struct BulkChemState {
     /// but that the positivity-preserving implicit sinks could not supply (diagnostic; ~0 when
     /// uptake is not limited by availability).
     pub exchange_defect_mol: [f64; N_SPECIES],
+    /// Hydrogen sulfide that has left through the water surface so far (`mol`).
+    pub cumulative_h2s_to_air_mol: f64,
     pub reaction_params: PoreReactionParams,
 }
 
@@ -222,6 +225,7 @@ impl BulkChemState {
             rock_guilds,
             input_cfg: BiogeochemInputConfig::default(),
             exchange_defect_mol: [0.0; N_SPECIES],
+            cumulative_h2s_to_air_mol: 0.0,
             reaction_params: PoreReactionParams::default(),
         }
     }
@@ -441,7 +445,8 @@ impl BulkChemState {
                 let h2s = self.conc[SP_H2S * n_bulk + i];
                 let o2 = self.conc[SP_O2 * n_bulk + i];
                 if h2s > 1e-6 && o2 > 1e-6 {
-                    let r_ox = (0.02 * h2s * o2)
+                    let k_ox = h2s_open_water_oxidation(self.ph[i], bulk_temp_c[i], salinity_ppt);
+                    let r_ox = (k_ox * h2s * o2)
                         .min(h2s * 0.5 / dt_s)
                         .min(o2 * 0.25 / dt_s);
                     source_rates[SP_H2S * n_bulk + i] -= r_ox;
@@ -451,7 +456,8 @@ impl BulkChemState {
             }
         }
 
-        // 2c. Air-Water Gas Exchange (O2 & CO2) at top fluid layer driven by surface agitation
+        // 2c. Air-Water Gas Exchange (O2, CO2 & H2S) at top fluid layer driven by surface agitation
+        let mut h2s_to_air = vec![0.0_f64; n_bulk]; // m^3/s, implicit first-order loss
         for iz in 0..nz {
             for ix in 0..nx {
                 let idx = idx_3d(ix, ny - 1, iz, nx, ny);
@@ -463,7 +469,15 @@ impl BulkChemState {
                 let agit = flow.surface_agitation_ms[col];
                 // Surface piston velocity k_L (m/s): stagnant ~1.5e-5, agitated ~1.5e-4 m/s
                 let k_l_o2 = (1.8e-5_f32 + 1.6e-3 * agit).clamp(1.5e-5, 4.0e-4);
-                let k_l_co2 = k_l_o2 * 0.90;
+                // Other gases follow the square root of their diffusivity
+                let k_l_co2 = k_l_o2 * 0.94;
+                let k_l_h2s = k_l_o2 * 0.88;
+                // Only molecular H2S can leave, not HS-. Room air holds none, and it is soluble
+                // enough only for the water side to limit the flux.
+                h2s_to_air[idx] = (k_l_h2s
+                    * h2s_gas_fraction(self.ph[idx], bulk_temp_c[idx], salinity_ppt)
+                    * dx
+                    * dx) as f64;
                 let t_s = bulk_temp_c[idx];
                 let o2_sat = o2_saturation_mol_m3(t_s, salinity_ppt);
                 let co2_eq =
@@ -481,9 +495,8 @@ impl BulkChemState {
                 // CO2 air-water gas exchange adjusts DIC toward atmospheric pCO2 equilibrium at constant TA.
                 let co2_now = self.co2_aq[idx];
                 let alpha_col_co2 = 1.0 - (-(k_l_co2 / col_depth) * dt_s).exp();
-                let d_dic_co2 =
-                    (alpha_col_co2 * (co2_eq - co2_now) * 8.5 * (col_depth / (ff * dx)))
-                        .clamp(-0.45, 0.45);
+                let d_dic_co2 = (alpha_col_co2 * (co2_eq - co2_now) * (col_depth / (ff * dx)))
+                    .clamp(-0.45, 0.45);
                 source_rates[SP_DIC * n_bulk + idx] += d_dic_co2 / dt_s;
             }
         }
@@ -507,7 +520,7 @@ impl BulkChemState {
         let n_layers = sd.total_layers();
         let n_sand = sd.len();
         let n_tot = n_bulk + n_sand;
-        let cond = sand.transport_conductances(baked, bed, darcy);
+        let mixing = sand.porewater_mixing(baked, bed, darcy, &flow.bed_shear_pa);
 
         let mut vol = vec![0.0_f64; n_tot]; // 0 = closed cell (identity row)
         let mut m = CoupledMatrix::new(n_tot);
@@ -557,7 +570,6 @@ impl BulkChemState {
                     if k + 1 < n_layers {
                         let sj = n_bulk + idx_sand(ix, k + 1, iz, snx, snz);
                         m.flow(si, sj, darcy.q_up[s_loc] as f64);
-                        m.conduct(si, sj, cond.g_up[s_loc]);
                     } else {
                         // Exchange with the water cell above this sand column
                         let col = idx_2d(ix, iz, snx);
@@ -566,16 +578,38 @@ impl BulkChemState {
                             continue;
                         }
                         m.flow(si, bi, darcy.q_top[col] as f64);
-                        m.conduct(si, bi, cond.g_top[col]);
                     }
                 }
             }
         }
-        let CoupledMatrix {
-            diag: base_diag,
-            off_idx,
-            off_val,
-        } = m;
+        // Mixing and molecular diffusion through the porewater, for one solute
+        let diffuse = |m: &mut CoupledMatrix, d_mol: f32| {
+            for k in 0..n_layers {
+                for iz in 0..snz {
+                    for ix in 0..snx {
+                        let i = idx_sand(ix, k, iz, snx, snz);
+                        if ix + 1 < snx {
+                            let j = idx_sand(ix + 1, k, iz, snx, snz);
+                            m.conduct(n_bulk + i, n_bulk + j, mixing.side(k, i, j, d_mol));
+                        }
+                        if iz + 1 < snz {
+                            let j = idx_sand(ix, k, iz + 1, snx, snz);
+                            m.conduct(n_bulk + i, n_bulk + j, mixing.side(k, i, j, d_mol));
+                        }
+                        if k + 1 < n_layers {
+                            let j = idx_sand(ix, k + 1, iz, snx, snz);
+                            m.conduct(n_bulk + i, n_bulk + j, mixing.up(k, i, j, d_mol));
+                            continue;
+                        }
+                        let col = idx_2d(ix, iz, snx);
+                        let (bi, open) = (darcy.top_bulk_idx[col], baked.sand_open_fraction[col]);
+                        if vol[bi] > 0.0 && open > 0.05 {
+                            m.conduct(n_bulk + i, bi, mixing.top(k, i, open, d_mol));
+                        }
+                    }
+                }
+            }
+        };
 
         let mut next_conc = self.conc.clone();
         let mut next_sand = sand.conc.clone();
@@ -583,6 +617,8 @@ impl BulkChemState {
             .into_par_iter()
             .map(|sp| {
                 let off = sp * n_bulk;
+                let mut m = m.clone();
+                diffuse(&mut m, D_MOL[sp]);
                 let mut diag = vec![1.0_f64; n_tot];
                 let mut rhs = vec![0.0_f64; n_tot];
                 let mut x = vec![0.0_f64; n_tot];
@@ -599,14 +635,17 @@ impl BulkChemState {
                     } else {
                         (sand.conc[sp * n_sand + (i - n_bulk)] as f64, 0.0, 0.0)
                     };
-                    diag[i] = vol[i] / dt_s as f64 + base_diag[i] + sink;
+                    diag[i] = vol[i] / dt_s as f64 + m.diag[i] + sink;
+                    if sp == SP_H2S && i < n_bulk {
+                        diag[i] += h2s_to_air[i];
+                    }
                     rhs[i] = vol[i] * (c_old / dt_s as f64 + s_rate);
                     x[i] = c_old;
                 }
                 let _stats = solve_sparse_m_matrix(
                     &diag,
-                    &off_idx,
-                    &off_val,
+                    &m.off_idx,
+                    &m.off_val,
                     &rhs,
                     &mut x,
                     IMPLICIT_MAX_SWEEPS,
@@ -638,6 +677,9 @@ impl BulkChemState {
         }
         sand.conc = next_sand;
         self.conc = next_conc;
+        for (g, c) in h2s_to_air.iter().zip(&self.conc[SP_H2S * n_bulk..]) {
+            self.cumulative_h2s_to_air_mol += g * *c as f64 * dt_s as f64;
+        }
 
         // 4. Recompute derived carbonate equilibrium (pH, Omega_arag, CO2*) across open water cells
         let ph_omega_co2: Vec<(f32, f32, f32)> = (0..n_bulk)

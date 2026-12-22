@@ -8,9 +8,7 @@ use std::time::Instant;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
-use reef_core::{
-    FlowSolveOptions, LightSolveOptions, PumpConfig, ReefWorld, TankConfig, WaterLevelMode,
-};
+use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig, WaterLevelMode};
 use reef_procgen::{AquascapeConfig, AquascapePreset, RockAttachment};
 use reef_vis::export_vtk_bundle;
 
@@ -84,8 +82,8 @@ enum Commands {
         preset: CliPreset,
         #[arg(long, default_value_t = 42)]
         seed: u64,
-        /// Pump volumetric flow rate in L/h (gentle Jaubert nano default ~320 L/h; stress-test up to 2500 L/h).
-        #[arg(long, default_value_t = 320.0)]
+        /// Combined flow of the pumps in L/h (default 800 L/h, 8.3 tank volumes per hour; stress-test up to 2500 L/h).
+        #[arg(long, default_value_t = 800.0)]
         flow_lph: f32,
         /// Simulated duration in days (default 30 days for Phase 2 cycling & CCA growth).
         #[arg(long, default_value_t = 30.0)]
@@ -154,10 +152,7 @@ fn run_simulation(
         aquascape,
         ..Default::default()
     };
-    cfg.pumps = vec![PumpConfig {
-        flow_rate_lph: flow_lph,
-        ..PumpConfig::default_jaubert_nano()
-    }];
+    cfg.set_total_flow_lph(flow_lph);
     if open_evaporation {
         cfg.thermal.water_level_mode = WaterLevelMode::OpenEvaporation;
     }
@@ -367,12 +362,8 @@ fn run_verification(group: VerifyGroup) {
         verify_presets();
     }
 
-    let flow_opts = FlowSolveOptions {
-        coarse_steps: 1400,
-        warmup_steps: 250,
-        average_steps: 80,
-        ..Default::default()
-    };
+    // The bed scenarios need the pressure on the sand to have settled, so no shortened solve
+    let flow_opts = FlowSolveOptions::default();
     let light_opts = LightSolveOptions {
         direct_samples: 12,
         bounce_samples: 16,
@@ -428,10 +419,12 @@ fn verify_presets() {
 }
 
 fn verify_jaubert(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
-    // 2. Healthy 60-day Jaubert startup (320 L/h gentle nano flow)
+    // 2. Healthy 60-day Jaubert startup (default pumps)
     // 3. Aggressive downward flow breakdown (2200 L/h aimed downward -> flushes O2 into sand bed!)
     let mut cfg_blast = TankConfig::default();
+    cfg_blast.pumps.truncate(1);
     cfg_blast.pumps[0].flow_rate_lph = 2200.0;
+    cfg_blast.pumps[0].nozzle_radius_m = 0.015; // a pump this big has a wider outlet
     cfg_blast.pumps[0].aim_dir = [0.75, -0.58, 0.32];
     let ((mut w_healthy, t_healthy), (w_blast, t_blast)) = std::thread::scope(|sc| {
         let h = sc.spawn(move || {
@@ -521,7 +514,7 @@ fn verify_clogged(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
     // 4. Fine clogged sand + organic overload -> strictly anoxic H2S breakdown sentinel!
     let mut cfg_clogged = TankConfig::default();
     cfg_clogged.bed.grain_diameter_mm = 0.35; // fine sand -> ~100x lower permeability!
-    cfg_clogged.pumps[0].flow_rate_lph = 120.0;
+    cfg_clogged.set_total_flow_lph(120.0);
     let (_, t_clogged) = run_scenario(cfg_clogged, 35.0, flow_opts, light_opts, |w| {
         w.bulk_chem.input_cfg.ambient_doc_mol_per_day = 0.045; // organic overload
     });
@@ -549,7 +542,7 @@ fn verify_ecology(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
     cfg_grazed.cleanup_crew.cerith_count = 6;
 
     let mut cfg_stagnant = TankConfig::default();
-    cfg_stagnant.pumps[0].flow_rate_lph = 70.0;
+    cfg_stagnant.set_total_flow_lph(70.0);
     cfg_stagnant.feeding.daily_feed_grams = 0.45;
     cfg_stagnant.cleanup_crew.trochus_count = 0;
     cfg_stagnant.cleanup_crew.cerith_count = 0;

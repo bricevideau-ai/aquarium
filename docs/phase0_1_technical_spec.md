@@ -97,7 +97,7 @@ pub enum PatchMaterial {
 ### Configuration Structs (`tank.toml` / Serde)
 - **`AquascapeConfig`**: `seed: u64`, `preset: AquascapePreset` (`CentralBommie`, `TwinIslandCanyon`, `ReefSlopeLedge`), `max_sand_coverage: f32` (default `0.35`), `pieces: Vec<RockPiece>` (auto-populated from preset, later editable manually!).
 - **`JaubertBedConfig`**: `plenum_height_m: f32` (`0.02`), `sand_mean_depth_m: f32` (`0.09`), `grain_diameter_mm: f32` (`3.5`), `porosity: f32` (`0.42`), `mid_screen_depth_m: Option<f32>` (`None`).
-- **`PumpConfig`** (1–2 pumps): `pos`, `aim_dir`, `flow_rate_lph` (`50.0..2500.0`, default single gentle nano pump `320.0 L/h` aimed gently across upper rockwork), `nozzle_radius_m` (`0.012`), `cone_half_angle_deg` (`18.0`), `power_w` (`4.5`), `schedule: PumpSchedule` (`Steady` or `Pulse`).
+- **`PumpConfig`** (1–2 pumps): `pos`, `aim_dir`, `flow_rate_lph` (`50.0..2500.0`, default two pumps of `400.0 L/h` crossing above the rockwork), `nozzle_radius_m` (`0.006`), `cone_half_angle_deg` (`20.0`), `power_w` (`4.5`), `schedule: PumpSchedule` (`Steady` or `Pulse`).
 - **`LightFixtureConfig`**: `mount_y_m` (`0.55`), `rect_size_xz`, `beam_half_angle_deg` (`50.0`), `peak_photon_flux_5band: [f32; 5]`, `photoperiod` (sunrise/midday/sunset/moonlight curve).
 - **`ThermalEvapConfig`**: `heater_pos`, `heater_power_w` (`75.0`), `target_temp_c` (`25.5`), `hysteresis_c` (`0.2`), `room_temp_c` (`21.5`), `room_rh` (`0.50`), `water_level_mode: WaterLevelMode` (`IdealAutoTopOff` default | `OpenEvaporation`).
 - **`GlassAlgaePolicy`**: `{ front, back, left, right: PanePolicy }` (`Back = Natural`, viewing panes `Front/Left/Right = Cleaned` by default).
@@ -145,8 +145,7 @@ pub struct RockPiece {
 Because our pump flow spans a `50×` range (gentle Jaubert nano → aggressive wavemaker breakdown), we compute $\Delta t_{\text{lbm}}$ automatically per flow solve to keep the lattice Mach number strictly incompressible ($u_{\text{lat,max}} \approx 0.06 \ll c_s = 0.577$):
 - Peak physical jet speed from pump flow $Q$ (`m³/s`) and nozzle area $A$:
   $$U_{\text{phys}} = \max\!\left(\frac{Q}{A},\; 0.05\text{ m/s}\right), \qquad \Delta t_{\text{lbm}} = 0.06 \cdot \frac{\Delta x}{U_{\text{phys}}}$$
-  - At gentle nano `320 L/h` (`A ≈ 4.5 cm²`): $U_{\text{phys}} \approx 0.20\text{ m/s} \implies \Delta t \approx 3.0\text{ ms}$.
-  - At stress-test `2000 L/h`: $U_{\text{phys}} \approx 0.65\text{ m/s} \implies \Delta t \approx 0.92\text{ ms}$.
+  - Jets narrower than the grid are spread over `1.2 Δx` at the same thrust $\rho Q U$, and $U_{\text{phys}}$ is the speed of that wider jet.
 - Physical seawater viscosity at `25.5 °C, 35 ppt`: $\nu_0 = 9.2 \times 10^{-7}\text{ m}^2/\text{s}$.
 
 ### Regularized Collision + Smagorinsky LES Kernel (`reef-kernels`)

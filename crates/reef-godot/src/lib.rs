@@ -9,8 +9,8 @@ use godot::prelude::*;
 
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
 use reef_core::{
-    FlowSolveOptions, GlassAlgaePolicy, LightSolveOptions, PanePolicy, PumpConfig, ReefWorld,
-    SnailSpecies, TankConfig, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE,
+    FlowSolveOptions, GlassAlgaePolicy, LightSolveOptions, PanePolicy, ReefWorld, SnailSpecies,
+    TankConfig, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE,
 };
 use reef_kernels::chem::{SP_H2S, SP_NO3, SP_O2};
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
@@ -92,10 +92,7 @@ impl ReefController {
             pit_full_depth_mm: rock_attachment_mm.z,
         }
         .clamped();
-        cfg.pumps = vec![PumpConfig {
-            flow_rate_lph: flow_lph.clamp(0.0, 3000.0),
-            ..PumpConfig::default_jaubert_nano()
-        }];
+        cfg.set_total_flow_lph(flow_lph.clamp(0.0, 3000.0));
         if clean_all_glass {
             cfg.glass_algae_policy = GlassAlgaePolicy {
                 front: PanePolicy::Cleaned,
@@ -106,9 +103,9 @@ impl ReefController {
         }
 
         let flow_opts = FlowSolveOptions {
-            coarse_steps: 2200,
+            coarse_steps: 9000,
             warmup_steps: 380,
-            average_steps: 120,
+            average_steps: 200,
             ..Default::default()
         };
         let light_opts = LightSolveOptions {
@@ -137,9 +134,9 @@ impl ReefController {
             return GString::from("No tank initialized");
         }
         let flow_opts = FlowSolveOptions {
-            coarse_steps: 2200,
+            coarse_steps: 9000,
             warmup_steps: 380,
-            average_steps: 120,
+            average_steps: 200,
             ..Default::default()
         };
         self.sim.submit(Job::SetPumpFlow {
@@ -453,10 +450,7 @@ impl ReefController {
         d.set("feed_g_per_day", cfg.feeding.daily_feed_grams);
         d.set("trochus", cfg.cleanup_crew.trochus_count as i64);
         d.set("cerith", cfg.cleanup_crew.cerith_count as i64);
-        d.set(
-            "flow_lph",
-            cfg.pumps.first().map(|p| p.flow_rate_lph).unwrap_or(0.0),
-        );
+        d.set("flow_lph", cfg.total_flow_lph());
         let preset = match cfg.aquascape.preset {
             AquascapePreset::TwinIslandCanyon => 1,
             AquascapePreset::ReefSlopeLedge => 2,
@@ -1323,13 +1317,18 @@ impl ReefController {
                 Color::from_rgb(0.18, 0.72, 0.88),
                 hw_uv,
             );
-            // Magnetic mount stem to left wall
+            // Magnetic mount stem to the nearer end wall
+            let wall_x = if p[0] < 0.5 * tank.length_x {
+                0.002
+            } else {
+                tank.length_x - 0.002
+            };
             push_cylinder_uv(
                 &mut verts,
                 &mut norms,
                 &mut colors,
                 &mut uvs,
-                [0.002, p[1], p[2]],
+                [wall_x, p[1], p[2]],
                 [p[0] - d[0] * 0.015, p[1], p[2]],
                 0.006,
                 Color::from_rgb(0.08, 0.09, 0.11),
@@ -2170,14 +2169,9 @@ fn push_cylinder_uv(
 }
 
 fn format_summary(world: &ReefWorld) -> String {
-    let flow_lph = world
-        .config
-        .pumps
-        .first()
-        .map(|p| p.flow_rate_lph)
-        .unwrap_or(0.0);
+    let flow_lph = world.config.total_flow_lph();
     format!(
-        "Preset: {:?} | Seed: {} | Pump: {:.0} L/h\nOpen Sand: {:.1}% | Patches: {} | Rock PAR: {:.1} | Sand PAR: {:.1}\nFlow Mean: {:.3} m/s | Max: {:.3} m/s | Bed dP: {:.3} Pa | Darcy: {:.1e} m/s",
+        "Preset: {:?} | Seed: {} | Pumps: {:.0} L/h\nOpen Sand: {:.1}% | Patches: {} | Rock PAR: {:.1} | Sand PAR: {:.1}\nFlow Mean: {:.3} m/s | Max: {:.3} m/s | Bed dP: {:.3} Pa | Darcy: {:.1e} m/s",
         world.config.aquascape.preset,
         world.config.aquascape.seed,
         flow_lph,

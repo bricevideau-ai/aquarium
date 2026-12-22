@@ -59,9 +59,10 @@ pub struct PumpConfig {
     pub position: [f32; 3],
     /// Aim direction (normalized internally).
     pub aim_dir: [f32; 3],
-    /// Volumetric flow rate in liters/hour (`50..2500+`; Jaubert nano default ~320 L/h).
+    /// Volumetric flow rate in liters/hour (`50..2500+`).
     pub flow_rate_lph: f32,
-    /// Nozzle exit radius in meters (default 1.2 cm).
+    /// Nozzle exit radius in meters. With the flow rate it sets the jet's thrust `rho Q^2 / A`,
+    /// which is what stirs the tank: small powerheads have outlets under 1/2 inch.
     pub nozzle_radius_m: f32,
     /// Jet cone half-angle in degrees.
     pub cone_half_angle_deg: f32,
@@ -71,20 +72,40 @@ pub struct PumpConfig {
 }
 
 impl PumpConfig {
-    /// Gentle Jaubert nano circulation pump (~320 L/h, ~4.2x net water turnover/hr),
-    /// mounted high on the left wall aimed gently across the upper rockwork to preserve
-    /// the hypoxic/anoxic denitrification gradient in the deep sand bed.
+    /// One 400 L/h powerhead of the default pair, high on the left wall near the back, aimed
+    /// slightly up and diagonally across the tank, over the rock.
     pub fn default_jaubert_nano() -> Self {
         Self {
             name: "nano-left".to_string(),
-            position: [0.045, 0.295, 0.12],
-            aim_dir: [0.95, -0.05, 0.30],
-            flow_rate_lph: 320.0,
-            nozzle_radius_m: 0.015,
+            position: [0.045, 0.31, 0.06],
+            aim_dir: [0.80, 0.08, 0.55],
+            flow_rate_lph: 400.0,
+            nozzle_radius_m: 0.006,
             cone_half_angle_deg: 20.0,
             power_w: 4.5,
             schedule: PumpSchedule::Steady,
         }
+    }
+
+    /// Default circulation: two 400 L/h powerheads in the two back corners (800 L/h, 8.3x the 96 L
+    /// tank per hour; 5-10x is the usual advice for Jaubert tanks), whose jets run to the opposite front
+    /// corners and cross in an X above the rock. They point slightly up, never at the rock, the
+    /// sand or each other.
+    pub fn default_pair() -> Vec<Self> {
+        let left = Self::default_jaubert_nano();
+        let right = Self {
+            name: "nano-right".to_string(),
+            position: [0.555, 0.31, 0.06],
+            aim_dir: [-0.80, 0.08, 0.55],
+            ..left.clone()
+        };
+        vec![left, right]
+    }
+
+    /// Mean water speed through the outlet (`m/s`).
+    pub fn outlet_speed_ms(&self) -> f32 {
+        let r = self.nozzle_radius_m.max(0.004);
+        self.flow_rate_lph.max(0.0) / 3_600_000.0 / (std::f32::consts::PI * r * r)
     }
 
     pub fn normalized_dir(&self) -> [f32; 3] {
@@ -286,13 +307,32 @@ impl Default for TankConfig {
             dimensions: TankDimensions::default(),
             bed: JaubertBedConfig::default(),
             aquascape: AquascapeConfig::default(),
-            pumps: vec![PumpConfig::default_jaubert_nano()],
+            pumps: PumpConfig::default_pair(),
             light: LightFixtureConfig::default(),
             thermal: ThermalEvapConfig::default(),
             glass_algae_policy: GlassAlgaePolicy::default(),
             feeding: FeedingConfig::default(),
             cleanup_crew: CleanupCrewConfig::default(),
             wavebox: None,
+        }
+    }
+}
+
+impl TankConfig {
+    /// Combined flow of all pumps (`L/h`).
+    pub fn total_flow_lph(&self) -> f32 {
+        self.pumps.iter().map(|p| p.flow_rate_lph).sum()
+    }
+
+    /// Scale the pumps to a combined flow of `lph`, keeping their shares (equal if all are off).
+    pub fn set_total_flow_lph(&mut self, lph: f32) {
+        let (total, n) = (self.total_flow_lph(), self.pumps.len().max(1) as f32);
+        for p in &mut self.pumps {
+            p.flow_rate_lph = if total > 0.0 {
+                p.flow_rate_lph / total * lph.max(0.0)
+            } else {
+                lph.max(0.0) / n
+            };
         }
     }
 }
