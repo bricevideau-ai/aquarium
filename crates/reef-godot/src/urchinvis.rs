@@ -5,12 +5,13 @@ use godot::classes::{ArrayMesh, Image, MultiMesh};
 use godot::prelude::*;
 use reef_core::ReefWorld;
 use reef_kernels::sdf_math::hash_u32;
+use reef_procgen::proc_mesh::smoothstep;
 
 use crate::{cross3, normalize3};
 
 /// Pixel of the trail image (m), and how long the glass takes to grow over again (days).
 const PIXEL_M: f32 = 0.002;
-const REGROWN_DAYS: f32 = 35.0;
+const REGROWN_DAYS: f32 = 60.0;
 
 pub fn mesh() -> Gd<ArrayMesh> {
     let mut mesh = ArrayMesh::new_gd();
@@ -51,7 +52,7 @@ pub fn place(world: Option<&ReefWorld>, mm: &mut Gd<MultiMesh>) {
         // White, orange-tipped and orange animals occur side by side
         let orange = [0.45, 0.0, 0.95, 0.25][(h % 4) as usize];
         // Young ones have longer spines for their size; the feet search about in the dark
-        let spines = 1.45 - 0.5 * ((d - 0.02) / 0.05).clamp(0.0, 1.0);
+        let spines = 1.25 - 0.3 * ((d - 0.02) / 0.05).clamp(0.0, 1.0);
         let random = ((h >> 8) & 0xff) as f32 / 255.0;
         mm.set_instance_custom_data(
             i as i32,
@@ -118,7 +119,7 @@ impl TrailMask {
         any.then_some(Self { nx, ny, bare })
     }
 
-    /// Bare share of the 2 cm patch of glass around `(x, y)`.
+    /// Share of the 2 cm patch of glass around `(x, y)` that is drawn bare (as `reef_surface`).
     pub fn share(&self, x: f32, y: f32) -> f32 {
         let range = |c: f32, n: usize| {
             let lo = ((c - 0.01) / PIXEL_M).round().max(0.0) as usize;
@@ -127,7 +128,7 @@ impl TrailMask {
         let (mut sum, mut count) = (0.0, 0.0);
         for iy in range(y, self.ny) {
             for ix in range(x, self.nx) {
-                sum += self.bare[iy * self.nx + ix];
+                sum += smoothstep(0.05, 0.55, self.bare[iy * self.nx + ix]);
                 count += 1.0;
             }
         }

@@ -84,7 +84,7 @@ const CCA_CACO3: f32 = 0.38;
 const G_PER_MOL_C: f32 = 32.0;
 
 /// Trail points older than this are forgotten (days).
-const TRAIL_DAYS: f32 = 40.0;
+const TRAIL_DAYS: f32 = 60.0;
 
 /// A bare spot left behind.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -359,7 +359,6 @@ impl UrchinState {
         let activity = NIGHT + (DAY - NIGHT) * light_mult.clamp(0.0, 1.0);
         // A full urchin sits still for most of the time
         let restless = 1.0 - 0.8 * u.fullness();
-        let p = &tank.baked.patches;
         // A hungry urchin fills its gut in a few hours
         let mut bite_g = 4.0 * u.intake_g_day() * activity * days;
 
@@ -396,14 +395,14 @@ impl UrchinState {
             if !walk || u.walk_left_m <= 0.0 {
                 break;
             }
-            let from = u.patch_idx;
+            let (from, start) = (u.patch_idx, u.pos);
             let next = self.pick_next(u, others, tank.baked);
             if next == from {
                 u.walk_left_m = 0.0;
                 break;
             }
             step_to(u, next, tank.baked);
-            u.walk_left_m -= dist([p.pos_x[from], p.pos_y[from], p.pos_z[from]], u.pos);
+            u.walk_left_m -= dist(start, u.pos).max(0.001);
         }
     }
 
@@ -480,8 +479,7 @@ impl UrchinState {
             radius_m: half,
             day,
         };
-        let on_sand = PatchMaterial::from_u8(p.material[u.patch_idx]) == PatchMaterial::SandTop;
-        if !on_sand
+        if food.c > 0.0
             && self
                 .trail
                 .last()
@@ -699,13 +697,13 @@ impl UrchinState {
                 continue;
             }
             let p = &baked.patches;
-            let at = |i: usize| [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
             let facing = |i: usize| [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
-            let len = dist(at(a), at(b)).max(0.002);
+            let (pa, pb) = (crossing(u, a, baked), crossing(u, b, baked));
+            let len = dist(pa, pb).max(0.002);
             let speed = GLIDE_M_S * u.size_factor() * (1.0 - 0.8 * u.fullness());
             u.edge_progress = (u.edge_progress + speed * dt / len).min(1.0);
             let t = u.edge_progress;
-            let (pa, pb, na, nb) = (at(a), at(b), facing(a), facing(b));
+            let (na, nb) = (facing(a), facing(b));
             u.pos = std::array::from_fn(|k| pa[k] + (pb[k] - pa[k]) * t);
             // It rides over bumps rather than following each of them
             let ease = (speed * dt / (0.35 * u.diameter_m)).min(1.0);
@@ -744,9 +742,34 @@ impl UrchinState {
     }
 }
 
+/// Where urchin `u` crosses patch `i`: on the coarse, regular patches of the glass anywhere around
+/// the middle, so that its path wanders instead of following the grid.
+fn crossing(u: &Urchin, i: usize, baked: &BakedAquascape) -> [f32; 3] {
+    let p = &baked.patches;
+    let mut q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+    if matches!(
+        PatchMaterial::from_u8(p.material[i]),
+        PatchMaterial::LiveRock | PatchMaterial::SandTop
+    ) {
+        return q;
+    }
+    let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+    let side = tangent(n, [1.0, 0.0, 1.0]);
+    let up = cross(n, side);
+    let h = hash_u32(i as u32 ^ u.id.wrapping_mul(0x9e37_79b9));
+    let reach = 0.8 * p.area_m2[i].sqrt();
+    let a = reach * ((h & 0xffff) as f32 / 65_535.0 - 0.5);
+    let b = reach * ((h >> 16) as f32 / 65_535.0 - 0.5);
+    for k in 0..3 {
+        q[k] += a * side[k] + b * up[k];
+    }
+    q[1] = q[1].min(baked.field.tank.water_surface_y - 0.5 * u.diameter_m);
+    q
+}
+
 fn step_to(u: &mut Urchin, next: usize, baked: &BakedAquascape) {
     let p = &baked.patches;
-    let to = [p.pos_x[next], p.pos_y[next], p.pos_z[next]];
+    let to = crossing(u, next, baked);
     let dir: [f32; 3] = std::array::from_fn(|k| to[k] - u.pos[k]);
     u.last_patch_idx = u.patch_idx;
     u.patch_idx = next;

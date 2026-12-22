@@ -121,7 +121,7 @@ pub fn urchin_mesh(seed: u64) -> ProcMesh {
     grid_indices(&mut m, 0, ROWS, COLS, true);
 
     // Rows of spines from just around the anus to the rim of the mouth
-    let mut phi = 0.16_f32;
+    let mut phi = 0.11_f32;
     let mut row = 0;
     while phi < 2.55 {
         let r = 0.5 * phi.sin().powf(0.88);
@@ -143,12 +143,12 @@ pub fn urchin_mesh(seed: u64) -> ProcMesh {
                     ],
                 ));
                 let side = smoothstep(0.1, 1.2, phi) * (1.0 - 0.35 * smoothstep(1.7, 2.5, phi));
-                let mut len = SPINE * lerp(0.55, 1.0, side) * rng.range(0.78, 1.15);
+                let mut len = SPINE * lerp(0.65, 1.0, side) * rng.range(0.78, 1.15);
                 // Under the test they stop at the ground
                 if dir[1] < -0.05 {
                     len = len.min((p[1] - 0.004) / -dir[1]);
                 }
-                let w = 0.0062 * rng.range(0.85, 1.15);
+                let w = 0.0080 * rng.range(0.85, 1.15);
                 organ(
                     &mut m,
                     add(p, scale3(nrm, -0.003)),

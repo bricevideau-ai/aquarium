@@ -527,7 +527,8 @@ void fragment() {
 			vec2 gp = wp.xy;
 			// The edge of a scraped trail is ragged; what grows back starts from small spots
 			vec2 rag = vec2(noise3(vec3(gp * 420.0, 9.1)), noise3(vec3(gp * 420.0, 3.3))) - 0.5;
-			float grown = 1.0 - texture(grazed_glass, (gp + rag * 0.003) / vec2(0.60, water_surface_y)).r;
+			float bare = texture(grazed_glass, (gp + rag * 0.003) / vec2(0.60, water_surface_y)).r;
+			float grown = 1.0 - smoothstep(0.05, 0.55, bare);
 			cca_tot *= grown;
 			vec2 gwarp = vec2(fbm3(vec3(gp * 24.0, 1.3)), fbm3(vec3(gp * 24.0, 5.7))) * 0.16;
 
@@ -547,6 +548,7 @@ void fragment() {
 			float cov_med = smoothstep(-0.020, 0.022, m_med);
 			float cov_sml = smoothstep(-0.024, 0.024, m_sml);
 			float spot_mask = clamp(max(cov_big, max(cov_med, cov_sml * 0.92)), 0.0, 1.0);
+			spot_mask *= smoothstep(0.02, 0.15, grown);
 
 			float rim_outer = clamp(
 				exp(-abs(m_big) * 34.0) * step(0.04, rad_big) +

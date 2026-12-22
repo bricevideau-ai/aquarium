@@ -189,3 +189,33 @@ fn urchins_are_saved_and_taken_out() {
     w.step_seconds(3600.0);
     assert!(w.urchins.trail.is_empty());
 }
+
+/// In real time the viewer walks them a fraction of a millimetre per second, and the simulation
+/// takes over from there.
+#[test]
+fn urchins_glide_in_real_time() {
+    let mut w = fast_world();
+    w.set_urchins(1);
+    w.step_seconds(3600.0);
+    let mut view = w.clone();
+    let mut last = view.urchins.urchins[0].pos;
+    let mut walked = 0.0;
+    for _ in 0..20 * 120 {
+        view.advance_snails_visual(0.05);
+        let u = &view.urchins.urchins[0];
+        let d: f32 = (0..3).map(|k| (u.pos[k] - last[k]).powi(2)).sum();
+        assert!(d.sqrt() < 0.001, "jumped {} m", d.sqrt());
+        let up: f32 = u.normal.iter().map(|x| x * x).sum();
+        assert!((up - 1.0).abs() < 1e-3);
+        walked += d.sqrt();
+        last = u.pos;
+    }
+    assert!(
+        (0.005..0.08).contains(&walked),
+        "walked {walked} m in 2 min"
+    );
+    w.urchins.adopt_motion(&view.urchins.urchins);
+    assert_eq!(w.urchins.urchins[0].pos, last);
+    w.step_seconds(60.0);
+    assert!(w.urchins.telemetry().alive == 1);
+}
