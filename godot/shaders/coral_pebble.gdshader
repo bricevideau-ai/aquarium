@@ -12,6 +12,7 @@ uniform float glass_deep_floor : hint_range(0.0, 1.0) = 0.12;
 
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/caustic_light.gdshaderinc"
+#include "res://shaders/section_cut.gdshaderinc"
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -121,6 +122,10 @@ void vertex() {
 	v_world_norm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	v_color = COLOR.rgb;
 	v_eco = INSTANCE_CUSTOM;
+	// Whole grains go or stay, so the cut edge looks like loose sand
+	if (section_removed(MODEL_MATRIX[3].xyz)) {
+		VERTEX = vec3(0.0);
+	}
 }
 
 void fragment() {

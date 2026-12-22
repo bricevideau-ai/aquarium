@@ -4,6 +4,7 @@ render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
 uniform float intensity : hint_range(0.0, 1.0) = 0.16;
 
 #include "res://shaders/water_common.gdshaderinc"
+#include "res://shaders/section_cut.gdshaderinc"
 
 varying vec2 v_uv;
 varying vec3 v_world_pos;
@@ -14,6 +15,9 @@ void vertex() {
 }
 
 void fragment() {
+	if (section_removed(v_world_pos)) {
+		discard;
+	}
 	// Soft animated volumetric light shafts streaming downward from the overhead reef LED
 	float shaft1 = 0.5 + 0.5 * sin(v_uv.x * 22.0 + v_uv.y * 2.5 + TIME * 0.75);
 	float shaft2 = 0.5 + 0.5 * sin(v_uv.x * 37.0 - v_uv.y * 1.8 - TIME * 0.52);

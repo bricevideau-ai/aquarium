@@ -3,6 +3,8 @@ render_mode cull_disabled, depth_draw_opaque;
 
 uniform bool overlay_mode = false;
 
+#include "res://shaders/section_cut.gdshaderinc"
+
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
 varying vec3 v_color;
@@ -139,11 +141,18 @@ void vertex() {
 
 void fragment() {
 	float tag = v_uv.x; // 0.0 = coarse aragonite sand, 0.5 = plenum plate/void, 1.0 = hardware/screen
+	// Faces of the section through the reef (section.rs)
+	bool section = (tag > 0.05 && tag < 0.25) || (tag > 0.3 && tag < 0.4);
+	if (!section && section_removed(v_world_pos)) {
+		discard;
+	}
 	if (overlay_mode && tag < 0.75) {
-		// Clean, unperturbed scientific Viridis cutaway (O2 / pH / NO3 / H2S)
-		ALBEDO = v_color;
-		EMISSION = v_color * 0.12;
-		ROUGHNESS = 0.75;
+		// Data (O2 / pH / NO3 / H2S...): the colour scale itself, not shaded by the lamps, so a
+		// value looks the same on every glass and cut face and matches the legend
+		ALBEDO = vec3(0.0);
+		EMISSION = v_color * 0.62;
+		ROUGHNESS = 1.0;
+		SPECULAR = 0.0;
 		METALLIC = 0.0;
 	} else if (tag < 0.25) {
 		// True 3D Parallax Occlusion Mapped overlapping rounded coral pebbles behind glass!
@@ -153,7 +162,7 @@ void fragment() {
 		vec3 wp = v_world_pos;
 		vec3 wn = normalize(v_world_norm);
 		// Only the glass side is the cut face; from inside the tank there is just more sand
-		if (dot(CAMERA_POSITION_WORLD - wp, wn) < 0.0) {
+		if (!section && dot(CAMERA_POSITION_WORLD - wp, wn) < 0.0) {
 			discard;
 		}
 
@@ -231,6 +240,10 @@ void fragment() {
 		float top_lip_lit = smoothstep(0.24, 0.02, d_eff);
 		// Same falloff as the glass-guided light on the pebbles in front (coral_pebble.gdshader)
 		float depth_atten = mix(0.04, 0.56, exp(-(v_uv2.x * 0.1) / 0.011));
+		if (section) {
+			// Opened up, the deep sand is out in the light
+			depth_atten = 0.62;
+		}
 		vec3 shadow_hue = mix(vec3(0.74, 0.70, 0.56), vec3(1.02, 1.00, 0.96), top_lip_lit);
 		float light_profile = mix(depth_atten, 1.08, top_lip_lit);
 

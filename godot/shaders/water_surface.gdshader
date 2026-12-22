@@ -5,6 +5,7 @@ uniform float agitation : hint_range(0.05, 2.0) = 0.35;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 
 #include "res://shaders/water_common.gdshaderinc"
+#include "res://shaders/section_cut.gdshaderinc"
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -45,6 +46,9 @@ void vertex() {
 }
 
 void fragment() {
+	if (section_removed(v_world_pos)) {
+		discard;
+	}
 	vec3 wn = normalize(v_world_norm);
 	if (water_motion_on > 0.5) {
 		// Per-pixel normal from the ripple slopes (the mesh is coarser than the ripples)

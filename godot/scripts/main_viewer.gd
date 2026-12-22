@@ -86,6 +86,19 @@ var _wavebox_mm: float = 0.0
 const WAVEBOX_DEFAULT_MM: float = 4.0
 var _wavebox_toggle: CheckBox
 var _day_label: Label
+# Cut through the reef: which side is taken away (index in SECTION_SIDES) and how deep (0..1)
+const SECTION_SIDES: Array[String] = ["off", "front", "back", "left", "right"]
+const TANK_SIZE := Vector3(0.6, 0.4, 0.4)
+var _section_opt: OptionButton
+var _section_slider: HSlider
+var _section_val: Label
+var _section_dirty: bool = false
+var _section_sand := MeshInstance3D.new()
+var _section_rock := MeshInstance3D.new()
+var _section_rock_mat: ShaderMaterial
+var _reef_shader: Shader
+var _reef_shader_cut: Shader
+var _fog: FogVolume
 var _clock_label: Label
 
 func _ready() -> void:
@@ -133,6 +146,17 @@ func _parse_cmdline_args() -> void:
 			"--bed":
 				if i + 1 < args.size():
 					bed_opt.select(int(args[i + 1]))
+					i += 1
+			"--cut":
+				# --cut side,depth: cut the reef open from front/back/left/right, depth 0-1
+				if i + 1 < args.size():
+					var c := args[i + 1].split(",")
+					var side := SECTION_SIDES.find(c[0])
+					if side >= 0:
+						if c.size() > 1:
+							_section_slider.set_value_no_signal(float(c[1]) * 100.0)
+						_section_opt.select(side)
+						_apply_section_plane()
 					i += 1
 			"--preset":
 				if i + 1 < args.size():
@@ -252,10 +276,15 @@ func _setup_lighting_and_water() -> void:
 	fmat.edge_fade = 0.02
 	fog.material = fmat
 	$TankRoot.add_child(fog)
+	_fog = fog
 
 func _setup_materials() -> void:
 	_reef_shader_mat = ShaderMaterial.new()
-	_reef_shader_mat.shader = load("res://shaders/reef_surface.gdshader")
+	_reef_shader = load("res://shaders/reef_surface.gdshader")
+	_reef_shader_cut = Shader.new()
+	_reef_shader_cut.code = _reef_shader.code.replace(
+		"shader_type spatial;", "shader_type spatial;\n#define SECTION_CUT")
+	_reef_shader_mat.shader = _reef_shader
 	surface_mesh_instance.material_override = _reef_shader_mat
 
 	_pebble_shader_mat = ShaderMaterial.new()
@@ -290,15 +319,20 @@ func _setup_materials() -> void:
 	god_rays_a.material_override = _godray_shader_mat
 	god_rays_b.material_override = _godray_shader_mat
 
-	var vec_mat := StandardMaterial3D.new()
-	vec_mat.vertex_color_use_as_albedo = true
-	vec_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	flow_vectors_instance.material_override = vec_mat
+	var lines_mat := ShaderMaterial.new()
+	lines_mat.shader = load("res://shaders/flow_lines.gdshader")
+	flow_vectors_instance.material_override = lines_mat
+	streamlines_instance.material_override = lines_mat
 
-	var stream_mat := StandardMaterial3D.new()
-	stream_mat.vertex_color_use_as_albedo = true
-	stream_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	streamlines_instance.material_override = stream_mat
+	_section_rock_mat = ShaderMaterial.new()
+	_section_rock_mat.shader = load("res://shaders/section_rock.gdshader")
+	_section_sand.name = "SectionSand"
+	_section_sand.material_override = _bed_shader_mat
+	_section_rock.name = "SectionRock"
+	_section_rock.material_override = _section_rock_mat
+	for m: MeshInstance3D in [_section_sand, _section_rock]:
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		$TankRoot.add_child(m)
 
 func _setup_particles_multimesh() -> void:
 	var mm := MultiMesh.new()
@@ -332,6 +366,7 @@ func _setup_ui() -> void:
 			_refresh_meshes())
 	_setup_rock_neck_row()
 	_setup_day_counter()
+	_setup_section_row()
 	preset_opt.add_item("Central Bommie", 0)
 	preset_opt.add_item("Twin Island Canyon", 1)
 	preset_opt.add_item("Reef Slope Ledge", 2)
@@ -354,7 +389,7 @@ func _setup_ui() -> void:
 	bed_opt.add_item("Sand Cutaway: Porewater O2 (mg/L)", 1)
 	bed_opt.add_item("Sand Cutaway: Porewater pH", 2)
 	bed_opt.add_item("Sand Cutaway: Porewater NO3 (mg/L)", 3)
-	bed_opt.add_item("Sand Cutaway: Porewater H2S (mg/L)", 4)
+	bed_opt.add_item("Sand Cutaway: Porewater H2S (mg/L, log)", 4)
 	bed_opt.add_item("Sand Cutaway: Meiofauna Bioturbation", 5)
 	bed_opt.add_item("Sand Cutaway: Fines Fraction (layers)", 6)
 	bed_opt.add_item("Sand Cutaway: Time Since Surfaced", 7)
@@ -429,6 +464,93 @@ func _update_day_counter() -> void:
 	_day_label.text = "Day %d" % int(clock.x + 1e-4)
 	var minutes := int(clock.y * 60.0 + 0.01) % 1440
 	_clock_label.text = "%02d:%02d" % [minutes / 60, minutes % 60]
+
+## Cut-through controls under the sand view: which side to take away, and how deep.
+func _setup_section_row() -> void:
+	var tip := "Takes away one side of the reef to show the sand and rock inside.\nPick a sand view above to see its concentrations on the cut."
+	_section_opt = OptionButton.new()
+	_section_opt.tooltip_text = tip
+	for t: String in ["Off", "From the Front", "From the Back", "From the Left", "From the Right"]:
+		_section_opt.add_item("Cut Through Reef: " + t)
+	var row := HBoxContainer.new()
+	row.tooltip_text = tip
+	var lbl := Label.new()
+	lbl.text = "Cut depth:"
+	row.add_child(lbl)
+	_section_slider = HSlider.new()
+	_section_slider.min_value = 2.0
+	_section_slider.max_value = 98.0
+	_section_slider.step = 0.5
+	_section_slider.value = 50.0
+	_section_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_section_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(_section_slider)
+	_section_val = Label.new()
+	_section_val.custom_minimum_size.x = 64.0
+	_section_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(_section_val)
+	bed_opt.add_sibling(_section_opt)
+	_section_opt.add_sibling(row)
+	_section_opt.item_selected.connect(func(_i): _update_section())
+	_section_slider.value_changed.connect(func(_v): _update_section())
+	_apply_section_plane()
+
+## Where the cut is: along_x (constant z) or not (constant x), position (m), side taken away.
+func _section_plane() -> Dictionary:
+	var side := _section_opt.selected
+	var along_x := side <= 2
+	var length := TANK_SIZE.z if along_x else TANK_SIZE.x
+	var depth := length * _section_slider.value / 100.0
+	# Front is +z, right is +x
+	var from_far := side == 1 or side == 4
+	return {
+		"along_x": along_x,
+		"depth": depth,
+		"pos": length - depth if from_far else depth,
+		"sign": 1.0 if from_far else -1.0,
+	}
+
+func _update_section() -> void:
+	_apply_section_plane()
+	# Rebuilt at most once a frame while the slider is dragged
+	_section_dirty = true
+
+## Tell the shaders which part of the tank to leave out.
+func _apply_section_plane() -> void:
+	var on := _section_opt.selected > 0
+	var p := _section_plane()
+	var n := Vector3.ZERO
+	if on:
+		n = (Vector3.BACK if p["along_x"] else Vector3.RIGHT) * float(p["sign"])
+	RenderingServer.global_shader_parameter_set(
+		"section_plane", Vector4(n.x, n.y, n.z, float(p["pos"]) * float(p["sign"]) if on else 1.0))
+	_reef_shader_mat.shader = _reef_shader_cut if on else _reef_shader
+	_section_sand.visible = on
+	_section_rock.visible = on
+	_section_slider.editable = on
+	_section_val.text = "%.1f cm" % (float(p["depth"]) * 100.0) if on else "-"
+	# The water haze stops at the cut too
+	var lo := Vector3(0.002, 0.0, 0.002)
+	var hi := Vector3(TANK_SIZE.x - 0.002, water_surface_instance.position.y, TANK_SIZE.z - 0.002)
+	if on:
+		var axis := 2 if p["along_x"] else 0
+		if float(p["sign"]) > 0.0:
+			hi[axis] = p["pos"]
+		else:
+			lo[axis] = p["pos"]
+	_fog.size = hi - lo
+	_fog.position = (lo + hi) * 0.5
+
+func _refresh_section_meshes() -> void:
+	_section_dirty = false
+	if _section_opt.selected == 0:
+		_section_sand.mesh = null
+		_section_rock.mesh = null
+		return
+	var p := _section_plane()
+	_section_sand.mesh = controller.build_section_sand_mesh(
+		bed_opt.selected, p["along_x"], p["pos"], p["sign"])
+	_section_rock.mesh = controller.build_section_rock_mesh(p["along_x"], p["pos"], p["sign"])
 
 func _setup_rock_neck_row() -> void:
 	var tip := "Rock lobes held by necks thinner than this are cut away.\nRaise it if a lobe seems to float, then press Rebuild (starts a new tank)."
@@ -661,6 +783,7 @@ func _apply_lighting(blend: float) -> void:
 	_cerith_shell_mat.set_shader_parameter("light_intensity", lm)
 	_snail_body_mat.set_shader_parameter("light_intensity", lm)
 	_water_shader_mat.set_shader_parameter("light_intensity", lm)
+	_section_rock_mat.set_shader_parameter("light_intensity", lm)
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * lm if not surf_is_overlay else 0.0)
 	reef_spot_light.light_energy = 0.78 * lm
 	sun_light.light_energy = 1.05 * lm
@@ -697,6 +820,7 @@ func _refresh_meshes() -> void:
 		bed_is_overlay
 	)
 	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(bed_opt.selected)
+	_refresh_section_meshes()
 	flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(4)
 	flow_vectors_instance.visible = flow_toggle.button_pressed
 	streamlines_instance.mesh = controller.build_streamlines_mesh()
@@ -787,10 +911,10 @@ func _update_legend() -> void:
 				legend_mid.text = "7.5"
 				legend_max.text = "15.0"
 			4:
-				legend_title.text = "Sand Porewater H2S (mg/L)"
-				legend_min.text = "0.0 (Clean)"
-				legend_mid.text = "1.0"
-				legend_max.text = "2.0+ (Toxic)"
+				legend_title.text = "Sand Porewater H2S (mg/L, log scale)"
+				legend_min.text = "<0.01 (Clean)"
+				legend_mid.text = "0.3"
+				legend_max.text = "10+ (Sulfidic)"
 			5:
 				legend_title.text = "Sand Bioturbation (1e-9 m^2/s)"
 				legend_min.text = "0.0"
@@ -803,6 +927,8 @@ func _update_legend() -> void:
 				legend_max.text = "8 %+"
 			7:
 				legend_title.text = "Time Since Sand Was At The Surface"
+				if _section_opt.selected > 0:
+					legend_title.text += "\n(recorded at the glass only: grey on the cut)"
 				legend_min.text = "Fresh"
 				legend_mid.text = "4 weeks"
 				legend_max.text = "Months"
@@ -821,14 +947,22 @@ func _update_particles(delta: float) -> void:
 	var positions := controller.advance_flow_particles(delta)
 	var mm := particles_multimesh.multimesh
 	var count := mini(positions.size(), mm.instance_count)
+	var cut := _section_opt.selected > 0
+	var p := _section_plane()
+	var axis := 2 if p["along_x"] else 0
+	var hidden := Basis.from_scale(Vector3.ZERO)
 	for i in count:
-		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, positions[i]))
+		var gone: bool = cut and (positions[i][axis] - float(p["pos"])) * float(p["sign"]) > 0.0
+		mm.set_instance_transform(i, Transform3D(hidden if gone else Basis.IDENTITY, positions[i]))
 
 func _process(delta: float) -> void:
 	_poll_sim()
 	_update_day_counter()
 	if not _tank_ready:
 		return
+	if _section_dirty:
+		_refresh_section_meshes()
+		_update_legend()
 	if _water != null and _frames_until_shot < 0:
 		_water.advance(delta)
 	_update_particles(delta)
