@@ -208,6 +208,11 @@ pub struct UrchinState {
     walkable_for_m: f32,
     #[serde(skip)]
     scent: Vec<f32>,
+    /// Balls it has to walk around (centre, radius), and which version of them.
+    #[serde(skip)]
+    obstacles: Vec<([f32; 3], f32)>,
+    #[serde(skip)]
+    obstacles_rev: u32,
 }
 
 /// The parts of the tank an urchin grazes on and gives back to.
@@ -670,6 +675,15 @@ impl UrchinState {
         }
     }
 
+    /// Tell the urchins what stands on the rock, corals for one; `rev` changes with it.
+    pub(crate) fn set_obstacles(&mut self, rev: u32, balls: impl FnOnce() -> Vec<([f32; 3], f32)>) {
+        if rev != self.obstacles_rev {
+            self.obstacles_rev = rev;
+            self.obstacles = balls();
+            self.walkable.clear();
+        }
+    }
+
     /// Where an urchin of this size fits (derived from the geometry, redone as it grows).
     fn refresh_walkable(&mut self, baked: &BakedAquascape, diameter_m: f32) {
         let n = baked.patches.len();
@@ -690,7 +704,11 @@ impl UrchinState {
                 let centre: [f32; 3] = std::array::from_fn(|k| q[k] + 0.5 * diameter_m * norm[k]);
                 let walkable = on[1] < tank.water_surface_y - 0.5 * diameter_m
                     && on[1] > baked.field.sand_height(on[0], on[2]) - 0.004
-                    && baked.field.eval_rock_sdf(centre) > clear;
+                    && baked.field.eval_rock_sdf(centre) > clear
+                    && self
+                        .obstacles
+                        .iter()
+                        .all(|(o, r)| dist(*o, centre) > r + 0.5 * diameter_m);
                 (walkable, dist(q, on) > 0.4 * TRAIL_WIDTH * diameter_m)
             })
             .unzip();

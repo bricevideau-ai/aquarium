@@ -197,10 +197,15 @@ void fragment() {
 	EMISSION = col * 0.02 * light_intensity;
 }
 
+global uniform float fluor_excitation;
+
 void light() {
 	float ndl = dot(NORMAL, LIGHT);
 	vec3 radiance = LIGHT_COLOR * ATTENUATION * v_caustic;
 	DIFFUSE_LIGHT += radiance * (max(ndl, 0.0) + max(-ndl, 0.0) * BACKLIGHT) / PI;
+	// Chlorophyll glows faintly deep red under UV light
+	DIFFUSE_LIGHT += vec3(0.022, 0.0, 0.0005) * max(radiance.r, max(radiance.g, radiance.b))
+		* fluor_excitation * abs(ndl) / PI / max(ALBEDO, vec3(0.002));
 	vec3 h = normalize(VIEW + LIGHT);
 	float a = max(ROUGHNESS * ROUGHNESS, 0.002);
 	float ndh = clamp(dot(NORMAL, h), 0.0, 1.0);

@@ -19,6 +19,7 @@ use reef_kernels::{idx_2d, idx_3d, idx_sand, CellKind, PatchMaterial};
 use reef_procgen::{AquascapePreset, RockAttachment};
 use reef_vis::{build_field_registry, export_vtk_bundle};
 
+mod coralvis;
 mod cucumbervis;
 mod plantvis;
 mod procvis;
@@ -222,6 +223,29 @@ impl ReefController {
         }
         self.sim.tweak(Tweak::Cucumbers(count.clamp(0, 3) as usize));
         self.get_telemetry()
+    }
+
+    /// Put fragments of *Stylophora pistillata* on the rock, or take the last ones out.
+    #[func]
+    fn set_corals(&mut self, count: i32) -> GString {
+        if self.sim.view.is_none() {
+            return "No tank initialized".into();
+        }
+        let most = reef_core::coral::MAX_COLONIES as i32;
+        self.sim.tweak(Tweak::Corals(count.clamp(0, most) as usize));
+        self.get_telemetry()
+    }
+
+    /// Changes when the corals have grown enough to be drawn again.
+    #[func]
+    fn coral_revision(&self) -> i64 {
+        self.sim.view.as_ref().map_or(0, coralvis::revision)
+    }
+
+    /// Meshes, polyps and colours of the coral colonies (see `coralvis::colonies`).
+    #[func]
+    fn build_corals(&self) -> VarArray {
+        coralvis::colonies(self.sim.view.as_ref())
     }
 
     /// Body of a sea cucumber, lying straight (see `cucumber.gdshader`).
@@ -514,7 +538,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `trochus`, `cerith`, `urchins`, `cucumbers`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
+    /// `feed_g_per_day`, `trochus`, `cerith`, `urchins`, `cucumbers`, `corals`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -549,6 +573,7 @@ impl ReefController {
         );
         d.set("sargassum", !world.macroalga.plants.is_empty());
         d.set("urchins", world.config.cleanup_crew.urchin_count as i64);
+        d.set("corals", world.corals.colonies.len() as i64);
         d.set("cucumbers", world.config.cleanup_crew.cucumber_count as i64);
         d.set(
             "wavebox_mm",
@@ -2212,6 +2237,21 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     } else {
         String::new()
     };
+    let q = &wt.corals;
+    let corals = if q.alive > 0 {
+        format!(
+            "\nStylophora: {}, tallest {:.1} cm, {} branches, {:.0} g of skeleton | {:.2} mg CaCO3/cm2/day | condition {:.0}%, symbionts {:.0}%",
+            q.alive,
+            q.height_cm,
+            q.branches,
+            q.skeleton_g,
+            q.calcification,
+            q.condition * 100.0,
+            q.symbionts * 100.0,
+        )
+    } else {
+        String::new()
+    };
     let q = &wt.cucumbers;
     let cucumbers = if q.alive > 0 {
         format!(
@@ -2226,7 +2266,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         String::new()
     };
     let s = format!(
-        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}T+{}C{}{}{}",
+        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}T+{}C{}{}{}{}",
         t.sim_time_s / 86_400.0,
         t.hour_of_day,
         t.mean_water_temp_c,
@@ -2259,6 +2299,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         plant,
         urchins,
         cucumbers,
+        corals,
     );
     GString::from(&s)
 }

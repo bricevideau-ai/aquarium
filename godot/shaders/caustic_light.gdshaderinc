@@ -2,11 +2,23 @@
 // direct light multiplied by v_caustic, so caustics respect shadows (ATTENUATION) and leave the
 // ambient light alone. The including shader sets v_caustic in fragment().
 varying float v_caustic;
+// Shaders that define FLUORESCENT before the include also set v_fluor: the colour they give off per
+// unit of light that excites it (violet and blue, 405-488 nm). `fluor_excitation` is how much of
+// that the lamps carry next to the light one sees: little by day, much under the UV lamp.
+#ifdef FLUORESCENT
+varying vec3 v_fluor;
+global uniform float fluor_excitation;
+#endif
 
 void light() {
 	float ndl = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);
 	vec3 radiance = LIGHT_COLOR * ATTENUATION * v_caustic;
 	DIFFUSE_LIGHT += radiance * ndl / PI;
+#ifdef FLUORESCENT
+	// Godot multiplies the diffuse light by ALBEDO, which this light does not depend on
+	float exciting = max(radiance.r, max(radiance.g, radiance.b)) * fluor_excitation;
+	DIFFUSE_LIGHT += v_fluor * exciting * (0.25 + 0.75 * ndl) / PI / max(ALBEDO, vec3(0.002));
+#endif
 
 	vec3 h = normalize(VIEW + LIGHT);
 	float ndh = clamp(dot(NORMAL, h), 0.0, 1.0);

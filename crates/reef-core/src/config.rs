@@ -324,6 +324,9 @@ pub struct TankConfig {
     /// The *Sargassum* (see [`crate::macroalga`]).
     #[serde(default)]
     pub macroalga: crate::macroalga::MacroalgaConfig,
+    /// Stony corals (see [`crate::coral`]).
+    #[serde(default)]
+    pub corals: crate::coral::CoralConfig,
 }
 
 impl Default for TankConfig {
@@ -340,6 +343,7 @@ impl Default for TankConfig {
             cleanup_crew: CleanupCrewConfig::default(),
             wavebox: None,
             macroalga: Default::default(),
+            corals: Default::default(),
         }
     }
 }

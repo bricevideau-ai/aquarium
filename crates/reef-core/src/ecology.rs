@@ -371,6 +371,14 @@ impl EcologyState {
         self.cerith_walkable = c;
     }
 
+    /// Keep snails off patches where something stands in the way (after [`Self::refresh_walkable`]).
+    pub(crate) fn block_patches(&mut self, blocked: &[bool]) {
+        for (i, _) in blocked.iter().enumerate().filter(|(_, b)| **b) {
+            self.trochus_walkable[i] = false;
+            self.cerith_walkable[i] = false;
+        }
+    }
+
     /// Patches a snail species may crawl on (open, exposed surfaces).
     pub fn walkable_mask(&self, species: SnailSpecies) -> &[bool] {
         match species {
