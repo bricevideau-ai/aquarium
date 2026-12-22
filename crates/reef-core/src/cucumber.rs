@@ -460,7 +460,10 @@ impl CucumberState {
             others.iter().any(near) || c.path.iter().skip(neck).any(near)
         };
         let ahead = step(c.heading, 0.5 * r);
-        let blocked = !self.ground.fits(tank.sand, ahead) || taken(ahead);
+        // The very next step counts too: the edge of the open sand has notches
+        let blocked = !self.ground.fits(tank.sand, step(c.heading, ds))
+            || !self.ground.fits(tank.sand, ahead)
+            || taken(ahead);
         if blocked || choose {
             const LOOK: usize = 8;
             let mut best = (f32::NEG_INFINITY, c.heading);
@@ -470,6 +473,9 @@ impl CucumberState {
                 let mut free = 0;
                 let mut food = 0.0;
                 for l in 1..=LOOK {
+                    if !self.ground.fits(tank.sand, step(h, ds)) {
+                        break;
+                    }
                     let q = step(h, 0.5 * r * l as f32);
                     if !self.ground.fits(tank.sand, q) || taken(q) {
                         break;
@@ -478,10 +484,15 @@ impl CucumberState {
                     food += self.food_at(tank, q);
                 }
                 let food = food / LOOK as f32;
-                let score = 1.2 * free as f32 / LOOK as f32
-                    + 1.5 * food / (food + TASTY_G_M2)
-                    + 0.5 * turn.cos()
-                    + 0.35 * noise;
+                let score = if free > 0 {
+                    1.2 * free as f32 / LOOK as f32
+                        + 1.5 * food / (food + TASTY_G_M2)
+                        + 0.5 * turn.cos()
+                        + 0.35 * noise
+                } else {
+                    // Hemmed in: grope about until something opens
+                    noise - 10.0
+                };
                 if score > best.0 {
                     best = (score, h);
                 }
@@ -851,4 +862,67 @@ fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
 fn wrap(a: f32) -> f32 {
     use std::f32::consts::{PI, TAU};
     (a + PI).rem_euclid(TAU) - PI
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+
+    #[test]
+    fn it_gets_away_from_every_spot_whichever_way_it_faces() {
+        let mut w = ReefWorld::build(
+            TankConfig::default(),
+            FlowSolveOptions {
+                coarse_steps: 20,
+                warmup_steps: 5,
+                average_steps: 5,
+                ..Default::default()
+            },
+            LightSolveOptions {
+                direct_samples: 1,
+                bounce_samples: 1,
+                volume_samples: 1,
+                ..Default::default()
+            },
+        );
+        w.set_cucumbers(1);
+        let mut state = std::mem::take(&mut w.cucumbers);
+        let mut c = state.cucumbers.remove(0);
+        state
+            .ground
+            .refresh(&w.baked, &w.sand, BODY_RADIUS * c.length_m());
+        let tank = SandFlat {
+            baked: &w.baked,
+            bed: &w.config.bed,
+            chem: &w.bulk_chem,
+            temp_c: &w.thermal.temp_c,
+            sand: &mut w.sand,
+            sand_chem: &mut w.sand_chem,
+            ecology: &mut w.ecology,
+            macroalga: &mut w.macroalga,
+        };
+        let nx = tank.sand.nx;
+        let spots: Vec<[f32; 2]> = (0..tank.sand.len())
+            .filter(|&i| state.ground.walkable[i])
+            .map(|i| tank.sand.cell_xz(i % nx, i / nx))
+            .collect();
+        assert!(spots.len() > 10_000);
+        for &q in &spots {
+            for d in 0..6 {
+                c.heading = wrap(d as f32 / 6.0 * std::f32::consts::TAU + 0.1);
+                c.target_heading = c.heading;
+                c.path = vec![q, q];
+                c.walked_m = 0.0;
+                for _ in 0..40 {
+                    state.crawl(&mut c, PATH_STEP_M, &[], &tank);
+                }
+                assert!(
+                    c.walked_m > 0.025,
+                    "stuck at {q:?} facing {d}: {} m",
+                    c.walked_m
+                );
+            }
+        }
+    }
 }
