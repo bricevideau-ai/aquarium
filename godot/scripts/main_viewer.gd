@@ -1090,7 +1090,7 @@ func _apply_lighting(blend: float) -> void:
 	env.ambient_light_energy = lerpf(AMBIENT_ENERGY, 0.02, uv)
 	env.ambient_light_color = AMBIENT_COLOR.lerp(Color(0.25, 0.22, 1.0), uv)
 	$FillLight.light_energy = FILL_ENERGY * (1.0 - uv)
-	RenderingServer.global_shader_parameter_set("fluor_excitation", lerpf(0.12, 9.0, uv))
+	RenderingServer.global_shader_parameter_set("fluor_excitation", lerpf(0.12, 6.0, uv))
 	var emitter_mat := led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D
 	if emitter_mat != null:
 		emitter_mat.emission_energy_multiplier = 0.45 + 2.15 * lm

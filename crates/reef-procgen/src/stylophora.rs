@@ -27,7 +27,7 @@ const MELT: f32 = 0.0007;
 /// Polyps are at least this far apart (m).
 const POLYP_GAP: f32 = 0.00135;
 /// Length of the pale zone behind a growing tip (m).
-const TIP_ZONE: f32 = 0.007;
+const TIP_ZONE: f32 = 0.011;
 
 /// One branch: centreline with radii, and whether its tip still grows.
 pub struct Stem {
@@ -401,10 +401,6 @@ fn settle_polyps(
             continue;
         }
         let (tip, along) = place(p);
-        // The very tip is bare white skeleton in the making
-        if tip > 0.80 {
-            continue;
-        }
         taken.entry(key).or_default().push(p);
         let n = grid.normal(p);
         let up = normalize(add(sub(along, scale3(n, dot(along, n))), [1e-6, 0.0, 0.0]));

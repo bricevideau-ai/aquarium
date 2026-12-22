@@ -91,7 +91,7 @@ void fragment() {
 	} else if (is_polyp) {
 		int part = int(UV.x + 0.5);
 		if (part == 0) {
-			col = mix(skin_color, bone, 0.55 * tip + 0.10 * UV.y);
+			col = mix(skin_color, bone, 0.25 * tip + 0.08 * UV.y);
 			glow = 0.10 * proteins.x * GREEN;
 		} else if (part == 1) {
 			// The disc: brown algae in the tissue, lines of the mesenteries, pale mouth
@@ -116,11 +116,12 @@ void fragment() {
 		float patchy = noise3(lp * 0.55);
 		bump_h = 0.7 * grain + 0.3 * noise3(lp * 9.0);
 		col = mix(skin_color, skin_color * vec3(0.62, 0.50, 0.45), 0.5 * algae * patchy);
-		col = mix(col, bone * vec3(1.0, 0.97, 0.97), 0.90 * smoothstep(0.25, 0.95, tip));
+		// The growing end is pale: young tissue with few algae over white skeleton
+		col = mix(col, mix(skin_color, bone, 0.30) * 0.95, 0.75 * smoothstep(0.10, 1.0, tip));
 		col *= 0.86 + 0.24 * grain;
 		// A crust in the shade is duller; its rim grows and is pale
 		col = mix(col, col * vec3(0.80, 0.72, 0.70), v_seat.w * 0.6);
-		glow = (0.055 + 0.05 * grain) * proteins.x * GREEN + 0.045 * algae * RED;
+		glow = (0.013 + 0.015 * grain) * (1.0 + 0.6 * tip) * proteins.x * GREEN + 0.05 * algae * RED;
 	}
 	if (alive) {
 		float bleached = 1.0 - smoothstep(0.10, 0.75, symbionts);
