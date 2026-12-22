@@ -475,9 +475,9 @@ func _setup_ui() -> void:
 		if _tank_ready:
 			_refresh_plant())
 	_setup_coral_row()
+	_setup_urchin_row()
 	_setup_cucumber_row()
 	_setup_night_toggles()
-	_setup_urchin_row()
 	_setup_rock_neck_row()
 	_setup_day_counter()
 	_setup_section_row()
@@ -702,12 +702,14 @@ func _setup_night_toggles() -> void:
 	_uv_toggle = CheckBox.new()
 	_uv_toggle.text = "UV light at night (fluorescence)"
 	_uv_toggle.tooltip_text = "A dim violet lamp after dark: corals glow green and cyan, coralline algae orange-red.\nOnly for looking: it does not feed or harm anything."
-	hold_midday_toggle.add_sibling(_uv_toggle)
 	_uv_toggle.toggled.connect(func(_b): _apply_lighting(1.0))
 	_night_toggle = CheckBox.new()
 	_night_toggle.text = "Hold night"
 	_night_toggle.tooltip_text = "Show the tank as at night whatever its clock says. The simulation keeps its own day."
-	hold_midday_toggle.add_sibling(_night_toggle)
+	var row := HBoxContainer.new()
+	row.add_child(_night_toggle)
+	row.add_child(_uv_toggle)
+	hold_midday_toggle.add_sibling(row)
 	_night_toggle.toggled.connect(func(b):
 		if b:
 			hold_midday_toggle.set_pressed_no_signal(false)
@@ -790,7 +792,7 @@ func _setup_cucumber_row() -> void:
 		telem_label.text = controller.set_cucumbers(int(v))
 		_place_cucumbers())
 	row.add_child(_cucumber_spin)
-	cerith_spin.get_parent().add_sibling(row)
+	_urchin_spin.get_parent().add_child(row)
 
 ## Lay the sea cucumbers and their pellets where they are now.
 func _place_cucumbers() -> void:
