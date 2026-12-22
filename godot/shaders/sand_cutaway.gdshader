@@ -152,6 +152,10 @@ void fragment() {
 		float depth_frac = clamp(v_color.b, 0.0, 1.0);
 		vec3 wp = v_world_pos;
 		vec3 wn = normalize(v_world_norm);
+		// Only the glass side is the cut face; from inside the tank there is just more sand
+		if (dot(CAMERA_POSITION_WORLD - wp, wn) < 0.0) {
+			discard;
+		}
 
 		// Build tangent frame on front/back/left/right vertical cutaway wall
 		vec3 t_right = abs(wn.z) > 0.5 ? vec3(sign(wn.z), 0.0, 0.0) : vec3(0.0, 0.0, -sign(wn.x));

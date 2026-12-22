@@ -323,7 +323,15 @@ pub fn push_wall_strata(
             let Some((fines, age)) = s.wall_column(c) else {
                 continue;
             };
-            let (u0, u1) = (wall.edges[j], wall.edges[j + 1]);
+            // Each wall stops where it meets its neighbours, CUTAWAY_INSET_M in from the corner
+            // glass: run on to the glass, it would stand inside the corner sand column, in
+            // front of the grains there
+            let len = *wall.edges.last().unwrap_or(&0.0);
+            let u0 = wall.edges[j].max(CUTAWAY_INSET_M);
+            let u1 = wall.edges[j + 1].min(len - CUTAWAY_INSET_M);
+            if u1 <= u0 {
+                continue;
+            }
             let um = 0.5 * (u0 + u1);
             let top0 = edge_h[j];
             let top1 = edge_h[j + 1];

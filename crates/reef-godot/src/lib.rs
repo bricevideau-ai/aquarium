@@ -290,12 +290,23 @@ impl ReefController {
             if depth > 0.0015 {
                 // Buried grain against the glass: no film. Tell the shader instead which way the
                 // glass faces and how deep the grain is (negative alpha), for contact shading.
+                // In a corner a grain faces two panes and takes light from both: each axis
+                // carries its pane's outward normal scaled by how near that pane is compared
+                // with the nearest one, so shading runs on continuously round the corner.
                 let tank = world.config.dimensions;
-                let d = [p.z, tank.depth_z - p.z, p.x, tank.length_x - p.x];
-                let k = (0..4).min_by(|&a, &b| d[a].total_cmp(&d[b])).unwrap_or(0);
-                let n = [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)][k];
-                pebble_mm
-                    .set_instance_custom_data(i, Color::from_rgba(n.0, 0.0, n.1, -(depth + 0.001)));
+                let (dx0, dx1) = (p.x, tank.length_x - p.x);
+                let (dz0, dz1) = (p.z, tank.depth_z - p.z);
+                let (dxm, sx) = if dx0 < dx1 { (dx0, -1.0) } else { (dx1, 1.0) };
+                let (dzm, sz) = if dz0 < dz1 { (dz0, -1.0) } else { (dz1, 1.0) };
+                let near = dxm.min(dzm);
+                let weight = |d: f32| {
+                    let t = ((d - near) / 0.006).clamp(0.0, 1.0);
+                    1.0 - t * t * (3.0 - 2.0 * t)
+                };
+                pebble_mm.set_instance_custom_data(
+                    i,
+                    Color::from_rgba(sx * weight(dxm), 0.0, sz * weight(dzm), -(depth + 0.001)),
+                );
                 continue;
             }
             // Grains just turned over by snails, slumps or the flow have no film yet
