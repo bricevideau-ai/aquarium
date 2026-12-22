@@ -44,6 +44,10 @@ extends Node3D
 @onready var legend_max: Label = $HUD/LegendPanel/VBox/Ticks/MaxLbl
 
 var _seed: int = 42
+# Thin-neck rock cutoffs in mm (simulated neck, drawn neck, full pit depth), as in
+# reef_procgen::RockAttachment. Used by the next build.
+var _rock_attachment_mm := Vector3(8.0, 1.6, 5.0)
+var _rock_neck_spin: SpinBox
 var _running_time: bool = true
 var _screenshot_path: String = ""
 var _frames_until_shot: int = -1
@@ -181,6 +185,21 @@ func _parse_cmdline_args() -> void:
 					feed_slider.value = f
 					feed_val_label.text = "%.2f g/d" % f
 					i += 1
+			"--rock-neck":
+				# Cut rock lobes held by necks thinner than this (mm, 2-20)
+				if i + 1 < args.size():
+					_rock_neck_spin.value = float(args[i + 1])
+					i += 1
+			"--rock-visual-neck":
+				# The same cut on the drawn, eroded rock (mm, 1.6-20)
+				if i + 1 < args.size():
+					_rock_attachment_mm.y = float(args[i + 1])
+					i += 1
+			"--rock-pit-depth":
+				# Rock depth from which drawn pits are carved at full depth (mm, 2-9)
+				if i + 1 < args.size():
+					_rock_attachment_mm.z = float(args[i + 1])
+					i += 1
 			"--trochus":
 				if i + 1 < args.size():
 					trochus_spin.value = float(args[i + 1])
@@ -309,6 +328,7 @@ func _setup_ui() -> void:
 		_apply_wavebox()
 		if _tank_ready:
 			_refresh_meshes())
+	_setup_rock_neck_row()
 	preset_opt.add_item("Central Bommie", 0)
 	preset_opt.add_item("Twin Island Canyon", 1)
 	preset_opt.add_item("Reef Slope Ledge", 2)
@@ -377,6 +397,29 @@ func _setup_ui() -> void:
 	flow_toggle.toggled.connect(func(b): flow_vectors_instance.visible = b)
 	streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
 
+func _setup_rock_neck_row() -> void:
+	var tip := "Rock lobes held by necks thinner than this are cut away.\nRaise it if a lobe seems to float, then press Rebuild (starts a new tank)."
+	var row := HBoxContainer.new()
+	row.tooltip_text = tip
+	var lbl := Label.new()
+	lbl.text = "Cut rock necks under:"
+	row.add_child(lbl)
+	_rock_neck_spin = SpinBox.new()
+	_rock_neck_spin.min_value = 2.0
+	_rock_neck_spin.max_value = 20.0
+	_rock_neck_spin.step = 0.1
+	_rock_neck_spin.custom_arrow_step = 0.5
+	_rock_neck_spin.suffix = "mm"
+	_rock_neck_spin.custom_minimum_size.x = 120.0
+	_rock_neck_spin.value = _rock_attachment_mm.x
+	_rock_neck_spin.tooltip_text = tip
+	_rock_neck_spin.value_changed.connect(func(v): _rock_attachment_mm.x = v)
+	row.add_child(_rock_neck_spin)
+	var hint := Label.new()
+	hint.text = "(on Rebuild)"
+	row.add_child(hint)
+	preset_opt.add_sibling(row)
+
 func _update_pump_flow() -> void:
 	# Re-solves LBM+Darcy flow on the simulation thread, preserving biology & chemistry
 	_long_job_label = controller.update_pump_flow(float(flow_slider.value))
@@ -396,7 +439,8 @@ func _rebuild_tank() -> void:
 		preset_opt.selected,
 		_seed,
 		float(flow_slider.value),
-		clean_glass_toggle.button_pressed
+		clean_glass_toggle.button_pressed,
+		_rock_attachment_mm
 	)
 	status_label.text = _long_job_label
 	# Queued behind the build, so they apply to the new tank
@@ -518,6 +562,8 @@ func _sync_controls_to_tank() -> void:
 	_wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
 	preset_opt.select(int(s["preset"]))
 	_seed = int(s["seed"])
+	_rock_attachment_mm = s["rock_attachment_mm"]
+	_rock_neck_spin.set_value_no_signal(_rock_attachment_mm.x)
 
 ## Pick up finished simulation-thread jobs (called every frame).
 func _poll_sim() -> void:
@@ -787,6 +833,9 @@ func _on_step7d_pressed() -> void:
 
 func _on_step30d_pressed() -> void:
 	_long_job_label = controller.request_days(30.0)
+
+func _on_step90d_pressed() -> void:
+	_long_job_label = controller.request_days(90.0)
 
 func _on_save_pressed() -> void:
 	_long_job_label = controller.save_checkpoint(ProjectSettings.globalize_path(CHECKPOINT_PATH))

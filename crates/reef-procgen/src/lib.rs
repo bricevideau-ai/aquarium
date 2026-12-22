@@ -9,7 +9,8 @@ pub mod surface_nets;
 
 pub use aquascape::{AquascapeField, SplitMix64};
 pub use config::{
-    AquascapeConfig, AquascapePreset, JaubertBedConfig, RockArchetype, RockPiece, TankDimensions,
+    AquascapeConfig, AquascapePreset, JaubertBedConfig, RockArchetype, RockAttachment, RockPiece,
+    TankDimensions,
 };
 pub use surface_nets::{bake_aquascape, BakedAquascape, SurfaceMesh, SurfacePatchGraph};
 

@@ -324,6 +324,10 @@ text = "+7 Days"
 layout_mode = 2
 text = "+30 Days"
 
+[node name="Step90dBtn" type="Button" parent="HUD/Panel/VBox/Controls/TimeButtons"]
+layout_mode = 2
+text = "+90 Days"
+
 [node name="Buttons" type="HBoxContainer" parent="HUD/Panel/VBox/Controls"]
 layout_mode = 2
 
@@ -411,6 +415,7 @@ horizontal_alignment = 2
 [connection signal="pressed" from="HUD/Panel/VBox/Controls/FeedRow/FeedPinchBtn" to="." method="_on_feed_pinch_pressed"]
 [connection signal="pressed" from="HUD/Panel/VBox/Controls/TimeButtons/Step7dBtn" to="." method="_on_step7d_pressed"]
 [connection signal="pressed" from="HUD/Panel/VBox/Controls/TimeButtons/Step30dBtn" to="." method="_on_step30d_pressed"]
+[connection signal="pressed" from="HUD/Panel/VBox/Controls/TimeButtons/Step90dBtn" to="." method="_on_step90d_pressed"]
 [connection signal="pressed" from="HUD/Panel/VBox/Controls/Buttons/RebuildBtn" to="." method="_on_rebuild_pressed"]
 [connection signal="pressed" from="HUD/Panel/VBox/Controls/Buttons/ReseedBtn" to="." method="_on_reseed_pressed"]
 [connection signal="pressed" from="HUD/Panel/VBox/Controls/Buttons/ExportVtkBtn" to="." method="_on_export_vtk_pressed"]

@@ -63,6 +63,16 @@ fn resumed_checkpoint_continues_bit_for_bit() {
     assert_eq!(pos(&resumed), pos(&world));
 }
 
+/// Tanks saved before the rock cutoffs were configurable hold no `attachment` in their config.
+#[test]
+fn config_without_rock_attachment_gets_the_old_cutoffs() {
+    let cfg = TankConfig::default();
+    let mut json = serde_json::to_value(&cfg).unwrap();
+    let aquascape = json["aquascape"].as_object_mut().unwrap();
+    assert!(aquascape.remove("attachment").is_some());
+    assert_eq!(serde_json::from_value::<TankConfig>(json).unwrap(), cfg);
+}
+
 #[test]
 fn rejects_bad_headers_and_old_versions() {
     assert!(checkpoint_from_bytes(b"NOPE\x02\0\0\0").is_err());

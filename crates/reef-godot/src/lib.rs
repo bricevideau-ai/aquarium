@@ -16,7 +16,7 @@ use reef_kernels::chem::{SP_H2S, SP_NO3, SP_O2};
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::{idx_2d, idx_3d, idx_sand, CellKind, PatchMaterial};
-use reef_procgen::AquascapePreset;
+use reef_procgen::{AquascapePreset, RockAttachment};
 use reef_vis::{build_field_registry, export_vtk_bundle};
 
 mod procvis;
@@ -66,6 +66,8 @@ impl INode for ReefController {
 impl ReefController {
     /// Start baking a procedural Jaubert reef tank and solving Phase 1 flow/Darcy/light + Phase 2
     /// initial state on the simulation thread. `poll_sim` returns `"built"` when it is ready.
+    /// `rock_attachment_mm` holds the thin-neck cutoffs of `reef_procgen::RockAttachment`:
+    /// (simulated neck, drawn neck, full pit depth).
     #[func]
     fn build_tank(
         &mut self,
@@ -73,6 +75,7 @@ impl ReefController {
         seed: i64,
         flow_lph: f32,
         clean_all_glass: bool,
+        rock_attachment_mm: Vector3,
     ) -> GString {
         let preset = match preset_idx {
             1 => AquascapePreset::TwinIslandCanyon,
@@ -82,6 +85,12 @@ impl ReefController {
         let mut cfg = TankConfig::default();
         cfg.aquascape.preset = preset;
         cfg.aquascape.seed = seed.max(0) as u64;
+        cfg.aquascape.attachment = RockAttachment {
+            neck_cutoff_mm: rock_attachment_mm.x,
+            visual_neck_cutoff_mm: rock_attachment_mm.y,
+            pit_full_depth_mm: rock_attachment_mm.z,
+        }
+        .clamped();
         cfg.pumps = vec![PumpConfig {
             flow_rate_lph: flow_lph.clamp(0.0, 3000.0),
             ..PumpConfig::default_jaubert_nano()
@@ -422,7 +431,8 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `trochus`, `cerith`, `flow_lph`, `preset`, `seed`, `clean_back_glass`.
+    /// `feed_g_per_day`, `trochus`, `cerith`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
+    /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
         let mut d = VarDictionary::new();
@@ -444,6 +454,15 @@ impl ReefController {
         };
         d.set("preset", preset as i64);
         d.set("seed", cfg.aquascape.seed as i64);
+        let a = cfg.aquascape.attachment;
+        d.set(
+            "rock_attachment_mm",
+            Vector3::new(
+                a.neck_cutoff_mm,
+                a.visual_neck_cutoff_mm,
+                a.pit_full_depth_mm,
+            ),
+        );
         d.set(
             "clean_back_glass",
             cfg.glass_algae_policy.back == PanePolicy::Cleaned,

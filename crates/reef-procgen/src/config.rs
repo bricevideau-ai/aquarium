@@ -95,12 +95,64 @@ pub struct RockPiece {
     pub cluster_id: u16,
 }
 
+/// How firmly a rock lobe must be attached to count as resting on the bed. Lobes held only by
+/// thinner necks read as rocks floating in the water and are cut away. Values outside the
+/// `*_RANGE_MM` limits are clamped when the rock is built.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RockAttachment {
+    /// Cut lobes of the simulated rock held by necks thinner than about this (mm). Changes the
+    /// rock the simulation sees, so it only takes effect on a newly built tank.
+    pub neck_cutoff_mm: f32,
+    /// The same cut on the finer, eroded rock the viewer draws (mm), for necks that the drawn
+    /// pits and holes thinned. Render-only.
+    pub visual_neck_cutoff_mm: f32,
+    /// Rock depth (mm) from which drawn pits and holes are carved at full depth; they get
+    /// shallower on thinner rock. Raise it if pits still eat through necks. Render-only.
+    pub pit_full_depth_mm: f32,
+}
+
+impl Default for RockAttachment {
+    fn default() -> Self {
+        Self {
+            neck_cutoff_mm: 8.0,
+            visual_neck_cutoff_mm: 1.6,
+            pit_full_depth_mm: 5.0,
+        }
+    }
+}
+
+impl RockAttachment {
+    /// The lower limit is the 2 mm node spacing of the connectivity check.
+    pub const NECK_CUTOFF_RANGE_MM: [f32; 2] = [2.0, 20.0];
+    /// The lower limit is the 1.6 mm cell of the visual mesh.
+    pub const VISUAL_NECK_CUTOFF_RANGE_MM: [f32; 2] = [1.6, 20.0];
+    /// The upper limit is the deepest thickness probe.
+    pub const PIT_FULL_DEPTH_RANGE_MM: [f32; 2] = [2.0, 9.0];
+
+    /// This config with every value inside its supported range.
+    pub fn clamped(self) -> Self {
+        let c = |v: f32, [lo, hi]: [f32; 2]| v.clamp(lo, hi);
+        Self {
+            neck_cutoff_mm: c(self.neck_cutoff_mm, Self::NECK_CUTOFF_RANGE_MM),
+            visual_neck_cutoff_mm: c(
+                self.visual_neck_cutoff_mm,
+                Self::VISUAL_NECK_CUTOFF_RANGE_MM,
+            ),
+            pit_full_depth_mm: c(self.pit_full_depth_mm, Self::PIT_FULL_DEPTH_RANGE_MM),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AquascapeConfig {
     pub seed: u64,
     pub preset: AquascapePreset,
     /// Maximum allowed fraction of sand footprint covered by live rock (Jaubert rule: <= 0.40).
     pub max_sand_coverage: f32,
+    /// Thin-neck cutoffs for loosely attached lobes.
+    #[serde(default)]
+    pub attachment: RockAttachment,
     /// Explicit rock pieces; if empty, generated deterministically from `(seed, preset)`.
     pub pieces: Vec<RockPiece>,
 }
@@ -111,6 +163,7 @@ impl Default for AquascapeConfig {
             seed: 42,
             preset: AquascapePreset::CentralBommie,
             max_sand_coverage: 0.35,
+            attachment: RockAttachment::default(),
             pieces: Vec::new(),
         }
     }

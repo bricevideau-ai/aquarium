@@ -725,7 +725,7 @@ mod tests {
                 seed: 42,
                 preset,
                 max_sand_coverage: 0.35,
-                pieces: Vec::new(),
+                ..Default::default()
             };
             let field = AquascapeField::from_config(tank, bed.clone(), &cfg);
             let baked = bake_aquascape(field);

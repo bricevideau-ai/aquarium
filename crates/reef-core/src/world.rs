@@ -409,7 +409,7 @@ mod tests {
             seed: 42,
             preset: AquascapePreset::CentralBommie,
             max_sand_coverage: 0.35,
-            pieces: Vec::new(),
+            ..Default::default()
         };
         let field = AquascapeField::from_config(cfg.dimensions, cfg.bed.clone(), &cfg.aquascape);
         let baked = bake_aquascape(field);

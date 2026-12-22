@@ -1,6 +1,9 @@
 //! List the separate pieces of the fine visual rock mesh for the default tank (or a preset):
 //! `cargo run --release -p reef-core --example rock_fragments -- [preset 0..2] [seed]`
 //!
+//! `NECK=mm`, `VISUAL_NECK=mm` and `PIT_DEPTH=mm` override the tank's thin-neck cutoffs
+//! (`RockAttachment`).
+//!
 //! `LOBES=r` (mm) instead lists lobes of the visual rock SDF that hang by necks thinner than
 //! about `2 r`, before the mesher cuts them (`DETAIL=0` drops the erosion detail);
 //! `REEF_DEBUG_LOBES=1` prints how much the mesher cut.
@@ -19,6 +22,15 @@ fn main() {
     if let Some(s) = std::env::args().nth(2).and_then(|s| s.parse::<u64>().ok()) {
         cfg.aquascape.seed = s;
     }
+    let env_mm = |name: &str, v: &mut f32| {
+        if let Some(x) = std::env::var(name).ok().and_then(|s| s.parse().ok()) {
+            *v = x;
+        }
+    };
+    let att = &mut cfg.aquascape.attachment;
+    env_mm("NECK", &mut att.neck_cutoff_mm);
+    env_mm("VISUAL_NECK", &mut att.visual_neck_cutoff_mm);
+    env_mm("PIT_DEPTH", &mut att.pit_full_depth_mm);
     println!(
         "preset {:?} seed {}",
         cfg.aquascape.preset, cfg.aquascape.seed
