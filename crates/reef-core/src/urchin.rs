@@ -83,6 +83,9 @@ const CCA_CACO3: f32 = 0.38;
 /// Dry organic mass per mole of carbon, to fill the gut (`g`).
 const G_PER_MOL_C: f32 = 32.0;
 
+/// What is left of a smell one patch further on.
+const SCENT_FADE: f32 = 0.93;
+
 /// Trail points older than this are forgotten (days).
 const TRAIL_DAYS: f32 = 60.0;
 
@@ -577,6 +580,7 @@ impl UrchinState {
         let p = &baked.patches;
         let hunger = 1.0 - u.fullness();
         let stuck = !self.walkable[u.patch_idx];
+        let here = self.scent[u.patch_idx].max(1e-6);
         let mut best = (f32::NEG_INFINITY, u.patch_idx);
         for &nb in p.neighbors(u.patch_idx) {
             let i = nb as usize;
@@ -590,7 +594,11 @@ impl UrchinState {
                 .iter()
                 .map(|o| (1.0 - dist(*o, q) / (1.5 * u.diameter_m)).max(0.0))
                 .sum();
-            let mut score = 0.9 * hunger * self.scent[i] + 0.16 * ahead - crowd + 0.20 * u.random();
+            // Even a faint smell shows the way: what counts is which side it is stronger on
+            let nearer =
+                ((self.scent[i].max(1e-6) / here).ln() / -SCENT_FADE.ln()).clamp(-1.0, 1.0);
+            let mut score = hunger * (0.9 * self.scent[i] + 0.2 * nearer) + 0.16 * ahead - crowd
+                + 0.20 * u.random();
             if i == u.last_patch_idx {
                 score -= 0.3;
             }
@@ -635,7 +643,7 @@ impl UrchinState {
                     self.scent[i] = p
                         .neighbors(i)
                         .iter()
-                        .map(|&nb| old[nb as usize] * 0.93)
+                        .map(|&nb| old[nb as usize] * SCENT_FADE)
                         .fold(old[i], f32::max);
                 }
             }
