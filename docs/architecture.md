@@ -130,7 +130,7 @@ Whenever the aquascape changes, a deterministic baker derives:
 ### 5.1 Water Flow Solver (D3Q19 LBM + Smagorinsky LES)
 - **Lattice:** 3D 19-velocity (`D3Q19`) Lattice Boltzmann Method on the open-water + upper-sand interface grid (`60 × 30 × 40` at `1 cm` = `72k` cells; ping-pong SoA buffers ≈ `11 MB`).
 - **Wide Flow Regime (Gentle Jaubert Default → Stress-Test Breakdown):**
-  - **Jaubert Nano Default:** Gentle circulation (`~250–450 L/h` total, i.e., `~3–6×` net tank volume/hr, via 1–2 small nano pumps aimed across the upper water column / rockwork rather than scouring the sand bed) to preserve the hypoxic/anoxic denitrification zone in the deep sand bed.
+  - **Jaubert Nano Default:** Two 400 L/h powerheads (`800 L/h`, `8.3×` tank volume/hr; `5–10×` is the usual advice) at opposite corners, aimed slightly up so their jets cross above the rock rather than hitting it or scouring the sand bed, to preserve the hypoxic/anoxic denitrification zone in the deep sand bed.
   - **Configurable Breakdown Range:** Supports `50 L/h` up to `2500+ L/h` (from near-stagnant flow up to heavy wavemaker jets) specifically so the simulation can **emerge realistic failure modes**—e.g., too little flow causing boundary-layer starvation and dead zones, vs. excessive flow creating strong pressure gradients at the sand surface that flush $\text{O}_2$ into the bed and collapse denitrification.
 - **Stability Across Regimes:** Using a **Regularized (or MRT) collision operator** paired with a **Smagorinsky Large-Eddy Simulation (LES)** subgrid turbulence model ($\nu_{\text{eff}} = \nu_0 + (C_s \Delta x)^2 |S|$) keeps the solver accurate at gentle laminar/transitional nano flows ($Re \sim 10^3$) *and* unconditionally stable if a user cranks pumps into turbulent wavemaker regimes ($Re \sim 10^4+$).
 - **Boundaries & Forcing:**
@@ -199,7 +199,7 @@ Before moving to Phase 2, Phase 1 should let us inspect and sanity-check the phy
 ## 8. Resolved Decisions
 
 1. **Rock Generator Presets:** Support seeded Indo-Pacific aquascape presets (*central bommie*, *twin-island canyon*, *slope/ledge*) respecting the `≥ 60%` open-sand Jaubert breathing rule, stored as composable `RockPiece` instances for future manual aquascaping.
-2. **Pump Modeling:** 1–2 configurable submersible pumps spanning gentle Jaubert nano circulation (`~250–450 L/h` default) up to high-flow wavemaker regimes (`2500+ L/h`) so flow-induced breakdown modes emerge naturally.
+2. **Pump Modeling:** 1–2 configurable submersible pumps spanning gentle Jaubert nano circulation (`800 L/h` default) up to high-flow wavemaker regimes (`2500+ L/h`) so flow-induced breakdown modes emerge naturally.
 3. **Headless `reef-cli`:** First-class CLI crate from day one for physics validation, benchmarks, and large-scale offline reef runs with snapshot export/playback.
 4. **Toolchain & Engine Versions:**
    - **Rust:** Keep core crates cleanly compatible with stable Rust while staying nightly-ready so `claspr` (which uses Rust nightly) can be gated cleanly behind a Cargo feature flag later.

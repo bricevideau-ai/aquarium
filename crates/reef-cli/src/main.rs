@@ -8,9 +8,7 @@ use std::time::Instant;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
-use reef_core::{
-    FlowSolveOptions, LightSolveOptions, PumpConfig, ReefWorld, TankConfig, WaterLevelMode,
-};
+use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig, WaterLevelMode};
 use reef_procgen::{AquascapeConfig, AquascapePreset, RockAttachment};
 use reef_vis::export_vtk_bundle;
 

@@ -246,7 +246,7 @@ impl Default for PoreReactionParams {
             v_denit_max: 7.5e-6,
             v_srb_max: 9.0e-7,
             // Microbial oxidation in sand: top of the 320-320,000 /(mM yr) range used by sediment
-            // models (Meire et al. 2013, Biogeosciences 10, 371)
+            // models (Krumins et al. 2013, Biogeosciences 10, 371)
             k_h2s_ox: 0.010,
             k_arag_diss: 1.2e-6,
             has_aragonite: 1.0,

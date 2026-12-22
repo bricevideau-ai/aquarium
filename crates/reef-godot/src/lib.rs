@@ -9,8 +9,8 @@ use godot::prelude::*;
 
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
 use reef_core::{
-    FlowSolveOptions, GlassAlgaePolicy, LightSolveOptions, PanePolicy, PumpConfig, ReefWorld,
-    SnailSpecies, TankConfig, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE,
+    FlowSolveOptions, GlassAlgaePolicy, LightSolveOptions, PanePolicy, ReefWorld, SnailSpecies,
+    TankConfig, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE,
 };
 use reef_kernels::chem::{SP_H2S, SP_NO3, SP_O2};
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};

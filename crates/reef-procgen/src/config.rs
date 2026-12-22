@@ -37,7 +37,8 @@ pub struct JaubertBedConfig {
     pub grain_diameter_mm: f32,
     /// Permeability of the settled, living bed relative to clean sand. Biofilm, detritus and fines
     /// clog the pores: up to 1000-fold in fed sand columns (Taylor & Jaffe 1990). The default 0.1
-    /// is fitted so that the plenum holds the 0.5-1.5 mg/L of oxygen Jaubert reports.
+    /// is fitted, not measured: it keeps the plenum of the default tank low in oxygen (1 mg/L in
+    /// the first weeks, ~2.5 later; Jaubert reports 0.5-1.5) and its open sand free of H2S.
     pub live_permeability_fraction: f32,
     /// Porosity of coarse aragonite bed (default 0.42).
     pub porosity: f32,
