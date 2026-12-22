@@ -6,7 +6,7 @@ use reef_core::config::TankConfig;
 use reef_core::flow::FlowSolveOptions;
 use reef_core::light::LightSolveOptions;
 use reef_core::world::ReefWorld;
-use reef_kernels::chem::SP_MG;
+use reef_kernels::chem::{SP_CA, SP_H2S, SP_MG, SP_NO2, SP_NO3, SP_TA, SP_TAN};
 use reef_kernels::scalar::{solve_scalar_implicit_3d, MIN_FLUID_FRAC};
 
 fn fast_world() -> ReefWorld {
@@ -160,5 +160,40 @@ fn hourly_macro_steps_match_a_twenty_minute_reference() {
         "plenum O2 {} vs {}",
         c.plenum_o2_mg_l,
         f.plenum_o2_mg_l
+    );
+}
+
+/// Alkalinity only changes with the ions that carry it (Wolf-Gladrow et al. 2007): every process
+/// that moves ammonium, nitrite, nitrate, calcium, magnesium or sulfide has to book its share, so
+/// `TA - NH4 + NO2 + NO3 - 2 Ca - 2 Mg - 2 H2S` stays put whatever lives in the tank.
+/// Phosphate is left out: what sticks to the sand is not followed, and it is a 16th of the rest.
+#[test]
+fn alkalinity_follows_the_charge_of_what_the_tank_takes_up_and_gives_back() {
+    let mut w = fast_world();
+    w.set_daily_feed_grams(0.5);
+    w.set_corals(1);
+    let charge = |w: &ReefWorld| {
+        [
+            (SP_TA, 1.0),
+            (SP_TAN, -1.0),
+            (SP_NO2, 1.0),
+            (SP_NO3, 1.0),
+            (SP_CA, -2.0),
+            (SP_MG, -2.0),
+            (SP_H2S, -2.0),
+        ]
+        .map(|(sp, z)| z * w.total_species_mol(sp))
+        .iter()
+        .sum::<f64>()
+    };
+    let (before, fed) = (charge(&w), w.ecology.cumulative_feed_g);
+    w.step_days(4.0);
+    let fed_n = (w.ecology.cumulative_feed_g - fed) * w.ecology.detritus_params.mol_n_per_g as f64;
+    let drift = charge(&w) - before;
+    assert!(
+        drift.abs() < 0.05 * fed_n,
+        "{:.3} mmol of alkalinity from nowhere, {:.3} mmol N fed",
+        drift * 1e3,
+        fed_n * 1e3
     );
 }

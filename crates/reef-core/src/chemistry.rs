@@ -2,10 +2,11 @@
 
 use rayon::prelude::*;
 use reef_kernels::chem::{
-    co2_equilibrium_mol_m3, h2s_gas_fraction, h2s_open_water_oxidation, o2_saturation_mol_m3,
-    solve_carbonate_system, step_pore_reactions_substepped, PoreReactionParams, D_MOL, GUILD_AERO,
-    GUILD_AOB, GUILD_DENIT, GUILD_NOB, INDO_PACIFIC_BASELINE, N_GUILDS, N_SPECIES, SP_CA, SP_DIC,
-    SP_DOC, SP_H2S, SP_MG, SP_NO2, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
+    co2_equilibrium_mol_m3, co2_per_dic, h2s_gas_fraction, h2s_open_water_oxidation,
+    o2_saturation_mol_m3, solve_carbonate_system, step_pore_reactions_substepped,
+    PoreReactionParams, D_MOL, GUILD_AERO, GUILD_AOB, GUILD_DENIT, GUILD_NOB,
+    INDO_PACIFIC_BASELINE, N_GUILDS, N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_H2S, SP_MG, SP_NO2,
+    SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
 };
 use reef_kernels::scalar::{for_each_face, solve_sparse_m_matrix, MAX_OFFDIAG, MIN_FLUID_FRAC};
 
@@ -446,6 +447,7 @@ impl BulkChemState {
                 source_rates[SP_TAN * n_bulk + i] += tan_rate_vol;
                 source_rates[SP_DOC * n_bulk + i] += doc_rate_vol;
                 source_rates[SP_PO4 * n_bulk + i] += po4_rate_vol;
+                source_rates[SP_TA * n_bulk + i] += tan_rate_vol - po4_rate_vol;
                 // Open-water abiotic/microbial sulfide oxidation if any H2S leaks out of sand
                 let h2s = self.conc[SP_H2S * n_bulk + i];
                 let o2 = self.conc[SP_O2 * n_bulk + i];
@@ -462,47 +464,50 @@ impl BulkChemState {
         }
 
         // 2c. Air-Water Gas Exchange (O2, CO2 & H2S) at top fluid layer driven by surface agitation
-        let mut h2s_to_air = vec![0.0_f64; n_bulk]; // m^3/s, implicit first-order loss
+        //     All three are part of the implicit solve below: `air_out` is a first-order loss
+        //     (`m^3/s`) and `air_in` a supply (`mol/s`) of the cells at the surface.
+        let mut air_out = [(); 3].map(|_| vec![0.0_f64; n_bulk]);
+        let mut air_in = [(); 3].map(|_| vec![0.0_f64; n_bulk]);
+        const AIR_O2: usize = 0;
+        const AIR_CO2: usize = 1;
+        const AIR_H2S: usize = 2;
+        let air_index = |sp: usize| match sp {
+            SP_O2 => Some(AIR_O2),
+            SP_DIC => Some(AIR_CO2),
+            SP_H2S => Some(AIR_H2S),
+            _ => None,
+        };
         for iz in 0..nz {
             for ix in 0..nx {
                 let idx = idx_3d(ix, ny - 1, iz, nx, ny);
-                let ff = flow.bulk_fluid_frac[idx];
-                if ff <= 0.05 {
+                if flow.bulk_fluid_frac[idx] <= 0.05 {
                     continue;
                 }
-                let col = idx_2d(ix, iz, nx);
-                let agit = flow.surface_agitation_ms[col];
+                let agit = flow.surface_agitation_ms[idx_2d(ix, iz, nx)];
                 // Surface piston velocity k_L (m/s): stagnant ~1.5e-5, agitated ~1.5e-4 m/s
                 let k_l_o2 = (1.8e-5_f32 + 1.6e-3 * agit).clamp(1.5e-5, 4.0e-4);
                 // Other gases follow the square root of their diffusivity
-                let k_l_co2 = k_l_o2 * 0.94;
-                let k_l_h2s = k_l_o2 * 0.88;
-                // Only molecular H2S can leave, not HS-. Room air holds none, and it is soluble
-                // enough only for the water side to limit the flux.
-                h2s_to_air[idx] = (k_l_h2s
-                    * h2s_gas_fraction(self.ph[idx], bulk_temp_c[idx], salinity_ppt)
-                    * dx
-                    * dx) as f64;
+                let per_s = |ratio: f32| (k_l_o2 * ratio * dx * dx) as f64;
                 let t_s = bulk_temp_c[idx];
-                let o2_sat = o2_saturation_mol_m3(t_s, salinity_ppt);
+
+                air_out[AIR_O2][idx] = per_s(1.0);
+                air_in[AIR_O2][idx] = per_s(1.0) * o2_saturation_mol_m3(t_s, salinity_ppt) as f64;
+
+                // CO2 moves DIC at constant alkalinity. Most of it reacts to bicarbonate, so the
+                // CO2 left in the water changes by only a tenth of what the DIC does.
+                let c = |sp: usize| self.conc[sp * n_bulk + idx];
+                let per_dic = co2_per_dic(c(SP_DIC), c(SP_TA), c(SP_CA), t_s, salinity_ppt) as f64;
                 let co2_eq =
                     co2_equilibrium_mol_m3(t_s, salinity_ppt, self.input_cfg.room_pco2_uatm);
+                let k_co2 = per_s(0.92);
+                air_out[AIR_CO2][idx] = k_co2 * per_dic;
+                air_in[AIR_CO2][idx] =
+                    k_co2 * ((co2_eq - self.co2_aq[idx]) as f64 + per_dic * c(SP_DIC) as f64);
 
-                let col_depth = (ny as f32) * dx;
-                // Whole-column exponentially damped gas exchange so hour-long macro-steps transfer O2 & CO2
-                // at the true physical piston velocity without choking at the 2 cm surface skin!
-                let alpha_col_o2 = 1.0 - (-(k_l_o2 / col_depth) * dt_s).exp();
-                let o2_now = self.conc[SP_O2 * n_bulk + idx];
-                let d_o2 =
-                    (alpha_col_o2 * (o2_sat - o2_now) * (col_depth / (ff * dx))).clamp(-0.35, 0.35);
-                source_rates[SP_O2 * n_bulk + idx] += d_o2 / dt_s;
-
-                // CO2 air-water gas exchange adjusts DIC toward atmospheric pCO2 equilibrium at constant TA.
-                let co2_now = self.co2_aq[idx];
-                let alpha_col_co2 = 1.0 - (-(k_l_co2 / col_depth) * dt_s).exp();
-                let d_dic_co2 = (alpha_col_co2 * (co2_eq - co2_now) * (col_depth / (ff * dx)))
-                    .clamp(-0.45, 0.45);
-                source_rates[SP_DIC * n_bulk + idx] += d_dic_co2 / dt_s;
+                // Only molecular H2S can leave, not HS-. Room air holds none, and it is soluble
+                // enough only for the water side to limit the flux.
+                air_out[AIR_H2S][idx] = per_s(0.88)
+                    * h2s_gas_fraction(self.ph[idx], bulk_temp_c[idx], salinity_ppt) as f64;
             }
         }
 
@@ -641,10 +646,11 @@ impl BulkChemState {
                         (sand.conc[sp * n_sand + (i - n_bulk)] as f64, 0.0, 0.0)
                     };
                     diag[i] = vol[i] / dt_s as f64 + m.diag[i] + sink;
-                    if sp == SP_H2S && i < n_bulk {
-                        diag[i] += h2s_to_air[i];
-                    }
                     rhs[i] = vol[i] * (c_old / dt_s as f64 + s_rate);
+                    if let (Some(gas), true) = (air_index(sp), i < n_bulk) {
+                        diag[i] += air_out[gas][i];
+                        rhs[i] += air_in[gas][i];
+                    }
                     x[i] = c_old;
                 }
                 let _stats = solve_sparse_m_matrix(
@@ -687,7 +693,7 @@ impl BulkChemState {
         }
         sand.conc = next_sand;
         self.conc = next_conc;
-        for (g, c) in h2s_to_air.iter().zip(&self.conc[SP_H2S * n_bulk..]) {
+        for (g, c) in air_out[AIR_H2S].iter().zip(&self.conc[SP_H2S * n_bulk..]) {
             self.cumulative_h2s_to_air_mol += g * *c as f64 * dt_s as f64;
         }
 

@@ -360,7 +360,8 @@ impl CcaState {
                 out_bulk_flux_mol[SP_CA * n_bulk + bidx] -= 0.88 * patch_calc_mol;
                 out_bulk_flux_mol[SP_MG * n_bulk + bidx] -= 0.12 * patch_calc_mol;
                 out_bulk_flux_mol[SP_DIC * n_bulk + bidx] -= 1.00 * patch_calc_mol;
-                out_bulk_flux_mol[SP_TA * n_bulk + bidx] -= 2.00 * patch_calc_mol;
+                // (and the nitrate and phosphate taken up below give 1 TA per mol)
+                out_bulk_flux_mol[SP_TA * n_bulk + bidx] -= (2.00 - 0.04 - 0.0025) * patch_calc_mol;
                 // Redfield tissue N & P assimilation
                 out_bulk_flux_mol[SP_NO3 * n_bulk + bidx] -= 0.04 * patch_calc_mol;
                 out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] -= 0.0025 * patch_calc_mol;

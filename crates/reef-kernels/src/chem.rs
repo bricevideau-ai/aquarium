@@ -132,6 +132,62 @@ pub const D_MOL: [f32; N_SPECIES] = [
     1.61e-9, // H2S (HS-)
 ];
 
+/// Dissociation constants of seawater (`mol/kg`, total scale) that set its pH, total boron, and the
+/// solubility of aragonite.
+#[derive(Clone, Copy, Debug)]
+pub struct SeawaterConstants {
+    pub k1: f64,
+    pub k2: f64,
+    pub kw: f64,
+    pub kb: f64,
+    pub total_boron: f64,
+    pub ksp_aragonite: f64,
+}
+
+/// Carbonic acid: Lueker et al. (2000). Water and boric acid: Millero (1995) and Dickson (1990),
+/// as recommended by Dickson et al. (2007). Boron: Uppstrom (1974). Aragonite: Mucci (1983).
+#[inline]
+pub fn seawater_constants(temp_c: f32, salinity_ppt: f32) -> SeawaterConstants {
+    let t = temp_c.clamp(0.0, 45.0) as f64 + 273.15;
+    let s = salinity_ppt.clamp(5.0, 45.0) as f64;
+    let (ln_t, rs) = (t.ln(), s.sqrt());
+    let ln10 = std::f64::consts::LN_10;
+    let pk1 = 3633.86 / t - 61.2172 + 9.67770 * ln_t - 0.011555 * s + 0.0001152 * s * s;
+    let pk2 = 471.78 / t + 25.9290 - 3.16967 * ln_t - 0.01781 * s + 0.0001122 * s * s;
+    let ln_kw = 148.9652 - 13847.26 / t - 23.6521 * ln_t
+        + (118.67 / t - 5.977 + 1.0495 * ln_t) * rs
+        - 0.01615 * s;
+    let ln_kb = (-8966.90 - 2890.53 * rs - 77.942 * s + 1.728 * s * rs - 0.0996 * s * s) / t
+        + 148.0248
+        + 137.1942 * rs
+        + 1.62142 * s
+        - (24.4344 + 25.085 * rs + 0.2474 * s) * ln_t
+        + 0.053105 * rs * t;
+    let log_ksp = -171.945 - 0.077993 * t
+        + 2903.293 / t
+        + 71.595 * ln_t / ln10
+        + (-0.068393 + 0.0017276 * t + 88.135 / t) * rs
+        - 0.10018 * s
+        + 0.0059415 * s * rs;
+    SeawaterConstants {
+        k1: (-pk1 * ln10).exp(),
+        k2: (-pk2 * ln10).exp(),
+        kw: ln_kw.exp(),
+        kb: ln_kb.exp(),
+        total_boron: 0.0004157 * s / 35.0,
+        ksp_aragonite: (log_ksp * ln10).exp(),
+    }
+}
+
+/// How much `[CO2*]` changes per unit of DIC at constant alkalinity (dimensionless): ~0.1 at reef
+/// pH, near 1 in acid water. Gas exchange moves CO2, this turns it into a change of DIC.
+#[inline]
+pub fn co2_per_dic(dic: f32, ta: f32, ca: f32, temp_c: f32, salinity_ppt: f32) -> f32 {
+    let co2 = |d: f32| solve_carbonate_system(d, ta, ca, temp_c, salinity_ppt).co2_mol_m3;
+    let h = 0.01 * dic.max(0.05);
+    ((co2(dic + h) - co2(dic - h)) / (2.0 * h)).clamp(0.0, 1.0)
+}
+
 /// Fast, strictly monotone marine carbonate equilibrium solver (`f64` inner precision).
 ///
 /// Uses 6 safeguarded Newton-Raphson steps directly on `[H+]` (zero `powf` inside the loop,
@@ -151,17 +207,14 @@ pub fn solve_carbonate_system(
     let ta = (ta_mol_m3.max(0.05) as f64) * TO_MOL_KG;
     let ca = (ca_mol_m3.max(0.01) as f64) * TO_MOL_KG;
 
-    // Fast linear-around-25.5C/35ppt seawater dissociation constants (accurate to <0.005 pH
-    // across 18..32 C and 30..40 ppt with ZERO transcendental calls!)
-    let dt = (temp_c - 25.5).clamp(-10.0, 10.0) as f64;
-    let ds = (salinity_ppt - 35.0).clamp(-10.0, 10.0) as f64;
-    // Exact Mehrbach-Dickson-Mucci reference values at 25.5 C, 35 ppt + temperature/salinity slopes:
-    let k1 = 1.430e-6 * (1.0 + 0.0195 * dt + 0.015 * ds);
-    let k2 = 1.115e-9 * (1.0 + 0.0290 * dt + 0.032 * ds);
-    let kw = 6.250e-14 * (1.0 + 0.0720 * dt + 0.018 * ds);
-    let kb = 2.540e-9 * (1.0 + 0.0220 * dt + 0.025 * ds);
-    let bt = 0.0004157 * ((35.0 + ds) / 35.0);
-    let ksp_arag = 6.450e-7 * (1.0 - 0.0032 * dt + 0.042 * ds);
+    let SeawaterConstants {
+        k1,
+        k2,
+        kw,
+        kb,
+        total_boron: bt,
+        ksp_aragonite: ksp_arag,
+    } = seawater_constants(temp_c, salinity_ppt);
 
     // Safeguarded Newton-Raphson directly on H+ in [1e-10, 3e-6] (pH 5.5..10.0)
     let mut h_lo = 1.0e-10_f64;
@@ -248,7 +301,12 @@ impl Default for PoreReactionParams {
             // Microbial oxidation in sand: top of the 320-320,000 /(mM yr) range used by sediment
             // models (Krumins et al. 2013, Biogeosciences 10, 371)
             k_h2s_ox: 0.010,
-            k_arag_diss: 1.2e-6,
+            // Reef sand of 1-2 mm grains at 26 C loses 0.0038 % per hour at Omega 1.2 (Yamamoto et
+            // al. 2011), 4e-4 mol per m^3 of pore water and second. Grains packed in a bed under a
+            // biofilm are assumed to react 40 times slower. That still brings the porewater close
+            // to saturation, as measured in reef sands (Drupp et al. 2016), so the acid made in
+            // the bed sets how much dissolves, not this number.
+            k_arag_diss: 1.0e-4,
             has_aragonite: 1.0,
         }
     }
@@ -362,8 +420,11 @@ pub fn step_pore_reactions_cell(
 
     // Alkalinity balance:
     // Nitrification: -2 TA | Denitrification: +1 TA | Sulfate red: +2 TA | H2S ox: -2 TA
-    conc[SP_TA] =
-        (conc[SP_TA] - 2.0 * d_aob + 1.0 * d_denit + 2.0 * d_srb - 2.0 * d_h2s_ox).max(0.10);
+    // Ammonium released: +1 TA | Phosphate released: -1 TA (Wolf-Gladrow et al. 2007)
+    let released = d_aero * 0.015 - (d_aero + 1.25 * d_denit) * 0.0004;
+    conc[SP_TA] = (conc[SP_TA] - 2.0 * d_aob + 1.0 * d_denit + 2.0 * d_srb - 2.0 * d_h2s_ox
+        + released)
+        .max(0.10);
 
     // 2. Spontaneous biogenic coral-sand carbonate dissolution:
     //    Natural Indo-Pacific coral sand contains biogenic high-Mg calcite (~14% MgCO3,
@@ -515,5 +576,45 @@ mod tests {
         // Half-life of about a day in aerated seawater (0.21 mol O2/m^3)
         let half_life_h = 2f32.ln() / (h2s_open_water_oxidation(8.1, 25.0, 35.0) * 0.21) / 3600.0;
         assert!((18.0..36.0).contains(&half_life_h), "{half_life_h} h");
+    }
+
+    #[test]
+    fn seawater_constants_match_the_best_practices_check_values() {
+        // Dickson et al. (2007) at 25 C, salinity 35: log K1 -5.8472, log K2 -8.9660,
+        // ln KB -19.7964, ln KW -30.434; Mucci (1983): log Ksp -6.19
+        let k = seawater_constants(25.0, 35.0);
+        for (got, want) in [
+            (k.k1.log10(), -5.8472),
+            (k.k2.log10(), -8.9660),
+            (k.kb.ln(), -19.7964),
+            (k.kw.ln(), -30.434),
+            (k.ksp_aragonite.log10(), -6.19),
+        ] {
+            assert!((got - want).abs() < 0.004, "{got} instead of {want}");
+        }
+    }
+
+    #[test]
+    fn little_of_a_dic_change_stays_co2_at_reef_ph_and_most_of_it_in_acid_water() {
+        let reef = co2_per_dic(2.05, 2.50, 10.5, 25.5, 35.0);
+        let acid = co2_per_dic(3.20, 2.50, 10.5, 25.5, 35.0);
+        assert!((0.02..0.15).contains(&reef), "{reef}");
+        assert!(acid > 0.8, "{acid}");
+    }
+
+    #[test]
+    fn coarse_reef_sand_brings_stagnant_acid_porewater_near_saturation_within_days() {
+        let mut c = INDO_PACIFIC_BASELINE;
+        (c[SP_DIC], c[SP_DOC], c[SP_O2]) = (2.60, 0.0, 0.0);
+        let mut g = [0.05; N_GUILDS];
+        let p = PoreReactionParams::default();
+        let start = solve_carbonate_system(c[SP_DIC], c[SP_TA], c[SP_CA], 25.5, 35.0).omega_arag;
+        let ta = c[SP_TA];
+        let end = step_pore_reactions_substepped(&mut c, &mut g, 25.5, 35.0, &p, 2.0 * 86_400.0);
+        assert!(
+            start < 0.8 && (1.1..1.75).contains(&end.omega_arag),
+            "{start} {end:?}"
+        );
+        assert!(c[SP_TA] > ta + 0.2);
     }
 }

@@ -8,7 +8,7 @@ use rayon::prelude::*;
 use reef_kernels::chem::{
     solve_carbonate_system, step_pore_reactions_cell, PoreReactionParams, D_MOL, GUILD_AERO,
     GUILD_AOB, GUILD_DENIT, GUILD_NOB, INDO_PACIFIC_BASELINE, MAX_REACTION_SUBSTEP_S, N_GUILDS,
-    N_SPECIES, SP_CA, SP_DOC, SP_H2S, SP_NO3, SP_O2, SP_PO4, SP_TAN,
+    N_SPECIES, SP_CA, SP_DOC, SP_H2S, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
 };
 use reef_kernels::ecology::{interfacial_mixing_ratio, DetritusParams};
 use reef_kernels::{idx_2d, idx_3d, idx_sand, SandDims25D};
@@ -668,6 +668,7 @@ impl SandBedChemState {
                     c[SP_DOC] += (dissolved_g * dp.mol_c_per_g + a) / vol;
                     c[SP_TAN] += dissolved_g * dp.mol_n_per_g / vol;
                     c[SP_PO4] += dissolved_g * dp.mol_p_per_g / vol;
+                    c[SP_TA] += dissolved_g * (dp.mol_n_per_g - dp.mol_p_per_g) / vol;
                     carb = Some(step_pore_reactions_cell(
                         &mut c,
                         &mut g,

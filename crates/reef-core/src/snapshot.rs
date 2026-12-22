@@ -13,6 +13,7 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
+use reef_kernels::chem::PoreReactionParams;
 use reef_procgen::{bake_aquascape, AquascapeField};
 use serde::{Deserialize, Serialize};
 
@@ -173,6 +174,9 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     let mut ecology = ck.ecology;
     ecology.refresh_walkable(&baked);
     ecology.block_patches(&corals.blocked);
+    // Reaction rates belong to the model, not to the tank: an older save runs on today's
+    let mut bulk_chem = ck.bulk_chem;
+    bulk_chem.reaction_params = PoreReactionParams::default();
     Ok(ReefWorld {
         config,
         baked,
@@ -181,7 +185,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         light: ck.light,
         thermal: ck.thermal,
         sand_chem: ck.sand_chem,
-        bulk_chem: ck.bulk_chem,
+        bulk_chem,
         cca: ck.cca,
         ecology,
         macroalga,
