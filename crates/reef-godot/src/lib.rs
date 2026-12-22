@@ -430,6 +430,15 @@ impl ReefController {
         self.sim.progress()
     }
 
+    /// Age of the tank on screen: `x` = days since it was started, `y` = hour of day (0..24).
+    #[func]
+    fn get_tank_clock(&self) -> Vector2 {
+        match self.sim.view.as_ref() {
+            Some(world) => Vector2::new((world.sim_time_s / 86_400.0) as f32, world.hour_of_day()),
+            None => Vector2::ZERO,
+        }
+    }
+
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
     /// `feed_g_per_day`, `trochus`, `cerith`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
     /// `rock_attachment_mm` (as passed to `build_tank`).

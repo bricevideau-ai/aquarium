@@ -85,6 +85,8 @@ var _init_load_path: String = ""
 var _wavebox_mm: float = 0.0
 const WAVEBOX_DEFAULT_MM: float = 4.0
 var _wavebox_toggle: CheckBox
+var _day_label: Label
+var _clock_label: Label
 
 func _ready() -> void:
 	_setup_lighting_and_water()
@@ -329,6 +331,7 @@ func _setup_ui() -> void:
 		if _tank_ready:
 			_refresh_meshes())
 	_setup_rock_neck_row()
+	_setup_day_counter()
 	preset_opt.add_item("Central Bommie", 0)
 	preset_opt.add_item("Twin Island Canyon", 1)
 	preset_opt.add_item("Reef Slope Ledge", 2)
@@ -396,6 +399,36 @@ func _setup_ui() -> void:
 	particles_toggle.toggled.connect(func(b): particles_multimesh.visible = b and _snow == null)
 	flow_toggle.toggled.connect(func(b): flow_vectors_instance.visible = b)
 	streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
+
+## Age of the tank on screen, in the top right corner: days since it was started and its clock.
+func _setup_day_counter() -> void:
+	var panel := PanelContainer.new()
+	panel.name = "DayCounter"
+	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 10)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.custom_minimum_size.x = 130.0
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", -4)
+	panel.add_child(box)
+	_day_label = Label.new()
+	_day_label.add_theme_font_size_override("font_size", 30)
+	_clock_label = Label.new()
+	_clock_label.add_theme_font_size_override("font_size", 16)
+	for l: Label in [_day_label, _clock_label]:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		box.add_child(l)
+	hud_root.add_child(panel)
+	_update_day_counter()
+
+func _update_day_counter() -> void:
+	if not _tank_ready:
+		_day_label.text = "Day –"
+		_clock_label.text = "--:--"
+		return
+	var clock: Vector2 = controller.get_tank_clock()
+	_day_label.text = "Day %d" % int(clock.x + 1e-4)
+	var minutes := int(clock.y * 60.0 + 0.01) % 1440
+	_clock_label.text = "%02d:%02d" % [minutes / 60, minutes % 60]
 
 func _setup_rock_neck_row() -> void:
 	var tip := "Rock lobes held by necks thinner than this are cut away.\nRaise it if a lobe seems to float, then press Rebuild (starts a new tank)."
@@ -793,6 +826,7 @@ func _update_particles(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_poll_sim()
+	_update_day_counter()
 	if not _tank_ready:
 		return
 	if _water != null and _frames_until_shot < 0:
