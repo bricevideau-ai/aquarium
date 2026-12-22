@@ -1,7 +1,8 @@
 //! Does the sand bed behave like a Jaubert bed (coarse sand) or a deep fine sand bed? Runs a tank
 //! and prints the redox state of the open sand, the sand under the rock and the plenum.
 //! `cargo run --release -p reef-core --example jaubert_bed -- <days> [out.reef]`
-//! Settings: `GRAIN` (mm), `CLOG` (permeability relative to clean sand), `FEED` (g/day), `FLOW` (L/h, all pumps), `NO3_MAX` (mg/L, holds the
+//! Settings: `GRAIN` (mm), `CLOG` (permeability relative to clean sand),
+//! `LIVE_C` (organic carbon of the new live sand, times the default), `FEED` (g/day), `FLOW` (L/h, all pumps), `NO3_MAX` (mg/L, holds the
 //! tank's nitrate below this, as a fuge or skimmer would), `PRINT` (days between lines),
 //! `FROM` (a save whose water flow and light are reused, to skip that slow part: make one with
 //! `0 start.reef`).
@@ -56,6 +57,12 @@ fn main() {
             },
         ),
     };
+    if let Some(x) = env("LIVE_C") {
+        w.sand_chem
+            .aged_organic_c_mol
+            .iter_mut()
+            .for_each(|c| *c *= x);
+    }
     let a = w.sand_chem.dims.dx_horiz.powi(2);
     let exchange: f32 = w.darcy.q_top.iter().map(|q| q.max(0.0)).sum();
     println!(

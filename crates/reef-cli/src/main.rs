@@ -428,6 +428,7 @@ fn verify_jaubert(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
     let mut cfg_blast = TankConfig::default();
     cfg_blast.pumps.truncate(1);
     cfg_blast.pumps[0].flow_rate_lph = 2200.0;
+    cfg_blast.pumps[0].nozzle_radius_m = 0.015; // a pump this big has a wider outlet
     cfg_blast.pumps[0].aim_dir = [0.75, -0.58, 0.32];
     let ((mut w_healthy, t_healthy), (w_blast, t_blast)) = std::thread::scope(|sc| {
         let h = sc.spawn(move || {

@@ -33,10 +33,10 @@ const K_LABILE_PER_S: f32 = 24.0 / (365.0 * 86_400.0);
 const K_AGED_PER_S: f32 = 0.94 / (365.0 * 86_400.0);
 /// Aged organic matter breaks down this much more slowly without oxygen.
 const AGED_ANOXIC_FACTOR: f32 = 0.1;
-/// Aged organic carbon in new live sand, `mol C` per `m^3` of bed (about 0.011% by weight).
-/// An assumption: it gives an oxygen demand of ~3 mmol/m^2/day, the low end of the 3-15 measured
-/// in coarse carbonate sand (Rasheed et al. 2003).
-const LIVE_SAND_ORGANIC_C: f32 = 14.4;
+/// Aged organic carbon in new live sand, `mol C` per `m^3` of bed (about 0.03% by weight). An
+/// assumption: it uses ~6 mmol O2/m^2/day, mid-range of the 3-15 measured in coarse carbonate
+/// sand (Rasheed et al. 2003), and lasts about a year.
+const LIVE_SAND_ORGANIC_C: f32 = 36.0;
 /// Mixing of solids by burrowing animals relative to their mixing of porewater. At full density it
 /// gives ~20 cm^2/yr, the worldwide mean for marine sediments (Boudreau 1994).
 const SOLID_BIOMIXING_RATIO: f32 = 0.02;
