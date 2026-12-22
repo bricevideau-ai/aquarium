@@ -112,6 +112,8 @@ const FERTILE_SHARE: f32 = 0.05;
 /// the ground around a plant fit for them, a new plant every month and a half. Cleared plots in the
 /// field refilled at ~0.005 per plant and day (Loffler 2019), but there most embryos wash away.
 const SETTLE_PER_DAY: f32 = 0.30;
+/// How fast stems eaten bare low down bear leaves there again (1/day, assumed: slow, it is shady).
+const NEW_LOW_LEAVES: f32 = 0.015;
 /// Decay length of the settling pattern (m): 96% within 25 cm of the parent.
 const DISPERSAL_M: f32 = 0.05;
 /// Dry mass of a new plant when it first shows (`g`).
@@ -157,6 +159,8 @@ pub struct Branch {
     /// Structural dry mass (`g`).
     pub mass_g: f32,
     pub length_m: f32,
+    /// Up to this distance from the holdfast the leaves have been eaten (m).
+    pub bare_m: f32,
     /// Undisturbed centreline from the holdfast to the tip, points `PATH_STEP_M` apart.
     pub path: Vec<[f32; 3]>,
 }
@@ -183,12 +187,38 @@ impl Branch {
             .sum()
     }
 
+    /// Lose `share` of the leaves from the lowest up.
+    fn strip(&mut self, share: f32) {
+        let step = self.length_m / (self.path.len() - 1).max(1) as f32;
+        let mut left = share;
+        for (i, w) in self.leaf_weights().into_iter().enumerate() {
+            if left <= 0.0 {
+                break;
+            }
+            // The stretch of stem this point of the path stands for, as far as it is still leafy
+            let end = (i as f32 + 0.5) * step;
+            if w > 0.0 && self.bare_m < end {
+                let from = self.bare_m.max(end - step);
+                self.bare_m = from + (left / w).min(1.0) * (end - from);
+            }
+            left -= w;
+        }
+    }
+
     /// Share of the branch's leaves at each point of its path (sums to 1): lower down, where they
     /// are old and shaded, many have fallen.
     fn leaf_weights(&self) -> Vec<f32> {
         let n = self.path.len();
         let raw: Vec<f32> = (0..n)
-            .map(|i| leaf_density(self.length_m * (1.0 - i as f32 / (n - 1).max(1) as f32)))
+            .map(|i| {
+                let from_base = i as f32 / (n - 1).max(1) as f32;
+                let step = self.length_m / (n - 1).max(1) as f32;
+                let eaten = ((self.bare_m - from_base * self.length_m) / step.max(1e-6) + 0.5)
+                    .clamp(0.0, 1.0);
+                // The growing tip always carries some
+                let left = if i + 1 == n { 1.0 } else { 1.0 - eaten };
+                leaf_density(self.length_m * (1.0 - from_base)) * left
+            })
             .collect();
         let sum: f32 = raw.iter().sum();
         raw.iter().map(|w| w / sum).collect()
@@ -760,6 +790,9 @@ impl MacroalgaState {
         let mut reshaped = false;
         let mut plants = std::mem::take(&mut self.plants);
         for (k, plant) in plants.iter_mut().enumerate() {
+            for b in &mut plant.branches {
+                b.bare_m *= (-NEW_LOW_LEAVES * days).exp();
+            }
             let gross = self.pending_gross_c.get(k).copied().unwrap_or(0.0);
             let lost = plant.grow(got[k], gross, days, &mut self.due_mol);
             self.litter.add(lost.litter);
@@ -972,9 +1005,15 @@ impl Sargassum {
             (self.reserve_c_mol, self.n_mol, self.p_mol) = (0.0, 0.0, 0.0);
             return all;
         }
+        let shares: Vec<f32> = self
+            .branches
+            .iter()
+            .map(|b| take * b.share_within(at, reach))
+            .collect();
         let out = self.give(before - after);
-        for (b, m) in self.branches.iter_mut().zip(&left) {
+        for ((b, m), share) in self.branches.iter_mut().zip(&left).zip(shares) {
             b.mass_g = *m;
+            b.strip(share);
         }
         out
     }
@@ -1146,6 +1185,7 @@ fn new_branch(plant: &Sargassum, i: usize, mass_g: f32) -> Branch {
         vigour: 0.75 + 0.5 * unit(seed, 3),
         mass_g,
         length_m: 0.0,
+        bare_m: 0.0,
         path: vec![plant.anchor],
     }
 }
@@ -1313,11 +1353,22 @@ pub(crate) struct MacroalgaStateV8 {
 }
 
 #[derive(Deserialize)]
+struct BranchV8 {
+    seed: u32,
+    azimuth: f32,
+    lean: f32,
+    vigour: f32,
+    mass_g: f32,
+    length_m: f32,
+    path: Vec<[f32; 3]>,
+}
+
+#[derive(Deserialize)]
 struct SargassumV8 {
     seed: u32,
     anchor: [f32; 3],
     normal: [f32; 3],
-    branches: Vec<Branch>,
+    branches: Vec<BranchV8>,
     reserve_c_mol: f64,
     n_mol: f64,
     p_mol: f64,
@@ -1329,10 +1380,20 @@ impl From<MacroalgaStateV8> for MacroalgaState {
         let plant = old.plant.map(|p| {
             // The holdfast is part of the mass it had
             let mass: f32 = p.branches.iter().map(|b| b.mass_g).sum();
-            let mut branches = p.branches;
-            for b in &mut branches {
-                b.mass_g *= 1.0 - HOLDFAST_RATIO;
-            }
+            let branches = p
+                .branches
+                .into_iter()
+                .map(|b| Branch {
+                    seed: b.seed,
+                    azimuth: b.azimuth,
+                    lean: b.lean,
+                    vigour: b.vigour,
+                    mass_g: b.mass_g * (1.0 - HOLDFAST_RATIO),
+                    length_m: b.length_m,
+                    bare_m: 0.0,
+                    path: b.path,
+                })
+                .collect();
             Sargassum {
                 seed: p.seed,
                 anchor: p.anchor,

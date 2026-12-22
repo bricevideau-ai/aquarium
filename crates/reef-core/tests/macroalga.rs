@@ -228,3 +228,26 @@ fn a_seedling_eaten_whole_is_gone_with_nothing_lost() {
     let after = w.macroalga.total().n + eaten.n;
     assert!((after - before.n - taken).abs() < 1e-6 * before.n);
 }
+
+/// Leaves out of a small grazer's reach stay where they are: it bares the stems low down and the
+/// rest of a tall plant lives on.
+#[test]
+fn a_small_grazer_cannot_drain_a_tall_plant() {
+    let mut w = fast_world();
+    w.config.macroalga.start_dry_g = 12.0;
+    w.set_sargassum(false);
+    w.set_sargassum(true);
+    let before = w.macroalga.telemetry().dry_g;
+    let anchor = w.macroalga.plants[0].anchor;
+    let mut eaten = 0.0;
+    for _ in 0..500 {
+        let got = w.macroalga.browse(anchor, 0.04, 0.1, &w.baked, &w.light);
+        eaten += got.n;
+    }
+    let after = w.macroalga.telemetry().dry_g;
+    assert!(
+        eaten > 0.0 && after > 0.6 * before,
+        "{before} g -> {after} g"
+    );
+    assert!(w.macroalga.leaves_within(anchor, 0.03) < 0.01 * after);
+}

@@ -2,7 +2,8 @@
 //! `cargo run --release -p reef-core --example sargassum_growth -- <days> [start.reef] [out.reef]`
 //! Starts from a new tank, or from a save (a young plant is put in if it holds none).
 //! Settings: `FEED` (g/day), `BARE=1` (no plant, for comparison),
-//! `START_G` (dry mass of the plant put in), `URCHINS` (collector urchins, put in at the start).
+//! `START_G` (dry mass of the plant put in), `URCHINS` (collector urchins put in at the start,
+//! `URCHIN_CM` across, 2 by default).
 use reef_core::{
     flow::FlowSolveOptions,
     light::LightSolveOptions,
@@ -30,6 +31,9 @@ fn main() {
         w.config.macroalga.start_dry_g = g;
     }
     w.set_sargassum(env("BARE").is_none());
+    if let Some(cm) = env("URCHIN_CM") {
+        w.config.cleanup_crew.urchin_diameter_m = cm * 0.01;
+    }
     if let Some(n) = env("URCHINS") {
         w.set_urchins(n as usize);
     }

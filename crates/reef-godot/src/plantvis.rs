@@ -29,9 +29,9 @@ pub fn revision(world: &ReefWorld) -> i64 {
             h = h
                 .wrapping_mul(1_000_003)
                 .wrapping_add((b.mass_g.max(1e-4).ln() * 50.0).round() as i64);
-            h = h
-                .wrapping_mul(31)
-                .wrapping_add((b.length_m * 1000.0).round() as i64);
+            h = h.wrapping_mul(31).wrapping_add(
+                (b.length_m * 1000.0).round() as i64 + (b.bare_m * 200.0).round() as i64,
+            );
         }
         h = h
             .wrapping_mul(31)
@@ -48,6 +48,7 @@ fn shape(b: &Branch) -> BranchShape {
     let normal_g = 0.035 * l * (1.0 + l / 20.0);
     BranchShape {
         seed: b.seed,
+        bare_m: b.bare_m,
         nodes: resample(&b.path),
         length_m: b.length_m,
         bushiness: b.mass_g / normal_g.max(1e-6),

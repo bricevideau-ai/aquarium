@@ -60,14 +60,18 @@ const NIGHT: f32 = 1.5;
 const DAY: f32 = 0.5;
 /// Glide speed while walking in real time (m/s), same size.
 const GLIDE_M_S: f32 = 0.0006;
+/// Leaves within reach that attract an urchin fully (g dry), looked for this close to a holdfast (m).
+const GOOD_BITE_G: f32 = 0.05;
+const PLANT_SMELL_M: f32 = 0.10;
 /// Width of the scraped trail relative to the test (assumed: the teeth sweep under the mouth).
 const TRAIL_WIDTH: f32 = 0.5;
 /// Share scraped off in one pass: diatoms, turf, cyanobacteria, young coralline crust.
 const SCRAPE: [f32; 4] = [0.95, 0.85, 0.30, 0.92];
 /// A crust thicker than this (mm) comes off only in part.
 const CRUST_MM: f32 = 0.4;
-/// How far beyond its test the tube feet and spines can hold on to a frond (m).
-const REACH_M: f32 = 0.035;
+/// How far beyond its test the tube feet can hold on to a frond, in diameters (assumed). What a tall
+/// plant carries higher up is out of reach.
+const REACH: f32 = 0.5;
 
 /// Dry mass (`g/m^2` at full cover) of diatoms, turf and cyanobacteria, as in `ecology`.
 const FILM_G_M2: [f32; 3] = [1.8, 7.5, 4.2];
@@ -372,7 +376,7 @@ impl UrchinState {
         }
         loop {
             // Fronds first: it holds on and stays while there is something left to eat
-            let reach = 0.5 * u.diameter_m + REACH_M;
+            let reach = (0.5 + REACH) * u.diameter_m;
             let room = (1.0 - u.fullness()) * u.intake_g_day() * GUT_DAYS;
             let got =
                 tank.macroalga
@@ -623,13 +627,26 @@ impl UrchinState {
                     return 0.0;
                 }
                 let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
-                let plant = tank
+                // Only leaves it can get hold of count
+                let near_plant = tank
                     .macroalga
                     .plants
                     .iter()
-                    .filter(|m| dist(m.anchor, q) < 0.03)
-                    .map(|m| (m.structural_g() / 0.3).min(1.0))
-                    .fold(0.0, f32::max);
+                    .any(|m| dist(m.anchor, q) < PLANT_SMELL_M);
+                let plant = if near_plant {
+                    let up = 0.4 * self.walkable_for_m;
+                    let centre = [
+                        q[0] + up * p.norm_x[i],
+                        q[1] + up * p.norm_y[i],
+                        q[2] + up * p.norm_z[i],
+                    ];
+                    let g = tank
+                        .macroalga
+                        .leaves_within(centre, (0.5 + REACH) * self.walkable_for_m);
+                    (g / GOOD_BITE_G).min(1.0)
+                } else {
+                    0.0
+                };
                 let films = 0.8 * e.algae_cover[ALGAE_TURF * n + i]
                     + 0.5 * e.algae_cover[ALGAE_DIATOM * n + i]
                     + 0.05 * e.algae_cover[ALGAE_CYANO * n + i];
