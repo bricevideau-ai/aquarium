@@ -201,6 +201,9 @@ pub struct UrchinState {
     next_id: u32,
     #[serde(skip)]
     walkable: Vec<bool>,
+    /// Passed on the way, but too deep in a corner for its mouth to get to.
+    #[serde(skip)]
+    corner: Vec<bool>,
     #[serde(skip)]
     walkable_for_m: f32,
     #[serde(skip)]
@@ -623,7 +626,7 @@ impl UrchinState {
         let e = &tank.ecology;
         self.scent = (0..n)
             .map(|i| {
-                if !self.walkable[i] {
+                if !self.walkable[i] || self.corner[i] {
                     return 0.0;
                 }
                 let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
@@ -678,26 +681,19 @@ impl UrchinState {
         self.walkable_for_m = diameter_m;
         let p = &baked.patches;
         let tank = &baked.field.tank;
-        let r = 0.5 * diameter_m;
-        let clear = 0.7 * r;
-        self.walkable = (0..n)
+        let clear = 0.35 * diameter_m;
+        (self.walkable, self.corner) = (0..n)
             .map(|i| {
-                let q: [f32; 3] = [
-                    p.pos_x[i] + r * p.norm_x[i],
-                    p.pos_y[i] + r * p.norm_y[i],
-                    p.pos_z[i] + r * p.norm_z[i],
-                ];
-                let sand = baked.field.sand_height(q[0], q[2]);
-                q[0] > clear
-                    && q[0] < tank.length_x - clear
-                    && q[2] > clear
-                    && q[2] < tank.depth_z - clear
-                    && q[1] < tank.water_surface_y - r
-                    && q[1] > sand + clear
-                    && p.pos_y[i] > sand - 0.004
-                    && baked.field.eval_rock_sdf(q) > clear
+                let on = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+                let norm = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+                let q = fit(on, norm, diameter_m, baked);
+                let centre: [f32; 3] = std::array::from_fn(|k| q[k] + 0.5 * diameter_m * norm[k]);
+                let walkable = on[1] < tank.water_surface_y - 0.5 * diameter_m
+                    && on[1] > baked.field.sand_height(on[0], on[2]) - 0.004
+                    && baked.field.eval_rock_sdf(centre) > clear;
+                (walkable, dist(q, on) > 0.4 * TRAIL_WIDTH * diameter_m)
             })
-            .collect();
+            .unzip();
     }
 
     /// Frame-rate walk for the viewer, on its own copy of the tank.
@@ -767,18 +763,34 @@ impl UrchinState {
     }
 }
 
+/// Slide an urchin that sits at `q` away from what is in its way: in the corner between sand and
+/// glass, or between two panes, it rests against both.
+fn fit(q: [f32; 3], n: [f32; 3], diameter_m: f32, baked: &BakedAquascape) -> [f32; 3] {
+    let tank = &baked.field.tank;
+    let r = 0.5 * diameter_m;
+    let c: [f32; 3] = std::array::from_fn(|k| q[k] + r * n[k]);
+    let room = 0.9 * r;
+    let x = c[0].clamp(room, tank.length_x - room);
+    let z = c[2].clamp(room, tank.depth_z - room);
+    let y = c[1]
+        .max(baked.field.sand_height(x, z) + room)
+        .min(tank.water_surface_y - r);
+    let slid = [x, y, z];
+    std::array::from_fn(|k| q[k] + slid[k] - c[k])
+}
+
 /// Where urchin `u` crosses patch `i`: on the coarse, regular patches of the glass anywhere around
 /// the middle, so that its path wanders instead of following the grid.
 fn crossing(u: &Urchin, i: usize, baked: &BakedAquascape) -> [f32; 3] {
     let p = &baked.patches;
     let mut q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+    let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
     if matches!(
         PatchMaterial::from_u8(p.material[i]),
         PatchMaterial::LiveRock | PatchMaterial::SandTop
     ) {
-        return q;
+        return fit(q, n, u.diameter_m, baked);
     }
-    let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
     let side = tangent(n, [1.0, 0.0, 1.0]);
     let up = cross(n, side);
     let h = hash_u32(i as u32 ^ u.id.wrapping_mul(0x9e37_79b9));
@@ -788,8 +800,7 @@ fn crossing(u: &Urchin, i: usize, baked: &BakedAquascape) -> [f32; 3] {
     for k in 0..3 {
         q[k] += a * side[k] + b * up[k];
     }
-    q[1] = q[1].min(baked.field.tank.water_surface_y - 0.5 * u.diameter_m);
-    q
+    fit(q, n, u.diameter_m, baked)
 }
 
 fn step_to(u: &mut Urchin, next: usize, baked: &BakedAquascape) {

@@ -219,3 +219,30 @@ fn urchins_glide_in_real_time() {
     w.step_seconds(60.0);
     assert!(w.urchins.telemetry().alive == 1);
 }
+
+/// Full-grown ones, too, find the coralline on the back glass when the rock is bare.
+#[test]
+fn a_large_urchin_climbs_the_glass() {
+    let mut w = fast_world();
+    overgrow(&mut w);
+    let n = w.baked.patches.len();
+    let glass: Vec<bool> = (0..n)
+        .map(|i| PatchMaterial::from_u8(w.baked.patches.material[i]) == PatchMaterial::GlassBack)
+        .collect();
+    for i in (0..n).filter(|&i| !glass[i]) {
+        w.cca.total_cover[i] = 0.0;
+        for m in 0..3 {
+            w.cca.cover[m * n + i] = 0.0;
+            w.ecology.algae_cover[m * n + i] = 0.0;
+        }
+        w.ecology.algae_total[i] = 0.0;
+    }
+    w.set_sargassum(false);
+    w.config.cleanup_crew.urchin_diameter_m = 0.045;
+    w.set_urchins(1);
+    graze(&mut w, 24 * 15);
+    let eaten = (0..n)
+        .filter(|&i| glass[i] && w.cca.total_cover[i] < 0.3)
+        .count();
+    assert!(eaten > 20, "only {eaten} patches of glass grazed");
+}
