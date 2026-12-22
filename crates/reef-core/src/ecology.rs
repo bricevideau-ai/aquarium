@@ -33,7 +33,7 @@ const ROCK_SHED_PER_DAY: f32 = 0.05;
 
 /// Put `grams` of detritus into one sand column, spread over the sand layers with an exponential
 /// depth profile. It then decays there slowly (`SandBedChemState::react`).
-fn bury_detritus_in_sand(
+pub(crate) fn bury_detritus_in_sand(
     sand: &mut SandBedChemState,
     bed: &JaubertBedConfig,
     ix: usize,

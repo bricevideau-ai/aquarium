@@ -1158,6 +1158,66 @@ impl SandSurface {
         taken
     }
 
+    /// An animal swallows up to `volume` (m^3 of bed) from the top of the sand within `radius` of
+    /// `center`. Returns the volume that left the bed and the fines part of it.
+    pub fn ingest(&mut self, center: [f32; 2], radius: f32, volume: f32) -> [f32; 2] {
+        let cells = self.spot(center, radius);
+        if cells.is_empty() || volume <= 0.0 {
+            return [0.0; 2];
+        }
+        let a = self.dx * self.dx;
+        let floor = self.floor_y();
+        let want = volume / (cells.len() as f32 * a);
+        let mut taken = [0.0; 2];
+        for c in cells {
+            let before = self.h[c];
+            let dh = want.min((before - floor).max(0.0));
+            let fines = self.remove(c, dh, None);
+            // What the height really lost, which rounding makes a little different from `dh`
+            taken[0] += (before - self.h[c]) * a;
+            taken[1] += fines * a;
+        }
+        self.counters.animals_m3 += taken[0] as f64;
+        taken
+    }
+
+    /// Sand swallowed before comes back: `volume` (m^3 of bed) with `fines` of it fine, spread
+    /// within `radius` of `center`.
+    pub fn cast(&mut self, center: [f32; 2], radius: f32, volume: f32, fines: f32) {
+        if volume <= 0.0 {
+            return;
+        }
+        let f = fines / volume;
+        let mut left = volume;
+        let mut r = radius;
+        // Under a low rock there may be no room for all of it: spread it wider
+        while left > 1e-4 * volume && r < 0.5 {
+            let cells: Vec<(usize, f32)> =
+                self.spot(center, r).into_iter().map(|c| (c, 1.0)).collect();
+            left -= self.deposit_weighted(&cells, left, f);
+            r *= 2.0;
+        }
+    }
+
+    /// Open cells within `r` of `center`, or the one it lies in if `r` is smaller than a cell.
+    fn spot(&self, center: [f32; 2], r: f32) -> Vec<usize> {
+        let near: Vec<usize> = self
+            .cells_within(center[0], center[1], r)
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect();
+        if !near.is_empty() {
+            return near;
+        }
+        let (i, k) = self.cell_at(center[0], center[1]);
+        let c = idx_2d(i, k, self.nx);
+        if self.open[c] {
+            vec![c]
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Telemetry summary.
     pub fn stats(&self) -> SandSurfaceStats {
         let mut n = 0usize;

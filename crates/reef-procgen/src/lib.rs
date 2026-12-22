@@ -2,6 +2,7 @@
 
 pub mod aquascape;
 pub mod config;
+pub mod cucumber;
 #[allow(clippy::needless_range_loop)]
 pub mod grain_pack;
 mod support;

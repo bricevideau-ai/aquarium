@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::cca::CcaState;
 use crate::chemistry::BulkChemState;
 use crate::config::TankConfig;
+use crate::cucumber::CucumberState;
 use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
@@ -31,11 +32,12 @@ use crate::world::ReefWorld;
 
 const MAGIC: &[u8; 4] = b"REEF";
 /// Version 1 only stored temperatures and a few cached fields and could not restore a world.
-/// Version 8 appended a single macroalga to version 7, version 9 holds several, and urchins. Both
-/// older versions still load.
-pub const FORMAT_VERSION: u32 = 9;
+/// Version 8 appended a single macroalga to version 7, version 9 holds several, and urchins, and
+/// version 10 appended sea cucumbers. All of them still load.
+pub const FORMAT_VERSION: u32 = 10;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
+const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -96,8 +98,11 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     postcard::to_io(&ck, &mut out).map_err(|e| invalid(format!("encode .reef: {e}")))?;
-    postcard::to_io(&(&world.macroalga, &world.urchins), &mut out)
-        .map_err(|e| invalid(format!("encode .reef macroalga: {e}")))?;
+    postcard::to_io(
+        &(&world.macroalga, &world.urchins, &world.cucumbers),
+        &mut out,
+    )
+    .map_err(|e| invalid(format!("encode .reef macroalga: {e}")))?;
     Ok(out)
 }
 
@@ -132,17 +137,22 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     }
 
     let living = |e| invalid(format!("decode .reef macroalga: {e}"));
-    let (macroalga, urchins): (MacroalgaState, UrchinState) = match version {
-        VERSION_WITHOUT_MACROALGA => {
-            config.macroalga.sargassum = false;
-            Default::default()
-        }
-        VERSION_ONE_MACROALGA => {
-            let one: MacroalgaStateV8 = postcard::from_bytes(rest).map_err(living)?;
-            (one.into(), UrchinState::default())
-        }
-        _ => postcard::from_bytes(rest).map_err(living)?,
-    };
+    let (macroalga, urchins, cucumbers): (MacroalgaState, UrchinState, CucumberState) =
+        match version {
+            VERSION_WITHOUT_MACROALGA => {
+                config.macroalga.sargassum = false;
+                Default::default()
+            }
+            VERSION_ONE_MACROALGA => {
+                let one: MacroalgaStateV8 = postcard::from_bytes(rest).map_err(living)?;
+                (one.into(), UrchinState::default(), CucumberState::default())
+            }
+            VERSION_WITHOUT_CUCUMBERS => {
+                let (m, u) = postcard::from_bytes(rest).map_err(living)?;
+                (m, u, CucumberState::default())
+            }
+            _ => postcard::from_bytes(rest).map_err(living)?,
+        };
 
     let mut ecology = ck.ecology;
     ecology.refresh_walkable(&baked);
@@ -159,6 +169,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         ecology,
         macroalga,
         urchins,
+        cucumbers,
         sand: ck.sand,
         sim_time_s: ck.sim_time_s,
         start_hour_of_day: ck.start_hour_of_day,

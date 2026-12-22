@@ -277,6 +277,15 @@ pub struct CleanupCrewConfig {
     pub urchin_count: usize,
     #[serde(default = "young_urchin_m")]
     pub urchin_diameter_m: f32,
+    /// Black sea cucumbers (*Holothuria atra*), and the length (m) they are put in with.
+    #[serde(default)]
+    pub cucumber_count: usize,
+    #[serde(default = "small_cucumber_m")]
+    pub cucumber_length_m: f32,
+}
+
+fn small_cucumber_m() -> f32 {
+    0.08
 }
 
 fn young_urchin_m() -> f32 {
@@ -290,6 +299,8 @@ impl Default for CleanupCrewConfig {
             cerith_count: 4,
             urchin_count: 0,
             urchin_diameter_m: young_urchin_m(),
+            cucumber_count: 0,
+            cucumber_length_m: small_cucumber_m(),
         }
     }
 }
