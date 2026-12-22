@@ -103,6 +103,13 @@ var _urchin_mat: ShaderMaterial
 var _urchin_spin: SpinBox
 # --urchins given: applies to a loaded tank as well
 var _urchins_asked: bool = false
+# Black sea cucumbers: one mesh each, bent along its path by its own material, and their pellets
+const MAX_CUCUMBERS: int = 3
+var _cucumbers: Array[MeshInstance3D] = []
+var _pellet_instance := MultiMeshInstance3D.new()
+var _cucumber_spin: SpinBox
+# --cucumbers given: applies to a loaded tank as well
+var _cucumbers_asked: bool = false
 var _plant_instance := MeshInstance3D.new()
 var _plant_mat: ShaderMaterial
 var _plant_sway := PlantSway.new()
@@ -244,6 +251,11 @@ func _parse_cmdline_args() -> void:
 					_urchin_spin.set_value_no_signal(float(args[i + 1]))
 					_urchins_asked = true
 					i += 1
+			"--cucumbers":
+				if i + 1 < args.size():
+					_cucumber_spin.set_value_no_signal(float(args[i + 1]))
+					_cucumbers_asked = true
+					i += 1
 			"--trochus":
 				if i + 1 < args.size():
 					trochus_spin.value = float(args[i + 1])
@@ -348,6 +360,26 @@ func _setup_materials() -> void:
 	_urchin_instance.material_override = _urchin_mat
 	$TankRoot.add_child(_urchin_instance)
 
+	var cucumber_mesh: Mesh = ReefController.build_cucumber_mesh()
+	for i in MAX_CUCUMBERS + 1:
+		var mat := ShaderMaterial.new()
+		mat.shader = load("res://shaders/cucumber.gdshader")
+		mat.set_shader_parameter("bent", i < MAX_CUCUMBERS)
+		if i == MAX_CUCUMBERS:
+			_pellet_instance.name = "CucumberPellets"
+			_pellet_instance.material_override = mat
+			$TankRoot.add_child(_pellet_instance)
+			break
+		var body := MeshInstance3D.new()
+		body.name = "Cucumber%d" % i
+		body.mesh = cucumber_mesh
+		body.material_override = mat
+		body.visible = false
+		# It lies where its path is, not where the mesh is
+		body.custom_aabb = AABB(Vector3.ZERO, TANK_SIZE)
+		$TankRoot.add_child(body)
+		_cucumbers.append(body)
+
 	_plant_mat = ShaderMaterial.new()
 	_plant_mat.shader = load("res://shaders/sargassum.gdshader")
 	_plant_sway.material = _plant_mat
@@ -406,6 +438,7 @@ func _setup_ui() -> void:
 		telem_label.text = controller.set_sargassum(b)
 		if _tank_ready:
 			_refresh_plant())
+	_setup_cucumber_row()
 	_setup_urchin_row()
 	_setup_rock_neck_row()
 	_setup_day_counter()
@@ -623,6 +656,36 @@ func _update_pump_flow() -> void:
 	_long_job_label = controller.update_pump_flow(float(flow_slider.value))
 	status_label.text = _long_job_label
 
+func _setup_cucumber_row() -> void:
+	var row := HBoxContainer.new()
+	var label := Label.new()
+	label.text = "Sea cucumbers"
+	label.tooltip_text = "Holothuria atra, put in 8 cm long. It crawls over the sand day and night, mops up\ndetritus and films with the sand they lie on, and leaves clean tracks and pellets.\nWith too little food it shrinks."
+	label.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.add_child(label)
+	_cucumber_spin = SpinBox.new()
+	_cucumber_spin.max_value = MAX_CUCUMBERS
+	_cucumber_spin.value_changed.connect(func(v):
+		telem_label.text = controller.set_cucumbers(int(v))
+		_place_cucumbers())
+	row.add_child(_cucumber_spin)
+	cerith_spin.get_parent().add_sibling(row)
+
+## Lay the sea cucumbers and their pellets where they are now.
+func _place_cucumbers() -> void:
+	var poses: Array = controller.cucumber_poses()
+	for i in _cucumbers.size():
+		var body := _cucumbers[i]
+		body.visible = i < poses.size()
+		if body.visible:
+			var pose: Dictionary = poses[i]
+			var mat := body.material_override as ShaderMaterial
+			mat.set_shader_parameter("spine", pose["spine"])
+			mat.set_shader_parameter("body_length", pose["length"])
+			mat.set_shader_parameter("walked", pose["walked"])
+	if _pellet_instance.multimesh != null:
+		controller.update_pellet_multimesh(_pellet_instance.multimesh)
+
 func _setup_urchin_row() -> void:
 	var row := HBoxContainer.new()
 	var label := Label.new()
@@ -660,6 +723,7 @@ func _rebuild_tank() -> void:
 	controller.set_daily_feed_grams(float(feed_slider.value))
 	controller.set_cleanup_crew(int(trochus_spin.value), int(cerith_spin.value))
 	controller.set_urchins(int(_urchin_spin.value))
+	controller.set_cucumbers(int(_cucumber_spin.value))
 	if not _plant_toggle.button_pressed:
 		controller.set_sargassum(false)
 
@@ -676,6 +740,10 @@ func _on_tank_ready() -> void:
 		_urchins_asked = false
 		controller.set_urchins(int(_urchin_spin.value))
 	_urchin_instance.multimesh = controller.build_urchin_multimesh()
+	if _cucumbers_asked:
+		_cucumbers_asked = false
+		controller.set_cucumbers(int(_cucumber_spin.value))
+	_pellet_instance.multimesh = controller.build_pellet_multimesh()
 	_assign_snail_materials(trochus_multimesh.multimesh, _snail_shader_mat)
 	_assign_snail_materials(cerith_multimesh.multimesh, _cerith_shell_mat)
 	_refresh_meshes()
@@ -792,6 +860,8 @@ func _sync_controls_to_tank() -> void:
 	cerith_spin.set_value_no_signal(float(s["cerith"]))
 	if not _urchins_asked:
 		_urchin_spin.set_value_no_signal(float(s.get("urchins", 0)))
+	if not _cucumbers_asked:
+		_cucumber_spin.set_value_no_signal(float(s.get("cucumbers", 0)))
 	clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
 	_plant_toggle.set_pressed_no_signal(bool(s.get("sargassum", false)))
 	_wavebox_mm = float(s.get("wavebox_mm", 0.0))
@@ -838,6 +908,7 @@ func _poll_sim() -> void:
 				status_label.text = "Saved checkpoint to %s" % ProjectSettings.globalize_path(CHECKPOINT_PATH)
 			"advanced":
 				telem_label.text = controller.get_telemetry()
+				_place_cucumbers()
 				_sim_since_mesh_refresh_s += _inflight_sim_s
 				_inflight_sim_s = 0.0
 				# Refresh biology & sand cutaway meshes only when meaningful sim time has passed (>= 15 min)
@@ -867,6 +938,8 @@ func _apply_lighting(blend: float) -> void:
 	_section_rock_mat.set_shader_parameter("light_intensity", lm)
 	_plant_mat.set_shader_parameter("light_intensity", lm)
 	_urchin_mat.set_shader_parameter("light_intensity", lm)
+	for body: GeometryInstance3D in _cucumbers + [_pellet_instance]:
+		(body.material_override as ShaderMaterial).set_shader_parameter("light_intensity", lm)
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * lm if not surf_is_overlay else 0.0)
 	reef_spot_light.light_energy = 0.78 * lm
 	sun_light.light_energy = 1.05 * lm
@@ -898,6 +971,7 @@ func _refresh_meshes() -> void:
 		controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
 
 	controller.update_urchin_multimesh(_urchin_instance.multimesh)
+	_place_cucumbers()
 	var trail: Image = controller.grazing_trail_image()
 	_reef_shader_mat.set_shader_parameter(
 		"grazed_glass", ImageTexture.create_from_image(trail) if trail != null else null)

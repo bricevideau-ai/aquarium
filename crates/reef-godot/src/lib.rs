@@ -19,6 +19,7 @@ use reef_kernels::{idx_2d, idx_3d, idx_sand, CellKind, PatchMaterial};
 use reef_procgen::{AquascapePreset, RockAttachment};
 use reef_vis::{build_field_registry, export_vtk_bundle};
 
+mod cucumbervis;
 mod plantvis;
 mod procvis;
 mod sandvis;
@@ -211,6 +212,44 @@ impl ReefController {
     #[func]
     fn update_urchin_multimesh(&self, mut mm: Gd<MultiMesh>) {
         urchinvis::place(self.sim.view.as_ref(), &mut mm);
+    }
+
+    /// Put black sea cucumbers in, or take the largest out, until there are `count`.
+    #[func]
+    fn set_cucumbers(&mut self, count: i32) -> GString {
+        if self.sim.view.is_none() {
+            return "No tank initialized".into();
+        }
+        self.sim.tweak(Tweak::Cucumbers(count.clamp(0, 3) as usize));
+        self.get_telemetry()
+    }
+
+    /// Body of a sea cucumber, lying straight (see `cucumber.gdshader`).
+    #[func]
+    fn build_cucumber_mesh() -> Gd<ArrayMesh> {
+        cucumbervis::mesh()
+    }
+
+    /// Where the sea cucumbers lie now: a dictionary each with `spine`, `length` and `walked`.
+    #[func]
+    fn cucumber_poses(&self) -> VarArray {
+        cucumbervis::poses(self.sim.view.as_ref())
+    }
+
+    /// `MultiMesh` of the pellets of sand they leave behind.
+    #[func]
+    fn build_pellet_multimesh(&self) -> Gd<MultiMesh> {
+        let mut mm = MultiMesh::new_gd();
+        mm.set_transform_format(TransformFormat::TRANSFORM_3D);
+        mm.set_use_custom_data(true);
+        mm.set_mesh(&cucumbervis::pellet_mesh());
+        self.update_pellet_multimesh(mm.clone());
+        mm
+    }
+
+    #[func]
+    fn update_pellet_multimesh(&self, mut mm: Gd<MultiMesh>) {
+        cucumbervis::place_pellets(self.sim.view.as_ref(), &mut mm);
     }
 
     /// What the urchins scraped off the back glass, 2 mm per pixel from its lower left corner:
@@ -475,7 +514,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `trochus`, `cerith`, `urchins`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
+    /// `feed_g_per_day`, `trochus`, `cerith`, `urchins`, `cucumbers`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -510,6 +549,7 @@ impl ReefController {
         );
         d.set("sargassum", !world.macroalga.plants.is_empty());
         d.set("urchins", world.config.cleanup_crew.urchin_count as i64);
+        d.set("cucumbers", world.config.cleanup_crew.cucumber_count as i64);
         d.set(
             "wavebox_mm",
             cfg.wavebox.map(|w| w.amplitude_m * 1e3).unwrap_or(0.0),
@@ -2172,8 +2212,21 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     } else {
         String::new()
     };
+    let q = &wt.cucumbers;
+    let cucumbers = if q.alive > 0 {
+        format!(
+            "\nSea cucumbers: {}, largest {:.1} cm, {:.0} g ({:.0}% of its best) | {:.2} kg of sand eaten",
+            q.alive,
+            q.length_cm,
+            q.fresh_g,
+            q.condition * 100.0,
+            q.sand_kg,
+        )
+    } else {
+        String::new()
+    };
     let s = format!(
-        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}T+{}C{}{}",
+        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}T+{}C{}{}{}",
         t.sim_time_s / 86_400.0,
         t.hour_of_day,
         t.mean_water_temp_c,
@@ -2205,6 +2258,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         e.cerith_alive,
         plant,
         urchins,
+        cucumbers,
     );
     GString::from(&s)
 }

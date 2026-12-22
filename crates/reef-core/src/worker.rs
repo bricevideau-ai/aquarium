@@ -38,6 +38,8 @@ pub enum Tweak {
     WaveBox(Option<crate::wavebox::WaveBoxConfig>),
     /// Number of collector urchins.
     Urchins(usize),
+    /// Number of black sea cucumbers.
+    Cucumbers(usize),
     /// Plant or take out the *Sargassum*.
     Sargassum(bool),
 }
@@ -49,6 +51,7 @@ impl Tweak {
             Tweak::FeedPinch(g) => world.feed_pinch(g),
             Tweak::CleanupCrew { trochus, cerith } => world.set_cleanup_crew(trochus, cerith),
             Tweak::Urchins(n) => world.set_urchins(n),
+            Tweak::Cucumbers(n) => world.set_cucumbers(n),
             Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),
             Tweak::BackGlassCleaned(clean) => {

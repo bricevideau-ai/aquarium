@@ -4,6 +4,7 @@
 pub mod cca;
 pub mod chemistry;
 pub mod config;
+pub mod cucumber;
 pub mod ecology;
 pub mod flow;
 pub mod light;

@@ -8,6 +8,7 @@ use reef_procgen::{bake_aquascape, AquascapeField, BakedAquascape};
 use crate::cca::{CcaState, CcaTelemetry};
 use crate::chemistry::{BulkChemState, BulkChemTelemetry};
 use crate::config::TankConfig;
+use crate::cucumber::{CucumberState, CucumberTelemetry, SandFlat};
 use crate::ecology::{EcologyState, EcologyTelemetry};
 use crate::flow::{solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
 use crate::light::{solve_spectral_light, LightFieldCache, LightSolveOptions};
@@ -26,6 +27,7 @@ pub struct WorldTelemetry {
     pub sand: SandSurfaceStats,
     pub macroalga: MacroalgaTelemetry,
     pub urchins: UrchinTelemetry,
+    pub cucumbers: CucumberTelemetry,
 }
 
 #[derive(Clone, Debug)]
@@ -43,6 +45,8 @@ pub struct ReefWorld {
     /// The *Sargassum* and its shed leaves.
     pub macroalga: MacroalgaState,
     pub urchins: UrchinState,
+    /// Black sea cucumbers and the pellets they leave on the sand.
+    pub cucumbers: CucumberState,
     /// Live granular sand surface (bed load, creep, avalanches, digging, wall layers).
     pub sand: SandSurface,
     pub sim_time_s: f64,
@@ -66,7 +70,7 @@ impl ReefWorld {
         flow.couple_bed_exchange(&darcy.top_bulk_idx, &darcy.q_top);
         let light = solve_spectral_light(&baked, &flow, &config.light, light_opts);
         let thermal = ThermalState::new(&baked, &config, &flow);
-        let sand = SandSurface::new(&baked, &flow);
+        let mut sand = SandSurface::new(&baked, &flow);
         let mut sand_chem = SandBedChemState::new(
             &darcy,
             config.thermal.initial_salinity_ppt,
@@ -99,6 +103,14 @@ impl ReefWorld {
             &macroalga,
             config.aquascape.seed,
         );
+        let mut cucumbers = CucumberState::default();
+        cucumbers.set_count(
+            config.cleanup_crew.cucumber_count,
+            config.cleanup_crew.cucumber_length_m,
+            &baked,
+            &mut sand,
+            config.aquascape.seed,
+        );
 
         Self {
             config,
@@ -113,6 +125,7 @@ impl ReefWorld {
             ecology,
             macroalga,
             urchins,
+            cucumbers,
             sand,
             sim_time_s: 0.0,
             start_hour_of_day: 8.0,
@@ -198,6 +211,18 @@ impl ReefWorld {
             self.config.cleanup_crew.urchin_diameter_m,
             &self.baked,
             &self.macroalga,
+            self.config.aquascape.seed,
+        );
+    }
+
+    /// Put black sea cucumbers in, or take the largest out, until there are `count`.
+    pub fn set_cucumbers(&mut self, count: usize) {
+        self.config.cleanup_crew.cucumber_count = count;
+        self.cucumbers.set_count(
+            count,
+            self.config.cleanup_crew.cucumber_length_m,
+            &self.baked,
+            &mut self.sand,
             self.config.aquascape.seed,
         );
     }
@@ -299,6 +324,23 @@ impl ReefWorld {
                 .light
                 .photoperiod
                 .mean_intensity(hour, dt_s / 3600.0),
+            dt_s,
+            &mut bulk_flux_mol,
+        );
+
+        // 2c'''. Sea cucumbers mop up the sand and leave it as pellets
+        self.cucumbers.step(
+            &mut SandFlat {
+                baked: &self.baked,
+                bed: &self.config.bed,
+                chem: &self.bulk_chem,
+                temp_c: &self.thermal.temp_c,
+                sand: &mut self.sand,
+                sand_chem: &mut self.sand_chem,
+                ecology: &mut self.ecology,
+                macroalga: &mut self.macroalga,
+            },
+            day,
             dt_s,
             &mut bulk_flux_mol,
         );
@@ -434,6 +476,7 @@ impl ReefWorld {
             sand: self.sand.stats(),
             macroalga: self.macroalga.telemetry(),
             urchins: self.urchins.telemetry(),
+            cucumbers: self.cucumbers.telemetry(self.sand.porosity),
         }
     }
 }

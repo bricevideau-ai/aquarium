@@ -94,6 +94,9 @@ enum Commands {
         /// Collector urchins (2 cm across at first) in the tank; with `--resume`, left as they are unless given.
         #[arg(long)]
         urchins: Option<usize>,
+        /// Black sea cucumbers (8 cm long at first) on the sand; with `--resume`, left as they are unless given.
+        #[arg(long)]
+        cucumbers: Option<usize>,
         #[command(flatten)]
         rock: RockArgs,
         /// Output directory for `tank.toml`, `state.reef`, `telemetry.csv`, and VTK XML files.
@@ -122,6 +125,7 @@ fn main() {
             days,
             open_evaporation,
             urchins,
+            cucumbers,
             rock,
             out,
             resume,
@@ -135,7 +139,7 @@ fn main() {
             flow_lph,
             days,
             open_evaporation,
-            urchins,
+            (urchins, cucumbers),
             out,
             resume,
         ),
@@ -148,7 +152,7 @@ fn run_simulation(
     flow_lph: f32,
     days: f32,
     open_evaporation: bool,
-    urchins: Option<usize>,
+    (urchins, cucumbers): (Option<usize>, Option<usize>),
     out: PathBuf,
     resume: Option<PathBuf>,
 ) {
@@ -182,6 +186,9 @@ fn run_simulation(
     if let Some(n) = urchins {
         world.set_urchins(n);
     }
+    if let Some(n) = cucumbers {
+        world.set_cucumbers(n);
+    }
     println!(
         "  Baked in {:.2}s: {} rock pieces, {} patches, open sand = {:.1}%",
         t0.elapsed().as_secs_f32(),
@@ -212,7 +219,7 @@ fn run_simulation(
     let mut csv = BufWriter::new(File::create(out.join("telemetry.csv")).expect("create csv"));
     writeln!(
         csv,
-        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct,detritus_g_m2,silicate_umol_l,diatom_pct,turf_pct,cyano_pct,pods_density,infauna_density,bioturb_e9,trochus_n,cerith_n,sand_change_rms_mm,sand_change_max_mm,sand_surface_fines_pct,sand_substrate_fines_pct,sand_max_slope_deg,sargassum_dry_g,sargassum_length_cm,sargassum_n_pct,sargassum_p_pct,sargassum_plants,urchins,urchin_diameter_mm,urchin_condition"
+        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct,detritus_g_m2,silicate_umol_l,diatom_pct,turf_pct,cyano_pct,pods_density,infauna_density,bioturb_e9,trochus_n,cerith_n,sand_change_rms_mm,sand_change_max_mm,sand_surface_fines_pct,sand_substrate_fines_pct,sand_max_slope_deg,sargassum_dry_g,sargassum_length_cm,sargassum_n_pct,sargassum_p_pct,sargassum_plants,urchins,urchin_diameter_mm,urchin_condition,cucumbers,cucumber_length_cm,cucumber_condition,cucumber_sand_kg"
     )
     .unwrap();
 
@@ -221,7 +228,7 @@ fn run_simulation(
         let w = world.step_seconds(step_s);
         writeln!(
             csv,
-            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2},{:.2},{:.2},{:.3},{:.3},{:.2},{},{},{:.3},{:.2},{:.2},{:.2},{:.1},{:.3},{:.1},{:.2},{:.3},{},{},{:.1},{:.3}",
+            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2},{:.2},{:.2},{:.3},{:.3},{:.2},{},{},{:.3},{:.2},{:.2},{:.2},{:.1},{:.3},{:.1},{:.2},{:.3},{},{},{:.1},{:.3},{},{:.2},{:.3},{:.4}",
             w.thermal.sim_time_s / 86_400.0,
             w.thermal.hour_of_day,
             w.thermal.mean_water_temp_c,
@@ -265,6 +272,10 @@ fn run_simulation(
             w.urchins.alive,
             w.urchins.diameter_mm,
             w.urchins.condition,
+            w.cucumbers.alive,
+            w.cucumbers.length_cm,
+            w.cucumbers.condition,
+            w.cucumbers.sand_kg,
         )
         .unwrap();
         last_t = Some(w);
@@ -342,6 +353,17 @@ fn run_simulation(
                 w.urchins.diameter_mm,
                 w.urchins.condition,
                 w.urchins.browsed_g,
+            );
+        }
+        if w.cucumbers.alive > 0 {
+            println!(
+                "  Sea cucumbers: {} | largest {:.1} cm, {:.1} g | condition {:.2} | {:.2} kg of sand eaten, {:.2} g dissolved",
+                w.cucumbers.alive,
+                w.cucumbers.length_cm,
+                w.cucumbers.fresh_g,
+                w.cucumbers.condition,
+                w.cucumbers.sand_kg,
+                w.cucumbers.dissolved_g,
             );
         }
     }
