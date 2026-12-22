@@ -266,12 +266,21 @@ impl Default for FeedingConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CleanupCrewConfig {
     /// Banded *Trochus* grazing snails (crawl on live rock & natural back glass, grazing diatoms & green turf).
     pub trochus_count: usize,
     /// *Cerithium* / *Nassarius*-like sand snails (patrol coarse coral sand, grazing diatoms/detritus & driving bioturbation).
     pub cerith_count: usize,
+    /// Collector urchins (*Tripneustes gratilla*), and the test diameter (m) they are put in with.
+    #[serde(default)]
+    pub urchin_count: usize,
+    #[serde(default = "young_urchin_m")]
+    pub urchin_diameter_m: f32,
+}
+
+fn young_urchin_m() -> f32 {
+    0.02
 }
 
 impl Default for CleanupCrewConfig {
@@ -279,6 +288,8 @@ impl Default for CleanupCrewConfig {
         Self {
             trochus_count: 4,
             cerith_count: 4,
+            urchin_count: 0,
+            urchin_diameter_m: young_urchin_m(),
         }
     }
 }

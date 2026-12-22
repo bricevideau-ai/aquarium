@@ -4,6 +4,8 @@ render_mode cull_disabled, depth_draw_opaque;
 uniform bool overlay_mode = false;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 uniform float caustic_strength : hint_range(0.0, 2.0) = 0.95;
+// Bare trails scraped into the growth on the back glass (urchinvis.rs), 1 = bare
+uniform sampler2D grazed_glass : hint_default_black, filter_linear, repeat_disable;
 uniform float caustic_speed : hint_range(0.1, 3.0) = 0.85;
 
 #include "res://shaders/water_common.gdshaderinc"
@@ -523,6 +525,11 @@ void fragment() {
 		} else {
 			// --- 4. BACK GLASS WITH SCALLOPED CORALLINE ROSETTES ---
 			vec2 gp = wp.xy;
+			// The edge of a scraped trail is ragged; what grows back starts from small spots
+			vec2 rag = vec2(noise3(vec3(gp * 420.0, 9.1)), noise3(vec3(gp * 420.0, 3.3))) - 0.5;
+			float bare = texture(grazed_glass, (gp + rag * 0.003) / vec2(0.60, water_surface_y)).r;
+			float grown = 1.0 - smoothstep(0.05, 0.55, bare);
+			cca_tot *= grown;
 			vec2 gwarp = vec2(fbm3(vec3(gp * 24.0, 1.3)), fbm3(vec3(gp * 24.0, 5.7))) * 0.16;
 
 			vec3 r_big = rosette_2d(gp * 24.0 + gwarp * 2.2, 0.13);
@@ -541,6 +548,7 @@ void fragment() {
 			float cov_med = smoothstep(-0.020, 0.022, m_med);
 			float cov_sml = smoothstep(-0.024, 0.024, m_sml);
 			float spot_mask = clamp(max(cov_big, max(cov_med, cov_sml * 0.92)), 0.0, 1.0);
+			spot_mask *= smoothstep(0.02, 0.15, grown);
 
 			float rim_outer = clamp(
 				exp(-abs(m_big) * 34.0) * step(0.04, rad_big) +
@@ -570,8 +578,8 @@ void fragment() {
 			base_albedo = mix(glass_bg, disc_col, spot_mask);
 			// Phase 3 diatom & green film haze on natural uncleaned back glass (grazed clean where Trochus roam!)
 			float bg_n = fbm3(vec3(gp * 38.0, 2.7));
-			float bg_diat = smoothstep(0.08, 0.65, clamp(v_eco.r, 0.0, 1.0) * (0.65 + 0.70 * bg_n));
-			float bg_turf = smoothstep(0.06, 0.55, clamp(v_eco.g, 0.0, 1.0) * (0.65 + 0.70 * bg_n));
+			float bg_diat = smoothstep(0.08, 0.65, clamp(v_eco.r, 0.0, 1.0) * (0.65 + 0.70 * bg_n)) * grown;
+			float bg_turf = smoothstep(0.06, 0.55, clamp(v_eco.g, 0.0, 1.0) * (0.65 + 0.70 * bg_n)) * grown;
 			base_albedo = mix(base_albedo, vec3(0.18, 0.12, 0.035), bg_diat * 0.42 * (1.0 - spot_mask * 0.6));
 			base_albedo = mix(base_albedo, vec3(0.05, 0.15, 0.025), bg_turf * 0.58 * (1.0 - spot_mask * 0.5));
 			rough = mix(0.10, 0.74, max(spot_mask, max(bg_diat * 0.5, bg_turf * 0.8)));

@@ -36,6 +36,8 @@ const PALE: [f32; 3] = [0.36, 0.25, 0.075];
 /// One primary branch to draw.
 #[derive(Clone, Debug)]
 pub struct BranchShape {
+    /// Leaves below this distance from the holdfast have been eaten (m).
+    pub bare_m: f32,
     pub seed: u32,
     pub nodes: [[f32; 3]; BRANCH_NODES],
     pub length_m: f32,
@@ -388,7 +390,13 @@ pub fn sargassum_mesh(
             0.04,
             1.1,
             pale,
-            leaf_density,
+            |from_tip| {
+                if len - from_tip < b.bare_m {
+                    0.0
+                } else {
+                    leaf_density(from_tip)
+                }
+            },
             |s| along(b, s / len),
             |s| Hang {
                 branch: bi,
@@ -404,7 +412,7 @@ pub fn sargassum_mesh(
             let mut rng = Rng::new(b.seed, 5000 + i);
             let grown = smoothstep(0.045, 0.16, len - s);
             let sl = rng.range(0.025, 0.065) * grown * b.bushiness.clamp(0.4, 1.7);
-            if sl > 0.008 && rng.f() < leaf_density(len - s) + 0.15 {
+            if sl > 0.008 && s >= b.bare_m && rng.f() < leaf_density(len - s) + 0.15 {
                 let (p, d) = along(b, s / len);
                 let out = around(d, i as f32 * 2.399_963 + rng.range(-0.4, 0.4) + 1.2);
                 let open = rng.range(0.6, 0.95);
@@ -507,6 +515,7 @@ mod tests {
             nodes: std::array::from_fn(|i| [0.0, len * i as f32 / 31.0, 0.0]),
             length_m: len,
             bushiness: 1.0,
+            bare_m: 0.0,
         }
     }
 

@@ -15,6 +15,7 @@ use crate::macroalga::{MacroalgaState, MacroalgaTelemetry};
 use crate::percolation::{solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState};
 use crate::sandbed::{SandSurface, SandSurfaceStats};
 use crate::thermal::{ThermalState, ThermalTelemetry};
+use crate::urchin::{Pasture, UrchinState, UrchinTelemetry};
 
 #[derive(Clone, Debug)]
 pub struct WorldTelemetry {
@@ -24,6 +25,7 @@ pub struct WorldTelemetry {
     pub ecology: EcologyTelemetry,
     pub sand: SandSurfaceStats,
     pub macroalga: MacroalgaTelemetry,
+    pub urchins: UrchinTelemetry,
 }
 
 #[derive(Clone, Debug)]
@@ -40,6 +42,7 @@ pub struct ReefWorld {
     pub ecology: EcologyState,
     /// The *Sargassum* and its shed leaves.
     pub macroalga: MacroalgaState,
+    pub urchins: UrchinState,
     /// Live granular sand surface (bed load, creep, avalanches, digging, wall layers).
     pub sand: SandSurface,
     pub sim_time_s: f64,
@@ -88,6 +91,14 @@ impl ReefWorld {
             &config.pumps,
             config.aquascape.seed,
         );
+        let mut urchins = UrchinState::default();
+        urchins.set_count(
+            config.cleanup_crew.urchin_count,
+            config.cleanup_crew.urchin_diameter_m,
+            &baked,
+            &macroalga,
+            config.aquascape.seed,
+        );
 
         Self {
             config,
@@ -101,6 +112,7 @@ impl ReefWorld {
             cca,
             ecology,
             macroalga,
+            urchins,
             sand,
             sim_time_s: 0.0,
             start_hour_of_day: 8.0,
@@ -178,10 +190,23 @@ impl ReefWorld {
         }
     }
 
+    /// Put young collector urchins in, or take the largest out, until there are `count`.
+    pub fn set_urchins(&mut self, count: usize) {
+        self.config.cleanup_crew.urchin_count = count;
+        self.urchins.set_count(
+            count,
+            self.config.cleanup_crew.urchin_diameter_m,
+            &self.baked,
+            &self.macroalga,
+            self.config.aquascape.seed,
+        );
+    }
+
     /// Advance smooth 60 FPS visual snail crawl along the `SurfacePatchGraph`.
     pub fn advance_snails_visual(&mut self, dt_real_s: f32) {
         self.ecology
             .advance_snails_visual(&self.baked, self.config.glass_algae_policy, dt_real_s);
+        self.urchins.advance_visual(&self.baked, dt_real_s);
     }
 
     /// Advance decoupled slow simulation (thermal, Jaubert percolation/chemistry, CCA, and Phase 3 ecology).
@@ -257,6 +282,27 @@ impl ReefWorld {
             &mut bulk_flux_mol,
         );
 
+        // 2c''. Urchins browse the macroalga and scrape algae and corallines off rock and glass
+        let day = self.sim_days() as f32;
+        self.urchins.step(
+            &mut Pasture {
+                baked: &self.baked,
+                light: &self.light,
+                chem: &self.bulk_chem,
+                temp_c: &self.thermal.temp_c,
+                macroalga: &mut self.macroalga,
+                cca: &mut self.cca,
+                ecology: &mut self.ecology,
+            },
+            day,
+            self.config
+                .light
+                .photoperiod
+                .mean_intensity(hour, dt_s / 3600.0),
+            dt_s,
+            &mut bulk_flux_mol,
+        );
+
         // 2c'. Live sand surface: ceriths plough furrows along their path, then bed load,
         //      bioturbation creep, avalanches and the wall layers advance
         self.plough_cerith_trails(&cerith_before);
@@ -285,9 +331,16 @@ impl ReefWorld {
         );
 
         // 2e. The macroalga grows on what the water could really give it
+        // Its embryos can settle where neither algal mats nor a thick crust cover the rock
+        let ground: Vec<f32> = (0..self.baked.patches.len())
+            .map(|i| {
+                (1.0 - self.ecology.algae_total[i]).max(0.0) * (1.0 - 0.6 * self.cca.total_cover[i])
+            })
+            .collect();
         let missed = self.macroalga.settle(
             &self.bulk_chem.last_shortfall_mol,
             self.baked.bulk_dims.len(),
+            &ground,
             &self.baked,
             &self.light,
             dt_s,
@@ -380,6 +433,7 @@ impl ReefWorld {
             ecology,
             sand: self.sand.stats(),
             macroalga: self.macroalga.telemetry(),
+            urchins: self.urchins.telemetry(),
         }
     }
 }

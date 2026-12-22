@@ -343,6 +343,15 @@ impl EcologyState {
         );
     }
 
+    /// Bring the cached sums of patch `i` in line with its algae covers.
+    pub(crate) fn refresh_cover_sums(&mut self, i: usize) {
+        let n = self.n_patches;
+        let [d, t, c] =
+            [ALGAE_DIATOM, ALGAE_TURF, ALGAE_CYANO].map(|a| self.algae_cover[a * n + i]);
+        self.algae_total[i] = (d + t + c).min(1.0);
+        self.cca_shade_index[i] = (0.20 * d + 0.85 * (t + c)).clamp(0.0, 1.0);
+    }
+
     #[inline]
     fn is_patch_allowed_algae(mat: PatchMaterial, policy: GlassAlgaePolicy) -> bool {
         match mat {

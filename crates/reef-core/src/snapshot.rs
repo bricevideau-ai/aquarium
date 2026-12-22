@@ -22,17 +22,20 @@ use crate::config::TankConfig;
 use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
-use crate::macroalga::MacroalgaState;
+use crate::macroalga::{MacroalgaState, MacroalgaStateV8};
 use crate::percolation::{DarcyFlowCache, SandBedChemState};
 use crate::sandbed::SandSurface;
 use crate::thermal::ThermalState;
+use crate::urchin::UrchinState;
 use crate::world::ReefWorld;
 
 const MAGIC: &[u8; 4] = b"REEF";
 /// Version 1 only stored temperatures and a few cached fields and could not restore a world.
-/// Version 8 appends the macroalga to version 7, which still loads (as a tank without one).
-pub const FORMAT_VERSION: u32 = 8;
+/// Version 8 appended a single macroalga to version 7, version 9 holds several, and urchins. Both
+/// older versions still load.
+pub const FORMAT_VERSION: u32 = 9;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
+const VERSION_ONE_MACROALGA: u32 = 8;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -93,7 +96,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     postcard::to_io(&ck, &mut out).map_err(|e| invalid(format!("encode .reef: {e}")))?;
-    postcard::to_io(&world.macroalga, &mut out)
+    postcard::to_io(&(&world.macroalga, &world.urchins), &mut out)
         .map_err(|e| invalid(format!("encode .reef macroalga: {e}")))?;
     Ok(out)
 }
@@ -104,7 +107,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         return Err(invalid("Invalid .reef checkpoint magic header"));
     }
     let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
-    if version != FORMAT_VERSION && version != VERSION_WITHOUT_MACROALGA {
+    if !(VERSION_WITHOUT_MACROALGA..=FORMAT_VERSION).contains(&version) {
         return Err(invalid(format!(
             "Unsupported .reef format version {version} (this build reads version {FORMAT_VERSION}; \
              version 1 files did not hold enough state to resume a tank; version 2 lacks turbulence and wave box state; version 3 lacks the live sand surface; versions 4 and 5 were saved with rock lobes that hung by thin necks, since cut away)"
@@ -128,11 +131,17 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         ));
     }
 
-    let macroalga: MacroalgaState = if version == VERSION_WITHOUT_MACROALGA {
-        config.macroalga.sargassum = false;
-        MacroalgaState::default()
-    } else {
-        postcard::from_bytes(rest).map_err(|e| invalid(format!("decode .reef macroalga: {e}")))?
+    let living = |e| invalid(format!("decode .reef macroalga: {e}"));
+    let (macroalga, urchins): (MacroalgaState, UrchinState) = match version {
+        VERSION_WITHOUT_MACROALGA => {
+            config.macroalga.sargassum = false;
+            Default::default()
+        }
+        VERSION_ONE_MACROALGA => {
+            let one: MacroalgaStateV8 = postcard::from_bytes(rest).map_err(living)?;
+            (one.into(), UrchinState::default())
+        }
+        _ => postcard::from_bytes(rest).map_err(living)?,
     };
 
     let mut ecology = ck.ecology;
@@ -149,6 +158,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         cca: ck.cca,
         ecology,
         macroalga,
+        urchins,
         sand: ck.sand,
         sim_time_s: ck.sim_time_s,
         start_hour_of_day: ck.start_hour_of_day,

@@ -56,6 +56,7 @@ fn worker_matches_direct_stepping_and_keeps_tweaks() {
         steps: 6,
         step_s: 3600.0,
         snails: Vec::new(),
+        urchins: Vec::new(),
     });
     // A tweak sent while the job runs must survive the reply.
     s.tweak(Tweak::CleanupCrew {

@@ -12,6 +12,7 @@ pub mod percolation;
 pub mod sandbed;
 pub mod snapshot;
 pub mod thermal;
+pub mod urchin;
 pub mod wavebox;
 pub mod worker;
 pub mod world;
@@ -34,5 +35,6 @@ pub use percolation::{
     kozeny_carman_permeability, solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState,
 };
 pub use thermal::{ThermalState, ThermalTelemetry};
+pub use urchin::{Urchin, UrchinState, UrchinTelemetry};
 pub use wavebox::{StandingWave, WaveBoxConfig};
 pub use world::{ReefWorld, WorldTelemetry};

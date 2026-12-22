@@ -106,7 +106,8 @@ void main() {
 	vec4 m1 = mech[2 * b + 1];
 	float h = m1.y / float(NODES - 1);
 	float mass = max(m1.x * h, 1e-7);
-	bool fresh = state[2 * o].w < 0.5;
+	// New here, or the row went to another plant
+	bool fresh = state[2 * o].w < 0.5 || distance(state[2 * o].xyz, rest[o].xyz) > 0.004;
 	for (int i = 0; i < NODES; i++) {
 		p[i] = fresh ? rest[o + i].xyz : state[2 * (o + i)].xyz;
 		v[i] = fresh ? vec3(0.0) : state[2 * (o + i) + 1].xyz;

@@ -1,14 +1,20 @@
-//! One *Sargassum ilicifolium*: a leafy brown reef macroalga that stands up on gas floats, grows
-//! from a holdfast on the rock towards the surface and sways in the current. Nothing in the tank
-//! eats it.
+//! *Sargassum ilicifolium*: a leafy brown reef macroalga that stands up on gas floats, grows from a
+//! holdfast on the rock towards the surface and sways in the current. Urchins eat it
+//! ([`MacroalgaState::browse`]).
 //!
-//! The plant is a set of primary branches ([`Branch`]) with a common store of carbon, nitrogen and
+//! A plant is a set of primary branches ([`Branch`]) with a common store of carbon, nitrogen and
 //! phosphorus. Every step it
 //! - photosynthesizes along its branches in the light left over by the leaves above them,
 //! - takes ammonium, nitrate and phosphate out of the water cells it reaches, limited by its
 //!   uptake kinetics and by the boundary layer on its leaves,
 //! - turns stored carbon into new tissue as fast as its nitrogen and phosphorus contents allow,
 //! - sheds old leaves, which rot in the tank and give everything back.
+//!
+//! It persists in two ways. The holdfast is too tough to eat and sprouts again when the branches
+//! are gone (Loffler & Hoey 2018, 2019: 1 holdfast of 53 lost in 24 days of herbivory). Grown
+//! plants also shed embryos, nearly all of which land within a hand's breadth of the parent
+//! (Kendrick & Walker 1995: ~98% within 1 m); one that lands on open, lit rock grows into a new
+//! plant, until the reef carries about as many holdfasts as a natural bed.
 //!
 //! Carbon, nitrogen and phosphorus are conserved exactly: the plant is only credited with what the
 //! water really gave up ([`MacroalgaState::settle`]).
@@ -24,6 +30,7 @@ use reef_kernels::PatchMaterial;
 use reef_procgen::sargassum::leaf_density;
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 use crate::chemistry::BulkChemState;
 use crate::config::{LightFixtureConfig, PumpConfig};
@@ -81,6 +88,39 @@ const BUSHY_LEN_CM: f32 = 20.0;
 pub const MAX_BRANCHES: usize = 12;
 /// A branch no longer lengthens beyond this (m); it only gets bushier.
 const MAX_BRANCH_M: f32 = 0.60;
+/// Plants the tank can hold at once.
+pub const MAX_PLANTS: usize = 8;
+
+/// Holdfast mass relative to the branches it was built for (assumed), and the share of growth it
+/// gets until it is that large.
+const HOLDFAST_RATIO: f32 = 0.08;
+const HOLDFAST_SHARE: f32 = 0.12;
+/// Below this mass (`g`) a holdfast is still soft: a grazer takes the whole plant.
+const TOUGH_HOLDFAST_G: f32 = 0.015;
+/// A stripped holdfast turns this share of itself into sprouts per day (assumed), and dies off at
+/// this rate: 70% of bare holdfasts were gone after four months (Loffler 2019).
+const RESPROUT: f32 = 0.03;
+const HOLDFAST_LOSS: f32 = 0.010;
+/// Branches lighter than this share of the holdfast count as stripped.
+const STRIPPED: f32 = 1.5;
+
+/// A plant is fertile from this mass (`g`) on. Assumed, as is the share of growth spent on
+/// receptacles; spent receptacles and dead embryos rot like shed leaves.
+const FERTILE_G: f32 = 3.0;
+const FERTILE_SHARE: f32 = 0.05;
+/// Embryos that get as far as gripping something, per fertile plant and day. Assumed: with ~8% of
+/// the ground around a plant fit for them, a new plant every month and a half. Cleared plots in the
+/// field refilled at ~0.005 per plant and day (Loffler 2019), but there most embryos wash away.
+const SETTLE_PER_DAY: f32 = 0.30;
+/// How fast stems eaten bare low down bear leaves there again (1/day, assumed: slow, it is shady).
+const NEW_LOW_LEAVES: f32 = 0.015;
+/// Decay length of the settling pattern (m): 96% within 25 cm of the parent.
+const DISPERSAL_M: f32 = 0.05;
+/// Dry mass of a new plant when it first shows (`g`).
+const RECRUIT_G: f32 = 0.02;
+/// Holdfasts per m^2 of a full bed (27-38 measured, Loffler 2019), counted within `CROWD_M`.
+const FULL_BED: f32 = 35.0;
+const CROWD_M: f32 = 0.15;
 /// Spacing of the points of a branch path (m).
 pub const PATH_STEP_M: f32 = 0.01;
 /// How far under the surface a branch turns and trails along it (m).
@@ -91,7 +131,7 @@ const PLANT_SPECIES: [usize; 7] = [SP_O2, SP_DIC, SP_TA, SP_TAN, SP_NO3, SP_PO4,
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MacroalgaConfig {
-    /// Keep one *Sargassum ilicifolium* in the tank.
+    /// Keep *Sargassum ilicifolium* in the tank.
     pub sargassum: bool,
     /// Dry mass of the young plant that is put in (`g`).
     pub start_dry_g: f32,
@@ -119,6 +159,8 @@ pub struct Branch {
     /// Structural dry mass (`g`).
     pub mass_g: f32,
     pub length_m: f32,
+    /// Up to this distance from the holdfast the leaves have been eaten (m).
+    pub bare_m: f32,
     /// Undisturbed centreline from the holdfast to the tip, points `PATH_STEP_M` apart.
     pub path: Vec<[f32; 3]>,
 }
@@ -131,12 +173,52 @@ impl Branch {
         (l * 0.01).min(MAX_BRANCH_M)
     }
 
+    /// Share of the branch's leaves within `reach` of `at`.
+    fn share_within(&self, at: [f32; 3], reach: f32) -> f32 {
+        let near = |q: &&[f32; 3]| dist(**q, at) < reach;
+        if !self.path.iter().any(|q| near(&q)) {
+            return 0.0;
+        }
+        self.path
+            .iter()
+            .zip(self.leaf_weights())
+            .filter(|(q, _)| near(q))
+            .map(|(_, w)| w)
+            .sum()
+    }
+
+    /// Lose `share` of the leaves from the lowest up.
+    fn strip(&mut self, share: f32) {
+        let step = self.length_m / (self.path.len() - 1).max(1) as f32;
+        let mut left = share;
+        for (i, w) in self.leaf_weights().into_iter().enumerate() {
+            if left <= 0.0 {
+                break;
+            }
+            // The stretch of stem this point of the path stands for, as far as it is still leafy
+            let end = (i as f32 + 0.5) * step;
+            if w > 0.0 && self.bare_m < end {
+                let from = self.bare_m.max(end - step);
+                self.bare_m = from + (left / w).min(1.0) * (end - from);
+            }
+            left -= w;
+        }
+    }
+
     /// Share of the branch's leaves at each point of its path (sums to 1): lower down, where they
     /// are old and shaded, many have fallen.
     fn leaf_weights(&self) -> Vec<f32> {
         let n = self.path.len();
         let raw: Vec<f32> = (0..n)
-            .map(|i| leaf_density(self.length_m * (1.0 - i as f32 / (n - 1).max(1) as f32)))
+            .map(|i| {
+                let from_base = i as f32 / (n - 1).max(1) as f32;
+                let step = self.length_m / (n - 1).max(1) as f32;
+                let eaten = ((self.bare_m - from_base * self.length_m) / step.max(1e-6) + 0.5)
+                    .clamp(0.0, 1.0);
+                // The growing tip always carries some
+                let left = if i + 1 == n { 1.0 } else { 1.0 - eaten };
+                leaf_density(self.length_m * (1.0 - from_base)) * left
+            })
             .collect();
         let sum: f32 = raw.iter().sum();
         raw.iter().map(|w| w / sum).collect()
@@ -158,6 +240,8 @@ pub struct Sargassum {
     pub anchor: [f32; 3],
     pub normal: [f32; 3],
     pub branches: Vec<Branch>,
+    /// Structural dry mass of the holdfast (`g`).
+    pub holdfast_g: f32,
     /// Stored carbohydrate (`mol C`).
     pub reserve_c_mol: f64,
     /// Nitrogen and phosphorus in the whole plant (`mol`).
@@ -168,14 +252,19 @@ pub struct Sargassum {
 }
 
 impl Sargassum {
-    /// Structural dry mass (`g`), without the carbohydrate store.
+    /// Structural dry mass (`g`) of the branches, without the carbohydrate store.
     pub fn structural_g(&self) -> f32 {
         self.branches.iter().map(|b| b.mass_g).sum()
     }
 
+    /// Structural dry mass (`g`) of branches and holdfast.
+    pub fn tissue_g(&self) -> f32 {
+        self.structural_g() + self.holdfast_g
+    }
+
     /// Dry mass (`g`) with the carbohydrate store.
     pub fn dry_g(&self) -> f32 {
-        self.structural_g() + self.reserve_c_mol as f32 * 30.0
+        self.tissue_g() + self.reserve_c_mol as f32 * 30.0
     }
 
     /// Longest branch (m).
@@ -185,13 +274,13 @@ impl Sargassum {
 
     /// Nutrient status `0..1` (1 = growth not limited): drives colour as well as growth.
     pub fn nutrient_status(&self) -> f32 {
-        let s = self.structural_g().max(1e-9);
+        let s = self.tissue_g().max(1e-9);
         quota_limit(self.n_mol as f32 / s, QN).min(quota_limit(self.p_mol as f32 / s, QP))
     }
 
     fn content(&self) -> Cnp {
         Cnp {
-            c: (self.structural_g() * C_PER_G) as f64 + self.reserve_c_mol,
+            c: (self.tissue_g() * C_PER_G) as f64 + self.reserve_c_mol,
             n: self.n_mol,
             p: self.p_mol,
         }
@@ -201,8 +290,9 @@ impl Sargassum {
 /// What the plant asked of the water in the current step, per water cell it occupies.
 #[derive(Clone, Copy, Debug)]
 struct CellShare {
+    plant: usize,
     bulk: usize,
-    /// Share of the plant's mass in this cell.
+    /// Share of all plants' leaves that this plant has in this cell.
     frac: f32,
     /// Requested uptake: carbon (net of respiration), ammonium, nitrate, phosphate (`mol`).
     c: f32,
@@ -213,7 +303,7 @@ struct CellShare {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MacroalgaState {
-    pub plant: Option<Sargassum>,
+    pub plants: Vec<Sargassum>,
     /// Shed leaves rotting in the tank (`mol`), and where they lie (bulk cell).
     pub litter: Cnp,
     litter_cell: u32,
@@ -223,16 +313,21 @@ pub struct MacroalgaState {
     pub imported: Cnp,
     /// Moles per species still to be given to the water (settled after the last transport step).
     due_mol: Vec<f64>,
+    rng: u32,
+    /// New plants that settled from embryos, and plants that died, since the start.
+    pub settled: u32,
+    pub died: u32,
     /// Light passing the canopy, per bulk cell (1 = unshaded). Empty = no shade.
     pub canopy_light: Vec<f32>,
     #[serde(skip)]
     pending: Vec<CellShare>,
     #[serde(skip)]
-    pending_gross_c: f32,
+    pending_gross_c: Vec<f32>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MacroalgaTelemetry {
+    pub plants: usize,
     pub dry_g: f32,
     pub length_cm: f32,
     pub branches: usize,
@@ -241,6 +336,22 @@ pub struct MacroalgaTelemetry {
     pub p_pct: f32,
     /// Net growth (%/day).
     pub growth_pct_day: f32,
+}
+
+impl Cnp {
+    pub fn add(&mut self, o: Cnp) {
+        self.c += o.c;
+        self.n += o.n;
+        self.p += o.p;
+    }
+
+    pub fn scaled(self, k: f64) -> Cnp {
+        Cnp {
+            c: self.c * k,
+            n: self.n * k,
+            p: self.p * k,
+        }
+    }
 }
 
 /// Growth limitation by one nutrient: 0 at the subsistence content, 1 from the critical one.
@@ -304,7 +415,7 @@ impl MacroalgaState {
         pumps: &[PumpConfig],
         seed: u64,
     ) {
-        if self.plant.is_some() {
+        if !self.plants.is_empty() {
             return;
         }
         let Some(site) = choose_site(baked, light, flow, pumps) else {
@@ -313,42 +424,18 @@ impl MacroalgaState {
         let p = &baked.patches;
         let seed = hash_u32(seed as u32 ^ 0x5a26_a550);
         let mass = cfg.start_dry_g.clamp(0.02, 20.0);
-        let mut plant = Sargassum {
-            seed,
-            anchor: [p.pos_x[site], p.pos_y[site], p.pos_z[site]],
-            normal: [p.norm_x[site], p.norm_y[site], p.norm_z[site]],
-            branches: Vec::new(),
-            reserve_c_mol: (mass * C_PER_G * 0.10) as f64,
-            n_mol: (mass * 0.5 * (QN[1] + QN[2])) as f64,
-            p_mol: (mass * 0.5 * (QP[1] + QP[2])) as f64,
-            growth_per_day: 0.0,
-        };
-        let n = target_branches(mass).max(2);
-        for i in 0..n {
-            let share = 1.0 - 0.25 * i as f32 / n as f32;
-            plant.branches.push(new_branch(&plant, i, mass * share));
-        }
-        let total = plant.structural_g();
-        for b in &mut plant.branches {
-            b.mass_g *= mass / total;
-        }
-        plant.refresh_shape(baked);
-        let c = plant.content();
-        self.imported.c += c.c;
-        self.imported.n += c.n;
-        self.imported.p += c.p;
+        self.rng = hash_u32(seed ^ 0x71c9_2e35);
+        let plant = young_plant(baked, site, seed, mass);
+        self.imported.add(plant.content());
         self.litter_cell = p.bulk_cell_idx[site];
-        self.plant = Some(plant);
+        self.plants.push(plant);
         self.refresh_canopy(light);
     }
 
-    /// Take the plant out of the tank, with everything it holds.
+    /// Take all plants out of the tank, with everything they hold.
     pub fn remove_sargassum(&mut self) {
-        if let Some(plant) = self.plant.take() {
-            let c = plant.content();
-            self.exported.c += c.c;
-            self.exported.n += c.n;
-            self.exported.p += c.p;
+        for plant in self.plants.drain(..) {
+            self.exported.add(plant.content());
         }
         self.canopy_light.clear();
         self.pending.clear();
@@ -356,7 +443,10 @@ impl MacroalgaState {
 
     /// Carbon, nitrogen and phosphorus the plant and its litter hold, or still owe the water.
     pub fn total(&self) -> Cnp {
-        let mut t = self.plant.as_ref().map(|p| p.content()).unwrap_or_default();
+        let mut t = Cnp::default();
+        for p in &self.plants {
+            t.add(p.content());
+        }
         let due = |sp: usize| self.due_mol.get(sp).copied().unwrap_or(0.0);
         t.c += self.litter.c + due(SP_DIC) + due(SP_DOC);
         t.n += self.litter.n + due(SP_TAN) + due(SP_NO3);
@@ -365,18 +455,62 @@ impl MacroalgaState {
     }
 
     pub fn telemetry(&self) -> MacroalgaTelemetry {
-        let Some(p) = &self.plant else {
+        if self.plants.is_empty() {
             return MacroalgaTelemetry::default();
-        };
-        let dry = p.dry_g().max(1e-9);
-        MacroalgaTelemetry {
-            dry_g: dry,
-            length_cm: p.length_m() * 100.0,
-            branches: p.branches.len(),
-            n_pct: p.n_mol as f32 * 14.007 / dry * 100.0,
-            p_pct: p.p_mol as f32 * 30.974 / dry * 100.0,
-            growth_pct_day: p.growth_per_day * 100.0,
         }
+        let sum = |f: &dyn Fn(&Sargassum) -> f32| self.plants.iter().map(f).sum::<f32>();
+        let dry = sum(&|p| p.dry_g()).max(1e-9);
+        MacroalgaTelemetry {
+            plants: self.plants.len(),
+            dry_g: dry,
+            length_cm: self.plants.iter().fold(0.0, |m, p| p.length_m().max(m)) * 100.0,
+            branches: self.plants.iter().map(|p| p.branches.len()).sum(),
+            n_pct: sum(&|p| p.n_mol as f32) * 14.007 / dry * 100.0,
+            p_pct: sum(&|p| p.p_mol as f32) * 30.974 / dry * 100.0,
+            growth_pct_day: sum(&|p| p.growth_per_day * p.dry_g()) / dry * 100.0,
+        }
+    }
+
+    /// Dry mass (`g`) of the leaves a grazer at `at` can get hold of within `reach` (m).
+    pub fn leaves_within(&self, at: [f32; 3], reach: f32) -> f32 {
+        self.plants.iter().map(|p| p.leaves_within(at, reach)).sum()
+    }
+
+    /// A grazer at `at` bites off up to `max_g` (dry) of the leaves within `reach`. Returns what
+    /// it swallowed.
+    pub fn browse(
+        &mut self,
+        at: [f32; 3],
+        reach: f32,
+        max_g: f32,
+        baked: &BakedAquascape,
+        light: &LightFieldCache,
+    ) -> Cnp {
+        let near = self.leaves_within(at, reach);
+        let mut eaten = Cnp::default();
+        if near <= 0.0 || max_g <= 0.0 {
+            return eaten;
+        }
+        let take = (max_g / near).min(1.0);
+        let mut reshaped = false;
+        for p in &mut self.plants {
+            let share = p.leaves_within(at, reach) * take;
+            if share > 0.0 {
+                eaten.add(p.bite(at, reach, take));
+                reshaped |= p.refresh_shape(baked);
+            }
+        }
+        // One eaten whole stays listed until `settle`, which still has its uptake to book
+        if reshaped {
+            self.refresh_canopy(light);
+        }
+        eaten
+    }
+
+    /// Add organic matter (feces, a dead animal) to what rots on the ground.
+    pub fn add_litter(&mut self, m: Cnp, cell: u32) {
+        self.litter.add(m);
+        self.litter_cell = cell;
     }
 
     /// The benthic light field under the plant's canopy, or `None` when nothing is shaded.
@@ -406,14 +540,14 @@ impl MacroalgaState {
     /// comes down from a wide panel and off the glass and sand, so it is averaged over rays from
     /// straight up to 45 degrees: a plant standing alone is also lit from the side.
     fn refresh_canopy(&mut self, light: &LightFieldCache) {
-        let Some(plant) = &self.plant else {
+        if self.plants.is_empty() {
             self.canopy_light.clear();
             return;
-        };
+        }
         let d = light.bulk_dims;
         // Leaf area per volume (1/m)
         let mut density = vec![0.0_f32; d.len()];
-        for b in &plant.branches {
+        for b in self.plants.iter().flat_map(|p| &p.branches) {
             let a = b.mass_g * LEAF_AREA_M2_PER_G / d.dx.powi(3);
             for (q, w) in b.path.iter().zip(b.leaf_weights()) {
                 // Leaves and side branches reach ~3 cm out from the stem
@@ -482,14 +616,17 @@ impl MacroalgaState {
         out_bulk_flux_mol: &mut [f32],
     ) {
         self.pending.clear();
-        self.pending_gross_c = 0.0;
+        self.pending_gross_c = vec![0.0; self.plants.len()];
         let n_bulk = chem.bulk_dims.len();
         let light_mult = light_cfg
             .photoperiod
             .mean_intensity(hour_of_day, dt_s / 3600.0);
-        if let Some(plant) = &self.plant {
-            let s = plant.structural_g().max(1e-9);
-            let (qn, qp) = (plant.n_mol as f32 / s, plant.p_mol as f32 / s);
+        let leaves: f32 = self.plants.iter().map(|p| p.structural_g()).sum();
+        let mut pending = std::mem::take(&mut self.pending);
+        for (k, plant) in self.plants.iter().enumerate() {
+            let s = leaves.max(1e-9);
+            let tissue = plant.tissue_g().max(1e-9);
+            let (qn, qp) = (plant.n_mol as f32 / tissue, plant.p_mol as f32 / tissue);
             // Nitrogen-poor tissue photosynthesizes more slowly
             let f_n = 0.4 + 0.6 * quota_limit(qn, QN);
             let d = chem.bulk_dims;
@@ -504,6 +641,7 @@ impl MacroalgaState {
                     match cells.iter_mut().find(|c| c.bulk == i) {
                         Some(c) => c.frac += frac,
                         None => cells.push(CellShare {
+                            plant: k,
                             bulk: i,
                             frac,
                             c: 0.0,
@@ -531,7 +669,7 @@ impl MacroalgaState {
                     * 2.0_f32.powf((temp - 25.0) / 10.0)
                     * g
                     * dt_s;
-                self.pending_gross_c += gross;
+                self.pending_gross_c[k] += gross;
                 cell.c = gross - resp;
 
                 let p = d.cell_center(
@@ -557,8 +695,9 @@ impl MacroalgaState {
                 add(SP_NO3, -cell.no3);
                 add(SP_PO4, -cell.po4);
             }
-            self.pending = cells;
+            pending.append(&mut cells);
         }
+        self.pending = pending;
 
         // Rotting leaves
         if self.litter.c + self.litter.n + self.litter.p > 0.0 {
@@ -599,124 +738,386 @@ impl MacroalgaState {
     }
 
     /// Grow on what the water really gave. `shortfall` holds the part of each cell's net loss the
-    /// water could not supply (`sp * n_bulk + cell`, mol); the plant, by far the largest sink in
-    /// its own cells, bears it. Returns that amount per species (`mol`).
+    /// water could not supply (`sp * n_bulk + cell`, mol); the plants, by far the largest sink in
+    /// their own cells, bear it. `ground` is how far each surface patch is open to settling
+    /// embryos (0..1). Returns the missed amount per species (`mol`).
+    #[allow(clippy::too_many_arguments)]
     pub fn settle(
         &mut self,
         shortfall: &[f32],
         n_bulk: usize,
+        ground: &[f32],
         baked: &BakedAquascape,
         light: &LightFieldCache,
         dt_s: f32,
     ) -> Vec<(usize, f64)> {
-        let days = dt_s / 86_400.0;
-        let Some(plant) = self.plant.as_mut() else {
+        if self.plants.is_empty() {
             return Vec::new();
-        };
+        }
+        let days = dt_s / 86_400.0;
         self.due_mol.resize(reef_kernels::chem::N_SPECIES, 0.0);
 
-        let mut got = [0.0_f64; 4]; // C, NH4, NO3, PO4
-        let mut missed = [0.0_f64; 4];
         const SPECIES: [usize; 4] = [SP_DIC, SP_TAN, SP_NO3, SP_PO4];
+        let wants = |c: &CellShare| [c.c, c.nh4, c.no3, c.po4];
+        // Plants in the same cell share its shortfall
+        let mut asked: HashMap<usize, [f64; 4]> = HashMap::new();
         for c in &self.pending {
-            for (k, want) in [c.c, c.nh4, c.no3, c.po4].into_iter().enumerate() {
+            let a = asked.entry(c.bulk).or_default();
+            for (a, w) in a.iter_mut().zip(wants(c)) {
+                *a += w.max(0.0) as f64;
+            }
+        }
+        let mut got = vec![[0.0_f64; 4]; self.plants.len()]; // C, NH4, NO3, PO4
+        let mut missed = [0.0_f64; 4];
+        for c in &self.pending {
+            let asked = &asked[&c.bulk];
+            for (k, want) in wants(c).into_iter().enumerate() {
+                let want = want as f64;
                 let miss = if want > 0.0 {
-                    shortfall
-                        .get(SPECIES[k] * n_bulk + c.bulk)
-                        .copied()
-                        .unwrap_or(0.0)
-                        .min(want)
+                    let short = shortfall.get(SPECIES[k] * n_bulk + c.bulk).copied();
+                    (short.unwrap_or(0.0) as f64).min(asked[k]) * want / asked[k]
                 } else {
                     0.0
                 };
-                got[k] += (want - miss) as f64;
-                missed[k] += miss as f64;
+                got[c.plant][k] += want - miss;
+                missed[k] += miss;
             }
         }
         self.pending.clear();
-        let [dc, nh4, no3, po4] = got;
-        // Taking up nitrate raises alkalinity by one, ammonium lowers it by one, phosphate raises
-        // it by one (paid with the next step, once the uptake is known)
-        self.due_mol[SP_TA] += no3 - nh4 + po4;
-        plant.n_mol += nh4 + no3;
-        plant.p_mol += po4;
         // Oxygen was given for the full request
         self.due_mol[SP_O2] -= missed[0] + 2.0 * missed[2];
 
+        let mut reshaped = false;
+        let mut plants = std::mem::take(&mut self.plants);
+        for (k, plant) in plants.iter_mut().enumerate() {
+            for b in &mut plant.branches {
+                b.bare_m *= (-NEW_LOW_LEAVES * days).exp();
+            }
+            let gross = self.pending_gross_c.get(k).copied().unwrap_or(0.0);
+            let lost = plant.grow(got[k], gross, days, &mut self.due_mol);
+            self.litter.add(lost.litter);
+            plant.distribute(lost.grown_g, lost.lost_g, light, &self.canopy_light);
+            reshaped |= plant.refresh_shape(baked);
+        }
+        self.pending_gross_c.clear();
+        // Too little left to live: the remains rot
+        plants.retain(|p| {
+            let alive = p.tissue_g() >= 0.004;
+            if !alive {
+                self.litter.add(p.content());
+                self.died += 1;
+                reshaped = true;
+            }
+            alive
+        });
+        self.plants = plants;
+        reshaped |= self.reproduce(ground, baked, light, days);
+        if reshaped {
+            self.refresh_canopy(light);
+        }
+        (0..4).map(|k| (SPECIES[k], missed[k])).collect()
+    }
+
+    fn random(&mut self) -> f32 {
+        self.rng = hash_u32(self.rng.wrapping_add(0x9e37_79b9));
+        (self.rng >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    /// Embryos settle around fertile plants. Returns true if a new plant came up.
+    fn reproduce(
+        &mut self,
+        ground: &[f32],
+        baked: &BakedAquascape,
+        light: &LightFieldCache,
+        days: f32,
+    ) -> bool {
+        let p = &baked.patches;
+        let mut any = false;
+        for k in 0..self.plants.len() {
+            let parent = &self.plants[k];
+            if parent.structural_g() < FERTILE_G || parent.nutrient_status() < 0.3 {
+                continue;
+            }
+            let at = parent.anchor;
+            if self.random() > SETTLE_PER_DAY * days || self.plants.len() >= MAX_PLANTS {
+                continue;
+            }
+            // Where it lands: any surface, more likely near the parent
+            let weight: Vec<f32> = (0..p.len())
+                .map(|i| {
+                    let r = dist([p.pos_x[i], p.pos_y[i], p.pos_z[i]], at);
+                    p.area_m2[i] * (-r / DISPERSAL_M).exp() * p.norm_y[i].max(0.0)
+                })
+                .collect();
+            let mut pick = self.random() * weight.iter().sum::<f32>();
+            let Some(site) = weight.iter().position(|w| {
+                pick -= w;
+                pick <= 0.0
+            }) else {
+                continue;
+            };
+            let grip =
+                ground.get(site).copied().unwrap_or(0.0) * self.site_quality(site, baked, light);
+            if self.random() > grip {
+                continue;
+            }
+            let seed = hash_u32(self.rng ^ 0x3c6e_f372);
+            let mut child = young_plant(baked, site, seed, RECRUIT_G);
+            // Built from the parent's own substance
+            let share = self.plants[k].give(RECRUIT_G);
+            child.reserve_c_mol = share.c - (child.tissue_g() * C_PER_G) as f64;
+            child.n_mol = share.n;
+            child.p_mol = share.p;
+            self.plants.push(child);
+            self.settled += 1;
+            any = true;
+        }
+        any
+    }
+
+    /// Chance (0..1) that an embryo on patch `i` grows up: rock only, lit, with room above it,
+    /// and not in a bed that is already full.
+    fn site_quality(&self, i: usize, baked: &BakedAquascape, light: &LightFieldCache) -> f32 {
+        let p = &baked.patches;
+        let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+        let tank = &baked.field.tank;
+        if PatchMaterial::from_u8(p.material[i]) != PatchMaterial::LiveRock
+            || p.norm_y[i] < 0.2
+            || tank.water_surface_y - q[1] < 0.06
+            || q[1] < baked.field.sand_height(q[0], q[2]) + 0.01
+        {
+            return 0.0;
+        }
+        let open = (1..4).all(|k| {
+            let h = 0.015 * k as f32;
+            let c = [
+                q[0] + 0.5 * h * p.norm_x[i],
+                q[1] + h,
+                q[2] + 0.5 * h * p.norm_z[i],
+            ];
+            baked.field.eval_rock_sdf(c) > 0.006
+        });
+        if !open {
+            return 0.0;
+        }
+        let near = self
+            .plants
+            .iter()
+            .filter(|o| dist(o.anchor, q) < CROWD_M)
+            .count() as f32;
+        let bed = near / (std::f32::consts::PI * CROWD_M * CROWD_M) / FULL_BED;
+        let shade = self
+            .canopy_light
+            .get(p.bulk_cell_idx[i] as usize)
+            .unwrap_or(&1.0);
+        (light.peak_patch_par[i] * shade / IK).tanh() * (1.0 - bed).max(0.0)
+    }
+}
+
+fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+fn young_plant(baked: &BakedAquascape, site: usize, seed: u32, mass: f32) -> Sargassum {
+    let p = &baked.patches;
+    let mut plant = Sargassum {
+        seed,
+        anchor: [p.pos_x[site], p.pos_y[site], p.pos_z[site]],
+        normal: [p.norm_x[site], p.norm_y[site], p.norm_z[site]],
+        branches: Vec::new(),
+        holdfast_g: mass * HOLDFAST_RATIO,
+        reserve_c_mol: (mass * C_PER_G * 0.10) as f64,
+        n_mol: (mass * 0.5 * (QN[1] + QN[2])) as f64,
+        p_mol: (mass * 0.5 * (QP[1] + QP[2])) as f64,
+        growth_per_day: 0.0,
+    };
+    plant.sprout(mass * (1.0 - HOLDFAST_RATIO));
+    plant.refresh_shape(baked);
+    plant
+}
+
+/// Outcome of a step of growth: new tissue, tissue lost from the branches, and what of it rots.
+struct Growth {
+    grown_g: f32,
+    lost_g: f32,
+    litter: Cnp,
+}
+
+impl Sargassum {
+    /// Replace the branches by young ones of `mass` (g) in all.
+    fn sprout(&mut self, mass: f32) {
+        self.branches.clear();
+        let n = target_branches(mass).max(2);
+        for i in 0..n {
+            let share = 1.0 - 0.25 * i as f32 / n as f32;
+            let b = new_branch(self, i, mass * share);
+            self.branches.push(b);
+        }
+        let k = mass / self.structural_g().max(1e-9);
+        for b in &mut self.branches {
+            b.mass_g *= k;
+        }
+    }
+
+    /// Take `g` of branch tissue with its share of all the plant holds.
+    fn give(&mut self, g: f32) -> Cnp {
+        let leaves = self.structural_g().max(1e-9);
+        let g = g.min(leaves);
+        let f = (g / self.tissue_g().max(1e-9)) as f64;
+        let out = Cnp {
+            c: (g * C_PER_G) as f64 + self.reserve_c_mol.max(0.0) * f,
+            n: self.n_mol * f,
+            p: self.p_mol * f,
+        };
+        self.reserve_c_mol -= self.reserve_c_mol.max(0.0) * f;
+        self.n_mol *= 1.0 - f;
+        self.p_mol *= 1.0 - f;
+        for b in &mut self.branches {
+            b.mass_g *= 1.0 - g / leaves;
+        }
+        out
+    }
+
+    fn leaves_within(&self, at: [f32; 3], reach: f32) -> f32 {
+        if dist(self.anchor, at) > reach + MAX_BRANCH_M {
+            return 0.0;
+        }
+        self.branches
+            .iter()
+            .map(|b| b.mass_g * b.share_within(at, reach))
+            .sum()
+    }
+
+    /// Lose the fraction `take` of the leaves within `reach`. A plant whose holdfast is still soft
+    /// goes with them once it is nearly bare.
+    fn bite(&mut self, at: [f32; 3], reach: f32, take: f32) -> Cnp {
+        let before = self.structural_g();
+        let left: Vec<f32> = self
+            .branches
+            .iter()
+            .map(|b| b.mass_g * (1.0 - take * b.share_within(at, reach)))
+            .collect();
+        let after: f32 = left.iter().sum();
+        if self.holdfast_g < TOUGH_HOLDFAST_G && after < 0.15 * before.max(RECRUIT_G) {
+            let all = self.content();
+            self.branches.clear();
+            self.holdfast_g = 0.0;
+            (self.reserve_c_mol, self.n_mol, self.p_mol) = (0.0, 0.0, 0.0);
+            return all;
+        }
+        let shares: Vec<f32> = self
+            .branches
+            .iter()
+            .map(|b| take * b.share_within(at, reach))
+            .collect();
+        let out = self.give(before - after);
+        for ((b, m), share) in self.branches.iter_mut().zip(&left).zip(shares) {
+            b.mass_g = *m;
+            b.strip(share);
+        }
+        out
+    }
+
+    /// Book this step's uptake (`mol` of C, NH4, NO3, PO4), then grow, shed and leak.
+    fn grow(&mut self, got: [f64; 4], gross_c: f32, days: f32, due_mol: &mut [f64]) -> Growth {
+        let [dc, nh4, no3, po4] = got;
+        // Taking up nitrate raises alkalinity by one, ammonium lowers it by one, phosphate raises
+        // it by one (paid with the next step, once the uptake is known)
+        due_mol[SP_TA] += no3 - nh4 + po4;
+        self.n_mol += nh4 + no3;
+        self.p_mol += po4;
+
         // Carbon: photosynthate goes to the store, some leaks out
-        let leak = (DOC_LEAK * self.pending_gross_c) as f64;
-        plant.reserve_c_mol += dc - leak;
-        self.due_mol[SP_DOC] += leak;
+        let leak = (DOC_LEAK * gross_c) as f64;
+        self.reserve_c_mol += dc - leak;
+        due_mol[SP_DOC] += leak;
 
         // Growth from the store, as fast as nitrogen and phosphorus allow
-        let s0 = plant.structural_g();
+        let leaves0 = self.structural_g();
+        let s0 = self.tissue_g().max(1e-9);
         let c_struct = (s0 * C_PER_G) as f64;
-        let fill = (plant.reserve_c_mol / c_struct.max(1e-12)).max(0.0) as f32;
-        let f_nut = plant.nutrient_status();
+        let fill = (self.reserve_c_mol / c_struct.max(1e-12)).max(0.0) as f32;
+        let f_nut = self.nutrient_status();
         let f_c = fill / (fill + RESERVE_HALF);
-        let grow_g = (s0 * MU_MAX * f_nut * f_c * days)
-            .min(0.5 * plant.reserve_c_mol.max(0.0) as f32 / C_PER_G);
-        plant.reserve_c_mol -= (grow_g * C_PER_G) as f64;
+        let grow_g = (leaves0 * MU_MAX * f_nut * f_c * days)
+            .min(0.5 * self.reserve_c_mol.max(0.0) as f32 / C_PER_G);
+        self.reserve_c_mol -= (grow_g * C_PER_G) as f64;
+        let mut litter = Cnp::default();
+        let mut lost_g = 0.0_f32;
 
         // Starved plants burn their own tissue; surplus photosynthate leaks out
-        let mut lost_g = 0.0_f32;
-        if plant.reserve_c_mol < 0.0 {
-            let burn = ((-plant.reserve_c_mol) as f32 / C_PER_G).min(0.5 * s0);
+        if self.reserve_c_mol < 0.0 && leaves0 > 0.0 {
+            let burn = ((-self.reserve_c_mol) as f32 / C_PER_G).min(0.5 * leaves0);
             let f = (burn / s0) as f64;
-            let covered = (burn * C_PER_G) as f64;
-            plant.reserve_c_mol += covered;
-            self.due_mol[SP_TAN] += plant.n_mol * f;
-            self.due_mol[SP_PO4] += plant.p_mol * f;
-            self.due_mol[SP_TA] += plant.n_mol * f - plant.p_mol * f;
-            plant.n_mol *= 1.0 - f;
-            plant.p_mol *= 1.0 - f;
+            self.reserve_c_mol += (burn * C_PER_G) as f64;
+            due_mol[SP_TAN] += self.n_mol * f;
+            due_mol[SP_PO4] += self.p_mol * f;
+            due_mol[SP_TA] += self.n_mol * f - self.p_mol * f;
+            self.n_mol *= 1.0 - f;
+            self.p_mol *= 1.0 - f;
             lost_g += burn;
         }
-        let surplus = plant.reserve_c_mol - RESERVE_MAX as f64 * c_struct;
+        let surplus = self.reserve_c_mol - RESERVE_MAX as f64 * c_struct;
         if surplus > 0.0 {
             // Drains with a quarter-day time constant, whatever the step length
             let out = surplus * (1.0 - (-(4.0 * days) as f64).exp());
-            plant.reserve_c_mol -= out;
-            self.due_mol[SP_DOC] += out;
+            self.reserve_c_mol -= out;
+            due_mol[SP_DOC] += out;
         }
 
-        // Old leaves fall
+        // Old leaves fall, fertile plants spend tissue on receptacles, bare holdfasts die off
         let shed_rate = SHED + (SHED_STARVED - SHED) * (1.0 - f_c * f_nut).powi(3);
-        let shed_g = s0 * (1.0 - (-shed_rate * days).exp());
-        let f = (shed_g / s0.max(1e-9)) as f64;
-        self.litter.c += (shed_g * C_PER_G) as f64;
-        self.litter.n += plant.n_mol * f;
-        self.litter.p += plant.p_mol * f;
-        plant.n_mol *= 1.0 - f;
-        plant.p_mol *= 1.0 - f;
+        let mut shed_g = leaves0 * (1.0 - (-shed_rate * days).exp());
+        if leaves0 >= FERTILE_G {
+            shed_g += FERTILE_SHARE * grow_g;
+        }
+        let bare = leaves0 < STRIPPED * self.holdfast_g;
+        let rotted_g = if bare {
+            self.holdfast_g * (1.0 - (-HOLDFAST_LOSS * days).exp())
+        } else {
+            0.0
+        };
+        let f = ((shed_g + rotted_g) / s0) as f64;
+        litter.c += ((shed_g + rotted_g) * C_PER_G) as f64;
+        litter.n += self.n_mol * f;
+        litter.p += self.p_mol * f;
+        self.n_mol *= 1.0 - f;
+        self.p_mol *= 1.0 - f;
         lost_g += shed_g;
+        self.holdfast_g -= rotted_g;
 
-        plant.distribute(grow_g, lost_g, light, &self.canopy_light);
+        // The holdfast gets its share of new tissue, or turns into sprouts when stripped
+        let mut grown_g = grow_g;
+        if bare {
+            let sprouts = self.holdfast_g * (1.0 - (-RESPROUT * days).exp());
+            self.holdfast_g -= sprouts;
+            grown_g += sprouts;
+        } else if self.holdfast_g < HOLDFAST_RATIO * leaves0 {
+            self.holdfast_g += HOLDFAST_SHARE * grow_g;
+            grown_g -= HOLDFAST_SHARE * grow_g;
+        }
         let blend = 1.0 - (-days).exp();
-        let rate = (grow_g - lost_g) / s0.max(1e-9) / days.max(1e-9);
-        plant.growth_per_day += (rate - plant.growth_per_day) * blend;
-        let dead = plant.structural_g() < 0.01;
-        if plant.refresh_shape(baked) {
-            self.refresh_canopy(light);
+        let rate = (grow_g - lost_g - rotted_g) / s0 / days.max(1e-9);
+        self.growth_per_day += (rate - self.growth_per_day) * blend;
+        Growth {
+            grown_g,
+            lost_g,
+            litter,
         }
-        if dead {
-            // Too little left to live: the remains rot
-            let plant = self.plant.take().expect("checked above");
-            let c = plant.content();
-            self.litter.c += c.c;
-            self.litter.n += c.n;
-            self.litter.p += c.p;
-            self.canopy_light.clear();
-        }
-        (0..4).map(|k| (SPECIES[k], missed[k])).collect()
     }
 }
 
 impl Sargassum {
     /// Share growth between branch tips by their light, start new branches, thin all alike.
     fn distribute(&mut self, grow_g: f32, lost_g: f32, light: &LightFieldCache, canopy: &[f32]) {
+        // Grazed down to stubs: fewer, stronger shoots take over
+        let s = self.structural_g();
+        let shoots = target_branches(s).max(2);
+        if self.branches.len() > 2 * shoots || (s < 1e-6 && grow_g > 0.0) {
+            self.sprout(s.max(1e-6));
+        }
         let s = self.structural_g().max(1e-9);
-        let keep = 1.0 - lost_g / s;
+        let keep = (1.0 - lost_g / s).max(0.0);
         let d = light.bulk_dims;
         let w: Vec<f32> = self
             .branches
@@ -784,6 +1185,7 @@ fn new_branch(plant: &Sargassum, i: usize, mass_g: f32) -> Branch {
         vigour: 0.75 + 0.5 * unit(seed, 3),
         mass_g,
         length_m: 0.0,
+        bare_m: 0.0,
         path: vec![plant.anchor],
     }
 }
@@ -936,4 +1338,84 @@ fn branch_path(
         path.push(q);
     }
     path
+}
+
+/// The macroalga as format 8 saved it: one plant, without a holdfast of its own.
+#[derive(Deserialize)]
+pub(crate) struct MacroalgaStateV8 {
+    plant: Option<SargassumV8>,
+    litter: Cnp,
+    litter_cell: u32,
+    exported: Cnp,
+    imported: Cnp,
+    due_mol: Vec<f64>,
+    canopy_light: Vec<f32>,
+}
+
+#[derive(Deserialize)]
+struct BranchV8 {
+    seed: u32,
+    azimuth: f32,
+    lean: f32,
+    vigour: f32,
+    mass_g: f32,
+    length_m: f32,
+    path: Vec<[f32; 3]>,
+}
+
+#[derive(Deserialize)]
+struct SargassumV8 {
+    seed: u32,
+    anchor: [f32; 3],
+    normal: [f32; 3],
+    branches: Vec<BranchV8>,
+    reserve_c_mol: f64,
+    n_mol: f64,
+    p_mol: f64,
+    growth_per_day: f32,
+}
+
+impl From<MacroalgaStateV8> for MacroalgaState {
+    fn from(old: MacroalgaStateV8) -> Self {
+        let plant = old.plant.map(|p| {
+            // The holdfast is part of the mass it had
+            let mass: f32 = p.branches.iter().map(|b| b.mass_g).sum();
+            let branches = p
+                .branches
+                .into_iter()
+                .map(|b| Branch {
+                    seed: b.seed,
+                    azimuth: b.azimuth,
+                    lean: b.lean,
+                    vigour: b.vigour,
+                    mass_g: b.mass_g * (1.0 - HOLDFAST_RATIO),
+                    length_m: b.length_m,
+                    bare_m: 0.0,
+                    path: b.path,
+                })
+                .collect();
+            Sargassum {
+                seed: p.seed,
+                anchor: p.anchor,
+                normal: p.normal,
+                branches,
+                holdfast_g: mass * HOLDFAST_RATIO,
+                reserve_c_mol: p.reserve_c_mol,
+                n_mol: p.n_mol,
+                p_mol: p.p_mol,
+                growth_per_day: p.growth_per_day,
+            }
+        });
+        Self {
+            rng: plant.as_ref().map_or(1, |p| hash_u32(p.seed)),
+            plants: plant.into_iter().collect(),
+            litter: old.litter,
+            litter_cell: old.litter_cell,
+            exported: old.exported,
+            imported: old.imported,
+            due_mol: old.due_mol,
+            canopy_light: old.canopy_light,
+            ..Self::default()
+        }
+    }
 }

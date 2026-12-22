@@ -98,6 +98,11 @@ var _section_rock := MeshInstance3D.new()
 var _section_rock_mat: ShaderMaterial
 var _reef_shader: Shader
 # The Sargassum: one mesh, bent on the GPU by the live water
+var _urchin_instance := MultiMeshInstance3D.new()
+var _urchin_mat: ShaderMaterial
+var _urchin_spin: SpinBox
+# --urchins given: applies to a loaded tank as well
+var _urchins_asked: bool = false
 var _plant_instance := MeshInstance3D.new()
 var _plant_mat: ShaderMaterial
 var _plant_sway := PlantSway.new()
@@ -234,6 +239,11 @@ func _parse_cmdline_args() -> void:
 					i += 1
 			"--no-sargassum":
 				_plant_toggle.set_pressed_no_signal(false)
+			"--urchins":
+				if i + 1 < args.size():
+					_urchin_spin.set_value_no_signal(float(args[i + 1]))
+					_urchins_asked = true
+					i += 1
 			"--trochus":
 				if i + 1 < args.size():
 					trochus_spin.value = float(args[i + 1])
@@ -332,6 +342,12 @@ func _setup_materials() -> void:
 	flow_vectors_instance.material_override = lines_mat
 	streamlines_instance.material_override = lines_mat
 
+	_urchin_mat = ShaderMaterial.new()
+	_urchin_mat.shader = load("res://shaders/urchin.gdshader")
+	_urchin_instance.name = "CollectorUrchins"
+	_urchin_instance.material_override = _urchin_mat
+	$TankRoot.add_child(_urchin_instance)
+
 	_plant_mat = ShaderMaterial.new()
 	_plant_mat.shader = load("res://shaders/sargassum.gdshader")
 	_plant_sway.material = _plant_mat
@@ -390,6 +406,7 @@ func _setup_ui() -> void:
 		telem_label.text = controller.set_sargassum(b)
 		if _tank_ready:
 			_refresh_plant())
+	_setup_urchin_row()
 	_setup_rock_neck_row()
 	_setup_day_counter()
 	_setup_section_row()
@@ -606,6 +623,21 @@ func _update_pump_flow() -> void:
 	_long_job_label = controller.update_pump_flow(float(flow_slider.value))
 	status_label.text = _long_job_label
 
+func _setup_urchin_row() -> void:
+	var row := HBoxContainer.new()
+	var label := Label.new()
+	label.text = "Collector urchins"
+	label.tooltip_text = "Tripneustes gratilla, put in 2 cm across. It eats Sargassum and turf and scrapes\ncoralline off rock and glass, leaving a bare trail. Give the Sargassum a few weeks\nto root first: a young one is eaten down to the rock."
+	label.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.add_child(label)
+	_urchin_spin = SpinBox.new()
+	_urchin_spin.max_value = 5
+	_urchin_spin.value_changed.connect(func(v):
+		telem_label.text = controller.set_urchins(int(v))
+		controller.update_urchin_multimesh(_urchin_instance.multimesh))
+	row.add_child(_urchin_spin)
+	cerith_spin.get_parent().add_sibling(row)
+
 func _update_cleanup_crew() -> void:
 	telem_label.text = controller.set_cleanup_crew(int(trochus_spin.value), int(cerith_spin.value))
 	if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
@@ -627,6 +659,7 @@ func _rebuild_tank() -> void:
 	# Queued behind the build, so they apply to the new tank
 	controller.set_daily_feed_grams(float(feed_slider.value))
 	controller.set_cleanup_crew(int(trochus_spin.value), int(cerith_spin.value))
+	controller.set_urchins(int(_urchin_spin.value))
 	if not _plant_toggle.button_pressed:
 		controller.set_sargassum(false)
 
@@ -639,6 +672,10 @@ func _on_tank_ready() -> void:
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_opt.selected != 0)
 	trochus_multimesh.multimesh = controller.build_trochus_multimesh()
 	cerith_multimesh.multimesh = controller.build_cerith_multimesh()
+	if _urchins_asked:
+		_urchins_asked = false
+		controller.set_urchins(int(_urchin_spin.value))
+	_urchin_instance.multimesh = controller.build_urchin_multimesh()
 	_assign_snail_materials(trochus_multimesh.multimesh, _snail_shader_mat)
 	_assign_snail_materials(cerith_multimesh.multimesh, _cerith_shell_mat)
 	_refresh_meshes()
@@ -753,6 +790,8 @@ func _sync_controls_to_tank() -> void:
 	flow_val_label.text = "%d L/h" % int(s["flow_lph"])
 	trochus_spin.set_value_no_signal(float(s["trochus"]))
 	cerith_spin.set_value_no_signal(float(s["cerith"]))
+	if not _urchins_asked:
+		_urchin_spin.set_value_no_signal(float(s.get("urchins", 0)))
 	clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
 	_plant_toggle.set_pressed_no_signal(bool(s.get("sargassum", false)))
 	_wavebox_mm = float(s.get("wavebox_mm", 0.0))
@@ -827,6 +866,7 @@ func _apply_lighting(blend: float) -> void:
 	_water_shader_mat.set_shader_parameter("light_intensity", lm)
 	_section_rock_mat.set_shader_parameter("light_intensity", lm)
 	_plant_mat.set_shader_parameter("light_intensity", lm)
+	_urchin_mat.set_shader_parameter("light_intensity", lm)
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * lm if not surf_is_overlay else 0.0)
 	reef_spot_light.light_energy = 0.78 * lm
 	sun_light.light_energy = 1.05 * lm
@@ -856,6 +896,11 @@ func _refresh_meshes() -> void:
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_is_overlay)
 	if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
 		controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
+
+	controller.update_urchin_multimesh(_urchin_instance.multimesh)
+	var trail: Image = controller.grazing_trail_image()
+	_reef_shader_mat.set_shader_parameter(
+		"grazed_glass", ImageTexture.create_from_image(trail) if trail != null else null)
 
 	surface_mesh_instance.mesh = controller.build_surface_mesh(
 		overlay_opt.selected,
@@ -1014,6 +1059,7 @@ func _process(delta: float) -> void:
 		controller.advance_snails(delta)
 		if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
 			controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
+		controller.update_urchin_multimesh(_urchin_instance.multimesh)
 	if _frames_until_shot > 0:
 		# Wait for queued fast-forwarding and the fine rock mesh before counting down
 		if controller.is_busy() or controller.is_visual_pending():

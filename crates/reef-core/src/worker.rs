@@ -22,6 +22,7 @@ use crate::ecology::SnailAgent;
 use crate::flow::FlowSolveOptions;
 use crate::light::LightSolveOptions;
 use crate::snapshot::{load_checkpoint, save_checkpoint};
+use crate::urchin::Urchin;
 use crate::world::{ReefWorld, WorldTelemetry};
 
 /// A small live change that the front-end applies to its own copy and the worker to its world.
@@ -35,6 +36,8 @@ pub enum Tweak {
     },
     BackGlassCleaned(bool),
     WaveBox(Option<crate::wavebox::WaveBoxConfig>),
+    /// Number of collector urchins.
+    Urchins(usize),
     /// Plant or take out the *Sargassum*.
     Sargassum(bool),
 }
@@ -45,6 +48,7 @@ impl Tweak {
             Tweak::DailyFeedGrams(g) => world.set_daily_feed_grams(g),
             Tweak::FeedPinch(g) => world.feed_pinch(g),
             Tweak::CleanupCrew { trochus, cerith } => world.set_cleanup_crew(trochus, cerith),
+            Tweak::Urchins(n) => world.set_urchins(n),
             Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),
             Tweak::BackGlassCleaned(clean) => {
@@ -67,12 +71,13 @@ pub enum Job {
         light_opts: LightSolveOptions,
         start_hour_of_day: f32,
     },
-    /// Step `steps` times by `step_s` seconds. `snails` carries the front-end's visual snail
-    /// motion so it continues in the simulated world.
+    /// Step `steps` times by `step_s` seconds. `snails` and `urchins` carry the front-end's
+    /// visual motion so it continues in the simulated world.
     Advance {
         steps: u32,
         step_s: f32,
         snails: Vec<SnailAgent>,
+        urchins: Vec<Urchin>,
     },
     /// Fast-forward with [`ReefWorld::MACRO_STEP_S`] steps.
     AdvanceDays(f32),
@@ -344,11 +349,13 @@ fn run_job(
             steps,
             step_s,
             snails,
+            urchins,
         } => {
             result.kind = JobKind::Advanced;
             match world.as_mut() {
                 Some(w) => {
                     w.ecology.adopt_snail_motion(&snails);
+                    w.urchins.adopt_motion(&urchins);
                     run_steps(w, steps, step_s.max(0.1), &mut result);
                 }
                 None => result.error = no_tank(),
@@ -427,7 +434,14 @@ impl SimSession {
 
     /// Queue a job. Advance jobs pick up the view's snail motion automatically.
     pub fn submit(&mut self, mut job: Job) -> u64 {
-        if let (Job::Advance { snails, .. }, Some(view)) = (&mut job, self.view.as_ref()) {
+        if let (
+            Job::Advance {
+                snails, urchins, ..
+            },
+            Some(view),
+        ) = (&mut job, self.view.as_ref())
+        {
+            *urchins = view.urchins.urchins.clone();
             *snails = view.ecology.snails.clone();
         }
         let resets = matches!(job, Job::Build { .. } | Job::Load(_));
