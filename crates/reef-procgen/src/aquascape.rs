@@ -6,7 +6,8 @@ use reef_kernels::sdf_math::{
 };
 
 use crate::config::{
-    AquascapeConfig, AquascapePreset, JaubertBedConfig, RockArchetype, RockPiece, TankDimensions,
+    AquascapeConfig, AquascapePreset, JaubertBedConfig, RockArchetype, RockAttachment, RockPiece,
+    TankDimensions,
 };
 use crate::support;
 
@@ -67,6 +68,8 @@ pub struct AquascapeField {
     pub bed: JaubertBedConfig,
     pub seed: u64,
     pub pieces: Vec<RockPiece>,
+    /// Thin-neck cutoffs, clamped to their supported ranges.
+    pub attachment: RockAttachment,
     /// Precomputed world-space AABBs `[min_x, min_y, min_z, max_x, max_y, max_z]` per piece.
     piece_aabbs: Vec<[f32; 6]>,
     /// Which rock is connected to the sand bed; rock that is not (floating fragments cut off by
@@ -75,8 +78,8 @@ pub struct AquascapeField {
 }
 
 /// Which rock rests on the sand bed. Connectivity runs through the rock's core (points at
-/// least `CORE` inside it, above the sand) on a 6-connected grid, so a lobe that hangs off the
-/// rest by a neck thinner than about `2 CORE`, merely grazes other rock, or stands on a thin
+/// least half of [`RockAttachment::neck_cutoff_mm`] inside it, above the sand) on a 6-connected grid, so a lobe that hangs off the
+/// rest by a neck thinner than about that cutoff, merely grazes other rock, or stands on a thin
 /// stalk in the sand counts as detached: it would read as a rock floating in the water.
 #[derive(Clone, Debug)]
 struct SupportGrid {
@@ -93,10 +96,6 @@ struct SupportGrid {
 impl SupportGrid {
     /// Node spacing of the connectivity check (m).
     const H: f32 = 0.002;
-    /// Depth inside the rock that counts as core (m): lobes held by necks thinner than about
-    /// twice this are cut. A 1-3 cm lobe on a 6 mm stalk still reads as floating, so this is
-    /// well above the node spacing (core balls of neighbouring nodes then overlap).
-    const CORE: f32 = 0.004;
 
     #[inline]
     fn idx(&self, i: usize, j: usize, k: usize) -> usize {
@@ -109,6 +108,10 @@ impl SupportGrid {
             return None;
         }
         let h = Self::H;
+        // Depth inside the rock that counts as core (m). At least half the node spacing, so
+        // core balls of neighbouring nodes touch. The default is well above that: a 1-3 cm lobe
+        // on a 6 mm stalk still reads as floating.
+        let core = field.attachment.neck_cutoff_mm * 0.5e-3;
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
         for bb in &field.piece_aabbs {
@@ -148,9 +151,9 @@ impl SupportGrid {
                         let d = field.eval_rock_sdf_raw([x, y, z]).max(ys - 0.002 - y);
                         if d > 0.0 {
                             support::NOT_ROCK
-                        } else if d > -Self::CORE {
+                        } else if d > -core {
                             support::SKIN
-                        } else if y <= ys + Self::CORE + h {
+                        } else if y <= ys + core + h {
                             support::SUPPORTED
                         } else {
                             support::DETACHED
@@ -222,7 +225,7 @@ impl AquascapeField {
             cfg.pieces.clone()
         };
 
-        let mut field = Self::build(tank, bed.clone(), cfg.seed, pieces.clone());
+        let mut field = Self::build(tank, bed.clone(), cfg.seed, pieces.clone(), cfg.attachment);
 
         // Enforce Jaubert open-sand rule: trim peripheral/rubble pieces if coverage exceeds budget.
         let mut guard = 0;
@@ -242,7 +245,7 @@ impl AquascapeField {
                     p.scale[2] *= 0.92;
                 }
             }
-            field = Self::build(tank, bed.clone(), cfg.seed, pieces.clone());
+            field = Self::build(tank, bed.clone(), cfg.seed, pieces.clone(), cfg.attachment);
             guard += 1;
         }
         field
@@ -253,6 +256,7 @@ impl AquascapeField {
         bed: JaubertBedConfig,
         seed: u64,
         pieces: Vec<RockPiece>,
+        attachment: RockAttachment,
     ) -> Self {
         let piece_aabbs = pieces
             .iter()
@@ -276,6 +280,7 @@ impl AquascapeField {
             bed,
             seed,
             pieces,
+            attachment: attachment.clamped(),
             piece_aabbs,
             support: None,
         };
@@ -882,5 +887,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn neck_cutoff_controls_how_much_rock_is_cut() {
+        let removed = |neck_cutoff_mm: f32| {
+            let cfg = AquascapeConfig {
+                attachment: RockAttachment {
+                    neck_cutoff_mm,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            AquascapeField::from_config(
+                TankDimensions::default(),
+                JaubertBedConfig::default(),
+                &cfg,
+            )
+            .detached_rock_volume()
+        };
+        let (thin, default, thick) = (removed(2.0), removed(8.0), removed(14.0));
+        println!("cut at 2/8/14 mm: {thin:e} {default:e} {thick:e} m^3");
+        assert!(thin < default && default < thick);
+        // Out-of-range values use the nearest supported one
+        assert_eq!(removed(0.0), thin);
     }
 }

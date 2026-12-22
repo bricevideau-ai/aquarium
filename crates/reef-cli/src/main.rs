@@ -11,7 +11,7 @@ use reef_core::snapshot::{load_checkpoint, save_checkpoint};
 use reef_core::{
     FlowSolveOptions, LightSolveOptions, PumpConfig, ReefWorld, TankConfig, WaterLevelMode,
 };
-use reef_procgen::AquascapePreset;
+use reef_procgen::{AquascapeConfig, AquascapePreset, RockAttachment};
 use reef_vis::export_vtk_bundle;
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -28,6 +28,41 @@ impl From<CliPreset> for AquascapePreset {
             CliPreset::TwinIslandCanyon => AquascapePreset::TwinIslandCanyon,
             CliPreset::ReefSlopeLedge => AquascapePreset::ReefSlopeLedge,
         }
+    }
+}
+
+/// Overrides of the tank's thin-neck cutoffs (see [`RockAttachment`]).
+#[derive(Clone, Copy, Debug, clap::Args)]
+struct RockArgs {
+    /// Cut rock lobes held by necks thinner than about this (mm, 2-20; default 8). Raise it if a
+    /// lobe looks like it floats.
+    #[arg(long, value_name = "MM", value_parser = |s: &str| parse_mm(s, RockAttachment::NECK_CUTOFF_RANGE_MM))]
+    rock_neck_mm: Option<f32>,
+    /// The same cut on the finer rock the viewer draws (mm, 1.6-20; default 1.6).
+    #[arg(long, value_name = "MM", value_parser = |s: &str| parse_mm(s, RockAttachment::VISUAL_NECK_CUTOFF_RANGE_MM))]
+    rock_visual_neck_mm: Option<f32>,
+    /// Rock depth from which drawn pits are carved at full depth (mm, 2-9; default 5).
+    #[arg(long, value_name = "MM", value_parser = |s: &str| parse_mm(s, RockAttachment::PIT_FULL_DEPTH_RANGE_MM))]
+    rock_pit_depth_mm: Option<f32>,
+}
+
+impl RockArgs {
+    fn attachment(&self) -> RockAttachment {
+        let d = RockAttachment::default();
+        RockAttachment {
+            neck_cutoff_mm: self.rock_neck_mm.unwrap_or(d.neck_cutoff_mm),
+            visual_neck_cutoff_mm: self.rock_visual_neck_mm.unwrap_or(d.visual_neck_cutoff_mm),
+            pit_full_depth_mm: self.rock_pit_depth_mm.unwrap_or(d.pit_full_depth_mm),
+        }
+    }
+}
+
+fn parse_mm(s: &str, [lo, hi]: [f32; 2]) -> Result<f32, String> {
+    let v: f32 = s.parse().map_err(|e| format!("{e}"))?;
+    if (lo..=hi).contains(&v) {
+        Ok(v)
+    } else {
+        Err(format!("must be between {lo} and {hi} mm"))
     }
 }
 
@@ -58,11 +93,13 @@ enum Commands {
         /// Enable physical water removal & salinity concentration from evaporation (otherwise ideal ATO).
         #[arg(long, default_value_t = false)]
         open_evaporation: bool,
+        #[command(flatten)]
+        rock: RockArgs,
         /// Output directory for `tank.toml`, `state.reef`, `telemetry.csv`, and VTK XML files.
         #[arg(long, default_value = "outputs/demo")]
         out: PathBuf,
         /// Continue from a `.reef` checkpoint (e.g. a previous run's `state.reef`) instead of
-        /// building a new tank. Preset, seed, flow and evaporation options are then ignored.
+        /// building a new tank. Preset, seed, rock, flow and evaporation options are then ignored.
         #[arg(long)]
         resume: Option<PathBuf>,
     },
@@ -83,11 +120,16 @@ fn main() {
             flow_lph,
             days,
             open_evaporation,
+            rock,
             out,
             resume,
         } => run_simulation(
-            preset.into(),
-            seed,
+            AquascapeConfig {
+                seed,
+                preset: preset.into(),
+                attachment: rock.attachment(),
+                ..Default::default()
+            },
             flow_lph,
             days,
             open_evaporation,
@@ -99,8 +141,7 @@ fn main() {
 }
 
 fn run_simulation(
-    preset: AquascapePreset,
-    seed: u64,
+    aquascape: AquascapeConfig,
     flow_lph: f32,
     days: f32,
     open_evaporation: bool,
@@ -108,9 +149,11 @@ fn run_simulation(
     resume: Option<PathBuf>,
 ) {
     let t0 = Instant::now();
-    let mut cfg = TankConfig::default();
-    cfg.aquascape.preset = preset;
-    cfg.aquascape.seed = seed;
+    let (preset, seed) = (aquascape.preset, aquascape.seed);
+    let mut cfg = TankConfig {
+        aquascape,
+        ..Default::default()
+    };
     cfg.pumps = vec![PumpConfig {
         flow_rate_lph: flow_lph,
         ..PumpConfig::default_jaubert_nano()

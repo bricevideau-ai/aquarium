@@ -119,7 +119,8 @@ pub fn erosion_detail(p: [f32; 3], d_sim: f32, seed: u32, opts: &VisualRockOptio
     d
 }
 
-/// Probe depths of the rock thickness estimate (m).
+/// Probe depths of the rock thickness estimate (m). The deepest one bounds
+/// [`crate::RockAttachment::PIT_FULL_DEPTH_RANGE_MM`].
 const THICKNESS_PROBES_M: [f32; 2] = [0.005, 0.009];
 
 /// Fine signed distance used for the visual rock: simulation rock SDF clipped at the sand
@@ -153,7 +154,8 @@ pub fn visual_rock_sdf(field: &AquascapeField, p: [f32; 3], opts: &VisualRockOpt
         ];
         depth = depth.max(-field.eval_rock_sdf(q));
     }
-    let thin = ((depth - 0.0015) / 0.0035).clamp(0.2, 1.0);
+    let full = field.attachment.pit_full_depth_mm * 1e-3;
+    let thin = ((depth - 0.0015) / (full - 0.0015)).clamp(0.2, 1.0);
     let o = VisualRockOptions {
         detail: opts.detail * fade * thin,
         ..*opts
@@ -477,9 +479,6 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
     mesh
 }
 
-/// Core depth for the thin-neck cut (m).
-const NECK_CORE_M: f32 = 0.0008;
-
 /// Cut away rock lobes that the erosion detail left hanging by hair-thin necks (or that only
 /// graze other rock): seen from most angles they float in the water. Works on the fine samples
 /// before Surface Nets, so the cut is a closed surface; each node is read from the brick that
@@ -497,8 +496,9 @@ fn remove_thin_necked_lobes(
 ) {
     use crate::support::{self, DETACHED, NOT_ROCK, SKIN, SUPPORTED};
     // Core depth, as for the simulation rock (`support`): lobes on necks thinner than about
-    // 6 mm are cut. At least half the node spacing, so neighbouring core balls touch.
-    let core = NECK_CORE_M.max(0.5 * ds);
+    // `visual_neck_cutoff_mm` are cut. At least half the node spacing, so neighbouring core
+    // balls touch.
+    let core = (field.attachment.visual_neck_cutoff_mm * 0.5e-3).max(0.5 * ds);
     let owner = |g: usize, a: usize| -> (usize, usize) {
         let ib = (g / b).min(nb[a] - 1);
         (ib, g - ib * b)
