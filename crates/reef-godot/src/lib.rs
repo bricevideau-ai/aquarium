@@ -1317,13 +1317,18 @@ impl ReefController {
                 Color::from_rgb(0.18, 0.72, 0.88),
                 hw_uv,
             );
-            // Magnetic mount stem to left wall
+            // Magnetic mount stem to the nearer end wall
+            let wall_x = if p[0] < 0.5 * tank.length_x {
+                0.002
+            } else {
+                tank.length_x - 0.002
+            };
             push_cylinder_uv(
                 &mut verts,
                 &mut norms,
                 &mut colors,
                 &mut uvs,
-                [0.002, p[1], p[2]],
+                [wall_x, p[1], p[2]],
                 [p[0] - d[0] * 0.015, p[1], p[2]],
                 0.006,
                 Color::from_rgb(0.08, 0.09, 0.11),
@@ -2164,14 +2169,9 @@ fn push_cylinder_uv(
 }
 
 fn format_summary(world: &ReefWorld) -> String {
-    let flow_lph = world
-        .config
-        .pumps
-        .first()
-        .map(|p| p.flow_rate_lph)
-        .unwrap_or(0.0);
+    let flow_lph = world.config.total_flow_lph();
     format!(
-        "Preset: {:?} | Seed: {} | Pump: {:.0} L/h\nOpen Sand: {:.1}% | Patches: {} | Rock PAR: {:.1} | Sand PAR: {:.1}\nFlow Mean: {:.3} m/s | Max: {:.3} m/s | Bed dP: {:.3} Pa | Darcy: {:.1e} m/s",
+        "Preset: {:?} | Seed: {} | Pumps: {:.0} L/h\nOpen Sand: {:.1}% | Patches: {} | Rock PAR: {:.1} | Sand PAR: {:.1}\nFlow Mean: {:.3} m/s | Max: {:.3} m/s | Bed dP: {:.3} Pa | Darcy: {:.1e} m/s",
         world.config.aquascape.preset,
         world.config.aquascape.seed,
         flow_lph,
