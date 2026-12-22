@@ -203,7 +203,7 @@ fn run_simulation(
     let mut csv = BufWriter::new(File::create(out.join("telemetry.csv")).expect("create csv"));
     writeln!(
         csv,
-        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct,detritus_g_m2,silicate_umol_l,diatom_pct,turf_pct,cyano_pct,pods_density,infauna_density,bioturb_e9,trochus_n,cerith_n,sand_change_rms_mm,sand_change_max_mm,sand_surface_fines_pct,sand_substrate_fines_pct,sand_max_slope_deg"
+        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct,detritus_g_m2,silicate_umol_l,diatom_pct,turf_pct,cyano_pct,pods_density,infauna_density,bioturb_e9,trochus_n,cerith_n,sand_change_rms_mm,sand_change_max_mm,sand_surface_fines_pct,sand_substrate_fines_pct,sand_max_slope_deg,sargassum_dry_g,sargassum_length_cm,sargassum_n_pct,sargassum_p_pct"
     )
     .unwrap();
 
@@ -212,7 +212,7 @@ fn run_simulation(
         let w = world.step_seconds(step_s);
         writeln!(
             csv,
-            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2},{:.2},{:.2},{:.3},{:.3},{:.2},{},{},{:.3},{:.2},{:.2},{:.2},{:.1}",
+            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2},{:.2},{:.2},{:.3},{:.3},{:.2},{},{},{:.3},{:.2},{:.2},{:.2},{:.1},{:.3},{:.1},{:.2},{:.3}",
             w.thermal.sim_time_s / 86_400.0,
             w.thermal.hour_of_day,
             w.thermal.mean_water_temp_c,
@@ -248,6 +248,10 @@ fn run_simulation(
             w.sand.surface_fines_pct,
             w.sand.substrate_fines_pct,
             w.sand.max_slope_deg,
+            w.macroalga.dry_g,
+            w.macroalga.length_cm,
+            w.macroalga.n_pct,
+            w.macroalga.p_pct,
         )
         .unwrap();
         last_t = Some(w);
@@ -306,6 +310,17 @@ fn run_simulation(
             w.sand.max_slope_deg,
             w.sand.max_bed_shear_pa,
         );
+        if w.macroalga.branches > 0 {
+            println!(
+                "  Sargassum: {:.1} cm | {:.2} g dry | {} branches | {:+.1} %/day | N={:.2}% P={:.3}% of dry mass",
+                w.macroalga.length_cm,
+                w.macroalga.dry_g,
+                w.macroalga.branches,
+                w.macroalga.growth_pct_day,
+                w.macroalga.n_pct,
+                w.macroalga.p_pct,
+            );
+        }
     }
 
     let toml_str = toml::to_string_pretty(&world.config).expect("serialize tank.toml");

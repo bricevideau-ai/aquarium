@@ -11,6 +11,7 @@ use crate::config::TankConfig;
 use crate::ecology::{EcologyState, EcologyTelemetry};
 use crate::flow::{solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
 use crate::light::{solve_spectral_light, LightFieldCache, LightSolveOptions};
+use crate::macroalga::{MacroalgaState, MacroalgaTelemetry};
 use crate::percolation::{solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState};
 use crate::sandbed::{SandSurface, SandSurfaceStats};
 use crate::thermal::{ThermalState, ThermalTelemetry};
@@ -22,6 +23,7 @@ pub struct WorldTelemetry {
     pub cca: CcaTelemetry,
     pub ecology: EcologyTelemetry,
     pub sand: SandSurfaceStats,
+    pub macroalga: MacroalgaTelemetry,
 }
 
 #[derive(Clone, Debug)]
@@ -36,6 +38,8 @@ pub struct ReefWorld {
     pub bulk_chem: BulkChemState,
     pub cca: CcaState,
     pub ecology: EcologyState,
+    /// The *Sargassum* and its shed leaves.
+    pub macroalga: MacroalgaState,
     /// Live granular sand surface (bed load, creep, avalanches, digging, wall layers).
     pub sand: SandSurface,
     pub sim_time_s: f64,
@@ -76,6 +80,14 @@ impl ReefWorld {
             config.cleanup_crew,
             config.aquascape.seed,
         );
+        let macroalga = MacroalgaState::new(
+            &config.macroalga,
+            &baked,
+            &light,
+            &flow,
+            &config.pumps,
+            config.aquascape.seed,
+        );
 
         Self {
             config,
@@ -88,6 +100,7 @@ impl ReefWorld {
             bulk_chem,
             cca,
             ecology,
+            macroalga,
             sand,
             sim_time_s: 0.0,
             start_hour_of_day: 8.0,
@@ -148,6 +161,23 @@ impl ReefWorld {
             .set_snail_counts(trochus, cerith, &self.baked, self.config.aquascape.seed);
     }
 
+    /// Put a young *Sargassum* on the rock, or take the plant out with all it has stored.
+    pub fn set_sargassum(&mut self, present: bool) {
+        self.config.macroalga.sargassum = present;
+        if present {
+            self.macroalga.plant_sargassum(
+                &self.config.macroalga,
+                &self.baked,
+                &self.light,
+                &self.flow,
+                &self.config.pumps,
+                self.config.aquascape.seed,
+            );
+        } else {
+            self.macroalga.remove_sargassum();
+        }
+    }
+
     /// Advance smooth 60 FPS visual snail crawl along the `SurfacePatchGraph`.
     pub fn advance_snails_visual(&mut self, dt_real_s: f32) {
         self.ecology
@@ -177,11 +207,25 @@ impl ReefWorld {
             dt_s,
         );
 
+        // 2a'. The macroalga asks for its carbon and nutrients, and shades what grows below it
+        self.macroalga.step(
+            &self.flow,
+            &self.light,
+            &self.config.light,
+            &self.bulk_chem,
+            &self.thermal.temp_c,
+            hour,
+            dt_s,
+            &mut bulk_flux_mol,
+        );
+        let shaded = self.macroalga.shaded_light(&self.light, &self.baked);
+        let benthic_light = shaded.as_ref().unwrap_or(&self.light);
+
         // 2b. 3-Morphotype Indo-Pacific CCA growth, spread, bleaching & calcification/photosynthesis
         self.cca.step(
             &self.baked,
             &self.flow,
-            &self.light,
+            benthic_light,
             &self.config.light,
             &self.bulk_chem,
             &self.thermal.temp_c,
@@ -200,7 +244,7 @@ impl ReefWorld {
             &self.baked,
             &self.config.bed,
             &self.flow,
-            &self.light,
+            benthic_light,
             &self.config.light,
             self.config.feeding,
             self.config.glass_algae_policy,
@@ -239,6 +283,18 @@ impl ReefWorld {
             &bulk_flux_mol,
             dt_s,
         );
+
+        // 2e. The macroalga grows on what the water could really give it
+        let missed = self.macroalga.settle(
+            &self.bulk_chem.last_shortfall_mol,
+            self.baked.bulk_dims.len(),
+            &self.baked,
+            &self.light,
+            dt_s,
+        );
+        for (sp, mol) in missed {
+            self.bulk_chem.exchange_defect_mol[sp] -= mol;
+        }
 
         self.sim_time_s += dt_s as f64;
         self.telemetry_from_thermal(thermal)
@@ -323,6 +379,7 @@ impl ReefWorld {
             cca,
             ecology,
             sand: self.sand.stats(),
+            macroalga: self.macroalga.telemetry(),
         }
     }
 }

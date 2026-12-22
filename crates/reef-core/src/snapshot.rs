@@ -22,6 +22,7 @@ use crate::config::TankConfig;
 use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
+use crate::macroalga::MacroalgaState;
 use crate::percolation::{DarcyFlowCache, SandBedChemState};
 use crate::sandbed::SandSurface;
 use crate::thermal::ThermalState;
@@ -29,7 +30,9 @@ use crate::world::ReefWorld;
 
 const MAGIC: &[u8; 4] = b"REEF";
 /// Version 1 only stored temperatures and a few cached fields and could not restore a world.
-pub const FORMAT_VERSION: u32 = 7;
+/// Version 8 appends the macroalga to version 7, which still loads (as a tank without one).
+pub const FORMAT_VERSION: u32 = 8;
+const VERSION_WITHOUT_MACROALGA: u32 = 7;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -90,6 +93,8 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     postcard::to_io(&ck, &mut out).map_err(|e| invalid(format!("encode .reef: {e}")))?;
+    postcard::to_io(&world.macroalga, &mut out)
+        .map_err(|e| invalid(format!("encode .reef macroalga: {e}")))?;
     Ok(out)
 }
 
@@ -99,16 +104,16 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         return Err(invalid("Invalid .reef checkpoint magic header"));
     }
     let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
-    if version != FORMAT_VERSION {
+    if version != FORMAT_VERSION && version != VERSION_WITHOUT_MACROALGA {
         return Err(invalid(format!(
             "Unsupported .reef format version {version} (this build reads version {FORMAT_VERSION}; \
              version 1 files did not hold enough state to resume a tank; version 2 lacks turbulence and wave box state; version 3 lacks the live sand surface; versions 4 and 5 were saved with rock lobes that hung by thin necks, since cut away)"
         )));
     }
-    let ck: Checkpoint =
-        postcard::from_bytes(&bytes[8..]).map_err(|e| invalid(format!("decode .reef: {e}")))?;
+    let (ck, rest): (Checkpoint, &[u8]) = postcard::take_from_bytes(&bytes[8..])
+        .map_err(|e| invalid(format!("decode .reef: {e}")))?;
 
-    let config: TankConfig = serde_json::from_str(&ck.config_json)
+    let mut config: TankConfig = serde_json::from_str(&ck.config_json)
         .map_err(|e| invalid(format!("decode config: {e}")))?;
     let field =
         AquascapeField::from_config(config.dimensions, config.bed.clone(), &config.aquascape);
@@ -123,6 +128,13 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         ));
     }
 
+    let macroalga: MacroalgaState = if version == VERSION_WITHOUT_MACROALGA {
+        config.macroalga.sargassum = false;
+        MacroalgaState::default()
+    } else {
+        postcard::from_bytes(rest).map_err(|e| invalid(format!("decode .reef macroalga: {e}")))?
+    };
+
     let mut ecology = ck.ecology;
     ecology.refresh_walkable(&baked);
     Ok(ReefWorld {
@@ -136,6 +148,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         bulk_chem: ck.bulk_chem,
         cca: ck.cca,
         ecology,
+        macroalga,
         sand: ck.sand,
         sim_time_s: ck.sim_time_s,
         start_hour_of_day: ck.start_hour_of_day,

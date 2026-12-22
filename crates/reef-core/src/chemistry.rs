@@ -156,6 +156,10 @@ pub struct BulkChemState {
     /// but that the positivity-preserving implicit sinks could not supply (diagnostic; ~0 when
     /// uptake is not limited by availability).
     pub exchange_defect_mol: [f64; N_SPECIES],
+    /// The same for the last step only, per species and cell (`sp * n_bulk + bulk_idx`, negative
+    /// where more was removed than asked). Not saved.
+    #[serde(skip)]
+    pub last_shortfall_mol: Vec<f32>,
     /// Hydrogen sulfide that has left through the water surface so far (`mol`).
     pub cumulative_h2s_to_air_mol: f64,
     pub reaction_params: PoreReactionParams,
@@ -225,6 +229,7 @@ impl BulkChemState {
             rock_guilds,
             input_cfg: BiogeochemInputConfig::default(),
             exchange_defect_mol: [0.0; N_SPECIES],
+            last_shortfall_mol: Vec::new(),
             cumulative_h2s_to_air_mol: 0.0,
             reaction_params: PoreReactionParams::default(),
         }
@@ -613,7 +618,7 @@ impl BulkChemState {
 
         let mut next_conc = self.conc.clone();
         let mut next_sand = sand.conc.clone();
-        let results: Vec<(Vec<f64>, f64)> = (0..N_SPECIES)
+        let results: Vec<(Vec<f64>, f64, Vec<f32>)> = (0..N_SPECIES)
             .into_par_iter()
             .map(|sp| {
                 let off = sp * n_bulk;
@@ -653,18 +658,23 @@ impl BulkChemState {
                 );
                 // Requested minus actual removal by the first-order sinks
                 let mut defect = 0.0_f64;
+                let mut shortfall = vec![0.0_f32; n_bulk];
                 for i in 0..n_bulk {
                     let sink = sink_coeff[off + i];
                     if sink > 0.0 {
                         let requested =
                             -(external_flux_mol[off + i] + rock_bulk_flux[off + i]) as f64;
-                        defect += requested - sink as f64 * x[i] * dt_s as f64;
+                        let short = requested - sink as f64 * x[i] * dt_s as f64;
+                        shortfall[i] = short as f32;
+                        defect += short;
                     }
                 }
-                (x, defect)
+                (x, defect, shortfall)
             })
             .collect();
-        for (sp, (x, defect)) in results.into_iter().enumerate() {
+        self.last_shortfall_mol.clear();
+        for (sp, (x, defect, shortfall)) in results.into_iter().enumerate() {
+            self.last_shortfall_mol.extend(shortfall);
             for i in 0..n_bulk {
                 if vol[i] > 0.0 {
                     next_conc[sp * n_bulk + i] = x[i] as f32;

@@ -299,6 +299,9 @@ pub struct TankConfig {
     /// Optional wave box making a standing wave (see [`crate::wavebox`]).
     #[serde(default)]
     pub wavebox: Option<crate::wavebox::WaveBoxConfig>,
+    /// The *Sargassum* (see [`crate::macroalga`]).
+    #[serde(default)]
+    pub macroalga: crate::macroalga::MacroalgaConfig,
 }
 
 impl Default for TankConfig {
@@ -314,6 +317,7 @@ impl Default for TankConfig {
             feeding: FeedingConfig::default(),
             cleanup_crew: CleanupCrewConfig::default(),
             wavebox: None,
+            macroalga: Default::default(),
         }
     }
 }
