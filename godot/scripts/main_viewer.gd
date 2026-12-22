@@ -97,6 +97,12 @@ var _section_sand := MeshInstance3D.new()
 var _section_rock := MeshInstance3D.new()
 var _section_rock_mat: ShaderMaterial
 var _reef_shader: Shader
+# The Sargassum: one mesh, bent on the GPU by the live water
+var _plant_instance := MeshInstance3D.new()
+var _plant_mat: ShaderMaterial
+var _plant_sway := PlantSway.new()
+var _plant_revision: int = 0
+var _plant_toggle: CheckBox
 var _reef_shader_cut: Shader
 var _fog: FogVolume
 var _clock_label: Label
@@ -226,6 +232,8 @@ func _parse_cmdline_args() -> void:
 				if i + 1 < args.size():
 					_rock_attachment_mm.z = float(args[i + 1])
 					i += 1
+			"--no-sargassum":
+				_plant_toggle.set_pressed_no_signal(false)
 			"--trochus":
 				if i + 1 < args.size():
 					trochus_spin.value = float(args[i + 1])
@@ -324,6 +332,15 @@ func _setup_materials() -> void:
 	flow_vectors_instance.material_override = lines_mat
 	streamlines_instance.material_override = lines_mat
 
+	_plant_mat = ShaderMaterial.new()
+	_plant_mat.shader = load("res://shaders/sargassum.gdshader")
+	_plant_sway.material = _plant_mat
+	_plant_instance.name = "Sargassum"
+	_plant_instance.material_override = _plant_mat
+	# It bends away from the mesh's own bounds
+	_plant_instance.custom_aabb = AABB(Vector3.ZERO, TANK_SIZE)
+	$TankRoot.add_child(_plant_instance)
+
 	_section_rock_mat = ShaderMaterial.new()
 	_section_rock_mat.shader = load("res://shaders/section_rock.gdshader")
 	_section_sand.name = "SectionSand"
@@ -364,6 +381,15 @@ func _setup_ui() -> void:
 		_apply_wavebox()
 		if _tank_ready:
 			_refresh_meshes())
+	_plant_toggle = CheckBox.new()
+	_plant_toggle.text = "Sargassum (macroalga)"
+	_plant_toggle.tooltip_text = "A brown reef seaweed growing to the surface on the tank's nutrients.\nUnticking takes the plant out with all it has stored; ticking puts in a young one."
+	_plant_toggle.button_pressed = true
+	clean_glass_toggle.add_sibling(_plant_toggle)
+	_plant_toggle.toggled.connect(func(b):
+		telem_label.text = controller.set_sargassum(b)
+		if _tank_ready:
+			_refresh_plant())
 	_setup_rock_neck_row()
 	_setup_day_counter()
 	_setup_section_row()
@@ -601,9 +627,13 @@ func _rebuild_tank() -> void:
 	# Queued behind the build, so they apply to the new tank
 	controller.set_daily_feed_grams(float(feed_slider.value))
 	controller.set_cleanup_crew(int(trochus_spin.value), int(cerith_spin.value))
+	if not _plant_toggle.button_pressed:
+		controller.set_sargassum(false)
 
 func _on_tank_ready() -> void:
 	_tank_ready = true
+	_plant_sway.set_rock(controller.rock_distance_grid())
+	_plant_revision = -1
 	status_label.text = controller.get_summary()
 	telem_label.text = controller.get_telemetry()
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_opt.selected != 0)
@@ -616,6 +646,17 @@ func _on_tank_ready() -> void:
 		_apply_wavebox()
 	_start_water_motion()
 	_update_particles(0.016)
+
+## Draw the Sargassum again if it has grown, appeared or gone.
+func _refresh_plant() -> void:
+	var rev := controller.sargassum_revision()
+	if rev == _plant_revision:
+		return
+	_plant_revision = rev
+	var d: Dictionary = controller.build_sargassum()
+	_plant_instance.mesh = d.get("mesh")
+	if _plant_sway.set_plant(d) and _water != null:
+		_water.attach_plant(_plant_sway)
 
 ## Fit or remove the wave box in the simulation and the live water.
 func _apply_wavebox() -> void:
@@ -713,6 +754,7 @@ func _sync_controls_to_tank() -> void:
 	trochus_spin.set_value_no_signal(float(s["trochus"]))
 	cerith_spin.set_value_no_signal(float(s["cerith"]))
 	clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
+	_plant_toggle.set_pressed_no_signal(bool(s.get("sargassum", false)))
 	_wavebox_mm = float(s.get("wavebox_mm", 0.0))
 	_wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
 	preset_opt.select(int(s["preset"]))
@@ -784,6 +826,7 @@ func _apply_lighting(blend: float) -> void:
 	_snail_body_mat.set_shader_parameter("light_intensity", lm)
 	_water_shader_mat.set_shader_parameter("light_intensity", lm)
 	_section_rock_mat.set_shader_parameter("light_intensity", lm)
+	_plant_mat.set_shader_parameter("light_intensity", lm)
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * lm if not surf_is_overlay else 0.0)
 	reef_spot_light.light_energy = 0.78 * lm
 	sun_light.light_energy = 1.05 * lm
@@ -821,6 +864,7 @@ func _refresh_meshes() -> void:
 	)
 	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(bed_opt.selected)
 	_refresh_section_meshes()
+	_refresh_plant()
 	flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(4)
 	flow_vectors_instance.visible = flow_toggle.button_pressed
 	streamlines_instance.mesh = controller.build_streamlines_mesh()

@@ -18,6 +18,8 @@ pub use surface_nets::{bake_aquascape, BakedAquascape, SurfaceMesh, SurfacePatch
 #[allow(clippy::needless_range_loop)]
 pub mod proc_mesh;
 #[allow(clippy::needless_range_loop)]
+pub mod sargassum;
+#[allow(clippy::needless_range_loop)]
 pub mod shell;
 #[allow(clippy::needless_range_loop)]
 pub mod snail;

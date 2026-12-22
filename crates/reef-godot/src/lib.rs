@@ -19,6 +19,7 @@ use reef_kernels::{idx_2d, idx_3d, idx_sand, CellKind, PatchMaterial};
 use reef_procgen::{AquascapePreset, RockAttachment};
 use reef_vis::{build_field_registry, export_vtk_bundle};
 
+mod plantvis;
 mod procvis;
 mod sandvis;
 mod section;
@@ -471,6 +472,7 @@ impl ReefController {
             "clean_back_glass",
             cfg.glass_algae_policy.back == PanePolicy::Cleaned,
         );
+        d.set("sargassum", world.macroalga.plant.is_some());
         d.set(
             "wavebox_mm",
             cfg.wavebox.map(|w| w.amplitude_m * 1e3).unwrap_or(0.0),
@@ -585,6 +587,61 @@ impl ReefController {
         }
         d.set("pumps", &pumps);
         d.set("wave", &wave_dict(world.wave()));
+        d
+    }
+
+    /// Put a young *Sargassum* on the rock, or take the plant out with all it has stored.
+    #[func]
+    fn set_sargassum(&mut self, present: bool) -> GString {
+        if self.sim.view.is_none() {
+            return GString::from("No tank initialized");
+        }
+        self.sim.tweak(Tweak::Sargassum(present));
+        self.get_telemetry()
+    }
+
+    /// Changes when the *Sargassum* has grown enough to be drawn again; 0 = no plant.
+    #[func]
+    fn sargassum_revision(&self) -> i64 {
+        self.sim.view.as_ref().map_or(0, plantvis::revision)
+    }
+
+    /// The *Sargassum* as it stands: `mesh` (still-water pose, see `reef_procgen::sargassum`),
+    /// `rest` and `mechanics` (f32 arrays, see `plantvis`), `branches`, `nodes`. Empty = no plant.
+    #[func]
+    fn build_sargassum(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let Some(plant) = self
+            .sim
+            .view
+            .as_ref()
+            .and_then(|w| w.macroalga.plant.as_ref())
+        else {
+            return d;
+        };
+        d.set("mesh", &plantvis::mesh(plant));
+        d.set(
+            "rest",
+            &PackedFloat32Array::from(plantvis::rest_nodes(plant).as_slice()),
+        );
+        d.set(
+            "mechanics",
+            &PackedFloat32Array::from(plantvis::mechanics(plant).as_slice()),
+        );
+        d.set("branches", reef_core::macroalga::MAX_BRANCHES as i64);
+        d.set("nodes", reef_procgen::sargassum::BRANCH_NODES as i64);
+        d
+    }
+
+    /// Distance to the rock on a 1 cm grid from the tank's corner: `values` (f32), `size`.
+    #[func]
+    fn rock_distance_grid(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        if let Some(world) = self.sim.view.as_ref() {
+            let (v, n) = plantvis::rock_distance(world);
+            d.set("values", &PackedFloat32Array::from(v.as_slice()));
+            d.set("size", Vector3i::new(n[0], n[1], n[2]));
+        }
         d
     }
 
@@ -2046,8 +2103,17 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     let c = &wt.chem;
     let a = &wt.cca;
     let e = &wt.ecology;
+    let m = &wt.macroalga;
+    let plant = if m.branches > 0 {
+        format!(
+            "\nSargassum: {:.1} cm, {:.2} g dry, {} branches, {:+.1} %/day | N {:.1}% P {:.2}% of dry mass",
+            m.length_cm, m.dry_g, m.branches, m.growth_pct_day, m.n_pct, m.p_pct,
+        )
+    } else {
+        String::new()
+    };
     let s = format!(
-        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}T+{}C",
+        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}T+{}C{}",
         t.sim_time_s / 86_400.0,
         t.hour_of_day,
         t.mean_water_temp_c,
@@ -2077,6 +2143,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         e.mean_pods_density,
         e.trochus_alive,
         e.cerith_alive,
+        plant,
     );
     GString::from(&s)
 }

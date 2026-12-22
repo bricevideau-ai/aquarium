@@ -38,6 +38,10 @@ var _published: bool = false
 var realtime_ratio: float = 0.0
 var water_time_s: float = 0.0
 
+# Plant moved by this water, if any
+var _plant: PlantSway
+var _sampler: RID
+
 var _rd: RenderingDevice
 var _setup: Dictionary
 var _n: int = 0
@@ -125,7 +129,21 @@ func start(setup: Dictionary) -> bool:
 func _try_publish() -> void:
 	if not _published and _vel_texture != null:
 		_publish_globals()
+		if _plant != null:
+			_plant.publish()
 		_published = true
+
+
+## Let this water move a plant. Call again when the plant is first planted or taken out.
+func attach_plant(plant: PlantSway) -> void:
+	_plant = plant
+	if not is_ready:
+		return
+	plant.unpublish()
+	RenderingServer.call_on_render_thread(_create_plant)
+	get_tree().process_frame.connect(func():
+		if is_ready:
+			plant.publish(), CONNECT_ONE_SHOT)
 
 
 func stop() -> void:
@@ -134,6 +152,8 @@ func stop() -> void:
 	is_ready = false
 	# Point materials back at the placeholders before the GPU textures go away.
 	set_placeholder_globals()
+	if _plant != null:
+		_plant.unpublish()
 	_published = false
 	RenderingServer.call_on_render_thread(_free_resources)
 	ready_changed.emit(false)
@@ -304,6 +324,7 @@ func _create_resources() -> void:
 	sampler_state.repeat_w = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
 	var sampler := _rd.sampler_create(sampler_state)
 	_rids.append(sampler)
+	_sampler = sampler
 
 	const SB := RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
 	const IMG := RenderingDevice.UNIFORM_TYPE_IMAGE
@@ -341,6 +362,12 @@ func _create_resources() -> void:
 	# Equilibrium populations at the cached mean flow.
 	_parity = 0
 	_lbm_dispatch(1, 1)
+	_create_plant()
+
+
+func _create_plant() -> void:
+	if _plant != null and _rd != null:
+		_plant.create(_rd, _vel_tex, _sampler)
 
 
 func _free_resources() -> void:
@@ -349,6 +376,8 @@ func _free_resources() -> void:
 	_vel_texture = null
 	_surf_texture = null
 	_caustic_texture = null
+	if _plant != null:
+		_plant.free_gpu()
 	# Uniform sets go with the resources they reference.
 	for rid in [_vel_tex, _surf_tex, _caustic_tex]:
 		if rid.is_valid():
@@ -404,6 +433,8 @@ func _run(steps: int, wave_steps: int) -> void:
 		_lbm_dispatch(steps, 0)
 	if wave_steps <= 0:
 		return
+	if _plant != null:
+		_plant.run(wave_steps, _wave_dt, _setup)
 	var origin: Vector3 = _setup["origin"]
 	var dx: float = _setup["dx"]
 	var height := _dims.y * dx

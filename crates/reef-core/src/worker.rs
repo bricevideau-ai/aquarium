@@ -29,9 +29,14 @@ use crate::world::{ReefWorld, WorldTelemetry};
 pub enum Tweak {
     DailyFeedGrams(f32),
     FeedPinch(f32),
-    CleanupCrew { trochus: usize, cerith: usize },
+    CleanupCrew {
+        trochus: usize,
+        cerith: usize,
+    },
     BackGlassCleaned(bool),
     WaveBox(Option<crate::wavebox::WaveBoxConfig>),
+    /// Plant or take out the *Sargassum*.
+    Sargassum(bool),
 }
 
 impl Tweak {
@@ -40,6 +45,7 @@ impl Tweak {
             Tweak::DailyFeedGrams(g) => world.set_daily_feed_grams(g),
             Tweak::FeedPinch(g) => world.feed_pinch(g),
             Tweak::CleanupCrew { trochus, cerith } => world.set_cleanup_crew(trochus, cerith),
+            Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),
             Tweak::BackGlassCleaned(clean) => {
                 world.config.glass_algae_policy.back = if clean {

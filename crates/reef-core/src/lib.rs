@@ -7,6 +7,7 @@ pub mod config;
 pub mod ecology;
 pub mod flow;
 pub mod light;
+pub mod macroalga;
 pub mod percolation;
 pub mod sandbed;
 pub mod snapshot;
@@ -28,6 +29,7 @@ pub use flow::{
 pub use light::{
     solve_spectral_light, LightFieldCache, LightSolveOptions, BAND_KD_OLIGOTROPHIC, N_BANDS,
 };
+pub use macroalga::{MacroalgaConfig, MacroalgaState, MacroalgaTelemetry, Sargassum};
 pub use percolation::{
     kozeny_carman_permeability, solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState,
 };
