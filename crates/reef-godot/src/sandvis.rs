@@ -118,10 +118,26 @@ const GLASS_RIM_DROP_M: f32 = 0.003;
 /// How far inside the glass the textured cutaway is drawn: behind the real pebbles packed
 /// against the glass (see `glass_pebbles` in lib.rs), so it only shows in their gaps.
 pub const CUTAWAY_INSET_M: f32 = 0.0085;
-/// How far inside the glass the sand top mesh ends: just behind the cutaway.
-const GLASS_RIM_INSET_M: f32 = CUTAWAY_INSET_M + 0.0005;
+/// The same for the data overlays: no pebbles stand in front, so the wall is at the glass.
+const DATA_CUTAWAY_INSET_M: f32 = 0.001;
 
-pub fn add_sand_top_surface(mesh: &mut Gd<ArrayMesh>, world: &ReefWorld, ch: &PatchChannels) {
+/// Where the cutaway is drawn, `data_cutaway` being a data overlay on the sand (`bed_mode` > 0).
+fn cutaway_inset(data_cutaway: bool) -> f32 {
+    if data_cutaway {
+        DATA_CUTAWAY_INSET_M
+    } else {
+        CUTAWAY_INSET_M
+    }
+}
+
+pub fn add_sand_top_surface(
+    mesh: &mut Gd<ArrayMesh>,
+    world: &ReefWorld,
+    ch: &PatchChannels,
+    data_cutaway: bool,
+) {
+    // The sand top mesh ends just behind the cutaway
+    let rim_inset = cutaway_inset(data_cutaway) + 0.0005;
     let s = &world.sand;
     let (nnx, nnz) = (s.nx + 1, s.nz + 1);
     let bins = PatchBins::new(world);
@@ -150,8 +166,8 @@ pub fn add_sand_top_surface(mesh: &mut Gd<ArrayMesh>, world: &ReefWorld, ch: &Pa
     for k in 0..nnz {
         for i in 0..nnx {
             // The rim sits just behind the cutaway
-            let x = (i as f32 * s.dx).clamp(GLASS_RIM_INSET_M, tank.length_x - GLASS_RIM_INSET_M);
-            let z = (k as f32 * s.dx).clamp(GLASS_RIM_INSET_M, tank.depth_z - GLASS_RIM_INSET_M);
+            let x = (i as f32 * s.dx).clamp(rim_inset, tank.length_x - rim_inset);
+            let z = (k as f32 * s.dx).clamp(rim_inset, tank.depth_z - rim_inset);
             let y = hn[i + nnx * k];
             let hx = hn[(i + 1).min(nnx - 1) + nnx * k] - hn[i.saturating_sub(1) + nnx * k];
             let hz = hn[i + nnx * (k + 1).min(nnz - 1)] - hn[i + nnx * k.saturating_sub(1)];
@@ -248,7 +264,7 @@ struct Wall {
     normal: [f32; 3],
 }
 
-fn walls(s: &SandSurface, world: &ReefWorld) -> Vec<Wall> {
+fn walls(s: &SandSurface, world: &ReefWorld, inset: f32) -> Vec<Wall> {
     let tank = world.config.dimensions;
     let ex = |n: usize| (0..=n).map(|i| i as f32 * s.dx).collect::<Vec<_>>();
     vec![
@@ -256,28 +272,28 @@ fn walls(s: &SandSurface, world: &ReefWorld) -> Vec<Wall> {
             cells: (0..s.nx).map(|i| idx_2d(i, s.nz - 1, s.nx)).collect(),
             edges: ex(s.nx),
             along_x: true,
-            plane: tank.depth_z - CUTAWAY_INSET_M,
+            plane: tank.depth_z - inset,
             normal: [0.0, 0.0, 1.0],
         },
         Wall {
             cells: (0..s.nx).map(|i| idx_2d(i, 0, s.nx)).collect(),
             edges: ex(s.nx),
             along_x: true,
-            plane: CUTAWAY_INSET_M,
+            plane: inset,
             normal: [0.0, 0.0, -1.0],
         },
         Wall {
             cells: (0..s.nz).map(|k| idx_2d(0, k, s.nx)).collect(),
             edges: ex(s.nz),
             along_x: false,
-            plane: CUTAWAY_INSET_M,
+            plane: inset,
             normal: [-1.0, 0.0, 0.0],
         },
         Wall {
             cells: (0..s.nz).map(|k| idx_2d(s.nx - 1, k, s.nx)).collect(),
             edges: ex(s.nz),
             along_x: false,
-            plane: tank.length_x - CUTAWAY_INSET_M,
+            plane: tank.length_x - inset,
             normal: [1.0, 0.0, 0.0],
         },
     ]
@@ -301,7 +317,8 @@ pub fn push_wall_strata(
 ) {
     let s = &world.sand;
     const AGE_SCALE_S: f32 = 42.0 * 86_400.0;
-    for wall in walls(s, world) {
+    let inset = cutaway_inset(bed_mode != 0);
+    for wall in walls(s, world, inset) {
         let n = Vector3::new(wall.normal[0], wall.normal[1], wall.normal[2]);
         let m = wall.cells.len();
         // Surface height at the column edges (shared, so the top line is continuous)
@@ -323,12 +340,12 @@ pub fn push_wall_strata(
             let Some((fines, age)) = s.wall_column(c) else {
                 continue;
             };
-            // Each wall stops where it meets its neighbours, CUTAWAY_INSET_M in from the corner
+            // Each wall stops where it meets its neighbours, `inset` in from the corner
             // glass: run on to the glass, it would stand inside the corner sand column, in
             // front of the grains there
             let len = *wall.edges.last().unwrap_or(&0.0);
-            let u0 = wall.edges[j].max(CUTAWAY_INSET_M);
-            let u1 = wall.edges[j + 1].min(len - CUTAWAY_INSET_M);
+            let u0 = wall.edges[j].max(inset);
+            let u1 = wall.edges[j + 1].min(len - inset);
             if u1 <= u0 {
                 continue;
             }

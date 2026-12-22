@@ -85,6 +85,8 @@ var _init_load_path: String = ""
 var _wavebox_mm: float = 0.0
 const WAVEBOX_DEFAULT_MM: float = 4.0
 var _wavebox_toggle: CheckBox
+var _day_label: Label
+var _clock_label: Label
 
 func _ready() -> void:
 	_setup_lighting_and_water()
@@ -329,6 +331,7 @@ func _setup_ui() -> void:
 		if _tank_ready:
 			_refresh_meshes())
 	_setup_rock_neck_row()
+	_setup_day_counter()
 	preset_opt.add_item("Central Bommie", 0)
 	preset_opt.add_item("Twin Island Canyon", 1)
 	preset_opt.add_item("Reef Slope Ledge", 2)
@@ -397,6 +400,36 @@ func _setup_ui() -> void:
 	flow_toggle.toggled.connect(func(b): flow_vectors_instance.visible = b)
 	streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
 
+## Age of the tank on screen, in the top right corner: days since it was started and its clock.
+func _setup_day_counter() -> void:
+	var panel := PanelContainer.new()
+	panel.name = "DayCounter"
+	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 10)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.custom_minimum_size.x = 130.0
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", -4)
+	panel.add_child(box)
+	_day_label = Label.new()
+	_day_label.add_theme_font_size_override("font_size", 30)
+	_clock_label = Label.new()
+	_clock_label.add_theme_font_size_override("font_size", 16)
+	for l: Label in [_day_label, _clock_label]:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		box.add_child(l)
+	hud_root.add_child(panel)
+	_update_day_counter()
+
+func _update_day_counter() -> void:
+	if not _tank_ready:
+		_day_label.text = "Day –"
+		_clock_label.text = "--:--"
+		return
+	var clock: Vector2 = controller.get_tank_clock()
+	_day_label.text = "Day %d" % int(clock.x + 1e-4)
+	var minutes := int(clock.y * 60.0 + 0.01) % 1440
+	_clock_label.text = "%02d:%02d" % [minutes / 60, minutes % 60]
+
 func _setup_rock_neck_row() -> void:
 	var tip := "Rock lobes held by necks thinner than this are cut away.\nRaise it if a lobe seems to float, then press Rebuild (starts a new tank)."
 	var row := HBoxContainer.new()
@@ -451,7 +484,7 @@ func _on_tank_ready() -> void:
 	_tank_ready = true
 	status_label.text = controller.get_summary()
 	telem_label.text = controller.get_telemetry()
-	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000)
+	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_opt.selected != 0)
 	trochus_multimesh.multimesh = controller.build_trochus_multimesh()
 	cerith_multimesh.multimesh = controller.build_cerith_multimesh()
 	_assign_snail_materials(trochus_multimesh.multimesh, _snail_shader_mat)
@@ -652,14 +685,16 @@ func _refresh_meshes() -> void:
 	_apply_lighting(1.0)
 
 	sand_pebbles_multimesh.visible = not surf_is_overlay
-	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films)
-	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000)
+	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films); the
+	# grains against the glass are left out when the cutaway shows data
+	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_is_overlay)
 	if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
 		controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
 
 	surface_mesh_instance.mesh = controller.build_surface_mesh(
 		overlay_opt.selected,
-		back_glass_toggle.button_pressed
+		back_glass_toggle.button_pressed,
+		bed_is_overlay
 	)
 	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(bed_opt.selected)
 	flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(4)
@@ -791,6 +826,7 @@ func _update_particles(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_poll_sim()
+	_update_day_counter()
 	if not _tank_ready:
 		return
 	if _water != null and _frames_until_shot < 0:

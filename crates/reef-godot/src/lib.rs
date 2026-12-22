@@ -430,6 +430,15 @@ impl ReefController {
         self.sim.progress()
     }
 
+    /// Age of the tank on screen: `x` = days since it was started, `y` = hour of day (0..24).
+    #[func]
+    fn get_tank_clock(&self) -> Vector2 {
+        match self.sim.view.as_ref() {
+            Some(world) => Vector2::new((world.sim_time_s / 86_400.0) as f32, world.hour_of_day()),
+            None => Vector2::ZERO,
+        }
+    }
+
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
     /// `feed_g_per_day`, `trochus`, `cerith`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
@@ -676,7 +685,12 @@ impl ReefController {
     /// - `UV`: `(material_id / 5.0, cca_total)` for procedural triplanar limestone/sand/CCA PBR shading
     /// - `UV2`: `(peak_par / 220.0, cca_health)` for shadow-masked underwater caustics & bleaching
     #[func]
-    fn build_surface_mesh(&self, overlay_mode: i32, show_back_glass: bool) -> Gd<ArrayMesh> {
+    fn build_surface_mesh(
+        &self,
+        overlay_mode: i32,
+        show_back_glass: bool,
+        data_cutaway: bool,
+    ) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
         let Some(world) = self.sim.view.as_ref() else {
             return mesh;
@@ -958,15 +972,17 @@ impl ReefController {
                 health: &patch_health,
                 eco: &patch_eco,
             },
+            data_cutaway,
         );
         mesh
     }
 
     /// Generate a GPU-instanced `MultiMesh` of real 3D tumbled water-worn coral-rubble pebbles
     /// nestled across the open sand surface (giving real 3D silhouette relief, rock-base piling,
-    /// and crisp pebble-on-pebble shadows in a single draw call).
+    /// and crisp pebble-on-pebble shadows in a single draw call). With `data_cutaway` (a data
+    /// overlay on the sand) the grains against the glass are left out: they would cover it.
     #[func]
-    fn build_sand_pebble_multimesh(&self, target_count: i32) -> Gd<MultiMesh> {
+    fn build_sand_pebble_multimesh(&self, target_count: i32, data_cutaway: bool) -> Gd<MultiMesh> {
         let mut mm = MultiMesh::new_gd();
         mm.set_transform_format(TransformFormat::TRANSFORM_3D);
         mm.set_use_colors(true);
@@ -1074,7 +1090,9 @@ impl ReefController {
 
         // Real grains packed against the glass from the plenum to the surface, so the sand seen
         // through the glass is lit like the sand top instead of being a painted backdrop
-        glass_pebbles(world, &mut rng, &mut transforms, &mut colors);
+        if !data_cutaway {
+            glass_pebbles(world, &mut rng, &mut transforms, &mut colors);
+        }
 
         mm.set_instance_count(transforms.len() as i32);
         for i in 0..transforms.len() {
