@@ -21,6 +21,7 @@ use reef_vis::{build_field_registry, export_vtk_bundle};
 
 mod procvis;
 mod sandvis;
+mod section;
 
 struct AquariumExtension;
 
@@ -1122,10 +1123,6 @@ impl ReefController {
         let plenum_y = sd.plenum_height;
         let field = &world.baked.field;
 
-        let o2_s = world.sand_chem.species_slice(SP_O2);
-        let no3_s = world.sand_chem.species_slice(SP_NO3);
-        let h2s_s = world.sand_chem.species_slice(SP_H2S);
-
         let mut verts = PackedVector3Array::new();
         let mut norms = PackedVector3Array::new();
         let mut colors = PackedColorArray::new();
@@ -1133,34 +1130,8 @@ impl ReefController {
         let mut uv2s = PackedVector2Array::new();
 
         let cell_color = |ix: usize, k: usize, iz: usize| -> Color {
-            let sidx = idx_sand(ix, k, iz, nx, nz);
-            let o2_mg = o2_s[sidx] * 32.0;
-            let ph = world.sand_chem.ph[sidx];
-            let no3_mg = no3_s[sidx] * 62.004;
-            let h2s_mg = h2s_s[sidx] * 34.08;
-
-            match bed_mode {
-                1 => colormap_viridis((o2_mg / 7.0).clamp(0.0, 1.0)),
-                2 => colormap_viridis(((ph - 7.1) / 1.2).clamp(0.0, 1.0)),
-                3 => colormap_viridis((no3_mg / 15.0).clamp(0.0, 1.0)),
-                4 => colormap_viridis((h2s_mg / 2.0).clamp(0.0, 1.0)),
-                5 => colormap_viridis(
-                    (world.sand_chem.bioturbation_diff[sidx] * 1e9 / 5.0).clamp(0.0, 1.0),
-                ),
-                _ => {
-                    if k == 0 {
-                        let s_dark = 1.0 - ((h2s_mg - 0.3).max(0.0) / 1.5).clamp(0.0, 0.8);
-                        Color::from_rgb(0.012 * s_dark, 0.052 * s_dark, 0.105 * s_dark)
-                    } else {
-                        // Pass (ox_frac, h2s_stain, depth_frac) directly to sand_cutaway.gdshader
-                        // so polydisperse biogenic coral rubble renders at full procedural fidelity!
-                        let ox = (o2_mg / 6.5).clamp(0.0, 1.0);
-                        let stain = ((h2s_mg - 0.50).max(0.0) / 2.2).clamp(0.0, 0.92);
-                        let depth_frac = 1.0 - (k as f32 / n_layers.max(1) as f32);
-                        Color::from_rgb(ox, stain, depth_frac)
-                    }
-                }
-            }
+            let v = sand_view_value(world, bed_mode, idx_sand(ix, k, iz, nx, nz));
+            sand_view_color(v, bed_mode, k, n_layers)
         };
 
         let layer_y = |x: f32, z: f32, k: usize| -> (f32, f32) {
@@ -1412,6 +1383,80 @@ impl ReefController {
         arrays.set(ArrayType::TEX_UV2.ord() as usize, &uv2s.to_variant());
         mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
         mesh
+    }
+
+    /// Cut face of the sand and plenum on a vertical section plane at `pos_m` (z when `along_x`,
+    /// else x), in the sand view `bed_mode`. `sign` (+1 / -1) is the side that was cut away.
+    #[func]
+    fn build_section_sand_mesh(
+        &self,
+        bed_mode: i32,
+        along_x: bool,
+        pos_m: f32,
+        sign: f32,
+    ) -> Gd<ArrayMesh> {
+        let Some(world) = self.sim.view.as_ref() else {
+            return ArrayMesh::new_gd();
+        };
+        let plane = section::SectionPlane {
+            along_x,
+            pos: pos_m,
+            sign,
+        };
+        let sd = world.sand_chem.dims;
+        let (nx, nz) = (sd.nx as usize, sd.nz as usize);
+        let n_layers = sd.total_layers();
+        let field = &world.baked.field;
+        // Values are blended between sand cell centres, then coloured
+        let blend = |x: f32, z: f32, layers: [(usize, f32); 2]| -> [f32; 2] {
+            let axis = |v: f32, n: usize| {
+                let f = (v / sd.dx_horiz - 0.5).clamp(0.0, (n - 1) as f32);
+                let i = (f as usize).min(n.saturating_sub(2));
+                [
+                    (i, 1.0 - (f - i as f32)),
+                    ((i + 1).min(n - 1), f - i as f32),
+                ]
+            };
+            let mut v = [0.0f32; 2];
+            for (iz, wz) in axis(z, nz) {
+                for (ix, wx) in axis(x, nx) {
+                    for (k, wk) in layers {
+                        let c = sand_view_value(world, bed_mode, idx_sand(ix, k, iz, nx, nz));
+                        v[0] += c[0] * wx * wz * wk;
+                        v[1] += c[1] * wx * wz * wk;
+                    }
+                }
+            }
+            v
+        };
+        let sand_color = |x: f32, y: f32, z: f32| -> Color {
+            let ys = field.sand_height(x, z);
+            let frac = (y - sd.plenum_height) / (ys - sd.plenum_height).max(1e-3);
+            let n = sd.n_sand_layers as usize;
+            let f = (frac * n as f32 - 0.5).clamp(0.0, (n - 1) as f32);
+            let k = (f as usize).min(n.saturating_sub(2));
+            let t = f - k as f32;
+            let v = blend(x, z, [(k + 1, 1.0 - t), ((k + 2).min(n_layers - 1), t)]);
+            sand_view_color(v, bed_mode, k + 1, n_layers)
+        };
+        let plenum_color = |x: f32, z: f32| -> Color {
+            sand_view_color(blend(x, z, [(0, 1.0), (0, 0.0)]), bed_mode, 0, n_layers)
+        };
+        section::sand_face(world, &plane, bed_mode, &sand_color, &plenum_color)
+    }
+
+    /// Cut face of the rock on the same plane. Empty until the fine visual rock is ready.
+    #[func]
+    fn build_section_rock_mesh(&self, along_x: bool, pos_m: f32, sign: f32) -> Gd<ArrayMesh> {
+        let (Some(world), Some(rock)) = (self.sim.view.as_ref(), self.visual_rock.as_ref()) else {
+            return ArrayMesh::new_gd();
+        };
+        let plane = section::SectionPlane {
+            along_x,
+            pos: pos_m,
+            sign,
+        };
+        section::rock_face(world, &rock.mesh, &plane)
     }
 
     #[func]
@@ -1739,6 +1784,51 @@ impl ReefController {
                 i as i32,
                 Color::from_rgba(variant, jitter, fouling, s.health),
             );
+        }
+    }
+}
+
+/// Ends of the logarithmic H2S colour scale (mg/L). Traces and sulfidic pockets differ by
+/// decades: on a linear scale nearly the whole bed looks sulfide-free.
+const H2S_VIEW_RANGE_MG_L: [f32; 2] = [0.01, 10.0];
+
+/// What the sand view `bed_mode` shows of sand cell `sidx`: the overlay's value (mg/L, pH or
+/// 1e-9 m^2/s), or `(O2, H2S)` in mg/L for the natural look.
+fn sand_view_value(world: &ReefWorld, bed_mode: i32, sidx: usize) -> [f32; 2] {
+    let sc = &world.sand_chem;
+    let o2_mg = || sc.species_slice(SP_O2)[sidx] * 32.0;
+    let h2s_mg = || sc.species_slice(SP_H2S)[sidx] * 34.08;
+    match bed_mode {
+        1 => [o2_mg(), 0.0],
+        2 => [sc.ph[sidx], 0.0],
+        3 => [sc.species_slice(SP_NO3)[sidx] * 62.004, 0.0],
+        4 => [h2s_mg(), 0.0],
+        5 => [sc.bioturbation_diff[sidx] * 1e9, 0.0],
+        _ => [o2_mg(), h2s_mg()],
+    }
+}
+
+/// Colour of a [`sand_view_value`] in layer `k` (0 = plenum) of `n_layers`.
+fn sand_view_color(v: [f32; 2], bed_mode: i32, k: usize, n_layers: usize) -> Color {
+    match bed_mode {
+        1 => colormap_viridis((v[0] / 7.0).clamp(0.0, 1.0)),
+        2 => colormap_viridis(((v[0] - 7.1) / 1.2).clamp(0.0, 1.0)),
+        3 => colormap_viridis((v[0] / 15.0).clamp(0.0, 1.0)),
+        4 => {
+            let [lo, hi] = H2S_VIEW_RANGE_MG_L;
+            colormap_viridis((v[0].max(lo) / lo).ln() / (hi / lo).ln())
+        }
+        5 => colormap_viridis((v[0] / 5.0).clamp(0.0, 1.0)),
+        _ if k == 0 => {
+            let s_dark = 1.0 - ((v[1] - 0.3).max(0.0) / 1.5).clamp(0.0, 0.8);
+            Color::from_rgb(0.012 * s_dark, 0.052 * s_dark, 0.105 * s_dark)
+        }
+        _ => {
+            // Pass (ox_frac, h2s_stain, depth_frac) directly to sand_cutaway.gdshader
+            // so polydisperse biogenic coral rubble renders at full procedural fidelity!
+            let ox = (v[0] / 6.5).clamp(0.0, 1.0);
+            let stain = ((v[1] - 0.50).max(0.0) / 2.2).clamp(0.0, 0.92);
+            Color::from_rgb(ox, stain, 1.0 - (k as f32 / n_layers.max(1) as f32))
         }
     }
 }

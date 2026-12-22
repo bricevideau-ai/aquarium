@@ -50,6 +50,8 @@ float fbm3(vec3 p) {
 	return s;
 }
 
+#include "res://shaders/section_cut.gdshaderinc"
+
 void vertex() {
 	v_local = VERTEX;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -57,6 +59,9 @@ void vertex() {
 	v_variant = INSTANCE_CUSTOM.r;
 	v_jitter = INSTANCE_CUSTOM.g;
 	v_fouling = INSTANCE_CUSTOM.b;
+	if (section_removed(MODEL_MATRIX[3].xyz)) {
+		VERTEX = vec3(0.0);
+	}
 }
 
 void fragment() {

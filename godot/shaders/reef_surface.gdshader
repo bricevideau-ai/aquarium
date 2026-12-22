@@ -8,6 +8,7 @@ uniform float caustic_speed : hint_range(0.1, 3.0) = 0.85;
 
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/caustic_light.gdshaderinc"
+#include "res://shaders/section_cut.gdshaderinc"
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -278,6 +279,13 @@ void vertex() {
 }
 
 void fragment() {
+#ifdef SECTION_CUT
+	// Only in the variant used while the reef is cut (main_viewer.gd): a discard costs the
+	// early depth test
+	if (section_removed(v_world_pos)) {
+		discard;
+	}
+#endif
 	v_caustic = 1.0;
 	if (overlay_mode) {
 		ALBEDO = v_color;

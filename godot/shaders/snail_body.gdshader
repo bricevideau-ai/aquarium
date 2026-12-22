@@ -29,10 +29,15 @@ float noise3(vec3 x) {
 	               mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
 
+#include "res://shaders/section_cut.gdshaderinc"
+
 void vertex() {
 	v_local = VERTEX;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_jitter = INSTANCE_CUSTOM.g;
+	if (section_removed(MODEL_MATRIX[3].xyz)) {
+		VERTEX = vec3(0.0);
+	}
 }
 
 void fragment() {

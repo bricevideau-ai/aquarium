@@ -4,6 +4,7 @@ shader_type particles;
 // sqrt(2 nu_t dt) per step), and detritus sinks slowly.
 
 #include "res://shaders/water_common.gdshaderinc"
+#include "res://shaders/section_cut.gdshaderinc"
 
 uniform float sink_speed = 0.0008;
 
@@ -29,6 +30,11 @@ void start() {
 
 void process() {
 	vec3 p = TRANSFORM[3].xyz;
+	// Specks in the part of the tank that is cut away keep drifting, unseen
+	float size = section_removed(p) ? 0.0 : 1.0;
+	TRANSFORM[0].xyz = vec3(size, 0.0, 0.0);
+	TRANSFORM[1].xyz = vec3(0.0, size, 0.0);
+	TRANSFORM[2].xyz = vec3(0.0, 0.0, size);
 	vec4 u = water_velocity_at(p);
 	uint s = INDEX * 7919u + uint(TIME * 977.0) * 104729u + RANDOM_SEED;
 	vec3 xi = vec3(hash11(s), hash11(s + 1u), hash11(s + 2u)) * 2.0 - 1.0;
