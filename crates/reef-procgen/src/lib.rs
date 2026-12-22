@@ -6,6 +6,7 @@ pub mod config;
 pub mod grain_pack;
 mod support;
 pub mod surface_nets;
+pub mod urchin;
 
 pub use aquascape::{AquascapeField, SplitMix64};
 pub use config::{

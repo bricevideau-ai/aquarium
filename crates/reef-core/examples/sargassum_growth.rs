@@ -2,7 +2,7 @@
 //! `cargo run --release -p reef-core --example sargassum_growth -- <days> [start.reef] [out.reef]`
 //! Starts from a new tank, or from a save (a young plant is put in if it holds none).
 //! Settings: `FEED` (g/day), `BARE=1` (no plant, for comparison),
-//! `START_G` (dry mass of the plant put in).
+//! `START_G` (dry mass of the plant put in), `URCHINS` (collector urchins, put in at the start).
 use reef_core::{
     flow::FlowSolveOptions,
     light::LightSolveOptions,
@@ -30,14 +30,17 @@ fn main() {
         w.config.macroalga.start_dry_g = g;
     }
     w.set_sargassum(env("BARE").is_none());
+    if let Some(n) = env("URCHINS") {
+        w.set_urchins(n as usize);
+    }
     if let Some(f) = env("FEED") {
         w.set_daily_feed_grams(f);
     }
     let print = env("PRINT").unwrap_or(10.0);
-    if let Some(p) = &w.macroalga.plant {
+    for p in &w.macroalga.plants {
         println!("holdfast at {:.3?}, rock normal {:.2?}", p.anchor, p.normal);
     }
-    println!("  day | dry g  cm  branches  N%    P%   %/day | DOC  litter mmol C | shade | NO3   PO4   TAN   dKH   pH (8h)  O2 (8h) | turf%  CCA%  cyano% | plenum O2  sand H2S");
+    println!("  day | dry g  cm  branches  N%    P%   %/day | DOC  litter mmol C | shade | NO3   PO4   TAN   dKH   pH (8h)  O2 (8h) | turf%  CCA%  cyano% | plenum O2  sand H2S | glass CCA%  Ca | plants new lost | urchins mm  cond  browsed g  dead");
     let mut day = 0.0;
     while day < days {
         let t = w.step_days(print);
@@ -51,7 +54,7 @@ fn main() {
             .iter()
             .fold(1.0_f32, |a, b| a.min(*b));
         println!(
-            "{day:5.0} | {:5.2} {:4.1} {:5}   {:4.2}  {:5.3}  {:5.2} | {:.3} {:6.2} | {:.2} | {:5.2} {:5.3} {:5.3} {:5.2} {:5.2} {:5.2} | {:5.2} {:5.2} {:5.2} | {:5.2} {:6.3}",
+            "{day:5.0} | {:5.2} {:4.1} {:5}   {:4.2}  {:5.3}  {:5.2} | {:.3} {:6.2} | {:.2} | {:5.2} {:5.3} {:5.3} {:5.2} {:5.2} {:5.2} | {:5.2} {:5.2} {:5.2} | {:5.2} {:6.3} | {:5.2} {:5.1} | {} {} {} | {} {:4.1} {:.2} {:6.2} {}",
             m.dry_g, m.length_cm, m.branches, m.n_pct, m.p_pct, m.growth_pct_day,
             {
                 let mut v = doc.to_vec();
@@ -64,6 +67,9 @@ fn main() {
             c.no3_mg_l, c.po4_mg_l, c.tan_mg_l, c.ta_dkh, c.ph, c.o2_mg_l,
             t.ecology.turf_cover_pct, t.cca.rock_total_cover_pct, t.ecology.cyano_cover_pct,
             c.plenum_o2_mg_l, c.sand_max_h2s_mg_l,
+            t.cca.back_glass_cover_pct, c.ca_mg_l,
+            m.plants, w.macroalga.settled, w.macroalga.died,
+            t.urchins.alive, t.urchins.diameter_mm, t.urchins.condition, t.urchins.browsed_g, w.urchins.starved,
         );
     }
     println!(

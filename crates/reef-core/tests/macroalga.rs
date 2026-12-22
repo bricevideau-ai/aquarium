@@ -28,6 +28,7 @@ fn fast_world() -> ReefWorld {
 /// `missing` of what is asked. Returns what the plant took from the water in all (mol).
 fn grow(w: &mut ReefWorld, days: usize, missing: f32) -> Cnp {
     let nb = w.baked.bulk_dims.len();
+    let ground = vec![1.0; w.baked.patches.len()];
     let mut taken = Cnp::default();
     for h in 0..24 * days {
         let mut flux = vec![0.0_f32; N_SPECIES * nb];
@@ -42,7 +43,9 @@ fn grow(w: &mut ReefWorld, days: usize, missing: f32) -> Cnp {
             &mut flux,
         );
         let short: Vec<f32> = flux.iter().map(|f| (-f).max(0.0) * missing).collect();
-        let missed = w.macroalga.settle(&short, nb, &w.baked, &w.light, 3600.0);
+        let missed = w
+            .macroalga
+            .settle(&short, nb, &ground, &w.baked, &w.light, 3600.0);
         let sum = |sp: usize| {
             flux[sp * nb..(sp + 1) * nb]
                 .iter()
@@ -95,7 +98,7 @@ fn plant_grows_in_light_dies_in_the_dark_and_loses_no_atoms() {
     let taken = grow(&mut w, 150, 0.0);
     close(&w, before, taken);
     assert!(
-        w.macroalga.plant.is_none(),
+        w.macroalga.plants.is_empty(),
         "a plant cannot live in the dark"
     );
     assert!(w.macroalga.total().n < 0.3 * before.n);
@@ -127,10 +130,10 @@ fn plant_needs_nutrients_from_the_water() {
 fn taking_the_plant_out_exports_what_it_holds() {
     let mut w = fast_world();
     w.step_days(1.0);
-    let held = w.macroalga.plant.as_ref().unwrap().n_mol;
+    let held = w.macroalga.plants[0].n_mol;
     let kept_out = w.macroalga.exported.n;
     w.set_sargassum(false);
-    assert!(w.macroalga.plant.is_none() && w.macroalga.canopy_light.is_empty());
+    assert!(w.macroalga.plants.is_empty() && w.macroalga.canopy_light.is_empty());
     assert!((w.macroalga.exported.n - kept_out - held).abs() < 1e-12);
     w.step_days(0.1);
     w.set_sargassum(true);
@@ -143,18 +146,85 @@ fn saves_from_before_the_macroalga_load_without_one() {
     let mut w = fast_world();
     w.set_sargassum(false);
     let with_none = checkpoint_to_bytes(&w).unwrap();
-    let tail = postcard::to_stdvec(&w.macroalga).unwrap().len();
+    let tail = postcard::to_stdvec(&(&w.macroalga, &w.urchins))
+        .unwrap()
+        .len();
     let mut old = with_none[..with_none.len() - tail].to_vec();
     assert_eq!(old[4..8], FORMAT_VERSION.to_le_bytes());
     old[4..8].copy_from_slice(&7u32.to_le_bytes());
     let mut loaded = checkpoint_from_bytes(&old).expect("version 7");
-    assert!(loaded.macroalga.plant.is_none() && !loaded.config.macroalga.sargassum);
+    assert!(loaded.macroalga.plants.is_empty() && !loaded.config.macroalga.sargassum);
     let nb = w.baked.bulk_dims.len();
     assert_eq!(loaded.bulk_chem.conc, w.bulk_chem.conc);
     loaded.set_sargassum(true);
     loaded.step_seconds(3600.0);
-    assert!(loaded.macroalga.plant.is_some());
+    assert!(!loaded.macroalga.plants.is_empty());
     assert!(loaded.bulk_chem.conc[SP_TA * nb..]
         .iter()
         .all(|c| c.is_finite()));
+}
+
+/// A grown plant bitten down to its holdfast comes back from it, and seeds others around it.
+#[test]
+fn grazed_plants_resprout_and_fertile_ones_reproduce() {
+    let mut w = fast_world();
+    w.config.macroalga.start_dry_g = 5.0;
+    w.set_sargassum(false);
+    w.set_sargassum(true);
+    let first = w.macroalga.total();
+    let taken = grow(&mut w, 120, 0.0);
+    let m = &w.macroalga;
+    assert!(m.settled > 0 && m.plants.len() > 1, "no recruits");
+    let anchor = m.plants[0].anchor;
+    for p in &m.plants[1..] {
+        let d: f32 = (0..3).map(|k| (p.anchor[k] - anchor[k]).powi(2)).sum();
+        assert!(d.sqrt() < 0.35);
+    }
+    assert!((m.total().n - first.n - taken.n).abs() < 1e-4 * m.total().n);
+
+    let (before, tall) = (w.macroalga.total(), w.macroalga.telemetry());
+    let eaten = w.macroalga.browse(anchor, 1.0, 1e3, &w.baked, &w.light);
+    assert!((before.n - w.macroalga.total().n - eaten.n).abs() < 1e-9);
+    assert!((before.c - w.macroalga.total().c - eaten.c).abs() < 1e-7);
+    let bare = w.macroalga.telemetry();
+    assert!(
+        bare.plants >= 1 && bare.dry_g < 0.15 * tall.dry_g,
+        "{bare:?}"
+    );
+    grow(&mut w, 60, 0.0);
+    assert!(w.macroalga.telemetry().dry_g > 1.5 * bare.dry_g);
+}
+
+/// A grazer may eat a seedling whole between the plant's request for nutrients and the answer.
+#[test]
+fn a_seedling_eaten_whole_is_gone_with_nothing_lost() {
+    let mut w = fast_world();
+    let nb = w.baked.bulk_dims.len();
+    let before = w.macroalga.total();
+    let mut flux = vec![0.0_f32; N_SPECIES * nb];
+    w.macroalga.step(
+        &w.flow,
+        &w.light,
+        &w.config.light,
+        &w.bulk_chem,
+        &w.thermal.temp_c,
+        12.0,
+        3600.0,
+        &mut flux,
+    );
+    // Its hold on the rock is still soft
+    w.macroalga.plants[0].holdfast_g = 0.0;
+    let anchor = w.macroalga.plants[0].anchor;
+    let eaten = w.macroalga.browse(anchor, 1.0, 1e3, &w.baked, &w.light);
+    let ground = vec![1.0; w.baked.patches.len()];
+    w.macroalga
+        .settle(&[], nb, &ground, &w.baked, &w.light, 3600.0);
+    assert!(w.macroalga.plants.is_empty() && w.macroalga.died == 1);
+    let taken: f64 = [SP_TAN, SP_NO3]
+        .iter()
+        .flat_map(|sp| &flux[sp * nb..(sp + 1) * nb])
+        .map(|f| -*f as f64)
+        .sum();
+    let after = w.macroalga.total().n + eaten.n;
+    assert!((after - before.n - taken).abs() < 1e-6 * before.n);
 }

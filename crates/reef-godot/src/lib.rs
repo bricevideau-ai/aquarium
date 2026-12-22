@@ -23,6 +23,7 @@ mod plantvis;
 mod procvis;
 mod sandvis;
 mod section;
+mod urchinvis;
 
 struct AquariumExtension;
 
@@ -185,6 +186,40 @@ impl ReefController {
         self.get_telemetry()
     }
 
+    /// Put young collector urchins in, or take the largest out, until there are `count`.
+    #[func]
+    fn set_urchins(&mut self, count: i32) -> GString {
+        if self.sim.view.is_none() {
+            return GString::from("No tank initialized");
+        }
+        self.sim.tweak(Tweak::Urchins(count.clamp(0, 5) as usize));
+        self.get_telemetry()
+    }
+
+    /// `MultiMesh` of the collector urchins.
+    #[func]
+    fn build_urchin_multimesh(&self) -> Gd<MultiMesh> {
+        let mut mm = MultiMesh::new_gd();
+        mm.set_transform_format(TransformFormat::TRANSFORM_3D);
+        mm.set_use_custom_data(true);
+        mm.set_mesh(&urchinvis::mesh());
+        self.update_urchin_multimesh(mm.clone());
+        mm
+    }
+
+    /// Move the urchins to where they are now.
+    #[func]
+    fn update_urchin_multimesh(&self, mut mm: Gd<MultiMesh>) {
+        urchinvis::place(self.sim.view.as_ref(), &mut mm);
+    }
+
+    /// What the urchins scraped off the back glass, 2 mm per pixel from its lower left corner:
+    /// 1 = bare, fading as it is overgrown again. `null` if there is nothing to show.
+    #[func]
+    fn grazing_trail_image(&self) -> Option<Gd<godot::classes::Image>> {
+        urchinvis::trail_image(self.sim.view.as_ref()?)
+    }
+
     /// Advance 60 FPS smooth snail crawling along the 2D `SurfacePatchGraph` edges.
     #[func]
     fn advance_snails(&mut self, dt_real_s: f32) {
@@ -338,6 +373,7 @@ impl ReefController {
             steps: steps as u32,
             step_s: step_s.max(0.1),
             snails: Vec::new(),
+            urchins: Vec::new(),
         });
         true
     }
@@ -439,7 +475,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `trochus`, `cerith`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
+    /// `feed_g_per_day`, `trochus`, `cerith`, `urchins`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -472,7 +508,8 @@ impl ReefController {
             "clean_back_glass",
             cfg.glass_algae_policy.back == PanePolicy::Cleaned,
         );
-        d.set("sargassum", world.macroalga.plant.is_some());
+        d.set("sargassum", !world.macroalga.plants.is_empty());
+        d.set("urchins", world.config.cleanup_crew.urchin_count as i64);
         d.set(
             "wavebox_mm",
             cfg.wavebox.map(|w| w.amplitude_m * 1e3).unwrap_or(0.0),
@@ -606,29 +643,28 @@ impl ReefController {
         self.sim.view.as_ref().map_or(0, plantvis::revision)
     }
 
-    /// The *Sargassum* as it stands: `mesh` (still-water pose, see `reef_procgen::sargassum`),
+    /// All *Sargassum* plants as they stand: `mesh` (still-water pose, see `reef_procgen::sargassum`),
     /// `rest` and `mechanics` (f32 arrays, see `plantvis`), `branches`, `nodes`. Empty = no plant.
     #[func]
     fn build_sargassum(&self) -> VarDictionary {
         let mut d = VarDictionary::new();
-        let Some(plant) = self
-            .sim
-            .view
-            .as_ref()
-            .and_then(|w| w.macroalga.plant.as_ref())
-        else {
+        let Some(world) = self.sim.view.as_ref() else {
             return d;
         };
-        d.set("mesh", &plantvis::mesh(plant));
+        let plants = &world.macroalga.plants[..];
+        if plants.is_empty() {
+            return d;
+        }
+        d.set("mesh", &plantvis::mesh(plants));
         d.set(
             "rest",
-            &PackedFloat32Array::from(plantvis::rest_nodes(plant).as_slice()),
+            &PackedFloat32Array::from(plantvis::rest_nodes(plants).as_slice()),
         );
         d.set(
             "mechanics",
-            &PackedFloat32Array::from(plantvis::mechanics(plant).as_slice()),
+            &PackedFloat32Array::from(plantvis::mechanics(plants).as_slice()),
         );
-        d.set("branches", reef_core::macroalga::MAX_BRANCHES as i64);
+        d.set("branches", plantvis::ROWS as i64);
         d.set("nodes", reef_procgen::sargassum::BRANCH_NODES as i64);
         d
     }
@@ -783,14 +819,24 @@ impl ReefController {
         let mut patch_health = vec![1.0_f32; n_p];
         let mut patch_eco = vec![[0.0_f32; 4]; n_p];
 
+        // On the back glass the shader cuts the trails out, so there the rest carries the cover
+        let trail = urchinvis::TrailMask::new(world);
+        let undo = |i: usize| match (&trail, PatchMaterial::from_u8(patches.material[i])) {
+            (Some(t), PatchMaterial::GlassBack) => {
+                1.0 / (1.0 - t.share(patches.pos_x[i], patches.pos_y[i])).max(0.15)
+            }
+            _ => 1.0,
+        };
+
         for p_idx in 0..n_p {
-            patch_cca[p_idx] = world.cca.total_cover[p_idx].clamp(0.0, 1.0);
+            let k = undo(p_idx);
+            patch_cca[p_idx] = (world.cca.total_cover[p_idx] * k).clamp(0.0, 1.0);
             patch_par_n[p_idx] = (world.light.peak_patch_par[p_idx] / 210.0).clamp(0.0, 1.5);
             patch_health[p_idx] = world.cca.health[p_idx].clamp(0.0, 1.0);
             patch_eco[p_idx] = [
-                diat_s[p_idx].clamp(0.0, 1.0),
-                turf_s[p_idx].clamp(0.0, 1.0),
-                cyano_s[p_idx].clamp(0.0, 1.0),
+                (diat_s[p_idx] * k).clamp(0.0, 1.0),
+                (turf_s[p_idx] * k).clamp(0.0, 1.0),
+                (cyano_s[p_idx] * k).clamp(0.0, 1.0),
                 (world.ecology.detritus_g_m2[p_idx] / 3.0).clamp(0.0, 1.0),
             ];
 
@@ -2106,14 +2152,28 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     let m = &wt.macroalga;
     let plant = if m.branches > 0 {
         format!(
-            "\nSargassum: {:.1} cm, {:.2} g dry, {} branches, {:+.1} %/day | N {:.1}% P {:.2}% of dry mass",
+            "\nSargassum: {} plant{}, {:.1} cm, {:.2} g dry, {} branches, {:+.1} %/day | N {:.1}% P {:.2}% of dry mass",
+            m.plants,
+            if m.plants == 1 { "" } else { "s" },
             m.length_cm, m.dry_g, m.branches, m.growth_pct_day, m.n_pct, m.p_pct,
         )
     } else {
         String::new()
     };
+    let u = &wt.urchins;
+    let urchins = if u.alive > 0 {
+        format!(
+            "\nCollector urchins: {}, largest {:.0} mm, condition {:.0}% | {:.2} g Sargassum eaten",
+            u.alive,
+            u.diameter_mm,
+            u.condition * 100.0,
+            u.browsed_g,
+        )
+    } else {
+        String::new()
+    };
     let s = format!(
-        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}T+{}C{}",
+        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}T+{}C{}{}",
         t.sim_time_s / 86_400.0,
         t.hour_of_day,
         t.mean_water_temp_c,
@@ -2144,6 +2204,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         e.trochus_alive,
         e.cerith_alive,
         plant,
+        urchins,
     );
     GString::from(&s)
 }
