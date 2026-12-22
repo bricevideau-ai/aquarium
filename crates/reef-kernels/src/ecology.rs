@@ -207,6 +207,27 @@ pub fn bioturbation_diffusivity_m2_s(
     d_inf + d_snl
 }
 
+/// Effective interfacial diffusivity relative to molecular diffusion, `D_e / D_m`, where flow over
+/// a permeable bed mixes the top of its porewater (O'Connor & Harvey 2008):
+/// `5e-4 Re* Pe_K^(6/5)`, molecular below `Re* Pe_K^(6/5) = 2000`.
+#[inline]
+pub fn interfacial_mixing_ratio(
+    shear_velocity_ms: f32,
+    roughness_m: f32,
+    permeability_m2: f32,
+    d_mol_m2_s: f32,
+    nu_m2_s: f32,
+) -> f32 {
+    let re = shear_velocity_ms * roughness_m / nu_m2_s;
+    let pe = shear_velocity_ms * permeability_m2.sqrt() / d_mol_m2_s;
+    let x = re * pe.max(0.0).powf(1.2);
+    if x < 2000.0 {
+        1.0
+    } else {
+        5.0e-4 * x
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

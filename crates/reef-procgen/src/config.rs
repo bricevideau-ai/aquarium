@@ -35,6 +35,10 @@ pub struct JaubertBedConfig {
     pub sand_undulation_m: f32,
     /// Coarse aragonite median grain diameter in mm (default 3.5 mm, typical 2-5 mm).
     pub grain_diameter_mm: f32,
+    /// Permeability of the settled, living bed relative to clean sand. Biofilm, detritus and fines
+    /// clog the pores: up to 1000-fold in fed sand columns (Taylor & Jaffe 1990). The default 0.1
+    /// is fitted so that the plenum holds the 0.5-1.5 mg/L of oxygen Jaubert reports.
+    pub live_permeability_fraction: f32,
     /// Porosity of coarse aragonite bed (default 0.42).
     pub porosity: f32,
     /// Optional mid-bed screen depth below sand surface (`None` until digging fish are added).
@@ -48,6 +52,7 @@ impl Default for JaubertBedConfig {
             sand_mean_depth_m: 0.09,
             sand_undulation_m: 0.010,
             grain_diameter_mm: 3.5,
+            live_permeability_fraction: 0.1,
             porosity: 0.42,
             mid_screen_depth_m: None,
         }

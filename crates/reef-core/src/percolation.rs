@@ -6,10 +6,11 @@
 
 use rayon::prelude::*;
 use reef_kernels::chem::{
-    solve_carbonate_system, step_pore_reactions_cell, PoreReactionParams, GUILD_AERO, GUILD_AOB,
-    GUILD_DENIT, GUILD_NOB, INDO_PACIFIC_BASELINE, MAX_REACTION_SUBSTEP_S, N_GUILDS, N_SPECIES,
-    SP_CA, SP_DOC, SP_H2S, SP_NO3, SP_O2,
+    solve_carbonate_system, step_pore_reactions_cell, PoreReactionParams, D_MOL, GUILD_AERO,
+    GUILD_AOB, GUILD_DENIT, GUILD_NOB, INDO_PACIFIC_BASELINE, MAX_REACTION_SUBSTEP_S, N_GUILDS,
+    N_SPECIES, SP_CA, SP_DOC, SP_H2S, SP_NO3, SP_O2, SP_PO4, SP_TAN,
 };
+use reef_kernels::ecology::{interfacial_mixing_ratio, DetritusParams};
 use reef_kernels::{idx_2d, idx_3d, idx_sand, SandDims25D};
 use reef_procgen::{BakedAquascape, JaubertBedConfig};
 
@@ -18,7 +19,27 @@ use crate::flow::FlowFieldCache;
 const SEAWATER_MU: f32 = 9.4e-4; // Pa*s dynamic viscosity at 25.5 C, 35 ppt
 /// Porosity of the open plenum void beneath the bottom screen.
 const PLENUM_POROSITY: f32 = 0.95;
-const D_MOL_SOLUTE: f32 = 1.6e-9; // m^2/s representative marine solute molecular diffusivity
+const SEAWATER_NU: f32 = 9.2e-7; // m^2/s
+/// Porewater dispersivity in grain diameters, along and across the flow: particle Peclet numbers
+/// 0.54 and 11.9 for slow water flow through sand (Jacques & Vermeulen 1957, UCRL-8029, table 8).
+const DISPERSIVITY_ALONG: f32 = 1.86;
+const DISPERSIVITY_ACROSS: f32 = 0.084;
+/// E-folding depth (m) of turbulent mixing inside a permeable bed (Chandler et al. 2016, 55 /m).
+const TURBULENT_MIXING_DEPTH_M: f32 = 0.018;
+/// Decay of fresh detritus in the sand (1/s at 25.5 C): 8 per year in Long Island Sound sediment
+/// for the most labile fraction (Westrich & Berner 1984), ~3x faster for uneaten food.
+const K_LABILE_PER_S: f32 = 24.0 / (365.0 * 86_400.0);
+/// Decay of the old organic matter that comes with live sand: 0.94 per year (same source).
+const K_AGED_PER_S: f32 = 0.94 / (365.0 * 86_400.0);
+/// Aged organic matter breaks down this much more slowly without oxygen.
+const AGED_ANOXIC_FACTOR: f32 = 0.1;
+/// Aged organic carbon in new live sand, `mol C` per `m^3` of bed (about 0.011% by weight).
+/// An assumption: it gives an oxygen demand of ~3 mmol/m^2/day, the low end of the 3-15 measured
+/// in coarse carbonate sand (Rasheed et al. 2003).
+const LIVE_SAND_ORGANIC_C: f32 = 14.4;
+/// Mixing of solids by burrowing animals relative to their mixing of porewater. At full density it
+/// gives ~20 cm^2/yr, the worldwide mean for marine sediments (Boudreau 1994).
+const SOLID_BIOMIXING_RATIO: f32 = 0.02;
 
 /// Cached quasi-steady 3D Darcy pressure & porewater velocity field inside the sand bed & plenum.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -48,12 +69,12 @@ pub struct DarcyFlowCache {
     pub max_vp_ms: f32,
 }
 
-/// Compute effective Kozeny-Carman intrinsic permeability `k` (m^2) for natural polydisperse
-/// biofilmed coral aragonite sand (using Hazen/Carman effective throat diameter `d_eff = 0.28 * d_50`,
-/// matching measured reef carbonate sediment permeabilities `k ~ 1e-10..2e-9 m^2`, Precht & Huettel 2003).
+/// Kozeny-Carman permeability `k` (`m^2`) of natural carbonate sand. The effective diameter is
+/// `0.6 d50`, fitted to the two carbonate sands of Rasheed et al. (2003): 3.75e-10 m^2 at 0.83 mm
+/// and 1.37e-11 m^2 at 0.22 mm (this gives 3.0e-10 and 2.1e-11).
 #[inline]
 pub fn kozeny_carman_permeability(grain_diameter_mm: f32, porosity: f32) -> f32 {
-    let d_eff = (grain_diameter_mm * 0.20 * 1e-3).max(2.0e-5);
+    let d_eff = (grain_diameter_mm * 0.60 * 1e-3).max(2.0e-5);
     let phi = porosity.clamp(0.15, 0.70);
     (d_eff * d_eff * phi.powi(3)) / (180.0 * (1.0 - phi).powi(2))
 }
@@ -105,8 +126,10 @@ pub fn solve_jaubert_darcy_flow(
     let n_total = dims.len();
     let dx = dims.dx_horiz;
     let dy_sand = (bed.sand_mean_depth_m / dims.n_sand_layers as f32).max(0.003);
-    let k_sand = kozeny_carman_permeability(bed.grain_diameter_mm, bed.porosity);
-    let k_plenum = k_sand * 25.0; // open plenum void equalizes pressure laterally
+    let k_sand = kozeny_carman_permeability(bed.grain_diameter_mm, bed.porosity)
+        * bed.live_permeability_fraction.clamp(0.001, 1.0);
+    // Open gap between two plates (h^2 / 12): it equalizes the pressure sideways
+    let k_plenum = (bed.plenum_height_m.max(0.01).powi(2) / 12.0).max(k_sand);
 
     // Layer permeabilities
     let layer_k = |k: usize| -> f32 {
@@ -156,7 +179,8 @@ pub fn solve_jaubert_darcy_flow(
                     let open = baked.sand_open_fraction[col];
                     // Rock-covered columns (open <= 0.05) stay impermeable (no-flux cap), and so
                     // do columns under an enclosed water pocket that cannot exchange with the tank.
-                    if open > 0.05 && flow.bulk_main_water[top_bulk_idx[col]] {
+                    if open > 0.05 && flow.bed_open[col] && flow.bulk_main_water[top_bulk_idx[col]]
+                    {
                         g_top[col] =
                             open as f64 * kk * dxd * dxd / (SEAWATER_MU as f64 * 0.5 * dyk);
                     }
@@ -342,12 +366,50 @@ pub fn solve_jaubert_darcy_flow(
     }
 }
 
-/// Vertical porewater conductances for the coupled transport solve (see
-/// `SandBedChemState::transport_conductances`).
+/// Porewater mixing in the bed: the part shared by all solutes, plus the geometry needed to add
+/// each solute's own molecular diffusion (see `SandBedChemState::porewater_mixing`).
 #[derive(Clone, Debug)]
-pub struct SandConductances {
-    pub g_up: Vec<f64>,
-    pub g_top: Vec<f64>,
+pub struct PorewaterMixing {
+    /// Vertical and horizontal mixing (`m^2/s`) by dispersion, turbulence and animals, per cell.
+    pub vertical: Vec<f32>,
+    pub horizontal: Vec<f32>,
+    dx: f32,
+    dy_sand: f32,
+    dy_plenum: f32,
+    porosity: f32,
+}
+
+impl PorewaterMixing {
+    /// `(thickness, porosity, porosity * diffusivity)` of a cell in layer `k`.
+    fn cell(&self, k: usize, mixing: f32, d_mol: f32) -> (f32, f32) {
+        if k == 0 {
+            (self.dy_plenum, PLENUM_POROSITY * (d_mol + mixing))
+        } else {
+            // Tortuosity of a sediment (Boudreau 1996)
+            let tortuosity2 = 1.0 - 2.0 * self.porosity.ln();
+            (self.dy_sand, self.porosity * (d_mol / tortuosity2 + mixing))
+        }
+    }
+
+    /// Conductance (`m^3/s`) between cell `i` in layer `k` and cell `up` above it.
+    pub fn up(&self, k: usize, i: usize, up: usize, d_mol: f32) -> f64 {
+        let (ha, da) = self.cell(k, self.vertical[i], d_mol);
+        let (hb, db) = self.cell(k + 1, self.vertical[up], d_mol);
+        (self.dx * self.dx / (0.5 * ha / da + 0.5 * hb / db)) as f64
+    }
+
+    /// Conductance (`m^3/s`) between horizontal neighbours `i` and `j` in layer `k`.
+    pub fn side(&self, k: usize, i: usize, j: usize, d_mol: f32) -> f64 {
+        let (h, da) = self.cell(k, self.horizontal[i], d_mol);
+        let (_, db) = self.cell(k, self.horizontal[j], d_mol);
+        (h * 2.0 / (1.0 / da + 1.0 / db)) as f64
+    }
+
+    /// Conductance (`m^3/s`) between the top sand cell `i` and the water above it.
+    pub fn top(&self, k: usize, i: usize, open_fraction: f32, d_mol: f32) -> f64 {
+        let (h, d) = self.cell(k, self.vertical[i], d_mol);
+        (open_fraction * self.dx * self.dx * d / (0.5 * h)) as f64
+    }
 }
 
 /// 2.5D Jaubert sand bed + plenum biogeochemical state (`30 x 19 x 20` cells).
@@ -364,6 +426,10 @@ pub struct SandBedChemState {
     pub omega_arag: Vec<f32>,
     /// Optional bioturbation diffusivity `m^2/s` (modulated by Phase 3-4 infauna; clamped above `mid_screen_depth`).
     pub bioturbation_diff: Vec<f32>,
+    /// Fresh detritus buried in each cell (`g` dry), slowly decaying to DOC, ammonium and PO4.
+    pub buried_detritus_g: Vec<f32>,
+    /// Aged organic carbon of the live sand left in each cell (`mol C`). A finite stock.
+    pub aged_organic_c_mol: Vec<f32>,
     /// Cumulative aragonite dissolved in the sand bed (`mol CaCO3`).
     pub cumulative_arag_dissolved_mol: f64,
 }
@@ -403,7 +469,19 @@ impl SandBedChemState {
             ph: vec![carb0.ph; n],
             omega_arag: vec![carb0.omega_arag; n],
             bioturbation_diff: vec![0.0; n],
+            buried_detritus_g: vec![0.0; n],
+            aged_organic_c_mol: vec![0.0; n],
             cumulative_arag_dissolved_mol: 0.0,
+        }
+    }
+
+    /// Stock the sand with the aged organic matter that comes with live sand.
+    pub fn stock_live_sand(&mut self, bed: &JaubertBedConfig) {
+        let per_layer = self.dims.columns();
+        let bulk =
+            self.dims.dx_horiz.powi(2) * bed.sand_mean_depth_m / self.dims.n_sand_layers as f32;
+        for c in &mut self.aged_organic_c_mol[per_layer..] {
+            *c = LIVE_SAND_ORGANIC_C * bulk;
         }
     }
 
@@ -441,108 +519,91 @@ impl SandBedChemState {
         &self.conc[sp * n..(sp + 1) * n]
     }
 
-    /// Advance sand bed advection, implicit vertical diffusion (Thomas tridiagonal), and
-    /// porewater redox + aragonite dissolution reactions by `dt_s`.
-    ///
-    /// Returns net mass exchange `delta_mol[species * n_bulk + bulk_idx]` added into the
-    /// bottom `2 cm` bulk water cells right above the sand bed (strict conservation!).
-    #[allow(clippy::too_many_arguments)]
-    /// Porewater transport conductances (`m^3/s`) for the coupled bulk + sand solve:
-    /// `g_up[cell]` between each cell and the one above it (vertical effective dispersion:
-    /// molecular + Darcy dispersion + benthic pressure pumping + bioturbation), and `g_top[col]`
-    /// between the top sand cell and the water cell above an open sand column.
-    pub fn transport_conductances(
+    /// Mixing of porewater on top of the Darcy flow: mechanical dispersion, turbulence reaching
+    /// into the top of the bed, and burrowing animals.
+    pub fn porewater_mixing(
         &self,
         baked: &BakedAquascape,
         bed: &JaubertBedConfig,
         darcy: &DarcyFlowCache,
-    ) -> SandConductances {
+        bed_shear_pa: &[f32],
+    ) -> PorewaterMixing {
         let nx = self.dims.nx as usize;
         let nz = self.dims.nz as usize;
         let n_layers = self.dims.total_layers();
-        let n_sand = self.dims.len();
-
         let dx = self.dims.dx_horiz;
         let dy_sand = (bed.sand_mean_depth_m / self.dims.n_sand_layers as f32).max(0.003);
-        let phi = bed.porosity.clamp(0.15, 0.70);
-        let tortuosity2 = 1.0 - 2.0 * phi.ln();
-        let d_mol_eff = D_MOL_SOLUTE / tortuosity2;
-        let alpha_l = (bed.grain_diameter_mm * 1e-3 * 1.8).clamp(0.001, 0.02); // longitudinal dispersivity
-                                                                               // Coarse-gravel benthic boundary dispersion (Huettel & Rusch): turbulent pressure
-                                                                               // fluctuations penetrate ~2-4 cm into 2-5 mm coral sand, scaling strongly with grain^2.
-        let grain_scale2 = (bed.grain_diameter_mm / 3.5).clamp(0.05, 3.0).powi(2);
-        let col_area = dx * dx;
-        let layer_dy = |k: usize| {
-            if k == 0 {
-                bed.plenum_height_m.max(0.01)
-            } else {
-                dy_sand
-            }
-        };
-        let layer_phi = |k: usize| if k == 0 { PLENUM_POROSITY } else { phi };
-
-        // Effective vertical diffusivity per sand cell (molecular + Darcy dispersion
-        // + coarse-aragonite benthic wave/shear dispersion + bioturbation)
-        let mut d_eff_cell = vec![d_mol_eff; n_sand];
+        let grain = bed.grain_diameter_mm * 1e-3;
+        // Upwind advection already spreads solutes like a dispersivity of half a cell, so only add
+        // what that lacks along the flow.
+        let along = |cell: f32| (DISPERSIVITY_ALONG * grain - 0.5 * cell).max(0.0);
+        let across = DISPERSIVITY_ACROSS * grain;
+        let d_ref = D_MOL[SP_O2];
+        let mut vertical = vec![0.0_f32; self.dims.len()];
+        let mut horizontal = vertical.clone();
         for k in 0..n_layers {
-            let depth_below_top = if k == 0 {
+            let depth = if k == 0 {
                 bed.sand_mean_depth_m + 0.5 * bed.plenum_height_m
             } else {
                 ((n_layers - 1 - k) as f32 + 0.5) * dy_sand
             };
-            let shear_atten = (-depth_below_top / 0.018).exp();
+            let reach = (-depth / TURBULENT_MIXING_DEPTH_M).exp();
             for iz in 0..nz {
                 for ix in 0..nx {
                     let col = idx_2d(ix, iz, nx);
-                    let sidx = idx_sand(ix, k, iz, nx, nz);
-                    let open = baked.sand_open_fraction[col];
-                    let vmag = darcy.vp_mag[sidx];
-                    let d_bio = if let Some(screen_d) = bed.mid_screen_depth_m {
-                        if depth_below_top > screen_d {
-                            0.0
-                        } else {
-                            self.bioturbation_diff[sidx]
-                        }
-                    } else {
-                        self.bioturbation_diff[sidx]
+                    let i = idx_sand(ix, k, iz, nx, nz);
+                    let u_star = (bed_shear_pa[col].max(0.0) / 1023.3).sqrt();
+                    let turbulent = baked.sand_open_fraction[col]
+                        * (interfacial_mixing_ratio(
+                            u_star,
+                            grain,
+                            darcy.k_sand_m2,
+                            d_ref,
+                            SEAWATER_NU,
+                        ) - 1.0)
+                        * d_ref
+                        * reach;
+                    let animals = match bed.mid_screen_depth_m {
+                        Some(screen) if depth > screen => 0.0,
+                        _ => self.bioturbation_diff[i],
                     };
-                    // Coarse aragonite shear/pressure pumping dispersion (vanishes in fine sand or under rock!)
-                    let d_benthic = open
-                        * grain_scale2
-                        * 7.5e-9
-                        * (0.45 + 12.0 * (darcy.mean_vp_ms * 1e4).min(4.0))
-                        * shear_atten;
-                    d_eff_cell[sidx] = d_mol_eff + alpha_l * vmag + d_benthic + d_bio;
+                    let v = darcy.vp_mag[i].max(1e-12);
+                    let vy2 = (darcy.vp_y[i] / v).powi(2);
+                    let vh2 = 1.0 - vy2;
+                    vertical[i] = v * (along(dy_sand) * vy2 + across * vh2) + turbulent + animals;
+                    horizontal[i] = v * (along(dx) * vh2 + across * (0.5 + 0.5 * vy2)) + animals;
                 }
             }
         }
+        PorewaterMixing {
+            vertical,
+            horizontal,
+            dx,
+            dy_sand,
+            dy_plenum: bed.plenum_height_m.max(0.01),
+            porosity: bed.porosity.clamp(0.15, 0.70),
+        }
+    }
 
-        // Conductance G = phi_face * D_face * A / dy_mid (flux = G * (c_j - c_i), mol/s per mol/m^3)
-        let mut g_up = vec![0.0_f64; n_sand];
-        let mut g_top = vec![0.0_f64; nx * nz];
-        for k in 0..n_layers {
-            for iz in 0..nz {
-                for ix in 0..nx {
-                    let sidx = idx_sand(ix, k, iz, nx, nz);
-                    if k + 1 < n_layers {
-                        let up = idx_sand(ix, k + 1, iz, nx, nz);
-                        let dy_mid = 0.5 * (layer_dy(k) + layer_dy(k + 1));
-                        let d_face = 0.5 * (d_eff_cell[sidx] + d_eff_cell[up]);
-                        let phi_face = layer_phi(k).min(layer_phi(k + 1));
-                        g_up[sidx] = (phi_face * d_face * col_area / dy_mid) as f64;
-                    } else {
-                        let col = idx_2d(ix, iz, nx);
-                        let open = baked.sand_open_fraction[col];
-                        if open > 0.05 {
-                            g_top[col] = (open * phi * d_eff_cell[sidx] * col_area
-                                / (0.5 * layer_dy(k)))
-                                as f64;
-                        }
-                    }
+    /// Burrowing animals work buried particles up and down through the sand layers.
+    fn mix_solids(&mut self, bed: &JaubertBedConfig, dt_s: f32) {
+        let cols = self.dims.columns();
+        let n_layers = self.dims.total_layers();
+        let dy = (bed.sand_mean_depth_m / self.dims.n_sand_layers as f32).max(0.003);
+        for k in 1..n_layers - 1 {
+            for col in 0..cols {
+                let (a, b) = (k * cols + col, (k + 1) * cols + col);
+                let d = SOLID_BIOMIXING_RATIO
+                    * 0.5
+                    * (self.bioturbation_diff[a] + self.bioturbation_diff[b]);
+                let f = 0.5 * (1.0 - (-2.0 * d * dt_s / (dy * dy)).exp());
+                for stock in [&mut self.buried_detritus_g, &mut self.aged_organic_c_mol] {
+                    let moved = f * (stock[b] - stock[a]);
+                    stock[a] += moved;
+                    stock[b] -= moved;
                 }
             }
         }
-        SandConductances { g_up, g_top }
     }
 
     /// Local redox ladder, spontaneous aragonite dissolution and benthic organic input in every
@@ -551,7 +612,6 @@ impl SandBedChemState {
     #[allow(clippy::too_many_arguments)]
     pub fn react(
         &mut self,
-        baked: &BakedAquascape,
         bed: &JaubertBedConfig,
         sand_temp_c: &[f32],
         salinity_ppt: f32,
@@ -560,9 +620,9 @@ impl SandBedChemState {
     ) {
         let nx = self.dims.nx as usize;
         let nz = self.dims.nz as usize;
-        let n_layers = self.dims.total_layers();
         let n_sand = self.dims.len();
-        let dy_sand = (bed.sand_mean_depth_m / self.dims.n_sand_layers as f32).max(0.003);
+
+        self.mix_solids(bed, dt_s);
 
         // Local redox ladder + spontaneous aragonite dissolution in every sand & plenum cell,
         // integrated in sub-steps of at most `MAX_REACTION_SUBSTEP_S` (cells are independent).
@@ -570,11 +630,11 @@ impl SandBedChemState {
         let sub_dt = dt_s / n_sub as f32;
         let conc = &self.conc;
         let guilds = &self.guilds;
-        let results: Vec<([f32; N_SPECIES], [f32; N_GUILDS], f32, f32, f64)> = (0..n_sand)
+        let dp = DetritusParams::default();
+        let results: Vec<_> = (0..n_sand)
             .into_par_iter()
             .map(|sidx| {
                 let k = sidx / (nx * nz);
-                let col = sidx % (nx * nz);
                 let mut rp = *reaction_params;
                 // Plenum void has less aragonite surface area than packed sand grains, still buffers gently
                 if k == 0 {
@@ -590,23 +650,24 @@ impl SandBedChemState {
                     g[gi] = guilds[gi * n_sand + sidx];
                 }
                 let ca_before = c[SP_CA];
+                let vol = self.layer_pore_volume(bed, k).max(1e-12);
+                let mut fresh = self.buried_detritus_g[sidx];
+                let mut aged = self.aged_organic_c_mol[sidx];
                 let mut carb = None;
                 for _ in 0..n_sub {
-                    // Gentle in-situ benthic biofilm / settled POM carbon mineralization inside
-                    // sand grains (Canfield/Berner oxic-enhanced hydrolysis: labile POM hydrolyzes
-                    // ~6x faster under oxic/suboxic conditions than strictly anoxic conditions,
-                    // driving a realistic 4-6 cm O2 gradient and CO2 aragonite buffering without
-                    // runaway H2S in clean coarse sand, while fine clogged beds still go sulfidic).
-                    if k > 0 {
-                        let open = baked.sand_open_fraction[col];
-                        let depth_m = ((n_layers - 1 - k) as f32 + 0.5) * dy_sand;
-                        let o2_local = c[SP_O2].max(0.0);
-                        let oxic_hydrolysis = 0.08 + 0.92 * (o2_local / (0.015 + o2_local));
-                        let pom_atten = (-depth_m / 0.065).exp();
-                        let benthic_doc =
-                            1.9e-6 * (0.15 + 0.85 * open) * pom_atten * oxic_hydrolysis * sub_dt;
-                        c[SP_DOC] = (c[SP_DOC] + benthic_doc).min(0.40);
-                    }
+                    // Solid organic matter dissolves slowly; only then can bacteria use it
+                    let f_t = 2.0_f32
+                        .powf((sand_temp_c[sidx] - 25.5) * 0.1)
+                        .clamp(0.25, 2.5);
+                    let dissolved_g = fresh * (1.0 - (-K_LABILE_PER_S * f_t * sub_dt).exp());
+                    fresh -= dissolved_g;
+                    let o2 = c[SP_O2].max(0.0);
+                    let oxic = AGED_ANOXIC_FACTOR + (1.0 - AGED_ANOXIC_FACTOR) * o2 / (0.020 + o2);
+                    let a = aged * (1.0 - (-K_AGED_PER_S * f_t * oxic * sub_dt).exp());
+                    aged -= a;
+                    c[SP_DOC] += (dissolved_g * dp.mol_c_per_g + a) / vol;
+                    c[SP_TAN] += dissolved_g * dp.mol_n_per_g / vol;
+                    c[SP_PO4] += dissolved_g * dp.mol_p_per_g / vol;
                     carb = Some(step_pore_reactions_cell(
                         &mut c,
                         &mut g,
@@ -619,10 +680,10 @@ impl SandBedChemState {
                 let carb = carb.expect("at least one reaction sub-step");
                 let dissolved =
                     (c[SP_CA] - ca_before).max(0.0) as f64 * self.layer_pore_volume(bed, k) as f64;
-                (c, g, carb.ph, carb.omega_arag, dissolved)
+                (c, g, carb.ph, carb.omega_arag, dissolved, fresh, aged)
             })
             .collect();
-        for (sidx, (c, g, ph, omega, dissolved)) in results.into_iter().enumerate() {
+        for (sidx, (c, g, ph, omega, dissolved, fresh, aged)) in results.into_iter().enumerate() {
             for s in 0..N_SPECIES {
                 self.conc[s * n_sand + sidx] = c[s];
             }
@@ -630,6 +691,8 @@ impl SandBedChemState {
                 self.guilds[gi * n_sand + sidx] = g[gi];
             }
             self.ph[sidx] = ph;
+            self.buried_detritus_g[sidx] = fresh;
+            self.aged_organic_c_mol[sidx] = aged;
             self.omega_arag[sidx] = omega;
             self.cumulative_arag_dissolved_mol += dissolved;
         }
@@ -664,5 +727,19 @@ impl SandBedChemState {
             max_h2s,
             (mean_h2s / n_sand.max(1) as f64) as f32,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permeability_matches_measured_carbonate_sands() {
+        // Rasheed et al. 2003, table of permeability at porosity 0.42
+        for (grain_mm, measured) in [(0.829, 3.75e-10_f32), (0.221, 1.37e-11)] {
+            let ratio = kozeny_carman_permeability(grain_mm, 0.42) / measured;
+            assert!((0.6..1.7).contains(&ratio), "{grain_mm} mm: ratio {ratio}");
+        }
     }
 }

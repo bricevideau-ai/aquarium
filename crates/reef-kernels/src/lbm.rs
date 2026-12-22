@@ -1,7 +1,8 @@
 //! Pure D3Q19 Regularized Lattice Boltzmann + Smagorinsky LES compute kernels.
 //!
 //! Layout:
-//! - Population arrays `f_curr` / `f_next` are direction-major: `f[q * n_cells + idx]`
+//! - Population arrays `f_curr` / `f_next` are cell-major: `f[idx * Q + q]` (one cell's 19
+//!   populations are contiguous, so each step writes them in place without a transpose)
 //!   where `idx = idx_3d(ix, iy, iz, nx, ny)` (`X -> Y -> Z`).
 //! - Uses Regularized collision (Latt & Chopard) + analytical Smagorinsky LES eddy
 //!   viscosity computed directly from the non-equilibrium stress tensor `Pi^(1)`,
@@ -17,6 +18,19 @@ pub const INV_CS2: f32 = 3.0;
 pub const CX: [i32; Q] = [0, 1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0];
 pub const CY: [i32; Q] = [0, 0, 0, 1, -1, 0, 0, 1, -1, -1, 1, 0, 0, 0, 0, 1, -1, 1, -1];
 pub const CZ: [i32; Q] = [0, 0, 0, 0, 0, 1, -1, 0, 0, 0, 0, 1, -1, -1, 1, 1, -1, -1, 1];
+
+const fn to_f32(c: [i32; Q]) -> [f32; Q] {
+    let mut out = [0.0; Q];
+    let mut q = 0;
+    while q < Q {
+        out[q] = c[q] as f32;
+        q += 1;
+    }
+    out
+}
+const CXF: [f32; Q] = to_f32(CX);
+const CYF: [f32; Q] = to_f32(CY);
+const CZF: [f32; Q] = to_f32(CZ);
 
 pub const W: [f32; Q] = [
     1.0 / 3.0,
@@ -62,23 +76,21 @@ pub struct LbmParams {
 
 #[inline]
 pub fn feq(q: usize, rho: f32, ux: f32, uy: f32, uz: f32) -> f32 {
-    let cu = CX[q] as f32 * ux + CY[q] as f32 * uy + CZ[q] as f32 * uz;
+    let cu = CXF[q] * ux + CYF[q] * uy + CZF[q] * uz;
     let u2 = ux * ux + uy * uy + uz * uz;
     W[q] * rho * (1.0 + 3.0 * cu + 4.5 * cu * cu - 1.5 * u2)
 }
 
 /// Initialize a single cell `idx` to quiescent equilibrium (`rho = 1, u = 0`).
 #[inline]
-pub fn lbm_init_cell(idx: usize, n_cells: usize, f: &mut [f32]) {
-    for q in 0..Q {
-        f[q * n_cells + idx] = W[q];
-    }
+pub fn lbm_init_cell(idx: usize, f: &mut [f32]) {
+    f[idx * Q..(idx + 1) * Q].copy_from_slice(&W);
 }
 
 /// Pure single-cell D3Q19 pull-stream + Regularized Smagorinsky LES collision kernel.
 ///
 /// Using a pull scheme (reading incoming populations from neighbors in `f_curr` and
-/// writing post-collision populations to `f_next[q * n_cells + idx]`) guarantees
+/// writing post-collision populations to `f_next[idx * Q + q]`) guarantees
 /// race-free parallel execution across every fluid cell `idx` on CPU or GPU (`claspr`).
 #[inline]
 #[allow(clippy::too_many_arguments)]
@@ -103,7 +115,6 @@ pub fn lbm_step_cell(
     let nx = params.dims.nx as usize;
     let ny = params.dims.ny as usize;
     let nz = params.dims.nz as usize;
-    let n_cells = nx * ny * nz;
     let idx = idx_3d(ix, iy, iz, nx, ny);
     let kind = CellKind::from_u8(cell_kind[idx]);
 
@@ -119,7 +130,19 @@ pub fn lbm_step_cell(
 
     // 1. Pull streaming with half-way bounce-back on solids/walls and free-slip on top lid.
     let mut f_in = [0.0_f32; Q];
+    let interior = ix > 0 && iy > 0 && iz > 0 && ix + 1 < nx && iy + 1 < ny && iz + 1 < nz;
     for q in 0..Q {
+        if interior {
+            let shift =
+                CX[q] as isize + nx as isize * (CY[q] as isize + ny as isize * CZ[q] as isize);
+            let n_idx = (idx as isize - shift) as usize;
+            f_in[q] = if cell_kind[n_idx] == CellKind::SolidRockOrGlass as u8 {
+                f_curr[idx * Q + OPP[q]]
+            } else {
+                f_curr[n_idx * Q + q]
+            };
+            continue;
+        }
         let sx = ix as i32 - CX[q];
         let sy = iy as i32 - CY[q];
         let sz = iz as i32 - CZ[q];
@@ -131,19 +154,19 @@ pub fn lbm_step_cell(
             let rz = (iz as i32 - CZ[rq]).clamp(0, nz as i32 - 1) as usize;
             let r_idx = idx_3d(rx, iy, rz, nx, ny);
             if CellKind::from_u8(cell_kind[r_idx]) == CellKind::SolidRockOrGlass {
-                f_in[q] = f_curr[OPP[q] * n_cells + idx];
+                f_in[q] = f_curr[idx * Q + OPP[q]];
             } else {
-                f_in[q] = f_curr[rq * n_cells + r_idx];
+                f_in[q] = f_curr[r_idx * Q + rq];
             }
         } else if sx < 0 || sx >= nx as i32 || sy < 0 || sz < 0 || sz >= nz as i32 {
             // Tank wall bounce-back
-            f_in[q] = f_curr[OPP[q] * n_cells + idx];
+            f_in[q] = f_curr[idx * Q + OPP[q]];
         } else {
             let n_idx = idx_3d(sx as usize, sy as usize, sz as usize, nx, ny);
             if CellKind::from_u8(cell_kind[n_idx]) == CellKind::SolidRockOrGlass {
-                f_in[q] = f_curr[OPP[q] * n_cells + idx];
+                f_in[q] = f_curr[idx * Q + OPP[q]];
             } else {
-                f_in[q] = f_curr[q * n_cells + n_idx];
+                f_in[q] = f_curr[n_idx * Q + q];
             }
         }
     }
@@ -156,9 +179,9 @@ pub fn lbm_step_cell(
     for q in 0..Q {
         let fq = f_in[q];
         rho += fq;
-        jx += CX[q] as f32 * fq;
-        jy += CY[q] as f32 * fq;
-        jz += CZ[q] as f32 * fq;
+        jx += CXF[q] * fq;
+        jy += CYF[q] * fq;
+        jz += CZF[q] * fq;
     }
 
     rho = rho.clamp(0.5, 1.5);
@@ -212,9 +235,9 @@ pub fn lbm_step_cell(
         let eq = feq(q, rho, ux, uy, uz);
         f_eq[q] = eq;
         let fneq = f_in[q] - eq;
-        let cx = CX[q] as f32;
-        let cy = CY[q] as f32;
-        let cz = CZ[q] as f32;
+        let cx = CXF[q];
+        let cy = CYF[q];
+        let cz = CZF[q];
         pxx += cx * cx * fneq;
         pyy += cy * cy * fneq;
         pzz += cz * cz * fneq;
@@ -239,9 +262,9 @@ pub fn lbm_step_cell(
     let inv_2cs4 = 4.5; // 1 / (2 * cs^4)
 
     for q in 0..Q {
-        let cx = CX[q] as f32;
-        let cy = CY[q] as f32;
-        let cz = CZ[q] as f32;
+        let cx = CXF[q];
+        let cy = CYF[q];
+        let cz = CZF[q];
 
         // Regularized f_q^(1) = (w_q / 2 cs^4) * Q_q : Pi^(1)
         let q_dot_pi = (cx * cx - CS2) * pxx
@@ -250,12 +273,13 @@ pub fn lbm_step_cell(
             + 2.0 * (cx * cy * pxy + cx * cz * pxz + cy * cz * pyz);
         let f1_reg = W[q] * inv_2cs4 * q_dot_pi;
 
-        // Guo forcing term
+        // Guo forcing term. The regularized collision keeps only the stress part of f - f_eq, so
+        // the -F/2 momentum carried by f - f_eq is dropped: the first-order part of the source
+        // must then add exactly F/2 (not (1 - omega/2) F) for the cell to gain F per step.
         let cu = cx * ux + cy * uy + cz * uz;
-        let force_term = factor_guo
-            * W[q]
-            * (3.0 * ((cx - ux) * fx + (cy - uy) * fy + (cz - uz) * fz)
-                + 9.0 * cu * (cx * fx + cy * fy + cz * fz));
+        let cf = cx * fx + cy * fy + cz * fz;
+        let uf = ux * fx + uy * fy + uz * fz;
+        let force_term = W[q] * (1.5 * cf + factor_guo * (9.0 * cu * cf - 3.0 * uf));
 
         out_f[q] = f_eq[q] + one_minus_omega * f1_reg + force_term;
     }

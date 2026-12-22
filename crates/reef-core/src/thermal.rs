@@ -287,8 +287,9 @@ impl ThermalState {
                     let vpd = (e_sat - e_air).max(0.0);
                     let col = idx_2d(ix, iz, nx);
                     let agit = flow.surface_agitation_ms[col];
-                    // Calibrated indoor aquarium Dalton transfer coefficient (~300-600 mL/day for 60x40 cm tank)
-                    let k_evap = (6.2e-9_f32) * (1.0 + 4.5 * agit); // kg / (m^2 * s * Pa)
+                    // Still pool in a room: 0.113 kg/m^2/h at 25.6 C water and air, 50% humidity
+                    // (measurement-based tables of Shah 2013), i.e. ~0.7 L/day for a 60x40 cm tank
+                    let k_evap = (1.9e-8_f32) * (1.0 + 4.5 * agit); // kg / (m^2 * s * Pa)
                     let m_dot = k_evap * face_area * vpd; // kg/s
                     step_evap_kg_s += m_dot;
                     let q_evap_w = m_dot * LATENT_HEAT_VAP;
@@ -356,25 +357,41 @@ impl ThermalState {
                 let n_layers = self.sand_dims.total_layers();
                 let dz_sand =
                     (cfg.bed.sand_mean_depth_m / self.sand_dims.n_sand_layers as f32).max(0.004);
-                let r_cond = (SAND_ALPHA_T * dt / (dz_sand * dz_sand)).min(0.25);
+                let r = SAND_ALPHA_T * dt / (dz_sand * dz_sand);
 
                 for iz in 0..nz {
                     for ix in 0..nx {
-                        // Top water cell right above sand
-                        let t_top_water = self.temp_c[idx_3d(ix, 2.min(ny - 1), iz, nx, ny)];
-                        let mut col_t = [0.0_f32; 32];
+                        let t_water = (0..ny)
+                            .map(|iy| idx_3d(ix, iy, iz, nx, ny))
+                            .find(|&i| flow.bulk_fluid_frac[i] > 0.05)
+                            .map_or(cfg.thermal.target_temp_c, |i| self.temp_c[i]);
+                        // Implicit (Thomas): stable at any step, insulated under the plenum
+                        let mut c_star = [0.0_f32; 32];
+                        let mut t = [0.0_f32; 32];
                         for k in 0..n_layers {
-                            col_t[k] = self.sand_temp_c[idx_sand(ix, k, iz, nx, nz)];
-                        }
-                        for k in 0..n_layers {
-                            let t_below = if k == 0 { col_t[0] } else { col_t[k - 1] };
-                            let t_above = if k + 1 == n_layers {
-                                t_top_water
+                            let old = self.sand_temp_c[idx_sand(ix, k, iz, nx, nz)];
+                            let below = if k == 0 { 0.0 } else { r };
+                            // The water is half a layer above the middle of the top layer
+                            let above = if k + 1 == n_layers { 2.0 * r } else { r };
+                            let (c_prev, t_prev) = if k == 0 {
+                                (0.0, 0.0)
                             } else {
-                                col_t[k + 1]
+                                (c_star[k - 1], t[k - 1])
                             };
-                            let t_new = col_t[k] + r_cond * (t_below + t_above - 2.0 * col_t[k]);
-                            self.sand_temp_c[idx_sand(ix, k, iz, nx, nz)] = t_new;
+                            let from_water = if k + 1 == n_layers {
+                                above * t_water
+                            } else {
+                                0.0
+                            };
+                            let inv = 1.0 / (1.0 + below + above - below * c_prev);
+                            c_star[k] = above * inv;
+                            t[k] = (old + from_water + below * t_prev) * inv;
+                        }
+                        for k in (0..n_layers).rev() {
+                            if k + 1 < n_layers {
+                                t[k] += c_star[k] * t[k + 1];
+                            }
+                            self.sand_temp_c[idx_sand(ix, k, iz, nx, nz)] = t[k];
                         }
                     }
                 }

@@ -222,11 +222,11 @@ size_flags_horizontal = 3
 min_value = 50.0
 max_value = 2200.0
 step = 10.0
-value = 320.0
+value = 800.0
 
 [node name="FlowVal" type="Label" parent="HUD/Panel/VBox/Controls/FlowRow"]
 layout_mode = 2
-text = "320 L/h"
+text = "800 L/h"
 
 [node name="FeedRow" type="HBoxContainer" parent="HUD/Panel/VBox/Controls"]
 layout_mode = 2

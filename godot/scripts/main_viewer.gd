@@ -401,8 +401,8 @@ func _setup_ui() -> void:
 	speed_opt.add_item("1 day / sec (Time-Lapse)", 4)
 	speed_opt.select(1)
 
-	flow_slider.value = 320.0
-	flow_val_label.text = "320 L/h"
+	flow_slider.value = 800.0
+	flow_val_label.text = "800 L/h"
 	flow_slider.value_changed.connect(func(v): flow_val_label.text = "%d L/h" % int(v))
 	flow_slider.drag_ended.connect(func(changed):
 		if changed:

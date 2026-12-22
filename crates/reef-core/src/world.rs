@@ -60,11 +60,12 @@ impl ReefWorld {
         let light = solve_spectral_light(&baked, &flow, &config.light, light_opts);
         let thermal = ThermalState::new(&baked, &config, &flow);
         let sand = SandSurface::new(&baked, &flow);
-        let sand_chem = SandBedChemState::new(
+        let mut sand_chem = SandBedChemState::new(
             &darcy,
             config.thermal.initial_salinity_ppt,
             config.thermal.target_temp_c,
         );
+        sand_chem.stock_live_sand(&config.bed);
         let bulk_chem = BulkChemState::new(&baked, &config);
         let cca = CcaState::new(&baked, &light, config.aquascape.seed);
         let ecology = EcologyState::new(
@@ -101,13 +102,11 @@ impl ReefWorld {
         self.sim_time_s / 86_400.0
     }
 
-    /// Live-update the primary pump flow rate (`L/h`) and re-solve only the quasi-steady LBM flow
+    /// Live-update the combined flow of all pumps (`L/h`) and re-solve only the quasi-steady LBM flow
     /// and 3D Jaubert Darcy percolation fields, preserving simulation time, temperature,
     /// porewater/bulk chemistry, and coralline algae state seamlessly.
     pub fn set_pump_flow_lph(&mut self, flow_lph: f32, flow_opts: FlowSolveOptions) {
-        if let Some(pump) = self.config.pumps.first_mut() {
-            pump.flow_rate_lph = flow_lph.max(0.0);
-        }
+        self.config.set_total_flow_lph(flow_lph);
         self.flow = solve_quasi_steady_flow(&self.baked, &self.config.pumps, flow_opts);
         self.flow
             .apply_wave_box(&self.baked, wave_for(&self.config, &self.baked).as_ref());
@@ -171,7 +170,6 @@ impl ReefWorld {
         // 2a. 2.5D Jaubert sand bed + plenum redox ladder, aragonite dissolution & benthic input
         //     (porewater transport is solved together with the water column in step 2d)
         self.sand_chem.react(
-            &self.baked,
             &self.config.bed,
             &self.thermal.sand_temp_c,
             self.thermal.current_salinity_ppt,

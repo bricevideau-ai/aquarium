@@ -25,26 +25,25 @@ const BURIAL_FILTRATION_PER_DAY: f32 = 0.05;
 /// Extra fraction per day worked into the sand by infauna and burrowing snails at full density.
 const BURIAL_BIOTURBATION_PER_DAY: f32 = 0.20;
 /// E-folding depth (m) of where buried organic matter ends up in the bed.
-const BURIAL_DEPTH_M: f32 = 0.03;
+const BURIAL_DEPTH_M: f32 = 0.01;
 
-/// Put `grams` of detritus into one sand column as dissolved hydrolysis products (DOC, TAN, PO4),
-/// spread over the sand layers with an exponential depth profile. Mass-conserving for C, N and P.
+/// Fraction of the detritus lying on rock that falls off per day and ends up in the sand below,
+/// shaken loose by the flow and by grazers. An assumption: no measurement was found.
+const ROCK_SHED_PER_DAY: f32 = 0.05;
+
+/// Put `grams` of detritus into one sand column, spread over the sand layers with an exponential
+/// depth profile. It then decays there slowly (`SandBedChemState::react`).
 fn bury_detritus_in_sand(
     sand: &mut SandBedChemState,
     bed: &JaubertBedConfig,
     ix: usize,
     iz: usize,
     grams: f32,
-    dp: &reef_kernels::ecology::DetritusParams,
 ) {
-    if grams <= 0.0 {
-        return;
-    }
     let nx = sand.dims.nx as usize;
     let nz = sand.dims.nz as usize;
-    let n_sand = sand.dims.len();
     let n_layers = sand.dims.total_layers();
-    if n_layers < 2 || ix >= nx || iz >= nz {
+    if grams <= 0.0 || n_layers < 2 || ix >= nx || iz >= nz {
         return;
     }
     let dy = (bed.sand_mean_depth_m / sand.dims.n_sand_layers as f32).max(0.003);
@@ -52,12 +51,7 @@ fn bury_detritus_in_sand(
     let weight = |k: usize| (-(((top_k - k) as f32 + 0.5) * dy) / BURIAL_DEPTH_M).exp();
     let w_sum: f32 = (1..n_layers).map(weight).sum();
     for k in 1..n_layers {
-        let share = grams * weight(k) / w_sum;
-        let vol = sand.layer_pore_volume(bed, k).max(1e-12);
-        let sidx = idx_sand(ix, k, iz, nx, nz);
-        sand.conc[SP_DOC * n_sand + sidx] += share * dp.mol_c_per_g / vol;
-        sand.conc[SP_TAN * n_sand + sidx] += share * dp.mol_n_per_g / vol;
-        sand.conc[SP_PO4 * n_sand + sidx] += share * dp.mol_p_per_g / vol;
+        sand.buried_detritus_g[idx_sand(ix, k, iz, nx, nz)] += grams * weight(k) / w_sum;
     }
 }
 
@@ -799,20 +793,27 @@ impl EcologyState {
                 // pores (Huettel et al. 1996; Huettel & Rusch 2000) and infauna and sand snails
                 // work them down (bioturbation). That organic matter is then broken down inside the
                 // sand, where its carbon feeds the suboxic denitrifiers instead of the water column.
-                if mat == PatchMaterial::SandTop {
-                    let ix = ((patches.pos_x[i] / dx_b).floor() as isize)
-                        .clamp(0, self.nx as isize - 1) as usize;
-                    let iz = ((patches.pos_z[i] / dx_b).floor() as isize)
-                        .clamp(0, self.nz as isize - 1) as usize;
+                // What falls off the rock feeds the sand beneath it in the same way.
+                let ix = ((patches.pos_x[i] / dx_b).floor() as isize).clamp(0, self.nx as isize - 1)
+                    as usize;
+                let iz = ((patches.pos_z[i] / dx_b).floor() as isize).clamp(0, self.nz as isize - 1)
+                    as usize;
+                let bury_r = if mat == PatchMaterial::SandTop {
                     let col = idx_2d(ix, iz, self.nx);
                     let f_grain = (bed.grain_diameter_mm / 2.0).clamp(0.2, 2.0);
-                    let bury_r = BURIAL_FILTRATION_PER_DAY * f_grain
+                    BURIAL_FILTRATION_PER_DAY * f_grain
                         + BURIAL_BIOTURBATION_PER_DAY
-                            * (self.infauna_density[col] + self.snail_stir[col].min(1.0));
+                            * (self.infauna_density[col] + self.snail_stir[col].min(1.0))
+                } else if mat == PatchMaterial::LiveRock {
+                    ROCK_SHED_PER_DAY
+                } else {
+                    0.0
+                };
+                if bury_r > 0.0 {
                     let f_bury = 1.0 - (-bury_r * dt_days).exp();
                     let bury_g = self.detritus_g_m2[i] * f_bury * area;
                     self.detritus_g_m2[i] *= 1.0 - f_bury;
-                    bury_detritus_in_sand(sand_chem, bed, ix, iz, bury_g, &dp);
+                    bury_detritus_in_sand(sand_chem, bed, ix, iz, bury_g);
                 }
                 let q10_t = 1.07_f32.powf((temp - 25.5).clamp(-10.0, 10.0));
                 let pod_boost = 1.0 + 0.85 * self.pods_density[i];

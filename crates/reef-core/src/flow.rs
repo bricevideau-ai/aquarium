@@ -38,9 +38,11 @@ pub struct FlowSolveOptions {
 impl Default for FlowSolveOptions {
     fn default() -> Self {
         Self {
-            coarse_steps: 2400,
+            // Enough for the slow tank-wide gyre to settle: the pressure it puts on the sand
+            // needs ~10x longer than the jets (checked against 20000 steps)
+            coarse_steps: 9000,
             warmup_steps: 450,
-            average_steps: 150,
+            average_steps: 300,
             smagorinsky_cs: 0.10,
         }
     }
@@ -91,6 +93,9 @@ pub struct FlowFieldCache {
 
     // 2D interface fields (30 x 20) for Phase 1B/1C and Phase 2 Darcy percolation
     pub bed_pressure_pa: Vec<f32>,
+    /// `true` for sand columns whose surface touches the main body of tank water, so
+    /// `bed_pressure_pa` is meaningful. Water sealed under rock has no defined pressure.
+    pub bed_open: Vec<bool>,
     pub bed_shear_pa: Vec<f32>,
     /// Near-surface water speed driving gas exchange and evaporation: the mean flow under the
     /// lid combined (in quadrature) with the wave box's surface orbital velocity, if any.
@@ -153,22 +158,24 @@ fn classify_grid(baked: &BakedAquascape, dims: GridDims3D) -> (Vec<u8>, Vec<f32>
     (cell_kind, brinkman_drag)
 }
 
-/// Per-cell velocity-relaxation pump actuator descriptor.
+/// Share of a pump's thrust applied to one cell.
 struct PumpActuatorCell {
     idx: usize,
-    target_u_lat: [f32; 3],
-    gain: f32,
+    /// Body force on the cell (lattice units).
+    force_lat: [f32; 3],
 }
 
+/// Pump jets as momentum sources. A jet is defined by its momentum flux `rho Q u0`, with
+/// `u0 = Q / A` the mean speed through the outlet: entrainment multiplies the flow the jet moves
+/// but conserves that momentum (Hussein, Capp & George 1994). The thrust is spread over a compact
+/// Gaussian disc at the outlet, about as wide as the nozzle, and drives whatever water is there.
 fn build_pump_actuators(
     dims: GridDims3D,
     cell_kind: &[u8],
     pumps: &[PumpConfig],
     u_scale: f32,
 ) -> Vec<PumpActuatorCell> {
-    let nx = dims.nx as usize;
-    let ny = dims.ny as usize;
-    let nz = dims.nz as usize;
+    let (nx, ny, nz) = (dims.nx as usize, dims.ny as usize, dims.nz as usize);
     let dx = dims.dx;
     let mut out = Vec::new();
 
@@ -177,15 +184,13 @@ fn build_pump_actuators(
             continue;
         }
         let dir = pump.normalized_dir();
-        let q_m3s = pump.flow_rate_lph / 3_600_000.0;
-        let eff_r = pump.nozzle_radius_m.max(0.015);
-        let area = std::f32::consts::PI * eff_r * eff_r;
-        let u_jet_phys = q_m3s / area;
-        let u_jet_lat = (u_jet_phys / u_scale).min(0.11);
-
-        let jet_len = (0.065_f32).max(dx * 2.8);
-        let jet_rad = (eff_r * 1.75).max(dx * 1.35);
-
+        // Kinematic thrust Q u0 (m^4/s^2), then in lattice units
+        let thrust = pump.flow_rate_lph / 3_600_000.0 * pump.outlet_speed_ms();
+        let thrust_lat = thrust / (u_scale * u_scale * dx * dx);
+        let rad = pump.nozzle_radius_m.max(1.2 * dx);
+        let half_len = 1.2 * dx;
+        let start = out.len();
+        let mut w_sum = 0.0_f32;
         for iz in 0..nz {
             for iy in 0..ny {
                 for ix in 0..nx {
@@ -194,34 +199,27 @@ fn build_pump_actuators(
                         continue;
                     }
                     let c = dims.cell_center(ix, iy, iz);
-                    let rx = c[0] - pump.position[0];
-                    let ry = c[1] - pump.position[1];
-                    let rz = c[2] - pump.position[2];
-                    let axial = rx * dir[0] + ry * dir[1] + rz * dir[2];
-                    if axial < 0.0 || axial > jet_len {
-                        continue;
-                    }
-                    let px = rx - axial * dir[0];
-                    let py = ry - axial * dir[1];
-                    let pz = rz - axial * dir[2];
-                    let rad = (px * px + py * py + pz * pz).sqrt();
-                    if rad > jet_rad {
-                        continue;
-                    }
-                    let radial_w = (1.0 - (rad / jet_rad).powi(2)).max(0.0);
-                    let axial_w = (1.0 - (axial / jet_len) * 0.35).clamp(0.3, 1.0);
-                    if radial_w > 0.05 {
+                    let r = [
+                        c[0] - pump.position[0],
+                        c[1] - pump.position[1],
+                        c[2] - pump.position[2],
+                    ];
+                    let axial = r[0] * dir[0] + r[1] * dir[1] + r[2] * dir[2];
+                    let r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2] - axial * axial;
+                    let w = (-r2 / (rad * rad) - (axial / half_len).powi(2)).exp();
+                    if w > 1e-3 {
+                        w_sum += w;
                         out.push(PumpActuatorCell {
                             idx,
-                            target_u_lat: [
-                                dir[0] * u_jet_lat * (0.4 + 0.6 * radial_w),
-                                dir[1] * u_jet_lat * (0.4 + 0.6 * radial_w),
-                                dir[2] * u_jet_lat * (0.4 + 0.6 * radial_w),
-                            ],
-                            gain: 0.45 * radial_w * axial_w,
+                            force_lat: [dir[0] * w, dir[1] * w, dir[2] * w],
                         });
                     }
                 }
+            }
+        }
+        for cell in &mut out[start..] {
+            for f in &mut cell.force_lat {
+                *f *= thrust_lat / w_sum;
             }
         }
     }
@@ -255,7 +253,7 @@ fn run_lbm_grid(
     if let Some((ivx, ivy, ivz, irho)) = init_vel_rho {
         for idx in 0..n_cells {
             if CellKind::from_u8(cell_kind[idx]) == CellKind::SolidRockOrGlass {
-                lbm_init_cell(idx, n_cells, &mut f_curr);
+                lbm_init_cell(idx, &mut f_curr);
             } else {
                 let r = irho[idx].clamp(0.9, 1.1);
                 let ux = ivx[idx].clamp(-0.12, 0.12);
@@ -266,19 +264,24 @@ fn run_lbm_grid(
                 uy_buf[idx] = uy;
                 uz_buf[idx] = uz;
                 for q in 0..Q {
-                    f_curr[q * n_cells + idx] = feq(q, r, ux, uy, uz);
+                    f_curr[idx * Q + q] = feq(q, r, ux, uy, uz);
                 }
             }
         }
     } else {
         for idx in 0..n_cells {
-            lbm_init_cell(idx, n_cells, &mut f_curr);
+            lbm_init_cell(idx, &mut f_curr);
         }
     }
 
     let mut force_x = vec![0.0_f32; n_cells];
     let mut force_y = vec![0.0_f32; n_cells];
     let mut force_z = vec![0.0_f32; n_cells];
+    for act in actuators {
+        force_x[act.idx] += act.force_lat[0];
+        force_y[act.idx] += act.force_lat[1];
+        force_z[act.idx] += act.force_lat[2];
+    }
 
     let mut acc_ux = vec![0.0_f32; n_cells];
     let mut acc_uy = vec![0.0_f32; n_cells];
@@ -289,7 +292,6 @@ fn run_lbm_grid(
 
     let total_steps = warmup_steps + average_steps.max(1);
     let slab_size = nx * ny;
-    let mut slab_f_out = vec![0.0_f32; n_cells * Q];
 
     let initial_mass: f64 = rho_buf
         .iter()
@@ -300,19 +302,7 @@ fn run_lbm_grid(
         .max(1.0);
 
     for step in 0..total_steps {
-        // Update velocity-relaxation actuator forcing smoothly (zero net force outside nozzle)
-        for act in actuators {
-            let i = act.idx;
-            let r = rho_buf[i];
-            let fx = (r * act.gain * (act.target_u_lat[0] - ux_buf[i])).clamp(-0.008, 0.008);
-            let fy = (r * act.gain * (act.target_u_lat[1] - uy_buf[i])).clamp(-0.008, 0.008);
-            let fz = (r * act.gain * (act.target_u_lat[2] - uz_buf[i])).clamp(-0.008, 0.008);
-            force_x[i] = fx;
-            force_y[i] = fy;
-            force_z[i] = fz;
-        }
-
-        slab_f_out
+        f_next
             .par_chunks_mut(slab_size * Q)
             .zip(rho_buf.par_chunks_mut(slab_size))
             .zip(ux_buf.par_chunks_mut(slab_size))
@@ -349,14 +339,6 @@ fn run_lbm_grid(
                 }
             });
 
-        f_next
-            .par_chunks_mut(n_cells)
-            .enumerate()
-            .for_each(|(q, q_slice)| {
-                for idx in 0..n_cells {
-                    q_slice[idx] = slab_f_out[idx * Q + q];
-                }
-            });
         std::mem::swap(&mut f_curr, &mut f_next);
 
         if step >= warmup_steps {
@@ -667,6 +649,42 @@ fn build_bulk_face_fluxes(
     (flux, weight, div_rel)
 }
 
+/// Largest face-connected component of open `1 cm` cells (the main tank water).
+fn fine_main_water(dims: GridDims3D, kind: &[u8]) -> Vec<bool> {
+    let (nx, ny, nz) = (dims.nx as usize, dims.ny as usize, dims.nz as usize);
+    let mut comp = vec![0u32; kind.len()]; // 0 = not visited
+    let mut sizes = vec![0usize];
+    let mut stack = Vec::new();
+    for start in 0..kind.len() {
+        if comp[start] != 0 || !is_open_fine(kind[start]) {
+            continue;
+        }
+        let id = sizes.len() as u32;
+        let mut size = 0usize;
+        comp[start] = id;
+        stack.push(start);
+        while let Some(c) = stack.pop() {
+            size += 1;
+            let (x, y, z) = (c % nx, (c / nx) % ny, c / (nx * ny));
+            let mut visit = |inside: bool, n: usize| {
+                if inside && comp[n] == 0 && is_open_fine(kind[n]) {
+                    comp[n] = id;
+                    stack.push(n);
+                }
+            };
+            visit(x > 0, c.wrapping_sub(1));
+            visit(x + 1 < nx, c + 1);
+            visit(y > 0, c.wrapping_sub(nx));
+            visit(y + 1 < ny, c + nx);
+            visit(z > 0, c.wrapping_sub(nx * ny));
+            visit(z + 1 < nz, c + nx * ny);
+        }
+        sizes.push(size);
+    }
+    let main = (1..sizes.len()).max_by_key(|&i| sizes[i]).unwrap_or(0) as u32;
+    comp.iter().map(|&c| c != 0 && c == main).collect()
+}
+
 /// Label the largest face-connected component of open `2 cm` cells (the main tank water).
 fn main_water_mask(
     bdims: GridDims3D,
@@ -913,13 +931,11 @@ pub fn solve_quasi_steady_flow(
         if p.flow_rate_lph <= 0.0 {
             continue;
         }
-        let q_m3s = p.flow_rate_lph / 3_600_000.0;
-        let eff_r = p.nozzle_radius_m.max(0.012);
-        let area = std::f32::consts::PI * eff_r * eff_r;
-        let u_jet = q_m3s / area;
-        if u_jet > peak_jet_u {
-            peak_jet_u = u_jet;
-        }
+        // Fastest speed the grid carries: the jet once spread over the resolved outlet disc
+        let r = p.nozzle_radius_m.max(1.2 * dx);
+        let q = p.flow_rate_lph / 3_600_000.0;
+        let u_disc = (q * p.outlet_speed_ms() / (std::f32::consts::PI * r * r)).sqrt();
+        peak_jet_u = peak_jet_u.max(u_disc);
     }
     let dt_lbm = 0.085 * dx / peak_jet_u;
     let u_scale = dx / dt_lbm; // m/s per lattice unit (same on both coarse & fine grids since dt_c = 2*dt_f!)
@@ -1135,11 +1151,16 @@ pub fn solve_quasi_steady_flow(
 
     let bulk_main_water = main_water_mask(bdims, &bulk_fluid_frac, &bulk_face_weight);
 
+    // Pockets of water sealed by rock and sand keep whatever density they started with (plus
+    // rounding drift), so their pressure must not drive porewater flow.
+    let fine_main = fine_main_water(dims, &cell_kind_fine);
+
     // 6. Extract 2D sand-bed interface pressure/shear & top surface agitation (30 x 20)
     let col_dims = baked.col_dims;
     let n_cols = col_dims.len();
     let mut bed_pressure_pa = vec![0.0_f32; n_cols];
     let mut bed_shear_pa = vec![0.0_f32; n_cols];
+    let mut bed_open = vec![false; n_cols];
     let mut surface_agitation_ms = vec![0.0_f32; n_cols];
     let mut open_bed_p = Vec::with_capacity(n_cols);
 
@@ -1161,7 +1182,7 @@ pub fn solve_quasi_steady_flow(
                     let fx = cx * 2 + sx;
                     let fz = cz * 2 + sz;
                     let fi = idx_3d(fx, iy_bed, fz, nx, ny);
-                    if CellKind::from_u8(cell_kind_fine[fi]) == CellKind::Fluid {
+                    if fine_main[fi] {
                         p_acc += pressure_pa[fi];
                         let uh = (vel_x[fi] * vel_x[fi] + vel_z[fi] * vel_z[fi]).sqrt();
                         u_bed_acc += uh;
@@ -1179,6 +1200,7 @@ pub fn solve_quasi_steady_flow(
                 let p_mean = p_acc / p_cnt as f32;
                 let u_mean = u_bed_acc / p_cnt as f32;
                 bed_pressure_pa[col] = p_mean;
+                bed_open[col] = true;
                 bed_shear_pa[col] =
                     SEAWATER_RHO * (0.004 * u_mean * u_mean + SEAWATER_NU * u_mean / (0.5 * dx));
                 open_bed_p.push(p_mean);
@@ -1196,7 +1218,7 @@ pub fn solve_quasi_steady_flow(
         for cz in 0..bnz {
             for cx in 0..bnx {
                 let col = idx_2d(cx, cz, bnx);
-                if baked.sand_open_fraction[col] <= 0.05 {
+                if !bed_open[col] {
                     continue;
                 }
                 let mut sum = prev[col] * 4.0;
@@ -1206,7 +1228,7 @@ pub fn solve_quasi_steady_flow(
                     let nz_i = cz as isize + dz_n;
                     if nx_i >= 0 && nx_i < bnx as isize && nz_i >= 0 && nz_i < bnz as isize {
                         let ncol = idx_2d(nx_i as usize, nz_i as usize, bnx);
-                        if baked.sand_open_fraction[ncol] > 0.05 {
+                        if bed_open[ncol] {
                             sum += prev[ncol];
                             w += 1.0;
                         }
@@ -1220,14 +1242,14 @@ pub fn solve_quasi_steady_flow(
     // Recompute zero-mean dynamic bottom pressure & std over open sand columns
     open_bed_p.clear();
     for col in 0..n_cols {
-        if baked.sand_open_fraction[col] > 0.05 {
+        if bed_open[col] {
             open_bed_p.push(bed_pressure_pa[col]);
         }
     }
     let bed_pressure_std_pa = if open_bed_p.len() > 1 {
         let mean = open_bed_p.iter().copied().sum::<f32>() / open_bed_p.len() as f32;
         for col in 0..n_cols {
-            if baked.sand_open_fraction[col] > 0.05 {
+            if bed_open[col] {
                 bed_pressure_pa[col] -= mean;
             }
         }
@@ -1274,6 +1296,7 @@ pub fn solve_quasi_steady_flow(
         bulk_face_flux_z,
         bulk_face_weight,
         bed_pressure_pa,
+        bed_open,
         bed_shear_pa,
         surface_agitation_ms,
         surface_agitation_flow_ms,
@@ -1310,7 +1333,7 @@ pub struct LiveFlowSetup {
     /// [`CellKind`] per cell, `X -> Y -> Z`.
     pub cell_kind: Vec<u8>,
     pub brinkman_drag: Vec<f32>,
-    /// Pump actuator per cell: target lattice velocity `xyz` and relaxation gain `w` (0 = none).
+    /// Pump thrust per cell: lattice body force `xyz` at full flow, `w` = 1 where it acts.
     pub actuator: Vec<[f32; 4]>,
     /// Index into `pumps` of the actuator in each cell (`u8::MAX` = none).
     pub actuator_pump: Vec<u8>,
@@ -1345,8 +1368,8 @@ pub fn live_flow_setup(
     let mut actuator_pump = vec![u8::MAX; dims.len()];
     for (pi, pump) in pumps.iter().enumerate() {
         for act in build_pump_actuators(dims, &cell_kind, std::slice::from_ref(pump), u_scale) {
-            let t = act.target_u_lat;
-            actuator[act.idx] = [t[0], t[1], t[2], act.gain];
+            let f = act.force_lat;
+            actuator[act.idx] = [f[0], f[1], f[2], 1.0];
             actuator_pump[act.idx] = pi.min(254) as u8;
         }
     }

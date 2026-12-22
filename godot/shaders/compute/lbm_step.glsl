@@ -4,8 +4,8 @@
 // Live D3Q19 regularized lattice Boltzmann + Smagorinsky LES step: a GLSL port of
 // reef_kernels::lbm::lbm_step_cell (same lattice, collision, Guo forcing, Brinkman sand drag,
 // bounce-back walls and free-slip lid, which a wave box can move), run continuously so the flow keeps its eddies instead
-// of being time-averaged. Pump jets are the same velocity-relaxation actuators, scaled per pump
-// by its pulse schedule. Mode 1 initializes populations to equilibrium at the cached mean flow.
+// of being time-averaged. Pump jets are the same momentum sources, whose force follows the square
+// of the pump's pulse schedule. Mode 1 initializes populations to equilibrium at the cached mean flow.
 
 layout(local_size_x = 8, local_size_y = 4, local_size_z = 4) in;
 
@@ -13,7 +13,7 @@ layout(set = 0, binding = 0, std430) restrict readonly buffer FIn { float f_in[]
 layout(set = 0, binding = 1, std430) restrict writeonly buffer FOut { float f_out[]; };
 // kind | pump << 8 | round(drag * 255) << 16
 layout(set = 0, binding = 2, std430) restrict readonly buffer Cells { uint cells[]; };
-// target lattice velocity xyz, relaxation gain w (init mode: initial lattice velocity xyz)
+// lattice force xyz, w = 1 in a pump jet (init mode: initial lattice velocity xyz)
 layout(set = 0, binding = 3, std430) restrict readonly buffer Act { vec4 act[]; };
 layout(set = 0, binding = 4, std430) restrict readonly buffer Init { vec4 init_u[]; };
 // xyz: velocity in m/s, w: eddy viscosity in m^2/s
@@ -125,9 +125,8 @@ void main() {
 	vec4 a = act[idx];
 	uint pump = (word >> 8u) & 0xFFu;
 	if (a.w > 0.0 && pump < 4u) {
-		vec3 u_star = j * inv_rho;
-		vec3 target = a.xyz * pc.pump_scale[pump];
-		force = clamp(rho * a.w * (target - u_star), vec3(-0.008), vec3(0.008));
+		// Jet momentum flux goes with the square of the flow
+		force = a.xyz * pc.pump_scale[pump] * pc.pump_scale[pump];
 	}
 
 	vec3 u = (j + 0.5 * force) * inv_rho;
@@ -183,7 +182,9 @@ void main() {
 		float f1_reg = W[q] * 4.5 * q_dot_pi;
 		vec3 cv = vec3(cx, cy, cz);
 		float cu = dot(cv, u);
-		float force_term = factor_guo * W[q] * (3.0 * dot(cv - u, force) + 9.0 * cu * dot(cv, force));
+		// First-order part adds F/2: the regularized collision drops the -F/2 held in f - f_eq
+		float cf = dot(cv, force);
+		float force_term = W[q] * (1.5 * cf + factor_guo * (9.0 * cu * cf - 3.0 * dot(u, force)));
 		f_out[q * n + idx] = f_eq[q] + one_minus_omega * f1_reg + force_term;
 	}
 

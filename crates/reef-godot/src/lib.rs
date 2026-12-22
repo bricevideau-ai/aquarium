@@ -92,10 +92,7 @@ impl ReefController {
             pit_full_depth_mm: rock_attachment_mm.z,
         }
         .clamped();
-        cfg.pumps = vec![PumpConfig {
-            flow_rate_lph: flow_lph.clamp(0.0, 3000.0),
-            ..PumpConfig::default_jaubert_nano()
-        }];
+        cfg.set_total_flow_lph(flow_lph.clamp(0.0, 3000.0));
         if clean_all_glass {
             cfg.glass_algae_policy = GlassAlgaePolicy {
                 front: PanePolicy::Cleaned,
@@ -106,9 +103,9 @@ impl ReefController {
         }
 
         let flow_opts = FlowSolveOptions {
-            coarse_steps: 2200,
+            coarse_steps: 9000,
             warmup_steps: 380,
-            average_steps: 120,
+            average_steps: 200,
             ..Default::default()
         };
         let light_opts = LightSolveOptions {
@@ -137,9 +134,9 @@ impl ReefController {
             return GString::from("No tank initialized");
         }
         let flow_opts = FlowSolveOptions {
-            coarse_steps: 2200,
+            coarse_steps: 9000,
             warmup_steps: 380,
-            average_steps: 120,
+            average_steps: 200,
             ..Default::default()
         };
         self.sim.submit(Job::SetPumpFlow {
@@ -453,10 +450,7 @@ impl ReefController {
         d.set("feed_g_per_day", cfg.feeding.daily_feed_grams);
         d.set("trochus", cfg.cleanup_crew.trochus_count as i64);
         d.set("cerith", cfg.cleanup_crew.cerith_count as i64);
-        d.set(
-            "flow_lph",
-            cfg.pumps.first().map(|p| p.flow_rate_lph).unwrap_or(0.0),
-        );
+        d.set("flow_lph", cfg.total_flow_lph());
         let preset = match cfg.aquascape.preset {
             AquascapePreset::TwinIslandCanyon => 1,
             AquascapePreset::ReefSlopeLedge => 2,
