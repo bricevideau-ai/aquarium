@@ -51,6 +51,8 @@ const PMAX: f32 = 270.0e-6 / 3600.0;
 const IK: f32 = 110.0;
 /// Respiration at 25 C (`mol C/g/s`), ~1 mg O2/g dry/h.
 const RESP: f32 = 30.0e-6 / 3600.0;
+/// Share of that respiration kept by leaves in deep shade (assumed; shade-grown tissue respires less).
+const SHADE_RESP: f32 = 0.5;
 /// Fraction of photosynthesis leaking out as dissolved organic carbon even when growth keeps up.
 const DOC_LEAK: f32 = 0.10;
 /// Fastest growth (`1/day`) of nutrient-replete tissue (field maximum ~3%/day net of losses).
@@ -523,7 +525,12 @@ impl MacroalgaState {
                 let dic = conc(SP_DIC);
                 let gross =
                     PMAX * f_t * f_n * (par / IK).tanh() * 1.15 * dic / (dic + 0.3) * g * dt_s;
-                let resp = RESP * 2.0_f32.powf((temp - 25.0) / 10.0) * g * dt_s;
+                let shade = self.canopy_light.get(i).unwrap_or(&1.0);
+                let resp = RESP
+                    * (SHADE_RESP + (1.0 - SHADE_RESP) * shade)
+                    * 2.0_f32.powf((temp - 25.0) / 10.0)
+                    * g
+                    * dt_s;
                 self.pending_gross_c += gross;
                 cell.c = gross - resp;
 
