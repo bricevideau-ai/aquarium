@@ -73,12 +73,12 @@ pub struct PumpConfig {
 
 impl PumpConfig {
     /// One 400 L/h powerhead of the default pair, high on the left wall near the back, aimed
-    /// slightly up and across the tank, over the rock.
+    /// slightly up and diagonally across the tank, over the rock.
     pub fn default_jaubert_nano() -> Self {
         Self {
             name: "nano-left".to_string(),
             position: [0.045, 0.31, 0.06],
-            aim_dir: [0.85, 0.08, 0.45],
+            aim_dir: [0.80, 0.08, 0.55],
             flow_rate_lph: 400.0,
             nozzle_radius_m: 0.006,
             cone_half_angle_deg: 20.0,
@@ -87,15 +87,16 @@ impl PumpConfig {
         }
     }
 
-    /// Default circulation: two 400 L/h powerheads at opposite corners (800 L/h, 8.3x the 96 L
-    /// tank per hour; 5-10x is the usual advice for Jaubert tanks), whose jets cross above the
-    /// rock and point slightly up, never at the rock or the sand.
+    /// Default circulation: two 400 L/h powerheads in the two back corners (800 L/h, 8.3x the 96 L
+    /// tank per hour; 5-10x is the usual advice for Jaubert tanks), whose jets run to the opposite front
+    /// corners and cross in an X above the rock. They point slightly up, never at the rock, the
+    /// sand or each other.
     pub fn default_pair() -> Vec<Self> {
         let left = Self::default_jaubert_nano();
         let right = Self {
             name: "nano-right".to_string(),
-            position: [0.555, 0.31, 0.34],
-            aim_dir: [-0.85, 0.08, -0.45],
+            position: [0.555, 0.31, 0.06],
+            aim_dir: [-0.80, 0.08, 0.55],
             ..left.clone()
         };
         vec![left, right]
