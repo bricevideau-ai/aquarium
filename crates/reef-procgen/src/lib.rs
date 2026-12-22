@@ -2,6 +2,8 @@
 
 pub mod aquascape;
 pub mod config;
+#[allow(clippy::needless_range_loop)]
+pub mod grain_pack;
 mod support;
 pub mod surface_nets;
 

@@ -157,8 +157,13 @@ void fragment() {
 	float guided = 0.0;
 	float deep = 0.0;
 	if (buried) {
-		vec3 gn = normalize(vec3(v_eco.r, 0.0, v_eco.b));
-		float facing = dot(wn, gn);
+		// Each glass pane the grain touches, weighted by how near it is (two in a corner):
+		// a face takes the light of whichever pane it is turned to best
+		float wx = abs(v_eco.r);
+		float wz = abs(v_eco.b);
+		float fx = mix(-1.0, dot(wn, vec3(sign(v_eco.r), 0.0, 0.0)), wx);
+		float fz = mix(-1.0, dot(wn, vec3(0.0, 0.0, sign(v_eco.b))), wz);
+		float facing = max(fx, fz);
 		float bdepth = -v_eco.a;
 		bury = smoothstep(0.002, 0.012, bdepth);
 		float fall = exp(-bdepth / glass_guide_depth);
