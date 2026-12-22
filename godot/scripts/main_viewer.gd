@@ -451,7 +451,7 @@ func _on_tank_ready() -> void:
 	_tank_ready = true
 	status_label.text = controller.get_summary()
 	telem_label.text = controller.get_telemetry()
-	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000)
+	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_opt.selected != 0)
 	trochus_multimesh.multimesh = controller.build_trochus_multimesh()
 	cerith_multimesh.multimesh = controller.build_cerith_multimesh()
 	_assign_snail_materials(trochus_multimesh.multimesh, _snail_shader_mat)
@@ -652,14 +652,16 @@ func _refresh_meshes() -> void:
 	_apply_lighting(1.0)
 
 	sand_pebbles_multimesh.visible = not surf_is_overlay
-	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films)
-	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000)
+	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films); the
+	# grains against the glass are left out when the cutaway shows data
+	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_is_overlay)
 	if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
 		controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
 
 	surface_mesh_instance.mesh = controller.build_surface_mesh(
 		overlay_opt.selected,
-		back_glass_toggle.button_pressed
+		back_glass_toggle.button_pressed,
+		bed_is_overlay
 	)
 	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(bed_opt.selected)
 	flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(4)
