@@ -362,12 +362,8 @@ fn run_verification(group: VerifyGroup) {
         verify_presets();
     }
 
-    let flow_opts = FlowSolveOptions {
-        coarse_steps: 1400,
-        warmup_steps: 250,
-        average_steps: 80,
-        ..Default::default()
-    };
+    // The bed scenarios need the pressure on the sand to have settled, so no shortened solve
+    let flow_opts = FlowSolveOptions::default();
     let light_opts = LightSolveOptions {
         direct_samples: 12,
         bounce_samples: 16,
