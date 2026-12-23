@@ -47,7 +47,7 @@ fn live(w: &mut ReefWorld, days: usize, food: f32) -> [f64; N_SPECIES] {
             3600.0,
             &mut flux,
         );
-        w.corals.settle(&mut [], &w.macroalga, nb);
+        w.corals.settle(&mut [], |_| [0.0; 3], nb);
         for (sp, g) in given.iter_mut().enumerate() {
             *g += flux[sp * nb..(sp + 1) * nb]
                 .iter()

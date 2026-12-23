@@ -42,6 +42,8 @@ pub enum Tweak {
     Cucumbers(usize),
     /// Number of *Stylophora* colonies.
     Corals(usize),
+    /// Number of *Xenia* fragments, with all that has grown from them.
+    Xenia(usize),
     /// Plant or take out the *Sargassum*.
     Sargassum(bool),
 }
@@ -55,6 +57,7 @@ impl Tweak {
             Tweak::Urchins(n) => world.set_urchins(n),
             Tweak::Cucumbers(n) => world.set_cucumbers(n),
             Tweak::Corals(n) => world.set_corals(n),
+            Tweak::Xenia(n) => world.set_xenia(n),
             Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),
             Tweak::BackGlassCleaned(clean) => {

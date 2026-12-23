@@ -7,6 +7,7 @@ use reef_procgen::{bake_aquascape, AquascapeField, BakedAquascape};
 
 use crate::cca::{CcaState, CcaTelemetry};
 use crate::chemistry::{BulkChemState, BulkChemTelemetry};
+use crate::config::PanePolicy;
 use crate::config::TankConfig;
 use crate::coral::{CoralState, CoralTelemetry, ReefSite};
 use crate::cucumber::{CucumberState, CucumberTelemetry, SandFlat};
@@ -18,6 +19,7 @@ use crate::percolation::{solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemSt
 use crate::sandbed::{SandSurface, SandSurfaceStats};
 use crate::thermal::{ThermalState, ThermalTelemetry};
 use crate::urchin::{Pasture, UrchinState, UrchinTelemetry};
+use crate::xenia::{XeniaState, XeniaTelemetry};
 
 #[derive(Clone, Debug)]
 pub struct WorldTelemetry {
@@ -30,6 +32,7 @@ pub struct WorldTelemetry {
     pub urchins: UrchinTelemetry,
     pub cucumbers: CucumberTelemetry,
     pub corals: CoralTelemetry,
+    pub xenia: XeniaTelemetry,
 }
 
 #[derive(Clone, Debug)]
@@ -51,6 +54,8 @@ pub struct ReefWorld {
     pub cucumbers: CucumberState,
     /// Colonies of *Stylophora pistillata*.
     pub corals: CoralState,
+    /// Pulsing soft coral *Xenia umbellata*.
+    pub xenia: XeniaState,
     /// Live granular sand surface (bed load, creep, avalanches, digging, wall layers).
     pub sand: SandSurface,
     pub sim_time_s: f64,
@@ -131,11 +136,13 @@ impl ReefWorld {
             urchins,
             cucumbers,
             corals: CoralState::default(),
+            xenia: XeniaState::default(),
             sand,
             sim_time_s: 0.0,
             start_hour_of_day: 8.0,
         };
         world.set_corals(world.config.corals.stylophora);
+        world.set_xenia(world.config.xenia.fragments);
         world
     }
 
@@ -248,6 +255,26 @@ impl ReefWorld {
             &self.macroalga,
             self.config.aquascape.seed,
         );
+        self.xenia
+            .clear_around(&self.corals.obstacles(), &self.baked);
+        self.make_room_for_corals();
+    }
+
+    /// Put fragments of *Xenia umbellata* on the rock, or take the last ones out with all that has
+    /// grown from them, until there are `count`.
+    pub fn set_xenia(&mut self, count: usize) {
+        self.config.xenia.fragments = count;
+        self.xenia.set_count(
+            count,
+            self.config.xenia.polyps,
+            &self.baked,
+            &self.light,
+            &self.config.pumps,
+            &self.macroalga,
+            &self.corals,
+            self.config.glass_algae_policy.back == PanePolicy::Natural,
+            self.config.aquascape.seed,
+        );
         self.make_room_for_corals();
     }
 
@@ -255,6 +282,7 @@ impl ReefWorld {
     fn make_room_for_corals(&mut self) {
         self.ecology.refresh_walkable(&self.baked);
         self.ecology.block_patches(&self.corals.blocked);
+        self.ecology.block_patches(&self.xenia.blocked);
     }
 
     /// Advance smooth 60 FPS visual snail crawl along the `SurfacePatchGraph`.
@@ -302,8 +330,15 @@ impl ReefWorld {
         let under_corals = self
             .corals
             .shaded_light(shaded.as_ref().unwrap_or(&self.light));
-        let benthic_light = under_corals
+        let under_xenia = self.xenia.shaded_light(
+            under_corals
+                .as_ref()
+                .or(shaded.as_ref())
+                .unwrap_or(&self.light),
+        );
+        let benthic_light = under_xenia
             .as_ref()
+            .or(under_corals.as_ref())
             .or(shaded.as_ref())
             .unwrap_or(&self.light);
 
@@ -349,28 +384,37 @@ impl ReefWorld {
             .light
             .photoperiod
             .mean_intensity(hour, dt_s / 3600.0);
-        let corals_were = self.corals.revision;
-        self.corals.step(
-            &mut ReefSite {
-                baked: &self.baked,
-                flow: &self.flow,
-                light: &self.light,
-                chem: &self.bulk_chem,
-                temp_c: &self.thermal.temp_c,
-                salinity_ppt: self.thermal.current_salinity_ppt,
-                light_mult: light_now,
-                ecology: &mut self.ecology,
-                macroalga: &mut self.macroalga,
-            },
+        let corals_were = (self.corals.revision, self.xenia.revision);
+        let mut site = ReefSite {
+            baked: &self.baked,
+            flow: &self.flow,
+            light: &self.light,
+            chem: &self.bulk_chem,
+            temp_c: &self.thermal.temp_c,
+            salinity_ppt: self.thermal.current_salinity_ppt,
+            light_mult: light_now,
+            ecology: &mut self.ecology,
+            macroalga: &mut self.macroalga,
+        };
+        self.corals.step(&mut site, dt_s, &mut bulk_flux_mol);
+        self.xenia.step(
+            &mut site,
+            &self.corals,
+            &self.config.pumps,
+            self.config.glass_algae_policy.back == PanePolicy::Natural,
             dt_s,
             &mut bulk_flux_mol,
         );
-        if self.corals.revision != corals_were {
+        if (self.corals.revision, self.xenia.revision) != corals_were {
             self.make_room_for_corals();
         }
-        let corals = &self.corals;
+        let (corals, xenia) = (&self.corals, &self.xenia);
         self.urchins
-            .set_obstacles(corals.revision, || corals.obstacles());
+            .set_obstacles(corals.revision.wrapping_add(xenia.revision), || {
+                let mut all = corals.obstacles();
+                all.extend(xenia.obstacles());
+                all
+            });
 
         // 2c''. Urchins browse the macroalga and scrape algae and corallines off rock and glass
         let day = self.sim_days() as f32;
@@ -437,15 +481,23 @@ impl ReefWorld {
         // 2e. Corals, then the macroalga, book what the water could really give them
         let n_bulk = self.baked.bulk_dims.len();
         let mut shortfall = std::mem::take(&mut self.bulk_chem.last_shortfall_mol);
-        for (sp, mol) in self.corals.settle(&mut shortfall, &self.macroalga, n_bulk) {
+        let (xenia, plants) = (&self.xenia, &self.macroalga);
+        let others = |cell: usize| {
+            let (x, p) = (xenia.asked_of(cell), plants.asked_of(cell));
+            std::array::from_fn(|s| x[s] + p[s])
+        };
+        for (sp, mol) in self.corals.settle(&mut shortfall, others, n_bulk) {
+            self.bulk_chem.exchange_defect_mol[sp] -= mol;
+        }
+        for (sp, mol) in self.xenia.settle(&mut shortfall, &self.macroalga, n_bulk) {
             self.bulk_chem.exchange_defect_mol[sp] -= mol;
         }
         // The macroalga grows on what the water could really give it
         // Its embryos can settle where neither algal mats nor a thick crust cover the rock
         let ground: Vec<f32> = (0..self.baked.patches.len())
             .map(|i| {
-                let coral = self.corals.blocked.get(i).copied().unwrap_or(false);
-                if coral {
+                let taken = |b: &[bool]| b.get(i).copied().unwrap_or(false);
+                if taken(&self.corals.blocked) || taken(&self.xenia.blocked) {
                     return 0.0;
                 }
                 (1.0 - self.ecology.algae_total[i]).max(0.0) * (1.0 - 0.6 * self.cca.total_cover[i])
@@ -545,6 +597,7 @@ impl ReefWorld {
             urchins: self.urchins.telemetry(),
             cucumbers: self.cucumbers.telemetry(self.sand.porosity),
             corals: self.corals.telemetry(),
+            xenia: self.xenia.telemetry(&self.baked),
         }
     }
 }

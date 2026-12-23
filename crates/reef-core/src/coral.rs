@@ -647,12 +647,13 @@ impl CoralState {
     }
 
     /// Book the nutrients the water really gave. `shortfall` holds the part of each cell's net
-    /// loss that it could not supply (`sp * n_bulk + cell`, mol); corals and macroalgae share it by
-    /// what they asked for, and what the corals bear is taken off it. Returns that per species.
+    /// loss that it could not supply (`sp * n_bulk + cell`, mol); corals and whatever
+    /// else asked (`others`, ammonium, nitrate and phosphate per cell) share it by what they asked
+    /// for, and what the corals bear is taken off it. Returns that per species.
     pub fn settle(
         &mut self,
         shortfall: &mut [f32],
-        macroalga: &MacroalgaState,
+        others: impl Fn(usize) -> [f32; 3],
         n_bulk: usize,
     ) -> [(usize, f64); 3] {
         const SPECIES: [usize; 3] = [SP_TAN, SP_NO3, SP_PO4];
@@ -662,14 +663,14 @@ impl CoralState {
         let asked: Vec<[f32; 3]> = pending
             .iter()
             .map(|r| {
-                let plants = macroalga.asked_of(r.bulk);
+                let others = others(r.bulk);
                 std::array::from_fn(|s| {
                     let corals: f32 = pending
                         .iter()
                         .filter(|o| o.bulk == r.bulk)
                         .map(|o| o.want[s])
                         .sum();
-                    plants[s] + corals
+                    others[s] + corals
                 })
             })
             .collect();

@@ -28,3 +28,5 @@ pub mod snail;
 #[allow(clippy::needless_range_loop)]
 pub mod stylophora;
 pub mod visual_rock;
+#[allow(clippy::needless_range_loop)]
+pub mod xenia;

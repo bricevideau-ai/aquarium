@@ -172,6 +172,7 @@ fn alkalinity_follows_the_charge_of_what_the_tank_takes_up_and_gives_back() {
     let mut w = fast_world();
     w.set_daily_feed_grams(0.5);
     w.set_corals(1);
+    w.set_xenia(2);
     let charge = |w: &ReefWorld| {
         [
             (SP_TA, 1.0),

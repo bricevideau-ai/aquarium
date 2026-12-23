@@ -18,6 +18,7 @@ pub mod urchin;
 pub mod wavebox;
 pub mod worker;
 pub mod world;
+pub mod xenia;
 
 pub use cca::{CcaState, CcaTelemetry, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE, N_CCA_MORPHS};
 pub use chemistry::{BiogeochemInputConfig, BulkChemState, BulkChemTelemetry};
