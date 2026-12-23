@@ -13,12 +13,14 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
+use reef_kernels::chem::PoreReactionParams;
 use reef_procgen::{bake_aquascape, AquascapeField};
 use serde::{Deserialize, Serialize};
 
 use crate::cca::CcaState;
 use crate::chemistry::BulkChemState;
 use crate::config::TankConfig;
+use crate::coral::CoralState;
 use crate::cucumber::CucumberState;
 use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
@@ -33,11 +35,12 @@ use crate::world::ReefWorld;
 const MAGIC: &[u8; 4] = b"REEF";
 /// Version 1 only stored temperatures and a few cached fields and could not restore a world.
 /// Version 8 appended a single macroalga to version 7, version 9 holds several, and urchins, and
-/// version 10 appended sea cucumbers. All of them still load.
-pub const FORMAT_VERSION: u32 = 10;
+/// version 10 appended sea cucumbers, and version 11 stony corals. All of them still load.
+pub const FORMAT_VERSION: u32 = 11;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
+const VERSION_WITHOUT_CORALS: u32 = 10;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -99,7 +102,12 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     postcard::to_io(&ck, &mut out).map_err(|e| invalid(format!("encode .reef: {e}")))?;
     postcard::to_io(
-        &(&world.macroalga, &world.urchins, &world.cucumbers),
+        &(
+            &world.macroalga,
+            &world.urchins,
+            &world.cucumbers,
+            &world.corals,
+        ),
         &mut out,
     )
     .map_err(|e| invalid(format!("encode .reef macroalga: {e}")))?;
@@ -137,25 +145,38 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     }
 
     let living = |e| invalid(format!("decode .reef macroalga: {e}"));
-    let (macroalga, urchins, cucumbers): (MacroalgaState, UrchinState, CucumberState) =
-        match version {
-            VERSION_WITHOUT_MACROALGA => {
-                config.macroalga.sargassum = false;
-                Default::default()
-            }
-            VERSION_ONE_MACROALGA => {
-                let one: MacroalgaStateV8 = postcard::from_bytes(rest).map_err(living)?;
-                (one.into(), UrchinState::default(), CucumberState::default())
-            }
-            VERSION_WITHOUT_CUCUMBERS => {
-                let (m, u) = postcard::from_bytes(rest).map_err(living)?;
-                (m, u, CucumberState::default())
-            }
-            _ => postcard::from_bytes(rest).map_err(living)?,
-        };
+    type Living = (MacroalgaState, UrchinState, CucumberState, CoralState);
+    let (macroalga, urchins, cucumbers, corals): Living = match version {
+        VERSION_WITHOUT_MACROALGA => {
+            config.macroalga.sargassum = false;
+            Default::default()
+        }
+        VERSION_ONE_MACROALGA => {
+            let one: MacroalgaStateV8 = postcard::from_bytes(rest).map_err(living)?;
+            (
+                one.into(),
+                Default::default(),
+                Default::default(),
+                Default::default(),
+            )
+        }
+        VERSION_WITHOUT_CUCUMBERS => {
+            let (m, u) = postcard::from_bytes(rest).map_err(living)?;
+            (m, u, Default::default(), Default::default())
+        }
+        VERSION_WITHOUT_CORALS => {
+            let (m, u, c) = postcard::from_bytes(rest).map_err(living)?;
+            (m, u, c, Default::default())
+        }
+        _ => postcard::from_bytes(rest).map_err(living)?,
+    };
 
     let mut ecology = ck.ecology;
     ecology.refresh_walkable(&baked);
+    ecology.block_patches(&corals.blocked);
+    // Reaction rates belong to the model, not to the tank: an older save runs on today's
+    let mut bulk_chem = ck.bulk_chem;
+    bulk_chem.reaction_params = PoreReactionParams::default();
     Ok(ReefWorld {
         config,
         baked,
@@ -164,12 +185,13 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         light: ck.light,
         thermal: ck.thermal,
         sand_chem: ck.sand_chem,
-        bulk_chem: ck.bulk_chem,
+        bulk_chem,
         cca: ck.cca,
         ecology,
         macroalga,
         urchins,
         cucumbers,
+        corals,
         sand: ck.sand,
         sim_time_s: ck.sim_time_s,
         start_hour_of_day: ck.start_hour_of_day,

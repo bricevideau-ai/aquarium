@@ -110,6 +110,30 @@ var _pellet_instance := MultiMeshInstance3D.new()
 var _cucumber_spin: SpinBox
 # --cucumbers given: applies to a loaded tank as well
 var _cucumbers_asked: bool = false
+# Stylophora: per colony a skin and its polyps, finer the nearer they are (m from the camera)
+const POLYP_RANGES: Array = [[0.30, 0.0], [0.13, 0.30], [0.0, 0.13]]
+# Skin, polyp and tentacle tip in white light, then green and cyan fluorescent protein
+const CORAL_FORMS: Array = [
+	[Color(0.79, 0.36, 0.58), Color(0.44, 0.66, 0.36), Color(0.80, 0.95, 0.76), Vector2(1.0, 0.9)],
+	[Color(0.56, 0.38, 0.76), Color(0.60, 0.52, 0.74), Color(0.86, 0.90, 0.98), Vector2(0.45, 1.3)],
+	[Color(0.76, 0.60, 0.42), Color(0.50, 0.38, 0.22), Color(0.92, 0.88, 0.76), Vector2(0.35, 0.5)],
+	[Color(0.52, 0.68, 0.34), Color(0.38, 0.62, 0.30), Color(0.84, 0.95, 0.72), Vector2(1.5, 0.6)],
+]
+var _corals := Node3D.new()
+var _coral_mats: Array[ShaderMaterial] = []
+var _coral_revision: int = 0
+var _coral_spin: SpinBox
+# --corals given: applies to a loaded tank as well
+var _corals_asked: bool = false
+# Night: held by hand or by the tank's clock; the UV lamp then takes over from the moonlight
+var _night_toggle: CheckBox
+var _uv_toggle: CheckBox
+const NIGHT_LIGHT: float = 0.14
+# Lamps as set in main.tscn
+const SPOT_COLOR := Color(0.76, 0.92, 1.0)
+const AMBIENT_COLOR := Color(0.62, 0.76, 0.90)
+const AMBIENT_ENERGY: float = 0.26
+const FILL_ENERGY: float = 0.11
 var _plant_instance := MeshInstance3D.new()
 var _plant_mat: ShaderMaterial
 var _plant_sway := PlantSway.new()
@@ -256,6 +280,15 @@ func _parse_cmdline_args() -> void:
 					_cucumber_spin.set_value_no_signal(float(args[i + 1]))
 					_cucumbers_asked = true
 					i += 1
+			"--corals":
+				if i + 1 < args.size():
+					_coral_spin.set_value_no_signal(float(args[i + 1]))
+					_corals_asked = true
+			"--night":
+				_night_toggle.set_pressed_no_signal(true)
+			"--uv":
+				# The UV lamp instead of moonlight at night
+				_uv_toggle.set_pressed_no_signal(true)
 			"--trochus":
 				if i + 1 < args.size():
 					trochus_spin.value = float(args[i + 1])
@@ -380,6 +413,9 @@ func _setup_materials() -> void:
 		$TankRoot.add_child(body)
 		_cucumbers.append(body)
 
+	_corals.name = "Corals"
+	$TankRoot.add_child(_corals)
+
 	_plant_mat = ShaderMaterial.new()
 	_plant_mat.shader = load("res://shaders/sargassum.gdshader")
 	_plant_sway.material = _plant_mat
@@ -438,8 +474,10 @@ func _setup_ui() -> void:
 		telem_label.text = controller.set_sargassum(b)
 		if _tank_ready:
 			_refresh_plant())
-	_setup_cucumber_row()
+	_setup_coral_row()
 	_setup_urchin_row()
+	_setup_cucumber_row()
+	_setup_night_toggles()
 	_setup_rock_neck_row()
 	_setup_day_counter()
 	_setup_section_row()
@@ -506,7 +544,10 @@ func _setup_ui() -> void:
 		if idx == 4:
 			hold_midday_toggle.button_pressed = true
 	)
-	hold_midday_toggle.toggled.connect(func(_b): _apply_lighting(1.0))
+	hold_midday_toggle.toggled.connect(func(b):
+		if b:
+			_night_toggle.set_pressed_no_signal(false)
+		_apply_lighting(1.0))
 	particles_toggle.toggled.connect(func(b): particles_multimesh.visible = b and _snow == null)
 	flow_toggle.toggled.connect(func(b): flow_vectors_instance.visible = b)
 	streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
@@ -656,6 +697,88 @@ func _update_pump_flow() -> void:
 	_long_job_label = controller.update_pump_flow(float(flow_slider.value))
 	status_label.text = _long_job_label
 
+## Night on demand, and the lamp that lights it.
+func _setup_night_toggles() -> void:
+	_uv_toggle = CheckBox.new()
+	_uv_toggle.text = "UV light at night (fluorescence)"
+	_uv_toggle.tooltip_text = "A dim violet lamp after dark: corals glow green and cyan, coralline algae orange-red.\nOnly for looking: it does not feed or harm anything."
+	_uv_toggle.toggled.connect(func(_b): _apply_lighting(1.0))
+	_night_toggle = CheckBox.new()
+	_night_toggle.text = "Hold night"
+	_night_toggle.tooltip_text = "Show the tank as at night whatever its clock says. The simulation keeps its own day."
+	var row := HBoxContainer.new()
+	row.add_child(_night_toggle)
+	row.add_child(_uv_toggle)
+	hold_midday_toggle.add_sibling(row)
+	_night_toggle.toggled.connect(func(b):
+		if b:
+			hold_midday_toggle.set_pressed_no_signal(false)
+		_apply_lighting(1.0))
+
+func _setup_coral_row() -> void:
+	var row := HBoxContainer.new()
+	var label := Label.new()
+	label.text = "Stony corals"
+	label.tooltip_text = "Stylophora pistillata, put in as fragments 3.5 cm high. It builds its skeleton from the\ncalcium and alkalinity of the water, feeds on light and drifting particles, and grows\none to three centimetres a year. Each one has its own colour."
+	label.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.add_child(label)
+	_coral_spin = SpinBox.new()
+	_coral_spin.max_value = CORAL_FORMS.size()
+	_coral_spin.value_changed.connect(func(v):
+		telem_label.text = controller.set_corals(int(v))
+		if _tank_ready:
+			_refresh_corals())
+	row.add_child(_coral_spin)
+	cerith_spin.get_parent().add_sibling(row)
+
+## Draw the corals again if they have grown, appeared or gone.
+func _refresh_corals() -> void:
+	var rev := controller.coral_revision()
+	if rev == _coral_revision:
+		return
+	_coral_revision = rev
+	for c in _corals.get_children():
+		c.queue_free()
+	_coral_mats.clear()
+	for d: Dictionary in controller.build_corals():
+		var form: Array = CORAL_FORMS[int(d["form"]) % CORAL_FORMS.size()]
+		for polyp: bool in [false, true]:
+			var mat := ShaderMaterial.new()
+			mat.shader = load("res://shaders/coral.gdshader")
+			mat.set_shader_parameter("is_polyp", polyp)
+			mat.set_shader_parameter("anchor", d["anchor"])
+			mat.set_shader_parameter("skin_color", form[0])
+			mat.set_shader_parameter("polyp_color", form[1])
+			mat.set_shader_parameter("point_color", form[2])
+			mat.set_shader_parameter("proteins", form[3])
+			mat.set_shader_parameter("symbionts", d["symbionts"])
+			mat.set_shader_parameter("alive", d["alive"])
+			_coral_mats.append(mat)
+			if not polyp:
+				var skin := MeshInstance3D.new()
+				skin.mesh = d["mesh"]
+				skin.material_override = mat
+				_corals.add_child(skin)
+				continue
+			for block: Array in d.get("polyps", []):
+				for detail in block.size():
+					var heads := MultiMeshInstance3D.new()
+					heads.multimesh = block[detail]
+					heads.material_override = mat
+					heads.visibility_range_begin = POLYP_RANGES[detail][0]
+					heads.visibility_range_end = POLYP_RANGES[detail][1]
+					# The skin casts the shadow
+					heads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					_corals.add_child(heads)
+	_light_corals()
+
+## Polyps open wide at night and draw in by day.
+func _light_corals() -> void:
+	for mat in _coral_mats:
+		mat.set_shader_parameter("light_intensity", _current_light_m)
+		mat.set_shader_parameter(
+			"extended", lerpf(1.0, 0.40, clampf((_current_light_m - NIGHT_LIGHT) / 0.4, 0.0, 1.0)))
+
 func _setup_cucumber_row() -> void:
 	var row := HBoxContainer.new()
 	var label := Label.new()
@@ -669,7 +792,7 @@ func _setup_cucumber_row() -> void:
 		telem_label.text = controller.set_cucumbers(int(v))
 		_place_cucumbers())
 	row.add_child(_cucumber_spin)
-	cerith_spin.get_parent().add_sibling(row)
+	_urchin_spin.get_parent().add_child(row)
 
 ## Lay the sea cucumbers and their pellets where they are now.
 func _place_cucumbers() -> void:
@@ -724,6 +847,7 @@ func _rebuild_tank() -> void:
 	controller.set_cleanup_crew(int(trochus_spin.value), int(cerith_spin.value))
 	controller.set_urchins(int(_urchin_spin.value))
 	controller.set_cucumbers(int(_cucumber_spin.value))
+	controller.set_corals(int(_coral_spin.value))
 	if not _plant_toggle.button_pressed:
 		controller.set_sargassum(false)
 
@@ -743,6 +867,10 @@ func _on_tank_ready() -> void:
 	if _cucumbers_asked:
 		_cucumbers_asked = false
 		controller.set_cucumbers(int(_cucumber_spin.value))
+	if _corals_asked:
+		_corals_asked = false
+		controller.set_corals(int(_coral_spin.value))
+	_coral_revision = -1
 	_pellet_instance.multimesh = controller.build_pellet_multimesh()
 	_assign_snail_materials(trochus_multimesh.multimesh, _snail_shader_mat)
 	_assign_snail_materials(cerith_multimesh.multimesh, _cerith_shell_mat)
@@ -862,6 +990,8 @@ func _sync_controls_to_tank() -> void:
 		_urchin_spin.set_value_no_signal(float(s.get("urchins", 0)))
 	if not _cucumbers_asked:
 		_cucumber_spin.set_value_no_signal(float(s.get("cucumbers", 0)))
+	if not _corals_asked:
+		_coral_spin.set_value_no_signal(float(s.get("corals", 0)))
 	clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
 	_plant_toggle.set_pressed_no_signal(bool(s.get("sargassum", false)))
 	_wavebox_mm = float(s.get("wavebox_mm", 0.0))
@@ -919,10 +1049,12 @@ func _poll_sim() -> void:
 		status_label.text = "%s %d%%" % [_long_job_label, int(controller.get_progress() * 100.0)]
 
 func _target_light_multiplier() -> float:
+	if _night_toggle.button_pressed:
+		return NIGHT_LIGHT
 	if _screenshot_path != "" or hold_midday_toggle.button_pressed:
 		return 1.0
 	# Map photoperiod (0.003 night .. 1.0 midday) with gentle moonlight floor so reef stays legible
-	return clampf(controller.get_light_multiplier(), 0.14, 1.0)
+	return clampf(controller.get_light_multiplier(), NIGHT_LIGHT, 1.0)
 
 func _apply_lighting(blend: float) -> void:
 	var target := _target_light_multiplier()
@@ -943,10 +1075,24 @@ func _apply_lighting(blend: float) -> void:
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * lm if not surf_is_overlay else 0.0)
 	reef_spot_light.light_energy = 0.78 * lm
 	sun_light.light_energy = 1.05 * lm
+	_light_corals()
 	# Smooth dusk/night tint transition on overhead LED panel & directional light
 	var day_tint := Color(0.88, 0.95, 1.0)
 	var moon_tint := Color(0.24, 0.44, 0.85)
-	sun_light.light_color = moon_tint.lerp(day_tint, clampf((lm - 0.14) / 0.86, 0.0, 1.0))
+	sun_light.light_color = moon_tint.lerp(day_tint, clampf((lm - NIGHT_LIGHT) / (1.0 - NIGHT_LIGHT), 0.0, 1.0))
+	reef_spot_light.light_color = SPOT_COLOR
+	# As it gets dark the UV lamp comes on: little to see of it, much that makes things glow
+	var uv := 0.0
+	if _uv_toggle.button_pressed:
+		uv = 1.0 - smoothstep(NIGHT_LIGHT, 0.35, lm)
+	var violet := Color(0.17, 0.05, 1.0)
+	sun_light.light_color = sun_light.light_color.lerp(violet, uv)
+	reef_spot_light.light_color = reef_spot_light.light_color.lerp(violet, uv)
+	var env: Environment = $WorldEnvironment.environment
+	env.ambient_light_energy = lerpf(AMBIENT_ENERGY, 0.02, uv)
+	env.ambient_light_color = AMBIENT_COLOR.lerp(Color(0.25, 0.22, 1.0), uv)
+	$FillLight.light_energy = FILL_ENERGY * (1.0 - uv)
+	RenderingServer.global_shader_parameter_set("fluor_excitation", lerpf(0.12, 6.0, uv))
 	var emitter_mat := led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D
 	if emitter_mat != null:
 		emitter_mat.emission_energy_multiplier = 0.45 + 2.15 * lm
@@ -984,6 +1130,7 @@ func _refresh_meshes() -> void:
 	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(bed_opt.selected)
 	_refresh_section_meshes()
 	_refresh_plant()
+	_refresh_corals()
 	flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(4)
 	flow_vectors_instance.visible = flow_toggle.button_pressed
 	streamlines_instance.mesh = controller.build_streamlines_mesh()

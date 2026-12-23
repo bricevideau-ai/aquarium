@@ -8,6 +8,7 @@ use reef_procgen::{bake_aquascape, AquascapeField, BakedAquascape};
 use crate::cca::{CcaState, CcaTelemetry};
 use crate::chemistry::{BulkChemState, BulkChemTelemetry};
 use crate::config::TankConfig;
+use crate::coral::{CoralState, CoralTelemetry, ReefSite};
 use crate::cucumber::{CucumberState, CucumberTelemetry, SandFlat};
 use crate::ecology::{EcologyState, EcologyTelemetry};
 use crate::flow::{solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
@@ -28,6 +29,7 @@ pub struct WorldTelemetry {
     pub macroalga: MacroalgaTelemetry,
     pub urchins: UrchinTelemetry,
     pub cucumbers: CucumberTelemetry,
+    pub corals: CoralTelemetry,
 }
 
 #[derive(Clone, Debug)]
@@ -47,6 +49,8 @@ pub struct ReefWorld {
     pub urchins: UrchinState,
     /// Black sea cucumbers and the pellets they leave on the sand.
     pub cucumbers: CucumberState,
+    /// Colonies of *Stylophora pistillata*.
+    pub corals: CoralState,
     /// Live granular sand surface (bed load, creep, avalanches, digging, wall layers).
     pub sand: SandSurface,
     pub sim_time_s: f64,
@@ -112,7 +116,7 @@ impl ReefWorld {
             config.aquascape.seed,
         );
 
-        Self {
+        let mut world = Self {
             config,
             baked,
             flow,
@@ -126,10 +130,13 @@ impl ReefWorld {
             macroalga,
             urchins,
             cucumbers,
+            corals: CoralState::default(),
             sand,
             sim_time_s: 0.0,
             start_hour_of_day: 8.0,
-        }
+        };
+        world.set_corals(world.config.corals.stylophora);
+        world
     }
 
     pub fn hour_of_day(&self) -> f32 {
@@ -227,6 +234,29 @@ impl ReefWorld {
         );
     }
 
+    /// Put fragments of *Stylophora pistillata* on the rock, or take the last ones out, until
+    /// there are `count` colonies.
+    pub fn set_corals(&mut self, count: usize) {
+        self.config.corals.stylophora = count;
+        self.corals.set_count(
+            count,
+            self.config.corals.fragment_m,
+            &self.baked,
+            &self.light,
+            &self.flow,
+            &self.config.pumps,
+            &self.macroalga,
+            self.config.aquascape.seed,
+        );
+        self.make_room_for_corals();
+    }
+
+    /// Animals walk around the corals as these stand now.
+    fn make_room_for_corals(&mut self) {
+        self.ecology.refresh_walkable(&self.baked);
+        self.ecology.block_patches(&self.corals.blocked);
+    }
+
     /// Advance smooth 60 FPS visual snail crawl along the `SurfacePatchGraph`.
     pub fn advance_snails_visual(&mut self, dt_real_s: f32) {
         self.ecology
@@ -269,7 +299,13 @@ impl ReefWorld {
             &mut bulk_flux_mol,
         );
         let shaded = self.macroalga.shaded_light(&self.light, &self.baked);
-        let benthic_light = shaded.as_ref().unwrap_or(&self.light);
+        let under_corals = self
+            .corals
+            .shaded_light(shaded.as_ref().unwrap_or(&self.light));
+        let benthic_light = under_corals
+            .as_ref()
+            .or(shaded.as_ref())
+            .unwrap_or(&self.light);
 
         // 2b. 3-Morphotype Indo-Pacific CCA growth, spread, bleaching & calcification/photosynthesis
         self.cca.step(
@@ -307,6 +343,35 @@ impl ReefWorld {
             &mut bulk_flux_mol,
         );
 
+        // 2c'. Corals feed, calcify and grow
+        let light_now = self
+            .config
+            .light
+            .photoperiod
+            .mean_intensity(hour, dt_s / 3600.0);
+        let corals_were = self.corals.revision;
+        self.corals.step(
+            &mut ReefSite {
+                baked: &self.baked,
+                flow: &self.flow,
+                light: &self.light,
+                chem: &self.bulk_chem,
+                temp_c: &self.thermal.temp_c,
+                salinity_ppt: self.thermal.current_salinity_ppt,
+                light_mult: light_now,
+                ecology: &mut self.ecology,
+                macroalga: &mut self.macroalga,
+            },
+            dt_s,
+            &mut bulk_flux_mol,
+        );
+        if self.corals.revision != corals_were {
+            self.make_room_for_corals();
+        }
+        let corals = &self.corals;
+        self.urchins
+            .set_obstacles(corals.revision, || corals.obstacles());
+
         // 2c''. Urchins browse the macroalga and scrape algae and corallines off rock and glass
         let day = self.sim_days() as f32;
         self.urchins.step(
@@ -320,10 +385,7 @@ impl ReefWorld {
                 ecology: &mut self.ecology,
             },
             day,
-            self.config
-                .light
-                .photoperiod
-                .mean_intensity(hour, dt_s / 3600.0),
+            light_now,
             dt_s,
             &mut bulk_flux_mol,
         );
@@ -372,21 +434,26 @@ impl ReefWorld {
             dt_s,
         );
 
-        // 2e. The macroalga grows on what the water could really give it
+        // 2e. Corals, then the macroalga, book what the water could really give them
+        let n_bulk = self.baked.bulk_dims.len();
+        let mut shortfall = std::mem::take(&mut self.bulk_chem.last_shortfall_mol);
+        for (sp, mol) in self.corals.settle(&mut shortfall, &self.macroalga, n_bulk) {
+            self.bulk_chem.exchange_defect_mol[sp] -= mol;
+        }
+        // The macroalga grows on what the water could really give it
         // Its embryos can settle where neither algal mats nor a thick crust cover the rock
         let ground: Vec<f32> = (0..self.baked.patches.len())
             .map(|i| {
+                let coral = self.corals.blocked.get(i).copied().unwrap_or(false);
+                if coral {
+                    return 0.0;
+                }
                 (1.0 - self.ecology.algae_total[i]).max(0.0) * (1.0 - 0.6 * self.cca.total_cover[i])
             })
             .collect();
-        let missed = self.macroalga.settle(
-            &self.bulk_chem.last_shortfall_mol,
-            self.baked.bulk_dims.len(),
-            &ground,
-            &self.baked,
-            &self.light,
-            dt_s,
-        );
+        let missed =
+            self.macroalga
+                .settle(&shortfall, n_bulk, &ground, &self.baked, &self.light, dt_s);
         for (sp, mol) in missed {
             self.bulk_chem.exchange_defect_mol[sp] -= mol;
         }
@@ -477,6 +544,7 @@ impl ReefWorld {
             macroalga: self.macroalga.telemetry(),
             urchins: self.urchins.telemetry(),
             cucumbers: self.cucumbers.telemetry(self.sand.porosity),
+            corals: self.corals.telemetry(),
         }
     }
 }

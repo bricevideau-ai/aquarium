@@ -4,7 +4,7 @@
 //! Settings: `FEED` (g/day), `BARE=1` (no plant, for comparison),
 //! `START_G` (dry mass of the plant put in), `URCHINS` (collector urchins put in at the start,
 //! `URCHIN_CM` across, 2 by default), `CUCUMBERS` (black sea cucumbers, `CUCUMBER_CM` long, 8 by
-//! default).
+//! default), `CORALS` (colonies of *Stylophora*, `CORAL_CM` high, 3.5 by default).
 use reef_core::{
     flow::FlowSolveOptions,
     light::LightSolveOptions,
@@ -55,6 +55,12 @@ fn main() {
     if let Some(n) = env("CUCUMBERS") {
         w.set_cucumbers(n as usize);
     }
+    if let Some(cm) = env("CORAL_CM") {
+        w.config.corals.fragment_m = cm * 0.01;
+    }
+    if let Some(n) = env("CORALS") {
+        w.set_corals(n as usize);
+    }
     if let Some(f) = env("FEED") {
         w.set_daily_feed_grams(f);
     }
@@ -62,7 +68,7 @@ fn main() {
     for p in &w.macroalga.plants {
         println!("holdfast at {:.3?}, rock normal {:.2?}", p.anchor, p.normal);
     }
-    println!("  day | dry g  cm  branches  N%    P%   %/day | DOC  litter mmol C | shade | NO3   PO4   TAN   dKH   pH (8h)  O2 (8h) | turf%  CCA%  cyano% | plenum O2  sand H2S | glass CCA%  Ca | plants new lost | urchins mm  cond  browsed g  dead | cucumbers cm  g  cond  sand kg  dissolved g  dead | sand detritus g/m2 buried g sand diatom% sand cyano%");
+    println!("  day | dry g  cm  branches  N%    P%   %/day | DOC  litter mmol C | shade | NO3   PO4   TAN   dKH   pH (8h)  O2 (8h) | turf%  CCA%  cyano% | plenum O2  sand H2S | glass CCA%  Ca | plants new lost | urchins mm  cond  browsed g  dead | cucumbers cm  g  cond  sand kg  dissolved g  dead | sand detritus g/m2 buried g sand diatom% sand cyano% | corals cm wide branches cm2 skeleton g mg/cm2/d cond symbionts eaten g");
     let mut day = 0.0;
     while day < days {
         let t = w.step_days(print);
@@ -76,7 +82,7 @@ fn main() {
             .iter()
             .fold(1.0_f32, |a, b| a.min(*b));
         println!(
-            "{day:5.0} | {:5.2} {:4.1} {:5}   {:4.2}  {:5.3}  {:5.2} | {:.3} {:6.2} | {:.2} | {:5.2} {:5.3} {:5.3} {:5.2} {:5.2} {:5.2} | {:5.2} {:5.2} {:5.2} | {:5.2} {:6.3} | {:5.2} {:5.1} | {} {} {} | {} {:4.1} {:.2} {:6.2} {} | {} {:4.1} {:5.1} {:.2} {:6.2} {:5.2} {} | {:.3} {:.2} {:.2} {:.2}",
+            "{day:5.0} | {:5.2} {:4.1} {:5}   {:4.2}  {:5.3}  {:5.2} | {:.3} {:6.2} | {:.2} | {:5.2} {:5.3} {:5.3} {:5.2} {:5.2} {:5.2} | {:5.2} {:5.2} {:5.2} | {:5.2} {:6.3} | {:5.2} {:5.1} | {} {} {} | {} {:4.1} {:.2} {:6.2} {} | {} {:4.1} {:5.1} {:.2} {:6.2} {:5.2} {} | {:.3} {:.2} {:.2} {:.2} | {} {:4.1} {:4.1} {:3} {:5.0} {:5.1} {:.2} {:.2} {:.2} {:.2}",
             m.dry_g, m.length_cm, m.branches, m.n_pct, m.p_pct, m.growth_pct_day,
             {
                 let mut v = doc.to_vec();
@@ -98,6 +104,8 @@ fn main() {
             w.sand_chem.buried_detritus_g.iter().sum::<f32>(),
             100.0 * on_sand(&w, w.ecology.algae_slice(reef_kernels::ecology::ALGAE_DIATOM)),
             100.0 * on_sand(&w, w.ecology.algae_slice(reef_kernels::ecology::ALGAE_CYANO)),
+            t.corals.alive, t.corals.height_cm, t.corals.width_cm, t.corals.branches, t.corals.area_cm2,
+            t.corals.skeleton_g, t.corals.calcification, t.corals.condition, t.corals.symbionts, t.corals.eaten_g,
         );
     }
     println!(

@@ -8,6 +8,7 @@ uniform float caustic_strength : hint_range(0.0, 2.0) = 0.95;
 uniform sampler2D grazed_glass : hint_default_black, filter_linear, repeat_disable;
 uniform float caustic_speed : hint_range(0.1, 3.0) = 0.85;
 
+#define FLUORESCENT
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/caustic_light.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
@@ -289,6 +290,7 @@ void fragment() {
 	}
 #endif
 	v_caustic = 1.0;
+	v_fluor = vec3(0.0);
 	if (overlay_mode) {
 		ALBEDO = v_color;
 		EMISSION = v_color * 0.16;
@@ -437,6 +439,12 @@ void fragment() {
 			float turf_strand = ridged_fbm3(wp * vec3(190.0, 95.0, 190.0) + vec3(0.0, n_macro * 3.0, 0.0));
 			float turf_clump = fbm3(wp * 42.0 + vec3(-4.1, 6.2, 2.5));
 			float turf_m = smoothstep(0.06, 0.42, eco_turf * (0.58 + 0.78 * turf_clump));
+			// Under UV: phycoerythrin of the coralline algae glows orange-red (~578 nm), chlorophyll
+			// of films and turf deep red (~680 nm)
+			float coralline = clamp(cov_burg * 0.6 + cov_purp + cov_pink, 0.0, 1.0) * cca_health;
+			v_fluor = coralline * vec3(0.040, 0.0055, 0.0002)
+				* (0.5 + 0.8 * cca_mottle) + clamp(turf_m + 0.6 * diat_m, 0.0, 1.0) * vec3(0.025, 0.0, 0.0005);
+			v_fluor *= micro_ao * mix(0.25, 1.0, cav);
 			vec3 turf_c = mix(vec3(0.014, 0.046, 0.007), vec3(0.058, 0.132, 0.018), turf_strand * 0.65 + h_bulb * 0.35);
 			base_albedo = mix(base_albedo, turf_c * mix(0.65, 1.15, overhang_ao), turf_m * 0.90);
 			rough = mix(rough, 0.94, turf_m);
@@ -582,6 +590,8 @@ void fragment() {
 			float bg_turf = smoothstep(0.06, 0.55, clamp(v_eco.g, 0.0, 1.0) * (0.65 + 0.70 * bg_n)) * grown;
 			base_albedo = mix(base_albedo, vec3(0.18, 0.12, 0.035), bg_diat * 0.42 * (1.0 - spot_mask * 0.6));
 			base_albedo = mix(base_albedo, vec3(0.05, 0.15, 0.025), bg_turf * 0.58 * (1.0 - spot_mask * 0.5));
+			v_fluor = spot_mask * cca_health * vec3(0.032, 0.0045, 0.0002) * (0.5 + 0.6 * beads)
+				+ max(bg_diat, bg_turf) * vec3(0.03, 0.0, 0.0006);
 			rough = mix(0.10, 0.74, max(spot_mask, max(bg_diat * 0.5, bg_turf * 0.8)));
 			bump_h = spot_mask * (0.45 + beads * 0.55 + rim_outer * 0.25);
 			bump_scale = 0.0032;

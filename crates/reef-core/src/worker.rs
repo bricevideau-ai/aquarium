@@ -40,6 +40,8 @@ pub enum Tweak {
     Urchins(usize),
     /// Number of black sea cucumbers.
     Cucumbers(usize),
+    /// Number of *Stylophora* colonies.
+    Corals(usize),
     /// Plant or take out the *Sargassum*.
     Sargassum(bool),
 }
@@ -52,6 +54,7 @@ impl Tweak {
             Tweak::CleanupCrew { trochus, cerith } => world.set_cleanup_crew(trochus, cerith),
             Tweak::Urchins(n) => world.set_urchins(n),
             Tweak::Cucumbers(n) => world.set_cucumbers(n),
+            Tweak::Corals(n) => world.set_corals(n),
             Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),
             Tweak::BackGlassCleaned(clean) => {

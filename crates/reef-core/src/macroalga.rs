@@ -507,6 +507,14 @@ impl MacroalgaState {
         eaten
     }
 
+    /// Ammonium, nitrate and phosphate the plants asked of water cell `bulk` this step (`mol`).
+    pub(crate) fn asked_of(&self, bulk: usize) -> [f32; 3] {
+        self.pending
+            .iter()
+            .filter(|c| c.bulk == bulk)
+            .fold([0.0; 3], |a, c| [a[0] + c.nh4, a[1] + c.no3, a[2] + c.po4])
+    }
+
     /// Add organic matter (feces, a dead animal) to what rots on the ground.
     pub fn add_litter(&mut self, m: Cnp, cell: u32) {
         self.litter.add(m);
@@ -1196,7 +1204,11 @@ fn temperature_factor(t: f32) -> f32 {
 }
 
 /// The bulk cell holding `p`, if it is open water.
-fn fluid_cell(flow: &FlowFieldCache, chem: &BulkChemState, p: [f32; 3]) -> Option<usize> {
+pub(crate) fn fluid_cell(
+    flow: &FlowFieldCache,
+    chem: &BulkChemState,
+    p: [f32; 3],
+) -> Option<usize> {
     let d = chem.bulk_dims;
     let (x, y, z) = d.world_to_clamped_cell(p);
     // Next to the rock the cell may be solid: use the first open one above
@@ -1206,7 +1218,7 @@ fn fluid_cell(flow: &FlowFieldCache, chem: &BulkChemState, p: [f32; 3]) -> Optio
 }
 
 /// Mean plus turbulent water speed at `p` (m/s).
-fn water_speed(flow: &FlowFieldCache, p: [f32; 3]) -> f32 {
+pub(crate) fn water_speed(flow: &FlowFieldCache, p: [f32; 3]) -> f32 {
     let (x, y, z) = flow.lbm_dims.world_to_clamped_cell(p);
     let i = flow.lbm_dims.idx(x, y, z);
     (flow.vel_mag[i].powi(2) + 2.0 * flow.tke_m2s2[i]).sqrt()

@@ -1,7 +1,7 @@
 //! Phase 3: Feeding, Shear-Driven Detritus Dynamics, 3-Guild Lower Algae Succession,
 //! Microfauna/Meiofauna Bioturbation, and Discrete Grazing Snails on the 2D Surface Patch Graph.
 
-use reef_kernels::chem::{SP_DIC, SP_DOC, SP_H2S, SP_NO3, SP_O2, SP_PO4, SP_TAN};
+use reef_kernels::chem::{SP_DIC, SP_DOC, SP_H2S, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::{
     bioturbation_diffusivity_m2_s, detritus_resuspension_per_day, detritus_settling_factor,
     eval_patch_algae_rates, DetritusParams, ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF, N_ALGAE_TYPES,
@@ -369,6 +369,14 @@ impl EcologyState {
         let (t, c) = walkable_masks(baked);
         self.trochus_walkable = t;
         self.cerith_walkable = c;
+    }
+
+    /// Keep snails off patches where something stands in the way (after [`Self::refresh_walkable`]).
+    pub(crate) fn block_patches(&mut self, blocked: &[bool]) {
+        for (i, _) in blocked.iter().enumerate().filter(|(_, b)| **b) {
+            self.trochus_walkable[i] = false;
+            self.cerith_walkable[i] = false;
+        }
     }
 
     /// Patches a snail species may crawl on (open, exposed surfaces).
@@ -760,6 +768,7 @@ impl EcologyState {
                         out_bulk_flux_mol[SP_O2 * n_bulk + bidx] -= d_dic;
                         out_bulk_flux_mol[SP_TAN * n_bulk + bidx] += d_tan;
                         out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] += d_po4;
+                        out_bulk_flux_mol[SP_TA * n_bulk + bidx] += d_tan - d_po4;
                     }
                 }
             }
@@ -848,6 +857,9 @@ impl EcologyState {
                 out_bulk_flux_mol[SP_O2 * n_bulk + bidx] -= d_dic;
                 out_bulk_flux_mol[SP_TAN * n_bulk + bidx] += d_tan;
                 out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] += d_po4;
+                // Ammonium comes out as NH3 and takes up a proton: +1 alkalinity per nitrogen,
+                // -1 per phosphorus (Wolf-Gladrow et al. 2007). Nitrification then costs 2.
+                out_bulk_flux_mol[SP_TA * n_bulk + bidx] += d_tan - d_po4;
             }
 
             // Reversible CaCO3-aragonite phosphate surface sorption (keeps lightly fed Jaubert
@@ -1009,6 +1021,7 @@ impl EcologyState {
                 let p_req = patch_biomass_growth_g * dp.mol_p_per_g * 0.70;
                 out_bulk_flux_mol[SP_NO3 * n_bulk + bidx] -= n_req;
                 out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] -= p_req;
+                out_bulk_flux_mol[SP_TA * n_bulk + bidx] += n_req + p_req;
             }
 
             // 2c. Epiphytic Microfauna (Copepods & Amphipods)
@@ -1226,6 +1239,8 @@ impl EcologyState {
                     out_bulk_flux_mol[SP_O2 * n_bulk + bidx] -= excrete_g * dp.mol_c_per_g;
                     out_bulk_flux_mol[SP_TAN * n_bulk + bidx] += excrete_g * dp.mol_n_per_g;
                     out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] += excrete_g * dp.mol_p_per_g;
+                    out_bulk_flux_mol[SP_TA * n_bulk + bidx] +=
+                        excrete_g * (dp.mol_n_per_g - dp.mol_p_per_g);
                     self.detritus_g_m2[p] = (self.detritus_g_m2[p] + fecal_g / area).min(25.0);
                 }
 

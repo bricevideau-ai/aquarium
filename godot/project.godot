@@ -25,6 +25,10 @@ section_plane={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 1)
 }
+fluor_excitation={
+"type": "float",
+"value": 0.0
+}
 water_motion_on={
 "type": "float",
 "value": 0.0
