@@ -1,18 +1,22 @@
-//! Corals that spread as a mat of heads or crust with polyps on top. The first of them is
-//! *Xenia umbellata*, a soft coral whose polyps open and close all day long ("pulsing Xenia").
+//! Corals that spread as a mat of heads or crust with polyps on top: *Xenia umbellata*, a soft
+//! coral whose polyps open and close all day long ("pulsing Xenia"), and *Briareum violaceum*, a
+//! purple crust under a lawn of long polyps.
 //!
 //! A head ([`Head`]) is a fleshy stalk with a crown of polyps; one that has grown large divides,
 //! and the new head settles next to it, so that a fragment becomes a mat that creeps over the rock
-//! and up the back glass. Heads of all species share the room and the light. What sets a species
-//! apart is in its [`Traits`]. Every step a head
+//! and up the back glass. A "head" of a crust ([`Form::Crust`]) is a pad of it as wide as a coin,
+//! and the pads close up into one skin. Heads of all species share the room and the light. What sets
+//! a species apart is in its [`Traits`]. Every step a head
 //! - photosynthesizes (its symbiotic algae) and breathes, in the light its neighbours leave it,
 //! - takes up dissolved organic carbon, ammonium, nitrate and phosphate, and a few particles,
 //! - beats its tentacles, if it is of a kind that does, which renews the water around them. How
 //!   fast depends on temperature, pH and how well it is; it photosynthesizes much less when it
 //!   cannot beat.
 //!
-//! None of them calcifies: *Xenia* needs neither calcium nor alkalinity, its tiny sclerites are left
-//! out. Plankton is not caught either, which *Xenia* hardly does.
+//! None of them builds a skeleton. *Xenia* needs neither calcium nor alkalinity, its tiny sclerites
+//! are left out. The crust of *Briareum* is packed with needles of calcite ([`Lime`]): each new polyp
+//! takes one calcium and two alkalinity for each mole of its share. Plankton is not caught, which
+//! *Xenia* hardly does; not known for *Briareum violaceum*.
 //! Carbon, nitrogen and phosphorus of the tissue are conserved exactly ([`MatCoralState::total`]).
 //!
 //! Sources for *Xenia*, on this species unless noted:
@@ -49,11 +53,31 @@ const MG_O2_H: f32 = 1.0e-3 / 32.0 / 3600.0;
 /// `umol/cm^2/h` in `mol/m^2/s`.
 const UMOL_CM2_H: f32 = 1.0e-2 / 3600.0;
 
+/// How the heads of a species are built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// A fleshy stalk with a crown of polyps.
+    Stalk,
+    /// A pad of a thin crust with polyps all over: `stalk_radius_m` is its radius, `stalk_m` how
+    /// thick it is.
+    Crust,
+}
+
+/// Needles of calcite (sclerites) in the flesh.
+#[derive(Clone, Copy, Debug)]
+pub struct Lime {
+    /// Share of one polyp and the crust around it (mol CaCO3).
+    pub mol_per_polyp: f32,
+    /// How fast new polyps come at an alkalinity (`mol/m^3`), relative to their best.
+    pub by_alkalinity: &'static [(f32, f32)],
+}
+
 /// What sets one species apart. A new one needs an entry in [`MatSpecies`], its numbers here and a
 /// polyp to draw (`reef_procgen::xenia` is the example).
 #[derive(Clone, Copy, Debug)]
 pub struct Traits {
     pub name: &'static str,
+    pub form: Form,
     /// Surface of one open polyp with its tentacles (m^2).
     pub polyp_area_m2: f32,
     /// Gross photosynthesis (`mol/m^2/s`) in saturating light of a coral used to
@@ -78,9 +102,11 @@ pub struct Traits {
     pub cold_c: f32,
     /// Polyps that beat, if they do.
     pub pulse: Option<Pulse>,
+    pub lime: Option<Lime>,
+    /// When it draws its polyps in, if it does.
+    pub hides: Option<Hides>,
     /// Radius and length of the stalk of a head with 50 polyps (m), the crown's radius relative to
-    /// the stalk's, and how far open polyps reach out of it (m). A coral that grows as a crust has
-    /// a stalk as short as the crust is thick.
+    /// the stalk's, and how far open polyps reach out of it (m).
     pub stalk_radius_m: f32,
     pub stalk_m: f32,
     pub crown: f32,
@@ -94,6 +120,20 @@ pub struct Traits {
     pub loose_per_day: f32,
     /// It does not settle where less light than this arrives at midday (`umol/m^2/s`).
     pub dim_par: f32,
+}
+
+/// Polyps that disappear into the crust. How far they are out is one number, from 0 (closed, only
+/// bumps on the crust) over short stars to 1 (long strings), see [`Head::reaching`].
+#[derive(Clone, Copy, Debug)]
+pub struct Hides {
+    /// How far they come out by condition.
+    pub by_condition: &'static [(f32, f32)],
+    /// A colony sheds its skin once in so many days, stays shut for some and then opens slowly (d).
+    pub sheds_every: f32,
+    pub sheds_for: f32,
+    pub reopens_in: f32,
+    /// Animals closer than this to the polyps make them hide (m).
+    pub shy_m: f32,
 }
 
 /// Beat of the polyps.
@@ -111,6 +151,7 @@ pub struct Pulse {
 /// *Xenia umbellata*; sources at the top of this file.
 const XENIA: Traits = Traits {
     name: "Xenia",
+    form: Form::Stalk,
     polyp_area_m2: 1.15e-4,
     // Gives the measured 74 mg O2 at 115 umol/m^2/s
     pmax: 87.0 * MG_O2_H,
@@ -159,6 +200,8 @@ const XENIA: Traits = Traits {
         by_condition: &[(0.2, 0.0), (0.6, 0.54), (0.95, 1.0)],
         at_rest: [1.0 / 7.11, 1.0 / 2.06],
     }),
+    lime: None,
+    hides: None,
     stalk_radius_m: 0.0062,
     stalk_m: 0.022,
     crown: 1.45,
@@ -171,18 +214,79 @@ const XENIA: Traits = Traits {
     dim_par: 45.0,
 };
 
+/// *Briareum violaceum*; sources at the top of this file. No rates have been published for it.
+const BRIAREUM: Traits = Traits {
+    name: "Briareum",
+    form: Form::Crust,
+    // Eight arms half stretched (7 mm long, 0.5 mm wide), and 13 mm^2 of crust
+    polyp_area_m2: 1.05e-4,
+    // Assumed: gross per surface near that of Xenia, less respiration without the beat, and enough
+    // left over for the growth below
+    pmax: 100.0 * MG_O2_H,
+    resp: 22.0 * MG_O2_H,
+    ik_ref: 110.0,
+    ik_range: [40.0, 260.0],
+    // Assumed, like Xenia
+    tissue: Cnp {
+        c: 0.32,
+        n: 0.32 / 8.0,
+        p: 0.32 / 180.0,
+    },
+    // A patch then gets ~2.5 cm wider a month, as in a good tank
+    budding_per_day: 0.080,
+    // Assumed, like Xenia's; organic carbon a third of it
+    uptake: [
+        (0.012 * UMOL_CM2_H, 4.0e-3),
+        (0.010 * UMOL_CM2_H, 3.0e-3),
+        (0.0008 * UMOL_CM2_H, 0.8e-3),
+        (0.7e-7, 0.10),
+    ],
+    clearance: 9.0e-7,
+    // Assumed
+    hot_c: 30.5,
+    cold_c: 18.0,
+    pulse: None,
+    lime: Some(Lime {
+        // ~0.05 g/cm^2 of crust (assumed) and 7.5 polyps on each cm^2
+        mol_per_polyp: 6.7e-5,
+        // Said to slow down below 3 meq/l; how much is assumed
+        by_alkalinity: &[(0.5, 0.0), (1.5, 0.5), (3.0, 1.0)],
+    }),
+    // It closes at night, when touched and while it sheds, for days, and comes out less the worse
+    // it feels (kept in tanks; the numbers are assumed)
+    hides: Some(Hides {
+        by_condition: &[(0.35, 0.0), (0.60, 0.35), (0.78, 0.65), (0.92, 1.0)],
+        sheds_every: 60.0,
+        sheds_for: 4.0,
+        reopens_in: 3.0,
+        shy_m: 0.015,
+    }),
+    stalk_radius_m: 0.0150,
+    stalk_m: 0.0025,
+    crown: 1.0,
+    reach_m: 0.008,
+    // A pad of 26 polyps is ~2.3 cm wide; its rim gives the next one
+    divides_at: [20.0, 32.0],
+    most_polyps: 44.0,
+    spacing_m: [0.015, 0.027],
+    loose_per_day: 0.0005,
+    dim_par: 30.0,
+};
+
 /// The corals that grow this way. Append new ones: saves hold the number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MatSpecies {
     Xenia,
+    Briareum,
 }
 
 impl MatSpecies {
-    pub const ALL: [MatSpecies; 1] = [MatSpecies::Xenia];
+    pub const ALL: [MatSpecies; 2] = [MatSpecies::Xenia, MatSpecies::Briareum];
 
     pub const fn traits(self) -> &'static Traits {
         match self {
             MatSpecies::Xenia => &XENIA,
+            MatSpecies::Briareum => &BRIAREUM,
         }
     }
 }
@@ -208,7 +312,7 @@ const DAUGHTER: f32 = 0.35;
 const LOOSE_POLYPS: f32 = 8.0;
 /// Fragments of each species, and heads of all of them.
 pub const MAX_FOUNDERS: usize = 4;
-pub const MAX_HEADS: usize = 240;
+pub const MAX_HEADS: usize = 400;
 /// Shade, room and new heads are worked out this often (s).
 const REFRESH_S: f32 = 86_400.0;
 
@@ -217,6 +321,8 @@ const REFRESH_S: f32 = 86_400.0;
 pub struct MatCoralConfig {
     /// Fragments of *Xenia umbellata* put in at the start.
     pub xenia: usize,
+    /// Fragments of *Briareum violaceum* put in at the start.
+    pub briareum: usize,
     /// Polyps on each fragment.
     pub polyps: f32,
 }
@@ -225,6 +331,7 @@ impl MatCoralConfig {
     pub fn fragments(&mut self, species: MatSpecies) -> &mut usize {
         match species {
             MatSpecies::Xenia => &mut self.xenia,
+            MatSpecies::Briareum => &mut self.briareum,
         }
     }
 }
@@ -233,6 +340,7 @@ impl Default for MatCoralConfig {
     fn default() -> Self {
         Self {
             xenia: 0,
+            briareum: 0,
             polyps: 25.0,
         }
     }
@@ -276,7 +384,10 @@ impl Head {
 
     /// Length of the stalk up to the crown (m).
     pub fn stalk_m(&self) -> f32 {
-        self.traits().stalk_m * (self.polyps / 50.0).powf(0.33)
+        match self.traits().form {
+            Form::Stalk => self.traits().stalk_m * (self.polyps / 50.0).powf(0.33),
+            Form::Crust => self.traits().stalk_m,
+        }
     }
 
     /// Radius of the crown with its polyps open (m).
@@ -287,7 +398,10 @@ impl Head {
     /// Way the stalk points: off the surface and up to the light.
     pub fn axis(&self) -> [f32; 3] {
         let n = self.normal;
-        normalize([0.55 * n[0], 0.55 * n[1] + 0.6, 0.55 * n[2]])
+        match self.traits().form {
+            Form::Stalk => normalize([0.55 * n[0], 0.55 * n[1] + 0.6, 0.55 * n[2]]),
+            Form::Crust => n,
+        }
     }
 
     /// Middle of the crown.
@@ -301,6 +415,35 @@ impl Head {
         let (a, t) = (self.area_m2().max(1e-9) as f64, &self.tissue);
         let full = self.traits().tissue;
         ((t.c / full.c).min(t.n / full.n).min(t.p / full.p) / a) as f32
+    }
+
+    /// How far its polyps are out of the crust now, 0 (closed) to 1 (fully extended): the worse it
+    /// feels the less, and not at night, while it sheds, or with an animal upon it. `light` is
+    /// relative to midday, `animal_m` how far the nearest one is from its rim. Only for looks: what
+    /// it takes up follows light and condition alone.
+    pub fn reaching(&self, day: f64, light: f32, animal_m: f32) -> f32 {
+        let Some(t) = &self.traits().hides else {
+            return 1.0;
+        };
+        let rise = |a: f32, b: f32, x: f32| {
+            let x = ((x - a) / (b - a)).clamp(0.0, 1.0);
+            x * x * (3.0 - 2.0 * x)
+        };
+        let feels = curve(self.condition().min(self.symbionts), t.by_condition);
+        // All that grew from one fragment sheds together, within half a day. A new one waits
+        let share = |k: u32| (hash_u32(k) >> 8) as f32 / (1u32 << 24) as f32;
+        let phase = 0.35 + 0.6 * share(self.founder as u32 + 77);
+        let day = day as f32 + 0.5 * share(self.seed) + phase * t.sheds_every;
+        let since = day.rem_euclid(t.sheds_every);
+        let shut = t.sheds_for;
+        let shed = (1.0 - rise(0.0, 1.0, since)).max(rise(shut, shut + t.reopens_in, since));
+        feels * shed * rise(0.15, 0.35, light) * rise(0.0, t.shy_m, animal_m)
+    }
+
+    /// Calcite in its flesh (`mol CaCO3`).
+    pub fn lime_mol(&self) -> f64 {
+        let each = self.traits().lime.as_ref().map_or(0.0, |l| l.mol_per_polyp);
+        each as f64 * self.polyps as f64
     }
 
     fn random(&mut self) -> f32 {
@@ -359,6 +502,8 @@ pub struct MatCoralTelemetry {
     pub divisions: u32,
     pub died: u32,
     pub doc_mmol: f32,
+    /// Calcite in its flesh (g).
+    pub lime_g: f32,
 }
 
 /// What a new head has to keep clear of.
@@ -512,9 +657,13 @@ impl MatCoralState {
         heads().map(|h| h.beats * h.polyps).sum::<f32>() / polyps.max(1e-6)
     }
 
-    /// State of one species; ground covered, divisions, deaths and carbon are those of all.
+    /// State of one species; divisions, deaths and carbon are those of all.
     pub fn telemetry(&self, species: MatSpecies, baked: &BakedAquascape) -> MatCoralTelemetry {
         let heads = || self.heads.iter().filter(|h| h.species == species);
+        if heads().next().is_none() {
+            return MatCoralTelemetry::default();
+        }
+        let alone = self.heads.iter().all(|h| h.species == species);
         let polyps: f32 = heads().map(|h| h.polyps).sum();
         let mean = |f: fn(&Head) -> f32| {
             heads().map(|h| f(h) * h.polyps).sum::<f32>() / polyps.max(1e-6) + 0.0
@@ -525,9 +674,11 @@ impl MatCoralState {
             cover_cm2: self
                 .patch_light
                 .iter()
-                .zip(&baked.patches.area_m2)
-                .filter(|(l, _)| **l < 0.6)
-                .map(|(_, a)| a * 1e4)
+                .enumerate()
+                .filter(|(i, l)| {
+                    **l < 0.6 && (alone || self.nearest(place(baked, *i)) == Some(species))
+                })
+                .map(|(i, _)| baked.patches.area_m2[i] * 1e4)
                 .sum(),
             beats: self.beats(species),
             condition: mean(Head::condition),
@@ -535,7 +686,15 @@ impl MatCoralState {
             divisions: self.divisions,
             died: self.died,
             doc_mmol: self.doc_mol as f32 * 1e3,
+            lime_g: heads().map(Head::lime_mol).sum::<f64>() as f32 * 100.09,
         }
+    }
+
+    /// Species of the head nearest to a point.
+    fn nearest(&self, q: [f32; 3]) -> Option<MatSpecies> {
+        let away = |h: &&Head| dist(h.anchor, q);
+        let near = self.heads.iter().min_by(|a, b| away(a).total_cmp(&away(b)));
+        near.map(|h| h.species)
     }
 
     /// The light field below the crowns, or `None` when there are none.
@@ -727,8 +886,17 @@ impl MatCoralState {
             let thriving = ((state - THIN) / (GROWS - THIN)).clamp(0.0, 1.0);
             let crowded = (1.0 - (h.polyps / t.most_polyps).powi(4)).max(0.0);
             let hunger = ((HUNGRY - state) / HUNGRY).clamp(0.0, 1.0);
-            h.polyps *=
-                ((t.budding_per_day * thriving * crowded - RESORB_PER_DAY * hunger) * days).exp();
+            let lime = t.lime.as_ref();
+            let hard = lime.map_or(1.0, |l| curve(conc(SP_TA), l.by_alkalinity));
+            let before = h.polyps;
+            h.polyps *= ((t.budding_per_day * thriving * crowded * hard - RESORB_PER_DAY * hunger)
+                * days)
+                .exp();
+            // The needles of polyps drawn in dissolve again
+            let laid = lime.map_or(0.0, |l| l.mol_per_polyp) * (h.polyps - before);
+            flux[SP_CA * nb + i] -= laid;
+            flux[SP_DIC * nb + i] -= laid;
+            flux[SP_TA * nb + i] -= 2.0 * laid;
         }
 
         // Too few polyps left: what remains rots
@@ -741,6 +909,11 @@ impl MatCoralState {
             let h = self.heads.remove(k);
             let home = tank.baked.patches.bulk_cell_idx[h.patch];
             tank.macroalga.add_litter(h.tissue, home);
+            // Its needles, of the most soluble kind of lime, dissolve
+            let left = h.lime_mol() as f32;
+            flux[SP_CA * nb + home as usize] += left;
+            flux[SP_DIC * nb + home as usize] += left;
+            flux[SP_TA * nb + home as usize] += 2.0 * left;
             self.gained.add(h.tissue.scaled(-1.0));
             self.died += 1;
             // The nutrients it asked for are still taken: its neighbours get them

@@ -250,7 +250,7 @@ impl ReefController {
         coralvis::colonies(self.sim.view.as_ref())
     }
 
-    /// Put fragments of a mat coral (0 = *Xenia*, see `MatSpecies`) on the rock, or take the last
+    /// Put fragments of a mat coral (0 = *Xenia*, 1 = *Briareum*, see `MatSpecies`) on the rock, or take the last
     /// ones out with all that has grown from them.
     #[func]
     fn set_mat_coral(&mut self, species: i64, count: i32) -> GString {
@@ -270,6 +270,21 @@ impl ReefController {
     #[func]
     fn mat_coral_heads(&self) -> VarDictionary {
         matvis::heads(self.sim.view.as_ref())
+    }
+
+    /// How far the polyps of each head that can draw them in are out (0 to 1), by `seed`, in `light`
+    /// relative to midday.
+    #[func]
+    fn mat_coral_reach(&self, light: f32) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        for w in self.sim.view.iter() {
+            for h in &w.mat_corals.heads {
+                if h.traits().hides.is_some() {
+                    d.set(h.seed as i64, w.polyps_reach(h, light));
+                }
+            }
+        }
+        d
     }
 
     /// Meshes and state of one head (see `matvis::head`); `polyps` holds what
@@ -2323,6 +2338,20 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     } else {
         String::new()
     };
+    let q = &wt.briareum;
+    let briareum = if q.heads > 0 {
+        format!(
+            "\nBriareum: {} pads, {:.0} polyps over {:.0} cm2 | {:.1} g of lime | condition {:.0}%, symbionts {:.0}%",
+            q.heads,
+            q.polyps,
+            q.cover_cm2,
+            q.lime_g,
+            q.condition * 100.0,
+            q.symbionts * 100.0,
+        )
+    } else {
+        String::new()
+    };
     let q = &wt.cucumbers;
     let cucumbers = if q.alive > 0 {
         format!(
@@ -2337,7 +2366,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         String::new()
     };
     let s = format!(
-        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}T+{}C{}{}{}{}{}",
+        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}T+{}C{}{}{}{}{}{}",
         t.sim_time_s / 86_400.0,
         t.hour_of_day,
         t.mean_water_temp_c,
@@ -2372,6 +2401,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         cucumbers,
         corals,
         xenia,
+        briareum,
     );
     GString::from(&s)
 }

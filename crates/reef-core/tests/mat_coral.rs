@@ -1,5 +1,6 @@
-//! Mat corals, with pulsing *Xenia*: atoms and charge kept, a mat that spreads over the rock without touching the
-//! calcium, and what slows its beat and starves it.
+//! Mat corals: atoms and charge kept; *Xenia*, a mat that spreads over the rock without touching the
+//! calcium, and what slows its beat and starves it; *Briareum*, a crust that creeps outwards and needs
+//! alkalinity for the lime in it.
 
 use reef_core::coral::ReefSite;
 use reef_core::mat_coral::MatSpecies;
@@ -73,8 +74,12 @@ fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 #[test]
 fn it_keeps_atoms_and_charge() {
+    MatSpecies::ALL.into_iter().for_each(keeps_atoms_and_charge);
+}
+
+fn keeps_atoms_and_charge(species: MatSpecies) {
     let mut w = fast_world();
-    w.set_mat_coral(MatSpecies::Xenia, 2);
+    w.set_mat_coral(species, 2);
     set(&mut w, SP_NO3, 0.01);
     set(&mut w, SP_TAN, 0.001);
     set(&mut w, SP_DOC, 0.1);
@@ -86,22 +91,26 @@ fn it_keeps_atoms_and_charge() {
             .map(|(g, a)| (g * a) as f64)
             .sum()
     };
-    let (held, floor) = (w.mat_corals.total(), detritus(&w));
+    let lime = |w: &ReefWorld| -> f64 { w.mat_corals.heads.iter().map(|h| h.lime_mol()).sum() };
+    let (held, floor, hard) = (w.mat_corals.total(), detritus(&w), lime(&w));
     let water = live(&mut w, 20, 0.01);
     let now = w.mat_corals.total();
     let eaten = w.mat_corals.eaten_g - (detritus(&w) - floor);
     let p = w.ecology.detritus_params;
     assert!(eaten > 0.0 && w.mat_corals.doc_mol > 0.0);
 
-    let c = eaten * p.mol_c_per_g as f64 - water[SP_DIC] - water[SP_DOC];
+    let laid = lime(&w) - hard;
+    assert_eq!(laid > 0.0, species == MatSpecies::Briareum);
+    let c = eaten * p.mol_c_per_g as f64 - water[SP_DIC] - water[SP_DOC] - laid;
     assert!((now.c - held.c - c).abs() < 0.01 * held.c, "C {c:.3e}");
     let n = eaten * p.mol_n_per_g as f64 - water[SP_TAN] - water[SP_NO3];
     assert!((now.n - held.n - n).abs() < 0.01 * held.n, "N {n:.3e}");
     let ph = eaten * p.mol_p_per_g as f64 - water[SP_PO4];
     assert!((now.p - held.p - ph).abs() < 0.01 * held.p, "P {ph:.3e}");
-    // No calcium, and alkalinity only for the nutrients (the last hour of that is still owed)
-    assert_eq!(water[SP_CA], 0.0);
-    let ta = water[SP_TAN] - water[SP_NO3] - water[SP_PO4];
+    // Calcium only for lime, and alkalinity for that and the nutrients (the last hour of that is
+    // still owed)
+    assert!((water[SP_CA] + laid).abs() < 1e-3 * laid + 1e-12);
+    let ta = water[SP_TAN] - water[SP_NO3] - water[SP_PO4] - 2.0 * laid;
     assert!(
         (water[SP_TA] - ta).abs() < 0.02 * ta.abs(),
         "{} {ta}",
@@ -141,6 +150,71 @@ fn a_fragment_becomes_a_mat() {
     let on = w.mat_corals.blocked.iter().filter(|b| **b).count();
     assert!(on >= t.heads, "{on} patches under {} stalks", t.heads);
     assert!(w.mat_corals.patch_light.iter().any(|l| *l < 0.3));
+}
+
+#[test]
+fn briareum_creeps_over_the_rock_unless_alkalinity_runs_out() {
+    // Farthest rim (m) after two months, and the lime in the crust (g)
+    let crust = |alkalinity: f32| {
+        let mut w = fast_world();
+        w.set_mat_coral(MatSpecies::Briareum, 1);
+        let from = w.mat_corals.heads[0].anchor;
+        let rim = |w: &ReefWorld| {
+            let far = |h: &reef_core::mat_coral::Head| dist(h.anchor, from) + h.stalk_radius_m();
+            w.mat_corals.heads.iter().map(far).fold(0.0, f32::max)
+        };
+        let start = rim(&w);
+        set(&mut w, SP_NO3, 0.05);
+        set(&mut w, SP_PO4, 0.001);
+        set(&mut w, SP_DOC, 0.1);
+        set(&mut w, SP_TA, alkalinity);
+        live(&mut w, 60, 0.02);
+        let t = w.mat_corals.telemetry(MatSpecies::Briareum, &w.baked);
+        assert!(t.beats == 0.0 && t.divisions as usize == t.heads - 1);
+        (rim(&w) - start, t.lime_g, t.polyps)
+    };
+    let (creep, lime, polyps) = crust(2.4);
+    // Kept in tanks a patch gets some 2.5 cm wider a month
+    assert!((0.018..0.045).contains(&creep), "{creep} m in 60 days");
+    assert!(lime > 0.3 && polyps > 60.0, "{lime} g, {polyps} polyps");
+    let (slow, less, _) = crust(0.8);
+    assert!(
+        slow < 0.6 * creep && less < 0.5 * lime,
+        "{slow} m, {less} g"
+    );
+}
+
+#[test]
+fn briareum_hides_at_night_when_touched_when_ill_and_while_it_sheds() {
+    let mut w = fast_world();
+    w.set_mat_coral(MatSpecies::Briareum, 1);
+    let mut h = w.mat_corals.heads[0].clone();
+    assert!(h.reaching(0.0, 1.0, 1.0) > 0.99);
+    assert_eq!(h.reaching(0.0, 0.05, 1.0), 0.0);
+    assert_eq!(h.reaching(0.0, 1.0, 0.0), 0.0);
+    // Two months, by the hour: shut for some days, open for most, and never in a leap
+    let days: Vec<f32> = (0..60 * 24)
+        .map(|t| h.reaching(t as f64 / 24.0, 1.0, 1.0))
+        .collect();
+    let part = |f: &dyn Fn(f32) -> bool| days.iter().filter(|r| f(**r)).count() as f32 / 24.0;
+    assert!((2.5..4.5).contains(&part(&|r| r < 0.05)));
+    assert!(part(&|r| r > 0.95) > 50.0);
+    assert!(days.windows(2).all(|d| (d[1] - d[0]).abs() < 0.08));
+    // Hunger draws it in step by step
+    let mut last = 1.1;
+    for _ in 0..6 {
+        let now = h.reaching(0.0, 1.0, 1.0);
+        assert!(now < last || last == 0.0, "{now} after {last}");
+        last = now;
+        h.tissue = h.tissue.scaled(0.84);
+    }
+    assert!(last < 0.2);
+    // A snail upon it
+    let light = 1.0;
+    let far = w.polyps_reach(&w.mat_corals.heads[0], light);
+    let at = w.mat_corals.heads[0].anchor;
+    w.ecology.snails[0].pos = at;
+    assert!(w.polyps_reach(&w.mat_corals.heads[0], light) < 0.01 && far >= 0.0);
 }
 
 #[test]

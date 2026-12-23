@@ -33,6 +33,7 @@ pub struct WorldTelemetry {
     pub cucumbers: CucumberTelemetry,
     pub corals: CoralTelemetry,
     pub xenia: MatCoralTelemetry,
+    pub briareum: MatCoralTelemetry,
 }
 
 #[derive(Clone, Debug)]
@@ -54,7 +55,7 @@ pub struct ReefWorld {
     pub cucumbers: CucumberState,
     /// Colonies of *Stylophora pistillata*.
     pub corals: CoralState,
-    /// Corals that grow as mats: pulsing *Xenia* so far.
+    /// Corals that grow as mats: pulsing *Xenia* and *Briareum*.
     pub mat_corals: MatCoralState,
     /// Live granular sand surface (bed load, creep, avalanches, digging, wall layers).
     pub sand: SandSurface,
@@ -261,6 +262,22 @@ impl ReefWorld {
         self.mat_corals
             .clear_around(&self.corals.obstacles(), &self.baked);
         self.make_room_for_corals();
+    }
+
+    /// How far the polyps of a mat coral's head are out now ([`mat_coral::Head::reaching`]), in
+    /// `light` relative to midday.
+    pub fn polyps_reach(&self, head: &crate::mat_coral::Head, light: f32) -> f32 {
+        let snails = self.ecology.snails.iter().filter(|s| s.alive);
+        let snails = snails.map(|s| (s.pos, 0.006 * s.shell_scale));
+        let urchins = self.urchins.urchins.iter();
+        let near = snails
+            .chain(urchins.map(|u| (u.pos, u.diameter_m)))
+            .map(|(p, r)| {
+                let d: f32 = (0..3).map(|k| (p[k] - head.anchor[k]).powi(2)).sum();
+                d.sqrt() - r - head.stalk_radius_m()
+            })
+            .fold(f32::MAX, f32::min);
+        head.reaching(self.sim_days(), light, near)
     }
 
     /// Put fragments of a mat coral on the rock, or take the last ones out with all that has
@@ -605,6 +622,7 @@ impl ReefWorld {
             cucumbers: self.cucumbers.telemetry(self.sand.porosity),
             corals: self.corals.telemetry(),
             xenia: self.mat_corals.telemetry(MatSpecies::Xenia, &self.baked),
+            briareum: self.mat_corals.telemetry(MatSpecies::Briareum, &self.baked),
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Render mesh of a head of a mat-forming coral (`reef_core::mat_coral`): its fleshy stalk with a
-//! domed crown, and where the polyps sit on it. The polyps themselves are drawn per species, see
-//! [`crate::xenia`].
+//! domed crown, or a pad of crust, and where the polyps sit on it. The polyps themselves are drawn
+//! per species, see [`crate::polyp`].
 //!
 //! Vertex channels: `uv` = ([`PART_STALK`], height 0..1), `uv2` = (angle / turn, 0).
 
@@ -184,9 +184,192 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
     (m, polyps)
 }
 
+/// A pad of crust `shape.length` thick and `shape.radius` wide that follows the rock, and the polyps
+/// on it. Its thin rim ends inside the rock or the next pad, so that pads make one lumpy skin.
+/// `rock` is the distance to the rock (m); on glass (far from any rock) the pad is flat.
+pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh, Vec<Polyp>) {
+    const SIDES: usize = 30;
+    const RINGS: usize = 11;
+    let rand = |k: i32| hash_f32(hash3(k, 23, 7, shape.seed));
+    let on_rock = rock(shape.anchor).abs() < 0.010;
+    let (u, v) = frame(shape.normal);
+    // The rim is not round: where `turn` points, relative to `radius`
+    let rim = |turn: f32| {
+        let a = turn * TAU;
+        1.0 + 0.10 * (2.0 * a + TAU * rand(1)).sin()
+            + 0.07 * (3.0 * a + TAU * rand(2)).sin()
+            + 0.04 * (7.0 * a + TAU * rand(3)).sin()
+    };
+    // The way out of the rock, skimming over its finest pits; `was` where there is none
+    let out_of = |p: [f32; 3], was: [f32; 3]| -> [f32; 3] {
+        let d = |k: usize| {
+            let (mut a, mut b) = (p, p);
+            a[k] += 0.0015;
+            b[k] -= 0.0015;
+            rock(a) - rock(b)
+        };
+        let g = [d(0), d(1), d(2)];
+        if length(g) < 1e-7 {
+            return was;
+        }
+        normalize(add(normalize(g), scale3(was, 0.6)))
+    };
+    let onto = |mut p: [f32; 3], n: [f32; 3]| {
+        // The distance to a rough rock grows up to twice as fast as the way
+        for _ in 0..6 {
+            p = sub(p, scale3(n, (0.6 * rock(p)).clamp(-0.002, 0.002)));
+        }
+        p
+    };
+    // Rings lie closer at the rim, where it curves down
+    let ring = |i: usize| (i as f32 / RINGS as f32).powf(0.8);
+    // Creep outwards from the middle along the rock, whichever way it turns
+    let w = SIDES + 1;
+    let mut ground = vec![([0.0; 3], shape.normal); (RINGS + 1) * w];
+    let middle = if on_rock {
+        (
+            onto(shape.anchor, shape.normal),
+            out_of(shape.anchor, shape.normal),
+        )
+    } else {
+        (shape.anchor, shape.normal)
+    };
+    for j in 0..w {
+        ground[j] = middle;
+        let turn = (j % SIDES) as f32 / SIDES as f32;
+        let (sin, cos) = (turn * TAU).sin_cos();
+        let mut way = add(scale3(u, cos), scale3(v, sin));
+        let (mut p, mut n) = middle;
+        for i in 1..=RINGS {
+            let step = 0.5 * (ring(i) - ring(i - 1)) * rim(turn) * shape.radius;
+            for _ in 0..2 {
+                if on_rock {
+                    way = normalize(sub(way, scale3(n, dot(way, n))));
+                }
+                p = add(p, scale3(way, step));
+                if on_rock {
+                    n = out_of(p, n);
+                    p = onto(p, n);
+                }
+            }
+            ground[i * w + j] = (p, n);
+        }
+    }
+    // Thick in the middle, gone at the rim
+    let thick = |f: f32, turn: f32| -> f32 {
+        let a = turn * TAU;
+        let lumps = 0.12 * (5.0 * f + 2.0 * a + TAU * rand(4)).sin()
+            + 0.10 * (9.0 * f - 3.0 * a + TAU * rand(5)).sin();
+        shape.length * ((1.0 - f.powi(4)).max(0.0).sqrt() * (1.0 + lumps * f) - 0.30 * f.powi(6))
+    };
+
+    let mut m = ProcMesh::default();
+    for i in 0..=RINGS {
+        let f = ring(i);
+        for j in 0..w {
+            let turn = j as f32 / SIDES as f32;
+            let (p, n) = ground[i * w + j];
+            let p = add(p, scale3(n, thick(f, turn)));
+            m.push_vertex(p, n, [PART_STALK, 1.0 - f], [turn, 0.0], [1.0; 4]);
+        }
+    }
+    for i in 1..=RINGS {
+        for j in 0..w {
+            let at = |i: usize, j: usize| m.positions[i * w + j % SIDES];
+            let dr = sub(at((i + 1).min(RINGS), j), at(i - 1, j));
+            let dt = sub(at(i, j + 1), at(i, j + SIDES - 1));
+            let n = normalize(cross(dr, dt));
+            let up = ground[i * w + j].1;
+            // Where the rock folds it onto itself, the way out of the rock
+            m.normals[i * w + j] = normalize(add(n, scale3(up, 0.4)));
+            if dot(n, up) < 0.0 {
+                m.normals[i * w + j] = up;
+            }
+        }
+    }
+    for i in 0..RINGS as u32 {
+        for j in 0..SIDES as u32 {
+            let w = w as u32;
+            let q = i * w + j;
+            m.push_tri_oriented(q, q + 1, q + w + 1);
+            m.push_tri_oriented(q, q + w + 1, q + w);
+        }
+    }
+
+    let count = shape.polyps.max(1);
+    let polyps = (0..count)
+        .map(|i| {
+            let r = |k: i32| hash_f32(hash3(i as i32, k, 57, shape.seed));
+            let f = 0.90 * ((i as f32 + 0.5) / count as f32).sqrt();
+            let turn = (i as f32 * 0.381_966 + 0.05 * (r(1) - 0.5) + rand(6)).fract();
+            let f = (f + 0.07 * (r(2) - 0.5)).clamp(0.02, 0.92);
+            // Between the four vertices around it
+            let (a, b) = (f.powf(1.25) * RINGS as f32, turn * SIDES as f32);
+            let (i, j) = ((a as usize).min(RINGS - 1), (b as usize).min(SIDES - 1));
+            let (a, b) = (a - i as f32, b - j as f32);
+            let mix = |of: &[[f32; 3]]| {
+                let q = i * w + j;
+                let row = |q: usize| add(scale3(of[q], 1.0 - b), scale3(of[q + 1], b));
+                add(scale3(row(q), 1.0 - a), scale3(row(q + w), a))
+            };
+            let up = normalize(mix(&m.normals));
+            // Off the crust and up to the light, no two alike
+            let look = normalize(add(
+                add(up, [0.0, 0.45, 0.0]),
+                [0.30 * (r(3) - 0.5), 0.0, 0.30 * (r(4) - 0.5)],
+            ));
+            Polyp {
+                pos: sub(mix(&m.positions), scale3(up, 0.0004)),
+                normal: look,
+                // The young ones stand at the rim
+                size: lerp(1.05, 0.78, f * f) * (0.80 + 0.36 * r(5)),
+                height: 1.0,
+                random: r(6),
+            }
+        })
+        .collect();
+    (m, polyps)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crust_hugs_the_rock_with_polyps_on_it() {
+        let shape = HeadShape {
+            seed: 5,
+            anchor: [0.0, 0.1, 0.0],
+            normal: [0.0, 1.0, 0.0],
+            axis: [0.0, 1.0, 0.0],
+            radius: 0.0115,
+            length: 0.0025,
+            crown: 1.0,
+            polyps: 26,
+        };
+        // A boulder, and the back glass
+        let ball = |p: [f32; 3]| length(sub(p, [0.0, 0.05, 0.0])) - 0.05;
+        let glass = |_: [f32; 3]| 1.0;
+        let rocks: [&dyn Fn([f32; 3]) -> f32; 2] = [&ball, &glass];
+        for (k, rock) in rocks.into_iter().enumerate() {
+            let (m, polyps) = crust_mesh(&shape, rock);
+            m.validate().unwrap();
+            let above = |p: [f32; 3]| if k == 0 { ball(p) } else { p[1] - 0.1 };
+            for p in &m.positions {
+                assert!((-0.0012..0.0034).contains(&above(*p)), "{}", above(*p));
+            }
+            // The rim is sunk, so that no edge shows
+            let n = m.vertex_count();
+            assert!(m.positions[n - 31..].iter().all(|p| above(*p) < 0.0));
+            assert_eq!(polyps.len(), 26);
+            for (i, a) in polyps.iter().enumerate() {
+                assert!((0.0005..0.0034).contains(&above(a.pos)), "{}", above(a.pos));
+                for b in &polyps[..i] {
+                    assert!(length(sub(a.pos, b.pos)) > 0.0012);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_leaning_stalk_is_not_twisted() {
