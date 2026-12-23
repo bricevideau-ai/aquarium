@@ -1,11 +1,12 @@
-//! Pulsing *Xenia* for the viewer: a stalk per head, and its polyps.
+//! Corals that grow as mats (*Xenia* so far) for the viewer: a stalk per head, and its polyps.
 
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
-use reef_core::xenia::Head;
+use reef_core::mat_coral::{Head, MatSpecies};
 use reef_core::ReefWorld;
-use reef_procgen::xenia::{head_mesh, polyp_mesh, HeadShape, Polyp};
+use reef_procgen::mat_coral::{head_mesh, HeadShape, Polyp};
+use reef_procgen::xenia;
 
 /// Changes when a head should be drawn again: 4% in polyps, 10% in colour.
 fn revision(h: &Head) -> i64 {
@@ -15,13 +16,17 @@ fn revision(h: &Head) -> i64 {
 
 pub fn heads(world: Option<&ReefWorld>) -> VarDictionary {
     let mut d = VarDictionary::new();
-    for h in world.iter().flat_map(|w| &w.xenia.heads) {
+    for h in world.iter().flat_map(|w| &w.mat_corals.heads) {
         d.set(h.seed as i64, revision(h));
     }
     d
 }
 
-pub fn polyp_meshes() -> VarArray {
+/// One polyp of a species, from coarse to fine.
+pub fn polyp_meshes(species: MatSpecies) -> VarArray {
+    let polyp_mesh = match species {
+        MatSpecies::Xenia => xenia::polyp_mesh,
+    };
     (0..3)
         .map(|detail| {
             let mut mesh = ArrayMesh::new_gd();
@@ -58,13 +63,13 @@ fn multimesh(list: &[Polyp], mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
     mm
 }
 
-/// `mesh` (the stalk), `polyps` (a `MultiMesh` for each mesh in `polyps`), `bounds` of the head
+/// `species`, `mesh` (the stalk), `polyps` (a `MultiMesh` for each mesh in `polyps`), `bounds` of the head
 /// with its polyps, `anchor`, `founder`, and `health` (symbionts, 1 = healthy; light left by its
 /// neighbours). Empty when there is no such head.
 pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDictionary {
     let mut d = VarDictionary::new();
     let Some((world, h)) = world.and_then(|w| {
-        let h = w.xenia.heads.iter().find(|h| h.seed as i64 == seed)?;
+        let h = w.mat_corals.heads.iter().find(|h| h.seed as i64 == seed)?;
         Some((w, h))
     }) else {
         return d;
@@ -76,14 +81,18 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
         axis: h.axis(),
         radius: h.stalk_radius_m(),
         length: h.stalk_m(),
+        crown: h.traits().crown,
         polyps: h.polyps.round() as usize,
     };
     let field = &world.baked.field;
     let (skin, list) = head_mesh(&shape, &|p| field.eval_rock_sdf(p));
     let mut mesh = ArrayMesh::new_gd();
     crate::procvis::add_proc_surface(&mut mesh, &skin);
+    d.set("species", h.species as i64);
     d.set("mesh", &mesh);
     let each: VarArray = polyps
+        .at(h.species as usize)
+        .to::<VarArray>()
         .iter_shared()
         .map(|m| multimesh(&list, &m.to::<Gd<ArrayMesh>>()).to_variant())
         .collect();

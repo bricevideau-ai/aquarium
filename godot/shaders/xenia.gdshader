@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 
-// Pulsing Xenia (reef_procgen::xenia): the stalk of a head, or its polyps, which open and close
+// Pulsing Xenia: the stalk of a head (reef_procgen::mat_coral), or its polyps (::xenia), which open and close
 // their eight feathered tentacles. UV = (part, place along it); of a polyp (mm, mouth towards +Y)
 // UV2 = (angle of the tentacle / turn, place along the pinnule), and tentacle vertices hold
 // (sideways, along, up) from the middle of the tentacle. INSTANCE_CUSTOM = (random, height on the
@@ -28,6 +28,7 @@ const float TENTACLE_MM = 5.5;
 varying vec3 v_world_pos;
 varying vec4 v_seat;
 varying float v_open;
+varying vec2 v_disc;
 varying float v_caustic;
 
 float hash21(vec2 p) {
@@ -75,6 +76,7 @@ void vertex() {
 	float h;
 	vec3 stream = vec3(0.0);
 	v_open = 1.0;
+	v_disc = VERTEX.xz;
 	if (part > 3.5) {
 		h = min(UV.y * 1.25, 1.0);
 		v_seat = vec4(0.5, h, 1.0, 0.5);
@@ -151,7 +153,7 @@ void fragment() {
 		col = mix(col, brown * 1.25, 0.35 * algae * UV.y * UV.y);
 		col *= 0.90 + 0.18 * grain;
 		// Deep among the polyps, and in the shade of the crown
-		ao = mix(0.85, 0.38, smoothstep(0.55, 0.85, UV.y)) * mix(0.6, 1.0, smoothstep(0.0, 0.12, UV.y));
+		ao = mix(1.0, 0.50, smoothstep(0.62, 0.85, UV.y)) * mix(0.6, 1.0, smoothstep(0.0, 0.12, UV.y));
 		thin = 0.25;
 	} else if (part == 0) {
 		col = mix(mix(tone, pale, 0.35), brown * 1.3, 0.45 * algae * UV.y);
@@ -159,7 +161,7 @@ void fragment() {
 		thin = 0.5;
 	} else if (part == 1) {
 		// The disc, with the eight partitions behind it, and the mouth
-		float lines = 0.5 + 0.5 * cos(UV2.x * TAU * 8.0);
+		float lines = 0.5 + 0.5 * cos(atan(v_disc.y, v_disc.x + 1e-6) * 8.0);
 		col = mix(brown * 1.15, mix(tone, pale, 0.5), 0.35 * lines);
 		col = mix(col, vec3(0.20, 0.14, 0.10), smoothstep(0.80, 1.0, UV.y) * 0.7);
 		ao = mix(0.45, 0.9, v_open);
@@ -179,7 +181,7 @@ void fragment() {
 		ao = mix(0.70, 1.0, UV2.y);
 		thin = 0.8;
 	}
-	col *= 0.90 + 0.20 * v_seat.w;
+	col *= 0.70 + 0.20 * v_seat.w;
 	// Bleached flesh is white and glassy
 	col = mix(col, vec3(0.80, 0.80, 0.78), 0.85 * (1.0 - smoothstep(0.10, 0.75, health.x)));
 	ao *= mix(0.6, 1.0, health.y);

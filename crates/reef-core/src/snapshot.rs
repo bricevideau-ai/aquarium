@@ -26,24 +26,24 @@ use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{MacroalgaState, MacroalgaStateV8};
+use crate::mat_coral::MatCoralState;
 use crate::percolation::{DarcyFlowCache, SandBedChemState};
 use crate::sandbed::SandSurface;
 use crate::thermal::ThermalState;
 use crate::urchin::UrchinState;
 use crate::world::ReefWorld;
-use crate::xenia::XeniaState;
 
 const MAGIC: &[u8; 4] = b"REEF";
 /// Version 1 only stored temperatures and a few cached fields and could not restore a world.
 /// Version 8 appended a single macroalga to version 7, version 9 holds several, and urchins, and
 /// version 10 appended sea cucumbers, version 11 stony corals, and version 12
-/// *Xenia*. All of them still load.
+/// mat corals (*Xenia*). All of them still load.
 pub const FORMAT_VERSION: u32 = 12;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
 const VERSION_WITHOUT_CORALS: u32 = 10;
-const VERSION_WITHOUT_XENIA: u32 = 11;
+const VERSION_WITHOUT_MAT_CORALS: u32 = 11;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -110,7 +110,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
             &world.urchins,
             &world.cucumbers,
             &world.corals,
-            &world.xenia,
+            &world.mat_corals,
         ),
         &mut out,
     )
@@ -154,9 +154,9 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         UrchinState,
         CucumberState,
         CoralState,
-        XeniaState,
+        MatCoralState,
     );
-    let (macroalga, urchins, cucumbers, corals, xenia): Living = match version {
+    let (macroalga, urchins, cucumbers, corals, mat_corals): Living = match version {
         VERSION_WITHOUT_MACROALGA => {
             config.macroalga.sargassum = false;
             Default::default()
@@ -185,7 +185,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
             let (m, u, c) = postcard::from_bytes(rest).map_err(living)?;
             (m, u, c, Default::default(), Default::default())
         }
-        VERSION_WITHOUT_XENIA => {
+        VERSION_WITHOUT_MAT_CORALS => {
             let (m, u, c, k) = postcard::from_bytes(rest).map_err(living)?;
             (m, u, c, k, Default::default())
         }
@@ -195,7 +195,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     let mut ecology = ck.ecology;
     ecology.refresh_walkable(&baked);
     ecology.block_patches(&corals.blocked);
-    ecology.block_patches(&xenia.blocked);
+    ecology.block_patches(&mat_corals.blocked);
     // Reaction rates belong to the model, not to the tank: an older save runs on today's
     let mut bulk_chem = ck.bulk_chem;
     bulk_chem.reaction_params = PoreReactionParams::default();
@@ -214,7 +214,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         urchins,
         cucumbers,
         corals,
-        xenia,
+        mat_corals,
         sand: ck.sand,
         sim_time_s: ck.sim_time_s,
         start_hour_of_day: ck.start_hour_of_day,

@@ -1,18 +1,21 @@
+//! Corals that spread as a mat of heads or crust with polyps on top. The first of them is
 //! *Xenia umbellata*, a soft coral whose polyps open and close all day long ("pulsing Xenia").
 //!
-//! It has no skeleton. Each head ([`Head`]) is a fleshy stalk with a crown of polyps; a head that
-//! has grown large divides, and the new head settles next to it, so that a fragment becomes a mat
-//! that creeps over the rock and up the back glass. Every step a head
+//! A head ([`Head`]) is a fleshy stalk with a crown of polyps; one that has grown large divides,
+//! and the new head settles next to it, so that a fragment becomes a mat that creeps over the rock
+//! and up the back glass. Heads of all species share the room and the light. What sets a species
+//! apart is in its [`Traits`]. Every step a head
 //! - photosynthesizes (its symbiotic algae) and breathes, in the light its neighbours leave it,
-//! - takes up dissolved organic carbon, ammonium, nitrate and phosphate, and a few particles; it
-//!   catches no plankton to speak of,
-//! - beats its tentacles, which renews the water around them. How fast depends on temperature, pH
-//!   and how well it is; it photosynthesizes much less when it cannot beat.
+//! - takes up dissolved organic carbon, ammonium, nitrate and phosphate, and a few particles,
+//! - beats its tentacles, if it is of a kind that does, which renews the water around them. How
+//!   fast depends on temperature, pH and how well it is; it photosynthesizes much less when it
+//!   cannot beat.
 //!
-//! It needs neither calcium nor alkalinity: its tiny sclerites are left out.
-//! Carbon, nitrogen and phosphorus of the tissue are conserved exactly ([`XeniaState::total`]).
+//! None of them calcifies: *Xenia* needs neither calcium nor alkalinity, its tiny sclerites are left
+//! out. Plankton is not caught either, which *Xenia* hardly does.
+//! Carbon, nitrogen and phosphorus of the tissue are conserved exactly ([`MatCoralState::total`]).
 //!
-//! Sources, on this species unless noted:
+//! Sources for *Xenia*, on this species unless noted:
 //! - gross photosynthesis 74 and respiration 36 mg O2/m^2/h at 100 to 135 umol photons/m^2/s
 //!   (PMC9780247; literature range 22 to 140 and 11 to 60); 7.4 to 9.7 and 3.7 to 4.9 ug
 //!   O2/polyp/h (peerj 12589), which makes ~1.15 cm^2 of a polyp;
@@ -46,91 +49,190 @@ const MG_O2_H: f32 = 1.0e-3 / 32.0 / 3600.0;
 /// `umol/cm^2/h` in `mol/m^2/s`.
 const UMOL_CM2_H: f32 = 1.0e-2 / 3600.0;
 
-/// Surface of one open polyp with its tentacles (m^2).
-pub const POLYP_AREA_M2: f32 = 1.15e-4;
-/// Gross photosynthesis in saturating light of a coral used to `IK_REF / IK_RATIO`: gives the
-/// measured 74 mg O2 at 115 umol/m^2/s.
-const PMAX: f32 = 87.0 * MG_O2_H;
-const RESP: f32 = 36.0 * MG_O2_H;
-/// The saturation light follows the light a head lives in, between these (assumed limits), and
-/// photosynthetic capacity rises with it, up to the highest rates in the literature.
-const IK_RATIO: f32 = 0.8;
-const IK_REF: f32 = 92.0;
-const IK_RANGE: [f32; 2] = [40.0, 240.0];
+/// What sets one species apart. A new one needs an entry in [`MatSpecies`], its numbers here and a
+/// polyp to draw (`reef_procgen::xenia` is the example).
+#[derive(Clone, Copy, Debug)]
+pub struct Traits {
+    pub name: &'static str,
+    /// Surface of one open polyp with its tentacles (m^2).
+    pub polyp_area_m2: f32,
+    /// Gross photosynthesis (`mol/m^2/s`) in saturating light of a coral used to
+    /// `ik_ref / IK_RATIO`, and respiration at 25 C.
+    pub pmax: f32,
+    pub resp: f32,
+    /// Saturation light at which `pmax` holds, and the limits between which it follows the light a
+    /// head lives in (`umol/m^2/s`).
+    pub ik_ref: f32,
+    pub ik_range: [f32; 2],
+    /// Healthy tissue per polyp surface, the share of the stalk included (`mol/m^2`).
+    pub tissue: Cnp,
+    /// Most new polyps (`1/day`).
+    pub budding_per_day: f32,
+    /// Fastest uptake (`mol/m^2/s`) and half-saturation (`mol/m^3`) of ammonium, nitrate, phosphate
+    /// and dissolved organic carbon.
+    pub uptake: [(f32, f32); 4],
+    /// Water cleared of particles (m/s).
+    pub clearance: f32,
+    /// Bleaching starts above and below these (C).
+    pub hot_c: f32,
+    pub cold_c: f32,
+    /// Polyps that beat, if they do.
+    pub pulse: Option<Pulse>,
+    /// Radius and length of the stalk of a head with 50 polyps (m), the crown's radius relative to
+    /// the stalk's, and how far open polyps reach out of it (m). A coral that grows as a crust has
+    /// a stalk as short as the crust is thick.
+    pub stalk_radius_m: f32,
+    pub stalk_m: f32,
+    pub crown: f32,
+    pub reach_m: f32,
+    /// Polyps of a head that is about to divide, and at which one without room stops growing.
+    pub divides_at: [f32; 2],
+    pub most_polyps: f32,
+    /// Heads stand at least the first apart, and a daughter settles at most the second away (m).
+    pub spacing_m: [f32; 2],
+    /// Chance per day that a head of full size loses a piece that takes hold elsewhere.
+    pub loose_per_day: f32,
+    /// It does not settle where less light than this arrives at midday (`umol/m^2/s`).
+    pub dim_par: f32,
+}
 
-/// Tissue per polyp surface (`mol/m^2`): ~1 mg of organic matter a polyp, its share of the stalk
-/// included (assumed); C:N 9, C:P 200 (assumed).
-const TISSUE: Cnp = Cnp {
-    c: 0.32,
-    n: 0.32 / 9.0,
-    p: 0.32 / 200.0,
+/// Beat of the polyps.
+#[derive(Clone, Copy, Debug)]
+pub struct Pulse {
+    pub beats_per_min: f32,
+    /// How the rate changes with temperature (C), pH and condition.
+    pub by_temp: &'static [(f32, f32)],
+    pub by_ph: &'static [(f32, f32)],
+    pub by_condition: &'static [(f32, f32)],
+    /// Photosynthesis and respiration at rest, relative to those of a coral that beats.
+    pub at_rest: [f32; 2],
+}
+
+/// *Xenia umbellata*; sources at the top of this file.
+const XENIA: Traits = Traits {
+    name: "Xenia",
+    polyp_area_m2: 1.15e-4,
+    // Gives the measured 74 mg O2 at 115 umol/m^2/s
+    pmax: 87.0 * MG_O2_H,
+    resp: 36.0 * MG_O2_H,
+    ik_ref: 92.0,
+    // Assumed; reaches the highest rates in the literature
+    ik_range: [40.0, 240.0],
+    // ~1 mg of organic matter a polyp (assumed), C:N 9, C:P 200 (assumed)
+    tissue: Cnp {
+        c: 0.32,
+        n: 0.32 / 9.0,
+        p: 0.32 / 200.0,
+    },
+    // Twice as many in ~20 days at best
+    budding_per_day: 0.035,
+    uptake: [
+        // Nutrients assumed, like a stony coral's per tissue
+        (0.012 * UMOL_CM2_H, 4.0e-3),
+        (0.010 * UMOL_CM2_H, 3.0e-3),
+        (0.0008 * UMOL_CM2_H, 0.8e-3),
+        // Gives the measured uptake at ~1.2 mg C/L; the half-saturation is assumed
+        (2.2e-7, 0.10),
+    ],
+    // 0.32 mg C/m^2/h out of ~0.1 mg C/L
+    clearance: 9.0e-7,
+    // It held out to ~31 C
+    hot_c: 30.5,
+    cold_c: 19.0,
+    pulse: Some(Pulse {
+        beats_per_min: 40.0,
+        by_temp: &[
+            (14.0, 0.0),
+            (22.0, 0.9),
+            (26.0, 1.0),
+            (27.5, 1.0),
+            (32.0, 0.44),
+            (34.5, 0.0),
+        ],
+        by_ph: &[
+            (7.0, 0.30),
+            (7.6, 0.68),
+            (7.8, 0.74),
+            (8.0, 0.83),
+            (8.2, 1.0),
+        ],
+        by_condition: &[(0.2, 0.0), (0.6, 0.54), (0.95, 1.0)],
+        at_rest: [1.0 / 7.11, 1.0 / 2.06],
+    }),
+    stalk_radius_m: 0.0062,
+    stalk_m: 0.022,
+    crown: 1.45,
+    reach_m: 0.013,
+    // Assumed, for crowns of ~5 cm
+    divides_at: [42.0, 72.0],
+    most_polyps: 90.0,
+    spacing_m: [0.020, 0.040],
+    loose_per_day: 0.004,
+    dim_par: 45.0,
 };
-/// Relative to that: tissue too thin to make polyps, thick enough to make them freely, and full.
+
+/// The corals that grow this way. Append new ones: saves hold the number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MatSpecies {
+    Xenia,
+}
+
+impl MatSpecies {
+    pub const ALL: [MatSpecies; 1] = [MatSpecies::Xenia];
+
+    pub const fn traits(self) -> &'static Traits {
+        match self {
+            MatSpecies::Xenia => &XENIA,
+        }
+    }
+}
+
+// The rest holds for all of them, assumed where no source is given
+
+/// Saturation light relative to the midday light a head lives in.
+const IK_RATIO: f32 = 0.8;
+/// Relative to healthy tissue: too thin to make polyps, thick enough to make them freely, and full.
 const THIN: f32 = 0.70;
 const GROWS: f32 = 1.0;
 const FULL: f64 = 1.25;
-/// Below this it lives off its polyps, and draws them in, at most this fast (`1/day`, assumed).
+/// Below this a head lives off its polyps, and draws them in, at most this fast (`1/day`).
 const HUNGRY: f32 = 0.60;
 const RESORB_PER_DAY: f32 = 0.20;
-
-/// Most new polyps (`1/day`): twice as many in ~20 days at best.
-const BUDDING_PER_DAY: f32 = 0.035;
-
-/// Fastest uptake (`mol/m^2/s`) and half-saturation (`mol/m^3`) of dissolved organic carbon. The
-/// half-saturation is assumed, set to give the measured uptake at ~1.2 mg C/L.
-const DOC_UPTAKE: (f32, f32) = (2.2e-7, 0.10);
-/// The same of ammonium, nitrate and phosphate (assumed, like a stony coral's per tissue).
-const UPTAKE: [(f32, f32); 3] = [
-    (0.012 * UMOL_CM2_H, 4.0e-3),
-    (0.010 * UMOL_CM2_H, 3.0e-3),
-    (0.0008 * UMOL_CM2_H, 0.8e-3),
-];
-/// Water cleared of particles (m/s): 0.32 mg C/m^2/h out of ~0.1 mg C/L.
-const CLEARANCE: f32 = 9.0e-7;
-/// Share of that which is absorbed (assumed).
+/// Share of the particles caught that is absorbed.
 const ABSORBED: f64 = 0.70;
-
-/// Beats per minute of a healthy coral.
-pub const BEATS_PER_MIN: f32 = 40.0;
-
-/// Bleaching (`1/day` per C, assumed); this species held out to ~31 C.
-const HOT_C: f32 = 30.5;
-const COLD_C: f32 = 19.0;
+/// Bleaching (`1/day` per C) and recovery.
 const BLEACH_PER_C: f32 = 0.06;
 const RECOVERY_DAYS: f32 = 15.0;
-
+/// Share of its polyps that a dividing head gives to the new one, and polyps of a loose piece.
+const DAUGHTER: f32 = 0.35;
+const LOOSE_POLYPS: f32 = 8.0;
+/// Fragments of each species, and heads of all of them.
 pub const MAX_FOUNDERS: usize = 4;
 pub const MAX_HEADS: usize = 240;
-/// Polyps of a head that is about to divide, and the share the new head gets.
-const DIVIDES_AT: [f32; 2] = [42.0, 72.0];
-const DAUGHTER: f32 = 0.35;
-/// Polyps at which a head without room for a daughter stops growing.
-const MOST_POLYPS: f32 = 90.0;
-/// Heads stand at least this far apart, and a daughter settles at most this far away (m).
-const SPACING_M: f32 = 0.020;
-const REACH_M: f32 = 0.040;
-/// Chance per day that a head of full size loses a piece that takes hold elsewhere (assumed), and
-/// its polyps.
-const LOOSE_PER_DAY: f32 = 0.004;
-const LOOSE_POLYPS: f32 = 8.0;
-/// It does not settle where less light than this arrives at midday (`umol/m^2/s`, assumed).
-const DIM_PAR: f32 = 45.0;
 /// Shade, room and new heads are worked out this often (s).
 const REFRESH_S: f32 = 86_400.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct XeniaConfig {
+pub struct MatCoralConfig {
     /// Fragments of *Xenia umbellata* put in at the start.
-    pub fragments: usize,
-    /// Polyps on each.
+    pub xenia: usize,
+    /// Polyps on each fragment.
     pub polyps: f32,
 }
 
-impl Default for XeniaConfig {
+impl MatCoralConfig {
+    pub fn fragments(&mut self, species: MatSpecies) -> &mut usize {
+        match species {
+            MatSpecies::Xenia => &mut self.xenia,
+        }
+    }
+}
+
+impl Default for MatCoralConfig {
     fn default() -> Self {
         Self {
-            fragments: 0,
+            xenia: 0,
             polyps: 25.0,
         }
     }
@@ -139,8 +241,9 @@ impl Default for XeniaConfig {
 /// One stalk with its crown of polyps.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Head {
+    pub species: MatSpecies,
     pub seed: u32,
-    /// The fragment it descends from.
+    /// The fragment of its species it descends from.
     pub founder: u8,
     pub anchor: [f32; 3],
     pub normal: [f32; 3],
@@ -159,22 +262,26 @@ pub struct Head {
 }
 
 impl Head {
+    pub fn traits(&self) -> &'static Traits {
+        self.species.traits()
+    }
+
     pub fn area_m2(&self) -> f32 {
-        self.polyps * POLYP_AREA_M2
+        self.polyps * self.traits().polyp_area_m2
     }
 
     pub fn stalk_radius_m(&self) -> f32 {
-        0.0062 * (self.polyps / 50.0).powf(0.4)
+        self.traits().stalk_radius_m * (self.polyps / 50.0).powf(0.4)
     }
 
     /// Length of the stalk up to the crown (m).
     pub fn stalk_m(&self) -> f32 {
-        0.022 * (self.polyps / 50.0).powf(0.33)
+        self.traits().stalk_m * (self.polyps / 50.0).powf(0.33)
     }
 
     /// Radius of the crown with its polyps open (m).
     pub fn crown_m(&self) -> f32 {
-        1.45 * self.stalk_radius_m() + 0.013
+        self.traits().crown * self.stalk_radius_m() + self.traits().reach_m
     }
 
     /// Way the stalk points: off the surface and up to the light.
@@ -192,7 +299,8 @@ impl Head {
     /// Scarcest of carbon, nitrogen and phosphorus relative to healthy tissue.
     pub fn condition(&self) -> f32 {
         let (a, t) = (self.area_m2().max(1e-9) as f64, &self.tissue);
-        ((t.c / TISSUE.c).min(t.n / TISSUE.n).min(t.p / TISSUE.p) / a) as f32
+        let full = self.traits().tissue;
+        ((t.c / full.c).min(t.n / full.n).min(t.p / full.p) / a) as f32
     }
 
     fn random(&mut self) -> f32 {
@@ -210,10 +318,10 @@ struct Request {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct XeniaState {
+pub struct MatCoralState {
     pub heads: Vec<Head>,
-    /// Fragments put in; all heads descend from one of them.
-    pub founders: usize,
+    /// Fragments put in of each species; all heads descend from one of them.
+    founders: Vec<usize>,
     /// Tissue brought in and taken out with corals, and gained from (+) or given to (-) the tank.
     pub imported: Cnp,
     pub exported: Cnp,
@@ -238,7 +346,7 @@ pub struct XeniaState {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct XeniaTelemetry {
+pub struct MatCoralTelemetry {
     pub heads: usize,
     pub polyps: f32,
     /// Rock and glass under its crowns (cm^2).
@@ -264,38 +372,19 @@ struct Ground<'a> {
     glass: bool,
 }
 
-/// How fast it beats in water of `temp` C and `ph`, relative to its best, when its condition is
-/// `condition`.
-pub fn beat_response(temp: f32, ph: f32, condition: f32) -> f32 {
-    let by_temp = curve(
-        temp,
-        &[
-            (14.0, 0.0),
-            (22.0, 0.9),
-            (26.0, 1.0),
-            (27.5, 1.0),
-            (32.0, 0.44),
-            (34.5, 0.0),
-        ],
-    );
-    let by_ph = curve(
-        ph,
-        &[
-            (7.0, 0.30),
-            (7.6, 0.68),
-            (7.8, 0.74),
-            (8.0, 0.83),
-            (8.2, 1.0),
-        ],
-    );
-    by_temp * by_ph * curve(condition, &[(0.2, 0.0), (0.6, 0.54), (0.95, 1.0)])
-}
+impl Pulse {
+    /// How fast it beats in water of `temp` C and `ph`, relative to its best, when its condition is
+    /// `condition`.
+    pub fn rate(&self, temp: f32, ph: f32, condition: f32) -> f32 {
+        curve(temp, self.by_temp) * curve(ph, self.by_ph) * curve(condition, self.by_condition)
+    }
 
-/// Photosynthesis and respiration relative to a coral that beats `x` times its normal rate. The
-/// ends are measured; the way between them, saturating, is assumed.
-pub fn beat_benefit(x: f32) -> (f32, f32) {
-    let s = |rest: f32| rest + (1.0 - rest) * 1.4 * x / (x + 0.4);
-    (s(1.0 / 7.11), s(1.0 / 2.06))
+    /// Photosynthesis and respiration relative to a coral that beats `x` times its normal rate. The
+    /// ends are measured; the way between them, saturating, is assumed.
+    pub fn benefit(&self, x: f32) -> [f32; 2] {
+        self.at_rest
+            .map(|rest| rest + (1.0 - rest) * 1.4 * x / (x + 0.4))
+    }
 }
 
 /// Straight lines between points, flat outside.
@@ -309,12 +398,13 @@ fn curve(x: f32, points: &[(f32, f32)]) -> f32 {
     })
 }
 
-impl XeniaState {
+impl MatCoralState {
     /// Put fragments in, or take the last ones out with all their descendants, until there are
     /// `count`.
     #[allow(clippy::too_many_arguments)]
     pub fn set_count(
         &mut self,
+        species: MatSpecies,
         count: usize,
         polyps: f32,
         baked: &BakedAquascape,
@@ -326,18 +416,19 @@ impl XeniaState {
         seed: u64,
     ) {
         let count = count.min(MAX_FOUNDERS);
-        if count == self.founders {
+        let already = self.founders(species);
+        if count == already {
             return;
         }
         let exported = &mut self.exported;
         self.heads.retain(|h| {
-            let stays = (h.founder as usize) < count;
+            let stays = h.species != species || (h.founder as usize) < count;
             if !stays {
                 exported.add(h.tissue);
             }
             stays
         });
-        self.founders = self.founders.min(count);
+        let mut founders = already.min(count);
         let stony = corals.obstacles();
         let ground = Ground {
             baked,
@@ -347,11 +438,12 @@ impl XeniaState {
             corals: &stony,
             glass,
         };
-        while self.founders < count {
-            let k = self.founders;
+        let traits = species.traits();
+        while founders < count {
+            let k = founders;
             // On the bright, open top of the rock, away from the others
             let site = (0..baked.patches.len())
-                .filter(|&i| baked.patches.norm_y[i] > 0.6 && ground.suits(i))
+                .filter(|&i| baked.patches.norm_y[i] > 0.6 && ground.suits(i, traits))
                 .filter(|&i| baked.patches.material[i] == PatchMaterial::LiveRock as u8)
                 .map(|i| {
                     let q = place(baked, i);
@@ -363,20 +455,29 @@ impl XeniaState {
                     let front = q[2] / baked.field.tank.depth_z;
                     ((ground.par(i) / 180.0).tanh() + 6.0 * near + 0.4 * front, i)
                 })
-                .filter(|&(_, i)| self.has_room(place(baked, i)))
+                .filter(|&(_, i)| self.has_room(place(baked, i), traits))
                 .max_by(|a, b| a.0.total_cmp(&b.0));
             let Some((_, i)) = site else {
                 break;
             };
-            let polyps = polyps.clamp(5.0, DIVIDES_AT[0]);
-            let tissue = TISSUE.scaled((polyps * POLYP_AREA_M2) as f64);
+            let polyps = polyps.clamp(5.0, traits.divides_at[0]);
+            let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
             self.imported.add(tissue);
-            let seed = hash_u32(seed as u32 ^ (k as u32 + 1).wrapping_mul(0x51ab_3e17));
-            self.heads
-                .push(settle(baked, i, k as u8, polyps, tissue, seed));
-            self.founders += 1;
+            let line = (k + MAX_FOUNDERS * species as usize) as u32 + 1;
+            let seed = hash_u32(seed as u32 ^ line.wrapping_mul(0x51ab_3e17));
+            let h = settle(species, baked, i, k as u8, polyps, tissue, seed);
+            self.heads.push(h);
+            founders += 1;
         }
+        let at = species as usize;
+        self.founders.resize(self.founders.len().max(at + 1), 0);
+        self.founders[at] = founders;
         self.refresh(baked);
+    }
+
+    /// Fragments of `species` put in.
+    pub fn founders(&self, species: MatSpecies) -> usize {
+        self.founders.get(species as usize).copied().unwrap_or(0)
     }
 
     /// Take out the heads that stand in the way of `balls` (a stony coral put in, say).
@@ -404,13 +505,22 @@ impl XeniaState {
         t
     }
 
-    pub fn telemetry(&self, baked: &BakedAquascape) -> XeniaTelemetry {
-        let polyps: f32 = self.heads.iter().map(|h| h.polyps).sum();
+    /// Mean beats per minute of the polyps of a species.
+    pub fn beats(&self, species: MatSpecies) -> f32 {
+        let heads = || self.heads.iter().filter(|h| h.species == species);
+        let polyps: f32 = heads().map(|h| h.polyps).sum();
+        heads().map(|h| h.beats * h.polyps).sum::<f32>() / polyps.max(1e-6)
+    }
+
+    /// State of one species; ground covered, divisions, deaths and carbon are those of all.
+    pub fn telemetry(&self, species: MatSpecies, baked: &BakedAquascape) -> MatCoralTelemetry {
+        let heads = || self.heads.iter().filter(|h| h.species == species);
+        let polyps: f32 = heads().map(|h| h.polyps).sum();
         let mean = |f: fn(&Head) -> f32| {
-            self.heads.iter().map(|h| f(h) * h.polyps).sum::<f32>() / polyps.max(1e-6)
+            heads().map(|h| f(h) * h.polyps).sum::<f32>() / polyps.max(1e-6) + 0.0
         };
-        XeniaTelemetry {
-            heads: self.heads.len(),
+        MatCoralTelemetry {
+            heads: heads().count(),
             polyps,
             cover_cm2: self
                 .patch_light
@@ -419,7 +529,7 @@ impl XeniaState {
                 .filter(|(l, _)| **l < 0.6)
                 .map(|(_, a)| a * 1e4)
                 .sum(),
-            beats: mean(|h| h.beats),
+            beats: self.beats(species),
             condition: mean(Head::condition),
             symbionts: mean(|h| h.symbionts),
             divisions: self.divisions,
@@ -500,6 +610,7 @@ impl XeniaState {
         let food = tank.ecology.detritus_params;
 
         for (k, h) in self.heads.iter_mut().enumerate() {
+            let t = h.traits();
             let home = tank.baked.patches.bulk_cell_idx[h.patch] as usize;
             let i = fluid_cell(tank.flow, tank.chem, h.top()).unwrap_or(home);
             let conc = |sp: usize| tank.chem.conc[sp * nb + i].max(0.0);
@@ -510,7 +621,7 @@ impl XeniaState {
 
             // Particles that stick to it
             let caught =
-                tank.ecology.suspended_detritus_g * (1.0 - (-CLEARANCE * a_s / water_m3).exp());
+                tank.ecology.suspended_detritus_g * (1.0 - (-t.clearance * a_s / water_m3).exp());
             tank.ecology.suspended_detritus_g -= caught;
             self.eaten_g += caught as f64;
             gain.add(
@@ -531,26 +642,28 @@ impl XeniaState {
                 temp,
                 tank.salinity_ppt,
             );
-            let beat = beat_response(temp, water.ph, h.condition());
-            h.beats = BEATS_PER_MIN * beat;
-            let (more_light, more_breath) = beat_benefit(beat);
+            let [more_light, more_breath] = t.pulse.map_or([1.0; 2], |p| {
+                let rate = p.rate(temp, water.ph, h.condition());
+                h.beats = p.beats_per_min * rate;
+                p.benefit(rate)
+            });
 
             let canopy = tank.macroalga.canopy_light.get(i).unwrap_or(&1.0);
             let peak = tank.light.bulk_peak_par[i] * canopy * h.open;
-            let ik = (IK_RATIO * peak).clamp(IK_RANGE[0], IK_RANGE[1]);
+            let ik = (IK_RATIO * peak).clamp(t.ik_range[0], t.ik_range[1]);
             let pigment = (1.0 - (-2.5 * h.symbionts).exp()) / (1.0 - (-2.5_f32).exp());
             let f_t = (-((temp - 27.0) / 6.5).powi(2)).exp();
-            let gross = PMAX
-                * (ik / IK_REF).sqrt()
+            let gross = t.pmax
+                * (ik / t.ik_ref).sqrt()
                 * (peak * tank.light_mult / ik).tanh()
                 * pigment
                 * f_t
                 * more_light
                 * a_s;
             // Shaded and thin tissue lives slower (assumed)
-            let cover = (h.tissue.c / (TISSUE.c * area as f64)).clamp(0.0, 1.0) as f32;
-            let resp = RESP
-                * (ik / IK_REF).clamp(0.4, 1.0).sqrt()
+            let cover = (h.tissue.c / (t.tissue.c * area as f64)).clamp(0.0, 1.0) as f32;
+            let resp = t.resp
+                * (ik / t.ik_ref).clamp(0.4, 1.0).sqrt()
                 * (0.3 + 0.7 * cover)
                 * 2.0_f32.powf((temp - 25.0) / 10.0)
                 * more_breath
@@ -565,14 +678,13 @@ impl XeniaState {
                 (2.0 * (FULL - have / (per_m2 * area as f64)) / FULL).clamp(0.0, 1.0) as f32
             };
             let rooms = [
-                room(h.tissue.n, TISSUE.n),
-                room(h.tissue.n, TISSUE.n),
-                room(h.tissue.p, TISSUE.p),
-                room(h.tissue.c, TISSUE.c),
+                room(h.tissue.n, t.tissue.n),
+                room(h.tissue.n, t.tissue.n),
+                room(h.tissue.p, t.tissue.p),
+                room(h.tissue.c, t.tissue.c),
             ];
-            let [am, ni, ph] = UPTAKE;
             let want: [f32; 4] = std::array::from_fn(|s| {
-                let (v, ks) = [am, ni, ph, DOC_UPTAKE][s];
+                let (v, ks) = t.uptake[s];
                 let c = conc(ASKED[s]);
                 v * c / (c + ks) * rooms[s] * f_t * more_breath * a_s
             });
@@ -591,9 +703,9 @@ impl XeniaState {
             let spare =
                 |have: f64, per_m2: f64| (have - FULL * per_m2 * area as f64).max(0.0) * drain;
             let out = Cnp {
-                c: spare(h.tissue.c, TISSUE.c),
-                n: spare(h.tissue.n, TISSUE.n),
-                p: spare(h.tissue.p, TISSUE.p),
+                c: spare(h.tissue.c, t.tissue.c),
+                n: spare(h.tissue.n, t.tissue.n),
+                p: spare(h.tissue.p, t.tissue.p),
             };
             h.tissue.add(out.scaled(-1.0));
             gain.add(out.scaled(-1.0));
@@ -604,8 +716,8 @@ impl XeniaState {
             add(SP_PO4, out.p);
             add(SP_TA, out.n - out.p);
 
-            let stress = BLEACH_PER_C * ((temp - HOT_C).max(0.0) + (COLD_C - temp).max(0.0));
-            let fed = (h.tissue.n / (TISSUE.n * area as f64)).clamp(0.3, 1.1) as f32;
+            let stress = BLEACH_PER_C * ((temp - t.hot_c).max(0.0) + (t.cold_c - temp).max(0.0));
+            let fed = (h.tissue.n / (t.tissue.n * area as f64)).clamp(0.3, 1.1) as f32;
             h.symbionts += (fed - h.symbionts) * (1.0 - (-days / RECOVERY_DAYS).exp())
                 - h.symbionts * stress * days;
             h.symbionts = h.symbionts.clamp(0.02, 1.2);
@@ -613,10 +725,10 @@ impl XeniaState {
             // New polyps out of thick tissue; a hungry head draws some in
             let state = h.condition();
             let thriving = ((state - THIN) / (GROWS - THIN)).clamp(0.0, 1.0);
-            let crowded = (1.0 - (h.polyps / MOST_POLYPS).powi(4)).max(0.0);
+            let crowded = (1.0 - (h.polyps / t.most_polyps).powi(4)).max(0.0);
             let hunger = ((HUNGRY - state) / HUNGRY).clamp(0.0, 1.0);
             h.polyps *=
-                ((BUDDING_PER_DAY * thriving * crowded - RESORB_PER_DAY * hunger) * days).exp();
+                ((t.budding_per_day * thriving * crowded - RESORB_PER_DAY * hunger) * days).exp();
         }
 
         // Too few polyps left: what remains rots
@@ -664,8 +776,8 @@ impl XeniaState {
     }
 
     /// Book what the water really gave. `shortfall` holds the part of each cell's net loss that it
-    /// could not supply (`sp * n_bulk + cell`, mol); Xenia and macroalgae share it by what they
-    /// asked for, and what Xenia bears is taken off it. Returns that per species.
+    /// could not supply (`sp * n_bulk + cell`, mol); mat corals and macroalgae share it by what they
+    /// asked for, and what these corals bear is taken off it. Returns that per species.
     pub fn settle(
         &mut self,
         shortfall: &mut [f32],
@@ -716,8 +828,10 @@ impl XeniaState {
         std::array::from_fn(|s| (ASKED[s], missed[s]))
     }
 
-    fn has_room(&self, q: [f32; 3]) -> bool {
-        self.heads.iter().all(|h| dist(h.anchor, q) >= SPACING_M)
+    fn has_room(&self, q: [f32; 3], t: &Traits) -> bool {
+        self.heads
+            .iter()
+            .all(|h| dist(h.anchor, q) >= 0.5 * (t.spacing_m[0] + h.traits().spacing_m[0]))
     }
 
     /// Large heads divide where there is room next to them, and now and then lose a piece that
@@ -728,9 +842,10 @@ impl XeniaState {
             if self.heads.len() >= MAX_HEADS {
                 break;
             }
-            let full = (self.heads[k].polyps / DIVIDES_AT[0]).min(1.0);
+            let t = self.heads[k].traits();
+            let full = (self.heads[k].polyps / t.divides_at[0]).min(1.0);
             let luck = self.heads[k].random();
-            let loose = full >= 1.0 && luck < LOOSE_PER_DAY * days;
+            let loose = full >= 1.0 && luck < t.loose_per_day * days;
             let h = &self.heads[k];
             if !loose && h.polyps < h.divides_at {
                 continue;
@@ -740,8 +855,8 @@ impl XeniaState {
                 .filter_map(|i| {
                     let q = place(baked, i);
                     let d = dist(q, from);
-                    let near = d < REACH_M && d >= SPACING_M;
-                    if !(near || loose) || !ground.suits(i) || !self.has_room(q) {
+                    let near = (t.spacing_m[0]..t.spacing_m[1]).contains(&d);
+                    if !(near || loose) || !ground.suits(i, t) || !self.has_room(q, t) {
                         return None;
                     }
                     let chance = (hash_u32(seed ^ i as u32) >> 8) as f32 / (1u32 << 24) as f32;
@@ -769,7 +884,7 @@ impl XeniaState {
             h.tissue.add(tissue.scaled(-1.0));
             h.random();
             let seed = hash_u32(h.rng ^ 0x7a3d_10c5);
-            let mut young = settle(baked, i, h.founder, polyps, tissue, seed);
+            let mut young = settle(h.species, baked, i, h.founder, polyps, tissue, seed);
             young.symbionts = h.symbionts;
             young.beats = h.beats;
             self.heads.push(young);
@@ -840,8 +955,8 @@ impl Ground<'_> {
         self.light.bulk_peak_par[c] * self.macroalga.canopy_light.get(c).unwrap_or(&1.0)
     }
 
-    /// Rock or back glass with light and room for a head (other Xenia apart).
-    fn suits(&self, i: usize) -> bool {
+    /// Rock or back glass with light and room for a head (other heads apart).
+    fn suits(&self, i: usize, t: &Traits) -> bool {
         let (p, field) = (&self.baked.patches, &self.baked.field);
         let on = match PatchMaterial::from_u8(p.material[i]) {
             PatchMaterial::LiveRock => p.norm_y[i] > -0.1,
@@ -849,11 +964,11 @@ impl Ground<'_> {
             _ => false,
         };
         let q = place(self.baked, i);
-        let t = &field.tank;
+        let tank = &field.tank;
         on && q[1] > field.sand_height(q[0], q[2]) + 0.010
-            && q[1] < t.water_surface_y - 0.06
-            && q[0].min(t.length_x - q[0]) > 0.020
-            && t.depth_z - q[2] > 0.025
+            && q[1] < tank.water_surface_y - 0.06
+            && q[0].min(tank.length_x - q[0]) > 0.020
+            && tank.depth_z - q[2] > 0.025
             && self.pumps.iter().all(|c| dist(c.position, q) > 0.06)
             && self
                 .macroalga
@@ -866,7 +981,7 @@ impl Ground<'_> {
                 q[1] + 0.008 * p.norm_y[i] + 0.022,
                 q[2] + 0.008 * p.norm_z[i],
             ]) > 0.010
-            && self.par(i) > DIM_PAR
+            && self.par(i) > t.dim_par
     }
 }
 
@@ -880,6 +995,7 @@ fn place(baked: &BakedAquascape, i: usize) -> [f32; 3] {
 }
 
 fn settle(
+    species: MatSpecies,
     baked: &BakedAquascape,
     i: usize,
     founder: u8,
@@ -888,7 +1004,9 @@ fn settle(
     seed: u32,
 ) -> Head {
     let p = &baked.patches;
+    let t = species.traits();
     let mut h = Head {
+        species,
         seed,
         founder,
         anchor: place(baked, i),
@@ -897,12 +1015,12 @@ fn settle(
         polyps,
         tissue,
         symbionts: 1.0,
-        beats: BEATS_PER_MIN,
+        beats: t.pulse.map_or(0.0, |p| p.beats_per_min),
         open: 1.0,
         divides_at: 0.0,
         rng: hash_u32(seed ^ 0x6d2b_79f5),
     };
-    h.divides_at = DIVIDES_AT[0] + (DIVIDES_AT[1] - DIVIDES_AT[0]) * h.random();
+    h.divides_at = t.divides_at[0] + (t.divides_at[1] - t.divides_at[0]) * h.random();
     h
 }
 

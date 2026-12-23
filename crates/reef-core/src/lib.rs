@@ -10,6 +10,7 @@ pub mod ecology;
 pub mod flow;
 pub mod light;
 pub mod macroalga;
+pub mod mat_coral;
 pub mod percolation;
 pub mod sandbed;
 pub mod snapshot;
@@ -18,7 +19,6 @@ pub mod urchin;
 pub mod wavebox;
 pub mod worker;
 pub mod world;
-pub mod xenia;
 
 pub use cca::{CcaState, CcaTelemetry, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE, N_CCA_MORPHS};
 pub use chemistry::{BiogeochemInputConfig, BulkChemState, BulkChemTelemetry};

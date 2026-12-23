@@ -125,21 +125,26 @@ var _coral_revision: int = 0
 var _coral_spin: SpinBox
 # --corals given: applies to a loaded tank as well
 var _corals_asked: bool = false
-# Xenia: per head a stalk and its polyps, finer the nearer they are (m from the camera), kept by the
-# seed of the head so that only those that have grown are built again
-const XENIA_RANGES: Array = [[0.55, 0.0], [0.17, 0.55], [0.0, 0.17]]
-# Colour of the flesh by the fragment a head descends from: cream, pinkish, blue-grey, tan
-const XENIA_TONES: Array = [
-	Color(0.76, 0.65, 0.50), Color(0.76, 0.54, 0.48), Color(0.62, 0.64, 0.64), Color(0.66, 0.50, 0.32),
+# Corals that grow as mats, in the order of reef_core::mat_coral::MatSpecies. Per head a stalk and
+# its polyps, finer the nearer they are (m from the camera). `tones`: colour of the flesh by the
+# fragment a head descends from (for Xenia cream, pinkish, blue-grey, tan)
+const MAT_CORALS: Array = [
+	{
+		"label": "Xenia", "arg": "--xenia", "shader": "res://shaders/xenia.gdshader",
+		"tooltip": "Pulsing Xenia, a soft coral put in as fragments of 25 polyps. It needs light and nutrients but\nno calcium or alkalinity, divides every few weeks and can take over the rock.\nTaking a fragment out also takes out all that has grown from it.",
+		"ranges": [[0.55, 0.0], [0.17, 0.55], [0.0, 0.17]],
+		"tones": [Color(0.76, 0.65, 0.50), Color(0.76, 0.54, 0.48), Color(0.62, 0.64, 0.64), Color(0.66, 0.50, 0.32)],
+	},
 ]
-var _xenia := Node3D.new()
-var _xenia_mat := ShaderMaterial.new()
-var _xenia_polyps: Array = []
-var _xenia_drawn: Dictionary = {}
-var _xenia_clock: float = 0.0
-var _xenia_spin: SpinBox
-# --xenia given: applies to a loaded tank as well
-var _xenia_asked: bool = false
+var _mats := Node3D.new()
+var _mat_materials: Array[ShaderMaterial] = []
+var _mat_polyps: Array = []
+# Nodes of the heads by seed, so that only those that have grown are built again
+var _mat_drawn: Dictionary = {}
+var _mat_clocks := PackedFloat32Array()
+var _mat_spins: Array[SpinBox] = []
+# Given on the command line: apply to a loaded tank as well
+var _mats_asked: Dictionary = {}
 # Night: held by hand or by the tank's clock; the UV lamp then takes over from the moonlight
 var _night_toggle: CheckBox
 var _uv_toggle: CheckBox
@@ -300,11 +305,6 @@ func _parse_cmdline_args() -> void:
 					_coral_spin.set_value_no_signal(float(args[i + 1]))
 					_corals_asked = true
 					i += 1
-			"--xenia":
-				if i + 1 < args.size():
-					_xenia_spin.set_value_no_signal(float(args[i + 1]))
-					_xenia_asked = true
-					i += 1
 			"--night":
 				_night_toggle.set_pressed_no_signal(true)
 			"--uv":
@@ -318,6 +318,13 @@ func _parse_cmdline_args() -> void:
 				if i + 1 < args.size():
 					cerith_spin.value = float(args[i + 1])
 					i += 1
+			_:
+				for k in MAT_CORALS.size():
+					if args[i] == MAT_CORALS[k]["arg"] and i + 1 < args.size():
+						_mat_spins[k].set_value_no_signal(float(args[i + 1]))
+						_mats_asked[k] = true
+						i += 1
+						break
 		i += 1
 
 ## Reef LEDs light from overhead, and the water itself scatters and absorbs: a fog volume
@@ -436,10 +443,14 @@ func _setup_materials() -> void:
 
 	_corals.name = "Corals"
 	$TankRoot.add_child(_corals)
-	_xenia.name = "Xenia"
-	$TankRoot.add_child(_xenia)
-	_xenia_mat.shader = load("res://shaders/xenia.gdshader")
-	_xenia_polyps = controller.build_xenia_polyps()
+	_mats.name = "MatCorals"
+	$TankRoot.add_child(_mats)
+	for kind: Dictionary in MAT_CORALS:
+		var mat := ShaderMaterial.new()
+		mat.shader = load(kind["shader"])
+		_mat_materials.append(mat)
+	_mat_clocks.resize(MAT_CORALS.size())
+	_mat_polyps = controller.build_mat_coral_polyps()
 
 	_plant_mat = ShaderMaterial.new()
 	_plant_mat.shader = load("res://shaders/sargassum.gdshader")
@@ -500,7 +511,7 @@ func _setup_ui() -> void:
 		if _tank_ready:
 			_refresh_plant())
 	_setup_coral_row()
-	_setup_xenia_field()
+	_setup_mat_coral_fields()
 	_setup_urchin_row()
 	_setup_cucumber_row()
 	_setup_night_toggles()
@@ -757,35 +768,38 @@ func _setup_coral_row() -> void:
 	row.add_child(_coral_spin)
 	cerith_spin.get_parent().add_sibling(row)
 
-func _setup_xenia_field() -> void:
-	var label := Label.new()
-	label.text = "Xenia"
-	label.tooltip_text = "Pulsing Xenia, a soft coral put in as fragments of 25 polyps. It needs light and nutrients but\nno calcium or alkalinity, divides every few weeks and can take over the rock.\nTaking a fragment out also takes out all that has grown from it."
-	label.mouse_filter = Control.MOUSE_FILTER_STOP
-	_xenia_spin = SpinBox.new()
-	_xenia_spin.max_value = XENIA_TONES.size()
-	_xenia_spin.value_changed.connect(func(v):
-		telem_label.text = controller.set_xenia(int(v))
-		if _tank_ready:
-			_refresh_xenia())
+func _setup_mat_coral_fields() -> void:
 	var row := _coral_spin.get_parent()
-	row.add_child(label)
-	row.add_child(_xenia_spin)
+	for k in MAT_CORALS.size():
+		var label := Label.new()
+		label.text = MAT_CORALS[k]["label"]
+		label.tooltip_text = MAT_CORALS[k]["tooltip"]
+		label.mouse_filter = Control.MOUSE_FILTER_STOP
+		var spin := SpinBox.new()
+		spin.max_value = 4
+		spin.value_changed.connect(func(v):
+			telem_label.text = controller.set_mat_coral(k, int(v))
+			if _tank_ready:
+				_refresh_mat_corals())
+		_mat_spins.append(spin)
+		row.add_child(label)
+		row.add_child(spin)
 
-## Draw the Xenia heads that have grown, appeared or gone.
-func _refresh_xenia() -> void:
-	var now: Dictionary = controller.xenia_heads()
-	for seed: int in _xenia_drawn.keys():
-		if now.get(seed, -1) != _xenia_drawn[seed][0]:
-			for node: Node in _xenia_drawn[seed][1]:
+## Draw the heads that have grown, appeared or gone.
+func _refresh_mat_corals() -> void:
+	var now: Dictionary = controller.mat_coral_heads()
+	for seed: int in _mat_drawn.keys():
+		if now.get(seed, -1) != _mat_drawn[seed][0]:
+			for node: Node in _mat_drawn[seed][1]:
 				node.queue_free()
-			_xenia_drawn.erase(seed)
+			_mat_drawn.erase(seed)
 	for seed: int in now:
-		if _xenia_drawn.has(seed):
+		if _mat_drawn.has(seed):
 			continue
-		var d: Dictionary = controller.build_xenia_head(seed, _xenia_polyps)
+		var d: Dictionary = controller.build_mat_coral_head(seed, _mat_polyps)
 		if d.is_empty():
 			continue
+		var kind: Dictionary = MAT_CORALS[d["species"]]
 		var nodes: Array = []
 		var stalk := MeshInstance3D.new()
 		stalk.mesh = d["mesh"]
@@ -794,20 +808,20 @@ func _refresh_xenia() -> void:
 		for detail in details.size():
 			var polyps := MultiMeshInstance3D.new()
 			polyps.multimesh = details[detail]
-			polyps.visibility_range_begin = XENIA_RANGES[detail][0]
-			polyps.visibility_range_end = XENIA_RANGES[detail][1]
+			polyps.visibility_range_begin = kind["ranges"][detail][0]
+			polyps.visibility_range_end = kind["ranges"][detail][1]
 			polyps.custom_aabb = d["bounds"]
 			# The stalk and its crown cast the shadow
 			polyps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			nodes.append(polyps)
-		var tone: Color = XENIA_TONES[int(d["founder"]) % XENIA_TONES.size()]
+		var tones: Array = kind["tones"]
 		for node: GeometryInstance3D in nodes:
-			node.material_override = _xenia_mat
-			_xenia.add_child(node)
+			node.material_override = _mat_materials[d["species"]]
+			_mats.add_child(node)
 			node.set_instance_shader_parameter("anchor", d["anchor"])
-			node.set_instance_shader_parameter("tone", tone)
+			node.set_instance_shader_parameter("tone", tones[int(d["founder"]) % tones.size()])
 			node.set_instance_shader_parameter("health", d["health"])
-		_xenia_drawn[seed] = [now[seed], nodes]
+		_mat_drawn[seed] = [now[seed], nodes]
 
 ## Draw the corals again if they have grown, appeared or gone.
 func _refresh_corals() -> void:
@@ -926,7 +940,8 @@ func _rebuild_tank() -> void:
 	controller.set_urchins(int(_urchin_spin.value))
 	controller.set_cucumbers(int(_cucumber_spin.value))
 	controller.set_corals(int(_coral_spin.value))
-	controller.set_xenia(int(_xenia_spin.value))
+	for k in MAT_CORALS.size():
+		controller.set_mat_coral(k, int(_mat_spins[k].value))
 	if not _plant_toggle.button_pressed:
 		controller.set_sargassum(false)
 
@@ -949,9 +964,9 @@ func _on_tank_ready() -> void:
 	if _corals_asked:
 		_corals_asked = false
 		controller.set_corals(int(_coral_spin.value))
-	if _xenia_asked:
-		_xenia_asked = false
-		controller.set_xenia(int(_xenia_spin.value))
+	for k: int in _mats_asked:
+		controller.set_mat_coral(k, int(_mat_spins[k].value))
+	_mats_asked.clear()
 	_coral_revision = -1
 	_pellet_instance.multimesh = controller.build_pellet_multimesh()
 	_assign_snail_materials(trochus_multimesh.multimesh, _snail_shader_mat)
@@ -1074,8 +1089,10 @@ func _sync_controls_to_tank() -> void:
 		_cucumber_spin.set_value_no_signal(float(s.get("cucumbers", 0)))
 	if not _corals_asked:
 		_coral_spin.set_value_no_signal(float(s.get("corals", 0)))
-	if not _xenia_asked:
-		_xenia_spin.set_value_no_signal(float(s.get("xenia", 0)))
+	var fragments: PackedInt32Array = s.get("mat_corals", PackedInt32Array())
+	for k in mini(fragments.size(), MAT_CORALS.size()):
+		if not _mats_asked.has(k):
+			_mat_spins[k].set_value_no_signal(float(fragments[k]))
 	clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
 	_plant_toggle.set_pressed_no_signal(bool(s.get("sargassum", false)))
 	_wavebox_mm = float(s.get("wavebox_mm", 0.0))
@@ -1154,7 +1171,8 @@ func _apply_lighting(blend: float) -> void:
 	_section_rock_mat.set_shader_parameter("light_intensity", lm)
 	_plant_mat.set_shader_parameter("light_intensity", lm)
 	_urchin_mat.set_shader_parameter("light_intensity", lm)
-	_xenia_mat.set_shader_parameter("light_intensity", lm)
+	for mat in _mat_materials:
+		mat.set_shader_parameter("light_intensity", lm)
 	for body: GeometryInstance3D in _cucumbers + [_pellet_instance]:
 		(body.material_override as ShaderMaterial).set_shader_parameter("light_intensity", lm)
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * lm if not surf_is_overlay else 0.0)
@@ -1216,7 +1234,7 @@ func _refresh_meshes() -> void:
 	_refresh_section_meshes()
 	_refresh_plant()
 	_refresh_corals()
-	_refresh_xenia()
+	_refresh_mat_corals()
 	flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(4)
 	flow_vectors_instance.visible = flow_toggle.button_pressed
 	streamlines_instance.mesh = controller.build_streamlines_mesh()
@@ -1359,9 +1377,11 @@ func _process(delta: float) -> void:
 	if _section_dirty:
 		_refresh_section_meshes()
 		_update_legend()
-	if not _xenia_drawn.is_empty():
-		_xenia_clock += delta * controller.xenia_beats() / 60.0
-		_xenia_mat.set_shader_parameter("beat_clock", _xenia_clock)
+	if not _mat_drawn.is_empty():
+		var beats: PackedFloat32Array = controller.mat_coral_beats()
+		for k in mini(beats.size(), _mat_clocks.size()):
+			_mat_clocks[k] += delta * beats[k] / 60.0
+			_mat_materials[k].set_shader_parameter("beat_clock", _mat_clocks[k])
 	if _water != null and _frames_until_shot < 0:
 		_water.advance(delta)
 	_update_particles(delta)

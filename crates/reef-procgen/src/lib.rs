@@ -18,6 +18,8 @@ pub use surface_nets::{bake_aquascape, BakedAquascape, SurfaceMesh, SurfacePatch
 
 // Render-only generators (viewer meshes; the simulation never reads these)
 #[allow(clippy::needless_range_loop)]
+pub mod mat_coral;
+#[allow(clippy::needless_range_loop)]
 pub mod proc_mesh;
 #[allow(clippy::needless_range_loop)]
 pub mod sargassum;

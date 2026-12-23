@@ -9,6 +9,7 @@
 use reef_core::{
     flow::FlowSolveOptions,
     light::LightSolveOptions,
+    mat_coral::MatSpecies,
     snapshot::{load_checkpoint, save_checkpoint},
     ReefWorld, TankConfig,
 };
@@ -63,7 +64,7 @@ fn main() {
         w.set_corals(n as usize);
     }
     if let Some(n) = env("XENIA") {
-        w.set_xenia(n as usize);
+        w.set_mat_coral(MatSpecies::Xenia, n as usize);
     }
     if let Some(f) = env("FEED") {
         w.set_daily_feed_grams(f);

@@ -1,9 +1,9 @@
-//! Pulsing *Xenia*: atoms and charge kept, a mat that spreads over the rock without touching the
+//! Mat corals, with pulsing *Xenia*: atoms and charge kept, a mat that spreads over the rock without touching the
 //! calcium, and what slows its beat and starves it.
 
 use reef_core::coral::ReefSite;
+use reef_core::mat_coral::MatSpecies;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
-use reef_core::xenia::{beat_benefit, beat_response};
 use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 
@@ -33,7 +33,7 @@ fn live(w: &mut ReefWorld, days: usize, food: f32) -> [f64; N_SPECIES] {
     for h in 0..24 * days {
         w.ecology.suspended_detritus_g = food;
         let mut flux = vec![0.0; N_SPECIES * nb];
-        w.xenia.step(
+        w.mat_corals.step(
             &mut ReefSite {
                 baked: &w.baked,
                 flow: &w.flow,
@@ -51,7 +51,7 @@ fn live(w: &mut ReefWorld, days: usize, food: f32) -> [f64; N_SPECIES] {
             3600.0,
             &mut flux,
         );
-        w.xenia.settle(&mut [], &w.macroalga, nb);
+        w.mat_corals.settle(&mut [], &w.macroalga, nb);
         for (sp, g) in given.iter_mut().enumerate() {
             *g += flux[sp * nb..(sp + 1) * nb]
                 .iter()
@@ -74,7 +74,7 @@ fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
 #[test]
 fn it_keeps_atoms_and_charge() {
     let mut w = fast_world();
-    w.set_xenia(2);
+    w.set_mat_coral(MatSpecies::Xenia, 2);
     set(&mut w, SP_NO3, 0.01);
     set(&mut w, SP_TAN, 0.001);
     set(&mut w, SP_DOC, 0.1);
@@ -86,12 +86,12 @@ fn it_keeps_atoms_and_charge() {
             .map(|(g, a)| (g * a) as f64)
             .sum()
     };
-    let (held, floor) = (w.xenia.total(), detritus(&w));
+    let (held, floor) = (w.mat_corals.total(), detritus(&w));
     let water = live(&mut w, 20, 0.01);
-    let now = w.xenia.total();
-    let eaten = w.xenia.eaten_g - (detritus(&w) - floor);
+    let now = w.mat_corals.total();
+    let eaten = w.mat_corals.eaten_g - (detritus(&w) - floor);
     let p = w.ecology.detritus_params;
-    assert!(eaten > 0.0 && w.xenia.doc_mol > 0.0);
+    assert!(eaten > 0.0 && w.mat_corals.doc_mol > 0.0);
 
     let c = eaten * p.mol_c_per_g as f64 - water[SP_DIC] - water[SP_DOC];
     assert!((now.c - held.c - c).abs() < 0.01 * held.c, "C {c:.3e}");
@@ -112,14 +112,14 @@ fn it_keeps_atoms_and_charge() {
 #[test]
 fn a_fragment_becomes_a_mat() {
     let mut w = fast_world();
-    w.set_xenia(1);
-    assert_eq!(w.xenia.heads.len(), 1);
+    w.set_mat_coral(MatSpecies::Xenia, 1);
+    assert_eq!(w.mat_corals.heads.len(), 1);
     set(&mut w, SP_NO3, 0.05);
     set(&mut w, SP_PO4, 0.001);
     set(&mut w, SP_DOC, 0.1);
-    let young = w.xenia.telemetry(&w.baked);
+    let young = w.mat_corals.telemetry(MatSpecies::Xenia, &w.baked);
     let water = live(&mut w, 90, 0.02);
-    let t = w.xenia.telemetry(&w.baked);
+    let t = w.mat_corals.telemetry(MatSpecies::Xenia, &w.baked);
     // Healthy stands double in about a month
     let doubling = 90.0 * 2.0_f32.ln() / (t.polyps / young.polyps).ln();
     assert!(
@@ -131,43 +131,44 @@ fn a_fragment_becomes_a_mat() {
     assert!(t.cover_cm2 > 1.5 * young.cover_cm2);
     // Its algae feed it: it gives off more oxygen than it uses
     assert!(water[SP_O2] > 0.0);
-    let heads = &w.xenia.heads;
+    let heads = &w.mat_corals.heads;
     for (i, a) in heads.iter().enumerate() {
         assert!(w.baked.field.sand_height(a.anchor[0], a.anchor[2]) < a.anchor[1]);
         for b in &heads[..i] {
             assert!(dist(a.anchor, b.anchor) >= 0.0199);
         }
     }
-    let on = w.xenia.blocked.iter().filter(|b| **b).count();
+    let on = w.mat_corals.blocked.iter().filter(|b| **b).count();
     assert!(on >= t.heads, "{on} patches under {} stalks", t.heads);
-    assert!(w.xenia.patch_light.iter().any(|l| *l < 0.3));
+    assert!(w.mat_corals.patch_light.iter().any(|l| *l < 0.3));
 }
 
 #[test]
 fn heat_acid_and_hunger_slow_the_beat_and_darkness_kills() {
     // Measured on this species
-    assert!((beat_response(26.0, 8.2, 1.0) - 1.0).abs() < 1e-3);
-    assert!((beat_response(32.0, 8.2, 1.0) - 0.44).abs() < 0.02);
-    assert!((beat_response(26.0, 7.6, 1.0) - 0.68).abs() < 0.02);
-    assert!((beat_response(26.0, 8.2, 0.6) - 0.54).abs() < 0.02);
-    let (gross, resp) = beat_benefit(0.0);
+    let pulse = MatSpecies::Xenia.traits().pulse.unwrap();
+    assert!((pulse.rate(26.0, 8.2, 1.0) - 1.0).abs() < 1e-3);
+    assert!((pulse.rate(32.0, 8.2, 1.0) - 0.44).abs() < 0.02);
+    assert!((pulse.rate(26.0, 7.6, 1.0) - 0.68).abs() < 0.02);
+    assert!((pulse.rate(26.0, 8.2, 0.6) - 0.54).abs() < 0.02);
+    let [gross, resp] = pulse.benefit(0.0);
     assert!((gross * 7.11 - 1.0).abs() < 1e-3 && (resp * 2.06 - 1.0).abs() < 1e-3);
-    let (gross, resp) = beat_benefit(1.0);
+    let [gross, resp] = pulse.benefit(1.0);
     assert!((gross - 1.0).abs() < 1e-3 && (resp - 1.0).abs() < 1e-3);
 
     let mut w = fast_world();
-    w.set_xenia(1);
+    w.set_mat_coral(MatSpecies::Xenia, 1);
     set(&mut w, SP_NO3, 0.02);
     w.thermal.temp_c.fill(33.5);
     live(&mut w, 12, 0.01);
-    let t = w.xenia.telemetry(&w.baked);
+    let t = w.mat_corals.telemetry(MatSpecies::Xenia, &w.baked);
     assert!(t.symbionts < 0.6 && t.beats < 20.0, "{t:?}");
 
     w.light.bulk_peak_par.fill(0.0);
-    let (litter, held) = (w.macroalga.litter.c, w.xenia.total().c);
+    let (litter, held) = (w.macroalga.litter.c, w.mat_corals.total().c);
     set(&mut w, SP_DOC, 0.0);
     live(&mut w, 120, 0.0);
-    assert!(w.xenia.heads.is_empty() && w.xenia.died >= 1);
+    assert!(w.mat_corals.heads.is_empty() && w.mat_corals.died >= 1);
     let left = w.macroalga.litter.c - litter;
     assert!(left > 0.0 && left < held);
 }
@@ -175,22 +176,25 @@ fn heat_acid_and_hunger_slow_the_beat_and_darkness_kills() {
 #[test]
 fn it_is_saved_makes_way_for_stony_corals_and_is_taken_out() {
     let mut w = fast_world();
-    w.set_xenia(2);
-    assert_eq!(w.xenia.founders, 2);
+    w.set_mat_coral(MatSpecies::Xenia, 2);
+    assert_eq!(w.mat_corals.founders(MatSpecies::Xenia), 2);
     w.step_days(1.0);
     let mut back = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
     w.step_days(1.0);
     back.step_days(1.0);
-    assert_eq!(back.xenia.heads.len(), w.xenia.heads.len());
-    assert_eq!(back.xenia.heads[1].polyps, w.xenia.heads[1].polyps);
+    assert_eq!(back.mat_corals.heads.len(), w.mat_corals.heads.len());
+    assert_eq!(
+        back.mat_corals.heads[1].polyps,
+        w.mat_corals.heads[1].polyps
+    );
     assert_eq!(back.bulk_chem.conc, w.bulk_chem.conc);
 
     // A stony coral put in the middle of it
-    let ball = (w.xenia.heads[0].anchor, 0.005);
-    w.xenia.clear_around(&[ball], &w.baked);
-    assert_eq!(w.xenia.heads.len(), 1);
-    let (held, out) = (w.xenia.total().n, w.xenia.exported.n);
-    w.set_xenia(0);
-    assert!((w.xenia.exported.n - out - held).abs() < 1e-15);
-    assert!(w.xenia.heads.is_empty() && w.xenia.blocked.is_empty());
+    let ball = (w.mat_corals.heads[0].anchor, 0.005);
+    w.mat_corals.clear_around(&[ball], &w.baked);
+    assert_eq!(w.mat_corals.heads.len(), 1);
+    let (held, out) = (w.mat_corals.total().n, w.mat_corals.exported.n);
+    w.set_mat_coral(MatSpecies::Xenia, 0);
+    assert!((w.mat_corals.exported.n - out - held).abs() < 1e-15);
+    assert!(w.mat_corals.heads.is_empty() && w.mat_corals.blocked.is_empty());
 }

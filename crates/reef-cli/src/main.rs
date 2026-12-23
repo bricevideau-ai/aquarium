@@ -203,7 +203,7 @@ fn run_simulation(
         world.set_corals(n);
     }
     if let Some(n) = xenia {
-        world.set_xenia(n);
+        world.set_mat_coral(reef_core::mat_coral::MatSpecies::Xenia, n);
     }
     if let Some(n) = cucumbers {
         world.set_cucumbers(n);
