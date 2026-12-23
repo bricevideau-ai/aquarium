@@ -58,9 +58,9 @@ pub const XENIA: PolypShape = PolypShape {
 /// these are read from photographs of living colonies. The shader draws them in when it closes.
 pub const BRIAREUM: PolypShape = PolypShape {
     body: 2.6,
-    tentacle: 12.0,
+    tentacle: 15.0,
     disc: 0.70,
-    stem: 0.92,
+    stem: 0.80,
     pinnule: 0.0,
     pinnule_r: 0.0,
     strings: true,
@@ -126,7 +126,7 @@ fn stem(shape: &PolypShape, s: f32) -> f32 {
     shape.stem
         * if shape.strings {
             // Blunt at the end
-            0.40 * (1.0 - 0.35 * s) * (1.0 - s.powi(12)).sqrt() + 0.02
+            0.40 * (1.0 - 0.22 * s) * (1.0 - s.powi(24)).sqrt() + 0.02
         } else {
             0.36 * (1.0 - s).powf(0.55) + 0.05
         }
@@ -138,8 +138,9 @@ fn tentacle(m: &mut ProcMesh, shape: &PolypShape, detail: usize, t: i32) {
     if detail == 0 {
         // A leaf as wide as the pinnules reach, bent down at the edges
         let base = m.vertex_count() as u32;
-        for i in 0..=3 {
-            let s = i as f32 / 3.0;
+        let along = if shape.strings { 5 } else { 3 };
+        for i in 0..=along {
+            let s = i as f32 / along as f32;
             let w = if shape.strings {
                 1.2 * stem(s)
             } else {
@@ -158,7 +159,7 @@ fn tentacle(m: &mut ProcMesh, shape: &PolypShape, detail: usize, t: i32) {
                 );
             }
         }
-        for i in 0..3 {
+        for i in 0..along {
             let q = base + 2 * i;
             m.push_tri_oriented(q, q + 1, q + 3);
             m.push_tri_oriented(q, q + 3, q + 2);
@@ -168,15 +169,15 @@ fn tentacle(m: &mut ProcMesh, shape: &PolypShape, detail: usize, t: i32) {
     let (around, along) = match (shape.strings, detail) {
         (false, 1) => (3, 5),
         (false, _) => (6, 9),
-        (true, 1) => (3, 8),
-        (true, _) => (6, 16),
+        (true, 1) => (3, 12),
+        (true, _) => (6, 24),
     };
     let base = m.vertex_count() as u32;
     for i in 0..=along {
         let s = i as f32 / along as f32;
-        // Rings close together at the tip of a string, which is round
+        // Rings of a string lie closer where it bends, at the root, and at its round tip
         let s = if shape.strings {
-            1.0 - (1.0 - s).powf(1.35)
+            s - 0.10 * (TAU * s).sin()
         } else {
             s
         };
@@ -293,7 +294,7 @@ mod tests {
 
     #[test]
     fn polyps_have_eight_feathered_tentacles_and_the_far_one_is_light() {
-        let each = [(0, 80), (1, 800), (2, 4000)];
+        let each = [(0, 120), (1, 800), (2, 4000)];
         for (shape, (detail, most)) in [XENIA, BRIAREUM].iter().flat_map(|s| each.map(|e| (s, e))) {
             let m = polyp_mesh(shape, detail);
             m.validate().unwrap();

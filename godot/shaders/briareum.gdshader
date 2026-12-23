@@ -7,10 +7,12 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 // green tips is left, and at last blunt bumps on the crust. How far it leans is set by eye.
 #define RETRACTS
 #define POLYP_LEAN vec2(0.45, 0.040)
-#define ARM_LEAN vec2(2.2, 0.009)
+// Length over which the root of an extended arm turns into a current of 5 cm/s: that of soft
+// flesh (1 kPa, assumed) 0.6 mm thick
+#define STRING_MM 1.6
 #define ARM_SPREAD vec2(1.05, 1.0)
 #define BODY_MM 2.6
-#define TENTACLE_MM 12.0
+#define TENTACLE_MM 15.0
 #define DISC_MM 0.70
 #include "res://shaders/mat_coral.gdshaderinc"
 

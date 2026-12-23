@@ -103,7 +103,7 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
         .map(|m| multimesh(&list, &m.to::<Gd<ArrayMesh>>()).to_variant())
         .collect();
     d.set("polyps", &each);
-    let reach = Vector3::ONE * (h.crown_m() + h.stalk_m() + 0.012);
+    let reach = Vector3::ONE * (h.crown_m() + h.stalk_m() + 0.014);
     let anchor = vec3(h.anchor);
     d.set("bounds", Aabb::new(anchor - reach, reach * 2.0));
     d.set("anchor", anchor);

@@ -218,7 +218,7 @@ const XENIA: Traits = Traits {
 const BRIAREUM: Traits = Traits {
     name: "Briareum",
     form: Form::Crust,
-    // A body 12 mm long and 1.2 mm wide, eight arms of 5 mm, and 13 mm^2 of crust
+    // Eight arms half stretched (7 mm long, 0.5 mm wide), and 13 mm^2 of crust
     polyp_area_m2: 1.05e-4,
     // Assumed: gross per surface near that of Xenia, less respiration without the beat, and enough
     // left over for the growth below

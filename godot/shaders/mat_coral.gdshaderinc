@@ -5,7 +5,7 @@
 // INSTANCE_CUSTOM = (random, height on the stalk, size, random).
 //
 // A species defines BODY_MM, TENTACLE_MM, DISC_MM (as its PolypShape), ARM_SPREAD (angle of an open
-// arm from the axis of the polyp, at root and tip), POLYP_LEAN, ARM_LEAN, STALK_LEAN if it has
+// arm from the axis of the polyp, at root and tip), POLYP_LEAN, ARM_LEAN (STRING_MM if it RETRACTS), STALK_LEAN if it has
 // stalks, PULSES if it beats, and RETRACTS if it draws its polyps in, and then writes its own fragment(), which sets v_glow.
 //
 #include "res://shaders/water_common.gdshaderinc"
@@ -256,7 +256,14 @@ void vertex() {
 		// each polyp on it in the water around it, no two alike,
 		vec3 up = MODEL_MATRIX[1].xyz;
 		float mm = max(length(up), 1e-7);
+#ifdef RETRACTS
+		// The live water has cells of 1 cm, and the one at the rock hardly moves: ask two cells out,
+		// where the current is resolved, and slow it down to the height of the strings as in the
+		// boundary layer over rough ground
+		u = 0.83 * current_at(seat + up * (0.020 / mm));
+#else
 		u = current_at(seat + up * body_mm);
+#endif
 		seat = to + turned * (seat - from);
 		up = turned * up / mm;
 		vec3 root = to + turned * ((MODEL_MATRIX * vec4(arm, 1.0)).xyz - from);
@@ -271,7 +278,28 @@ void vertex() {
 			root = to + again * (root - from);
 			way = again * way;
 			float reach = max(mm * arm_mm, 1e-6);
+#ifdef RETRACTS
+			// A string in a current turns with it over the length at which its stiffness holds the
+			// drag, (E I / drag)^(1/3), and streams along it beyond. That is shorter in a faster
+			// current, and the stretched string is thinner, so that it is as limp as it is long
+			float speed = length(u);
+			float give = STRING_MM * mm * pow(0.05 / max(speed, 0.002), 0.667) / sqrt(max(v_open, 0.1));
+			// Strings lie on one another: none goes through the crust, some float higher
+			float own_lift = hash21(vec2(UV2.x * 57.0, v_seat.x * 91.0));
+			vec3 along_rock = u - up * dot(u, up);
+			vec3 stream = along_rock + up * (max(dot(u, up), 0.0) + (0.10 + 0.45 * own_lift) * speed);
+			again = bend(root, way, 2.0 * give, mm * arm_at, stream, vec2(100.0, 0.0001), from, to);
+			// Waves run down its free end, much alike among neighbours
+			float free = clamp(reach / (2.0 * give), 0.0, 1.0);
+			float place = mm * arm_at / reach;
+			vec3 down = again * way;
+			vec3 aside = normalize(cross(down, up + 0.01 * axis.yzx));
+			float beat = sway_clock * 5.0 + 9.0 * noise3(seat * 22.0) + 1.6 * v_seat.x + 0.8 * own_lift;
+			vec3 wave = aside * sin(beat - 5.5 * place) + 0.6 * cross(aside, down) * sin(0.73 * beat - 4.7 * place + 2.0);
+			to += wave * reach * 0.11 * free * free * place * smoothstep(0.0, 0.02, speed);
+#else
 			again = bend(root, way, reach, mm * arm_at, u, ARM_LEAN * mix(0.5, 1.0, v_open), from, to);
+#endif
 			w = to + again * (w - from);
 			n = again * n;
 		}
