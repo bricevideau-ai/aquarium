@@ -72,10 +72,12 @@ const vec2 ARM_LEAN = vec2(1.00, 0.040);
 
 // Eddies smaller than the live flow resolves, shed by the rock and the heads: up to this share of
 // the current, a little wider than a head, and carried along by it, so that waves run through the
-// stand. They are drawn, not solved.
+// stand, though never faster than `EDDY_SPEED`: water is slowed among the heads, and soft flesh
+// follows it lazily. They are drawn, not solved.
 const float EDDIES = 0.55;
 const float EDDY_WAVE = 0.07;
-const float EDDY_LIFE = 5.0;
+const float EDDY_LIFE = 6.0;
+const float EDDY_SPEED = 0.035;
 
 vec3 current_at(vec3 at) {
 	if (water_motion_on < 0.5) {
@@ -83,20 +85,22 @@ vec3 current_at(vec3 at) {
 	}
 	vec3 u = water_velocity_at(at).xyz;
 	vec3 gust = vec3(0.0);
+	float speed = length(u);
+	vec3 drift = u * (EDDY_SPEED / (EDDY_SPEED + speed));
 	// Two generations, one fading in while the other fades out: carried for ever, the pattern
 	// would be sheared to nothing
 	for (int i = 0; i < 2; i++) {
 		float age = sway_clock / EDDY_LIFE + 0.5 * float(i);
 		float born = floor(age) * 2.4 + 1.7 * float(i);
 		age = fract(age);
-		vec3 q = (at - u * age * EDDY_LIFE) * TAU / EDDY_WAVE;
+		vec3 q = (at - drift * age * EDDY_LIFE) * TAU / EDDY_WAVE;
 		vec3 g = sin(vec3(dot(q, vec3(0.81, 0.33, 0.48)), dot(q, vec3(-0.42, 0.37, 0.83)),
 				dot(q, vec3(0.55, -0.25, -0.80))) + born * vec3(1.0, 2.3, 3.1));
 		g += 0.6 * sin(vec3(dot(q, vec3(-0.63, 0.90, 1.21)), dot(q, vec3(1.32, 0.71, -0.55)),
 				dot(q, vec3(0.92, 0.66, 1.17))) + born * vec3(2.9, 1.3, 0.7));
 		gust += g * sin(PI * age) * sin(PI * age);
 	}
-	return u + 0.7 * EDDIES * length(u) * gust;
+	return u + 0.7 * EDDIES * speed * gust;
 }
 
 // What stands on `root` along `axis` (length 1) over `len` metres bends into the current `u`: an
