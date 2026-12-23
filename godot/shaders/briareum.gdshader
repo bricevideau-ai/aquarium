@@ -44,7 +44,7 @@ void fragment() {
 		col = mix(PURPLE * 1.15, flesh, smoothstep(0.03, 0.16, UV.y));
 		// Finely grained flesh
 		col *= 0.88 + 0.24 * noise3(vec3(v_seat.x * 91.0 + UV.y * 30.0, NORMAL.x * 3.0, NORMAL.y * 3.0));
-		ao = mix(0.35, 0.95, smoothstep(0.0, 0.85, UV.y));
+		ao = mix(0.52, 0.95, smoothstep(0.0, 0.85, UV.y));
 		green = 0.12 * UV.y;
 		thin = 0.55;
 	} else if (part == 1) {
