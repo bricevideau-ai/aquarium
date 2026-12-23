@@ -1,7 +1,9 @@
-//! *Stylophora pistillata*, a branching stony coral of shallow Indo-Pacific reefs.
+//! Stony corals of shallow Indo-Pacific reefs: *Stylophora pistillata* with its blunt branches, the
+//! needle coral *Seriatopora hystrix*, and *Montipora capricornis*, a rising whorl of thin plates.
 //!
-//! A colony is a tree of branches ([`Branch`]) covered by a thin film of living tissue. Every step
-//! the tissue
+//! A colony is a tree of branches ([`Branch`]) covered by a thin film of living tissue. In a plating
+//! coral the branches are the spokes of one spiral sheet ([`crate::coral_sheet`]). What sets a
+//! species apart is in its [`Traits`]. Every step the tissue
 //! - photosynthesizes (its symbiotic algae) and breathes, in the light left over by the branches
 //!   and plants above it,
 //! - strains drifting particles out of the water and takes up ammonium, nitrate and phosphate,
@@ -14,7 +16,7 @@
 //!
 //! Carbon, nitrogen and phosphorus of the tissue are conserved exactly ([`CoralState::total`]).
 //!
-//! Sources, all on this species unless noted:
+//! Sources for *Stylophora*, on this species unless noted:
 //! - calcification 23.7 umol/cm^2/day at 195 umol photons/m^2/s, 12 h of light (Holcomb et al.
 //!   2014); 2.6 times faster by day than by night (Moya et al. 2006);
 //! - response to aragonite saturation (Gattuso et al. 1998) and to bicarbonate (Marubini et al.
@@ -27,6 +29,18 @@
 //!   each other (Shaish & Rinkevich 2009; Shaish et al. 2007; Rinkevich & Loya 1983);
 //! - tissue protein ~1 mg/cm^2 (Tambutte et al. 2015); skeleton 8 to 16% porous (Malik et al. 2022).
 //!
+//! Sources for *Seriatopora hystrix*:
+//! - gross photosynthesis 29.6 and respiration 9.65 ug O2/cm^2/h at 180 umol photons/m^2/s
+//!   (icesjms 73, 715);
+//! - branchlets 4 to 6 mm thick, calices ~1 mm wide (fmars.2025.1548482); tips tapering, polyps in
+//!   rows along the branch (Indo-Malayan Reef Corals, Naturalis).
+//!
+//! Sources for *Montipora capricornis* (no rates found, they are assumed to be near those of
+//! *Stylophora*):
+//! - tiers, whorls or spirals of plates with immersed corallites and no bumps between them (CORAL
+//!   Magazine 2018); wild ones up to 8 to 10 mm thick (Reef Builders 2019), in tanks thinner;
+//! - plates of the genus are one-faced: the polyps are on top (AIMS, Corals of the World).
+//!
 //! Constants marked "assumed" have no measurement behind them.
 
 use reef_kernels::chem::{
@@ -36,10 +50,12 @@ use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 use crate::chemistry::BulkChemState;
 use crate::config::PumpConfig;
+use crate::coral_sheet::{self, Sheet};
 use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
 use crate::light::{LightFieldCache, N_BANDS};
@@ -48,30 +64,13 @@ use crate::macroalga::{fluid_cell, water_speed, Cnp, MacroalgaState};
 /// `umol/cm^2/h` in `mol/m^2/s`.
 const UMOL_CM2_H: f32 = 1.0e-2 / 3600.0;
 
-/// Calcification in the dark and in saturating light at the light of the source.
-const CALC_DARK: f32 = 0.549 * UMOL_CM2_H;
-const CALC_LIGHT: f32 = 1.427 * UMOL_CM2_H;
-/// Light (`umol/m^2/s`) those rates were measured in.
-const PAR_REF: f32 = 195.0;
 /// Bicarbonate half-saturation (`mol/m^3`): doubling 2 mM speeds calcification up by ~28%.
 const K_HCO3: f32 = 1.55;
 const HCO3_REF: f32 = 1.9;
 
-/// Gross photosynthesis in saturating light, and respiration at 25 C.
-const PMAX: f32 = 1.40 * UMOL_CM2_H;
-const RESP: f32 = 0.45 * UMOL_CM2_H;
-/// The saturation light follows the light a branch lives in, between these (assumed limits).
+/// The saturation light follows the light a branch lives in.
 const IK_RATIO: f32 = 0.8;
-const IK_RANGE: [f32; 2] = [50.0, 300.0];
-
-/// Tissue per living surface (`mol/m^2`): carbon from ~1 mg of protein and the usual share of
-/// lipid and algae per cm^2 (1.2 mg C), C:N 8.5 and C:P 200 (assumed).
-const TISSUE: Cnp = Cnp {
-    c: 1.0,
-    n: 1.0 / 8.5,
-    p: 1.0 / 200.0,
-};
-/// Relative to that, tissue too thin to grow, thick enough to grow freely, and full.
+/// Relative to healthy tissue, tissue too thin to grow, thick enough to grow freely, and full.
 const THIN: f32 = 0.50;
 const GROWS: f32 = 0.90;
 const FULL: f64 = 1.25;
@@ -91,34 +90,19 @@ const UPTAKE: [(f32, f32); 3] = [
     (0.0015 * UMOL_CM2_H, 0.8e-3),
 ];
 
-/// Bulk density of the skeleton (`g/m^3`): aragonite, ~11% porous. And molar mass (`g/mol`).
-const SKELETON_G_M3: f32 = 2.6e6;
+/// Molar mass (`g/mol`).
 const CACO3_G: f32 = 100.09;
-/// Share of a branch's aragonite that goes to its tip, and the fastest a tip lengthens (m/s).
-const TIP_SHARE: f32 = 0.70;
-const TIP_MAX: f32 = 0.045 / 365.0 / 86_400.0;
-/// Radius of a new branch tip (m).
-const TIP_R: f32 = 0.0032;
-/// Spacing of the points along a branch (m).
-pub const NODE_STEP_M: f32 = 0.0025;
-/// A tip stops when less than this lies free ahead of it (m), and keeps this from rock and sand.
-const GAP_M: f32 = 0.0030;
-/// Gap that colonies keep between each other (m).
-const COLONY_GAP_M: f32 = 0.010;
-/// Half the angle between the two halves of a forking tip (rad, assumed).
-const FORK: f32 = 0.50;
-/// How fast the crust that grips the rock spreads (m/s, assumed), its thickness, and how far.
-const BASE_SPREAD: f32 = 0.010 / 365.0 / 86_400.0;
+/// A tip keeps this much more from other colonies than from its own (m).
+const COLONY_GAP_M: f32 = 0.007;
+/// Thickness of the crust that grips the rock (m).
 pub const BASE_THICK_M: f32 = 0.0020;
-const BASE_MAX_M: f32 = 0.020;
 
-/// Bleaching: symbionts are lost above and below these temperatures (`1/day` per C, assumed; the
-/// thresholds are typical of Indo-Pacific reefs), and grow back over weeks.
-const HOT_C: f32 = 30.0;
-const COLD_C: f32 = 20.0;
+/// Bleaching: symbionts are lost above and below the temperatures in [`Traits`] (`1/day` per C,
+/// assumed), and grow back over weeks.
 const BLEACH_PER_C: f32 = 0.08;
 const RECOVERY_DAYS: f32 = 20.0;
 
+/// Colonies of each species.
 pub const MAX_COLONIES: usize = 4;
 const MAX_NODES: usize = 6000;
 /// Shade, reach and resting places are worked out again this often (s).
@@ -126,19 +110,222 @@ const REFRESH_S: f32 = 86_400.0;
 /// Colonies are put in at least this far from each other and from a Sargassum (m).
 const SPACING_M: f32 = 0.10;
 
+/// How a colony grows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    Branching,
+    /// One thin sheet that winds up a short column, see [`crate::coral_sheet`].
+    Plating,
+}
+
+/// What sets one species apart. A new one needs an entry in [`StonySpecies`], its numbers here and
+/// a look (`reef_procgen::stony`).
+#[derive(Clone, Copy, Debug)]
+pub struct Traits {
+    pub name: &'static str,
+    pub form: Form,
+    /// Calcification in the dark and in saturating light (`mol/m^2/s`), measured at a midday light
+    /// of `par_ref` (`umol/m^2/s`).
+    pub calc_dark: f32,
+    pub calc_light: f32,
+    pub par_ref: f32,
+    /// Gross photosynthesis in saturating light, and respiration at 25 C (`mol/m^2/s`).
+    pub pmax: f32,
+    pub resp: f32,
+    /// Limits of the saturation light (`umol/m^2/s`).
+    pub ik_range: [f32; 2],
+    /// Tissue per living surface (`mol/m^2`).
+    pub tissue: Cnp,
+    /// Bleaching starts above and below these (C).
+    pub hot_c: f32,
+    pub cold_c: f32,
+    /// Bulk density of the skeleton (`g/m^3`).
+    pub skeleton_g_m3: f32,
+    /// Share of the aragonite that goes to the tips, and the fastest these lengthen (m/s).
+    pub tip_share: f32,
+    pub tip_max: f32,
+    /// Radius of a new tip, or half the thickness of a new rim (m).
+    pub tip_r: f32,
+    /// Girth that tapering branches fill up to first (m), while their ends stay pointed; `None`:
+    /// all thicken alike.
+    pub full_r: Option<f32>,
+    /// Spacing of the points along a branch (m).
+    pub step_m: f32,
+    /// A tip stops when less than this lies free ahead of it (m), and keeps this from rock and
+    /// sand.
+    pub gap_m: f32,
+    /// Half the angle between the two halves of a forking tip (rad), and the shortest and longest
+    /// way between forks (m).
+    pub fork: f32,
+    pub fork_every_m: [f32; 2],
+    /// Chance per point of a side branch.
+    pub side_branches: f32,
+    /// How fast the crust that grips the rock spreads (m/s), and how far (m).
+    pub base_spread: f32,
+    pub base_max_m: f32,
+}
+
+const M_YEAR: f32 = 1.0 / 365.0 / 86_400.0;
+
+/// *Stylophora pistillata*; sources at the top of this file.
+const STYLOPHORA: Traits = Traits {
+    name: "Stylophora",
+    form: Form::Branching,
+    calc_dark: 0.549 * UMOL_CM2_H,
+    calc_light: 1.427 * UMOL_CM2_H,
+    par_ref: 195.0,
+    pmax: 1.40 * UMOL_CM2_H,
+    resp: 0.45 * UMOL_CM2_H,
+    // Assumed
+    ik_range: [50.0, 300.0],
+    // Carbon from ~1 mg of protein and the usual share of lipid and algae per cm^2 (1.2 mg C), C:N
+    // 8.5 and C:P 200 (assumed)
+    tissue: Cnp {
+        c: 1.0,
+        n: 1.0 / 8.5,
+        p: 1.0 / 200.0,
+    },
+    // Typical of Indo-Pacific reefs
+    hot_c: 30.0,
+    cold_c: 20.0,
+    // Aragonite, ~11% porous
+    skeleton_g_m3: 2.6e6,
+    tip_share: 0.70,
+    tip_max: 0.045 * M_YEAR,
+    tip_r: 0.0032,
+    full_r: None,
+    step_m: 0.0025,
+    gap_m: 0.0030,
+    // From here on assumed
+    fork: 0.50,
+    fork_every_m: [0.007, 0.012],
+    side_branches: 0.07,
+    base_spread: 0.010 * M_YEAR,
+    base_max_m: 0.020,
+};
+
+/// *Seriatopora hystrix*; sources at the top of this file.
+const SERIATOPORA: Traits = Traits {
+    name: "Seriatopora",
+    form: Form::Branching,
+    // Assumed: a little below its relative *Stylophora*
+    calc_dark: 0.45 * UMOL_CM2_H,
+    calc_light: 1.20 * UMOL_CM2_H,
+    par_ref: 180.0,
+    // Gives the measured 0.93 umol/cm^2/h at 180 umol/m^2/s
+    pmax: 1.09 * UMOL_CM2_H,
+    resp: 0.30 * UMOL_CM2_H,
+    ik_range: [45.0, 280.0],
+    // Assumed: thinner than that of *Stylophora*, as its respiration is lower
+    tissue: Cnp {
+        c: 0.70,
+        n: 0.70 / 8.5,
+        p: 0.70 / 200.0,
+    },
+    // Among the first to bleach (assumed half a degree)
+    hot_c: 29.5,
+    cold_c: 20.0,
+    skeleton_g_m3: 2.6e6,
+    // Needles: the tip needs little, the branch behind it most
+    tip_share: 0.24,
+    tip_max: 0.060 * M_YEAR,
+    tip_r: 0.00045,
+    full_r: Some(0.0019),
+    step_m: 0.0020,
+    gap_m: 0.0022,
+    fork: 0.62,
+    fork_every_m: [0.005, 0.010],
+    side_branches: 0.16,
+    base_spread: 0.010 * M_YEAR,
+    base_max_m: 0.015,
+};
+
+/// *Montipora capricornis*; sources at the top of this file.
+const MONTIPORA: Traits = Traits {
+    name: "Montipora",
+    form: Form::Plating,
+    calc_dark: 0.50 * UMOL_CM2_H,
+    calc_light: 1.30 * UMOL_CM2_H,
+    par_ref: 195.0,
+    pmax: 1.30 * UMOL_CM2_H,
+    resp: 0.40 * UMOL_CM2_H,
+    // It also lives deeper than the others
+    ik_range: [40.0, 260.0],
+    tissue: Cnp {
+        c: 1.0,
+        n: 1.0 / 8.5,
+        p: 1.0 / 200.0,
+    },
+    hot_c: 30.0,
+    cold_c: 20.0,
+    // Its skeleton is porous (assumed how much)
+    skeleton_g_m3: 1.8e6,
+    tip_share: 0.75,
+    tip_max: 0.060 * M_YEAR,
+    tip_r: 0.0009,
+    full_r: Some(0.0019),
+    step_m: 0.0045,
+    gap_m: 0.0040,
+    // Not used by a sheet
+    fork: 0.0,
+    fork_every_m: [1.0, 1.0],
+    side_branches: 0.0,
+    base_spread: 0.015 * M_YEAR,
+    base_max_m: 0.018,
+};
+
+/// The stony corals. Append new ones: saves hold the number.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StonySpecies {
+    #[default]
+    Stylophora,
+    Seriatopora,
+    Montipora,
+}
+
+impl StonySpecies {
+    pub const ALL: [StonySpecies; 3] = [
+        StonySpecies::Stylophora,
+        StonySpecies::Seriatopora,
+        StonySpecies::Montipora,
+    ];
+
+    pub const fn traits(self) -> &'static Traits {
+        match self {
+            StonySpecies::Stylophora => &STYLOPHORA,
+            StonySpecies::Seriatopora => &SERIATOPORA,
+            StonySpecies::Montipora => &MONTIPORA,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CoralConfig {
-    /// Colonies of *Stylophora pistillata*.
+    /// Colonies of each species.
     pub stylophora: usize,
-    /// Height of the fragments that are put in (m).
+    pub seriatopora: usize,
+    pub montipora: usize,
+    /// Height of the branching fragments that are put in; plates are half as wide again (m).
     pub fragment_m: f32,
+}
+
+impl CoralConfig {
+    pub fn colonies(&mut self, species: StonySpecies) -> &mut usize {
+        match species {
+            StonySpecies::Stylophora => &mut self.stylophora,
+            StonySpecies::Seriatopora => &mut self.seriatopora,
+            StonySpecies::Montipora => &mut self.montipora,
+        }
+    }
 }
 
 impl Default for CoralConfig {
     fn default() -> Self {
         Self {
             stylophora: 0,
+            seriatopora: 0,
+            montipora: 0,
             fragment_m: 0.035,
         }
     }
@@ -160,8 +347,8 @@ pub struct Branch {
     /// Still lengthening: has not forked and has room ahead.
     pub growing: bool,
     /// Length at which it forks (m).
-    fork_at: f32,
-    order: u32,
+    pub(crate) fork_at: f32,
+    pub(crate) order: u32,
 }
 
 impl Branch {
@@ -179,6 +366,12 @@ impl Branch {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Colony {
+    /// Saved on its own ([`CoralState::kinds`]), so that older saves still load.
+    #[serde(skip)]
+    pub species: StonySpecies,
+    /// How the branches of a plating coral hang together.
+    #[serde(skip)]
+    pub sheet: Sheet,
     pub seed: u32,
     /// Colour form, `0..4` (see `reef-godot`'s `coralvis`).
     pub form: u8,
@@ -197,13 +390,20 @@ pub struct Colony {
     pub alive: bool,
     /// Mean calcification of the last day (`mol/m^2/s`).
     pub calcification: f32,
-    rng: u32,
+    pub(crate) rng: u32,
 }
 
 impl Colony {
+    pub fn traits(&self) -> &'static Traits {
+        self.species.traits()
+    }
+
     /// Living surface (m^2).
     pub fn area_m2(&self) -> f32 {
-        let branches: f32 = self.branches.iter().map(branch_area).sum();
+        let branches: f32 = match self.traits().form {
+            Form::Branching => self.branches.iter().map(branch_area).sum(),
+            Form::Plating => coral_sheet::area(self),
+        };
         branches + PI * self.base_m * self.base_m
     }
 
@@ -211,8 +411,33 @@ impl Colony {
         self.branches.iter().flat_map(|b| &b.nodes)
     }
 
-    fn node_count(&self) -> usize {
+    /// Surface that each node stands for (m^2), per branch.
+    fn node_areas(&self) -> Vec<Vec<f32>> {
+        match self.traits().form {
+            Form::Branching => self.branches.iter().map(node_areas).collect(),
+            Form::Plating => coral_sheet::node_areas(self),
+        }
+    }
+
+    pub(crate) fn node_count(&self) -> usize {
         self.branches.iter().map(|b| b.nodes.len()).sum()
+    }
+
+    /// Volume of the skeleton as drawn, what lies inside the forks counted twice (m^3).
+    pub fn volume_m3(&self) -> f32 {
+        let body: f32 = match self.traits().form {
+            Form::Branching => self
+                .branches
+                .iter()
+                .flat_map(|b| b.nodes.windows(2))
+                .map(|w| {
+                    let (a, b) = (w[0].radius, w[1].radius);
+                    PI * (a * a + a * b + b * b) / 3.0 * dist(w[0].pos, w[1].pos)
+                })
+                .sum(),
+            Form::Plating => coral_sheet::volume(self),
+        };
+        body + PI * self.base_m * self.base_m * BASE_THICK_M
     }
 
     pub fn skeleton_g(&self) -> f32 {
@@ -234,15 +459,11 @@ impl Colony {
     /// Scarcest of carbon, nitrogen and phosphorus relative to healthy tissue on all its surface.
     pub fn condition(&self) -> f32 {
         let a = self.area_m2() as f64;
-        let t = &self.tissue;
-        (t.c / TISSUE.c)
-            .min(t.n / TISSUE.n)
-            .min(t.p / TISSUE.p)
-            .max(0.0) as f32
-            / a as f32
+        let (t, full) = (&self.tissue, self.traits().tissue);
+        (t.c / full.c).min(t.n / full.n).min(t.p / full.p).max(0.0) as f32 / a as f32
     }
 
-    fn random(&mut self) -> f32 {
+    pub(crate) fn random(&mut self) -> f32 {
         self.rng = hash_u32(self.rng.wrapping_add(0x9e37_79b9));
         (self.rng >> 8) as f32 / (1u32 << 24) as f32
     }
@@ -346,23 +567,24 @@ pub fn carbonate_response(omega: f32, hco3: f32) -> f32 {
 }
 
 /// Saturation light and photosynthetic capacity of a branch used to a midday light of `peak`.
-fn acclimate(peak: f32) -> (f32, f32) {
-    let ik = (IK_RATIO * peak).clamp(IK_RANGE[0], IK_RANGE[1]);
+fn acclimate(t: &Traits, peak: f32) -> (f32, f32) {
+    let ik = (IK_RATIO * peak).clamp(t.ik_range[0], t.ik_range[1]);
     // Shade-grown branches invest in pigment rather than in capacity
-    (ik, PMAX * (ik / (IK_RATIO * PAR_REF)).powf(0.3))
+    (ik, t.pmax * (ik / (IK_RATIO * t.par_ref)).powf(0.3))
 }
 
 /// Respiration relative to a well-lit, well-covered branch: shaded tissue lives slower, and thin
 /// tissue has less to keep up (assumed).
-fn upkeep(ik: f32, cover: f32) -> f32 {
-    (ik / (IK_RATIO * PAR_REF)).clamp(0.4, 1.0).sqrt() * (0.2 + 0.8 * cover.clamp(0.0, 1.0))
+fn upkeep(t: &Traits, ik: f32, cover: f32) -> f32 {
+    (ik / (IK_RATIO * t.par_ref)).clamp(0.4, 1.0).sqrt() * (0.2 + 0.8 * cover.clamp(0.0, 1.0))
 }
 
 impl CoralState {
-    /// Put in young colonies, or take the last ones out, until there are `count`.
+    /// Put in young colonies of a species, or take its last ones out, until there are `count`.
     #[allow(clippy::too_many_arguments)]
     pub fn set_count(
         &mut self,
+        species: StonySpecies,
         count: usize,
         fragment_m: f32,
         baked: &BakedAquascape,
@@ -372,22 +594,43 @@ impl CoralState {
         macroalga: &MacroalgaState,
         seed: u64,
     ) {
-        let before = self.colonies.len();
-        while self.colonies.len() > count {
-            let c = self.colonies.pop().expect("not empty");
+        let before = self.count(species);
+        while self.count(species) > count {
+            let last = self.colonies.iter().rposition(|c| c.species == species);
+            let c = self.colonies.remove(last.expect("counted"));
             self.exported.add(c.tissue);
         }
-        while self.colonies.len() < count.min(MAX_COLONIES) {
+        while self.count(species) < count.min(MAX_COLONIES) {
             let Some(site) = self.choose_site(baked, light, flow, pumps, macroalga) else {
                 break;
             };
-            let k = self.colonies.len();
-            let c = self.fragment(site, k, fragment_m, baked, seed);
+            let k = self.count(species);
+            let c = self.fragment(species, site, k, fragment_m, baked, seed);
             self.imported.add(c.tissue);
             self.colonies.push(c);
         }
-        if self.colonies.len() != before {
+        if self.count(species) != before {
             self.refresh(baked);
+        }
+    }
+
+    pub fn count(&self, species: StonySpecies) -> usize {
+        self.colonies
+            .iter()
+            .filter(|c| c.species == species)
+            .count()
+    }
+
+    /// What a save keeps of each colony besides the colony itself.
+    pub(crate) fn kinds(&self) -> Vec<(StonySpecies, Sheet)> {
+        let kind = |c: &Colony| (c.species, c.sheet.clone());
+        self.colonies.iter().map(kind).collect()
+    }
+
+    pub(crate) fn set_kinds(&mut self, kinds: Vec<(StonySpecies, Sheet)>) {
+        for (c, (species, sheet)) in self.colonies.iter_mut().zip(kinds) {
+            c.species = species;
+            c.sheet = sheet;
         }
     }
 
@@ -400,24 +643,20 @@ impl CoralState {
         t
     }
 
-    pub fn telemetry(&self) -> CoralTelemetry {
-        let living = || self.colonies.iter().filter(|c| c.alive);
+    /// State of one species; what is eaten is that of all.
+    pub fn telemetry(&self, species: StonySpecies) -> CoralTelemetry {
+        let all = || self.colonies.iter().filter(move |c| c.species == species);
+        let living = || all().filter(|c| c.alive);
         let area: f32 = living().map(Colony::area_m2).sum();
         let low = |f: fn(&Colony) -> f32| living().map(f).reduce(f32::min).unwrap_or(0.0);
-        let most = |k: usize| {
-            self.colonies
-                .iter()
-                .map(|c| c.size_m()[k])
-                .fold(0.0, f32::max)
-                * 100.0
-        };
+        let most = |k: usize| all().map(|c| c.size_m()[k]).fold(0.0, f32::max) * 100.0;
         CoralTelemetry {
             alive: living().count(),
             height_cm: most(0),
             width_cm: most(1),
-            branches: self.colonies.iter().map(|c| c.branches.len()).sum(),
+            branches: all().map(|c| c.branches.len()).sum(),
             area_cm2: area * 1e4,
-            skeleton_g: self.colonies.iter().map(Colony::skeleton_g).sum(),
+            skeleton_g: all().map(Colony::skeleton_g).sum(),
             calcification: living().map(|c| c.calcification * c.area_m2()).sum::<f32>()
                 / area.max(1e-9)
                 * CACO3_G
@@ -452,7 +691,14 @@ impl CoralState {
     pub fn obstacles(&self) -> Vec<([f32; 3], f32)> {
         self.colonies
             .iter()
-            .flat_map(|c| c.nodes().map(|n| (n.pos, n.radius)))
+            .flat_map(|c| {
+                // The points of a plate lie further apart
+                let least = match c.traits().form {
+                    Form::Branching => 0.0,
+                    Form::Plating => 0.0025,
+                };
+                c.nodes().map(move |n| (n.pos, n.radius.max(least)))
+            })
             .collect()
     }
 
@@ -479,6 +725,9 @@ impl CoralState {
                 continue;
             }
             let c = &mut colonies[k];
+            let t = c.traits();
+            let tissue = t.tissue;
+            let areas = c.node_areas();
             let area = c.area_m2();
             let home = tank.baked.patches.bulk_cell_idx[c.patch] as usize;
             let mut gain = Cnp::default();
@@ -500,13 +749,13 @@ impl CoralState {
                 caught * (1.0 - ABSORBED as f32) / tank.baked.patches.area_m2[c.patch].max(1e-6);
 
             // Tissue that covers the skeleton well enough lets it grow
-            let cover = (c.tissue.c / (TISSUE.c * area as f64)) as f32;
+            let cover = (c.tissue.c / (tissue.c * area as f64)) as f32;
             let healthy = ((c.condition() - THIN) / (GROWS - THIN)).clamp(0.0, 1.0);
             let pigment = (1.0 - (-2.5 * c.symbionts).exp()) / (1.0 - (-2.5_f32).exp());
             let full = |have: f64, per_m2: f64| {
                 (2.0 * (FULL - have / (per_m2 * area as f64)) / FULL).clamp(0.0, 1.0) as f32
             };
-            let room = [full(c.tissue.n, TISSUE.n), full(c.tissue.p, TISSUE.p)];
+            let room = [full(c.tissue.n, tissue.n), full(c.tissue.p, tissue.p)];
 
             // Water chemistry around the colony, once per cell it reaches into
             struct Cell {
@@ -515,11 +764,11 @@ impl CoralState {
                 want: [f32; 3],
             }
             let mut cells: Vec<Cell> = Vec::new();
-            let mut deposit: Vec<f32> = Vec::with_capacity(c.branches.len());
+            let mut laid = 0.0_f32;
             let mut warm = 0.0;
             for (bi, b) in c.branches.iter().enumerate() {
-                let mut laid = 0.0_f32;
-                for (ni, (n, mut a)) in b.nodes.iter().zip(node_areas(b)).enumerate() {
+                for (ni, (n, &a)) in b.nodes.iter().zip(&areas[bi]).enumerate() {
+                    let mut a = a;
                     if bi == 0 && ni == 0 {
                         a += PI * c.base_m * c.base_m;
                     }
@@ -547,7 +796,7 @@ impl CoralState {
                     };
                     let canopy = tank.macroalga.canopy_light.get(i).unwrap_or(&1.0);
                     let peak = tank.light.bulk_peak_par[i] * canopy * n.open;
-                    let (ik, pmax) = acclimate(peak);
+                    let (ik, pmax) = acclimate(t, peak);
                     let lit = (peak * tank.light_mult / ik).tanh();
                     let f_t = (-((temp - 27.0) / 6.0).powi(2)).exp();
                     // Thin boundary layers from ~5 cm/s on, a third slower in still water (assumed)
@@ -555,13 +804,16 @@ impl CoralState {
                     let f_u = 0.67 + 0.33 * (speed / 0.05).sqrt().min(1.0);
 
                     let gross = pmax * lit * pigment * f_t * f_u * a * dt_s;
-                    let resp =
-                        RESP * upkeep(ik, cover) * 2.0_f32.powf((temp - 25.0) / 10.0) * a * dt_s;
+                    let resp = t.resp
+                        * upkeep(t, ik, cover)
+                        * 2.0_f32.powf((temp - 25.0) / 10.0)
+                        * a
+                        * dt_s;
                     let net = gross - resp;
                     gain.c += net as f64;
 
-                    let g = (CALC_DARK
-                        + (CALC_LIGHT - CALC_DARK) * lit / (1.0 / IK_RATIO).tanh() * pigment)
+                    let g = (t.calc_dark
+                        + (t.calc_light - t.calc_dark) * lit / (1.0 / IK_RATIO).tanh() * pigment)
                         * cells[at].carb
                         * healthy
                         * f_t
@@ -582,7 +834,6 @@ impl CoralState {
                             v * conc(sp) / (conc(sp) + ks) * r * f_t * f_u * a * dt_s;
                     }
                 }
-                deposit.push(laid);
             }
             for q in cells {
                 for (s, sp) in [SP_TAN, SP_NO3, SP_PO4].into_iter().enumerate() {
@@ -594,7 +845,6 @@ impl CoralState {
                     want: q.want,
                 });
             }
-            let laid: f32 = deposit.iter().sum();
             c.calcified_mol += laid as f64;
             self.calcified_mol += laid as f64;
             let blend = 1.0 - (-days).exp();
@@ -606,9 +856,9 @@ impl CoralState {
             let spare =
                 |have: f64, per_m2: f64| (have - FULL * per_m2 * area as f64).max(0.0) * drain;
             let out = Cnp {
-                c: spare(c.tissue.c, TISSUE.c),
-                n: spare(c.tissue.n, TISSUE.n),
-                p: spare(c.tissue.p, TISSUE.p),
+                c: spare(c.tissue.c, tissue.c),
+                n: spare(c.tissue.n, tissue.n),
+                p: spare(c.tissue.p, tissue.p),
             };
             c.tissue.add(out.scaled(-1.0));
             gain.add(out.scaled(-1.0));
@@ -620,14 +870,14 @@ impl CoralState {
             add(SP_TA, out.n - out.p);
 
             // Symbionts: lost to heat and cold, kept up by nitrogen
-            let stress = BLEACH_PER_C * ((warm - HOT_C).max(0.0) + (COLD_C - warm).max(0.0));
-            let fed = (c.tissue.n / (TISSUE.n * area as f64)).clamp(0.3, 1.1) as f32;
+            let stress = BLEACH_PER_C * ((warm - t.hot_c).max(0.0) + (t.cold_c - warm).max(0.0));
+            let fed = (c.tissue.n / (tissue.n * area as f64)).clamp(0.3, 1.1) as f32;
             c.symbionts += (fed - c.symbionts) * (1.0 - (-days / RECOVERY_DAYS).exp())
                 - c.symbionts * stress * days;
             c.symbionts = c.symbionts.clamp(0.02, 1.2);
 
             // Dead tissue rots, the skeleton stays
-            if (c.tissue.c as f32) < STARVED * TISSUE.c as f32 * area {
+            if (c.tissue.c as f32) < STARVED * tissue.c as f32 * area {
                 tank.macroalga.add_litter(c.tissue, home as u32);
                 self.gained.add(c.tissue.scaled(-1.0));
                 c.tissue = Cnp::default();
@@ -637,7 +887,11 @@ impl CoralState {
                 self.pending.retain(|r| r.colony != k);
                 continue;
             }
-            grow(&mut colonies, k, &deposit, dt_s, tank.baked);
+            let laid = laid * CACO3_G / t.skeleton_g_m3;
+            match t.form {
+                Form::Branching => grow(&mut colonies, k, laid, dt_s, tank.baked),
+                Form::Plating => coral_sheet::grow(&mut colonies, k, laid, dt_s, tank.baked),
+            }
         }
         self.colonies = colonies;
         self.since_refresh_s += dt_s;
@@ -716,28 +970,47 @@ impl CoralState {
             self.blocked.clear();
             return;
         }
-        // Branch segments as small opaque bodies
-        let bodies: Vec<([f32; 3], f32, f32)> = self
-            .colonies
-            .iter()
-            .flat_map(|c| &c.branches)
-            .flat_map(|b| b.nodes.windows(2))
-            .map(|w| {
-                let mid = std::array::from_fn(|k| 0.5 * (w[0].pos[k] + w[1].pos[k]));
+        // Branch segments and pieces of plate as small opaque bodies
+        struct Body {
+            at: [f32; 3],
+            r: f32,
+            face: f32,
+            /// A plate hides nothing when seen edge-on.
+            normal: Option<[f32; 3]>,
+        }
+        let mut bodies: Vec<Body> = Vec::new();
+        for c in &self.colonies {
+            if c.traits().form == Form::Plating {
+                bodies.extend(coral_sheet::pieces(c).map(|(at, face, normal)| Body {
+                    at,
+                    r: (face / PI).sqrt(),
+                    face,
+                    normal: Some(normal),
+                }));
+                continue;
+            }
+            for w in c.branches.iter().flat_map(|b| b.nodes.windows(2)) {
                 let r = 0.5 * (w[0].radius + w[1].radius);
-                (mid, r, 2.0 * r * dist(w[0].pos, w[1].pos))
-            })
-            .collect();
+                bodies.push(Body {
+                    at: std::array::from_fn(|k| 0.5 * (w[0].pos[k] + w[1].pos[k])),
+                    r,
+                    face: 2.0 * r * dist(w[0].pos, w[1].pos),
+                    normal: None,
+                });
+            }
+        }
         let open_at = |q: [f32; 3], own: f32| {
             let mut depth = 0.0;
-            for (at, r, face) in &bodies {
-                let d: [f32; 3] = std::array::from_fn(|k| at[k] - q[k]);
-                let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-                if d[1] <= 0.0 || d2 < (own + 0.5 * r).powi(2) {
+            for b in &bodies {
+                let d = sub(b.at, q);
+                let d2 = dot(d, d);
+                if d[1] <= 0.0 || d2 < (own + 0.5 * b.r).powi(2) {
                     continue;
                 }
+                let l = d2.sqrt();
+                let turned = b.normal.map_or(1.0, |n| dot(n, d).abs() / l);
                 // Share of a sky that is brightest overhead
-                depth += face * d[1] / (d2 * d2.sqrt()) / PI;
+                depth += b.face * turned * d[1] / (d2 * l) / PI;
             }
             (-depth).exp()
         };
@@ -843,6 +1116,7 @@ impl CoralState {
     /// A healthy fragment that has gripped the rock at patch `site`, grown by the same rules.
     fn fragment(
         &self,
+        species: StonySpecies,
         site: usize,
         k: usize,
         height_m: f32,
@@ -850,22 +1124,26 @@ impl CoralState {
         seed: u64,
     ) -> Colony {
         let p = &baked.patches;
-        let seed = hash_u32(seed as u32 ^ (k as u32 + 1).wrapping_mul(0x2f6b_91d5));
+        let t = species.traits();
+        let line = (k + 8 * species as usize) as u32;
+        let seed = hash_u32(seed as u32 ^ (line + 1).wrapping_mul(0x2f6b_91d5));
         let anchor = [p.pos_x[site], p.pos_y[site], p.pos_z[site]];
         let normal = [p.norm_x[site], p.norm_y[site], p.norm_z[site]];
         let node = |up: f32| Node {
             pos: std::array::from_fn(|a| anchor[a] + up * normal[a]),
-            radius: 1.25 * TIP_R,
+            radius: 1.25 * t.tip_r.max(0.5 * t.full_r.unwrap_or(0.0)),
             open: 1.0,
         };
         let young = Colony {
+            species,
+            sheet: Sheet::default(),
             seed,
             form: (k % 4) as u8,
             anchor,
             normal,
             patch: site,
             branches: vec![Branch {
-                nodes: vec![node(-0.001), node(NODE_STEP_M)],
+                nodes: vec![node(-0.001), node(t.step_m)],
                 dir: normalize([normal[0], normal[1] + 1.0, normal[2]]),
                 growing: true,
                 fork_at: 0.012,
@@ -884,53 +1162,69 @@ impl CoralState {
         let mut all: Vec<Colony> = self.colonies.clone();
         all.push(young);
         let last = all.len() - 1;
+        if t.form == Form::Plating {
+            coral_sheet::plant(&mut all, last, 1.5 * height_m, baked);
+        }
         for _ in 0..2000 {
             let b = &all[last].branches;
-            if all[last].size_m()[0] >= height_m || !b.iter().any(|b| b.growing) {
+            if t.form == Form::Plating
+                || all[last].size_m()[0] >= height_m
+                || !b.iter().any(|b| b.growing)
+            {
                 break;
             }
             // A fifth of a millimetre at a time on every tip, thickening the rest in proportion
-            let deposit: Vec<f32> = b
-                .iter()
-                .map(|b| if b.growing { 0.0002 } else { 0.0 })
-                .map(|dl| dl * PI * TIP_R * TIP_R * SKELETON_G_M3 / CACO3_G / TIP_SHARE)
-                .collect();
-            grow(&mut all, last, &deposit, 0.0002 / TIP_MAX, baked);
+            let tips = b.iter().filter(|b| b.growing).count() as f32;
+            let volume = tips * 0.0002 * PI * t.tip_r * t.tip_r / t.tip_share;
+            grow(&mut all, last, volume, 0.0002 / t.tip_max, baked);
         }
         let mut c = all.pop().expect("just added");
-        c.tissue = TISSUE.scaled(c.area_m2() as f64);
-        let volume: f32 = c
-            .branches
-            .iter()
-            .flat_map(|b| b.nodes.windows(2))
-            .map(|w| {
-                let (a, b) = (w[0].radius, w[1].radius);
-                PI * (a * a + a * b + b * b) / 3.0 * dist(w[0].pos, w[1].pos)
-            })
-            .sum::<f32>()
-            + PI * c.base_m * c.base_m * BASE_THICK_M;
-        c.imported_mol = (volume * SKELETON_G_M3 / CACO3_G) as f64;
+        c.tissue = t.tissue.scaled(c.area_m2() as f64);
+        let volume = c.volume_m3();
+        c.imported_mol = (volume * t.skeleton_g_m3 / CACO3_G) as f64;
         c
     }
 }
 
-/// Turn the aragonite laid down on the branches of colony `k` (`deposit`, mol) into length and
-/// girth. Tissue shares its means across the colony, and the tips get most of them.
-fn grow(colonies: &mut [Colony], k: usize, deposit: &[f32], dt_s: f32, baked: &BakedAquascape) {
+/// Widen the crust on the rock out of `volume` (m^3); returns what is left of it.
+pub(crate) fn widen_base(c: &mut Colony, volume: f32, dt_s: f32) -> f32 {
+    let t = c.traits();
+    let wider = (t.base_spread * dt_s).min((t.base_max_m - c.base_m).max(0.0));
+    let crust = PI * ((c.base_m + wider).powi(2) - c.base_m.powi(2)) * BASE_THICK_M;
+    if crust >= volume {
+        return volume;
+    }
+    c.base_m += wider;
+    volume - crust
+}
+
+/// How much thicker a needle is for each metre back from its point.
+const TAPER: f32 = 0.13;
+
+/// How far it is from the end of each branch to the last point that grows out of it (m).
+fn beyond(branches: &[Branch]) -> Vec<f32> {
+    let key = |p: [f32; 3]| p.map(f32::to_bits);
+    let mut way = vec![0.0_f32; branches.len()];
+    // By where they start: the furthest point of the branches that fork off there
+    let mut from: HashMap<[u32; 3], f32> = HashMap::new();
+    // Branches come after those they grow out of
+    for (i, b) in branches.iter().enumerate().rev() {
+        way[i] = from.get(&key(b.tip().pos)).copied().unwrap_or(0.0);
+        let far = from.entry(key(b.nodes[0].pos)).or_default();
+        *far = far.max(way[i] + b.length_m());
+    }
+    way
+}
+
+/// Turn the aragonite that a branching colony `k` laid down (`volume`, m^3) into length and girth.
+/// Tissue shares its means across the colony.
+fn grow(colonies: &mut [Colony], k: usize, volume: f32, dt_s: f32, baked: &BakedAquascape) {
     let c = &mut colonies[k];
-    let volume = deposit.iter().sum::<f32>() * CACO3_G / SKELETON_G_M3;
     if volume <= 0.0 {
         return;
     }
-    let mut thicken = (1.0 - TIP_SHARE) * volume;
-
-    // The crust on the rock
-    let wider = (BASE_SPREAD * dt_s).min((BASE_MAX_M - c.base_m).max(0.0));
-    let crust = PI * ((c.base_m + wider).powi(2) - c.base_m.powi(2)) * BASE_THICK_M;
-    if crust < thicken {
-        c.base_m += wider;
-        thicken -= crust;
-    }
+    let t = c.traits();
+    let mut thicken = widen_base(c, (1.0 - t.tip_share) * volume, dt_s);
 
     // Tips in the light lengthen fastest
     let share: Vec<f32> = c
@@ -947,7 +1241,7 @@ fn grow(colonies: &mut [Colony], k: usize, deposit: &[f32], dt_s: f32, baked: &B
         }
         let r = b.tip().radius;
         let face = PI * r * r;
-        let longer = (TIP_SHARE * volume * share[i] / sum / face).min(TIP_MAX * dt_s);
+        let longer = (t.tip_share * volume * share[i] / sum / face).min(t.tip_max * dt_s);
         used += longer * face;
         let dir = b.dir;
         let tip = b.nodes.last_mut().expect("nodes");
@@ -956,28 +1250,64 @@ fn grow(colonies: &mut [Colony], k: usize, deposit: &[f32], dt_s: f32, baked: &B
         }
         moved.push(i);
     }
-    thicken += TIP_SHARE * volume - used;
+    thicken += t.tip_share * volume - used;
 
+    // Thin parts first, where a species tapers
+    let need = |r: f32| t.full_r.map_or(1.0, |full| (1.0 - r / full).max(0.04));
+    // A growing point keeps its girth, and a needle its shape: the thicker, the further from the
+    // last point beyond
+    let beyond = if t.full_r.is_some() {
+        beyond(&c.branches)
+    } else {
+        Vec::new()
+    };
+    let grows: Vec<Vec<f32>> = c
+        .branches
+        .iter()
+        .enumerate()
+        .map(|(k, b)| {
+            let mut g: Vec<f32> = b.nodes.iter().map(|q| need(q.radius)).collect();
+            if let Some(&end) = beyond.get(k) {
+                let mut way = end;
+                for i in (0..g.len()).rev() {
+                    if b.nodes[i].radius >= t.tip_r + TAPER * way {
+                        g[i] = g[i].min(0.04);
+                    }
+                    if i > 0 {
+                        way += dist(b.nodes[i - 1].pos, b.nodes[i].pos);
+                    }
+                }
+            }
+            if b.growing || beyond.get(k) == Some(&0.0) {
+                *g.last_mut().expect("nodes") = 0.0;
+            }
+            g
+        })
+        .collect();
     let side: f32 = c
         .branches
         .iter()
-        .flat_map(|b| b.nodes.windows(2))
-        .map(|w| PI * (w[0].radius + w[1].radius) * dist(w[0].pos, w[1].pos))
+        .zip(&grows)
+        .flat_map(|(b, g)| b.nodes.windows(2).zip(g.windows(2)))
+        .map(|(w, g)| {
+            let l = dist(w[0].pos, w[1].pos);
+            PI * l * (w[0].radius * g[0] + w[1].radius * g[1])
+        })
         .sum();
     let dr = thicken / side.max(1e-8);
-    for b in &mut c.branches {
-        // The growing point keeps its girth
-        let n = b.nodes.len();
-        let keep = if b.growing { 1 } else { 0 };
-        for q in &mut b.nodes[..n - keep] {
-            q.radius += dr;
-        }
+    for (q, g) in c
+        .branches
+        .iter_mut()
+        .flat_map(|b| &mut b.nodes)
+        .zip(grows.iter().flatten())
+    {
+        q.radius += dr * g;
     }
 
     for i in moved {
         let b = &colonies[k].branches[i];
         let n = b.nodes.len();
-        if dist(b.nodes[n - 2].pos, b.nodes[n - 1].pos) >= NODE_STEP_M {
+        if dist(b.nodes[n - 2].pos, b.nodes[n - 1].pos) >= t.step_m {
             advance_tip(colonies, k, i, baked);
         }
     }
@@ -985,9 +1315,11 @@ fn grow(colonies: &mut [Colony], k: usize, deposit: &[f32], dt_s: f32, baked: &B
 
 /// Free way (m) from `at` towards `dir` for a tip of radius `r`: to the nearest branch in front of
 /// it, the rock, the sand, the glass and the surface.
-fn free_way(
+/// Nodes that `skip` (by branch) names are not in the way.
+pub(crate) fn free_way(
     colonies: &[Colony],
     k: usize,
+    skip: impl Fn(usize) -> bool,
     at: [f32; 3],
     dir: [f32; 3],
     r: f32,
@@ -995,8 +1327,10 @@ fn free_way(
 ) -> f32 {
     let mut gap = f32::MAX;
     for (j, c) in colonies.iter().enumerate() {
-        let extra = if j == k { 0.0 } else { COLONY_GAP_M - GAP_M };
-        for n in c.nodes() {
+        let extra = if j == k { 0.0 } else { COLONY_GAP_M };
+        let ahead = c.branches.iter().enumerate();
+        let ahead = ahead.filter(|(b, _)| j != k || !skip(*b));
+        for n in ahead.flat_map(|(_, b)| &b.nodes) {
             let d = [n.pos[0] - at[0], n.pos[1] - at[1], n.pos[2] - at[2]];
             let l = dot(d, d).sqrt();
             if l < 0.03 && dot(d, dir) > 0.35 * l && l > 1e-4 {
@@ -1021,6 +1355,7 @@ fn advance_tip(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquasca
     let chance = colonies[k].random();
     let length = colonies[k].branches[i].length_m();
     let c = &colonies[k];
+    let t = c.traits();
     let b = &c.branches[i];
     let tip = *b.tip();
     let r = tip.radius;
@@ -1060,7 +1395,7 @@ fn advance_tip(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquasca
         b.dir[a] + 0.14 * out[a] + up + 0.25 * push[a] / pl + off * nr[a] + 0.16 * noise[a]
     }));
 
-    if full || free_way(colonies, k, tip.pos, dir, r, baked) < GAP_M {
+    if full || free_way(colonies, k, |_| false, tip.pos, dir, r, baked) < t.gap_m {
         colonies[k].branches[i].growing = false;
         return;
     }
@@ -1086,10 +1421,10 @@ fn advance_tip(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquasca
     if length >= b.fork_at {
         let start = noise[0] * PI;
         let (room, ways) = (0..6)
-            .map(|t| {
-                let ways = split(dir, FORK, start + t as f32 * PI / 6.0);
+            .map(|n| {
+                let ways = split(dir, t.fork, start + n as f32 * PI / 6.0);
                 let room = ways
-                    .map(|w| free_way(colonies, k, tip.pos, w, r, baked))
+                    .map(|w| free_way(colonies, k, |_| false, tip.pos, w, r, baked))
                     .into_iter()
                     .fold(f32::MAX, f32::min);
                 (room, ways)
@@ -1097,11 +1432,12 @@ fn advance_tip(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquasca
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .expect("six ways");
         let c = &mut colonies[k];
-        if room > 2.0 * GAP_M {
+        if room > 2.0 * t.gap_m {
             c.branches[i].growing = false;
             for w in ways {
-                let fork_at = 0.007 + 0.005 * c.random();
-                c.branches.push(young_branch(tip, w, fork_at, order + 1));
+                let fork_at = lerp(t.fork_every_m, c.random());
+                c.branches
+                    .push(young_branch(tip, w, t.tip_r, fork_at, order + 1));
             }
             return;
         }
@@ -1109,27 +1445,28 @@ fn advance_tip(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquasca
     }
     // Now and then a side branch comes out a little way down
     let n = colonies[k].branches[i].nodes.len();
-    if chance < 0.07 && n > 5 {
+    if chance < t.side_branches && n > 5 {
         let from = colonies[k].branches[i].nodes[n - 4];
         let way = (0..8)
-            .flat_map(|t| split(dir, 1.25, t as f32 * PI / 8.0))
+            .flat_map(|n| split(dir, 1.25, n as f32 * PI / 8.0))
             .map(|w| {
                 (
-                    free_way(colonies, k, from.pos, w, TIP_R, baked) + 0.004 * dot(w, out),
+                    free_way(colonies, k, |_| false, from.pos, w, t.tip_r, baked)
+                        + 0.004 * dot(w, out),
                     w,
                 )
             })
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .expect("ways");
-        if way.0 > 0.008 {
+        if way.0 > 2.7 * t.gap_m {
             let c = &mut colonies[k];
-            let fork_at = 0.007 + 0.005 * c.random();
+            let fork_at = lerp(t.fork_every_m, c.random());
             let root = Node {
-                radius: TIP_R,
+                radius: t.tip_r,
                 ..from
             };
             c.branches
-                .push(young_branch(root, way.1, fork_at, order + 1));
+                .push(young_branch(root, way.1, t.tip_r, fork_at, order + 1));
         }
     }
     let b = &mut colonies[k].branches[i];
@@ -1140,10 +1477,16 @@ fn advance_tip(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquasca
     });
 }
 
-fn young_branch(from: Node, dir: [f32; 3], fork_at: f32, order: u32) -> Branch {
+pub(crate) fn young_branch(
+    from: Node,
+    dir: [f32; 3],
+    radius: f32,
+    fork_at: f32,
+    order: u32,
+) -> Branch {
     let tip = Node {
         pos: std::array::from_fn(|a| from.pos[a] + 1e-5 * dir[a]),
-        radius: TIP_R,
+        radius,
         open: from.open,
     };
     Branch {
@@ -1155,15 +1498,15 @@ fn young_branch(from: Node, dir: [f32; 3], fork_at: f32, order: u32) -> Branch {
     }
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -1171,11 +1514,15 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-fn normalize(a: [f32; 3]) -> [f32; 3] {
+pub(crate) fn normalize(a: [f32; 3]) -> [f32; 3] {
     let l = dot(a, a).sqrt().max(1e-9);
     [a[0] / l, a[1] / l, a[2] / l]
 }
 
-fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     dot(sub(a, b), sub(a, b)).sqrt()
+}
+
+fn lerp(range: [f32; 2], t: f32) -> f32 {
+    range[0] + (range[1] - range[0]) * t
 }

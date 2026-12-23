@@ -172,7 +172,7 @@ fn hourly_macro_steps_match_a_twenty_minute_reference() {
 fn alkalinity_follows_the_charge_of_what_the_tank_takes_up_and_gives_back() {
     let mut w = fast_world();
     w.set_daily_feed_grams(0.5);
-    w.set_corals(1);
+    w.set_stony_coral(reef_core::coral::StonySpecies::Stylophora, 1);
     w.set_mat_coral(MatSpecies::Xenia, 2);
     w.set_mat_coral(MatSpecies::Briareum, 1);
     let charge = |w: &ReefWorld| {

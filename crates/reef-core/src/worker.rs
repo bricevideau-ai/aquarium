@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use crate::config::{PanePolicy, TankConfig};
+use crate::coral::StonySpecies;
 use crate::ecology::SnailAgent;
 use crate::flow::FlowSolveOptions;
 use crate::light::LightSolveOptions;
@@ -41,8 +42,8 @@ pub enum Tweak {
     Urchins(usize),
     /// Number of black sea cucumbers.
     Cucumbers(usize),
-    /// Number of *Stylophora* colonies.
-    Corals(usize),
+    /// Number of colonies of a stony coral.
+    StonyCoral(StonySpecies, usize),
     /// Number of fragments of a mat coral, with all that has grown from them.
     MatCoral(MatSpecies, usize),
     /// Plant or take out the *Sargassum*.
@@ -57,7 +58,7 @@ impl Tweak {
             Tweak::CleanupCrew { trochus, cerith } => world.set_cleanup_crew(trochus, cerith),
             Tweak::Urchins(n) => world.set_urchins(n),
             Tweak::Cucumbers(n) => world.set_cucumbers(n),
-            Tweak::Corals(n) => world.set_corals(n),
+            Tweak::StonyCoral(species, n) => world.set_stony_coral(species, n),
             Tweak::MatCoral(species, n) => world.set_mat_coral(species, n),
             Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),

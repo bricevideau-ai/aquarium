@@ -100,6 +100,12 @@ enum Commands {
         /// Colonies of the stony coral *Stylophora pistillata* on the rock; with `--resume`, left as they are unless given.
         #[arg(long)]
         corals: Option<usize>,
+        /// Colonies of the needle coral *Seriatopora hystrix*; with `--resume`, left as they are unless given.
+        #[arg(long)]
+        hystrix: Option<usize>,
+        /// Colonies of the plating coral *Montipora capricornis*; with `--resume`, left as they are unless given.
+        #[arg(long)]
+        montipora: Option<usize>,
         /// Fragments of the pulsing soft coral *Xenia umbellata* on the rock; with `--resume`, left as they are unless given.
         #[arg(long)]
         xenia: Option<usize>,
@@ -136,6 +142,8 @@ fn main() {
             urchins,
             cucumbers,
             corals,
+            hystrix,
+            montipora,
             xenia,
             briareum,
             rock,
@@ -151,7 +159,12 @@ fn main() {
             flow_lph,
             days,
             open_evaporation,
-            (urchins, cucumbers, corals, [xenia, briareum]),
+            (
+                urchins,
+                cucumbers,
+                [corals, hystrix, montipora],
+                [xenia, briareum],
+            ),
             out,
             resume,
         ),
@@ -167,7 +180,7 @@ fn run_simulation(
     (urchins, cucumbers, corals, mats): (
         Option<usize>,
         Option<usize>,
-        Option<usize>,
+        [Option<usize>; 3],
         [Option<usize>; 2],
     ),
     out: PathBuf,
@@ -203,8 +216,10 @@ fn run_simulation(
     if let Some(n) = urchins {
         world.set_urchins(n);
     }
-    if let Some(n) = corals {
-        world.set_corals(n);
+    for (species, n) in reef_core::coral::StonySpecies::ALL.into_iter().zip(corals) {
+        if let Some(n) = n {
+            world.set_stony_coral(species, n);
+        }
     }
     for (species, n) in reef_core::mat_coral::MatSpecies::ALL.into_iter().zip(mats) {
         if let Some(n) = n {
@@ -244,7 +259,7 @@ fn run_simulation(
     let mut csv = BufWriter::new(File::create(out.join("telemetry.csv")).expect("create csv"));
     writeln!(
         csv,
-        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct,detritus_g_m2,silicate_umol_l,diatom_pct,turf_pct,cyano_pct,pods_density,infauna_density,bioturb_e9,trochus_n,cerith_n,sand_change_rms_mm,sand_change_max_mm,sand_surface_fines_pct,sand_substrate_fines_pct,sand_max_slope_deg,sargassum_dry_g,sargassum_length_cm,sargassum_n_pct,sargassum_p_pct,sargassum_plants,urchins,urchin_diameter_mm,urchin_condition,cucumbers,cucumber_length_cm,cucumber_condition,cucumber_sand_kg,corals,coral_height_cm,coral_area_cm2,coral_skeleton_g,coral_calcification_mg_cm2_d,coral_condition,coral_symbionts,xenia_heads,xenia_polyps,xenia_cover_cm2,xenia_beats_per_min,xenia_condition,briareum_pads,briareum_polyps,briareum_cover_cm2,briareum_lime_g,briareum_condition"
+        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct,detritus_g_m2,silicate_umol_l,diatom_pct,turf_pct,cyano_pct,pods_density,infauna_density,bioturb_e9,trochus_n,cerith_n,sand_change_rms_mm,sand_change_max_mm,sand_surface_fines_pct,sand_substrate_fines_pct,sand_max_slope_deg,sargassum_dry_g,sargassum_length_cm,sargassum_n_pct,sargassum_p_pct,sargassum_plants,urchins,urchin_diameter_mm,urchin_condition,cucumbers,cucumber_length_cm,cucumber_condition,cucumber_sand_kg,corals,coral_height_cm,coral_area_cm2,coral_skeleton_g,coral_calcification_mg_cm2_d,coral_condition,coral_symbionts,xenia_heads,xenia_polyps,xenia_cover_cm2,xenia_beats_per_min,xenia_condition,briareum_pads,briareum_polyps,briareum_cover_cm2,briareum_lime_g,briareum_condition,hystrix,hystrix_height_cm,hystrix_area_cm2,hystrix_skeleton_g,hystrix_calcification_mg_cm2_d,hystrix_condition,montipora,montipora_width_cm,montipora_area_cm2,montipora_skeleton_g,montipora_calcification_mg_cm2_d,montipora_condition"
     )
     .unwrap();
 
@@ -253,7 +268,7 @@ fn run_simulation(
         let w = world.step_seconds(step_s);
         writeln!(
             csv,
-            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2},{:.2},{:.2},{:.3},{:.3},{:.2},{},{},{:.3},{:.2},{:.2},{:.2},{:.1},{:.3},{:.1},{:.2},{:.3},{},{},{:.1},{:.3},{},{:.2},{:.3},{:.4},{},{:.2},{:.1},{:.2},{:.3},{:.3},{:.3},{},{:.0},{:.0},{:.1},{:.3},{},{:.0},{:.0},{:.2},{:.3}",
+            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2},{:.2},{:.2},{:.3},{:.3},{:.2},{},{},{:.3},{:.2},{:.2},{:.2},{:.1},{:.3},{:.1},{:.2},{:.3},{},{},{:.1},{:.3},{},{:.2},{:.3},{:.4},{},{:.2},{:.1},{:.2},{:.3},{:.3},{:.3},{},{:.0},{:.0},{:.1},{:.3},{},{:.0},{:.0},{:.2},{:.3},{},{:.2},{:.1},{:.2},{:.3},{:.3},{},{:.2},{:.1},{:.2},{:.3},{:.3}",
             w.thermal.sim_time_s / 86_400.0,
             w.thermal.hour_of_day,
             w.thermal.mean_water_temp_c,
@@ -301,13 +316,13 @@ fn run_simulation(
             w.cucumbers.length_cm,
             w.cucumbers.condition,
             w.cucumbers.sand_kg,
-            w.corals.alive,
-            w.corals.height_cm,
-            w.corals.area_cm2,
-            w.corals.skeleton_g,
-            w.corals.calcification,
-            w.corals.condition,
-            w.corals.symbionts,
+            w.stylophora.alive,
+            w.stylophora.height_cm,
+            w.stylophora.area_cm2,
+            w.stylophora.skeleton_g,
+            w.stylophora.calcification,
+            w.stylophora.condition,
+            w.stylophora.symbionts,
             w.xenia.heads,
             w.xenia.polyps,
             w.xenia.cover_cm2,
@@ -318,6 +333,18 @@ fn run_simulation(
             w.briareum.cover_cm2,
             w.briareum.lime_g,
             w.briareum.condition,
+            w.seriatopora.alive,
+            w.seriatopora.height_cm,
+            w.seriatopora.area_cm2,
+            w.seriatopora.skeleton_g,
+            w.seriatopora.calcification,
+            w.seriatopora.condition,
+            w.montipora.alive,
+            w.montipora.width_cm,
+            w.montipora.area_cm2,
+            w.montipora.skeleton_g,
+            w.montipora.calcification,
+            w.montipora.condition,
         )
         .unwrap();
         last_t = Some(w);
@@ -419,18 +446,25 @@ fn run_simulation(
                 w.briareum.symbionts,
             );
         }
-        if w.corals.alive > 0 {
+        for (name, c) in [
+            ("Stylophora", &w.stylophora),
+            ("Hystrix", &w.seriatopora),
+            ("Montipora", &w.montipora),
+        ] {
+            if c.alive == 0 {
+                continue;
+            }
             println!(
-                "  Stony corals: {} | tallest {:.1} cm, widest {:.1} cm, {} branches | {:.0} cm2 alive, {:.1} g of skeleton, {:.2} mg/cm2/day | condition {:.2}, symbionts {:.2}",
-                w.corals.alive,
-                w.corals.height_cm,
-                w.corals.width_cm,
-                w.corals.branches,
-                w.corals.area_cm2,
-                w.corals.skeleton_g,
-                w.corals.calcification,
-                w.corals.condition,
-                w.corals.symbionts,
+                "  {name}: {} | tallest {:.1} cm, widest {:.1} cm, {} branches | {:.0} cm2 alive, {:.1} g of skeleton, {:.2} mg/cm2/day | condition {:.2}, symbionts {:.2}",
+                c.alive,
+                c.height_cm,
+                c.width_cm,
+                c.branches,
+                c.area_cm2,
+                c.skeleton_g,
+                c.calcification,
+                c.condition,
+                c.symbionts,
             );
         }
         if w.cucumbers.alive > 0 {
