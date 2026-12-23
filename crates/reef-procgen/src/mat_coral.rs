@@ -1,6 +1,6 @@
 //! Render mesh of a head of a mat-forming coral (`reef_core::mat_coral`): its fleshy stalk with a
-//! domed crown, and where the polyps sit on it. The polyps themselves are drawn per species, see
-//! [`crate::xenia`].
+//! domed crown, or a pad of crust, and where the polyps sit on it. The polyps themselves are drawn
+//! per species, see [`crate::polyp`].
 //!
 //! Vertex channels: `uv` = ([`PART_STALK`], height 0..1), `uv2` = (angle / turn, 0).
 
@@ -184,9 +184,179 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
     (m, polyps)
 }
 
+/// A pad of crust `shape.length` thick and `shape.radius` wide that follows the rock, and the polyps
+/// on it. Its thin rim ends inside the rock or the next pad, so that pads make one lumpy skin.
+/// `rock` is the distance to the rock (m); on glass (far from any rock) the pad is flat.
+pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh, Vec<Polyp>) {
+    const SIDES: usize = 30;
+    const RINGS: usize = 11;
+    let rand = |k: i32| hash_f32(hash3(k, 23, 7, shape.seed));
+    let on_rock = rock(shape.anchor).abs() < 0.010;
+    let n = shape.normal;
+    let (u, v) = frame(n);
+    // The rim is not round: where `turn` points, relative to `radius`
+    let rim = |turn: f32| {
+        let a = turn * TAU;
+        1.0 + 0.10 * (2.0 * a + TAU * rand(1)).sin()
+            + 0.07 * (3.0 * a + TAU * rand(2)).sin()
+            + 0.04 * (7.0 * a + TAU * rand(3)).sin()
+    };
+    // On the rock under a place in the plane of the pad
+    let ground = |f: f32, turn: f32| -> [f32; 3] {
+        let (sin, cos) = (turn * TAU).sin_cos();
+        let r = f * rim(turn) * shape.radius;
+        let mut p = add(shape.anchor, add(scale3(u, r * cos), scale3(v, r * sin)));
+        if on_rock {
+            // Never further down a cliff than it is wide
+            let mut moved = 0.0_f32;
+            for _ in 0..12 {
+                let d = rock(p).clamp(-0.003, 0.003);
+                if (moved - d).abs() > 0.9 * shape.radius {
+                    break;
+                }
+                moved -= d;
+                p = sub(p, scale3(n, d));
+            }
+        }
+        p
+    };
+    let normal = |f: f32, turn: f32| -> [f32; 3] {
+        let e = 0.0012;
+        let p = ground(f, turn);
+        if !on_rock {
+            return n;
+        }
+        let d = |k: usize| {
+            let (mut a, mut b) = (p, p);
+            a[k] += e;
+            b[k] -= e;
+            rock(a) - rock(b)
+        };
+        let g = [d(0), d(1), d(2)];
+        if length(g) < 1e-7 {
+            return n;
+        }
+        // Smoothed towards the pad's own way up
+        normalize(add(scale3(normalize(g), 0.7), scale3(n, 0.3)))
+    };
+    // Thick in the middle, gone at the rim
+    let thick = |f: f32, turn: f32| -> f32 {
+        let a = turn * TAU;
+        let lumps = 0.12 * (5.0 * f + 2.0 * a + TAU * rand(4)).sin()
+            + 0.10 * (9.0 * f - 3.0 * a + TAU * rand(5)).sin();
+        shape.length * ((1.0 - f.powi(4)).max(0.0).sqrt() * (1.0 + lumps * f) - 0.30 * f.powi(6))
+    };
+    let point = |f: f32, turn: f32| add(ground(f, turn), scale3(normal(f, turn), thick(f, turn)));
+
+    let mut m = ProcMesh::default();
+    for i in 0..=RINGS {
+        // Rings lie closer at the rim, where it curves down
+        let f = (i as f32 / RINGS as f32).powf(0.8);
+        for j in 0..=SIDES {
+            let turn = j as f32 / SIDES as f32;
+            m.push_vertex(
+                point(f, turn),
+                n,
+                [PART_STALK, 1.0 - f],
+                [turn, 0.0],
+                [1.0; 4],
+            );
+        }
+    }
+    let w = SIDES + 1;
+    let at = m.positions.clone();
+    for i in 0..=RINGS {
+        for j in 0..=SIDES {
+            let ring = |i: usize, j: usize| at[i * w + j % SIDES];
+            let (r0, r1) = (i.saturating_sub(1), (i + 1).min(RINGS));
+            let out = if i == 0 {
+                normal(0.0, 0.0)
+            } else {
+                let dr = sub(ring(r1, j), ring(r0, j));
+                let dt = sub(ring(i, j + 1), ring(i, j + SIDES - 1));
+                normalize(cross(dr, dt))
+            };
+            m.normals[i * w + j] = if dot(out, n) < 0.0 && i <= RINGS / 2 {
+                scale3(out, -1.0)
+            } else {
+                out
+            };
+        }
+    }
+    for i in 0..RINGS as u32 {
+        for j in 0..SIDES as u32 {
+            let w = w as u32;
+            let q = i * w + j;
+            m.push_tri_oriented(q, q + 1, q + w + 1);
+            m.push_tri_oriented(q, q + w + 1, q + w);
+        }
+    }
+
+    let count = shape.polyps.max(1);
+    let polyps = (0..count)
+        .map(|i| {
+            let r = |k: i32| hash_f32(hash3(i as i32, k, 57, shape.seed));
+            let f = 0.90 * ((i as f32 + 0.5) / count as f32).sqrt();
+            let turn = (i as f32 * 0.381_966 + 0.05 * (r(1) - 0.5) + rand(6)).fract();
+            let f = (f + 0.07 * (r(2) - 0.5)).clamp(0.02, 0.92);
+            let up = normal(f, turn);
+            // Off the crust and up to the light, no two alike
+            let look = normalize(add(
+                add(up, [0.0, 0.45, 0.0]),
+                [0.30 * (r(3) - 0.5), 0.0, 0.30 * (r(4) - 0.5)],
+            ));
+            Polyp {
+                pos: sub(point(f, turn), scale3(up, 0.0002)),
+                normal: look,
+                // The young ones stand at the rim
+                size: lerp(1.05, 0.78, f * f) * (0.80 + 0.36 * r(5)),
+                height: 1.0,
+                random: r(6),
+            }
+        })
+        .collect();
+    (m, polyps)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crust_hugs_the_rock_with_polyps_on_it() {
+        let shape = HeadShape {
+            seed: 5,
+            anchor: [0.0, 0.1, 0.0],
+            normal: [0.0, 1.0, 0.0],
+            axis: [0.0, 1.0, 0.0],
+            radius: 0.0115,
+            length: 0.0025,
+            crown: 1.0,
+            polyps: 26,
+        };
+        // A boulder, and the back glass
+        let ball = |p: [f32; 3]| length(sub(p, [0.0, 0.05, 0.0])) - 0.05;
+        let glass = |_: [f32; 3]| 1.0;
+        let rocks: [&dyn Fn([f32; 3]) -> f32; 2] = [&ball, &glass];
+        for (k, rock) in rocks.into_iter().enumerate() {
+            let (m, polyps) = crust_mesh(&shape, rock);
+            m.validate().unwrap();
+            let above = |p: [f32; 3]| if k == 0 { ball(p) } else { p[1] - 0.1 };
+            for p in &m.positions {
+                assert!((-0.0012..0.0034).contains(&above(*p)), "{}", above(*p));
+            }
+            // The rim is sunk, so that no edge shows
+            let n = m.vertex_count();
+            assert!(m.positions[n - 31..].iter().all(|p| above(*p) < 0.0));
+            assert_eq!(polyps.len(), 26);
+            for (i, a) in polyps.iter().enumerate() {
+                assert!((0.0005..0.0034).contains(&above(a.pos)), "{}", above(a.pos));
+                for b in &polyps[..i] {
+                    assert!(length(sub(a.pos, b.pos)) > 0.0012);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_leaning_stalk_is_not_twisted() {

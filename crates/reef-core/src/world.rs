@@ -33,6 +33,7 @@ pub struct WorldTelemetry {
     pub cucumbers: CucumberTelemetry,
     pub corals: CoralTelemetry,
     pub xenia: MatCoralTelemetry,
+    pub briareum: MatCoralTelemetry,
 }
 
 #[derive(Clone, Debug)]
@@ -54,7 +55,7 @@ pub struct ReefWorld {
     pub cucumbers: CucumberState,
     /// Colonies of *Stylophora pistillata*.
     pub corals: CoralState,
-    /// Corals that grow as mats: pulsing *Xenia* so far.
+    /// Corals that grow as mats: pulsing *Xenia* and *Briareum*.
     pub mat_corals: MatCoralState,
     /// Live granular sand surface (bed load, creep, avalanches, digging, wall layers).
     pub sand: SandSurface,
@@ -605,6 +606,7 @@ impl ReefWorld {
             cucumbers: self.cucumbers.telemetry(self.sand.porosity),
             corals: self.corals.telemetry(),
             xenia: self.mat_corals.telemetry(MatSpecies::Xenia, &self.baked),
+            briareum: self.mat_corals.telemetry(MatSpecies::Briareum, &self.baked),
         }
     }
 }

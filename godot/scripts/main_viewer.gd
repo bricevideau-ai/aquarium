@@ -135,6 +135,12 @@ const MAT_CORALS: Array = [
 		"ranges": [[0.55, 0.0], [0.17, 0.55], [0.0, 0.17]],
 		"tones": [Color(0.76, 0.65, 0.50), Color(0.76, 0.54, 0.48), Color(0.62, 0.64, 0.64), Color(0.66, 0.50, 0.32)],
 	},
+	{
+		"label": "Briareum", "arg": "--briareum", "shader": "res://shaders/briareum.gdshader",
+		"tooltip": "Briareum, a soft coral that covers the rock with a purple crust under a lawn of long polyps.\nPut in as fragments of 20 polyps. It needs light, nutrients and, for the needles of lime in its\ncrust, calcium and alkalinity. Taking a fragment out also takes out all that has grown from it.",
+		"ranges": [[0.50, 0.0], [0.15, 0.50], [0.0, 0.15]],
+		"tones": [Color(0.36, 0.40, 0.17), Color(0.30, 0.46, 0.20), Color(0.44, 0.38, 0.20), Color(0.34, 0.44, 0.28)],
+	},
 ]
 var _mats := Node3D.new()
 var _mat_materials: Array[ShaderMaterial] = []

@@ -1,12 +1,13 @@
-//! Corals that grow as mats (*Xenia* so far) for the viewer: a stalk per head, and its polyps.
+//! Corals that grow as mats (*Xenia*, *Briareum*) for the viewer: a stalk or pad of crust per head,
+//! and its polyps.
 
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
-use reef_core::mat_coral::{Head, MatSpecies};
+use reef_core::mat_coral::{Form, Head, MatSpecies};
 use reef_core::ReefWorld;
-use reef_procgen::mat_coral::{head_mesh, HeadShape, Polyp};
-use reef_procgen::xenia;
+use reef_procgen::mat_coral::{crust_mesh, head_mesh, HeadShape, Polyp};
+use reef_procgen::polyp;
 
 /// Changes when a head should be drawn again: 4% in polyps, 10% in colour.
 fn revision(h: &Head) -> i64 {
@@ -24,13 +25,14 @@ pub fn heads(world: Option<&ReefWorld>) -> VarDictionary {
 
 /// One polyp of a species, from coarse to fine.
 pub fn polyp_meshes(species: MatSpecies) -> VarArray {
-    let polyp_mesh = match species {
-        MatSpecies::Xenia => xenia::polyp_mesh,
+    let shape = match species {
+        MatSpecies::Xenia => polyp::XENIA,
+        MatSpecies::Briareum => polyp::BRIAREUM,
     };
     (0..3)
         .map(|detail| {
             let mut mesh = ArrayMesh::new_gd();
-            crate::procvis::add_proc_surface(&mut mesh, &polyp_mesh(detail));
+            crate::procvis::add_proc_surface(&mut mesh, &polyp::polyp_mesh(&shape, detail));
             mesh.to_variant()
         })
         .collect()
@@ -63,7 +65,7 @@ fn multimesh(list: &[Polyp], mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
     mm
 }
 
-/// `species`, `mesh` (the stalk), `polyps` (a `MultiMesh` for each mesh in `polyps`), `bounds` of the head
+/// `species`, `mesh` (the stalk or crust), `polyps` (a `MultiMesh` for each mesh in `polyps`), `bounds` of the head
 /// with its polyps, `anchor`, `stem` (from the anchor to the crown), `founder`, and `health` (symbionts, 1 = healthy; light left by its
 /// neighbours). Empty when there is no such head.
 pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDictionary {
@@ -85,7 +87,11 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
         polyps: h.polyps.round() as usize,
     };
     let field = &world.baked.field;
-    let (skin, list) = head_mesh(&shape, &|p| field.eval_rock_sdf(p));
+    let build = match h.traits().form {
+        Form::Stalk => head_mesh,
+        Form::Crust => crust_mesh,
+    };
+    let (skin, list) = build(&shape, &|p| field.eval_rock_sdf(p));
     let mut mesh = ArrayMesh::new_gd();
     crate::procvis::add_proc_surface(&mut mesh, &skin);
     d.set("species", h.species as i64);

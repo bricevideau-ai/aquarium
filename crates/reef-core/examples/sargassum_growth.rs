@@ -5,7 +5,7 @@
 //! `START_G` (dry mass of the plant put in), `URCHINS` (collector urchins put in at the start,
 //! `URCHIN_CM` across, 2 by default), `CUCUMBERS` (black sea cucumbers, `CUCUMBER_CM` long, 8 by
 //! default), `CORALS` (colonies of *Stylophora*, `CORAL_CM` high, 3.5 by default), `XENIA`
-//! (fragments of pulsing *Xenia*).
+//! (fragments of pulsing *Xenia*), `BRIAREUM` (of *Briareum*).
 use reef_core::{
     flow::FlowSolveOptions,
     light::LightSolveOptions,
@@ -66,6 +66,9 @@ fn main() {
     if let Some(n) = env("XENIA") {
         w.set_mat_coral(MatSpecies::Xenia, n as usize);
     }
+    if let Some(n) = env("BRIAREUM") {
+        w.set_mat_coral(MatSpecies::Briareum, n as usize);
+    }
     if let Some(f) = env("FEED") {
         w.set_daily_feed_grams(f);
     }
@@ -73,7 +76,7 @@ fn main() {
     for p in &w.macroalga.plants {
         println!("holdfast at {:.3?}, rock normal {:.2?}", p.anchor, p.normal);
     }
-    println!("  day | dry g  cm  branches  N%    P%   %/day | DOC  litter mmol C | shade | NO3   PO4   TAN   dKH   pH (8h)  O2 (8h) | turf%  CCA%  cyano% | plenum O2  sand H2S | glass CCA%  Ca | plants new lost | urchins mm  cond  browsed g  dead | cucumbers cm  g  cond  sand kg  dissolved g  dead | sand detritus g/m2 buried g sand diatom% sand cyano% | corals cm wide branches cm2 skeleton g mg/cm2/d cond symbionts eaten g | xenia heads polyps cm2 beats/min cond symbionts divided died DOC mmol");
+    println!("  day | dry g  cm  branches  N%    P%   %/day | DOC  litter mmol C | shade | NO3   PO4   TAN   dKH   pH (8h)  O2 (8h) | turf%  CCA%  cyano% | plenum O2  sand H2S | glass CCA%  Ca | plants new lost | urchins mm  cond  browsed g  dead | cucumbers cm  g  cond  sand kg  dissolved g  dead | sand detritus g/m2 buried g sand diatom% sand cyano% | corals cm wide branches cm2 skeleton g mg/cm2/d cond symbionts eaten g | xenia heads polyps cm2 beats/min cond symbionts divided died DOC mmol | briareum pads polyps cm2 lime g cond symbionts");
     let mut day = 0.0;
     while day < days {
         let t = w.step_days(print);
@@ -87,7 +90,7 @@ fn main() {
             .iter()
             .fold(1.0_f32, |a, b| a.min(*b));
         println!(
-            "{day:5.0} | {:5.2} {:4.1} {:5}   {:4.2}  {:5.3}  {:5.2} | {:.3} {:6.2} | {:.2} | {:5.2} {:5.3} {:5.3} {:5.2} {:5.2} {:5.2} | {:5.2} {:5.2} {:5.2} | {:5.2} {:6.3} | {:5.2} {:5.1} | {} {} {} | {} {:4.1} {:.2} {:6.2} {} | {} {:4.1} {:5.1} {:.2} {:6.2} {:5.2} {} | {:.3} {:.2} {:.2} {:.2} | {} {:4.1} {:4.1} {:3} {:5.0} {:5.1} {:.2} {:.2} {:.2} {:.2} | {:3} {:5.0} {:4.0} {:4.1} {:.2} {:.2} {} {} {:.2}",
+            "{day:5.0} | {:5.2} {:4.1} {:5}   {:4.2}  {:5.3}  {:5.2} | {:.3} {:6.2} | {:.2} | {:5.2} {:5.3} {:5.3} {:5.2} {:5.2} {:5.2} | {:5.2} {:5.2} {:5.2} | {:5.2} {:6.3} | {:5.2} {:5.1} | {} {} {} | {} {:4.1} {:.2} {:6.2} {} | {} {:4.1} {:5.1} {:.2} {:6.2} {:5.2} {} | {:.3} {:.2} {:.2} {:.2} | {} {:4.1} {:4.1} {:3} {:5.0} {:5.1} {:.2} {:.2} {:.2} {:.2} | {:3} {:5.0} {:4.0} {:4.1} {:.2} {:.2} {} {} {:.2} | {:3} {:5.0} {:4.0} {:5.1} {:.2} {:.2}",
             m.dry_g, m.length_cm, m.branches, m.n_pct, m.p_pct, m.growth_pct_day,
             {
                 let mut v = doc.to_vec();
@@ -113,6 +116,7 @@ fn main() {
             t.corals.skeleton_g, t.corals.calcification, t.corals.condition, t.corals.symbionts, t.corals.eaten_g,
             t.xenia.heads, t.xenia.polyps, t.xenia.cover_cm2, t.xenia.beats, t.xenia.condition, t.xenia.symbionts,
             t.xenia.divisions, t.xenia.died, t.xenia.doc_mmol,
+            t.briareum.heads, t.briareum.polyps, t.briareum.cover_cm2, t.briareum.lime_g, t.briareum.condition, t.briareum.symbionts,
         );
     }
     println!(
