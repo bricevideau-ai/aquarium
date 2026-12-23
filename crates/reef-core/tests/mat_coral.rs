@@ -185,6 +185,39 @@ fn briareum_creeps_over_the_rock_unless_alkalinity_runs_out() {
 }
 
 #[test]
+fn briareum_hides_at_night_when_touched_when_ill_and_while_it_sheds() {
+    let mut w = fast_world();
+    w.set_mat_coral(MatSpecies::Briareum, 1);
+    let mut h = w.mat_corals.heads[0].clone();
+    assert!(h.reaching(0.0, 1.0, 1.0) > 0.99);
+    assert_eq!(h.reaching(0.0, 0.05, 1.0), 0.0);
+    assert_eq!(h.reaching(0.0, 1.0, 0.0), 0.0);
+    // Two months, by the hour: shut for some days, open for most, and never in a leap
+    let days: Vec<f32> = (0..60 * 24)
+        .map(|t| h.reaching(t as f64 / 24.0, 1.0, 1.0))
+        .collect();
+    let part = |f: &dyn Fn(f32) -> bool| days.iter().filter(|r| f(**r)).count() as f32 / 24.0;
+    assert!((2.5..4.5).contains(&part(&|r| r < 0.05)));
+    assert!(part(&|r| r > 0.95) > 50.0);
+    assert!(days.windows(2).all(|d| (d[1] - d[0]).abs() < 0.08));
+    // Hunger draws it in step by step
+    let mut last = 1.1;
+    for _ in 0..6 {
+        let now = h.reaching(0.0, 1.0, 1.0);
+        assert!(now < last || last == 0.0, "{now} after {last}");
+        last = now;
+        h.tissue = h.tissue.scaled(0.84);
+    }
+    assert!(last < 0.2);
+    // A snail upon it
+    let light = 1.0;
+    let far = w.polyps_reach(&w.mat_corals.heads[0], light);
+    let at = w.mat_corals.heads[0].anchor;
+    w.ecology.snails[0].pos = at;
+    assert!(w.polyps_reach(&w.mat_corals.heads[0], light) < 0.01 && far >= 0.0);
+}
+
+#[test]
 fn heat_acid_and_hunger_slow_the_beat_and_darkness_kills() {
     // Measured on this species
     let pulse = MatSpecies::Xenia.traits().pulse.unwrap();

@@ -137,9 +137,9 @@ const MAT_CORALS: Array = [
 	},
 	{
 		"label": "Briareum", "arg": "--briareum", "shader": "res://shaders/briareum.gdshader",
-		"tooltip": "Briareum, a soft coral that covers the rock with a purple crust under a lawn of long polyps.\nPut in as fragments of 20 polyps. It needs light, nutrients and, for the needles of lime in its\ncrust, calcium and alkalinity. Taking a fragment out also takes out all that has grown from it.",
+		"tooltip": "Briareum, a soft coral that covers the rock with a purple crust under a lawn of long polyps.\nThey hide at night, when touched, when it feels bad and while it sheds, a few days every two months.\nPut in as fragments of 20 polyps. It needs light, nutrients and, for the needles of lime in its\ncrust, calcium and alkalinity. Taking a fragment out also takes out all that has grown from it.",
 		"ranges": [[0.50, 0.0], [0.15, 0.50], [0.0, 0.15]],
-		"tones": [Color(0.36, 0.40, 0.17), Color(0.30, 0.46, 0.20), Color(0.44, 0.38, 0.20), Color(0.34, 0.44, 0.28)],
+		"tones": [Color(0.40, 0.74, 0.04), Color(0.31, 0.72, 0.10), Color(0.51, 0.74, 0.05), Color(0.35, 0.68, 0.17)],
 	},
 ]
 var _mats := Node3D.new()
@@ -147,6 +147,9 @@ var _mat_materials: Array[ShaderMaterial] = []
 var _mat_polyps: Array = []
 # Nodes of the heads by seed, so that only those that have grown are built again
 var _mat_drawn: Dictionary = {}
+# How far the polyps of a head are out, for those that hide, and when to ask again
+var _mat_reach: Dictionary = {}
+var _mat_reach_wait := 0.0
 var _mat_clocks := PackedFloat32Array()
 var _sway_clock := 0.0
 var _mat_spins: Array[SpinBox] = []
@@ -830,7 +833,28 @@ func _refresh_mat_corals() -> void:
 			node.set_instance_shader_parameter("stem", d["stem"])
 			node.set_instance_shader_parameter("tone", tones[int(d["founder"]) % tones.size()])
 			node.set_instance_shader_parameter("health", d["health"])
+			node.set_instance_shader_parameter("ease", _mat_reach.get(seed, 1.0))
 		_mat_drawn[seed] = [now[seed], nodes]
+
+## Polyps that hide do so within seconds and come out again more slowly.
+func _move_mat_polyps(delta: float) -> void:
+	_mat_reach_wait += delta
+	if _mat_reach_wait < 0.1:
+		return
+	var now: Dictionary = controller.mat_coral_reach(_current_light_m)
+	for seed: int in _mat_reach.keys():
+		if not now.has(seed):
+			_mat_reach.erase(seed)
+	for seed: int in now:
+		if not _mat_drawn.has(seed):
+			continue
+		var goal: float = now[seed]
+		var was: float = _mat_reach.get(seed, goal)
+		var is_at := lerpf(was, goal, 1.0 - exp(-_mat_reach_wait / (1.5 if goal < was else 6.0)))
+		_mat_reach[seed] = is_at
+		for node: GeometryInstance3D in _mat_drawn[seed][1]:
+			node.set_instance_shader_parameter("ease", is_at)
+	_mat_reach_wait = 0.0
 
 ## Draw the corals again if they have grown, appeared or gone.
 func _refresh_corals() -> void:
@@ -1393,6 +1417,7 @@ func _process(delta: float) -> void:
 			_mat_clocks[k] += delta * beats[k] / 60.0
 			_mat_materials[k].set_shader_parameter("beat_clock", _mat_clocks[k])
 			_mat_materials[k].set_shader_parameter("sway_clock", _sway_clock)
+		_move_mat_polyps(delta)
 	if _water != null and _frames_until_shot < 0:
 		_water.advance(delta)
 	_update_particles(delta)

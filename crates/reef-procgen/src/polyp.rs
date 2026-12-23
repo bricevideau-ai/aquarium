@@ -31,6 +31,8 @@ pub struct PolypShape {
     /// Longest pinnules, and how thick they are at the root.
     pub pinnule: f32,
     pub pinnule_r: f32,
+    /// The tentacles are strings, about as thick from root to tip.
+    pub strings: bool,
     /// Pinnules a side in the outer row and in the one above it (0 = none), seen close by.
     pub rows: [usize; 2],
 }
@@ -47,20 +49,22 @@ pub const XENIA: PolypShape = PolypShape {
     stem: 1.0,
     pinnule: 0.95,
     pinnule_r: 0.13,
+    strings: false,
     rows: [17, 10],
 };
 
-/// *Briareum violaceum*: long and slender, like grass, with very small pinnules (Samimi-Namin & van
-/// Ofwegen 2016). No sizes are published; these are assumed from photographs and from the polyps
-/// "over 1 cm" of *B. asbestinum*.
+/// *Briareum violaceum* wide open: hardly a stalk, and tentacles like long strings, whose pinnules
+/// are too small to draw (Samimi-Namin & van Ofwegen 2016: "very small"). No sizes are published;
+/// these are read from photographs of living colonies. The shader draws them in when it closes.
 pub const BRIAREUM: PolypShape = PolypShape {
-    body: 12.0,
-    tentacle: 5.0,
-    disc: 0.66,
-    stem: 0.66,
-    pinnule: 0.42,
-    pinnule_r: 0.10,
-    rows: [14, 0],
+    body: 2.6,
+    tentacle: 12.0,
+    disc: 0.70,
+    stem: 0.92,
+    pinnule: 0.0,
+    pinnule_r: 0.0,
+    strings: true,
+    rows: [0, 0],
 };
 
 /// One polyp. `detail`: 2 = tentacles with round pinnules, 1 = flat pinnules, 0 = ribbons, for a
@@ -118,22 +122,31 @@ pub fn polyp_mesh(shape: &PolypShape, detail: usize) -> ProcMesh {
 }
 
 /// Half the width of a tentacle's stem at `s` (mm).
-fn stem(s: f32) -> f32 {
-    0.36 * (1.0 - s).powf(0.55) + 0.05
+fn stem(shape: &PolypShape, s: f32) -> f32 {
+    shape.stem
+        * if shape.strings {
+            // Blunt at the end
+            0.40 * (1.0 - 0.35 * s) * (1.0 - s.powi(12)).sqrt() + 0.02
+        } else {
+            0.36 * (1.0 - s).powf(0.55) + 0.05
+        }
 }
 
 fn tentacle(m: &mut ProcMesh, shape: &PolypShape, detail: usize, t: i32) {
-    let stem = |s: f32| shape.stem * stem(s);
+    let stem = |s: f32| stem(shape, s);
     let turn = t as f32 / 8.0;
     if detail == 0 {
         // A leaf as wide as the pinnules reach, bent down at the edges
         let base = m.vertex_count() as u32;
         for i in 0..=3 {
             let s = i as f32 / 3.0;
-            let w = 0.84
-                * shape.pinnule
-                * (1.0 - smoothstep(0.55, 1.0, s))
-                * (0.45 + 0.55 * smoothstep(0.0, 0.3, s));
+            let w = if shape.strings {
+                1.2 * stem(s)
+            } else {
+                0.84 * shape.pinnule
+                    * (1.0 - smoothstep(0.55, 1.0, s))
+                    * (0.45 + 0.55 * smoothstep(0.0, 0.3, s))
+            };
             for x in [-1.0_f32, 1.0] {
                 let n = normalize([0.35 * x, 0.0, 1.0]);
                 m.push_vertex(
@@ -152,10 +165,21 @@ fn tentacle(m: &mut ProcMesh, shape: &PolypShape, detail: usize, t: i32) {
         }
         return;
     }
-    let (around, along) = [(3, 5), (6, 9)][detail - 1];
+    let (around, along) = match (shape.strings, detail) {
+        (false, 1) => (3, 5),
+        (false, _) => (6, 9),
+        (true, 1) => (3, 8),
+        (true, _) => (6, 16),
+    };
     let base = m.vertex_count() as u32;
     for i in 0..=along {
         let s = i as f32 / along as f32;
+        // Rings close together at the tip of a string, which is round
+        let s = if shape.strings {
+            1.0 - (1.0 - s).powf(1.35)
+        } else {
+            s
+        };
         for k in 0..around {
             let (sin, cos) = (TAU * k as f32 / around as f32).sin_cos();
             let r = stem(s);

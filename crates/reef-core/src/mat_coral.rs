@@ -103,6 +103,8 @@ pub struct Traits {
     /// Polyps that beat, if they do.
     pub pulse: Option<Pulse>,
     pub lime: Option<Lime>,
+    /// When it draws its polyps in, if it does.
+    pub hides: Option<Hides>,
     /// Radius and length of the stalk of a head with 50 polyps (m), the crown's radius relative to
     /// the stalk's, and how far open polyps reach out of it (m).
     pub stalk_radius_m: f32,
@@ -118,6 +120,20 @@ pub struct Traits {
     pub loose_per_day: f32,
     /// It does not settle where less light than this arrives at midday (`umol/m^2/s`).
     pub dim_par: f32,
+}
+
+/// Polyps that disappear into the crust. How far they are out is one number, from 0 (closed, only
+/// bumps on the crust) over short stars to 1 (long strings), see [`Head::reaching`].
+#[derive(Clone, Copy, Debug)]
+pub struct Hides {
+    /// How far they come out by condition.
+    pub by_condition: &'static [(f32, f32)],
+    /// A colony sheds its skin once in so many days, stays shut for some and then opens slowly (d).
+    pub sheds_every: f32,
+    pub sheds_for: f32,
+    pub reopens_in: f32,
+    /// Animals closer than this to the polyps make them hide (m).
+    pub shy_m: f32,
 }
 
 /// Beat of the polyps.
@@ -185,6 +201,7 @@ const XENIA: Traits = Traits {
         at_rest: [1.0 / 7.11, 1.0 / 2.06],
     }),
     lime: None,
+    hides: None,
     stalk_radius_m: 0.0062,
     stalk_m: 0.022,
     crown: 1.45,
@@ -234,6 +251,15 @@ const BRIAREUM: Traits = Traits {
         mol_per_polyp: 6.7e-5,
         // Said to slow down below 3 meq/l; how much is assumed
         by_alkalinity: &[(0.5, 0.0), (1.5, 0.5), (3.0, 1.0)],
+    }),
+    // It closes at night, when touched and while it sheds, for days, and comes out less the worse
+    // it feels (kept in tanks; the numbers are assumed)
+    hides: Some(Hides {
+        by_condition: &[(0.35, 0.0), (0.60, 0.35), (0.78, 0.65), (0.92, 1.0)],
+        sheds_every: 60.0,
+        sheds_for: 4.0,
+        reopens_in: 3.0,
+        shy_m: 0.015,
     }),
     stalk_radius_m: 0.0150,
     stalk_m: 0.0025,
@@ -389,6 +415,29 @@ impl Head {
         let (a, t) = (self.area_m2().max(1e-9) as f64, &self.tissue);
         let full = self.traits().tissue;
         ((t.c / full.c).min(t.n / full.n).min(t.p / full.p) / a) as f32
+    }
+
+    /// How far its polyps are out of the crust now, 0 (closed) to 1 (fully extended): the worse it
+    /// feels the less, and not at night, while it sheds, or with an animal upon it. `light` is
+    /// relative to midday, `animal_m` how far the nearest one is from its rim. Only for looks: what
+    /// it takes up follows light and condition alone.
+    pub fn reaching(&self, day: f64, light: f32, animal_m: f32) -> f32 {
+        let Some(t) = &self.traits().hides else {
+            return 1.0;
+        };
+        let rise = |a: f32, b: f32, x: f32| {
+            let x = ((x - a) / (b - a)).clamp(0.0, 1.0);
+            x * x * (3.0 - 2.0 * x)
+        };
+        let feels = curve(self.condition().min(self.symbionts), t.by_condition);
+        // All that grew from one fragment sheds together, within half a day. A new one waits
+        let share = |k: u32| (hash_u32(k) >> 8) as f32 / (1u32 << 24) as f32;
+        let phase = 0.35 + 0.6 * share(self.founder as u32 + 77);
+        let day = day as f32 + 0.5 * share(self.seed) + phase * t.sheds_every;
+        let since = day.rem_euclid(t.sheds_every);
+        let shut = t.sheds_for;
+        let shed = (1.0 - rise(0.0, 1.0, since)).max(rise(shut, shut + t.reopens_in, since));
+        feels * shed * rise(0.15, 0.35, light) * rise(0.0, t.shy_m, animal_m)
     }
 
     /// Calcite in its flesh (`mol CaCO3`).

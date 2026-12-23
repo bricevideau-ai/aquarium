@@ -272,6 +272,21 @@ impl ReefController {
         matvis::heads(self.sim.view.as_ref())
     }
 
+    /// How far the polyps of each head that can draw them in are out (0 to 1), by `seed`, in `light`
+    /// relative to midday.
+    #[func]
+    fn mat_coral_reach(&self, light: f32) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        for w in self.sim.view.iter() {
+            for h in &w.mat_corals.heads {
+                if h.traits().hides.is_some() {
+                    d.set(h.seed as i64, w.polyps_reach(h, light));
+                }
+            }
+        }
+        d
+    }
+
     /// Meshes and state of one head (see `matvis::head`); `polyps` holds what
     /// `build_mat_coral_polyps` gave for each species.
     #[func]

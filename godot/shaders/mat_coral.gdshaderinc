@@ -6,7 +6,7 @@
 //
 // A species defines BODY_MM, TENTACLE_MM, DISC_MM (as its PolypShape), ARM_SPREAD (angle of an open
 // arm from the axis of the polyp, at root and tip), POLYP_LEAN, ARM_LEAN, STALK_LEAN if it has
-// stalks, and PULSES if it beats, and then writes its own fragment(), which sets v_glow.
+// stalks, PULSES if it beats, and RETRACTS if it draws its polyps in, and then writes its own fragment(), which sets v_glow.
 //
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
@@ -17,6 +17,8 @@ instance uniform vec3 stem = vec3(0.0, 0.02, 0.0);
 instance uniform vec3 tone : source_color = vec3(0.80, 0.72, 0.62);
 // Symbiotic algae (1 = healthy), light left over by the neighbours
 instance uniform vec2 health = vec2(1.0, 1.0);
+// How far its polyps have come out (RETRACTS): 1 = long strings, ~0.35 = short stars, 0 = in the crust
+instance uniform float ease = 1.0;
 // Beats since the start
 uniform float beat_clock = 0.0;
 // Seconds since the start
@@ -133,6 +135,8 @@ void vertex() {
 	vec3 arm = vec3(0.0);
 	vec3 arm_way = vec3(0.0, 1.0, 0.0);
 	float arm_at = 0.0;
+	float body_mm = BODY_MM;
+	float arm_mm = TENTACLE_MM;
 	v_open = 1.0;
 	v_disc = VERTEX.xz;
 	if (part > 3.5) {
@@ -147,12 +151,25 @@ void vertex() {
 		bool rests = hash21(vec2(floor(t / 12.0), 91.7 * v_seat.x)) < 0.05;
 		float base = rests ? 1.0 : opened(t);
 		float tip = rests ? 1.0 : opened(t - 0.07);
+#elif defined(RETRACTS)
+		// No two come out equally far; when all hide, one or two still look out
+		float out_by = clamp(ease * (0.88 + 0.24 * v_seat.w) + 0.25 * ease * (1.0 - ease) * (v_seat.x - 0.5), 0.0, 1.1);
+		if (ease < 0.12 && fract(v_seat.x * 17.77) < 0.015) {
+			out_by = 0.38;
+		}
+		float base = smoothstep(0.05, 0.18, out_by);
+		float tip = base;
+		body_mm *= mix(0.55, 1.0, smoothstep(0.1, 0.8, out_by));
 #else
 		// Open, no two quite alike
 		float base = 0.80 + 0.20 * fract(v_seat.x * 7.31);
 		float tip = base;
 #endif
+#ifdef RETRACTS
+		v_open = out_by;
+#else
 		v_open = base;
+#endif
 		if (part > 1.5) {
 			float own = hash21(vec2(UV2.x * 8.0, v_seat.x * 53.0));
 			float a = UV2.x * TAU;
@@ -162,6 +179,12 @@ void vertex() {
 			float t0 = mix(0.20, ARM_SPREAD.x + 0.16 * (own - 0.5), base);
 			float t1 = mix(-0.12, ARM_SPREAD.y + 0.45 * (own - 0.5), tip);
 			float s = UV.y;
+#ifdef RETRACTS
+			// A short arm spreads into a star, a long one stands up and floats
+			t0 = mix(1.30, 0.75, smoothstep(0.3, 1.0, out_by)) + 0.35 * (own - 0.5);
+			t1 = mix(1.05, 1.35, smoothstep(0.3, 1.0, out_by)) + 0.8 * (own - 0.5);
+			arm_mm *= base * out_by * (0.78 + 0.40 * hash21(vec2(own * 71.0, v_seat.w * 13.0)));
+#endif
 			float k = t1 - t0;
 			float ts = t0 + k * s;
 			vec2 arc = abs(k) < 0.02
@@ -177,15 +200,35 @@ void vertex() {
 				q.y += fold * abs(q.x);
 				q.x *= 1.0 - 0.5 * fold;
 			}
-			at = vec3(0.0, BODY_MM - 0.15, 0.0) + radial * (0.94 * DISC_MM + TENTACLE_MM * arc.x)
-				+ vec3(0.0, TENTACLE_MM * arc.y, 0.0) + side * q.x + along * q.y + up * q.z;
+#ifdef RETRACTS
+			// Thicker when short; each string has its own curl and flutters a little
+			q.xz *= mix(1.10, 1.0, smoothstep(0.2, 0.9, out_by)) * base;
+			float idle = sway_clock * (0.9 + 0.6 * own) + TAU * own;
+			q.x += arm_mm * s * s * (0.30 * (fract(own * 9.7) - 0.5) + 0.05 * sin(idle - 3.0 * s));
+#endif
+			at = vec3(0.0, body_mm - 0.15, 0.0) + radial * (0.94 * DISC_MM + arm_mm * arc.x)
+				+ vec3(0.0, arm_mm * arc.y, 0.0) + side * q.x + along * q.y + up * q.z;
 			n = side * NORMAL.x + along * NORMAL.y + up * NORMAL.z;
-			arm = vec3(0.0, BODY_MM - 0.15, 0.0) + radial * 0.94 * DISC_MM;
+			arm = vec3(0.0, body_mm - 0.15, 0.0) + radial * 0.94 * DISC_MM;
 			arm_way = radial * sin(t0) + vec3(0.0, cos(t0), 0.0);
-			arm_at = TENTACLE_MM * s;
+			arm_at = arm_mm * s;
+#ifdef RETRACTS
+		} else {
+			// It ends in a cup of crust, which closes to a blunt bump over the polyp
+			float shut = 1.0 - smoothstep(0.02, 0.35, out_by);
+			float up = clamp(at.y / BODY_MM, -0.3, 1.0);
+			float cup = part < 0.5 ? (1.0 - up) * (1.0 - up) : 0.0;
+			float dome = part < 0.5 ? 1.45 * sqrt(1.0 - 0.88 * max(up, 0.0) * max(up, 0.0)) : 0.48;
+			float wide = length(at.xz);
+			vec2 around = wide > 1e-4 ? at.xz / wide : vec2(0.0);
+			at.xz = around * mix(wide * (1.0 + 1.5 * cup), part < 0.5 ? dome : min(wide, dome), shut);
+			at.y = up * body_mm + max(at.y - BODY_MM, 0.0) * (1.0 - 2.0 * shut);
+			n = normalize(n + vec3(0.0, 0.9 * cup + 1.6 * shut * max(up, 0.0), 0.0));
+#else
 		} else if (part < 0.5) {
 			// The body gives a little with every beat
 			at.y *= 1.0 - 0.04 * (1.0 - base);
+#endif
 		}
 	}
 	vec3 w = (MODEL_MATRIX * vec4(at, 1.0)).xyz;
@@ -213,21 +256,21 @@ void vertex() {
 		// each polyp on it in the water around it, no two alike,
 		vec3 up = MODEL_MATRIX[1].xyz;
 		float mm = max(length(up), 1e-7);
-		u = current_at(seat + up * BODY_MM);
+		u = current_at(seat + up * body_mm);
 		seat = to + turned * (seat - from);
 		up = turned * up / mm;
 		vec3 root = to + turned * ((MODEL_MATRIX * vec4(arm, 1.0)).xyz - from);
 		vec3 way = turned * normalize(mat3(MODEL_MATRIX) * arm_way);
 		bool is_arm = part > 1.5;
-		y = is_arm ? mm * BODY_MM : dot(w - seat, up);
-		mat3 again = bend(seat, up, mm * BODY_MM, y, u, POLYP_LEAN * vec2(0.75 + 0.5 * v_seat.w, 1.0), from, to);
+		y = is_arm ? mm * body_mm : dot(w - seat, up);
+		mat3 again = bend(seat, up, mm * body_mm, y, u, POLYP_LEAN * vec2(0.75 + 0.5 * v_seat.w, 1.0), from, to);
 		w = to + again * (w - from);
 		n = again * n;
 		if (is_arm) {
 			// and its arms from their roots
 			root = to + again * (root - from);
 			way = again * way;
-			float reach = mm * TENTACLE_MM;
+			float reach = max(mm * arm_mm, 1e-6);
 			again = bend(root, way, reach, mm * arm_at, u, ARM_LEAN * mix(0.5, 1.0, v_open), from, to);
 			w = to + again * (w - from);
 			n = again * n;

@@ -1,19 +1,21 @@
 shader_type spatial;
 render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 
-// Briareum violaceum: a purple crust, coloured by the needles of calcite in it, under a lawn of long
-// slender polyps, brown to green, that lie over in the current like grass and do not beat. The
-// green protein that glows under blue and violet light sits in the disc and along the arms. How far
-// it leans is set by eye.
-#define POLYP_LEAN vec2(1.25, 0.040)
-#define ARM_LEAN vec2(0.95, 0.040)
-#define ARM_SPREAD vec2(1.05, 1.50)
-#define BODY_MM 12.0
-#define TENTACLE_MM 5.0
-#define DISC_MM 0.66
+// Briareum violaceum: a purple crust, coloured by the needles of calcite in it, and polyps with
+// hardly a stalk whose eight arms are long green strings that float in the current. `ease` draws
+// them in: shorter arms bare the light mouth and the purple they stand on, then only a star with
+// green tips is left, and at last blunt bumps on the crust. How far it leans is set by eye.
+#define RETRACTS
+#define POLYP_LEAN vec2(0.45, 0.040)
+#define ARM_LEAN vec2(2.2, 0.009)
+#define ARM_SPREAD vec2(1.05, 1.0)
+#define BODY_MM 2.6
+#define TENTACLE_MM 12.0
+#define DISC_MM 0.70
 #include "res://shaders/mat_coral.gdshaderinc"
 
 const vec3 PURPLE = vec3(0.175, 0.040, 0.135);
+const vec3 LILAC = vec3(0.36, 0.13, 0.30);
 
 void fragment() {
 	int part = int(UV.x + 0.5);
@@ -36,37 +38,37 @@ void fragment() {
 		// The growing rim is paler
 		col = mix(col, vec3(0.34, 0.15, 0.29), 0.5 * (1.0 - smoothstep(0.0, 0.22, UV.y)));
 		// It lies under the lawn
-		ao = 0.55;
+		ao = mix(0.85, 0.50, ease);
 		rough = 0.62;
 	} else if (part == 0) {
-		// Out of a short purple cup
-		vec3 flesh = mix(tone, brown, 0.45 * algae);
-		col = mix(PURPLE * 1.15, flesh, smoothstep(0.03, 0.16, UV.y));
-		// Finely grained flesh
-		col *= 0.88 + 0.24 * noise3(vec3(v_seat.x * 91.0 + UV.y * 30.0, NORMAL.x * 3.0, NORMAL.y * 3.0));
-		ao = mix(0.52, 0.95, smoothstep(0.0, 0.85, UV.y));
-		green = 0.12 * UV.y;
-		thin = 0.55;
+		// The cup in the colour of the crust, the short body lilac
+		col = mix(PURPLE * 1.2, LILAC, smoothstep(0.35, 0.95, UV.y) * smoothstep(0.1, 0.4, v_open));
+		// Closed, a paler dimple is left at the top
+		col = mix(col, PURPLE * 1.3, (1.0 - smoothstep(0.1, 0.4, v_open)) * smoothstep(0.6, 1.0, UV.y));
+		col *= 0.80 + 0.35 * noise3(v_world_pos * 2600.0);
+		ao = mix(0.62, 0.9, UV.y);
+		thin = 0.3;
 	} else if (part == 1) {
-		float lines = 0.5 + 0.5 * cos(atan(v_disc.y, v_disc.x + 1e-6) * 8.0);
-		col = mix(tone * 1.1, tone * vec3(1.25, 1.35, 1.05), 0.5 * lines);
-		col = mix(col, tone * vec3(1.5, 1.6, 1.3), smoothstep(0.75, 1.0, UV.y) * 0.6);
-		green = 0.55 + 0.45 * lines;
+		// A light star around the mouth
+		float a = atan(v_disc.y, v_disc.x + 1e-6);
+		float star = smoothstep(0.42, 0.62, length(v_disc) / (0.75 + 0.25 * cos(a * 8.0)) / DISC_MM);
+		col = mix(vec3(0.74, 0.62, 0.72), LILAC, star);
+		col = mix(PURPLE * 1.3, col, smoothstep(0.1, 0.35, v_open));
+		green = 0.10;
 		thin = 0.35;
-	} else if (part == 2) {
-		// Paler along the middle and at the tips
-		col = mix(tone * 1.05, brown, 0.55 * algae * (1.0 - 0.7 * UV.y));
-		if (UV2.y > 0.3) {
-			col = mix(col, brown, 0.20 * algae);
-		}
-		ao = mix(0.70, 1.0, UV.y);
-		green = 0.30 + 0.25 * UV.y;
-		thin = 0.65;
 	} else {
-		col = mix(tone, brown, 0.65 * algae * (1.0 - 0.6 * UV2.y));
-		ao = 0.92;
-		green = 0.20;
-		thin = 0.8;
+		// Lilac at the root, the more so the shorter the arm, then green to the tip. Fine bands
+		// stand for the pinnules
+		float turn_green = mix(0.95, 0.10, smoothstep(0.25, 1.0, v_open));
+		float g = smoothstep(turn_green * 0.55, turn_green * 0.55 + 0.35, UV.y);
+		vec3 root = mix(LILAC, brown, 0.35 * algae * smoothstep(0.3, 0.9, v_open));
+		col = mix(root, tone, g);
+		col = mix(col, tone * vec3(1.25, 1.25, 1.1), smoothstep(0.85, 1.0, UV.y));
+		col *= 0.93 + 0.07 * sin(UV.y * TENTACLE_MM * 22.0);
+		// Deep in the lawn it is dark
+		ao = mix(mix(0.75, 0.38, smoothstep(0.3, 1.0, v_open)), 1.0, smoothstep(0.0, 0.7, UV.y));
+		green = 0.55 * g;
+		thin = 0.6;
 	}
 	if (part != 4) {
 		col *= 0.78 + 0.34 * v_seat.w;
