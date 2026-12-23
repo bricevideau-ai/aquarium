@@ -4,9 +4,10 @@
 //! Settings: `FEED` (g/day), `BARE=1` (no plant, for comparison),
 //! `START_G` (dry mass of the plant put in), `URCHINS` (collector urchins put in at the start,
 //! `URCHIN_CM` across, 2 by default), `CUCUMBERS` (black sea cucumbers, `CUCUMBER_CM` long, 8 by
-//! default), `CORALS` (colonies of *Stylophora*, `CORAL_CM` high, 3.5 by default), `XENIA`
+//! default), `CORALS` (colonies of *Stylophora*, `CORAL_CM` high, 3.5 by default), `HYSTRIX` and `MONTIPORA` (colonies of those), `XENIA`
 //! (fragments of pulsing *Xenia*), `BRIAREUM` (of *Briareum*).
 use reef_core::{
+    coral::StonySpecies,
     flow::FlowSolveOptions,
     light::LightSolveOptions,
     mat_coral::MatSpecies,
@@ -61,7 +62,13 @@ fn main() {
         w.config.corals.fragment_m = cm * 0.01;
     }
     if let Some(n) = env("CORALS") {
-        w.set_corals(n as usize);
+        w.set_stony_coral(StonySpecies::Stylophora, n as usize);
+    }
+    if let Some(n) = env("HYSTRIX") {
+        w.set_stony_coral(StonySpecies::Seriatopora, n as usize);
+    }
+    if let Some(n) = env("MONTIPORA") {
+        w.set_stony_coral(StonySpecies::Montipora, n as usize);
     }
     if let Some(n) = env("XENIA") {
         w.set_mat_coral(MatSpecies::Xenia, n as usize);
@@ -112,12 +119,21 @@ fn main() {
             w.sand_chem.buried_detritus_g.iter().sum::<f32>(),
             100.0 * on_sand(&w, w.ecology.algae_slice(reef_kernels::ecology::ALGAE_DIATOM)),
             100.0 * on_sand(&w, w.ecology.algae_slice(reef_kernels::ecology::ALGAE_CYANO)),
-            t.corals.alive, t.corals.height_cm, t.corals.width_cm, t.corals.branches, t.corals.area_cm2,
-            t.corals.skeleton_g, t.corals.calcification, t.corals.condition, t.corals.symbionts, t.corals.eaten_g,
+            t.stylophora.alive, t.stylophora.height_cm, t.stylophora.width_cm, t.stylophora.branches, t.stylophora.area_cm2,
+            t.stylophora.skeleton_g, t.stylophora.calcification, t.stylophora.condition, t.stylophora.symbionts, t.stylophora.eaten_g,
             t.xenia.heads, t.xenia.polyps, t.xenia.cover_cm2, t.xenia.beats, t.xenia.condition, t.xenia.symbionts,
             t.xenia.divisions, t.xenia.died, t.xenia.doc_mmol,
             t.briareum.heads, t.briareum.polyps, t.briareum.cover_cm2, t.briareum.lime_g, t.briareum.condition, t.briareum.symbionts,
         );
+        for (name, c) in [("hystrix", t.seriatopora), ("montipora", t.montipora)] {
+            if c.height_cm > 0.0 {
+                println!(
+                    "      {name}: {} alive, {:.1} x {:.1} cm, {} branches, {:.0} cm2, {:.1} g, {:.2} mg/cm2/d, condition {:.2}, symbionts {:.2}",
+                    c.alive, c.height_cm, c.width_cm, c.branches, c.area_cm2, c.skeleton_g,
+                    c.calcification, c.condition, c.symbionts,
+                );
+            }
+        }
     }
     println!(
         "missing uptake per species (mol): {:?}",

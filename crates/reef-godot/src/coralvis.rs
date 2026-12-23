@@ -3,13 +3,18 @@
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
-use reef_core::coral::{Colony, BASE_THICK_M};
+use reef_core::coral::{Colony, StonySpecies, BASE_THICK_M};
 use reef_core::ReefWorld;
-use reef_procgen::stylophora::{colony_mesh, polyp_mesh, ColonyShape, Polyp, Stem};
+use reef_procgen::stony::{self, colony_mesh, polyp_mesh, ColonyShape, Look, Polyp, Stem};
 use std::collections::BTreeMap;
 
-/// Radius of a calice (m): they are 0.85 to 1.19 mm wide.
-const CALICE_M: f32 = 0.00051;
+fn look(species: StonySpecies) -> &'static Look {
+    match species {
+        StonySpecies::Stylophora => &stony::STYLOPHORA,
+        StonySpecies::Seriatopora => &stony::SERIATOPORA,
+        StonySpecies::Montipora => &stony::MONTIPORA,
+    }
+}
 
 /// Changes when the corals should be drawn again.
 pub fn revision(world: &ReefWorld) -> i64 {
@@ -19,6 +24,7 @@ pub fn revision(world: &ReefWorld) -> i64 {
         let grown = (c.skeleton_g().max(1e-3).ln() * 60.0).round() as i64;
         for v in [
             c.seed as i64,
+            c.species as i64,
             grown,
             c.alive as i64,
             (c.symbionts * 20.0) as i64,
@@ -30,7 +36,13 @@ pub fn revision(world: &ReefWorld) -> i64 {
 }
 
 fn shape(c: &Colony) -> ColonyShape {
+    let corner = |(b, n): (u32, u32)| {
+        let n = &c.branches[b as usize].nodes[n as usize];
+        (n.pos, n.radius)
+    };
     ColonyShape {
+        look: *look(c.species),
+        sheet: c.sheet.tris.iter().map(|t| t.map(corner)).collect(),
         seed: c.seed,
         stems: c
             .branches
@@ -45,7 +57,7 @@ fn shape(c: &Colony) -> ColonyShape {
     }
 }
 
-fn polyps(list: &[&Polyp], mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
+fn polyps(list: &[&Polyp], calice: f32, mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
     let mut mm = MultiMesh::new_gd();
     mm.set_transform_format(TransformFormat::TRANSFORM_3D);
     mm.set_use_custom_data(true);
@@ -54,7 +66,7 @@ fn polyps(list: &[&Polyp], mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
     let v = |a: [f32; 3]| Vector3::new(a[0], a[1], a[2]);
     for (i, p) in list.iter().enumerate() {
         // Young polyps near the tips are smaller; the hood stands on the side of the tip
-        let r = CALICE_M * (0.90 + 0.2 * p.random) * (1.0 - 0.25 * p.tip);
+        let r = calice * (0.90 + 0.2 * p.random) * (1.0 - 0.25 * p.tip);
         let (up, hood) = (v(p.normal), v(p.up));
         let basis = Basis::from_cols(hood.cross(up) * r, up * r, -hood * r);
         mm.set_instance_transform(i as i32, Transform3D::new(basis, v(p.pos)));
@@ -63,19 +75,23 @@ fn polyps(list: &[&Polyp], mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
     mm
 }
 
-/// Per colony: `mesh`, `polyps` (blocks of them, each as three `MultiMesh`es from coarse to
-/// fine, see `reef_procgen::stylophora`), `anchor`, `form` (colour, 0..4), `symbionts` (1 = healthy) and `alive`.
+/// Per colony: `species` (see `StonySpecies`), `mesh`, `polyps` (blocks of them, each as three `MultiMesh`es from coarse to
+/// fine, see `reef_procgen::stony`), `anchor`, `form` (colour, 0..4), `symbionts` (1 = healthy) and `alive`.
 pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
     let mut out = VarArray::new();
     let Some(world) = world else {
         return out;
     };
-    let details = [0, 1, 2].map(|detail| {
-        let mut mesh = ArrayMesh::new_gd();
-        crate::procvis::add_proc_surface(&mut mesh, &polyp_mesh(detail));
-        mesh
-    });
+    let mut details: BTreeMap<usize, [Gd<ArrayMesh>; 3]> = BTreeMap::new();
     for c in &world.corals.colonies {
+        let look = look(c.species);
+        let details = details.entry(c.species as usize).or_insert_with(|| {
+            [0, 1, 2].map(|detail| {
+                let mut mesh = ArrayMesh::new_gd();
+                crate::procvis::add_proc_surface(&mut mesh, &polyp_mesh(look, detail));
+                mesh
+            })
+        });
         let field = &world.baked.field;
         let (skin, heads) = colony_mesh(&shape(c), &|p| field.eval_rock_sdf(p));
         let mut mesh = ArrayMesh::new_gd();
@@ -94,7 +110,7 @@ pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
             for heads in blocks.values() {
                 let each: VarArray = details
                     .iter()
-                    .map(|mesh| polyps(heads, mesh).to_variant())
+                    .map(|mesh| polyps(heads, look.calice, mesh).to_variant())
                     .collect();
                 list.push(&each.to_variant());
             }
@@ -104,6 +120,7 @@ pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
             "anchor",
             Vector3::new(c.anchor[0], c.anchor[1], c.anchor[2]),
         );
+        d.set("species", c.species as i64);
         d.set("form", c.form as i64);
         d.set("symbionts", c.symbionts);
         d.set("alive", c.alive);

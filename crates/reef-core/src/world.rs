@@ -9,7 +9,7 @@ use crate::cca::{CcaState, CcaTelemetry};
 use crate::chemistry::{BulkChemState, BulkChemTelemetry};
 use crate::config::PanePolicy;
 use crate::config::TankConfig;
-use crate::coral::{CoralState, CoralTelemetry, ReefSite};
+use crate::coral::{CoralState, CoralTelemetry, ReefSite, StonySpecies};
 use crate::cucumber::{CucumberState, CucumberTelemetry, SandFlat};
 use crate::ecology::{EcologyState, EcologyTelemetry};
 use crate::flow::{solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
@@ -31,7 +31,9 @@ pub struct WorldTelemetry {
     pub macroalga: MacroalgaTelemetry,
     pub urchins: UrchinTelemetry,
     pub cucumbers: CucumberTelemetry,
-    pub corals: CoralTelemetry,
+    pub stylophora: CoralTelemetry,
+    pub seriatopora: CoralTelemetry,
+    pub montipora: CoralTelemetry,
     pub xenia: MatCoralTelemetry,
     pub briareum: MatCoralTelemetry,
 }
@@ -53,7 +55,7 @@ pub struct ReefWorld {
     pub urchins: UrchinState,
     /// Black sea cucumbers and the pellets they leave on the sand.
     pub cucumbers: CucumberState,
-    /// Colonies of *Stylophora pistillata*.
+    /// Colonies of stony corals.
     pub corals: CoralState,
     /// Corals that grow as mats: pulsing *Xenia* and *Briareum*.
     pub mat_corals: MatCoralState,
@@ -142,7 +144,10 @@ impl ReefWorld {
             sim_time_s: 0.0,
             start_hour_of_day: 8.0,
         };
-        world.set_corals(world.config.corals.stylophora);
+        for species in StonySpecies::ALL {
+            let n = *world.config.corals.colonies(species);
+            world.set_stony_coral(species, n);
+        }
         for species in MatSpecies::ALL {
             let n = *world.config.mat_corals.fragments(species);
             world.set_mat_coral(species, n);
@@ -245,11 +250,12 @@ impl ReefWorld {
         );
     }
 
-    /// Put fragments of *Stylophora pistillata* on the rock, or take the last ones out, until
-    /// there are `count` colonies.
-    pub fn set_corals(&mut self, count: usize) {
-        self.config.corals.stylophora = count;
+    /// Put fragments of a stony coral on the rock, or take the last ones out, until there are
+    /// `count` colonies of it.
+    pub fn set_stony_coral(&mut self, species: StonySpecies, count: usize) {
+        *self.config.corals.colonies(species) = count;
         self.corals.set_count(
+            species,
             count,
             self.config.corals.fragment_m,
             &self.baked,
@@ -620,7 +626,9 @@ impl ReefWorld {
             macroalga: self.macroalga.telemetry(),
             urchins: self.urchins.telemetry(),
             cucumbers: self.cucumbers.telemetry(self.sand.porosity),
-            corals: self.corals.telemetry(),
+            stylophora: self.corals.telemetry(StonySpecies::Stylophora),
+            seriatopora: self.corals.telemetry(StonySpecies::Seriatopora),
+            montipora: self.corals.telemetry(StonySpecies::Montipora),
             xenia: self.mat_corals.telemetry(MatSpecies::Xenia, &self.baked),
             briareum: self.mat_corals.telemetry(MatSpecies::Briareum, &self.baked),
         }

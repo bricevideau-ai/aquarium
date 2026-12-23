@@ -36,14 +36,16 @@ use crate::world::ReefWorld;
 const MAGIC: &[u8; 4] = b"REEF";
 /// Version 1 only stored temperatures and a few cached fields and could not restore a world.
 /// Version 8 appended a single macroalga to version 7, version 9 holds several, and urchins, and
-/// version 10 appended sea cucumbers, version 11 stony corals, and version 12
-/// mat corals (*Xenia*). All of them still load.
-pub const FORMAT_VERSION: u32 = 12;
+/// version 10 appended sea cucumbers, version 11 stony corals, version 12 mat
+/// corals (*Xenia*), and version 13 the species of the stony corals (before, all were
+/// *Stylophora*). All of them still load.
+pub const FORMAT_VERSION: u32 = 13;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
 const VERSION_WITHOUT_CORALS: u32 = 10;
 const VERSION_WITHOUT_MAT_CORALS: u32 = 11;
+const VERSION_ONE_STONY_CORAL: u32 = 12;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -111,6 +113,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
             &world.cucumbers,
             &world.corals,
             &world.mat_corals,
+            &world.corals.kinds(),
         ),
         &mut out,
     )
@@ -156,7 +159,8 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         CoralState,
         MatCoralState,
     );
-    let (macroalga, urchins, cucumbers, corals, mat_corals): Living = match version {
+    let mut kinds = Vec::new();
+    let (macroalga, urchins, cucumbers, mut corals, mat_corals): Living = match version {
         VERSION_WITHOUT_MACROALGA => {
             config.macroalga.sargassum = false;
             Default::default()
@@ -189,8 +193,14 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
             let (m, u, c, k) = postcard::from_bytes(rest).map_err(living)?;
             (m, u, c, k, Default::default())
         }
-        _ => postcard::from_bytes(rest).map_err(living)?,
+        VERSION_ONE_STONY_CORAL => postcard::from_bytes(rest).map_err(living)?,
+        _ => {
+            let (all, rest) = postcard::take_from_bytes(rest).map_err(living)?;
+            kinds = postcard::from_bytes(rest).map_err(living)?;
+            all
+        }
     };
+    corals.set_kinds(kinds);
 
     let mut ecology = ck.ecology;
     ecology.refresh_walkable(&baked);

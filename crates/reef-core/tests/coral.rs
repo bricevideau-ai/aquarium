@@ -1,7 +1,7 @@
 //! *Stylophora*: atoms and charge kept, growth from what it calcifies, a colony that keeps clear of
 //! itself, and what slows it down.
 
-use reef_core::coral::{carbonate_response, ReefSite, BASE_THICK_M};
+use reef_core::coral::{carbonate_response, ReefSite, StonySpecies};
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_PO4, SP_TA, SP_TAN};
@@ -67,24 +67,10 @@ fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-/// Skeleton volume from the branch geometry (m^3), leaving out what lies inside the forks.
-fn volume(c: &reef_core::coral::Colony) -> f32 {
-    let branches: f32 = c
-        .branches
-        .iter()
-        .flat_map(|b| b.nodes.windows(2))
-        .map(|w| {
-            let r2 = (w[0].radius.powi(2) + w[0].radius * w[1].radius + w[1].radius.powi(2)) / 3.0;
-            std::f32::consts::PI * r2 * dist(w[0].pos, w[1].pos)
-        })
-        .sum();
-    branches + std::f32::consts::PI * c.base_m.powi(2) * BASE_THICK_M
-}
-
 #[test]
 fn a_coral_keeps_atoms_and_charge() {
     let mut w = fast_world();
-    w.set_corals(1);
+    w.set_stony_coral(StonySpecies::Stylophora, 1);
     set(&mut w, SP_NO3, 0.01);
     set(&mut w, SP_TAN, 0.001);
     let held = w.corals.total();
@@ -125,8 +111,8 @@ fn a_coral_keeps_atoms_and_charge() {
 #[test]
 fn it_grows_a_round_branching_colony_that_never_touches_itself() {
     let mut w = fast_world();
-    w.set_corals(1);
-    let young = w.corals.telemetry();
+    w.set_stony_coral(StonySpecies::Stylophora, 1);
+    let young = w.corals.telemetry(StonySpecies::Stylophora);
     assert!(
         (3.3..4.2).contains(&young.height_cm),
         "{} cm",
@@ -135,7 +121,7 @@ fn it_grows_a_round_branching_colony_that_never_touches_itself() {
     set(&mut w, SP_NO3, 0.02);
     set(&mut w, SP_PO4, 0.0005);
     live(&mut w, 180, 0.02);
-    let t = w.corals.telemetry();
+    let t = w.corals.telemetry(StonySpecies::Stylophora);
     assert_eq!(t.alive, 1);
     // Tips of this species lengthen 15 to 35 mm a year
     let mm_year = (t.height_cm - young.height_cm) * 10.0 * 365.0 / 180.0;
@@ -144,7 +130,7 @@ fn it_grows_a_round_branching_colony_that_never_touches_itself() {
     // Measured in the light: 1.5 to 3.5 mg/cm^2/day
     assert!((1.0..3.5).contains(&t.calcification), "{}", t.calcification);
     let c = &w.corals.colonies[0];
-    let grams = volume(c) * 2.6e6;
+    let grams = c.volume_m3() * 2.6e6;
     assert!(
         (grams / t.skeleton_g - 1.0).abs() < 0.12,
         "{grams} g drawn, {} g laid down",
@@ -178,11 +164,11 @@ fn it_slows_down_in_poor_water_and_dies_in_the_dark() {
     assert!(carbonate_response(1.0, 1.9) < 0.6);
 
     let mut w = fast_world();
-    w.set_corals(1);
+    w.set_stony_coral(StonySpecies::Stylophora, 1);
     live(&mut w, 5, 0.01);
     let good = w.corals.calcified_mol;
     let mut w = fast_world();
-    w.set_corals(1);
+    w.set_stony_coral(StonySpecies::Stylophora, 1);
     // Half the alkalinity
     set(&mut w, SP_TA, 1.2);
     set(&mut w, SP_DIC, 1.1);
@@ -192,10 +178,10 @@ fn it_slows_down_in_poor_water_and_dies_in_the_dark() {
 
     // Too hot: it bleaches, and calcifies less
     let mut w = fast_world();
-    w.set_corals(1);
+    w.set_stony_coral(StonySpecies::Stylophora, 1);
     w.thermal.temp_c.fill(33.0);
     live(&mut w, 8, 0.01);
-    let t = w.corals.telemetry();
+    let t = w.corals.telemetry(StonySpecies::Stylophora);
     assert_eq!(t.alive, 1);
     assert!(
         t.symbionts < 0.45,
@@ -206,16 +192,16 @@ fn it_slows_down_in_poor_water_and_dies_in_the_dark() {
     w.light.bulk_peak_par.fill(0.0);
     let litter = w.macroalga.litter.c;
     live(&mut w, 200, 0.0);
-    assert_eq!(w.corals.telemetry().alive, 0);
+    assert_eq!(w.corals.telemetry(StonySpecies::Stylophora).alive, 0);
     assert!(w.macroalga.litter.c > litter);
-    let grams = w.corals.telemetry().skeleton_g;
+    let grams = w.corals.telemetry(StonySpecies::Stylophora).skeleton_g;
     assert!(grams > 1.0, "the skeleton stays");
 }
 
 #[test]
 fn corals_are_saved_shade_the_rock_and_are_taken_out() {
     let mut w = fast_world();
-    w.set_corals(2);
+    w.set_stony_coral(StonySpecies::Stylophora, 2);
     assert_eq!(w.corals.colonies.len(), 2);
     let on = w.corals.blocked.iter().filter(|b| **b).count();
     assert!(on > 0, "nothing stands on the rock");
@@ -237,7 +223,90 @@ fn corals_are_saved_shade_the_rock_and_are_taken_out() {
     );
 
     let held = w.corals.total();
-    w.set_corals(0);
+    w.set_stony_coral(StonySpecies::Stylophora, 0);
     assert!((w.corals.exported.n - held.n).abs() < 1e-15);
     assert!(w.corals.blocked.is_empty());
+}
+
+#[test]
+fn hystrix_grows_thin_tapering_branches() {
+    let mut w = fast_world();
+    w.set_stony_coral(StonySpecies::Seriatopora, 1);
+    let young = w.corals.telemetry(StonySpecies::Seriatopora);
+    assert!((3.3..4.2).contains(&young.height_cm), "{young:?}");
+    set(&mut w, SP_NO3, 0.02);
+    set(&mut w, SP_PO4, 0.0005);
+    live(&mut w, 180, 0.02);
+    let t = w.corals.telemetry(StonySpecies::Seriatopora);
+    assert_eq!(t.alive, 1);
+    assert_eq!(w.corals.telemetry(StonySpecies::Stylophora).alive, 0);
+    let mm_year = (t.height_cm - young.height_cm) * 10.0 * 365.0 / 180.0;
+    println!("{young:?}\n{t:?}\n{mm_year} mm/year");
+    assert!((10.0..60.0).contains(&mm_year), "{mm_year} mm/year");
+    assert!(t.branches > 2 * young.branches, "{} branches", t.branches);
+    let c = &w.corals.colonies[0];
+    let grams = c.volume_m3() * 2.6e6;
+    assert!(
+        (grams / t.skeleton_g - 1.0).abs() < 0.12,
+        "{grams} g drawn, {t:?}"
+    );
+    // Needles at the ends, 3 to 6 mm thick further down
+    for b in c.branches.iter().filter(|b| b.growing) {
+        assert!(b.tip().radius < 0.0010, "{}", b.tip().radius);
+    }
+    let thick = c.branches[0].nodes[2].radius;
+    assert!((0.0015..0.0033).contains(&thick), "{thick}");
+}
+
+#[test]
+fn montipora_grows_a_scroll_of_thin_plates() {
+    let mut w = fast_world();
+    w.set_stony_coral(StonySpecies::Montipora, 1);
+    let young = w.corals.telemetry(StonySpecies::Montipora);
+    assert!((5.0..5.8).contains(&young.width_cm), "{young:?}");
+    set(&mut w, SP_NO3, 0.02);
+    set(&mut w, SP_PO4, 0.0005);
+    live(&mut w, 180, 0.02);
+    let t = w.corals.telemetry(StonySpecies::Montipora);
+    println!("{young:?}\n{t:?}");
+    assert_eq!(t.alive, 1);
+    let mm_year = 0.5 * (t.width_cm - young.width_cm) * 10.0 * 365.0 / 180.0;
+    assert!(
+        (10.0..60.0).contains(&mm_year),
+        "rim moves {mm_year} mm/year"
+    );
+    let c = &w.corals.colonies[0];
+    let grams = c.volume_m3() * 1.8e6;
+    assert!(
+        (grams / t.skeleton_g - 1.0).abs() < 0.15,
+        "{grams} g drawn, {t:?}"
+    );
+    // Every corner is a point of a spoke, and no triangle is torn
+    for tri in &c.sheet.tris {
+        let p = tri.map(|(b, n)| &c.branches[b as usize].nodes[n as usize]);
+        for k in 0..3 {
+            assert!(dist(p[k].pos, p[(k + 1) % 3].pos) < 0.020);
+            assert!(p[k].radius < 0.0040);
+        }
+    }
+}
+
+#[test]
+fn stony_corals_of_all_kinds_are_saved_and_taken_out() {
+    let mut w = fast_world();
+    for s in StonySpecies::ALL {
+        w.set_stony_coral(s, 1);
+    }
+    assert_eq!(w.corals.colonies.len(), 3);
+    let mut back = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
+    let kinds = |w: &ReefWorld| -> Vec<_> { w.corals.colonies.iter().map(|c| c.species).collect() };
+    assert_eq!(kinds(&back), StonySpecies::ALL);
+    w.step_days(1.0);
+    back.step_days(1.0);
+    assert_eq!(back.corals.calcified_mol, w.corals.calcified_mol);
+    w.set_stony_coral(StonySpecies::Seriatopora, 0);
+    assert_eq!(
+        kinds(&w),
+        [StonySpecies::Stylophora, StonySpecies::Montipora]
+    );
 }

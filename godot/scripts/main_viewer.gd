@@ -110,21 +110,49 @@ var _pellet_instance := MultiMeshInstance3D.new()
 var _cucumber_spin: SpinBox
 # --cucumbers given: applies to a loaded tank as well
 var _cucumbers_asked: bool = false
-# Stylophora: per colony a skin and its polyps, finer the nearer they are (m from the camera)
+# Stony corals: per colony a skin and its polyps, finer the nearer they are (m from the camera)
 const POLYP_RANGES: Array = [[0.30, 0.0], [0.13, 0.30], [0.0, 0.13]]
-# Skin, polyp and tentacle tip in white light, then green and cyan fluorescent protein
-const CORAL_FORMS: Array = [
-	[Color(0.79, 0.36, 0.58), Color(0.44, 0.66, 0.36), Color(0.80, 0.95, 0.76), Vector2(1.0, 0.9)],
-	[Color(0.56, 0.38, 0.76), Color(0.60, 0.52, 0.74), Color(0.86, 0.90, 0.98), Vector2(0.45, 1.3)],
-	[Color(0.76, 0.60, 0.42), Color(0.50, 0.38, 0.22), Color(0.92, 0.88, 0.76), Vector2(0.35, 0.5)],
-	[Color(0.52, 0.68, 0.34), Color(0.38, 0.62, 0.30), Color(0.84, 0.95, 0.72), Vector2(1.5, 0.6)],
+# In the order of reef_core::coral::StonySpecies. `forms`, one for each colony: skin, polyp and
+# tentacle tip in white light, then green and cyan fluorescent protein; `glow`: fluorescence of the
+# skin between the polyps
+const STONY_CORALS: Array = [
+	{
+		"label": "Stylophora", "arg": "--corals", "glow": Vector3.ZERO,
+		"tooltip": "Stylophora pistillata, put in as fragments 3.5 cm high. It builds its skeleton from the\ncalcium and alkalinity of the water, feeds on light and drifting particles, and grows\none to three centimetres a year. Each one has its own colour.",
+		"forms": [
+			[Color(0.79, 0.36, 0.58), Color(0.44, 0.66, 0.36), Color(0.80, 0.95, 0.76), Vector2(1.0, 0.9)],
+			[Color(0.56, 0.38, 0.76), Color(0.60, 0.52, 0.74), Color(0.86, 0.90, 0.98), Vector2(0.45, 1.3)],
+			[Color(0.76, 0.60, 0.42), Color(0.50, 0.38, 0.22), Color(0.92, 0.88, 0.76), Vector2(0.35, 0.5)],
+			[Color(0.52, 0.68, 0.34), Color(0.38, 0.62, 0.30), Color(0.84, 0.95, 0.72), Vector2(1.5, 0.6)],
+		],
+	},
+	{
+		"label": "Hystrix", "arg": "--hystrix", "glow": Vector3(0.0, 0.10, 0.14),
+		"tooltip": "Seriatopora hystrix, the bird's nest or needle coral, put in as fragments 3.5 cm high: a thicket of\nthin branches with sharp tips and polyps in rows. It calcifies like the Stylophora.",
+		"forms": [
+			[Color(0.84, 0.44, 0.60), Color(0.62, 0.36, 0.38), Color(0.96, 0.86, 0.86), Vector2(0.0, 1.0)],
+			[Color(0.72, 0.76, 0.42), Color(0.46, 0.46, 0.20), Color(0.94, 0.95, 0.76), Vector2(0.0, 1.0)],
+			[Color(0.80, 0.68, 0.52), Color(0.48, 0.34, 0.20), Color(0.95, 0.90, 0.80), Vector2(0.0, 0.8)],
+			[Color(0.50, 0.55, 0.78), Color(0.42, 0.36, 0.40), Color(0.86, 0.90, 0.98), Vector2(0.0, 1.3)],
+		],
+	},
+	{
+		"label": "Montipora", "arg": "--montipora", "glow": Vector3.ZERO,
+		"tooltip": "Montipora capricornis, put in as fragments 5 cm across: thin plates that wind up in a scroll, with\ntiny polyps on top. Its rim moves one to three centimetres a year, and shades what is below.",
+		"forms": [
+			[Color(0.80, 0.28, 0.12), Color(0.58, 0.22, 0.12), Color(0.94, 0.74, 0.56), Vector2(0.15, 0.2)],
+			[Color(0.34, 0.58, 0.28), Color(0.24, 0.42, 0.20), Color(0.72, 0.90, 0.60), Vector2(1.2, 0.2)],
+			[Color(0.52, 0.34, 0.60), Color(0.36, 0.42, 0.52), Color(0.80, 0.82, 0.96), Vector2(0.2, 0.7)],
+			[Color(0.60, 0.42, 0.26), Color(0.40, 0.28, 0.16), Color(0.88, 0.80, 0.66), Vector2(0.4, 0.2)],
+		],
+	},
 ]
 var _corals := Node3D.new()
 var _coral_mats: Array[ShaderMaterial] = []
 var _coral_revision: int = 0
-var _coral_spin: SpinBox
-# --corals given: applies to a loaded tank as well
-var _corals_asked: bool = false
+var _coral_spins: Array[SpinBox] = []
+# Given on the command line: applies to a loaded tank as well
+var _corals_asked: Dictionary = {}
 # Corals that grow as mats, in the order of reef_core::mat_coral::MatSpecies. Per head a stalk and
 # its polyps, finer the nearer they are (m from the camera). `tones`: colour of the flesh by the
 # fragment a head descends from (for Xenia cream, pinkish, blue-grey, tan)
@@ -310,11 +338,6 @@ func _parse_cmdline_args() -> void:
 					_cucumber_spin.set_value_no_signal(float(args[i + 1]))
 					_cucumbers_asked = true
 					i += 1
-			"--corals":
-				if i + 1 < args.size():
-					_coral_spin.set_value_no_signal(float(args[i + 1]))
-					_corals_asked = true
-					i += 1
 			"--night":
 				_night_toggle.set_pressed_no_signal(true)
 			"--uv":
@@ -329,6 +352,12 @@ func _parse_cmdline_args() -> void:
 					cerith_spin.value = float(args[i + 1])
 					i += 1
 			_:
+				for k in STONY_CORALS.size():
+					if args[i] == STONY_CORALS[k]["arg"] and i + 1 < args.size():
+						_coral_spins[k].set_value_no_signal(float(args[i + 1]))
+						_corals_asked[k] = true
+						i += 1
+						break
 				for k in MAT_CORALS.size():
 					if args[i] == MAT_CORALS[k]["arg"] and i + 1 < args.size():
 						_mat_spins[k].set_value_no_signal(float(args[i + 1]))
@@ -764,36 +793,36 @@ func _setup_night_toggles() -> void:
 
 func _setup_coral_row() -> void:
 	var row := HBoxContainer.new()
-	var label := Label.new()
-	label.text = "Stony corals"
-	label.tooltip_text = "Stylophora pistillata, put in as fragments 3.5 cm high. It builds its skeleton from the\ncalcium and alkalinity of the water, feeds on light and drifting particles, and grows\none to three centimetres a year. Each one has its own colour."
-	label.mouse_filter = Control.MOUSE_FILTER_STOP
-	row.add_child(label)
-	_coral_spin = SpinBox.new()
-	_coral_spin.max_value = CORAL_FORMS.size()
-	_coral_spin.value_changed.connect(func(v):
-		telem_label.text = controller.set_corals(int(v))
-		if _tank_ready:
-			_refresh_corals())
-	row.add_child(_coral_spin)
+	for k in STONY_CORALS.size():
+		var spin := _add_coral_field(row, STONY_CORALS[k])
+		spin.value_changed.connect(func(v):
+			telem_label.text = controller.set_corals(k, int(v))
+			if _tank_ready:
+				_refresh_corals())
+		_coral_spins.append(spin)
 	cerith_spin.get_parent().add_sibling(row)
 
 func _setup_mat_coral_fields() -> void:
-	var row := _coral_spin.get_parent()
+	var row := HBoxContainer.new()
 	for k in MAT_CORALS.size():
-		var label := Label.new()
-		label.text = MAT_CORALS[k]["label"]
-		label.tooltip_text = MAT_CORALS[k]["tooltip"]
-		label.mouse_filter = Control.MOUSE_FILTER_STOP
-		var spin := SpinBox.new()
-		spin.max_value = 4
+		var spin := _add_coral_field(row, MAT_CORALS[k])
 		spin.value_changed.connect(func(v):
 			telem_label.text = controller.set_mat_coral(k, int(v))
 			if _tank_ready:
 				_refresh_mat_corals())
 		_mat_spins.append(spin)
-		row.add_child(label)
-		row.add_child(spin)
+	_coral_spins[0].get_parent().add_sibling(row)
+
+func _add_coral_field(row: HBoxContainer, kind: Dictionary) -> SpinBox:
+	var label := Label.new()
+	label.text = kind["label"]
+	label.tooltip_text = kind["tooltip"]
+	label.mouse_filter = Control.MOUSE_FILTER_STOP
+	var spin := SpinBox.new()
+	spin.max_value = 4
+	row.add_child(label)
+	row.add_child(spin)
+	return spin
 
 ## Draw the heads that have grown, appeared or gone.
 func _refresh_mat_corals() -> void:
@@ -866,7 +895,8 @@ func _refresh_corals() -> void:
 		c.queue_free()
 	_coral_mats.clear()
 	for d: Dictionary in controller.build_corals():
-		var form: Array = CORAL_FORMS[int(d["form"]) % CORAL_FORMS.size()]
+		var kind: Dictionary = STONY_CORALS[d["species"]]
+		var form: Array = kind["forms"][int(d["form"]) % kind["forms"].size()]
 		for polyp: bool in [false, true]:
 			var mat := ShaderMaterial.new()
 			mat.shader = load("res://shaders/coral.gdshader")
@@ -876,6 +906,7 @@ func _refresh_corals() -> void:
 			mat.set_shader_parameter("polyp_color", form[1])
 			mat.set_shader_parameter("point_color", form[2])
 			mat.set_shader_parameter("proteins", form[3])
+			mat.set_shader_parameter("skin_glow", kind["glow"])
 			mat.set_shader_parameter("symbionts", d["symbionts"])
 			mat.set_shader_parameter("alive", d["alive"])
 			_coral_mats.append(mat)
@@ -972,7 +1003,8 @@ func _rebuild_tank() -> void:
 	controller.set_cleanup_crew(int(trochus_spin.value), int(cerith_spin.value))
 	controller.set_urchins(int(_urchin_spin.value))
 	controller.set_cucumbers(int(_cucumber_spin.value))
-	controller.set_corals(int(_coral_spin.value))
+	for k in STONY_CORALS.size():
+		controller.set_corals(k, int(_coral_spins[k].value))
 	for k in MAT_CORALS.size():
 		controller.set_mat_coral(k, int(_mat_spins[k].value))
 	if not _plant_toggle.button_pressed:
@@ -994,9 +1026,9 @@ func _on_tank_ready() -> void:
 	if _cucumbers_asked:
 		_cucumbers_asked = false
 		controller.set_cucumbers(int(_cucumber_spin.value))
-	if _corals_asked:
-		_corals_asked = false
-		controller.set_corals(int(_coral_spin.value))
+	for k: int in _corals_asked:
+		controller.set_corals(k, int(_coral_spins[k].value))
+	_corals_asked.clear()
 	for k: int in _mats_asked:
 		controller.set_mat_coral(k, int(_mat_spins[k].value))
 	_mats_asked.clear()
@@ -1120,8 +1152,10 @@ func _sync_controls_to_tank() -> void:
 		_urchin_spin.set_value_no_signal(float(s.get("urchins", 0)))
 	if not _cucumbers_asked:
 		_cucumber_spin.set_value_no_signal(float(s.get("cucumbers", 0)))
-	if not _corals_asked:
-		_coral_spin.set_value_no_signal(float(s.get("corals", 0)))
+	var colonies: PackedInt32Array = s.get("corals", PackedInt32Array())
+	for k in mini(colonies.size(), STONY_CORALS.size()):
+		if not _corals_asked.has(k):
+			_coral_spins[k].set_value_no_signal(float(colonies[k]))
 	var fragments: PackedInt32Array = s.get("mat_corals", PackedInt32Array())
 	for k in mini(fragments.size(), MAT_CORALS.size()):
 		if not _mats_asked.has(k):

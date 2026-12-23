@@ -7,6 +7,7 @@ use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh, Node};
 use godot::prelude::*;
 
+use reef_core::coral::StonySpecies;
 use reef_core::mat_coral::MatSpecies;
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
 use reef_core::{
@@ -227,14 +228,18 @@ impl ReefController {
         self.get_telemetry()
     }
 
-    /// Put fragments of *Stylophora pistillata* on the rock, or take the last ones out.
+    /// Put fragments of a stony coral (0 = *Stylophora*, 1 = *Seriatopora*, 2 = *Montipora*, see
+    /// `StonySpecies`) on the rock, or take the last ones out.
     #[func]
-    fn set_corals(&mut self, count: i32) -> GString {
+    fn set_corals(&mut self, species: i64, count: i32) -> GString {
         if self.sim.view.is_none() {
             return "No tank initialized".into();
         }
         let most = reef_core::coral::MAX_COLONIES as i32;
-        self.sim.tweak(Tweak::Corals(count.clamp(0, most) as usize));
+        if let Some(&species) = StonySpecies::ALL.get(species as usize) {
+            let n = count.clamp(0, most) as usize;
+            self.sim.tweak(Tweak::StonyCoral(species, n));
+        }
         self.get_telemetry()
     }
 
@@ -640,7 +645,11 @@ impl ReefController {
         );
         d.set("sargassum", !world.macroalga.plants.is_empty());
         d.set("urchins", world.config.cleanup_crew.urchin_count as i64);
-        d.set("corals", world.corals.colonies.len() as i64);
+        let colonies: PackedInt32Array = StonySpecies::ALL
+            .iter()
+            .map(|s| world.corals.count(*s) as i32)
+            .collect();
+        d.set("corals", &colonies);
         let fragments: PackedInt32Array = MatSpecies::ALL
             .iter()
             .map(|s| world.mat_corals.founders(*s) as i32)
@@ -2309,21 +2318,27 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     } else {
         String::new()
     };
-    let q = &wt.corals;
-    let corals = if q.alive > 0 {
-        format!(
-            "\nStylophora: {}, tallest {:.1} cm, {} branches, {:.0} g of skeleton | {:.2} mg CaCO3/cm2/day | condition {:.0}%, symbionts {:.0}%",
+    let mut corals = String::new();
+    for (species, q) in [
+        (StonySpecies::Stylophora, &wt.stylophora),
+        (StonySpecies::Seriatopora, &wt.seriatopora),
+        (StonySpecies::Montipora, &wt.montipora),
+    ] {
+        if q.alive == 0 {
+            continue;
+        }
+        corals += &format!(
+            "\n{}: {}, up to {:.1} cm high and {:.1} cm wide, {:.0} g of skeleton | {:.2} mg CaCO3/cm2/day | condition {:.0}%, symbionts {:.0}%",
+            species.traits().name,
             q.alive,
             q.height_cm,
-            q.branches,
+            q.width_cm,
             q.skeleton_g,
             q.calcification,
             q.condition * 100.0,
             q.symbionts * 100.0,
-        )
-    } else {
-        String::new()
-    };
+        );
+    }
     let q = &wt.xenia;
     let xenia = if q.heads > 0 {
         format!(

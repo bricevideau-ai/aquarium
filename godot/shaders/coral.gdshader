@@ -1,14 +1,15 @@
 shader_type spatial;
 render_mode depth_draw_opaque, cull_disabled;
 
-// Stylophora pistillata (reef_procgen::stylophora): the skin of a colony, or its polyps.
+// Stony corals (reef_procgen::stony): the skin of a colony, or its polyps.
 // Skin: UV = (closeness to a growing tip, light between the branches), UV2 = (crust, random).
 // Polyps: UV = (part, place along it), UV2 = (angle, random per tentacle), INSTANCE_CUSTOM =
 // (random, closeness to a growing tip, light).
 //
 // Fluorescence: a green protein (peak 510-516 nm) in the polyps and the skin between them, a cyan
 // one (490-501 nm) in the ends of the tentacles, and the deep red of the chlorophyll of the
-// symbiotic algae (~680 nm), as measured on this species.
+// symbiotic algae (~680 nm), as measured on Stylophora. Seriatopora has only the cyan one, all over
+// (484-487 nm); what Montipora has is assumed.
 
 uniform bool is_polyp = false;
 uniform vec3 anchor;
@@ -18,6 +19,8 @@ uniform vec3 polyp_color : source_color = vec3(0.50, 0.66, 0.42);
 uniform vec3 point_color : source_color = vec3(0.85, 0.95, 0.80);
 // How much green, cyan protein it carries
 uniform vec2 proteins = vec2(1.0, 1.0);
+// Fluorescence of the skin between the polyps besides the green (linear RGB)
+uniform vec3 skin_glow = vec3(0.0);
 uniform float symbionts = 1.0;
 uniform bool alive = true;
 // Tentacles: 0 = drawn in, 1 = fully out
@@ -92,7 +95,7 @@ void fragment() {
 		int part = int(UV.x + 0.5);
 		if (part == 0) {
 			col = mix(skin_color, bone, 0.25 * tip + 0.08 * UV.y);
-			glow = 0.10 * proteins.x * GREEN;
+			glow = 0.10 * proteins.x * GREEN + 1.3 * skin_glow;
 		} else if (part == 1) {
 			// The disc: brown algae in the tissue, lines of the mesenteries, pale mouth
 			float lines = 0.5 + 0.5 * cos(UV2.x * TAU * 12.0);
@@ -121,7 +124,8 @@ void fragment() {
 		col *= 0.86 + 0.24 * grain;
 		// A crust in the shade is duller; its rim grows and is pale
 		col = mix(col, col * vec3(0.80, 0.72, 0.70), v_seat.w * 0.6);
-		glow = (0.013 + 0.015 * grain) * (1.0 + 0.6 * tip) * proteins.x * GREEN + 0.05 * algae * RED;
+		glow = (0.013 + 0.015 * grain) * (1.0 + 0.6 * tip) * proteins.x * GREEN + 0.05 * algae * RED
+			+ (0.7 + 0.3 * grain) * skin_glow;
 	}
 	if (alive) {
 		float bleached = 1.0 - smoothstep(0.10, 0.75, symbionts);
