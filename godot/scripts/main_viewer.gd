@@ -142,6 +142,7 @@ var _mat_polyps: Array = []
 # Nodes of the heads by seed, so that only those that have grown are built again
 var _mat_drawn: Dictionary = {}
 var _mat_clocks := PackedFloat32Array()
+var _sway_clock := 0.0
 var _mat_spins: Array[SpinBox] = []
 # Given on the command line: apply to a loaded tank as well
 var _mats_asked: Dictionary = {}
@@ -810,7 +811,6 @@ func _refresh_mat_corals() -> void:
 			polyps.multimesh = details[detail]
 			polyps.visibility_range_begin = kind["ranges"][detail][0]
 			polyps.visibility_range_end = kind["ranges"][detail][1]
-			polyps.custom_aabb = d["bounds"]
 			# The stalk and its crown cast the shadow
 			polyps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			nodes.append(polyps)
@@ -818,7 +818,10 @@ func _refresh_mat_corals() -> void:
 		for node: GeometryInstance3D in nodes:
 			node.material_override = _mat_materials[d["species"]]
 			_mats.add_child(node)
+			# The current bends it in the shader
+			node.custom_aabb = d["bounds"]
 			node.set_instance_shader_parameter("anchor", d["anchor"])
+			node.set_instance_shader_parameter("stem", d["stem"])
 			node.set_instance_shader_parameter("tone", tones[int(d["founder"]) % tones.size()])
 			node.set_instance_shader_parameter("health", d["health"])
 		_mat_drawn[seed] = [now[seed], nodes]
@@ -1379,9 +1382,11 @@ func _process(delta: float) -> void:
 		_update_legend()
 	if not _mat_drawn.is_empty():
 		var beats: PackedFloat32Array = controller.mat_coral_beats()
+		_sway_clock += delta
 		for k in mini(beats.size(), _mat_clocks.size()):
 			_mat_clocks[k] += delta * beats[k] / 60.0
 			_mat_materials[k].set_shader_parameter("beat_clock", _mat_clocks[k])
+			_mat_materials[k].set_shader_parameter("sway_clock", _sway_clock)
 	if _water != null and _frames_until_shot < 0:
 		_water.advance(delta)
 	_update_particles(delta)

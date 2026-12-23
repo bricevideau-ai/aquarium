@@ -14,16 +14,20 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 #include "res://shaders/section_cut.gdshaderinc"
 
 instance uniform vec3 anchor;
+// From the anchor to the crown (m)
+instance uniform vec3 stem = vec3(0.0, 0.02, 0.0);
 instance uniform vec3 tone : source_color = vec3(0.80, 0.72, 0.62);
 // Symbiotic algae (1 = healthy), light left over by the neighbours
 instance uniform vec2 health = vec2(1.0, 1.0);
 // Beats since the start
 uniform float beat_clock = 0.0;
+// Seconds since the start
+uniform float sway_clock = 0.0;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 global uniform float fluor_excitation;
 
-const float BODY_MM = 7.0;
-const float TENTACLE_MM = 5.5;
+const float BODY_MM = 11.0;
+const float TENTACLE_MM = 6.0;
 
 varying vec3 v_world_pos;
 varying vec4 v_seat;
@@ -59,14 +63,67 @@ float opened(float p) {
 	return p < 0.28 ? 1.0 - smoothstep(0.0, 0.28, p) : smoothstep(0.28, 0.71, p);
 }
 
-// The current pushes heads over a little and carries the tentacles along (m)
-vec3 pushed(vec3 at, float most, float half_speed) {
+// It has no skeleton to speak of, so that it lies over in the slightest current, like tall grass
+// in the wind: how far (radians) and at what speed (m/s) the stalk of a head, a polyp and an arm
+// have gone 63% of the way. Assumed, by eye.
+const vec2 STALK_LEAN = vec2(0.90, 0.055);
+const vec2 POLYP_LEAN = vec2(1.15, 0.045);
+const vec2 ARM_LEAN = vec2(1.00, 0.040);
+
+// Eddies smaller than the live flow resolves, shed by the rock and the heads: up to this share of
+// the current, a little wider than a head, and carried along by it, so that waves run through the
+// stand. They are drawn, not solved.
+const float EDDIES = 0.55;
+const float EDDY_WAVE = 0.07;
+const float EDDY_LIFE = 5.0;
+
+vec3 current_at(vec3 at) {
 	if (water_motion_on < 0.5) {
 		return vec3(0.0);
 	}
 	vec3 u = water_velocity_at(at).xyz;
+	vec3 gust = vec3(0.0);
+	// Two generations, one fading in while the other fades out: carried for ever, the pattern
+	// would be sheared to nothing
+	for (int i = 0; i < 2; i++) {
+		float age = sway_clock / EDDY_LIFE + 0.5 * float(i);
+		float born = floor(age) * 2.4 + 1.7 * float(i);
+		age = fract(age);
+		vec3 q = (at - u * age * EDDY_LIFE) * TAU / EDDY_WAVE;
+		vec3 g = sin(vec3(dot(q, vec3(0.81, 0.33, 0.48)), dot(q, vec3(-0.42, 0.37, 0.83)),
+				dot(q, vec3(0.55, -0.25, -0.80))) + born * vec3(1.0, 2.3, 3.1));
+		g += 0.6 * sin(vec3(dot(q, vec3(-0.63, 0.90, 1.21)), dot(q, vec3(1.32, 0.71, -0.55)),
+				dot(q, vec3(0.92, 0.66, 1.17))) + born * vec3(2.9, 1.3, 0.7));
+		gust += g * sin(PI * age) * sin(PI * age);
+	}
+	return u + 0.7 * EDDIES * length(u) * gust;
+}
+
+// What stands on `root` along `axis` (length 1) over `len` metres bends into the current `u`: an
+// arc of the same length, beyond which it goes on straight. What was at height `y` above `root`
+// is turned by the matrix returned, and `from` on the axis moves to `to`.
+mat3 bend(vec3 root, vec3 axis, float len, float y, vec3 u, vec2 lean, out vec3 from, out vec3 to) {
+	float on = clamp(y, 0.0, len);
+	from = root + on * axis;
+	to = from;
 	float speed = length(u);
-	return u / max(speed, 1e-4) * most * (1.0 - exp(-speed / half_speed));
+	vec3 across = u - axis * dot(u, axis);
+	float side = length(across);
+	if (side < 1e-5) {
+		return mat3(1.0);
+	}
+	vec3 way = across / side;
+	// It turns with the current, not past it, and the less the more it lies along it
+	float most = atan(side, dot(u, axis));
+	float a = min(lean.x * (1.0 - exp(-speed / lean.y)) * side / speed, 0.9 * most) * on / len;
+	a = max(a, 1e-4);
+	float r = max(on, 1e-7) / a;
+	float c = cos(a);
+	float s = sin(a);
+	to = root + r * (s * axis + (1.0 - c) * way);
+	// Turn from `axis` towards `way`
+	vec3 third = cross(axis, way);
+	return mat3(c * axis + s * way, c * way - s * axis, third) * transpose(mat3(axis, way, third));
 }
 
 void vertex() {
@@ -74,7 +131,10 @@ void vertex() {
 	vec3 at = VERTEX;
 	vec3 n = NORMAL;
 	float h;
-	vec3 stream = vec3(0.0);
+	// Root and way of an arm (mm)
+	vec3 arm = vec3(0.0);
+	vec3 arm_way = vec3(0.0, 1.0, 0.0);
+	float arm_at = 0.0;
 	v_open = 1.0;
 	v_disc = VERTEX.xz;
 	if (part > 3.5) {
@@ -116,17 +176,52 @@ void vertex() {
 			at = vec3(0.0, BODY_MM - 0.15, 0.0) + radial * (1.05 + TENTACLE_MM * arc.x)
 				+ vec3(0.0, TENTACLE_MM * arc.y, 0.0) + side * q.x + along * q.y + up * q.z;
 			n = side * NORMAL.x + along * NORMAL.y + up * NORMAL.z;
-			vec3 root = (MODEL_MATRIX * vec4(0.0, BODY_MM, 0.0, 1.0)).xyz;
-			stream = pushed(root, 0.0016, 0.06) * s * s * (0.4 + 0.6 * base);
+			arm = vec3(0.0, BODY_MM - 0.15, 0.0) + radial * 1.05;
+			arm_way = radial * sin(t0) + vec3(0.0, cos(t0), 0.0);
+			arm_at = TENTACLE_MM * s;
 		} else if (part < 0.5) {
 			// The body gives a little with every beat
 			at.y *= 1.0 - 0.04 * (1.0 - base);
 		}
 	}
-	vec3 w = (MODEL_MATRIX * vec4(at, 1.0)).xyz + stream;
-	w += pushed(anchor + vec3(0.0, 0.02, 0.0), 0.0060, 0.09) * h * h;
-	v_world_pos = w;
+	vec3 w = (MODEL_MATRIX * vec4(at, 1.0)).xyz;
 	n = normalize((MODEL_MATRIX * vec4(n, 0.0)).xyz);
+	float len = max(length(stem), 1e-4);
+	vec3 axis = stem / len;
+	vec3 seat = MODEL_MATRIX[3].xyz;
+	vec3 from;
+	vec3 to;
+	// The head bends with all that stands on it,
+	vec3 u = current_at(anchor + stem * 1.3);
+	float y = dot((part < 3.5 ? seat : w) - anchor, axis);
+	mat3 turned = bend(anchor, axis, len, y, u, STALK_LEAN, from, to);
+	w = to + turned * (w - from);
+	n = turned * n;
+	if (part < 3.5) {
+		// each polyp on it in the water around it, no two alike,
+		vec3 up = MODEL_MATRIX[1].xyz;
+		float mm = max(length(up), 1e-7);
+		u = current_at(seat + up * BODY_MM);
+		seat = to + turned * (seat - from);
+		up = turned * up / mm;
+		vec3 root = to + turned * ((MODEL_MATRIX * vec4(arm, 1.0)).xyz - from);
+		vec3 way = turned * normalize(mat3(MODEL_MATRIX) * arm_way);
+		bool is_arm = part > 1.5;
+		y = is_arm ? mm * BODY_MM : dot(w - seat, up);
+		mat3 again = bend(seat, up, mm * BODY_MM, y, u, POLYP_LEAN * vec2(0.75 + 0.5 * v_seat.w, 1.0), from, to);
+		w = to + again * (w - from);
+		n = again * n;
+		if (is_arm) {
+			// and its arms from their roots
+			root = to + again * (root - from);
+			way = again * way;
+			float reach = mm * TENTACLE_MM;
+			again = bend(root, way, reach, mm * arm_at, u, ARM_LEAN * mix(0.5, 1.0, v_open), from, to);
+			w = to + again * (w - from);
+			n = again * n;
+		}
+	}
+	v_world_pos = w;
 	if (section_removed(anchor)) {
 		w = vec3(0.0);
 	}

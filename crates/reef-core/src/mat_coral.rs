@@ -162,7 +162,7 @@ const XENIA: Traits = Traits {
     stalk_radius_m: 0.0062,
     stalk_m: 0.022,
     crown: 1.45,
-    reach_m: 0.013,
+    reach_m: 0.017,
     // Assumed, for crowns of ~5 cm
     divides_at: [42.0, 72.0],
     most_polyps: 90.0,

@@ -3,8 +3,9 @@
 //!
 //! Sizes follow *Xenia* type material (polyp bodies 3 to 10 mm, tentacles 4 to 11 mm with three or
 //! four rows of pinnules a side, 20 to 33 in the outermost, up to 0.8 mm long and 0.25 mm wide) and
-//! the 4 to 5 mm tentacles filmed by Samson et al. 2019. Two rows a side are drawn, the outer one
-//! of 17.
+//! the 4 to 5 mm tentacles filmed by Samson et al. 2019. Bodies are drawn at the long end of that,
+//! so that what shows of them below the open crown is as long as the arms, as on living colonies.
+//! Two rows of pinnules a side are drawn, the outer one of 17.
 //!
 //! Vertex channels, in millimetres with the mouth towards +Y: `uv` = (part, place along it 0..1).
 //! Body and disc lie where they are drawn. A tentacle is bent by the shader, so its vertices hold
@@ -25,8 +26,8 @@ pub const PART_PINNULE: f32 = 3.0;
 
 /// Height of the mouth above the crown, and length of a tentacle (mm). `xenia.gdshader` has them
 /// too.
-pub const BODY_MM: f32 = 7.0;
-pub const TENTACLE_MM: f32 = 5.5;
+pub const BODY_MM: f32 = 11.0;
+pub const TENTACLE_MM: f32 = 6.0;
 
 /// One polyp. `detail`: 2 = tentacles with round pinnules, 1 = flat pinnules, 0 = ribbons, for a
 /// view from afar.
@@ -43,12 +44,18 @@ pub fn polyp_mesh(detail: usize) -> ProcMesh {
         }
         base
     };
-    // Body: a tube that widens below the tentacles, then the disc around the mouth
-    let mut rows = vec![
-        ring(&mut m, 0.85, -0.6, 0.0, PART_BODY, 0.0),
-        ring(&mut m, 0.72, 0.45 * BODY_MM, 0.0, PART_BODY, 0.45),
-        ring(&mut m, 1.18, BODY_MM - 0.25, -0.35, PART_BODY, 1.0),
-    ];
+    // Body: a slender tube, with rings where the current bends it, that widens below the
+    // tentacles, then the disc around the mouth
+    let tube: &[(f32, f32)] = if detail > 0 {
+        &[(0.74, 0.20), (0.66, 0.45), (0.72, 0.72)]
+    } else {
+        &[(0.68, 0.5)]
+    };
+    let mut rows = vec![ring(&mut m, 0.85, -0.6, 0.0, PART_BODY, 0.0)];
+    for &(r, s) in tube {
+        rows.push(ring(&mut m, r, s * BODY_MM, 0.0, PART_BODY, s));
+    }
+    rows.push(ring(&mut m, 1.18, BODY_MM - 0.25, -0.35, PART_BODY, 1.0));
     rows.push(ring(&mut m, 1.12, BODY_MM, 0.7, PART_DISC, 0.0));
     if detail > 0 {
         rows.push(ring(&mut m, 0.40, BODY_MM + 0.16, 0.9, PART_DISC, 0.6));

@@ -64,7 +64,7 @@ fn multimesh(list: &[Polyp], mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
 }
 
 /// `species`, `mesh` (the stalk), `polyps` (a `MultiMesh` for each mesh in `polyps`), `bounds` of the head
-/// with its polyps, `anchor`, `founder`, and `health` (symbionts, 1 = healthy; light left by its
+/// with its polyps, `anchor`, `stem` (from the anchor to the crown), `founder`, and `health` (symbionts, 1 = healthy; light left by its
 /// neighbours). Empty when there is no such head.
 pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDictionary {
     let mut d = VarDictionary::new();
@@ -101,6 +101,7 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
     let anchor = vec3(h.anchor);
     d.set("bounds", Aabb::new(anchor - reach, reach * 2.0));
     d.set("anchor", anchor);
+    d.set("stem", vec3(h.axis()) * h.stalk_m());
     d.set("founder", h.founder as i64);
     d.set("health", Vector2::new(h.symbionts, h.open));
     d
