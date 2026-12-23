@@ -839,9 +839,16 @@ mod tests {
             [at(0.0, -0.02), at(0.0, 0.02), at(0.03, 0.02)],
             [at(0.0, -0.02), at(0.03, 0.02), at(0.03, -0.02)],
         ];
+        // Its spokes, which tell how large the colony is
+        for z in [-0.02, 0.02] {
+            shape.stems.push(Stem {
+                nodes: vec![at(0.0, z), at(0.03, z)],
+                growing: false,
+            });
+        }
         let (m, polyps) = colony_mesh(&shape, &|p| p[1] - 0.1);
         m.validate().unwrap();
-        let on: Vec<&Polyp> = polyps.iter().filter(|p| p.pos[0] > 0.106).collect();
+        let on: Vec<&Polyp> = polyps.iter().filter(|p| p.pos[0] > 0.112).collect();
         assert!(on.len() > 100, "{}", on.len());
         assert!(on.iter().all(|p| p.pos[1] > 0.1115));
         let (lo, hi) = m.bounds();
