@@ -75,7 +75,7 @@ const float EDDY_WAVE = 0.07;
 const float EDDY_LIFE = 6.0;
 const float EDDY_SPEED = 0.035;
 
-vec3 current_at(vec3 at) {
+vec3 current_at(vec3 at, float gusts) {
 	if (water_motion_on < 0.5) {
 		return vec3(0.0);
 	}
@@ -96,7 +96,7 @@ vec3 current_at(vec3 at) {
 				dot(q, vec3(0.92, 0.66, 1.17))) + born * vec3(2.9, 1.3, 0.7));
 		gust += g * sin(PI * age) * sin(PI * age);
 	}
-	return u + 0.7 * EDDIES * speed * gust;
+	return u + 0.7 * EDDIES * gusts * speed * gust;
 }
 
 // What stands on `root` along `axis` (length 1) over `len` metres bends into the current `u`: an
@@ -243,7 +243,7 @@ void vertex() {
 	mat3 turned = mat3(1.0);
 #ifdef STALK_LEAN
 	// The head bends with all that stands on it,
-	u = current_at(anchor + stem * 1.3);
+	u = current_at(anchor + stem * 1.3, 1.0);
 	y = dot((part < 3.5 ? seat : w) - anchor, axis);
 	turned = bend(anchor, axis, len, y, u, STALK_LEAN, from, to);
 #else
@@ -259,10 +259,12 @@ void vertex() {
 #ifdef RETRACTS
 		// The live water has cells of 1 cm, and the one at the rock hardly moves: ask two cells out,
 		// where the current is resolved, and slow it down to the height of the strings as in the
-		// boundary layer over rough ground
-		u = 0.83 * current_at(seat + up * (0.020 / mm));
+		// boundary layer over rough ground. Strings lie along the current whatever its speed and
+		// show every turn of it, but a whole one swings round no faster than the water passes it,
+		// which evens out the eddies
+		u = 0.83 * current_at(seat + up * (0.020 / mm), 0.8);
 #else
-		u = current_at(seat + up * body_mm);
+		u = current_at(seat + up * body_mm, 1.0);
 #endif
 		seat = to + turned * (seat - from);
 		up = turned * up / mm;
@@ -294,7 +296,7 @@ void vertex() {
 			float place = mm * arm_at / reach;
 			vec3 down = again * way;
 			vec3 aside = normalize(cross(down, up + 0.01 * axis.yzx));
-			float beat = sway_clock * 5.0 + 9.0 * noise3(seat * 22.0) + 1.6 * v_seat.x + 0.8 * own_lift;
+			float beat = sway_clock * 4.0 + 9.0 * noise3(seat * 22.0) + 1.6 * v_seat.x + 0.8 * own_lift;
 			vec3 wave = aside * sin(beat - 5.5 * place) + 0.6 * cross(aside, down) * sin(0.73 * beat - 4.7 * place + 2.0);
 			to += wave * reach * 0.11 * free * free * place * smoothstep(0.0, 0.02, speed);
 #else
