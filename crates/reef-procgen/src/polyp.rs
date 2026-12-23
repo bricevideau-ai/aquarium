@@ -56,8 +56,8 @@ pub const XENIA: PolypShape = PolypShape {
 pub const BRIAREUM: PolypShape = PolypShape {
     body: 12.0,
     tentacle: 5.0,
-    disc: 0.75,
-    stem: 0.72,
+    disc: 0.66,
+    stem: 0.66,
     pinnule: 0.42,
     pinnule_r: 0.10,
     rows: [14, 0],

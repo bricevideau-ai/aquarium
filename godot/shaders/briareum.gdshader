@@ -10,10 +10,10 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 #define ARM_SPREAD vec2(1.05, 1.50)
 #define BODY_MM 12.0
 #define TENTACLE_MM 5.0
-#define DISC_MM 0.75
+#define DISC_MM 0.66
 #include "res://shaders/mat_coral.gdshaderinc"
 
-const vec3 PURPLE = vec3(0.30, 0.095, 0.27);
+const vec3 PURPLE = vec3(0.175, 0.040, 0.135);
 
 void fragment() {
 	int part = int(UV.x + 0.5);
@@ -34,15 +34,17 @@ void fragment() {
 		col = mix(PURPLE, PURPLE * vec3(1.35, 1.25, 1.30), patchy);
 		col *= 0.80 + 0.35 * grain;
 		// The growing rim is paler
-		col = mix(col, vec3(0.46, 0.27, 0.42), 0.55 * (1.0 - smoothstep(0.0, 0.22, UV.y)));
+		col = mix(col, vec3(0.34, 0.15, 0.29), 0.5 * (1.0 - smoothstep(0.0, 0.22, UV.y)));
 		// It lies under the lawn
-		ao = 0.62;
+		ao = 0.55;
 		rough = 0.62;
 	} else if (part == 0) {
 		// Out of a short purple cup
 		vec3 flesh = mix(tone, brown, 0.45 * algae);
 		col = mix(PURPLE * 1.15, flesh, smoothstep(0.03, 0.16, UV.y));
-		ao = mix(0.42, 0.95, smoothstep(0.0, 0.8, UV.y));
+		// Finely grained flesh
+		col *= 0.88 + 0.24 * noise3(vec3(v_seat.x * 91.0 + UV.y * 30.0, NORMAL.x * 3.0, NORMAL.y * 3.0));
+		ao = mix(0.35, 0.95, smoothstep(0.0, 0.85, UV.y));
 		green = 0.12 * UV.y;
 		thin = 0.55;
 	} else if (part == 1) {

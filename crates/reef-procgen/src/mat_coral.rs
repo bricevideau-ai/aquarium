@@ -192,8 +192,7 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
     const RINGS: usize = 11;
     let rand = |k: i32| hash_f32(hash3(k, 23, 7, shape.seed));
     let on_rock = rock(shape.anchor).abs() < 0.010;
-    let n = shape.normal;
-    let (u, v) = frame(n);
+    let (u, v) = frame(shape.normal);
     // The rim is not round: where `turn` points, relative to `radius`
     let rim = |turn: f32| {
         let a = turn * TAU;
@@ -201,44 +200,61 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
             + 0.07 * (3.0 * a + TAU * rand(2)).sin()
             + 0.04 * (7.0 * a + TAU * rand(3)).sin()
     };
-    // On the rock under a place in the plane of the pad
-    let ground = |f: f32, turn: f32| -> [f32; 3] {
-        let (sin, cos) = (turn * TAU).sin_cos();
-        let r = f * rim(turn) * shape.radius;
-        let mut p = add(shape.anchor, add(scale3(u, r * cos), scale3(v, r * sin)));
-        if on_rock {
-            // Never further down a cliff than it is wide
-            let mut moved = 0.0_f32;
-            for _ in 0..12 {
-                let d = rock(p).clamp(-0.003, 0.003);
-                if (moved - d).abs() > 0.9 * shape.radius {
-                    break;
-                }
-                moved -= d;
-                p = sub(p, scale3(n, d));
-            }
-        }
-        p
-    };
-    let normal = |f: f32, turn: f32| -> [f32; 3] {
-        let e = 0.0012;
-        let p = ground(f, turn);
-        if !on_rock {
-            return n;
-        }
+    // The way out of the rock, skimming over its finest pits; `was` where there is none
+    let out_of = |p: [f32; 3], was: [f32; 3]| -> [f32; 3] {
         let d = |k: usize| {
             let (mut a, mut b) = (p, p);
-            a[k] += e;
-            b[k] -= e;
+            a[k] += 0.0015;
+            b[k] -= 0.0015;
             rock(a) - rock(b)
         };
         let g = [d(0), d(1), d(2)];
         if length(g) < 1e-7 {
-            return n;
+            return was;
         }
-        // Smoothed towards the pad's own way up
-        normalize(add(scale3(normalize(g), 0.7), scale3(n, 0.3)))
+        normalize(add(normalize(g), scale3(was, 0.6)))
     };
+    let onto = |mut p: [f32; 3], n: [f32; 3]| {
+        // The distance to a rough rock grows up to twice as fast as the way
+        for _ in 0..6 {
+            p = sub(p, scale3(n, (0.6 * rock(p)).clamp(-0.002, 0.002)));
+        }
+        p
+    };
+    // Rings lie closer at the rim, where it curves down
+    let ring = |i: usize| (i as f32 / RINGS as f32).powf(0.8);
+    // Creep outwards from the middle along the rock, whichever way it turns
+    let w = SIDES + 1;
+    let mut ground = vec![([0.0; 3], shape.normal); (RINGS + 1) * w];
+    let middle = if on_rock {
+        (
+            onto(shape.anchor, shape.normal),
+            out_of(shape.anchor, shape.normal),
+        )
+    } else {
+        (shape.anchor, shape.normal)
+    };
+    for j in 0..w {
+        ground[j] = middle;
+        let turn = (j % SIDES) as f32 / SIDES as f32;
+        let (sin, cos) = (turn * TAU).sin_cos();
+        let mut way = add(scale3(u, cos), scale3(v, sin));
+        let (mut p, mut n) = middle;
+        for i in 1..=RINGS {
+            let step = 0.5 * (ring(i) - ring(i - 1)) * rim(turn) * shape.radius;
+            for _ in 0..2 {
+                if on_rock {
+                    way = normalize(sub(way, scale3(n, dot(way, n))));
+                }
+                p = add(p, scale3(way, step));
+                if on_rock {
+                    n = out_of(p, n);
+                    p = onto(p, n);
+                }
+            }
+            ground[i * w + j] = (p, n);
+        }
+    }
     // Thick in the middle, gone at the rim
     let thick = |f: f32, turn: f32| -> f32 {
         let a = turn * TAU;
@@ -246,41 +262,29 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
             + 0.10 * (9.0 * f - 3.0 * a + TAU * rand(5)).sin();
         shape.length * ((1.0 - f.powi(4)).max(0.0).sqrt() * (1.0 + lumps * f) - 0.30 * f.powi(6))
     };
-    let point = |f: f32, turn: f32| add(ground(f, turn), scale3(normal(f, turn), thick(f, turn)));
 
     let mut m = ProcMesh::default();
     for i in 0..=RINGS {
-        // Rings lie closer at the rim, where it curves down
-        let f = (i as f32 / RINGS as f32).powf(0.8);
-        for j in 0..=SIDES {
+        let f = ring(i);
+        for j in 0..w {
             let turn = j as f32 / SIDES as f32;
-            m.push_vertex(
-                point(f, turn),
-                n,
-                [PART_STALK, 1.0 - f],
-                [turn, 0.0],
-                [1.0; 4],
-            );
+            let (p, n) = ground[i * w + j];
+            let p = add(p, scale3(n, thick(f, turn)));
+            m.push_vertex(p, n, [PART_STALK, 1.0 - f], [turn, 0.0], [1.0; 4]);
         }
     }
-    let w = SIDES + 1;
-    let at = m.positions.clone();
-    for i in 0..=RINGS {
-        for j in 0..=SIDES {
-            let ring = |i: usize, j: usize| at[i * w + j % SIDES];
-            let (r0, r1) = (i.saturating_sub(1), (i + 1).min(RINGS));
-            let out = if i == 0 {
-                normal(0.0, 0.0)
-            } else {
-                let dr = sub(ring(r1, j), ring(r0, j));
-                let dt = sub(ring(i, j + 1), ring(i, j + SIDES - 1));
-                normalize(cross(dr, dt))
-            };
-            m.normals[i * w + j] = if dot(out, n) < 0.0 && i <= RINGS / 2 {
-                scale3(out, -1.0)
-            } else {
-                out
-            };
+    for i in 1..=RINGS {
+        for j in 0..w {
+            let at = |i: usize, j: usize| m.positions[i * w + j % SIDES];
+            let dr = sub(at((i + 1).min(RINGS), j), at(i - 1, j));
+            let dt = sub(at(i, j + 1), at(i, j + SIDES - 1));
+            let n = normalize(cross(dr, dt));
+            let up = ground[i * w + j].1;
+            // Where the rock folds it onto itself, the way out of the rock
+            m.normals[i * w + j] = normalize(add(n, scale3(up, 0.4)));
+            if dot(n, up) < 0.0 {
+                m.normals[i * w + j] = up;
+            }
         }
     }
     for i in 0..RINGS as u32 {
@@ -299,14 +303,23 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
             let f = 0.90 * ((i as f32 + 0.5) / count as f32).sqrt();
             let turn = (i as f32 * 0.381_966 + 0.05 * (r(1) - 0.5) + rand(6)).fract();
             let f = (f + 0.07 * (r(2) - 0.5)).clamp(0.02, 0.92);
-            let up = normal(f, turn);
+            // Between the four vertices around it
+            let (a, b) = (f.powf(1.25) * RINGS as f32, turn * SIDES as f32);
+            let (i, j) = ((a as usize).min(RINGS - 1), (b as usize).min(SIDES - 1));
+            let (a, b) = (a - i as f32, b - j as f32);
+            let mix = |of: &[[f32; 3]]| {
+                let q = i * w + j;
+                let row = |q: usize| add(scale3(of[q], 1.0 - b), scale3(of[q + 1], b));
+                add(scale3(row(q), 1.0 - a), scale3(row(q + w), a))
+            };
+            let up = normalize(mix(&m.normals));
             // Off the crust and up to the light, no two alike
             let look = normalize(add(
                 add(up, [0.0, 0.45, 0.0]),
                 [0.30 * (r(3) - 0.5), 0.0, 0.30 * (r(4) - 0.5)],
             ));
             Polyp {
-                pos: sub(point(f, turn), scale3(up, 0.0002)),
+                pos: sub(mix(&m.positions), scale3(up, 0.0004)),
                 normal: look,
                 // The young ones stand at the rim
                 size: lerp(1.05, 0.78, f * f) * (0.80 + 0.36 * r(5)),
