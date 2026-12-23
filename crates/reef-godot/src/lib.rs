@@ -7,6 +7,7 @@ use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh, Node};
 use godot::prelude::*;
 
+use reef_core::mat_coral::MatSpecies;
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
 use reef_core::{
     FlowSolveOptions, GlassAlgaePolicy, LightSolveOptions, PanePolicy, ReefWorld, SnailSpecies,
@@ -21,6 +22,7 @@ use reef_vis::{build_field_registry, export_vtk_bundle};
 
 mod coralvis;
 mod cucumbervis;
+mod matvis;
 mod plantvis;
 mod procvis;
 mod sandvis;
@@ -246,6 +248,56 @@ impl ReefController {
     #[func]
     fn build_corals(&self) -> VarArray {
         coralvis::colonies(self.sim.view.as_ref())
+    }
+
+    /// Put fragments of a mat coral (0 = *Xenia*, see `MatSpecies`) on the rock, or take the last
+    /// ones out with all that has grown from them.
+    #[func]
+    fn set_mat_coral(&mut self, species: i64, count: i32) -> GString {
+        if self.sim.view.is_none() {
+            return "No tank initialized".into();
+        }
+        let most = reef_core::mat_coral::MAX_FOUNDERS as i32;
+        if let Some(&species) = MatSpecies::ALL.get(species as usize) {
+            let n = count.clamp(0, most) as usize;
+            self.sim.tweak(Tweak::MatCoral(species, n));
+        }
+        self.get_telemetry()
+    }
+
+    /// The heads of all mat corals in the tank, `seed` to a number that changes when one has to be
+    /// drawn again.
+    #[func]
+    fn mat_coral_heads(&self) -> VarDictionary {
+        matvis::heads(self.sim.view.as_ref())
+    }
+
+    /// Meshes and state of one head (see `matvis::head`); `polyps` holds what
+    /// `build_mat_coral_polyps` gave for each species.
+    #[func]
+    fn build_mat_coral_head(&self, seed: i64, polyps: VarArray) -> VarDictionary {
+        matvis::head(self.sim.view.as_ref(), seed, &polyps)
+    }
+
+    /// One polyp of each species, from coarse to fine.
+    #[func]
+    fn build_mat_coral_polyps() -> VarArray {
+        MatSpecies::ALL
+            .iter()
+            .map(|s| matvis::polyp_meshes(*s).to_variant())
+            .collect()
+    }
+
+    /// Mean beats per minute of the polyps of each species.
+    #[func]
+    fn mat_coral_beats(&self) -> PackedFloat32Array {
+        let beats = |w: &ReefWorld| {
+            MatSpecies::ALL
+                .iter()
+                .map(|s| w.mat_corals.beats(*s))
+                .collect()
+        };
+        self.sim.view.as_ref().map(beats).unwrap_or_default()
     }
 
     /// Body of a sea cucumber, lying straight (see `cucumber.gdshader`).
@@ -538,7 +590,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `trochus`, `cerith`, `urchins`, `cucumbers`, `corals`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
+    /// `feed_g_per_day`, `trochus`, `cerith`, `urchins`, `cucumbers`, `corals`, `mat_corals` (fragments per species), `flow_lph`, `preset`, `seed`, `clean_back_glass`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -574,6 +626,11 @@ impl ReefController {
         d.set("sargassum", !world.macroalga.plants.is_empty());
         d.set("urchins", world.config.cleanup_crew.urchin_count as i64);
         d.set("corals", world.corals.colonies.len() as i64);
+        let fragments: PackedInt32Array = MatSpecies::ALL
+            .iter()
+            .map(|s| world.mat_corals.founders(*s) as i32)
+            .collect();
+        d.set("mat_corals", &fragments);
         d.set("cucumbers", world.config.cleanup_crew.cucumber_count as i64);
         d.set(
             "wavebox_mm",
@@ -2252,6 +2309,20 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     } else {
         String::new()
     };
+    let q = &wt.xenia;
+    let xenia = if q.heads > 0 {
+        format!(
+            "\nXenia: {} heads, {:.0} polyps over {:.0} cm2 | {:.0} beats/min | condition {:.0}%, symbionts {:.0}%",
+            q.heads,
+            q.polyps,
+            q.cover_cm2,
+            q.beats,
+            q.condition * 100.0,
+            q.symbionts * 100.0,
+        )
+    } else {
+        String::new()
+    };
     let q = &wt.cucumbers;
     let cucumbers = if q.alive > 0 {
         format!(
@@ -2266,7 +2337,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         String::new()
     };
     let s = format!(
-        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}T+{}C{}{}{}{}",
+        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}T+{}C{}{}{}{}{}",
         t.sim_time_s / 86_400.0,
         t.hour_of_day,
         t.mean_water_temp_c,
@@ -2300,6 +2371,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         urchins,
         cucumbers,
         corals,
+        xenia,
     );
     GString::from(&s)
 }

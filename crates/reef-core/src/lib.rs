@@ -10,6 +10,7 @@ pub mod ecology;
 pub mod flow;
 pub mod light;
 pub mod macroalga;
+pub mod mat_coral;
 pub mod percolation;
 pub mod sandbed;
 pub mod snapshot;

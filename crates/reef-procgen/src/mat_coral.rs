@@ -1,0 +1,248 @@
+//! Render mesh of a head of a mat-forming coral (`reef_core::mat_coral`): its fleshy stalk with a
+//! domed crown, and where the polyps sit on it. The polyps themselves are drawn per species, see
+//! [`crate::xenia`].
+//!
+//! Vertex channels: `uv` = ([`PART_STALK`], height 0..1), `uv2` = (angle / turn, 0).
+
+use std::f32::consts::TAU;
+
+use reef_kernels::sdf_math::{hash3, hash_f32};
+
+use crate::proc_mesh::{
+    add, cross, dot, length, lerp, normalize, scale3, smoothstep, sub, ProcMesh,
+};
+
+/// Parts of a polyp are numbered below this.
+pub const PART_STALK: f32 = 4.0;
+
+pub struct HeadShape {
+    pub seed: u32,
+    pub anchor: [f32; 3],
+    /// Way off the rock, and way the crown looks.
+    pub normal: [f32; 3],
+    pub axis: [f32; 3],
+    /// Radius and length of the stalk (m).
+    pub radius: f32,
+    pub length: f32,
+    /// Radius of the crown relative to the stalk.
+    pub crown: f32,
+    pub polyps: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Polyp {
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    /// Size relative to a full-grown polyp, height on the stalk 0..1, random number 0..1.
+    pub size: f32,
+    pub height: f32,
+    pub random: f32,
+}
+
+/// Any two directions square to `n` and each other.
+pub(crate) fn frame(n: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let a = if n[1].abs() < 0.9 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let u = normalize(cross(a, n));
+    (u, cross(n, u))
+}
+
+/// Skin of the stalk and its domed crown, and the polyps on it. `rock` is the distance to the rock
+/// (m), in which the foot is sunk.
+pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh, Vec<Polyp>) {
+    const SIDES: usize = 26;
+    const RINGS: usize = 26;
+    let (r0, l) = (shape.radius, shape.length);
+    let rand = |k: i32| hash_f32(hash3(k, 17, 5, shape.seed));
+    // The stalk leaves the rock at a right angle and turns to the light
+    // Its end lies well inside the rock, whose drawn surface is pitted; not so on glass
+    let deep = if rock(shape.anchor).abs() < 0.010 {
+        0.010
+    } else {
+        0.0005
+    };
+    let foot = add(shape.anchor, scale3(shape.normal, -deep));
+    let knee = add(shape.anchor, scale3(shape.normal, 0.45 * l));
+    let top = add(shape.anchor, scale3(shape.axis, l));
+    let centre = |t: f32| {
+        let u = 1.0 - t;
+        add(
+            add(scale3(foot, u * u), scale3(knee, 2.0 * u * t)),
+            scale3(top, t * t),
+        )
+    };
+    let way = |t: f32| {
+        normalize(add(
+            scale3(sub(knee, foot), 1.0 - t),
+            scale3(sub(top, knee), t),
+        ))
+    };
+    // The stalk bends in one plane: the way square to that plane serves its whole length, so that
+    // the skin does not twist
+    let across = {
+        let c = cross(sub(knee, foot), sub(top, knee));
+        if length(c) > 0.02 * l * l {
+            normalize(c)
+        } else {
+            frame(way(0.5)).0
+        }
+    };
+    // Crown: a dome wider than the stalk
+    let (crown_r, crown_h) = (shape.crown * r0, 0.95 * r0);
+    // Along the profile: up the stalk to s = 0.62, then over the dome
+    let profile = |s: f32| -> (f32, f32, f32) {
+        if s < 0.62 {
+            let t = s / 0.62;
+            let flare = (shape.crown - 1.0) * smoothstep(0.55, 1.0, t);
+            (t, r0 * (1.0 + flare - 0.06 * (t * 5.0).sin()), 0.0)
+        } else {
+            let a = (s - 0.62) / 0.38 * 0.25 * TAU;
+            (1.0, crown_r * a.cos(), crown_h * a.sin())
+        }
+    };
+    let point = |s: f32, turn: f32| -> [f32; 3] {
+        let (t, r, up) = profile(s);
+        let n = way(t);
+        let v = normalize(cross(n, across));
+        let u = cross(v, n);
+        let a = turn * TAU;
+        // Soft folds that run up the stalk, and lumps
+        let folds = 0.035 * (5.0 * a + TAU * rand(1)).sin()
+            + 0.025 * (9.0 * a + 4.0 * s + TAU * rand(2)).sin()
+            + 0.03 * (2.0 * a + 7.0 * s + TAU * rand(3)).sin();
+        let r = r * (1.0 + folds);
+        let at = |r: f32| {
+            let side = add(scale3(u, r * a.cos()), scale3(v, r * a.sin()));
+            add(add(centre(t), scale3(n, up)), side)
+        };
+        // It widens where it meets the rock
+        let grip = 1.0 - smoothstep(-0.002, 0.007, rock(at(r)));
+        at(r * (1.0 + 0.32 * grip * (1.0 - smoothstep(0.3, 0.6, t))))
+    };
+    let mut m = ProcMesh::default();
+    for i in 0..=RINGS {
+        let s = (i as f32 / RINGS as f32).min(0.9995);
+        for j in 0..=SIDES {
+            let turn = j as f32 / SIDES as f32;
+            let p = point(s, turn);
+            let e = 0.004;
+            let ds = sub(
+                point((s + e).min(0.9998), turn),
+                point((s - e).max(0.0), turn),
+            );
+            let dt = sub(point(s, turn + e), point(s, turn - e));
+            let mut n = normalize(cross(ds, dt));
+            if dot(n, sub(p, centre(profile(s).0 * 0.98))) < 0.0 {
+                n = scale3(n, -1.0);
+            }
+            let h = (profile(s).0 + 0.25 * profile(s).2 / crown_h).min(1.25);
+            m.push_vertex(p, n, [PART_STALK, h / 1.25], [turn, 0.0], [1.0; 4]);
+        }
+    }
+    let w = SIDES as u32 + 1;
+    for i in 0..RINGS as u32 {
+        for j in 0..SIDES as u32 {
+            let q = i * w + j;
+            m.push_tri_oriented(q, q + 1, q + w + 1);
+            m.push_tri_oriented(q, q + w + 1, q + w);
+        }
+    }
+
+    // Polyps in a sunflower pattern over the dome and a little down its rim
+    let n = shape.polyps.max(1);
+    let (u, v) = frame(way(1.0));
+    let up = way(1.0);
+    let polyps = (0..n)
+        .map(|i| {
+            let r = |k: i32| hash_f32(hash3(i as i32, k, 91, shape.seed));
+            let f = ((i as f32 + 0.5) / n as f32).sqrt();
+            let polar = 1.72 * f + 0.08 * (r(1) - 0.5);
+            let turn = i as f32 * 2.399_963 + 0.35 * (r(2) - 0.5);
+            let side = add(scale3(u, turn.cos()), scale3(v, turn.sin()));
+            let (sin, cos) = polar.sin_cos();
+            let on = add(
+                add(top, scale3(up, crown_h * cos.max(-0.35) * 0.96)),
+                scale3(side, crown_r * sin * 0.96),
+            );
+            // The outer ones lean out, and look up a little
+            let look = normalize(add(
+                add(scale3(up, cos + 0.22), scale3(side, sin)),
+                [0.0, 0.10 + 0.12 * (r(3) - 0.5), 0.0],
+            ));
+            Polyp {
+                pos: on,
+                normal: look,
+                size: lerp(1.05, 0.72, f.powi(3)) * (0.86 + 0.24 * r(4)),
+                height: (0.92 + 0.08 * cos).clamp(0.8, 1.0),
+                random: r(5),
+            }
+        })
+        .collect();
+    (m, polyps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_leaning_stalk_is_not_twisted() {
+        for k in 0..12 {
+            let lean = 0.13 * k as f32;
+            let shape = HeadShape {
+                seed: 3 + k,
+                anchor: [0.0; 3],
+                normal: [lean.sin(), lean.cos(), 0.0],
+                axis: normalize([0.25 * lean.sin(), 1.0, 0.1]),
+                radius: 0.006,
+                length: 0.022,
+                crown: 1.45,
+                polyps: 10,
+            };
+            let flat = |p: [f32; 3]| dot(p, shape.normal);
+            let (m, _) = head_mesh(&shape, &flat);
+            // From ring to ring the skin goes on along the stalk, not around it
+            for (i, p) in m.positions.iter().enumerate().take(27 * 16) {
+                let step = length(sub(m.positions[i + 27], *p));
+                assert!(step < 0.0045, "lean {lean}, vertex {i}: {step}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_head_stands_on_the_rock_under_a_crown_of_polyps() {
+        let shape = HeadShape {
+            seed: 9,
+            anchor: [0.1, 0.2, 0.1],
+            normal: normalize([0.5, 0.8, 0.0]),
+            axis: normalize([0.2, 1.0, 0.0]),
+            radius: 0.006,
+            length: 0.022,
+            crown: 1.45,
+            polyps: 50,
+        };
+        let flat = |p: [f32; 3]| dot(sub(p, shape.anchor), shape.normal);
+        let (m, polyps) = head_mesh(&shape, &flat);
+        m.validate().unwrap();
+        assert_eq!(polyps.len(), 50);
+        let (lo, hi) = m.bounds();
+        assert!(hi[1] - 0.2 > 0.022 && hi[1] - 0.2 < 0.035, "{hi:?}");
+        assert!(lo[1] > 0.185, "{lo:?}");
+        for p in m.positions.iter().take(27) {
+            assert!(flat(*p) < -0.003, "rim at {}", flat(*p));
+        }
+        for (i, a) in polyps.iter().enumerate() {
+            assert!((length(a.normal) - 1.0).abs() < 1e-4);
+            for b in &polyps[..i] {
+                assert!(length(sub(a.pos, b.pos)) > 0.0012);
+            }
+        }
+        // Skin normals look outwards
+        let mid = add(shape.anchor, scale3(shape.axis, 0.5 * shape.length));
+        let out = |i: usize| dot(m.normals[i], sub(m.positions[i], mid)) > 0.0;
+        assert!((0..m.vertex_count()).filter(|&i| out(i)).count() > m.vertex_count() * 9 / 10);
+    }
+}

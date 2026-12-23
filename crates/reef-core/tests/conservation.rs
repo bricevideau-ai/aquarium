@@ -5,6 +5,7 @@
 use reef_core::config::TankConfig;
 use reef_core::flow::FlowSolveOptions;
 use reef_core::light::LightSolveOptions;
+use reef_core::mat_coral::MatSpecies;
 use reef_core::world::ReefWorld;
 use reef_kernels::chem::{SP_CA, SP_H2S, SP_MG, SP_NO2, SP_NO3, SP_TA, SP_TAN};
 use reef_kernels::scalar::{solve_scalar_implicit_3d, MIN_FLUID_FRAC};
@@ -172,6 +173,7 @@ fn alkalinity_follows_the_charge_of_what_the_tank_takes_up_and_gives_back() {
     let mut w = fast_world();
     w.set_daily_feed_grams(0.5);
     w.set_corals(1);
+    w.set_mat_coral(MatSpecies::Xenia, 2);
     let charge = |w: &ReefWorld| {
         [
             (SP_TA, 1.0),

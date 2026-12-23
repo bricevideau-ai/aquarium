@@ -327,6 +327,9 @@ pub struct TankConfig {
     /// Stony corals (see [`crate::coral`]).
     #[serde(default)]
     pub corals: crate::coral::CoralConfig,
+    /// Corals that grow as mats, pulsing *Xenia* so far (see [`crate::mat_coral`]).
+    #[serde(default)]
+    pub mat_corals: crate::mat_coral::MatCoralConfig,
 }
 
 impl Default for TankConfig {
@@ -344,6 +347,7 @@ impl Default for TankConfig {
             wavebox: None,
             macroalga: Default::default(),
             corals: Default::default(),
+            mat_corals: Default::default(),
         }
     }
 }

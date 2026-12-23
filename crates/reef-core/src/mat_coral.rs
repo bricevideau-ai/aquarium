@@ -1,0 +1,1034 @@
+//! Corals that spread as a mat of heads or crust with polyps on top. The first of them is
+//! *Xenia umbellata*, a soft coral whose polyps open and close all day long ("pulsing Xenia").
+//!
+//! A head ([`Head`]) is a fleshy stalk with a crown of polyps; one that has grown large divides,
+//! and the new head settles next to it, so that a fragment becomes a mat that creeps over the rock
+//! and up the back glass. Heads of all species share the room and the light. What sets a species
+//! apart is in its [`Traits`]. Every step a head
+//! - photosynthesizes (its symbiotic algae) and breathes, in the light its neighbours leave it,
+//! - takes up dissolved organic carbon, ammonium, nitrate and phosphate, and a few particles,
+//! - beats its tentacles, if it is of a kind that does, which renews the water around them. How
+//!   fast depends on temperature, pH and how well it is; it photosynthesizes much less when it
+//!   cannot beat.
+//!
+//! None of them calcifies: *Xenia* needs neither calcium nor alkalinity, its tiny sclerites are left
+//! out. Plankton is not caught either, which *Xenia* hardly does.
+//! Carbon, nitrogen and phosphorus of the tissue are conserved exactly ([`MatCoralState::total`]).
+//!
+//! Sources for *Xenia*, on this species unless noted:
+//! - gross photosynthesis 74 and respiration 36 mg O2/m^2/h at 100 to 135 umol photons/m^2/s
+//!   (PMC9780247; literature range 22 to 140 and 11 to 60); 7.4 to 9.7 and 3.7 to 4.9 ug
+//!   O2/polyp/h (peerj 12589), which makes ~1.15 cm^2 of a polyp;
+//! - uptake of 4.8 mg dissolved organic carbon and 0.32 mg particulate carbon per m^2 and hour
+//!   (Bednarz et al. 2012);
+//! - 35 to 44 beats a minute at 26 C, 56% fewer at 32 C (PMC7316076); 17, 26 and 32% fewer at pH
+//!   8.0, 7.8 and 7.6 (Tilstra et al. 2023); 21 instead of 39 when it goes hungry (PMC10472534),
+//!   while the speed of the current made no difference;
+//! - at rest photosynthesis is 7.1 and respiration 2.06 times lower (Kremien et al. 2013, on the
+//!   related *Heteroxenia fuscescens*);
+//! - C:N 9 (Tilstra et al. 2023); stalks 1 to 2 cm wide under crowns of ~5 cm (Nadir et al. 2023);
+//! - healthy stands double in about a month (Capman, aquarium observations).
+//!
+//! Constants marked "assumed" have no measurement behind them.
+
+use reef_kernels::chem::{
+    solve_carbonate_system, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
+};
+use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::PatchMaterial;
+use reef_procgen::BakedAquascape;
+use serde::{Deserialize, Serialize};
+
+use crate::config::PumpConfig;
+use crate::coral::{CoralState, ReefSite};
+use crate::light::{LightFieldCache, N_BANDS};
+use crate::macroalga::{fluid_cell, Cnp, MacroalgaState};
+
+/// `mg O2/m^2/h` in `mol/m^2/s`.
+const MG_O2_H: f32 = 1.0e-3 / 32.0 / 3600.0;
+/// `umol/cm^2/h` in `mol/m^2/s`.
+const UMOL_CM2_H: f32 = 1.0e-2 / 3600.0;
+
+/// What sets one species apart. A new one needs an entry in [`MatSpecies`], its numbers here and a
+/// polyp to draw (`reef_procgen::xenia` is the example).
+#[derive(Clone, Copy, Debug)]
+pub struct Traits {
+    pub name: &'static str,
+    /// Surface of one open polyp with its tentacles (m^2).
+    pub polyp_area_m2: f32,
+    /// Gross photosynthesis (`mol/m^2/s`) in saturating light of a coral used to
+    /// `ik_ref / IK_RATIO`, and respiration at 25 C.
+    pub pmax: f32,
+    pub resp: f32,
+    /// Saturation light at which `pmax` holds, and the limits between which it follows the light a
+    /// head lives in (`umol/m^2/s`).
+    pub ik_ref: f32,
+    pub ik_range: [f32; 2],
+    /// Healthy tissue per polyp surface, the share of the stalk included (`mol/m^2`).
+    pub tissue: Cnp,
+    /// Most new polyps (`1/day`).
+    pub budding_per_day: f32,
+    /// Fastest uptake (`mol/m^2/s`) and half-saturation (`mol/m^3`) of ammonium, nitrate, phosphate
+    /// and dissolved organic carbon.
+    pub uptake: [(f32, f32); 4],
+    /// Water cleared of particles (m/s).
+    pub clearance: f32,
+    /// Bleaching starts above and below these (C).
+    pub hot_c: f32,
+    pub cold_c: f32,
+    /// Polyps that beat, if they do.
+    pub pulse: Option<Pulse>,
+    /// Radius and length of the stalk of a head with 50 polyps (m), the crown's radius relative to
+    /// the stalk's, and how far open polyps reach out of it (m). A coral that grows as a crust has
+    /// a stalk as short as the crust is thick.
+    pub stalk_radius_m: f32,
+    pub stalk_m: f32,
+    pub crown: f32,
+    pub reach_m: f32,
+    /// Polyps of a head that is about to divide, and at which one without room stops growing.
+    pub divides_at: [f32; 2],
+    pub most_polyps: f32,
+    /// Heads stand at least the first apart, and a daughter settles at most the second away (m).
+    pub spacing_m: [f32; 2],
+    /// Chance per day that a head of full size loses a piece that takes hold elsewhere.
+    pub loose_per_day: f32,
+    /// It does not settle where less light than this arrives at midday (`umol/m^2/s`).
+    pub dim_par: f32,
+}
+
+/// Beat of the polyps.
+#[derive(Clone, Copy, Debug)]
+pub struct Pulse {
+    pub beats_per_min: f32,
+    /// How the rate changes with temperature (C), pH and condition.
+    pub by_temp: &'static [(f32, f32)],
+    pub by_ph: &'static [(f32, f32)],
+    pub by_condition: &'static [(f32, f32)],
+    /// Photosynthesis and respiration at rest, relative to those of a coral that beats.
+    pub at_rest: [f32; 2],
+}
+
+/// *Xenia umbellata*; sources at the top of this file.
+const XENIA: Traits = Traits {
+    name: "Xenia",
+    polyp_area_m2: 1.15e-4,
+    // Gives the measured 74 mg O2 at 115 umol/m^2/s
+    pmax: 87.0 * MG_O2_H,
+    resp: 36.0 * MG_O2_H,
+    ik_ref: 92.0,
+    // Assumed; reaches the highest rates in the literature
+    ik_range: [40.0, 240.0],
+    // ~1 mg of organic matter a polyp (assumed), C:N 9, C:P 200 (assumed)
+    tissue: Cnp {
+        c: 0.32,
+        n: 0.32 / 9.0,
+        p: 0.32 / 200.0,
+    },
+    // Twice as many in ~20 days at best
+    budding_per_day: 0.035,
+    uptake: [
+        // Nutrients assumed, like a stony coral's per tissue
+        (0.012 * UMOL_CM2_H, 4.0e-3),
+        (0.010 * UMOL_CM2_H, 3.0e-3),
+        (0.0008 * UMOL_CM2_H, 0.8e-3),
+        // Gives the measured uptake at ~1.2 mg C/L; the half-saturation is assumed
+        (2.2e-7, 0.10),
+    ],
+    // 0.32 mg C/m^2/h out of ~0.1 mg C/L
+    clearance: 9.0e-7,
+    // It held out to ~31 C
+    hot_c: 30.5,
+    cold_c: 19.0,
+    pulse: Some(Pulse {
+        beats_per_min: 40.0,
+        by_temp: &[
+            (14.0, 0.0),
+            (22.0, 0.9),
+            (26.0, 1.0),
+            (27.5, 1.0),
+            (32.0, 0.44),
+            (34.5, 0.0),
+        ],
+        by_ph: &[
+            (7.0, 0.30),
+            (7.6, 0.68),
+            (7.8, 0.74),
+            (8.0, 0.83),
+            (8.2, 1.0),
+        ],
+        by_condition: &[(0.2, 0.0), (0.6, 0.54), (0.95, 1.0)],
+        at_rest: [1.0 / 7.11, 1.0 / 2.06],
+    }),
+    stalk_radius_m: 0.0062,
+    stalk_m: 0.022,
+    crown: 1.45,
+    reach_m: 0.017,
+    // Assumed, for crowns of ~5 cm
+    divides_at: [42.0, 72.0],
+    most_polyps: 90.0,
+    spacing_m: [0.020, 0.040],
+    loose_per_day: 0.004,
+    dim_par: 45.0,
+};
+
+/// The corals that grow this way. Append new ones: saves hold the number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MatSpecies {
+    Xenia,
+}
+
+impl MatSpecies {
+    pub const ALL: [MatSpecies; 1] = [MatSpecies::Xenia];
+
+    pub const fn traits(self) -> &'static Traits {
+        match self {
+            MatSpecies::Xenia => &XENIA,
+        }
+    }
+}
+
+// The rest holds for all of them, assumed where no source is given
+
+/// Saturation light relative to the midday light a head lives in.
+const IK_RATIO: f32 = 0.8;
+/// Relative to healthy tissue: too thin to make polyps, thick enough to make them freely, and full.
+const THIN: f32 = 0.70;
+const GROWS: f32 = 1.0;
+const FULL: f64 = 1.25;
+/// Below this a head lives off its polyps, and draws them in, at most this fast (`1/day`).
+const HUNGRY: f32 = 0.60;
+const RESORB_PER_DAY: f32 = 0.20;
+/// Share of the particles caught that is absorbed.
+const ABSORBED: f64 = 0.70;
+/// Bleaching (`1/day` per C) and recovery.
+const BLEACH_PER_C: f32 = 0.06;
+const RECOVERY_DAYS: f32 = 15.0;
+/// Share of its polyps that a dividing head gives to the new one, and polyps of a loose piece.
+const DAUGHTER: f32 = 0.35;
+const LOOSE_POLYPS: f32 = 8.0;
+/// Fragments of each species, and heads of all of them.
+pub const MAX_FOUNDERS: usize = 4;
+pub const MAX_HEADS: usize = 240;
+/// Shade, room and new heads are worked out this often (s).
+const REFRESH_S: f32 = 86_400.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MatCoralConfig {
+    /// Fragments of *Xenia umbellata* put in at the start.
+    pub xenia: usize,
+    /// Polyps on each fragment.
+    pub polyps: f32,
+}
+
+impl MatCoralConfig {
+    pub fn fragments(&mut self, species: MatSpecies) -> &mut usize {
+        match species {
+            MatSpecies::Xenia => &mut self.xenia,
+        }
+    }
+}
+
+impl Default for MatCoralConfig {
+    fn default() -> Self {
+        Self {
+            xenia: 0,
+            polyps: 25.0,
+        }
+    }
+}
+
+/// One stalk with its crown of polyps.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Head {
+    pub species: MatSpecies,
+    pub seed: u32,
+    /// The fragment of its species it descends from.
+    pub founder: u8,
+    pub anchor: [f32; 3],
+    pub normal: [f32; 3],
+    pub patch: usize,
+    pub polyps: f32,
+    pub tissue: Cnp,
+    /// Symbiotic algae relative to a healthy coral.
+    pub symbionts: f32,
+    /// Beats per minute now.
+    pub beats: f32,
+    /// Share of the light its neighbours let through.
+    pub open: f32,
+    /// Polyps at which it divides.
+    divides_at: f32,
+    rng: u32,
+}
+
+impl Head {
+    pub fn traits(&self) -> &'static Traits {
+        self.species.traits()
+    }
+
+    pub fn area_m2(&self) -> f32 {
+        self.polyps * self.traits().polyp_area_m2
+    }
+
+    pub fn stalk_radius_m(&self) -> f32 {
+        self.traits().stalk_radius_m * (self.polyps / 50.0).powf(0.4)
+    }
+
+    /// Length of the stalk up to the crown (m).
+    pub fn stalk_m(&self) -> f32 {
+        self.traits().stalk_m * (self.polyps / 50.0).powf(0.33)
+    }
+
+    /// Radius of the crown with its polyps open (m).
+    pub fn crown_m(&self) -> f32 {
+        self.traits().crown * self.stalk_radius_m() + self.traits().reach_m
+    }
+
+    /// Way the stalk points: off the surface and up to the light.
+    pub fn axis(&self) -> [f32; 3] {
+        let n = self.normal;
+        normalize([0.55 * n[0], 0.55 * n[1] + 0.6, 0.55 * n[2]])
+    }
+
+    /// Middle of the crown.
+    pub fn top(&self) -> [f32; 3] {
+        let (a, l) = (self.axis(), self.stalk_m() + 0.004);
+        std::array::from_fn(|k| self.anchor[k] + l * a[k])
+    }
+
+    /// Scarcest of carbon, nitrogen and phosphorus relative to healthy tissue.
+    pub fn condition(&self) -> f32 {
+        let (a, t) = (self.area_m2().max(1e-9) as f64, &self.tissue);
+        let full = self.traits().tissue;
+        ((t.c / full.c).min(t.n / full.n).min(t.p / full.p) / a) as f32
+    }
+
+    fn random(&mut self) -> f32 {
+        self.rng = hash_u32(self.rng.wrapping_add(0x9e37_79b9));
+        (self.rng >> 8) as f32 / (1u32 << 24) as f32
+    }
+}
+
+/// What a head asked of its water cell: ammonium, nitrate, phosphate, organic carbon (`mol`).
+#[derive(Clone, Copy, Debug)]
+struct Request {
+    head: usize,
+    bulk: usize,
+    want: [f32; 4],
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct MatCoralState {
+    pub heads: Vec<Head>,
+    /// Fragments put in of each species; all heads descend from one of them.
+    founders: Vec<usize>,
+    /// Tissue brought in and taken out with corals, and gained from (+) or given to (-) the tank.
+    pub imported: Cnp,
+    pub exported: Cnp,
+    pub gained: Cnp,
+    /// Dissolved organic carbon it has taken up (`mol`) and particles it has eaten (`g` dry).
+    pub doc_mol: f64,
+    pub eaten_g: f64,
+    pub divisions: u32,
+    pub died: u32,
+    /// Alkalinity and oxygen owed to the water for the nutrients it gave (`mol`).
+    due_ta: f64,
+    due_o2: f64,
+    /// Changes whenever shade and room were worked out again.
+    pub revision: u32,
+    since_refresh_s: f32,
+    /// Share of the light left for each surface patch, and whether a stalk stands on it
+    /// (empty = none).
+    pub patch_light: Vec<f32>,
+    pub blocked: Vec<bool>,
+    #[serde(skip)]
+    pending: Vec<Request>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MatCoralTelemetry {
+    pub heads: usize,
+    pub polyps: f32,
+    /// Rock and glass under its crowns (cm^2).
+    pub cover_cm2: f32,
+    /// Mean beats per minute.
+    pub beats: f32,
+    /// Mean condition and symbiont level (1 = healthy).
+    pub condition: f32,
+    pub symbionts: f32,
+    pub divisions: u32,
+    pub died: u32,
+    pub doc_mmol: f32,
+}
+
+/// What a new head has to keep clear of.
+struct Ground<'a> {
+    baked: &'a BakedAquascape,
+    light: &'a LightFieldCache,
+    pumps: &'a [PumpConfig],
+    macroalga: &'a MacroalgaState,
+    corals: &'a [([f32; 3], f32)],
+    /// Nobody scrapes the back glass clean.
+    glass: bool,
+}
+
+impl Pulse {
+    /// How fast it beats in water of `temp` C and `ph`, relative to its best, when its condition is
+    /// `condition`.
+    pub fn rate(&self, temp: f32, ph: f32, condition: f32) -> f32 {
+        curve(temp, self.by_temp) * curve(ph, self.by_ph) * curve(condition, self.by_condition)
+    }
+
+    /// Photosynthesis and respiration relative to a coral that beats `x` times its normal rate. The
+    /// ends are measured; the way between them, saturating, is assumed.
+    pub fn benefit(&self, x: f32) -> [f32; 2] {
+        self.at_rest
+            .map(|rest| rest + (1.0 - rest) * 1.4 * x / (x + 0.4))
+    }
+}
+
+/// Straight lines between points, flat outside.
+fn curve(x: f32, points: &[(f32, f32)]) -> f32 {
+    let last = points[points.len() - 1];
+    if x <= points[0].0 {
+        return points[0].1;
+    }
+    points.windows(2).find(|w| x <= w[1].0).map_or(last.1, |w| {
+        w[0].1 + (w[1].1 - w[0].1) * (x - w[0].0) / (w[1].0 - w[0].0)
+    })
+}
+
+impl MatCoralState {
+    /// Put fragments in, or take the last ones out with all their descendants, until there are
+    /// `count`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_count(
+        &mut self,
+        species: MatSpecies,
+        count: usize,
+        polyps: f32,
+        baked: &BakedAquascape,
+        light: &LightFieldCache,
+        pumps: &[PumpConfig],
+        macroalga: &MacroalgaState,
+        corals: &CoralState,
+        glass: bool,
+        seed: u64,
+    ) {
+        let count = count.min(MAX_FOUNDERS);
+        let already = self.founders(species);
+        if count == already {
+            return;
+        }
+        let exported = &mut self.exported;
+        self.heads.retain(|h| {
+            let stays = h.species != species || (h.founder as usize) < count;
+            if !stays {
+                exported.add(h.tissue);
+            }
+            stays
+        });
+        let mut founders = already.min(count);
+        let stony = corals.obstacles();
+        let ground = Ground {
+            baked,
+            light,
+            pumps,
+            macroalga,
+            corals: &stony,
+            glass,
+        };
+        let traits = species.traits();
+        while founders < count {
+            let k = founders;
+            // On the bright, open top of the rock, away from the others
+            let site = (0..baked.patches.len())
+                .filter(|&i| baked.patches.norm_y[i] > 0.6 && ground.suits(i, traits))
+                .filter(|&i| baked.patches.material[i] == PatchMaterial::LiveRock as u8)
+                .map(|i| {
+                    let q = place(baked, i);
+                    let near = self
+                        .heads
+                        .iter()
+                        .map(|h| dist(h.anchor, q))
+                        .fold(0.12, f32::min);
+                    let front = q[2] / baked.field.tank.depth_z;
+                    ((ground.par(i) / 180.0).tanh() + 6.0 * near + 0.4 * front, i)
+                })
+                .filter(|&(_, i)| self.has_room(place(baked, i), traits))
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((_, i)) = site else {
+                break;
+            };
+            let polyps = polyps.clamp(5.0, traits.divides_at[0]);
+            let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
+            self.imported.add(tissue);
+            let line = (k + MAX_FOUNDERS * species as usize) as u32 + 1;
+            let seed = hash_u32(seed as u32 ^ line.wrapping_mul(0x51ab_3e17));
+            let h = settle(species, baked, i, k as u8, polyps, tissue, seed);
+            self.heads.push(h);
+            founders += 1;
+        }
+        let at = species as usize;
+        self.founders.resize(self.founders.len().max(at + 1), 0);
+        self.founders[at] = founders;
+        self.refresh(baked);
+    }
+
+    /// Fragments of `species` put in.
+    pub fn founders(&self, species: MatSpecies) -> usize {
+        self.founders.get(species as usize).copied().unwrap_or(0)
+    }
+
+    /// Take out the heads that stand in the way of `balls` (a stony coral put in, say).
+    pub fn clear_around(&mut self, balls: &[([f32; 3], f32)], baked: &BakedAquascape) {
+        let before = self.heads.len();
+        let exported = &mut self.exported;
+        self.heads.retain(|h| {
+            let stays = !balls.iter().any(|b| touches(h.anchor, b));
+            if !stays {
+                exported.add(h.tissue);
+            }
+            stays
+        });
+        if self.heads.len() != before {
+            self.refresh(baked);
+        }
+    }
+
+    /// Carbon, nitrogen and phosphorus in all living tissue (`mol`).
+    pub fn total(&self) -> Cnp {
+        let mut t = Cnp::default();
+        for h in &self.heads {
+            t.add(h.tissue);
+        }
+        t
+    }
+
+    /// Mean beats per minute of the polyps of a species.
+    pub fn beats(&self, species: MatSpecies) -> f32 {
+        let heads = || self.heads.iter().filter(|h| h.species == species);
+        let polyps: f32 = heads().map(|h| h.polyps).sum();
+        heads().map(|h| h.beats * h.polyps).sum::<f32>() / polyps.max(1e-6)
+    }
+
+    /// State of one species; ground covered, divisions, deaths and carbon are those of all.
+    pub fn telemetry(&self, species: MatSpecies, baked: &BakedAquascape) -> MatCoralTelemetry {
+        let heads = || self.heads.iter().filter(|h| h.species == species);
+        let polyps: f32 = heads().map(|h| h.polyps).sum();
+        let mean = |f: fn(&Head) -> f32| {
+            heads().map(|h| f(h) * h.polyps).sum::<f32>() / polyps.max(1e-6) + 0.0
+        };
+        MatCoralTelemetry {
+            heads: heads().count(),
+            polyps,
+            cover_cm2: self
+                .patch_light
+                .iter()
+                .zip(&baked.patches.area_m2)
+                .filter(|(l, _)| **l < 0.6)
+                .map(|(_, a)| a * 1e4)
+                .sum(),
+            beats: self.beats(species),
+            condition: mean(Head::condition),
+            symbionts: mean(|h| h.symbionts),
+            divisions: self.divisions,
+            died: self.died,
+            doc_mmol: self.doc_mol as f32 * 1e3,
+        }
+    }
+
+    /// The light field below the crowns, or `None` when there are none.
+    pub fn shaded_light(&self, light: &LightFieldCache) -> Option<LightFieldCache> {
+        if self.patch_light.len() != light.n_patches {
+            return None;
+        }
+        let mut out = light.clone();
+        let n = out.n_patches;
+        for (i, &t) in self
+            .patch_light
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| **t < 1.0)
+        {
+            out.peak_patch_par[i] *= t;
+            for b in 0..N_BANDS {
+                out.peak_patch_band[b * n + i] *= t;
+            }
+        }
+        Some(out)
+    }
+
+    /// Spheres that fill the stalks, for animals to walk around.
+    pub fn obstacles(&self) -> Vec<([f32; 3], f32)> {
+        self.heads
+            .iter()
+            .flat_map(|h| {
+                let (a, r) = (h.axis(), h.stalk_radius_m());
+                [0.5, 1.0].map(|t| {
+                    let l = t * h.stalk_m();
+                    (std::array::from_fn(|k| h.anchor[k] + l * a[k]), r)
+                })
+            })
+            .collect()
+    }
+
+    /// Ammonium, nitrate and phosphate (`mol`) that the heads in cell `bulk` still ask for.
+    pub(crate) fn asked_of(&self, bulk: usize) -> [f32; 3] {
+        self.pending
+            .iter()
+            .filter(|r| r.bulk == bulk)
+            .fold([0.0; 3], |a, r| std::array::from_fn(|s| a[s] + r.want[s]))
+    }
+
+    /// Photosynthesize, breathe, beat, bud and divide. Nutrients and organic carbon are only asked
+    /// for here; [`Self::settle`] must follow once the water has been transported.
+    pub fn step(
+        &mut self,
+        tank: &mut ReefSite,
+        corals: &CoralState,
+        pumps: &[PumpConfig],
+        glass: bool,
+        dt_s: f32,
+        flux: &mut [f32],
+    ) {
+        self.pending.clear();
+        let nb = tank.chem.bulk_dims.len();
+        let days = dt_s / 86_400.0;
+        if self.due_ta != 0.0 || self.due_o2 != 0.0 {
+            // What the water is owed for the last step's nutrients
+            let at = self.heads.first().map_or(0, |h| h.patch);
+            let cell = tank.baked.patches.bulk_cell_idx[at] as usize;
+            flux[SP_TA * nb + cell] += std::mem::take(&mut self.due_ta) as f32;
+            flux[SP_O2 * nb + cell] += std::mem::take(&mut self.due_o2) as f32;
+        }
+        if self.heads.is_empty() {
+            return;
+        }
+        let water_m3 =
+            tank.flow.bulk_fluid_frac.iter().sum::<f32>() * tank.chem.bulk_dims.dx.powi(3);
+        let food = tank.ecology.detritus_params;
+
+        for (k, h) in self.heads.iter_mut().enumerate() {
+            let t = h.traits();
+            let home = tank.baked.patches.bulk_cell_idx[h.patch] as usize;
+            let i = fluid_cell(tank.flow, tank.chem, h.top()).unwrap_or(home);
+            let conc = |sp: usize| tank.chem.conc[sp * nb + i].max(0.0);
+            let temp = tank.temp_c[i];
+            let area = h.area_m2();
+            let a_s = area * dt_s;
+            let mut gain = Cnp::default();
+
+            // Particles that stick to it
+            let caught =
+                tank.ecology.suspended_detritus_g * (1.0 - (-t.clearance * a_s / water_m3).exp());
+            tank.ecology.suspended_detritus_g -= caught;
+            self.eaten_g += caught as f64;
+            gain.add(
+                Cnp {
+                    c: food.mol_c_per_g as f64,
+                    n: food.mol_n_per_g as f64,
+                    p: food.mol_p_per_g as f64,
+                }
+                .scaled(caught as f64 * ABSORBED),
+            );
+            tank.ecology.detritus_g_m2[h.patch] +=
+                caught * (1.0 - ABSORBED as f32) / tank.baked.patches.area_m2[h.patch].max(1e-6);
+
+            let water = solve_carbonate_system(
+                conc(SP_DIC),
+                conc(SP_TA),
+                conc(SP_CA),
+                temp,
+                tank.salinity_ppt,
+            );
+            let [more_light, more_breath] = t.pulse.map_or([1.0; 2], |p| {
+                let rate = p.rate(temp, water.ph, h.condition());
+                h.beats = p.beats_per_min * rate;
+                p.benefit(rate)
+            });
+
+            let canopy = tank.macroalga.canopy_light.get(i).unwrap_or(&1.0);
+            let peak = tank.light.bulk_peak_par[i] * canopy * h.open;
+            let ik = (IK_RATIO * peak).clamp(t.ik_range[0], t.ik_range[1]);
+            let pigment = (1.0 - (-2.5 * h.symbionts).exp()) / (1.0 - (-2.5_f32).exp());
+            let f_t = (-((temp - 27.0) / 6.5).powi(2)).exp();
+            let gross = t.pmax
+                * (ik / t.ik_ref).sqrt()
+                * (peak * tank.light_mult / ik).tanh()
+                * pigment
+                * f_t
+                * more_light
+                * a_s;
+            // Shaded and thin tissue lives slower (assumed)
+            let cover = (h.tissue.c / (t.tissue.c * area as f64)).clamp(0.0, 1.0) as f32;
+            let resp = t.resp
+                * (ik / t.ik_ref).clamp(0.4, 1.0).sqrt()
+                * (0.3 + 0.7 * cover)
+                * 2.0_f32.powf((temp - 25.0) / 10.0)
+                * more_breath
+                * a_s;
+            let net = gross - resp;
+            gain.c += net as f64;
+            flux[SP_O2 * nb + i] += net;
+            flux[SP_DIC * nb + i] -= net;
+
+            // Organic carbon and nutrients, as far as it has room for them
+            let room = |have: f64, per_m2: f64| {
+                (2.0 * (FULL - have / (per_m2 * area as f64)) / FULL).clamp(0.0, 1.0) as f32
+            };
+            let rooms = [
+                room(h.tissue.n, t.tissue.n),
+                room(h.tissue.n, t.tissue.n),
+                room(h.tissue.p, t.tissue.p),
+                room(h.tissue.c, t.tissue.c),
+            ];
+            let want: [f32; 4] = std::array::from_fn(|s| {
+                let (v, ks) = t.uptake[s];
+                let c = conc(ASKED[s]);
+                v * c / (c + ks) * rooms[s] * f_t * more_breath * a_s
+            });
+            for (sp, w) in ASKED.into_iter().zip(want) {
+                flux[sp * nb + i] -= w;
+            }
+            self.pending.push(Request {
+                head: k,
+                bulk: i,
+                want,
+            });
+
+            // Surplus carbon leaves as mucus, surplus nutrients as ammonium and phosphate
+            h.tissue.add(gain);
+            let drain = 1.0 - (-(4.0 * days) as f64).exp();
+            let spare =
+                |have: f64, per_m2: f64| (have - FULL * per_m2 * area as f64).max(0.0) * drain;
+            let out = Cnp {
+                c: spare(h.tissue.c, t.tissue.c),
+                n: spare(h.tissue.n, t.tissue.n),
+                p: spare(h.tissue.p, t.tissue.p),
+            };
+            h.tissue.add(out.scaled(-1.0));
+            gain.add(out.scaled(-1.0));
+            self.gained.add(gain);
+            let mut add = |sp: usize, v: f64| flux[sp * nb + i] += v as f32;
+            add(SP_DOC, out.c);
+            add(SP_TAN, out.n);
+            add(SP_PO4, out.p);
+            add(SP_TA, out.n - out.p);
+
+            let stress = BLEACH_PER_C * ((temp - t.hot_c).max(0.0) + (t.cold_c - temp).max(0.0));
+            let fed = (h.tissue.n / (t.tissue.n * area as f64)).clamp(0.3, 1.1) as f32;
+            h.symbionts += (fed - h.symbionts) * (1.0 - (-days / RECOVERY_DAYS).exp())
+                - h.symbionts * stress * days;
+            h.symbionts = h.symbionts.clamp(0.02, 1.2);
+
+            // New polyps out of thick tissue; a hungry head draws some in
+            let state = h.condition();
+            let thriving = ((state - THIN) / (GROWS - THIN)).clamp(0.0, 1.0);
+            let crowded = (1.0 - (h.polyps / t.most_polyps).powi(4)).max(0.0);
+            let hunger = ((HUNGRY - state) / HUNGRY).clamp(0.0, 1.0);
+            h.polyps *=
+                ((t.budding_per_day * thriving * crowded - RESORB_PER_DAY * hunger) * days).exp();
+        }
+
+        // Too few polyps left: what remains rots
+        let mut k = 0;
+        while k < self.heads.len() {
+            if self.heads[k].polyps >= 3.0 {
+                k += 1;
+                continue;
+            }
+            let h = self.heads.remove(k);
+            let home = tank.baked.patches.bulk_cell_idx[h.patch];
+            tank.macroalga.add_litter(h.tissue, home);
+            self.gained.add(h.tissue.scaled(-1.0));
+            self.died += 1;
+            // The nutrients it asked for are still taken: its neighbours get them
+            for r in &mut self.pending {
+                if r.head > k {
+                    r.head -= 1;
+                } else if r.head == k {
+                    r.head = usize::MAX;
+                }
+            }
+        }
+        for r in self.pending.iter().filter(|r| r.head == usize::MAX) {
+            for (sp, w) in ASKED.into_iter().zip(r.want) {
+                flux[sp * nb + r.bulk] += w;
+            }
+        }
+        self.pending.retain(|r| r.head != usize::MAX);
+
+        self.since_refresh_s += dt_s;
+        if self.since_refresh_s >= REFRESH_S - 1.0 {
+            let stony = corals.obstacles();
+            let ground = Ground {
+                baked: tank.baked,
+                light: tank.light,
+                pumps,
+                macroalga: tank.macroalga,
+                corals: &stony,
+                glass,
+            };
+            self.spread(&ground, self.since_refresh_s / 86_400.0);
+            self.refresh(tank.baked);
+        }
+    }
+
+    /// Book what the water really gave. `shortfall` holds the part of each cell's net loss that it
+    /// could not supply (`sp * n_bulk + cell`, mol); mat corals and macroalgae share it by what they
+    /// asked for, and what these corals bear is taken off it. Returns that per species.
+    pub fn settle(
+        &mut self,
+        shortfall: &mut [f32],
+        macroalga: &MacroalgaState,
+        n_bulk: usize,
+    ) -> [(usize, f64); 4] {
+        let mut missed = [0.0_f64; 4];
+        let pending = std::mem::take(&mut self.pending);
+        let mut asked: std::collections::HashMap<usize, [f32; 4]> = Default::default();
+        for r in &pending {
+            let sum = asked.entry(r.bulk).or_insert_with(|| {
+                let m = macroalga.asked_of(r.bulk);
+                [m[0], m[1], m[2], 0.0]
+            });
+            for (a, w) in sum.iter_mut().zip(r.want) {
+                *a += w;
+            }
+        }
+        let short = shortfall.to_vec();
+        for r in &pending {
+            let asked = asked[&r.bulk];
+            let got: [f64; 4] = std::array::from_fn(|s| {
+                let i = ASKED[s] * n_bulk + r.bulk;
+                let mut miss = 0.0;
+                if asked[s] > 0.0 {
+                    let short = short.get(i).copied().unwrap_or(0.0);
+                    miss = short.min(asked[s]) * r.want[s] / asked[s];
+                }
+                if miss != 0.0 {
+                    shortfall[i] -= miss;
+                }
+                missed[s] += miss as f64;
+                r.want[s] as f64 - miss as f64
+            });
+            let c = Cnp {
+                c: got[3],
+                n: got[0] + got[1],
+                p: got[2],
+            };
+            self.heads[r.head].tissue.add(c);
+            self.gained.add(c);
+            self.doc_mol += got[3];
+            // Nitrate raises alkalinity by one and frees two oxygen, ammonium lowers it by one,
+            // phosphate raises it by one
+            self.due_ta += got[1] - got[0] + got[2];
+            self.due_o2 += 2.0 * got[1];
+        }
+        std::array::from_fn(|s| (ASKED[s], missed[s]))
+    }
+
+    fn has_room(&self, q: [f32; 3], t: &Traits) -> bool {
+        self.heads
+            .iter()
+            .all(|h| dist(h.anchor, q) >= 0.5 * (t.spacing_m[0] + h.traits().spacing_m[0]))
+    }
+
+    /// Large heads divide where there is room next to them, and now and then lose a piece that
+    /// takes hold somewhere else.
+    fn spread(&mut self, ground: &Ground, days: f32) {
+        let baked = ground.baked;
+        for k in 0..self.heads.len() {
+            if self.heads.len() >= MAX_HEADS {
+                break;
+            }
+            let t = self.heads[k].traits();
+            let full = (self.heads[k].polyps / t.divides_at[0]).min(1.0);
+            let luck = self.heads[k].random();
+            let loose = full >= 1.0 && luck < t.loose_per_day * days;
+            let h = &self.heads[k];
+            if !loose && h.polyps < h.divides_at {
+                continue;
+            }
+            let (from, seed) = (h.anchor, h.rng);
+            let site = (0..baked.patches.len())
+                .filter_map(|i| {
+                    let q = place(baked, i);
+                    let d = dist(q, from);
+                    let near = (t.spacing_m[0]..t.spacing_m[1]).contains(&d);
+                    if !(near || loose) || !ground.suits(i, t) || !self.has_room(q, t) {
+                        return None;
+                    }
+                    let chance = (hash_u32(seed ^ i as u32) >> 8) as f32 / (1u32 << 24) as f32;
+                    // Close by and towards the light
+                    let score = if loose {
+                        chance
+                    } else {
+                        (ground.par(i) / 150.0).tanh() + 0.5 * chance - 12.0 * d
+                    };
+                    Some((score, i))
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((_, i)) = site else {
+                continue;
+            };
+            let h = &mut self.heads[k];
+            let share = if loose {
+                LOOSE_POLYPS / h.polyps
+            } else {
+                DAUGHTER
+            };
+            let polyps = share * h.polyps;
+            let tissue = h.tissue.scaled(share as f64);
+            h.polyps -= polyps;
+            h.tissue.add(tissue.scaled(-1.0));
+            h.random();
+            let seed = hash_u32(h.rng ^ 0x7a3d_10c5);
+            let mut young = settle(h.species, baked, i, h.founder, polyps, tissue, seed);
+            young.symbionts = h.symbionts;
+            young.beats = h.beats;
+            self.heads.push(young);
+            self.divisions += 1;
+        }
+    }
+
+    /// Work out the shade the crowns cast, on each other and below, and what the stalks stand on.
+    fn refresh(&mut self, baked: &BakedAquascape) {
+        self.since_refresh_s = 0.0;
+        self.revision = self.revision.wrapping_add(1);
+        if self.heads.is_empty() {
+            self.patch_light.clear();
+            self.blocked.clear();
+            return;
+        }
+        let crowns: Vec<([f32; 3], f32)> =
+            self.heads.iter().map(|h| (h.top(), h.crown_m())).collect();
+        for (k, h) in self.heads.iter_mut().enumerate() {
+            let (q, r) = crowns[k];
+            let over: f32 = crowns
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != k)
+                .map(|(_, (p, s))| {
+                    let aside = ((p[0] - q[0]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
+                    let above = ((p[1] - q[1]) / 0.02 + 0.3).clamp(0.0, 1.0);
+                    above * (1.0 - aside / (r + s)).max(0.0) * (s / r).min(1.5)
+                })
+                .sum();
+            h.open = (-0.5 * over).exp();
+        }
+        let p = &baked.patches;
+        (self.patch_light, self.blocked) = (0..p.len())
+            .map(|i| {
+                let q = place(baked, i);
+                let mut depth = 0.0_f32;
+                let mut hit = false;
+                for (h, (top, r)) in self.heads.iter().zip(&crowns) {
+                    let d = dist(h.anchor, q);
+                    if d > 0.08 {
+                        continue;
+                    }
+                    hit |= d < h.stalk_radius_m() + 0.003;
+                    let aside = ((top[0] - q[0]).powi(2) + (top[2] - q[2]).powi(2)).sqrt();
+                    if top[1] > q[1] - 0.005 {
+                        depth += 2.2 * (1.0 - (aside / r).powi(4)).max(0.0);
+                    }
+                }
+                ((-depth.min(3.5)).exp(), hit)
+            })
+            .unzip();
+    }
+}
+
+/// The species of [`Request::want`].
+const ASKED: [usize; 4] = [SP_TAN, SP_NO3, SP_PO4, SP_DOC];
+
+impl Ground<'_> {
+    /// Midday light (`umol/m^2/s`) for a crown over patch `i`.
+    fn par(&self, i: usize) -> f32 {
+        let (q, p) = (place(self.baked, i), &self.baked.patches);
+        let n = [p.norm_x[i], p.norm_y[i] + 1.0, p.norm_z[i]];
+        let n = normalize(n);
+        let d = self.light.bulk_dims;
+        let (x, y, z) = d.world_to_clamped_cell(std::array::from_fn(|k| q[k] + 0.025 * n[k]));
+        let c = d.idx(x, y, z);
+        self.light.bulk_peak_par[c] * self.macroalga.canopy_light.get(c).unwrap_or(&1.0)
+    }
+
+    /// Rock or back glass with light and room for a head (other heads apart).
+    fn suits(&self, i: usize, t: &Traits) -> bool {
+        let (p, field) = (&self.baked.patches, &self.baked.field);
+        let on = match PatchMaterial::from_u8(p.material[i]) {
+            PatchMaterial::LiveRock => p.norm_y[i] > -0.1,
+            PatchMaterial::GlassBack => self.glass,
+            _ => false,
+        };
+        let q = place(self.baked, i);
+        let tank = &field.tank;
+        on && q[1] > field.sand_height(q[0], q[2]) + 0.010
+            && q[1] < tank.water_surface_y - 0.06
+            && q[0].min(tank.length_x - q[0]) > 0.020
+            && tank.depth_z - q[2] > 0.025
+            && self.pumps.iter().all(|c| dist(c.position, q) > 0.06)
+            && self
+                .macroalga
+                .plants
+                .iter()
+                .all(|m| dist(m.anchor, q) > 0.025)
+            && !self.corals.iter().any(|b| touches(q, b))
+            && field.eval_rock_sdf([
+                q[0] + 0.008 * p.norm_x[i],
+                q[1] + 0.008 * p.norm_y[i] + 0.022,
+                q[2] + 0.008 * p.norm_z[i],
+            ]) > 0.010
+            && self.par(i) > t.dim_par
+    }
+}
+
+fn touches(q: [f32; 3], ball: &([f32; 3], f32)) -> bool {
+    dist(q, ball.0) < ball.1 + 0.018
+}
+
+fn place(baked: &BakedAquascape, i: usize) -> [f32; 3] {
+    let p = &baked.patches;
+    [p.pos_x[i], p.pos_y[i], p.pos_z[i]]
+}
+
+fn settle(
+    species: MatSpecies,
+    baked: &BakedAquascape,
+    i: usize,
+    founder: u8,
+    polyps: f32,
+    tissue: Cnp,
+    seed: u32,
+) -> Head {
+    let p = &baked.patches;
+    let t = species.traits();
+    let mut h = Head {
+        species,
+        seed,
+        founder,
+        anchor: place(baked, i),
+        normal: [p.norm_x[i], p.norm_y[i], p.norm_z[i]],
+        patch: i,
+        polyps,
+        tissue,
+        symbionts: 1.0,
+        beats: t.pulse.map_or(0.0, |p| p.beats_per_min),
+        open: 1.0,
+        divides_at: 0.0,
+        rng: hash_u32(seed ^ 0x6d2b_79f5),
+    };
+    h.divides_at = t.divides_at[0] + (t.divides_at[1] - t.divides_at[0]) * h.random();
+    h
+}
+
+fn normalize(a: [f32; 3]) -> [f32; 3] {
+    let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
+    [a[0] / l, a[1] / l, a[2] / l]
+}
+
+fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
