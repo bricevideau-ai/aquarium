@@ -8,7 +8,9 @@ use std::f32::consts::TAU;
 
 use reef_kernels::sdf_math::{hash3, hash_f32};
 
-use crate::proc_mesh::{add, cross, dot, lerp, normalize, scale3, smoothstep, sub, ProcMesh};
+use crate::proc_mesh::{
+    add, cross, dot, length, lerp, normalize, scale3, smoothstep, sub, ProcMesh,
+};
 
 /// Parts of a polyp are numbered below this.
 pub const PART_STALK: f32 = 4.0;
@@ -78,6 +80,16 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
             scale3(sub(top, knee), t),
         ))
     };
+    // The stalk bends in one plane: the way square to that plane serves its whole length, so that
+    // the skin does not twist
+    let across = {
+        let c = cross(sub(knee, foot), sub(top, knee));
+        if length(c) > 0.02 * l * l {
+            normalize(c)
+        } else {
+            frame(way(0.5)).0
+        }
+    };
     // Crown: a dome wider than the stalk
     let (crown_r, crown_h) = (shape.crown * r0, 0.95 * r0);
     // Along the profile: up the stalk to s = 0.62, then over the dome
@@ -94,7 +106,8 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
     let point = |s: f32, turn: f32| -> [f32; 3] {
         let (t, r, up) = profile(s);
         let n = way(t);
-        let (u, v) = frame(n);
+        let v = normalize(cross(n, across));
+        let u = cross(v, n);
         let a = turn * TAU;
         // Soft folds that run up the stalk, and lumps
         let folds = 0.035 * (5.0 * a + TAU * rand(1)).sin()
@@ -174,7 +187,30 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proc_mesh::length;
+
+    #[test]
+    fn a_leaning_stalk_is_not_twisted() {
+        for k in 0..12 {
+            let lean = 0.13 * k as f32;
+            let shape = HeadShape {
+                seed: 3 + k,
+                anchor: [0.0; 3],
+                normal: [lean.sin(), lean.cos(), 0.0],
+                axis: normalize([0.25 * lean.sin(), 1.0, 0.1]),
+                radius: 0.006,
+                length: 0.022,
+                crown: 1.45,
+                polyps: 10,
+            };
+            let flat = |p: [f32; 3]| dot(p, shape.normal);
+            let (m, _) = head_mesh(&shape, &flat);
+            // From ring to ring the skin goes on along the stalk, not around it
+            for (i, p) in m.positions.iter().enumerate().take(27 * 16) {
+                let step = length(sub(m.positions[i + 27], *p));
+                assert!(step < 0.0045, "lean {lean}, vertex {i}: {step}");
+            }
+        }
+    }
 
     #[test]
     fn a_head_stands_on_the_rock_under_a_crown_of_polyps() {
