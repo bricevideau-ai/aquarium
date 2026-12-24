@@ -223,7 +223,7 @@ struct Stock {
     cucumbers: Option<usize>,
     shrimps: [Option<usize>; 3],
     corals: [Option<usize>; 3],
-    mats: [Option<usize>; 2],
+    mats: [Option<usize>; 3],
 }
 
 fn run_simulation(
