@@ -7,14 +7,14 @@
 //! default), `CORALS` (colonies of *Stylophora*, `CORAL_CM` high, 3.5 by default), `HYSTRIX` and `MONTIPORA` (colonies of those), `XENIA`
 //! (fragments of pulsing *Xenia*), `BRIAREUM` and `ZOANTHUS` (of those), `TROCHUS`, `CERITH`, `STOMATELLA`,
 //! `COLUMBELLA`, `NASSARIUS` (grown snails), `NORI` (g/day for the snails),
-//! `AMBOINENSIS`, `DEBELIUS`, `WURDEMANNI` (*Lysmata* shrimps).
+//! `AMBOINENSIS`, `DEBELIUS`, `WURDEMANNI` (*Lysmata* shrimps), `FIREFISH`.
 use reef_core::{
     coral::StonySpecies,
     flow::FlowSolveOptions,
     light::LightSolveOptions,
     mat_coral::MatSpecies,
     snapshot::{load_checkpoint, save_checkpoint},
-    ReefWorld, ShrimpSpecies, SnailSpecies, TankConfig,
+    FishSpecies, ReefWorld, ShrimpSpecies, SnailSpecies, TankConfig,
 };
 
 /// Mean of a per-patch field over the sand.
@@ -92,6 +92,11 @@ fn main() {
     for species in ShrimpSpecies::ALL {
         if let Some(n) = env(&format!("{species:?}").to_uppercase()) {
             w.set_shrimps(species, n as usize);
+        }
+    }
+    for species in FishSpecies::ALL {
+        if let Some(n) = env(&format!("{species:?}").to_uppercase()) {
+            w.set_fishes(species, n as usize);
         }
     }
     if let Some(g) = env("NORI") {
@@ -180,6 +185,15 @@ fn main() {
                 "      zoanthus: {} polyps, mean size {:.2}, {:.0} cm2, condition {:.2}, symbionts {:.2}",
                 z.heads, z.polyps / z.heads as f32, z.cover_cm2, z.condition, z.symbionts,
             );
+        }
+        for (q, species) in t.fishes.iter().zip(FishSpecies::ALL) {
+            if q.alive + q.starved as usize > 0 {
+                println!(
+                    "      {}: {} alive, {:.1} mm, {:.2} g, condition {:.2}, {:.3} g eaten, cleaned {} times, {} starved",
+                    species.traits().name, q.alive, q.length_mm, q.fresh_g, q.condition,
+                    q.eaten_g, q.cleanings, q.starved,
+                );
+            }
         }
         for (name, c) in [("hystrix", t.seriatopora), ("montipora", t.montipora)] {
             if c.height_cm > 0.0 {

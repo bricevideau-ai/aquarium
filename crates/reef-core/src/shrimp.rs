@@ -2,7 +2,7 @@
 //! (*L. debelius*) and the peppermint shrimp (*L. wurdemanni*).
 //!
 //! They live on what falls their way: food drifting in the water, detritus, the dead, and now and
-//! then a *Stomatella*. There are no fish in the tank to clean. Food passes through the gut; a
+//! then a *Stomatella*; *L. amboinensis* also picks parasites and slime off fishes. Food passes through the gut; a
 //! shrimp absorbs what it needs, breathes out carbon, excretes the nitrogen and phosphorus it does
 //! not build in and drops the rest. Its shell does not grow: every few weeks, at night, it slips
 //! out of it, stretches, and hardens a new one with lime from the water. The empty shell lies about
@@ -14,6 +14,9 @@
 //!
 //! *L. amboinensis* and *L. debelius* live in pairs. In a larger group the others kill whichever
 //! has just molted, until two are left. *L. wurdemanni* lives in crowds.
+//!
+//! In the viewer a cleaner swims over to a fish that holds still for it, clings to its side and picks
+//! about for a while (how long is assumed).
 //!
 //! Carbon, nitrogen and phosphorus are followed exactly ([`ShrimpState::total`]).
 //!
@@ -36,6 +39,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::chemistry::BulkChemState;
 use crate::ecology::{leave_waste, EcologyState, SnailSpecies};
+use crate::fish::Fish;
+use crate::fish_swim::Station;
 use crate::light::LightFieldCache;
 use crate::macroalga::{Cnp, MacroalgaState};
 use crate::shrimp_swim::{Swim, Water};
@@ -123,6 +128,10 @@ const SWIM_ALONG: f32 = 0.3;
 const SWIM_ROUND: f32 = 0.85;
 /// How soon it flicks away from something that scares it (1/s, assumed).
 const FRIGHTS_PER_S: f32 = 2.0;
+/// How long a cleaner stays on a fish (s, assumed), and over which part of it it roams (body lengths
+/// from the snout).
+const CLEANING_S: [f32; 2] = [14.0, 30.0];
+const ROAMS: [f32; 2] = [0.27, 0.47];
 /// Light (PAR) below which a patch counts as a hideout.
 const DARK_PAR: f32 = 25.0;
 
@@ -206,6 +215,8 @@ pub enum RemainsOf {
     Shrimp(ShrimpSpecies),
     /// A killed snail.
     Snail,
+    /// A dead fish.
+    Fish,
 }
 
 /// Something dead lying about.
@@ -220,6 +231,19 @@ pub struct Remains {
     pub lime_mol: f64,
     /// Age (days).
     pub age: f32,
+}
+
+/// A fish that a shrimp cleans, or swims to for that.
+#[derive(Clone, Copy, Debug)]
+pub struct Client {
+    pub fish: u32,
+    /// Which side of it: 1 = its `x`.
+    pub side: f32,
+    /// It clings to it already; seconds until it leaves.
+    pub on: bool,
+    left_s: f32,
+    /// Runs on as it roams over the fish.
+    clock: f32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -252,6 +276,9 @@ pub struct Shrimp {
     /// Set while the viewer has it swimming. Then `patch_idx` is where it will land.
     #[serde(skip)]
     pub swim: Option<Swim>,
+    /// Set while the viewer has it cleaning a fish.
+    #[serde(skip)]
+    pub client: Option<Client>,
     /// Times the simulation itself has moved it (rather than the viewer).
     walks: u32,
     rng: u32,
@@ -269,6 +296,11 @@ impl Shrimp {
 
     pub fn shell_is_soft(&self) -> bool {
         self.since_molt < SOFT_DAYS
+    }
+
+    /// Whether it cleans fishes now.
+    fn cleans(&self) -> bool {
+        self.species == ShrimpSpecies::Amboinensis && !self.shell_is_soft()
     }
 
     fn mature(&self) -> bool {
@@ -462,6 +494,7 @@ impl ShrimpState {
                 route: Vec::new(),
                 pause_s: 5.0,
                 swim: None,
+                client: None,
                 walks: 0,
                 rng,
             };
@@ -757,6 +790,64 @@ impl ShrimpState {
         });
     }
 
+    /// A dead fish sinks to `patch`.
+    pub(crate) fn lay_out_fish(
+        &mut self,
+        food: Cnp,
+        length_m: f32,
+        patch: usize,
+        nose: [f32; 3],
+        baked: &BakedAquascape,
+    ) {
+        let p = &baked.patches;
+        let normal = [p.norm_x[patch], p.norm_y[patch], p.norm_z[patch]];
+        self.eaten.add(food);
+        self.remains.push(Remains {
+            of: RemainsOf::Fish,
+            patch,
+            normal,
+            heading: tangent(normal, nose),
+            length_m,
+            food,
+            lime_mol: 0.0,
+            age: 0.0,
+        });
+    }
+
+    /// Let a cleaner shrimp, chosen by `pick` (0..1), eat `slime` off a fish. Returns whether there
+    /// is one that can.
+    pub(crate) fn clean(&mut self, slime: Cnp, pick: f32) -> bool {
+        let mut able: Vec<&mut Shrimp> = self.shrimps.iter_mut().filter(|s| s.cleans()).collect();
+        let n = able.len();
+        if n == 0 {
+            return false;
+        }
+        able[((pick * n as f32) as usize).min(n - 1)].swallow(slime, DIGEST_FLESH);
+        self.eaten.add(slime);
+        true
+    }
+
+    /// The water that shrimps swim through.
+    pub(crate) fn water<'a>(&'a self, baked: &'a BakedAquascape) -> Water<'a> {
+        let corals = &self.corals;
+        Water { baked, corals }
+    }
+
+    /// The cleaner shrimps as a fish sees them.
+    pub(crate) fn stations(&self) -> Vec<Station> {
+        self.shrimps
+            .iter()
+            .filter(|s| s.species == ShrimpSpecies::Amboinensis)
+            .map(|s| Station {
+                id: s.id,
+                pos: s.pos,
+                normal: s.normal,
+                free: s.cleans() && s.swim.is_none() && s.client.is_none(),
+                on: s.client.filter(|c| c.on).map(|c| c.fish),
+            })
+            .collect()
+    }
+
     /// What lies dead falls apart.
     fn rot(&mut self, tank: &mut Haunt, days: f32, flux: &mut [f32]) {
         let nb = tank.chem.bulk_dims.len();
@@ -808,6 +899,7 @@ impl ShrimpState {
             self.feed_here(s, tank, (dt_s / 20.0).min(1.0));
             return;
         }
+        s.client = None;
         // It ends the step at rest if it is mostly resting
         if s.swim.take().is_some() || (s.route.is_empty() && adrift(s, tank.baked)) {
             s.stand_on(s.patch_idx, tank.baked);
@@ -1059,6 +1151,7 @@ impl ShrimpState {
         ecology: &EcologyState,
         light_mult: f32,
         urchins: &[Urchin],
+        fishes: &[Fish],
         dt_real_s: f32,
     ) {
         let dt = dt_real_s.clamp(0.0, 0.08);
@@ -1072,13 +1165,19 @@ impl ShrimpState {
             corals: &self.corals,
         };
         for s in &mut shrimps {
+            if self.tend(s, &water, fishes, dt) {
+                continue;
+            }
             if let Some(mut swim) = s.swim.take() {
                 let flicking = swim.flicking();
                 let len = s.length_m;
                 if swim.advance(&mut s.pos, &mut s.normal, &mut s.heading, len, dt) {
                     s.swim = Some(swim);
                 } else if flicking {
+                    s.client = None;
                     self.swim_down(s, &water);
+                } else if let Some(c) = &mut s.client {
+                    c.on = true;
                 } else {
                     let p = &baked.patches;
                     let i = s.patch_idx;
@@ -1153,6 +1252,76 @@ impl ShrimpState {
             }
         }
         self.shrimps = shrimps;
+    }
+
+    /// What a cleaner does with a fish that holds still for it: swim over, cling to its side and
+    /// roam over it, and swim back. Returns whether that took care of its motion.
+    fn tend(&self, s: &mut Shrimp, water: &Water, fishes: &[Fish], dt: f32) -> bool {
+        let Some(c) = s.client else {
+            let asks = fishes.iter().find(|f| f.asks() == Some(s.id));
+            let Some(f) = asks.filter(|_| s.swim.is_none() && s.cleans()) else {
+                return false;
+            };
+            // It takes a moment to make up its mind
+            if s.random() > 1.0 - (-0.6 * dt).exp() {
+                return false;
+            }
+            // The near flank, or else the other
+            let near = f.side_towards(s.pos);
+            for side in [near, -near] {
+                let (to, normal, _) = f.holdfast(ROAMS[0], side);
+                // Square to its skin, or else straight at it, the way the fish chose its place by
+                let straight = normalize(std::array::from_fn(|k| s.pos[k] - to[k]));
+                let course = |landing| water.course(s.pos, s.normal, to, landing);
+                let Some(swim) = course(normal).or_else(|| course(straight)) else {
+                    continue;
+                };
+                s.route.clear();
+                s.swim = Some(swim);
+                s.client = Some(Client {
+                    fish: f.id,
+                    side,
+                    on: false,
+                    left_s: CLEANING_S[0] + (CLEANING_S[1] - CLEANING_S[0]) * s.random(),
+                    clock: 0.0,
+                });
+                return true;
+            }
+            return false;
+        };
+        let fish = fishes.iter().find(|f| f.id == c.fish);
+        let still = fish.filter(|f| f.asks() == Some(s.id));
+        let Some(f) = still.filter(|_| c.left_s > 0.0) else {
+            // Done, or it has swum off: back to where it came from
+            s.client = None;
+            self.swim_down(s, water);
+            return true;
+        };
+        if !c.on {
+            return false;
+        }
+        // Slowly to and fro along the flank
+        let clock = c.clock + dt;
+        let pass = 0.5 - 0.5 * (0.30 * clock).cos();
+        let (to, normal, along) = f.holdfast(ROAMS[0] + (ROAMS[1] - ROAMS[0]) * pass, c.side);
+        let ease = 1.0 - (-5.0 * dt).exp();
+        s.pos = std::array::from_fn(|k| s.pos[k] + (to[k] - s.pos[k]) * ease);
+        s.normal = normalize(std::array::from_fn(|k| {
+            s.normal[k] + (normal[k] - s.normal[k]) * ease
+        }));
+        // Whichever way along the fish it came
+        let facing: f32 = (0..3).map(|k| along[k] * s.heading[k]).sum();
+        let way = along.map(|x| if facing < 0.0 { -x } else { x });
+        s.heading = tangent(
+            s.normal,
+            std::array::from_fn(|k| s.heading[k] + (way[k] - s.heading[k]) * 0.5 * ease),
+        );
+        s.client = Some(Client {
+            clock,
+            left_s: c.left_s - dt,
+            ..c
+        });
+        true
     }
 
     /// Give shrimp `k` a fright from `from`: it flicks away backwards.
@@ -1236,6 +1405,7 @@ impl ShrimpState {
                 s.route = f.route.clone();
                 s.pause_s = f.pause_s;
                 s.swim = f.swim.clone();
+                s.client = f.client;
                 s.rng = f.rng;
             }
         }
@@ -1248,6 +1418,7 @@ fn adrift(s: &Shrimp, baked: &BakedAquascape) -> bool {
 }
 
 fn startle(s: &mut Shrimp, water: &Water, from: [f32; 3]) {
+    s.client = None;
     let home = at(water.baked, s.home);
     s.swim = Some(water.flick(s.pos, s.normal, s.heading, from, home));
     s.route.clear();

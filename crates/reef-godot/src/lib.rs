@@ -11,8 +11,8 @@ use reef_core::coral::StonySpecies;
 use reef_core::mat_coral::MatSpecies;
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
 use reef_core::{
-    FlowSolveOptions, GlassAlgaePolicy, LightSolveOptions, PanePolicy, ReefWorld, ShrimpSpecies,
-    SnailSpecies, TankConfig, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE,
+    FishSpecies, FlowSolveOptions, GlassAlgaePolicy, LightSolveOptions, PanePolicy, ReefWorld,
+    ShrimpSpecies, SnailSpecies, TankConfig, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE,
 };
 use reef_kernels::chem::{SP_H2S, SP_NO3, SP_O2};
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
@@ -23,6 +23,7 @@ use reef_vis::{build_field_registry, export_vtk_bundle};
 
 mod coralvis;
 mod cucumbervis;
+mod fishvis;
 mod matvis;
 mod plantvis;
 mod procvis;
@@ -57,6 +58,7 @@ pub struct ReefController {
     visual_rock: Option<std::sync::Arc<procvis::VisualRock>>,
     snail_drapes: snaildrape::Drapes,
     troupe: shrimpvis::Troupe,
+    school: fishvis::School,
     visual_rock_rx: Option<std::sync::mpsc::Receiver<procvis::VisualRock>>,
 }
 
@@ -71,6 +73,7 @@ impl INode for ReefController {
             visual_rock: None,
             snail_drapes: snaildrape::Drapes::default(),
             troupe: shrimpvis::Troupe::default(),
+            school: fishvis::School::default(),
             visual_rock_rx: None,
         }
     }
@@ -259,6 +262,42 @@ impl ReefController {
     #[func]
     fn build_shrimp_mesh() -> Gd<ArrayMesh> {
         shrimpvis::mesh()
+    }
+
+    /// Put fishes in (0 = firefish), or take the largest out, until there are `count`.
+    #[func]
+    fn set_fishes(&mut self, species: i64, count: i32) -> GString {
+        if self.sim.view.is_none() {
+            return "No tank initialized".into();
+        }
+        if let Some(&s) = FishSpecies::ALL.get(species as usize) {
+            self.sim.tweak(Tweak::Fishes(s, count.max(0) as usize));
+        }
+        self.get_telemetry()
+    }
+
+    /// Move the rigs of the fishes on by `delta` seconds: see `School::poses`.
+    #[func]
+    fn fish_poses(&mut self, delta: f32) -> VarArray {
+        self.school.poses(self.sim.view.as_ref(), delta)
+    }
+
+    /// Give fish `k` a fright, or (`clean`) send it to a cleaner shrimp.
+    #[func]
+    fn prompt_fish(&mut self, k: i64, clean: bool) {
+        if let Some(w) = self.sim.view.as_mut() {
+            if clean {
+                w.fishes.seek_cleaner(k as usize);
+            } else {
+                w.fishes.startle(k as usize);
+            }
+        }
+    }
+
+    /// Body (surface 0) and fins (surface 1) of a firefish, moved by the bones from `fish_poses`.
+    #[func]
+    fn build_fish_mesh() -> Gd<ArrayMesh> {
+        fishvis::mesh()
     }
 
     /// Move the shrimps on by `delta` seconds: see `Troupe::poses`.
@@ -667,6 +706,7 @@ impl ReefController {
             snails: Vec::new(),
             urchins: Vec::new(),
             shrimps: Vec::new(),
+            fishes: Vec::new(),
         });
         true
     }
@@ -768,7 +808,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `nori_g_per_day`, `snails` (living ones per species), `urchins`, `cucumbers`, `shrimps` (per species), `corals`, `mat_corals` (fragments per species), `zoanthus_mixed`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
+    /// `feed_g_per_day`, `nori_g_per_day`, `snails` (living ones per species), `urchins`, `cucumbers`, `shrimps` and `fishes` (per species), `corals`, `mat_corals` (fragments per species), `zoanthus_mixed`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -819,6 +859,11 @@ impl ReefController {
             .map(|s| world.shrimps.count(*s) as i32)
             .collect();
         d.set("shrimps", &shrimps);
+        let fishes: PackedInt32Array = FishSpecies::ALL
+            .iter()
+            .map(|s| world.fishes.count(*s) as i32)
+            .collect();
+        d.set("fishes", &fishes);
         d.set("cucumbers", world.config.cleanup_crew.cucumber_count as i64);
         d.set(
             "wavebox_mm",
@@ -2594,6 +2639,25 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
             )
         })
         .collect();
+    let fishes: String = wt
+        .fishes
+        .iter()
+        .zip(FishSpecies::ALL)
+        .filter(|(q, _)| q.alive + q.starved as usize > 0)
+        .map(|(q, s)| {
+            format!(
+                "\n{}: {}, largest {:.0} mm, {:.1} g, condition {:.0}% | {:.2} g eaten, cleaned {} times, {} starved",
+                s.traits().name,
+                q.alive,
+                q.length_mm,
+                q.fresh_g,
+                q.condition * 100.0,
+                q.eaten_g,
+                q.cleanings,
+                q.starved,
+            )
+        })
+        .collect();
     let s = format!(
         "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}{}{}{}{}{}{}{}{}",
         t.sim_time_s / 86_400.0,
@@ -2628,6 +2692,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         urchins,
         cucumbers,
         shrimps,
+        fishes,
         corals,
         xenia,
         briareum,

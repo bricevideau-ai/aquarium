@@ -20,6 +20,7 @@ use std::thread::JoinHandle;
 use crate::config::{PanePolicy, TankConfig};
 use crate::coral::StonySpecies;
 use crate::ecology::{SnailAgent, SnailSpecies};
+use crate::fish::{Fish, FishSpecies};
 use crate::flow::FlowSolveOptions;
 use crate::light::LightSolveOptions;
 use crate::mat_coral::MatSpecies;
@@ -45,6 +46,8 @@ pub enum Tweak {
     Cucumbers(usize),
     /// Number of shrimps of a species.
     Shrimps(ShrimpSpecies, usize),
+    /// Number of fishes of a species.
+    Fishes(FishSpecies, usize),
     /// Number of colonies of a stony coral.
     StonyCoral(StonySpecies, usize),
     /// Number of fragments of a mat coral, with all that has grown from them.
@@ -65,6 +68,7 @@ impl Tweak {
             Tweak::Urchins(n) => world.set_urchins(n),
             Tweak::Cucumbers(n) => world.set_cucumbers(n),
             Tweak::Shrimps(species, n) => world.set_shrimps(species, n),
+            Tweak::Fishes(species, n) => world.set_fishes(species, n),
             Tweak::StonyCoral(species, n) => world.set_stony_coral(species, n),
             Tweak::MatCoral(species, n) => world.set_mat_coral(species, n),
             Tweak::ZoanthusMixed(on) => world.config.mat_corals.zoanthus_mixed = on,
@@ -90,14 +94,15 @@ pub enum Job {
         light_opts: LightSolveOptions,
         start_hour_of_day: f32,
     },
-    /// Step `steps` times by `step_s` seconds. `snails`, `urchins` and `shrimps` carry the front-end's
-    /// visual motion so it continues in the simulated world.
+    /// Step `steps` times by `step_s` seconds. `snails`, `urchins`, `shrimps` and `fishes` carry the
+    /// front-end's visual motion so it continues in the simulated world.
     Advance {
         steps: u32,
         step_s: f32,
         snails: Vec<SnailAgent>,
         urchins: Vec<Urchin>,
         shrimps: Vec<Shrimp>,
+        fishes: Vec<Fish>,
     },
     /// Fast-forward with [`ReefWorld::MACRO_STEP_S`] steps.
     AdvanceDays(f32),
@@ -371,6 +376,7 @@ fn run_job(
             snails,
             urchins,
             shrimps,
+            fishes,
         } => {
             result.kind = JobKind::Advanced;
             match world.as_mut() {
@@ -378,6 +384,7 @@ fn run_job(
                     w.ecology.adopt_snail_motion(&snails);
                     w.urchins.adopt_motion(&urchins);
                     w.shrimps.adopt_motion(&shrimps);
+                    w.fishes.adopt_motion(&fishes);
                     run_steps(w, steps, step_s.max(0.1), &mut result);
                 }
                 None => result.error = no_tank(),
@@ -461,6 +468,7 @@ impl SimSession {
                 snails,
                 urchins,
                 shrimps,
+                fishes,
                 ..
             },
             Some(view),
@@ -468,6 +476,7 @@ impl SimSession {
         {
             *urchins = view.urchins.urchins.clone();
             *shrimps = view.shrimps.shrimps.clone();
+            *fishes = view.fishes.fishes.clone();
             *snails = view.ecology.snails.clone();
         }
         let resets = matches!(job, Job::Build { .. } | Job::Load(_));
@@ -521,6 +530,7 @@ impl SimSession {
             // They have walked on since the job was handed in, too fast to be set back
             if let (JobKind::Advanced, Some(old)) = (r.kind, &self.view) {
                 w.shrimps.adopt_motion(&old.shrimps.shrimps);
+                w.fishes.adopt_motion(&old.fishes.fishes);
             }
             self.view = Some(*w);
         }
