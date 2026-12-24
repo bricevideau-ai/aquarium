@@ -8,6 +8,8 @@ pub mod coral;
 pub mod coral_sheet;
 pub mod cucumber;
 pub mod ecology;
+pub mod fish;
+pub mod fish_swim;
 pub mod flow;
 pub mod light;
 pub mod macroalga;
@@ -31,6 +33,7 @@ pub use config::{
     PhotoperiodConfig, PumpConfig, PumpSchedule, TankConfig, ThermalEvapConfig, WaterLevelMode,
 };
 pub use ecology::{EcologyState, EcologyTelemetry, SnailAgent, SnailSpecies};
+pub use fish::{Fish, FishSpecies, FishState, FishTelemetry};
 pub use flow::{
     live_flow_setup, solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions, LiveFlowSetup,
 };

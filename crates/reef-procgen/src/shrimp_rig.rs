@@ -5,6 +5,7 @@ use crate::proc_mesh::{
     add, cross, dot, length, lerp, lerp3, mat_mul, mat_vec, normalize, rot_x, rot_y, rot_z, scale3,
     smoothstep, sub,
 };
+use crate::rigid::{transpose, Bone, M3};
 use crate::shrimp::{
     jaw_joints, leg_joints, swimmeret, tail_joint, whip, BONES, JAW_BONES, LEGS, LEG_BONES, LINKS,
     SWIM_BONES, TAIL_BONES, WHIPS, WHIP_BONES,
@@ -12,7 +13,6 @@ use crate::shrimp::{
 use std::f32::consts::{PI, TAU};
 
 type V3 = [f32; 3];
-type M3 = [[f32; 3]; 3];
 
 /// Height of the bases of the legs over the ground, in body lengths.
 const STAND: f32 = 0.145;
@@ -52,58 +52,6 @@ struct Foot {
     to: V3,
     /// Part of the step done; 1 = standing.
     step: f32,
-}
-
-/// Rigid motion of one bone: `x -> turn * (length * x) + shift`.
-#[derive(Clone, Copy)]
-struct Bone {
-    turn: M3,
-    shift: V3,
-}
-
-impl Bone {
-    fn at(&self, x: V3, len: f32) -> V3 {
-        add(mat_vec(self.turn, scale3(x, len)), self.shift)
-    }
-
-    /// This bone turned by `r` about its rest point `joint`.
-    fn bent(&self, r: M3, joint: V3, len: f32) -> Bone {
-        let held = sub(joint, mat_vec(r, joint));
-        Bone {
-            turn: mat_mul(self.turn, r),
-            shift: self.at(held, len),
-        }
-    }
-
-    /// Quaternion (x, y, z, w) and shift.
-    fn packed(&self) -> [f32; 8] {
-        let q = quat(self.turn);
-        let s = self.shift;
-        [q[0], q[1], q[2], q[3], s[0], s[1], s[2], 0.0]
-    }
-}
-
-fn quat(m: M3) -> [f32; 4] {
-    let t = [m[0][0], m[1][1], m[2][2]];
-    let w = 1.0 + t[0] + t[1] + t[2];
-    let q = if w > 1.0 {
-        [m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1], w]
-    } else if t[0] >= t[1] && t[0] >= t[2] {
-        let x = 1.0 + t[0] - t[1] - t[2];
-        [x, m[0][1] + m[1][0], m[0][2] + m[2][0], m[2][1] - m[1][2]]
-    } else if t[1] >= t[2] {
-        let y = 1.0 + t[1] - t[0] - t[2];
-        [m[0][1] + m[1][0], y, m[1][2] + m[2][1], m[0][2] - m[2][0]]
-    } else {
-        let z = 1.0 + t[2] - t[0] - t[1];
-        [m[0][2] + m[2][0], m[1][2] + m[2][1], z, m[1][0] - m[0][1]]
-    };
-    let l = q.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-9);
-    q.map(|v| v / l)
-}
-
-fn transpose(m: M3) -> M3 {
-    std::array::from_fn(|i| std::array::from_fn(|j| m[j][i]))
 }
 
 /// Columns: `dir`, and `side` made square to it.

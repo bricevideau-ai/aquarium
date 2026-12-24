@@ -59,6 +59,7 @@ fn worker_matches_direct_stepping_and_keeps_tweaks() {
         snails: Vec::new(),
         urchins: Vec::new(),
         shrimps: Vec::new(),
+        fishes: Vec::new(),
     });
     // A tweak sent while the job runs must survive the reply.
     s.tweak(Tweak::Snails(SnailSpecies::Trochus, 2));
