@@ -464,7 +464,7 @@ const MUSHROOM: Traits = Traits {
     daughter: 0.45,
     fewest: 0.4,
     piece: 1.5,
-    most_fragments: 4,
+    most_fragments: 8,
     fragment: 1,
     spacing_m: [0.024, 0.044],
     packs: false,

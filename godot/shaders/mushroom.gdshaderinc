@@ -17,8 +17,67 @@ instance uniform vec3 rim_tone : source_color = vec3(0.5, 0.3, 0.5);
 instance uniform vec3 skin_tone : source_color = vec3(0.2, 0.2, 0.1);
 // What its proteins give off (red, green, blue)
 instance uniform vec3 proteins = vec3(0.0, 0.3, 0.1);
+// A second colour, where it lies, and what it gives off. `pattern` = (share of the disc 0..1, size of
+// a patch in mm, kind, radius in mm of the bubbles that tentacles in it swell to, or 0). Kinds:
+// 0 ragged blotches, 1 cells between a net of the first colour, 2 one side of the disc,
+// 3 single tentacles, in clumps, 4 a ring from the mouth out to `share` of the radius
+instance uniform vec3 second_tone : source_color = vec3(0.5, 0.5, 0.5);
+instance uniform vec4 pattern = vec4(0.0);
+instance uniform vec3 second_proteins = vec3(0.0);
 
 varying float v_lip;
+// Where it is on the open disc at rest, so that patterns do not swim with the current
+varying vec3 v_rest;
+// 1 = a tentacle swollen to a bubble
+varying float v_bubble;
+
+// Distance to the nearest wall between cells one unit wide
+float cell_wall(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	float first = 8.0;
+	float next = 8.0;
+	for (int k = 0; k < 27; k++) {
+		vec3 g = vec3(float(k % 3), float((k / 3) % 3), float(k / 9)) - 1.0;
+		vec3 c = i + g;
+		vec3 d = g + vec3(hash31(c), hash31(c + 17.3), hash31(c + 41.9)) - f;
+		float l = dot(d, d);
+		next = min(next, max(l, first));
+		first = min(first, l);
+	}
+	return sqrt(next) - sqrt(first);
+}
+
+// How much of the second colour is at `p` (at rest, m), `f` of the way to the rim; `one` is the
+// random number of a tentacle, or negative for the skin
+float second_at(vec3 p, float f, float one) {
+	if (pattern.x <= 0.0) {
+		return 0.0;
+	}
+	vec3 q = p * 1000.0 / pattern.y;
+	vec3 fine = p * 1000.0;
+	int kind = int(pattern.z + 0.5);
+	float level = mix(0.80, 0.20, pattern.x);
+	if (kind == 0) {
+		float n = 0.62 * noise3(q) + 0.24 * noise3(q * 2.7) + 0.14 * noise3(q * 6.1);
+		return smoothstep(level - 0.012, level + 0.012, n);
+	}
+	if (kind == 1) {
+		vec3 bent = q + 0.35 * vec3(noise3(q * 2.1), noise3(q * 2.1 + 9.0), noise3(q * 2.1 + 23.0));
+		float net = mix(0.02, 0.34, noise3(q * 0.7)) * 2.0 * (1.0 - pattern.x);
+		return smoothstep(net, net + 0.05, cell_wall(bent));
+	}
+	if (kind == 2) {
+		float turn = TAU * hash31(floor(anchor * 1000.0));
+		vec3 side = normalize(cross(stem, vec3(cos(turn), 0.31, sin(turn))));
+		float across = dot(p - anchor - stem, side) / disc + 0.35 * (noise3(q) - 0.5);
+		return smoothstep(-0.02, 0.02, across + 2.0 * pattern.x - 1.0);
+	}
+	if (kind == 3) {
+		return one < 0.0 ? 0.0 : step(1.0 - pattern.x, 0.55 * fract(one * 57.3) + 0.45 * smoothstep(0.25, 0.75, noise3(q)));
+	}
+	return 1.0 - smoothstep(-0.10, 0.10, f - pattern.x + 0.30 * (noise3(q) - 0.5) + 0.05 * (noise3(fine) - 0.5));
+}
 
 // Where a point of the open disc is now
 vec3 moved(vec3 p, vec3 u) {
@@ -54,11 +113,13 @@ void vertex() {
 	vec3 n;
 	v_open = ease;
 	v_lip = 0.0;
+	v_bubble = 0.0;
 	if (UV.x > 3.5) {
 		w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 		v_seat = vec4(0.5, UV.y, 1.0, 0.5);
 		v_lip = UV2.y;
+		v_rest = w;
 		if (UV.x > 4.5) {
 			// Two short ways along the skin turn with it
 			vec3 a = normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
@@ -70,6 +131,7 @@ void vertex() {
 	} else {
 		v_seat = INSTANCE_CUSTOM;
 		vec3 seat = MODEL_MATRIX[3].xyz;
+		v_rest = seat;
 		float mm = length(MODEL_MATRIX[1].xyz);
 		vec3 a = MODEL_MATRIX[0].xyz / mm;
 		vec3 b = MODEL_MATRIX[2].xyz / mm;
@@ -86,6 +148,20 @@ void vertex() {
 		}
 		q.y *= (0.60 + 0.70 * v_seat.w) * mix(0.45, 1.0, ease) * (v_seat.y > 0.98 ? 0.62 : 1.0);
 		q.xz *= v_seat.y > 0.98 ? 0.72 : 1.0;
+		// A few of those in the second colour swell to bubbles that hide the rest
+		if (pattern.w > 0.0 && UV2.y <= 0.0 && fract(v_seat.x * 91.7) < 0.17
+				&& v_seat.y < 0.93 && second_at(seat, v_seat.y, v_seat.x) > 0.5) {
+			float size = pattern.w * (0.55 + 0.75 * v_seat.w) * mix(0.5, 1.0, ease) / (mm * 1000.0);
+			vec2 round_it = VERTEX.xz / max(length(VERTEX.xz), 1e-5);
+			float up_it = PI * clamp(UV.y, 0.0, 1.0);
+			m = vec3(round_it.x * sin(up_it), -cos(up_it), round_it.y * sin(up_it));
+			if (length(VERTEX.xz) < 1e-5) {
+				m = vec3(0.0, UV.y > 0.5 ? 1.0 : -1.0, 0.0);
+			}
+			// Pear shaped, no two alike
+			q = size * (m * vec3(0.90, 0.95 + 0.35 * v_seat.w, 0.90) * mix(0.72, 1.0, up_it / PI) + vec3(0.0, 0.85, 0.0));
+			v_bubble = 1.0;
+		}
 #endif
 #ifdef BEADS
 		// Those at the rim are longer and slimmer
@@ -101,7 +177,7 @@ void vertex() {
 		n = normalize(a2 * m.x + up * m.y + b2 * m.z);
 #ifndef WARTS
 		// It curls a little its own way and leans with the current
-		float high = max(q.y, 0.0);
+		float high = v_bubble > 0.5 ? 0.6 : max(q.y, 0.0);
 		float curl = TAU * v_seat.x;
 		vec3 aside = a2 * cos(curl) + b2 * sin(curl);
 		vec3 across = u - up * dot(u, up);
@@ -129,7 +205,7 @@ void fragment() {
 	int part = int(UV.x + 0.5);
 	float algae = clamp(health.x, 0.0, 1.1);
 	vec3 brown = vec3(0.13, 0.085, 0.040);
-	vec3 lp = v_world_pos * 1000.0;
+	vec3 lp = (part < 4 ? v_world_pos : v_rest) * 1000.0;
 	vec3 col;
 	float thin = 0.35;
 	float bump = 0.0;
@@ -137,6 +213,7 @@ void fragment() {
 	float ao = 1.0;
 	float rough = 0.42;
 	float glow = 1.0;
+	float second = 0.0;
 	if (part == 4) {
 		// Column: smooth, paler than the disc
 		col = mix(mix(skin_tone, tone, 0.25), vec3(0.34, 0.26, 0.22), 0.45) * (0.85 + 0.3 * noise3(lp * 0.8));
@@ -155,6 +232,8 @@ void fragment() {
 		float patchy = noise3(lp * 0.16) - 0.5;
 		vec3 base = mix(centre_tone, tone, smoothstep(0.12, 0.50, f + 0.22 * patchy));
 		base = mix(base, rim_tone, smoothstep(0.93, 1.0, f + 0.04 * patchy));
+		second = second_at(v_rest, f, stub ? v_seat.x : -1.0);
+		base = mix(base, second_tone, second);
 		if (stub) {
 			// Each has its own share of algae and pigment
 			col = mix(base, vec3(dot(base, vec3(0.35, 0.50, 0.15))), 0.28 * fract(v_seat.x * 31.7));
@@ -176,9 +255,19 @@ void fragment() {
 			ao = mix(0.40, 1.0, smoothstep(0.0, 0.8, UV.y));
 			thin = 0.6;
 			glow = 0.45;
+			if (v_bubble > 0.5) {
+				// Taut skin with paler streaks up the sides; a few have hardly any of the colour
+				float pale = smoothstep(0.62, 0.95, fract(v_seat.x * 23.1));
+				col = mix(base, 0.5 * tone + vec3(0.20, 0.20, 0.16), 0.75 * pale);
+				col *= 0.55 + 0.30 * v_seat.w + 0.35 * noise3(lp * 0.7);
+				col = mix(col, col * 0.75 + vec3(0.20, 0.17, 0.10), 0.35 * noise3(lp * vec3(1.6, 0.5, 1.6)));
+				ao = mix(0.45, 1.0, smoothstep(0.05, 0.6, UV.y));
+				rough = 0.40;
+				thin = 0.7;
+			}
 #endif
 #ifdef WARTS
-			col = mix(col, rim_tone, 0.35 * smoothstep(0.4, 1.0, UV.y));
+			col = mix(col, rim_tone, 0.35 * smoothstep(0.4, 1.0, UV.y) * (1.0 - second));
 			ao = mix(0.75, 1.0, UV.y);
 #endif
 		} else {
@@ -201,7 +290,7 @@ void fragment() {
 			bump = ridge + 0.6 * grain;
 			bump_mm = 0.22;
 			col *= 0.82 + 0.22 * ridge + 0.14 * grain;
-			col = mix(col, rim_tone, 0.7 * smoothstep(0.955, 0.99, f));
+			col = mix(col, rim_tone, 0.7 * smoothstep(0.955, 0.99, f) * (1.0 - second));
 #else
 			bump = noise3(lp * 1.4);
 			bump_mm = 0.12;
@@ -239,6 +328,6 @@ void fragment() {
 	ROUGHNESS = rough;
 	SPECULAR = 0.40;
 	BACKLIGHT = thin * col * 1.6;
-	v_glow = glow * ao * proteins + algae * vec3(0.018, 0.0, 0.0004);
+	v_glow = glow * ao * mix(proteins, second_proteins, second) + algae * vec3(0.018, 0.0, 0.0004);
 	EMISSION = col * ao * 0.02 * light_intensity;
 }

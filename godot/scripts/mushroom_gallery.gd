@@ -1,19 +1,20 @@
 extends Node3D
 ## Close-up gallery of the mushroom corals, for judging them without building a tank: a row for
-## each species (Discosoma, Rhodactis, Ricordea) with its four strains. Run the scene directly;
+## each species (Discosoma, Rhodactis, Ricordea) with its strains, four abreast. Run the scene directly;
 ## user args:
 ##   --screenshot <png>   save a frame and quit
 ##   --view <0..3>        0 = all, 1..3 = one species
-##   --one <0..3>         close to one strain of the species in view
+##   --one <0..7>         close to one strain of the species in view
 ##   --height <deg>       lift the camera
 ##   --ease <0..1>        how far they are open
 
 const SPECIES: Array = [
-	[3, "discosoma", MushroomLook.DISCOSOMA, [0.046, 0.040, 0.030, 0.046]],
-	[4, "rhodactis", MushroomLook.RHODACTIS, [0.064, 0.050, 0.058, 0.036]],
-	[5, "ricordea", MushroomLook.RICORDEA, [0.048, 0.040, 0.054, 0.032]],
+	[3, "discosoma", MushroomLook.DISCOSOMA, [0.046, 0.040, 0.046, 0.050, 0.048, 0.030, 0.046, 0.050]],
+	[4, "rhodactis", MushroomLook.RHODACTIS, [0.064, 0.056, 0.058, 0.064, 0.036, 0.060, 0.050, 0.058]],
+	[5, "ricordea", MushroomLook.RICORDEA, [0.048, 0.040, 0.054, 0.032, 0.046, 0.052, 0.036, 0.050]],
 ]
 const APART := 0.068
+const DEEP := 0.072
 
 var _shot := ""
 var _frame := 0
@@ -72,7 +73,7 @@ func _ready() -> void:
 			continue
 		var mat := ShaderMaterial.new()
 		mat.shader = load("res://shaders/%s.gdshader" % SPECIES[row][1])
-		for k in 4:
+		for k in SPECIES[row][2].size():
 			var at := _place(row, k)
 			var d: Dictionary = ReefController.build_mushroom_sample(
 					SPECIES[row][0], at, SPECIES[row][3][k], 2 if k == 2 and row > 0 else 1, 11 + 7 * k + 31 * row)
@@ -94,10 +95,10 @@ func _ready() -> void:
 	cam.near = 0.005
 	add_child(cam)
 	var target := Vector3(0, 0.005, 0)
-	var away := 0.62
+	var away := 0.95
 	if view > 0:
-		target += Vector3(0, 0, _place(view - 1, 0).z)
-		away = 0.36
+		target += Vector3(0, 0, _place(view - 1, 0).z + 0.5 * DEEP)
+		away = 0.44
 		if one >= 0:
 			target = _place(view - 1, one) + Vector3(0, 0.008, 0)
 			away = 0.13
@@ -105,7 +106,7 @@ func _ready() -> void:
 	cam.look_at_from_position(target + dir * away, target)
 
 func _place(row: int, k: int) -> Vector3:
-	return Vector3((k - 1.5) * APART, 0, (row - 1) * 0.074)
+	return Vector3((k % 4 - 1.5) * APART, 0, (2 * row + k / 4 - 2.5) * DEEP)
 
 func _process(_delta: float) -> void:
 	_frame += 1
