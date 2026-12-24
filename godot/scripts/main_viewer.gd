@@ -1037,13 +1037,7 @@ func _setup_stomatella_row() -> void:
 			telem_label.text = controller.set_snails(k, int(v))
 			_place_snails())
 
-	var sheet := QuadMesh.new()
-	sheet.size = Vector2(0.05, 0.035)
-	sheet.subdivide_width = 12
-	sheet.subdivide_depth = 8
-	sheet.orientation = PlaneMesh.FACE_Y
 	_nori_instance = MeshInstance3D.new()
-	_nori_instance.mesh = sheet
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/nori.gdshader")
 	_nori_instance.material_override = mat
@@ -1061,7 +1055,10 @@ func _place_snails() -> void:
 	var nori: Vector4 = controller.nori_sheet()
 	var put_in := maxf(_nori_spin.value, 0.001)
 	_nori_instance.visible = nori.w > 0.0005
-	_nori_instance.position = Vector3(nori.x, nori.y + 0.006, nori.z)
+	var at := Vector3(nori.x, nori.y, nori.z)
+	if _nori_instance.visible and (_nori_instance.mesh == null or _nori_instance.position != at):
+		_nori_instance.position = at
+		_nori_instance.mesh = controller.build_nori_mesh()
 	(_nori_instance.material_override as ShaderMaterial).set_shader_parameter("left", clampf(nori.w / put_in, 0.0, 1.0))
 
 ## Snails breed and die: show how many there are now, unless a number is being typed.

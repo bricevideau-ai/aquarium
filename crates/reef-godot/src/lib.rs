@@ -431,6 +431,19 @@ impl ReefController {
         self.sim.view.as_ref().and_then(left).unwrap_or_default()
     }
 
+    /// The sheet of nori as it lies on the rock where `nori_sheet` says.
+    #[func]
+    fn build_nori_mesh(&self) -> Gd<ArrayMesh> {
+        let at = self.nori_sheet();
+        match &self.sim.view {
+            Some(w) => {
+                let field = &w.baked.field;
+                procvis::nori_mesh(|p| field.eval_rock_sdf(p), [at.x, at.y, at.z])
+            }
+            None => ArrayMesh::new_gd(),
+        }
+    }
+
     /// Update per-instance `INSTANCE_CUSTOM` `(diatom, turf, cyano, detritus_norm)` on the
     /// 3D coral-rubble pebbles so they reflect live Phase 3 benthic films and clean snail trails.
     #[func]

@@ -1584,7 +1584,7 @@ fn pick_next_snail_patch(
 
         // 3. Soft personal-space repulsion so multiple snails fan out across separate algae patches
         // They put up with company at a feast, such as a sheet of nori
-        let elbow_room = if scent[nb_i] > 0.8 { 0.08 } else { 0.45 };
+        let elbow_room = if scent[nb_i] > 1.01 { 0.08 } else { 0.45 };
         let mut crowd_pen = 0.0_f32;
         for &(op, oid) in other_snails {
             if oid == snail_id {

@@ -17,9 +17,9 @@ float noise2(vec2 x) {
 }
 
 void vertex() {
-	// Held in the middle, the ends lift in the current
-	float out_x = abs(UV.x - 0.5) * 2.0;
-	VERTEX.y += out_x * out_x * 0.007 * (1.0 + 0.35 * sin(TIME * 1.7 + UV.x * 7.0)) + noise2(UV * 6.0) * 0.002;
+	// It lies on the rock; the rim lifts and falls in the current
+	float rim = max(abs(UV.x - 0.5), abs(UV.y - 0.5)) * 2.0;
+	VERTEX.y += rim * rim * rim * 0.0025 * (1.0 + 0.6 * sin(TIME * 1.7 + UV.x * 7.0 + UV.y * 3.0));
 }
 
 void fragment() {
@@ -28,7 +28,8 @@ void fragment() {
 		discard;
 	}
 	float grain = noise2(UV * vec2(90.0, 60.0));
-	ALBEDO = mix(vec3(0.012, 0.030, 0.012), vec3(0.045, 0.065, 0.022), grain);
-	ROUGHNESS = 0.45;
-	BACKLIGHT = vec3(0.05, 0.10, 0.03);
+	ALBEDO = mix(vec3(0.010, 0.020, 0.008), vec3(0.040, 0.050, 0.016), grain);
+	ROUGHNESS = 0.75;
+	SPECULAR = 0.25;
+	BACKLIGHT = vec3(0.025, 0.045, 0.010);
 }

@@ -99,6 +99,74 @@ pub fn snail_array_mesh(species: i32) -> Gd<ArrayMesh> {
     mesh
 }
 
+/// A sheet of nori, 5 by 3.5 cm, laid over the rock around `at` (its middle, the origin of the
+/// mesh): it rests on the high spots and sags between them without folding.
+pub fn nori_mesh(rock: impl Fn([f32; 3]) -> f32, at: [f32; 3]) -> Gd<ArrayMesh> {
+    const N: [usize; 2] = [40, 28];
+    const STEP: f32 = 0.05 / 40.0;
+    const RISE: f32 = 0.02;
+    const DROP: f32 = 0.03;
+    /// Clear of the drawn rock, which is a little rougher than the simulated one.
+    const CLEAR: f32 = 0.0025;
+    let w = N[0] + 1;
+    let n = w * (N[1] + 1);
+    let xz = |i: usize| {
+        let out = |k: usize, n: usize| (k as f32 - 0.5 * n as f32) * STEP;
+        [out(i % w, N[0]), out(i / w, N[1])]
+    };
+    let floor = |i: usize| {
+        let [x, z] = xz(i);
+        let mut y = RISE;
+        while y > -DROP {
+            let d = rock([at[0] + x, at[1] + y, at[2] + z]) - CLEAR;
+            if d < 0.0002 {
+                break;
+            }
+            y -= (0.5 * d).max(0.0003);
+        }
+        y.max(-DROP)
+    };
+    let floor: Vec<f32> = (0..n).map(floor).collect();
+    let mut y = floor.clone();
+    let around = |i: usize| {
+        let (c, r) = (i % w, i / w);
+        [
+            if c > 0 { i - 1 } else { i },
+            if c < N[0] { i + 1 } else { i },
+            if r > 0 { i - w } else { i },
+            if r < N[1] { i + w } else { i },
+        ]
+    };
+    for _ in 0..60 {
+        for i in 0..n {
+            let nb = around(i).map(|k| y[k]);
+            let steep = nb.iter().fold(f32::MIN, |a, b| a.max(*b)) - 1.1 * STEP;
+            let mean = 0.25 * nb.iter().sum::<f32>();
+            y[i] = floor[i].max(steep).max(0.5 * (y[i] + mean));
+        }
+    }
+    let mut pm = ProcMesh::default();
+    for i in 0..n {
+        let [l, r, b, f] = around(i);
+        let [x, z] = xz(i);
+        let slope = |a: usize, b: usize, k: usize| (y[b] - y[a]) / (xz(b)[k] - xz(a)[k]);
+        let g = Vector3::new(-slope(l, r, 0), 1.0, -slope(b, f, 1)).normalized();
+        pm.positions.push([x, y[i], z]);
+        pm.normals.push([g.x, g.y, g.z]);
+        let uv = [(i % w) as f32 / N[0] as f32, (i / w) as f32 / N[1] as f32];
+        pm.uvs.push(uv);
+        pm.uv2s.push(uv);
+        pm.colors.push([1.0; 4]);
+        if i % w < N[0] && i / w < N[1] {
+            let (a, b, c, d) = (i, i + 1, i + w, i + w + 1);
+            pm.indices.extend([a, c, b, b, c, d].map(|k| k as u32));
+        }
+    }
+    let mut mesh = ArrayMesh::new_gd();
+    add_proc_surface(&mut mesh, &pm);
+    mesh
+}
+
 /// Pigment atlas texture (sRGB, mipmapped) for a species.
 pub fn shell_texture(species: i32) -> Gd<ImageTexture> {
     let data = shell_atlas(species);
