@@ -1,6 +1,6 @@
 //! Mat corals: atoms and charge kept; *Xenia*, a mat that spreads over the rock without touching the
 //! calcium, and what slows its beat and starves it; *Briareum*, a crust that creeps outwards and needs
-//! alkalinity for the lime in it.
+//! alkalinity for the lime in it; *Zoanthus*, single polyps that bud next to each other.
 
 use reef_core::coral::ReefSite;
 use reef_core::mat_coral::MatSpecies;
@@ -182,6 +182,45 @@ fn briareum_creeps_over_the_rock_unless_alkalinity_runs_out() {
         slow < 0.6 * creep && less < 0.5 * lime,
         "{slow} m, {less} g"
     );
+}
+
+#[test]
+fn zoanthus_buds_polyp_by_polyp_into_a_mat() {
+    let mut w = fast_world();
+    w.set_mat_coral(MatSpecies::Zoanthus, 1);
+    let first = w.mat_corals.heads.len();
+    assert_eq!(first, 7, "a piece of seven polyps");
+    set(&mut w, SP_NO3, 0.05);
+    set(&mut w, SP_PO4, 0.001);
+    set(&mut w, SP_DOC, 0.1);
+    live(&mut w, 120, 0.02);
+    let heads = &w.mat_corals.heads;
+    let doubling = 120.0 * 2.0_f32.ln() / (heads.len() as f32 / first as f32).ln();
+    // One to two months in a good tank
+    assert!((28.0..62.0).contains(&doubling), "{doubling} days");
+    let t = w.mat_corals.telemetry(MatSpecies::Zoanthus, &w.baked);
+    assert_eq!(t.divisions as usize, heads.len() - first);
+    assert!(
+        t.died == 0 && t.lime_g == 0.0 && t.condition > 0.85,
+        "{t:?}"
+    );
+    // Room for every disc, and one mat: each polyp has a neighbour
+    for (i, a) in heads.iter().enumerate() {
+        let near = heads.iter().enumerate().filter(|(j, _)| *j != i);
+        let near = near.map(|(_, b)| dist(a.anchor, b.anchor));
+        let near = near.fold(f32::MAX, f32::min);
+        assert!((0.0104..0.020).contains(&near), "{near}");
+    }
+
+    // By night and when touched it closes, and it does not shed
+    let h = &heads[0];
+    assert!((0..100).all(|day| h.reaching(day as f64, 1.0, 1.0) > 0.99));
+    assert_eq!(h.reaching(0.0, 0.05, 1.0), 0.0);
+    assert_eq!(h.reaching(0.0, 1.0, 0.0), 0.0);
+
+    // Taken out as a whole
+    w.set_mat_coral(MatSpecies::Zoanthus, 0);
+    assert!(w.mat_corals.heads.is_empty());
 }
 
 #[test]

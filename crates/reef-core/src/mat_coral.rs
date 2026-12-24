@@ -1,11 +1,13 @@
 //! Corals that spread as a mat of heads or crust with polyps on top: *Xenia umbellata*, a soft
-//! coral whose polyps open and close all day long ("pulsing Xenia"), and *Briareum violaceum*, a
-//! purple crust under a lawn of long polyps.
+//! coral whose polyps open and close all day long ("pulsing Xenia"), *Briareum violaceum*, a
+//! purple crust under a lawn of long polyps, and *Zoanthus sansibaricus*, a mat of button polyps
+//! (not a soft coral but a zoantharian, which grows the same way).
 //!
 //! A head ([`Head`]) is a fleshy stalk with a crown of polyps; one that has grown large divides,
 //! and the new head settles next to it, so that a fragment becomes a mat that creeps over the rock
 //! and up the back glass. A "head" of a crust ([`Form::Crust`]) is a pad of it as wide as a coin,
-//! and the pads close up into one skin. Heads of all species share the room and the light. What sets
+//! and the pads close up into one skin. A "head" of *Zoanthus* is a single large polyp on its own
+//! piece of that skin, which buds a small one next to it. Heads of all species share the room and the light. What sets
 //! a species apart is in its [`Traits`]. Every step a head
 //! - photosynthesizes (its symbiotic algae) and breathes, in the light its neighbours leave it,
 //! - takes up dissolved organic carbon, ammonium, nitrate and phosphate, and a few particles,
@@ -32,6 +34,16 @@
 //!   related *Heteroxenia fuscescens*);
 //! - C:N 9 (Tilstra et al. 2023); stalks 1 to 2 cm wide under crowns of ~5 cm (Nadir et al. 2023);
 //! - healthy stands double in about a month (Capman, aquarium observations).
+//!
+//! Sources for *Zoanthus*:
+//! - *Z. sansibaricus*: 40 to 58 tentacles, polyps 3 to 12 mm across and up to 20 mm high, well
+//!   clear of a thin crust, discs of many colours (Reimer & Hickman, Galapagos Research 66, 2009);
+//! - *Z. sociatus*, polyps 2 to 6 mm wide and 5 to 15 mm high, 27 to 28 C: the animal breathes
+//!   14.75 ug C a day per polyp and gets 48% of that from its algae, whose photosynthesis still
+//!   rises at 360 umol/m^2/s (Steen & Muscatine 1984);
+//! - zoantharians with algae breathe 0.6 to 3.0% of their carbon a day, and can catch 10 to 100% of
+//!   their need as food; 9 mg C per polyp in *Z. sociatus* (Mar. Freshw. Res. 42, 1991);
+//! - small colonies in aquaria double in one to two months (aquarium guides, no measurement).
 //!
 //! Constants marked "assumed" have no measurement behind them.
 
@@ -105,8 +117,9 @@ pub struct Traits {
     pub lime: Option<Lime>,
     /// When it draws its polyps in, if it does.
     pub hides: Option<Hides>,
-    /// Radius and length of the stalk of a head with 50 polyps (m), the crown's radius relative to
-    /// the stalk's, and how far open polyps reach out of it (m).
+    /// Radius and length of the stalk of a head with `sized_at` polyps (m), the crown's radius
+    /// relative to the stalk's, and how far open polyps reach out of it (m).
+    pub sized_at: f32,
     pub stalk_radius_m: f32,
     pub stalk_m: f32,
     pub crown: f32,
@@ -114,8 +127,17 @@ pub struct Traits {
     /// Polyps of a head that is about to divide, and at which one without room stops growing.
     pub divides_at: [f32; 2],
     pub most_polyps: f32,
+    /// Share of its polyps that a dividing head gives to the new one.
+    pub daughter: f32,
+    /// Polyps below which a head rots, and polyps of a loose piece.
+    pub fewest: f32,
+    pub piece: f32,
+    /// Heads of a fragment put in.
+    pub fragment: usize,
     /// Heads stand at least the first apart, and a daughter settles at most the second away (m).
     pub spacing_m: [f32; 2],
+    /// It packs close, anywhere on the rock, not only in the middle of a surface patch.
+    pub packs: bool,
     /// Chance per day that a head of full size loses a piece that takes hold elsewhere.
     pub loose_per_day: f32,
     /// It does not settle where less light than this arrives at midday (`umol/m^2/s`).
@@ -128,12 +150,17 @@ pub struct Traits {
 pub struct Hides {
     /// How far they come out by condition.
     pub by_condition: &'static [(f32, f32)],
-    /// A colony sheds its skin once in so many days, stays shut for some and then opens slowly (d).
-    pub sheds_every: f32,
-    pub sheds_for: f32,
-    pub reopens_in: f32,
+    pub sheds: Option<Sheds>,
     /// Animals closer than this to the polyps make them hide (m).
     pub shy_m: f32,
+}
+
+/// A colony sheds its skin once in so many days, stays shut for some and then opens slowly (d).
+#[derive(Clone, Copy, Debug)]
+pub struct Sheds {
+    pub every: f32,
+    pub shut: f32,
+    pub reopens_in: f32,
 }
 
 /// Beat of the polyps.
@@ -202,6 +229,7 @@ const XENIA: Traits = Traits {
     }),
     lime: None,
     hides: None,
+    sized_at: 50.0,
     stalk_radius_m: 0.0062,
     stalk_m: 0.022,
     crown: 1.45,
@@ -209,7 +237,12 @@ const XENIA: Traits = Traits {
     // Assumed, for crowns of ~5 cm
     divides_at: [42.0, 72.0],
     most_polyps: 90.0,
+    daughter: 0.35,
+    fewest: 3.0,
+    piece: 8.0,
+    fragment: 1,
     spacing_m: [0.020, 0.040],
+    packs: false,
     loose_per_day: 0.004,
     dim_par: 45.0,
 };
@@ -256,11 +289,14 @@ const BRIAREUM: Traits = Traits {
     // it feels (kept in tanks; the numbers are assumed)
     hides: Some(Hides {
         by_condition: &[(0.35, 0.0), (0.60, 0.35), (0.78, 0.65), (0.92, 1.0)],
-        sheds_every: 60.0,
-        sheds_for: 4.0,
-        reopens_in: 3.0,
+        sheds: Some(Sheds {
+            every: 60.0,
+            shut: 4.0,
+            reopens_in: 3.0,
+        }),
         shy_m: 0.015,
     }),
+    sized_at: 50.0,
     stalk_radius_m: 0.0150,
     stalk_m: 0.0025,
     crown: 1.0,
@@ -268,9 +304,75 @@ const BRIAREUM: Traits = Traits {
     // A pad of 26 polyps is ~2.3 cm wide; its rim gives the next one
     divides_at: [20.0, 32.0],
     most_polyps: 44.0,
+    daughter: 0.35,
+    fewest: 3.0,
+    piece: 8.0,
+    fragment: 1,
     spacing_m: [0.015, 0.027],
+    packs: false,
     loose_per_day: 0.0005,
     dim_par: 30.0,
+};
+
+/// *Zoanthus sansibaricus*; sources at the top of this file. A head is one polyp, and `polyps` its
+/// size: 1 is full-grown, with a disc 8 mm wide.
+const ZOANTHUS: Traits = Traits {
+    name: "Zoanthus",
+    form: Form::Crust,
+    // Column 12 mm high and 5 mm wide, disc, and 52 tentacles 3 mm long
+    polyp_area_m2: 5.5e-4,
+    // Assumed: about a stony coral's per area of rock at a polyp on 1.1 cm^2, enough for the growth
+    // below
+    pmax: 88.0 * MG_O2_H,
+    // 1.2% of its carbon a day at 27 C
+    resp: 10.5 * MG_O2_H,
+    ik_ref: 150.0,
+    ik_range: [50.0, 400.0],
+    // 5 mg C a polyp (assumed, less than the 9 measured on a relative), C:N 7, C:P 150 (assumed)
+    tissue: Cnp {
+        c: 0.76,
+        n: 0.76 / 7.0,
+        p: 0.76 / 150.0,
+    },
+    // A small polyp is full-grown in ~2 months, and the number doubles in 1.5
+    budding_per_day: 0.045,
+    // Assumed, like Xenia's; organic carbon a third of it
+    uptake: [
+        (0.012 * UMOL_CM2_H, 4.0e-3),
+        (0.010 * UMOL_CM2_H, 3.0e-3),
+        (0.0008 * UMOL_CM2_H, 0.8e-3),
+        (0.7e-7, 0.10),
+    ],
+    // Assumed: a better catcher of particles than the soft corals
+    clearance: 2.0e-6,
+    // Assumed; it lives as far north as Kagoshima
+    hot_c: 30.5,
+    cold_c: 15.0,
+    pulse: None,
+    lime: None,
+    // It closes at night, when touched and when it feels bad (kept in tanks; numbers assumed)
+    hides: Some(Hides {
+        by_condition: &[(0.35, 0.0), (0.60, 0.45), (0.80, 1.0)],
+        sheds: None,
+        shy_m: 0.004,
+    }),
+    sized_at: 1.0,
+    // The piece of crust it stands on
+    stalk_radius_m: 0.0088,
+    stalk_m: 0.0018,
+    crown: 0.75,
+    reach_m: 0.0,
+    divides_at: [0.65, 0.90],
+    most_polyps: 1.25,
+    daughter: 0.20,
+    fewest: 0.06,
+    piece: 0.20,
+    fragment: 7,
+    // Discs then touch, and the tentacles of neighbours lie between each other
+    spacing_m: [0.0105, 0.0190],
+    packs: true,
+    loose_per_day: 0.0001,
+    dim_par: 35.0,
 };
 
 /// The corals that grow this way. Append new ones: saves hold the number.
@@ -278,15 +380,21 @@ const BRIAREUM: Traits = Traits {
 pub enum MatSpecies {
     Xenia,
     Briareum,
+    Zoanthus,
 }
 
 impl MatSpecies {
-    pub const ALL: [MatSpecies; 2] = [MatSpecies::Xenia, MatSpecies::Briareum];
+    pub const ALL: [MatSpecies; 3] = [
+        MatSpecies::Xenia,
+        MatSpecies::Briareum,
+        MatSpecies::Zoanthus,
+    ];
 
     pub const fn traits(self) -> &'static Traits {
         match self {
             MatSpecies::Xenia => &XENIA,
             MatSpecies::Briareum => &BRIAREUM,
+            MatSpecies::Zoanthus => &ZOANTHUS,
         }
     }
 }
@@ -307,12 +415,9 @@ const ABSORBED: f64 = 0.70;
 /// Bleaching (`1/day` per C) and recovery.
 const BLEACH_PER_C: f32 = 0.06;
 const RECOVERY_DAYS: f32 = 15.0;
-/// Share of its polyps that a dividing head gives to the new one, and polyps of a loose piece.
-const DAUGHTER: f32 = 0.35;
-const LOOSE_POLYPS: f32 = 8.0;
 /// Fragments of each species, and heads of all of them.
 pub const MAX_FOUNDERS: usize = 4;
-pub const MAX_HEADS: usize = 400;
+pub const MAX_HEADS: usize = 600;
 /// Shade, room and new heads are worked out this often (s).
 const REFRESH_S: f32 = 86_400.0;
 
@@ -323,7 +428,9 @@ pub struct MatCoralConfig {
     pub xenia: usize,
     /// Fragments of *Briareum violaceum* put in at the start.
     pub briareum: usize,
-    /// Polyps on each fragment.
+    /// Fragments of *Zoanthus sansibaricus*, seven polyps each, put in at the start.
+    pub zoanthus: usize,
+    /// Polyps on each fragment of the others.
     pub polyps: f32,
 }
 
@@ -332,6 +439,7 @@ impl MatCoralConfig {
         match species {
             MatSpecies::Xenia => &mut self.xenia,
             MatSpecies::Briareum => &mut self.briareum,
+            MatSpecies::Zoanthus => &mut self.zoanthus,
         }
     }
 }
@@ -341,6 +449,7 @@ impl Default for MatCoralConfig {
         Self {
             xenia: 0,
             briareum: 0,
+            zoanthus: 0,
             polyps: 25.0,
         }
     }
@@ -379,14 +488,16 @@ impl Head {
     }
 
     pub fn stalk_radius_m(&self) -> f32 {
-        self.traits().stalk_radius_m * (self.polyps / 50.0).powf(0.4)
+        let t = self.traits();
+        t.stalk_radius_m * (self.polyps / t.sized_at).powf(0.4)
     }
 
     /// Length of the stalk up to the crown (m).
     pub fn stalk_m(&self) -> f32 {
-        match self.traits().form {
-            Form::Stalk => self.traits().stalk_m * (self.polyps / 50.0).powf(0.33),
-            Form::Crust => self.traits().stalk_m,
+        let t = self.traits();
+        match t.form {
+            Form::Stalk => t.stalk_m * (self.polyps / t.sized_at).powf(0.33),
+            Form::Crust => t.stalk_m,
         }
     }
 
@@ -430,13 +541,14 @@ impl Head {
             x * x * (3.0 - 2.0 * x)
         };
         let feels = curve(self.condition().min(self.symbionts), t.by_condition);
-        // All that grew from one fragment sheds together, within half a day. A new one waits
-        let share = |k: u32| (hash_u32(k) >> 8) as f32 / (1u32 << 24) as f32;
-        let phase = 0.35 + 0.6 * share(self.founder as u32 + 77);
-        let day = day as f32 + 0.5 * share(self.seed) + phase * t.sheds_every;
-        let since = day.rem_euclid(t.sheds_every);
-        let shut = t.sheds_for;
-        let shed = (1.0 - rise(0.0, 1.0, since)).max(rise(shut, shut + t.reopens_in, since));
+        let shed = t.sheds.map_or(1.0, |t| {
+            // All that grew from one fragment sheds together, within half a day. A new one waits
+            let share = |k: u32| (hash_u32(k) >> 8) as f32 / (1u32 << 24) as f32;
+            let phase = 0.35 + 0.6 * share(self.founder as u32 + 77);
+            let day = day as f32 + 0.5 * share(self.seed) + phase * t.every;
+            let since = day.rem_euclid(t.every);
+            (1.0 - rise(0.0, 1.0, since)).max(rise(t.shut, t.shut + t.reopens_in, since))
+        });
         feels * shed * rise(0.15, 0.35, light) * rise(0.0, t.shy_m, animal_m)
     }
 
@@ -605,13 +717,33 @@ impl MatCoralState {
             let Some((_, i)) = site else {
                 break;
             };
-            let polyps = polyps.clamp(5.0, traits.divides_at[0]);
+            let polyps = polyps.max(5.0).min(traits.divides_at[0]);
             let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
             self.imported.add(tissue);
             let line = (k + MAX_FOUNDERS * species as usize) as u32 + 1;
             let seed = hash_u32(seed as u32 ^ line.wrapping_mul(0x51ab_3e17));
             let h = settle(species, baked, i, k as u8, polyps, tissue, seed);
             self.heads.push(h);
+            // The other polyps of the piece, close around the first and no two of a size
+            let middle = place(baked, i);
+            for j in 1..traits.fragment as u32 {
+                let site = (0..baked.patches.len())
+                    .filter(|&i| dist(place(baked, i), middle) < 4.0 * traits.spacing_m[1])
+                    .filter(|&i| ground.suits(i, traits))
+                    .flat_map(|i| spots(baked, i, traits, seed ^ j).map(move |q| (i, q)))
+                    .filter(|&(_, q)| self.has_room(q, traits))
+                    .min_by(|a, b| dist(a.1, middle).total_cmp(&dist(b.1, middle)));
+                let Some((i, q)) = site else {
+                    break;
+                };
+                let seed = hash_u32(seed ^ j.wrapping_mul(0x9e37_79b9));
+                let polyps = polyps * (0.55 + 0.45 * (seed >> 8) as f32 / (1u32 << 24) as f32);
+                let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
+                self.imported.add(tissue);
+                let mut h = settle(species, baked, i, k as u8, polyps, tissue, seed);
+                h.anchor = q;
+                self.heads.push(h);
+            }
             founders += 1;
         }
         let at = species as usize;
@@ -902,7 +1034,7 @@ impl MatCoralState {
         // Too few polyps left: what remains rots
         let mut k = 0;
         while k < self.heads.len() {
-            if self.heads[k].polyps >= 3.0 {
+            if self.heads[k].polyps >= self.heads[k].traits().fewest {
                 k += 1;
                 continue;
             }
@@ -1024,32 +1156,39 @@ impl MatCoralState {
                 continue;
             }
             let (from, seed) = (h.anchor, h.rng);
+            let near = |q: [f32; 3], slack: f32| {
+                let d = dist(q, from);
+                d >= t.spacing_m[0] - slack && d < t.spacing_m[1] + slack
+            };
+            // A patch reaches this far around its middle
+            let slack = if t.packs { 0.005 } else { 0.0 };
             let site = (0..baked.patches.len())
-                .filter_map(|i| {
-                    let q = place(baked, i);
-                    let d = dist(q, from);
-                    let near = (t.spacing_m[0]..t.spacing_m[1]).contains(&d);
-                    if !(near || loose) || !ground.suits(i, t) || !self.has_room(q, t) {
-                        return None;
-                    }
+                .filter(|&i| loose || near(place(baked, i), slack))
+                .filter(|&i| ground.suits(i, t))
+                .flat_map(|i| spots(baked, i, t, seed).map(move |q| (i, q)))
+                .filter(|&(_, q)| (loose || near(q, 0.0)) && self.has_room(q, t))
+                .map(|(i, q)| {
                     let chance = (hash_u32(seed ^ i as u32) >> 8) as f32 / (1u32 << 24) as f32;
+                    let light = (ground.par(i) / 150.0).tanh();
                     // Close by and towards the light
                     let score = if loose {
                         chance
+                    } else if t.packs {
+                        light + 0.15 * chance - 60.0 * dist(q, from)
                     } else {
-                        (ground.par(i) / 150.0).tanh() + 0.5 * chance - 12.0 * d
+                        light + 0.5 * chance - 12.0 * dist(q, from)
                     };
-                    Some((score, i))
+                    (score, i, q)
                 })
                 .max_by(|a, b| a.0.total_cmp(&b.0));
-            let Some((_, i)) = site else {
+            let Some((_, i, q)) = site else {
                 continue;
             };
             let h = &mut self.heads[k];
             let share = if loose {
-                LOOSE_POLYPS / h.polyps
+                t.piece / h.polyps
             } else {
-                DAUGHTER
+                t.daughter
             };
             let polyps = share * h.polyps;
             let tissue = h.tissue.scaled(share as f64);
@@ -1058,6 +1197,7 @@ impl MatCoralState {
             h.random();
             let seed = hash_u32(h.rng ^ 0x7a3d_10c5);
             let mut young = settle(h.species, baked, i, h.founder, polyps, tissue, seed);
+            young.anchor = q;
             young.symbionts = h.symbionts;
             young.beats = h.beats;
             self.heads.push(young);
@@ -1165,6 +1305,38 @@ fn touches(q: [f32; 3], ball: &([f32; 3], f32)) -> bool {
 fn place(baked: &BakedAquascape, i: usize) -> [f32; 3] {
     let p = &baked.patches;
     [p.pos_x[i], p.pos_y[i], p.pos_z[i]]
+}
+
+/// Where on patch `i` a head may stand: in its middle, or anywhere if the species packs.
+fn spots<'a>(
+    baked: &'a BakedAquascape,
+    i: usize,
+    t: &'static Traits,
+    seed: u32,
+) -> impl Iterator<Item = [f32; 3]> + 'a {
+    let p = &baked.patches;
+    let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+    let middle = place(baked, i);
+    let half = 0.5 * p.area_m2[i].sqrt();
+    let rock = p.material[i] == PatchMaterial::LiveRock as u8;
+    let count = if t.packs { 8 } else { 1 };
+    (0..count).map(move |k: u32| {
+        if k == 0 {
+            return middle;
+        }
+        // Aside within the patch, and back onto the rock
+        let off: [f32; 3] = std::array::from_fn(|a| {
+            let h = hash_u32(seed ^ (i as u32 * 24 + k * 3 + a as u32));
+            half * (2.0 * (h >> 8) as f32 / (1u32 << 24) as f32 - 1.0)
+        });
+        let up: f32 = (0..3).map(|a| off[a] * n[a]).sum();
+        let mut q: [f32; 3] = std::array::from_fn(|a| middle[a] + off[a] - up * n[a]);
+        for _ in 0..if rock { 4 } else { 0 } {
+            let d = (0.6 * baked.field.eval_rock_sdf(q)).clamp(-0.002, 0.002);
+            q = std::array::from_fn(|a| q[a] - d * n[a]);
+        }
+        q
+    })
 }
 
 fn settle(
