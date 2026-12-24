@@ -145,6 +145,9 @@ enum Commands {
         /// Fragments (seven polyps each) of the button polyp *Zoanthus sansibaricus* on the rock; with `--resume`, left as they are unless given.
         #[arg(long)]
         zoanthus: Option<usize>,
+        /// Mix colour forms on each fragment of *Zoanthus* put in.
+        #[arg(long)]
+        zoanthus_mixed: bool,
         /// Mushrooms *Discosoma nummiforme* on the rock; with `--resume`, left as they are unless given.
         #[arg(long)]
         discosoma: Option<usize>,
@@ -199,6 +202,7 @@ fn main() {
             xenia,
             briareum,
             zoanthus,
+            zoanthus_mixed,
             discosoma,
             rhodactis,
             ricordea,
@@ -224,6 +228,7 @@ fn main() {
                 fishes: [firefish],
                 corals: [corals, hystrix, montipora],
                 mats: [xenia, briareum, zoanthus, discosoma, rhodactis, ricordea],
+                zoanthus_mixed,
             },
             out,
             resume,
@@ -242,6 +247,7 @@ struct Stock {
     fishes: [Option<usize>; 1],
     corals: [Option<usize>; 3],
     mats: [Option<usize>; 6],
+    zoanthus_mixed: bool,
 }
 
 fn run_simulation(
@@ -299,6 +305,7 @@ fn run_simulation(
             world.set_stony_coral(species, n);
         }
     }
+    world.config.mat_corals.zoanthus_mixed |= stock.zoanthus_mixed;
     for (species, n) in reef_core::mat_coral::MatSpecies::ALL
         .into_iter()
         .zip(stock.mats)

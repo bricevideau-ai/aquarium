@@ -72,6 +72,9 @@ fn main() {
     if let Some(n) = env("MONTIPORA") {
         w.set_stony_coral(StonySpecies::Montipora, n as usize);
     }
+    if env("ZOANTHUS_MIXED").is_some() {
+        w.config.mat_corals.zoanthus_mixed = true;
+    }
     for species in MatSpecies::ALL {
         if let Some(n) = env(&format!("{species:?}").to_uppercase()) {
             w.set_mat_coral(species, n as usize);

@@ -574,6 +574,10 @@ const BLEACH_PER_C: f32 = 0.06;
 const RECOVERY_DAYS: f32 = 15.0;
 /// Bleaching in twice the light a species bears (`1/day`).
 const BLEACH_BY_GLARE: f32 = 0.05;
+/// No species may have more fragments than this in the tank.
+const FRAGMENTS: usize = 8;
+/// How far apart, at the least, the polyps of a garden are sprinkled (m).
+const SPRINKLED_M: f32 = 0.013;
 /// Heads of all species.
 pub const MAX_HEADS: usize = 600;
 /// Shade, room and new heads are worked out this often (s).
@@ -588,6 +592,9 @@ pub struct MatCoralConfig {
     pub briareum: usize,
     /// Fragments of *Zoanthus sansibaricus*, seven polyps each, put in at the start.
     pub zoanthus: usize,
+    /// Pieces of *Zoanthus* put in from now on are a garden: single polyps of different colour forms
+    /// sprinkled over one place, that grow into each other. Otherwise a piece is of one form.
+    pub zoanthus_mixed: bool,
     /// Mushrooms put in at the start: *Discosoma nummiforme*, *Rhodactis indosinensis* and *Ricordea
     /// florida*.
     pub discosoma: usize,
@@ -616,6 +623,7 @@ impl Default for MatCoralConfig {
             xenia: 0,
             briareum: 0,
             zoanthus: 0,
+            zoanthus_mixed: false,
             discosoma: 0,
             rhodactis: 0,
             ricordea: 0,
@@ -629,7 +637,8 @@ impl Default for MatCoralConfig {
 pub struct Head {
     pub species: MatSpecies,
     pub seed: u32,
-    /// The fragment of its species it descends from.
+    /// The fragment of its species it descends from (see [`Head::fragment`]) and, times
+    /// `FRAGMENTS`, how many colour forms on from that of the fragment it is.
     pub founder: u8,
     pub anchor: [f32; 3],
     pub normal: [f32; 3],
@@ -650,6 +659,16 @@ pub struct Head {
 impl Head {
     pub fn traits(&self) -> &'static Traits {
         self.species.traits()
+    }
+
+    /// The fragment of its species it descends from.
+    pub fn fragment(&self) -> usize {
+        self.founder as usize % FRAGMENTS
+    }
+
+    /// Colour form, passed on to all that grow from it.
+    pub fn form(&self) -> usize {
+        self.fragment() + self.founder as usize / FRAGMENTS
     }
 
     pub fn area_m2(&self) -> f32 {
@@ -847,7 +866,7 @@ impl MatCoralState {
         &mut self,
         species: MatSpecies,
         count: usize,
-        polyps: f32,
+        config: &MatCoralConfig,
         baked: &BakedAquascape,
         light: &LightFieldCache,
         pumps: &[PumpConfig],
@@ -857,13 +876,14 @@ impl MatCoralState {
         seed: u64,
     ) {
         let count = count.min(species.traits().most_fragments);
+        let mixed = config.zoanthus_mixed && species == MatSpecies::Zoanthus;
         let already = self.founders(species);
         if count == already {
             return;
         }
         let exported = &mut self.exported;
         self.heads.retain(|h| {
-            let stays = h.species != species || (h.founder as usize) < count;
+            let stays = h.species != species || h.fragment() < count;
             if !stays {
                 exported.add(h.tissue);
             }
@@ -901,7 +921,7 @@ impl MatCoralState {
             let Some((_, i)) = site else {
                 break;
             };
-            let polyps = polyps.max(5.0).min(traits.divides_at[0]);
+            let polyps = config.polyps.max(5.0).min(traits.divides_at[0]);
             let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
             self.imported.add(tissue);
             let line = (k + 4 * species as usize) as u32 + 1;
@@ -922,7 +942,15 @@ impl MatCoralState {
                         spots(baked, i, seed ^ j).map(move |q| (i, q, n))
                     })
                     .filter_map(|(i, q, n)| Some((self.fit(q, n, traits)?, i, q, n)))
-                    .map(|(gap, i, q, n)| (gap + 0.5 * dist(q, middle), i, q, n))
+                    .map(|(gap, i, q, n)| {
+                        let off = if mixed {
+                            let near = self.heads.iter().map(|h| dist(h.anchor, q));
+                            4.0 * (SPRINKLED_M - near.fold(f32::MAX, f32::min)).max(0.0)
+                        } else {
+                            gap
+                        };
+                        (off + 0.5 * dist(q, middle), i, q, n)
+                    })
                     .min_by(|a, b| a.0.total_cmp(&b.0));
                 let Some((_, i, q, n)) = site else {
                     break;
@@ -931,7 +959,8 @@ impl MatCoralState {
                 let polyps = polyps * (0.55 + 0.45 * (seed >> 8) as f32 / (1u32 << 24) as f32);
                 let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
                 self.imported.add(tissue);
-                let mut h = settle(species, baked, i, k as u8, polyps, tissue, seed);
+                let founder = if mixed { k + FRAGMENTS * j as usize } else { k };
+                let mut h = settle(species, baked, i, founder as u8, polyps, tissue, seed);
                 (h.anchor, h.normal) = (q, n);
                 self.heads.push(h);
             }

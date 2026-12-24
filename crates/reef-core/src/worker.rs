@@ -52,6 +52,8 @@ pub enum Tweak {
     StonyCoral(StonySpecies, usize),
     /// Number of fragments of a mat coral, with all that has grown from them.
     MatCoral(MatSpecies, usize),
+    /// Whether pieces of *Zoanthus* put in from now on mix colour forms.
+    ZoanthusMixed(bool),
     /// Plant or take out the *Sargassum*.
     Sargassum(bool),
 }
@@ -69,6 +71,7 @@ impl Tweak {
             Tweak::Fishes(species, n) => world.set_fishes(species, n),
             Tweak::StonyCoral(species, n) => world.set_stony_coral(species, n),
             Tweak::MatCoral(species, n) => world.set_mat_coral(species, n),
+            Tweak::ZoanthusMixed(on) => world.config.mat_corals.zoanthus_mixed = on,
             Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),
             Tweak::BackGlassCleaned(clean) => {

@@ -347,6 +347,14 @@ impl ReefController {
         self.get_telemetry()
     }
 
+    /// Whether pieces of *Zoanthus* put in from now on are a mix of colour forms.
+    #[func]
+    fn set_zoanthus_mixed(&mut self, on: bool) {
+        if self.sim.view.is_some() {
+            self.sim.tweak(Tweak::ZoanthusMixed(on));
+        }
+    }
+
     /// The heads of all mat corals in the tank, `seed` to a number that changes when one has to be
     /// drawn again.
     #[func]
@@ -812,7 +820,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `nori_g_per_day`, `snails` (living ones per species), `urchins`, `cucumbers`, `shrimps` and `fishes` (per species), `corals`, `mat_corals` (fragments per species), `flow_lph`, `preset`, `seed`, `clean_back_glass`,
+    /// `feed_g_per_day`, `nori_g_per_day`, `snails` (living ones per species), `urchins`, `cucumbers`, `shrimps` and `fishes` (per species), `corals`, `mat_corals` (fragments per species), `zoanthus_mixed`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -857,6 +865,7 @@ impl ReefController {
             .map(|s| world.mat_corals.founders(*s) as i32)
             .collect();
         d.set("mat_corals", &fragments);
+        d.set("zoanthus_mixed", world.config.mat_corals.zoanthus_mixed);
         let shrimps: PackedInt32Array = ShrimpSpecies::ALL
             .iter()
             .map(|s| world.shrimps.count(*s) as i32)
