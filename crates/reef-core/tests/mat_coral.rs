@@ -424,3 +424,18 @@ fn it_is_saved_makes_way_for_stony_corals_and_is_taken_out() {
     assert!((w.mat_corals.exported.n - out - held).abs() < 1e-15);
     assert!(w.mat_corals.heads.is_empty() && w.mat_corals.blocked.is_empty());
 }
+
+#[test]
+fn every_head_in_a_full_tank_can_be_told_from_the_others() {
+    // The viewer finds heads by their seed
+    let mut w = fast_world();
+    for species in MatSpecies::ALL {
+        w.set_mat_coral(species, species.traits().most_fragments);
+    }
+    let mut seeds: Vec<u32> = w.mat_corals.heads.iter().map(|h| h.seed).collect();
+    assert!(seeds.len() > 35, "{}", seeds.len());
+    let all = seeds.len();
+    seeds.sort();
+    seeds.dedup();
+    assert_eq!(seeds.len(), all);
+}

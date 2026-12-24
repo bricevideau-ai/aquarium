@@ -924,7 +924,8 @@ impl MatCoralState {
             let polyps = config.polyps.max(5.0).min(traits.divides_at[0]);
             let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
             self.imported.add(tissue);
-            let line = (k + 4 * species as usize) as u32 + 1;
+            // Each fragment of each species has its own; those past the fourth were added later
+            let line = (k + 4 * species as usize + if k < 4 { 0 } else { 64 }) as u32 + 1;
             let seed = hash_u32(seed as u32 ^ line.wrapping_mul(0x51ab_3e17));
             let mut h = settle(species, baked, i, k as u8, polyps, tissue, seed);
             if traits.packs {
