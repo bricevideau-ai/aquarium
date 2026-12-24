@@ -218,6 +218,7 @@ var _mat_reach_wait := 0.0
 var _mat_clocks := PackedFloat32Array()
 var _sway_clock := 0.0
 var _mat_spins: Array[SpinBox] = []
+var _mixed_toggle: CheckBox
 # Given on the command line: apply to a loaded tank as well
 var _mats_asked: Dictionary = {}
 # Night: held by hand or by the tank's clock; the UV lamp then takes over from the moonlight
@@ -387,6 +388,8 @@ func _parse_cmdline_args() -> void:
 			"--uv":
 				# The UV lamp instead of moonlight at night
 				_uv_toggle.set_pressed_no_signal(true)
+			"--zoanthus-mixed":
+				_mixed_toggle.set_pressed_no_signal(true)
 			"--nori":
 				if i + 1 < args.size():
 					_nori_spin.set_value_no_signal(float(args[i + 1]))
@@ -856,6 +859,11 @@ func _setup_mat_coral_fields() -> void:
 			if _tank_ready:
 				_refresh_mat_corals())
 		_mat_spins.append(spin)
+	_mixed_toggle = CheckBox.new()
+	_mixed_toggle.text = "mixed"
+	_mixed_toggle.tooltip_text = "Zoanthus put in from now on as single polyps of different colours, sprinkled over one place,\nthat grow into each other. Otherwise each piece is of one colour form."
+	_mixed_toggle.toggled.connect(func(on): controller.set_zoanthus_mixed(on))
+	row.add_child(_mixed_toggle)
 	_coral_spins[0].get_parent().add_sibling(row)
 
 func _add_coral_field(row: HBoxContainer, kind: Dictionary) -> SpinBox:
@@ -906,7 +914,7 @@ func _refresh_mat_corals() -> void:
 			node.set_instance_shader_parameter("anchor", d["anchor"])
 			node.set_instance_shader_parameter("stem", d["stem"])
 			node.set_instance_shader_parameter("tone", tones[int(d["founder"]) % tones.size()])
-			node.set_instance_shader_parameter("morph", float(d["founder"]))
+			node.set_instance_shader_parameter("morph", float(int(d["form"]) % 8))
 			node.set_instance_shader_parameter("health", d["health"])
 			node.set_instance_shader_parameter("ease", _mat_reach.get(seed, 1.0))
 		_mat_drawn[seed] = [now[seed], nodes]
@@ -1193,6 +1201,7 @@ func _rebuild_tank() -> void:
 	_shrimps_asked.clear()
 	for k in STONY_CORALS.size():
 		controller.set_corals(k, int(_coral_spins[k].value))
+	controller.set_zoanthus_mixed(_mixed_toggle.button_pressed)
 	for k in MAT_CORALS.size():
 		controller.set_mat_coral(k, int(_mat_spins[k].value))
 	if not _plant_toggle.button_pressed:
@@ -1230,6 +1239,8 @@ func _on_tank_ready() -> void:
 	for k: int in _corals_asked:
 		controller.set_corals(k, int(_coral_spins[k].value))
 	_corals_asked.clear()
+	if not _mats_asked.is_empty():
+		controller.set_zoanthus_mixed(_mixed_toggle.button_pressed)
 	for k: int in _mats_asked:
 		controller.set_mat_coral(k, int(_mat_spins[k].value))
 	_mats_asked.clear()
@@ -1352,6 +1363,8 @@ func _sync_controls_to_tank() -> void:
 		if not _corals_asked.has(k):
 			_coral_spins[k].set_value_no_signal(float(colonies[k]))
 	var fragments: PackedInt32Array = s.get("mat_corals", PackedInt32Array())
+	if _mats_asked.is_empty():
+		_mixed_toggle.set_pressed_no_signal(bool(s.get("zoanthus_mixed", false)))
 	for k in mini(fragments.size(), MAT_CORALS.size()):
 		if not _mats_asked.has(k):
 			_mat_spins[k].set_value_no_signal(float(fragments[k]))

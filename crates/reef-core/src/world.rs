@@ -328,7 +328,7 @@ impl ReefWorld {
         self.mat_corals.set_count(
             species,
             count,
-            self.config.mat_corals.polyps,
+            &self.config.mat_corals,
             &self.baked,
             &self.light,
             &self.config.pumps,

@@ -78,6 +78,9 @@ fn main() {
     if let Some(n) = env("BRIAREUM") {
         w.set_mat_coral(MatSpecies::Briareum, n as usize);
     }
+    if env("ZOANTHUS_MIXED").is_some() {
+        w.config.mat_corals.zoanthus_mixed = true;
+    }
     if let Some(n) = env("ZOANTHUS") {
         w.set_mat_coral(MatSpecies::Zoanthus, n as usize);
     }

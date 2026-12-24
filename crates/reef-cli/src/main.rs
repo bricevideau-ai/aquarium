@@ -142,6 +142,9 @@ enum Commands {
         /// Fragments (seven polyps each) of the button polyp *Zoanthus sansibaricus* on the rock; with `--resume`, left as they are unless given.
         #[arg(long)]
         zoanthus: Option<usize>,
+        /// Mix colour forms on each fragment of *Zoanthus* put in.
+        #[arg(long)]
+        zoanthus_mixed: bool,
         #[command(flatten)]
         rock: RockArgs,
         /// Output directory for `tank.toml`, `state.reef`, `telemetry.csv`, and VTK XML files.
@@ -186,6 +189,7 @@ fn main() {
             xenia,
             briareum,
             zoanthus,
+            zoanthus_mixed,
             rock,
             out,
             resume,
@@ -207,6 +211,7 @@ fn main() {
                 shrimps: [cleaner_shrimps, fire_shrimps, peppermint_shrimps],
                 corals: [corals, hystrix, montipora],
                 mats: [xenia, briareum, zoanthus],
+                zoanthus_mixed,
             },
             out,
             resume,
@@ -224,6 +229,7 @@ struct Stock {
     shrimps: [Option<usize>; 3],
     corals: [Option<usize>; 3],
     mats: [Option<usize>; 3],
+    zoanthus_mixed: bool,
 }
 
 fn run_simulation(
@@ -281,6 +287,7 @@ fn run_simulation(
             world.set_stony_coral(species, n);
         }
     }
+    world.config.mat_corals.zoanthus_mixed |= stock.zoanthus_mixed;
     for (species, n) in reef_core::mat_coral::MatSpecies::ALL
         .into_iter()
         .zip(stock.mats)

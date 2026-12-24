@@ -231,6 +231,28 @@ fn zoanthus_buds_polyp_by_polyp_into_a_mat() {
 }
 
 #[test]
+fn a_zoanthus_garden_mixes_forms_and_comes_out_whole() {
+    let mut w = fast_world();
+    w.set_mat_coral(MatSpecies::Zoanthus, 1);
+    assert!(w.mat_corals.heads.iter().all(|h| h.form() == 0));
+    w.config.mat_corals.zoanthus_mixed = true;
+    w.set_mat_coral(MatSpecies::Zoanthus, 2);
+    let garden = w.mat_corals.heads.iter().filter(|h| h.fragment() == 1);
+    let garden: Vec<_> = garden.cloned().collect();
+    let forms: std::collections::BTreeSet<_> = garden.iter().map(|h| h.form() % 8).collect();
+    assert_eq!(forms.len(), 7, "one of each");
+    // Sprinkled, but in one place
+    for (i, a) in garden.iter().enumerate() {
+        assert!(garden[..i].iter().all(|b| {
+            let d = dist(a.anchor, b.anchor);
+            d > 0.009 && d < 0.09
+        }));
+    }
+    w.set_mat_coral(MatSpecies::Zoanthus, 1);
+    assert_eq!(w.mat_corals.heads.len(), 7);
+}
+
+#[test]
 fn briareum_hides_at_night_when_touched_when_ill_and_while_it_sheds() {
     let mut w = fast_world();
     w.set_mat_coral(MatSpecies::Briareum, 1);
