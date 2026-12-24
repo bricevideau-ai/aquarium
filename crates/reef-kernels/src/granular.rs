@@ -1,7 +1,7 @@
 //! Granular sand-bed physics: mixed-size bed-load transport, slope effects, the nonlinear
 //! creep law, particle biodiffusion and the near-wall packing of grains against glass.
 //!
-//! Sources (see the "Sand bed granular physics" doc for the full discussion):
+//! Sources (full list in docs/sources/sand-bed.md):
 //! - Wilcock & Crowe (2003), *Surface-based transport model for mixed-size sediment*,
 //!   J. Hydraul. Eng. 129(2): transport function, reference stress and hiding function.
 //! - Soulsby & Whitehouse (1997) critical Shields curve (as given in Apsley's lecture notes).

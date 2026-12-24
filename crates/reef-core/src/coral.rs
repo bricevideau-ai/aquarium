@@ -25,9 +25,9 @@
 //!   C/cm^2/h (Ezzat et al. 2015);
 //! - plankton 1.2 ng N and dissolved nitrogen 1.55 ng N per polyp and hour (Houlbreque et al.
 //!   2004, MEPS 282);
-//! - tips lengthen ~27 mm a year, forking at the tip, colonies round, branches of a colony avoid
+//! - colonies gain 23 to 35 mm of length a year, fork at the tip, colonies round, branches of a colony avoid
 //!   each other (Shaish & Rinkevich 2009; Shaish et al. 2007; Rinkevich & Loya 1983);
-//! - tissue protein ~1 mg/cm^2 (Tambutte et al. 2015); skeleton 8 to 16% porous (Malik et al. 2022).
+//! - tissue protein ~1 mg/cm^2 (Tambutte et al. 2015); skeleton 8 to 16% porous (Kramer et al. 2022).
 //!
 //! Sources for *Seriatopora hystrix*:
 //! - gross photosynthesis 29.6 and respiration 9.65 ug O2/cm^2/h at 180 umol photons/m^2/s

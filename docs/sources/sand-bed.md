@@ -1,0 +1,70 @@
+# Sand bed: water through the sand, and the sand itself
+
+Code: `reef-core/src/percolation.rs` (water through the sand), `reef-kernels/src/granular.rs` and `reef-core/src/sandbed.rs` (grains), `reef-procgen/src/config.rs` (the bed).
+How to read the tables: [README](README.md#how-to-read-these-pages).
+
+## The bed
+
+9 cm of 3.5 mm aragonite grains, porosity 0.42, over a 2 cm plenum, in a 60 × 40 × 40 cm tank filled to 37 cm. This is a **design choice** in the style of Jaubert, whose patent asks for grains of 2 to 3 mm. Hobby accounts of the Monaco system give 2 to 5 mm, 8 to 10 cm deep ([reefs.com](https://reefs.com/?p=208668), not reread).
+
+## Water and solutes moving through the sand
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Permeability of clean sand | Kozeny-Carman with 0.6 × the grain size | 3.75e-10 m² at 0.829 mm (ours 3.0e-10) and 1.37e-11 at 0.221 mm (ours 2.1e-11), [Rasheed et al. 2004][rash] | fitted to these two. The same paper has a third sand of 0.838 mm at 1.22e-10, **three times tighter than ours** |
+| Permeability of a live bed | 5% of clean sand | Fed sand columns clogged up to 1000-fold (Taylor & Jaffé 1990, shown by [Brovelli et al.][brov]) | **fitted**, so that the plenum keeps Jaubert's 0.5 to 1.5 mg/L oxygen with the default pumps. It decides how much water crosses the bed, and nobody has measured it in an aquarium |
+| Smearing of solutes by the flow | 1.86 grain diameters along it, 0.084 across | Péclet numbers 0.538 and 11.9 ([Jacques & Vermeulen 1957][jacq], table 8) | measured |
+| Turbulence reaching into the bed | 5e-4 Re\* Pe_K^1.2 times molecular diffusion, above a threshold of 2000 | [O'Connor & Harvey 2008][oconn] | published fit; the paper's summary does not show the equation, so its numbers should be checked |
+| Depth it fades over | 1.8 cm | exponential, 55 per m ([Chandler et al. 2016][chan]) | the summary confirms the exponential shape, not the 55 |
+| Mixing of porewater by small animals and snails | 3.2e-9 and 4.5e-9 m²/s at the surface | – | assumed, of a usual size |
+| Mixing of solid matter | 2% of that, about 20 cm²/year | World average of 20 cm²/year ([Teal et al. 2008][teal]; the code also names Boudreau 1994, not opened) | measured in the sea, on fine sediment |
+
+The importance of water flow for reef sands (particles are carried in and oxygen reaches deeper) is shown by [Huettel & Rusch 2000](https://doi.org/10.4319/lo.2000.45.3.0534) (abstract).
+
+## Grains
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Fines | 0.4 mm, 3% of the volume at the start | Grains below 1/6.5 of the coarse size fall through its pores ([Vyas et al.][vyas]) | size chosen from that, amount assumed |
+| Density | 2700 kg/m³ | Calcareous sand 2650 ([Wei et al.][wei]), aragonite 2940 | between the two |
+| Slope at which it fails, slope after | 38°, 34° | Peak friction of calcareous sand 35 to 42° (Wei et al.); dry sand rests at about 34° | 4° gap assumed |
+| Stress that starts to move a grain | Soulsby & Whitehouse curve: 2.8 Pa coarse, 0.21 Pa lone fines | [Apsley's lecture notes][apsl] | published fit |
+| Transport by the flow | Wilcock & Crowe surface-based model for mixed sizes | [Wilcock & Crowe 2003][wc] | published fit, made for river gravel. A test compares it with [Wong & Parker 2006][wp] |
+| Drag of the flow on the bed | log law, roughness 2.5 grain diameters | Nikuradse | usual value |
+| Creep of gentle slopes | flux = K ∇h / (1 − (∇h/S)²) | [Roering et al. 1999][roer], made for hillslopes | form published; **K set equal to the mixing by animals is assumed** |
+| Mixed top layer | 7 mm, two coarse grains | Hirano's active layer, limits in [Blom & Parker 2004][blom] | assumed |
+| Fines sinking when the sand is stirred | mixing rate divided by the grain size; stops where fines fill 35% | – | assumed |
+| Film on freshly turned grains | back after 1.5 days | – | assumed |
+
+Rock and glass act as walls. A test checks that every operation keeps the volume of sand.
+
+Animals that dig in other ways (worms that carry fines up, as in [Rhoads & Stanley 1965](https://archives.datapages.com/data/sepm/journals/v33-37/data/035/035004/0956.htm), or gobies, [Takegaki & Nakazono 1999](https://core.ac.uk/download/483761468.pdf)) are prepared in the code but no such animal is in the tank.
+
+## Open doubts
+
+- How clogged a live coarse bed is. The plenum's oxygen, the nitrate and the sulfide all depend on it.
+- The default flow near the sand (below 4.5 cm/s when it was last mapped, with an older and weaker pump) does not move grains. Is that realistic?
+- The packing is looser against the glass, which lets more water through there ([Negrini et al. 1999](https://scielo.br/j/bjce/a/cyt8WWQ7pPKjSCky5VgKkbK/?lang=en)). This is left out of the water flow.
+- Flow, light and chemistry are computed on the first shape of the sand and do not follow it as it moves.
+- No fines are made by abrasion or dissolution.
+
+## References
+
+- Read in December 2026: [Rasheed et al. 2004][rash], Estuar. Coast. Shelf Sci. 59, 139–150; [Brovelli et al.][brov]; [Jacques & Vermeulen 1957][jacq], report UCRL-8029
+- Abstract: [O'Connor & Harvey 2008][oconn], Water Resour. Res. 44, W12423, doi 10.1029/2008WR007160; [Chandler et al. 2016][chan], Water Resour. Res. 52, 3493–3509, doi 10.1002/2015WR018274
+- Used when this part was written, not reread: all others linked above
+- Not opened: Taylor & Jaffé 1990, Water Resour. Res. 26, 2153–2159; Soulsby & Whitehouse 1997 (through Apsley); Benenati & Brosilow 1962 (through Negrini)
+
+[rash]: https://doi.org/10.1016/j.ecss.2003.08.013
+[brov]: https://infoscience.epfl.ch/record/128616/files/CloggingEMS.pdf
+[jacq]: https://www.osti.gov/servlets/purl/4336744
+[oconn]: https://pubs.usgs.gov/publication/70032307
+[chan]: https://eprints.whiterose.ac.uk/127343
+[teal]: https://repository.derby.ac.uk/download/2b30191d235bf3ab9b62ba46fc3d390407388aecc5a3a90f502b7c862454845b/447262/Teal%20et%20al%202008_Global%20patterns%20of%20bioturbation%20intensity%20and%20mixed%20depth%20of%20marine%20soft%20sediments.pdf
+[vyas]: https://arxiv.org/html/2401.02534v2
+[wei]: https://bura.brunel.ac.uk/bitstream/2438/22453/2/FullText.pdf
+[apsl]: https://personalpages.manchester.ac.uk/staff/david.d.apsley/lectures/hydraulics3/slidesSediment.pdf
+[wc]: https://sitesreservoirproject.riptideweb.com/references/REF21/_Ch07_FluvialGeomorphology/WilcockandCrowe_2003.pdf
+[wp]: https://documents.epfl.ch/users/b/bl/blanckae/www/HydrauliqueFluviale/Papers/2006_JHE_Wong_Parker.pdf
+[roer]: https://scispace.com/pdf/evidence-for-nonlinear-diffusive-sediment-transport-on-532j2v7c1n.pdf
+[blom]: https://ris.utwente.nl/ws/files/6467117/Blom04vertical.pdf

@@ -4,7 +4,7 @@
 //! Only the viewer moves shrimps at this pace; in the simulation's own steps they get about on
 //! foot. A shrimp in the water already counts as being where it will land.
 //!
-//! Sources: about 7 cm/s for a 31 mm *Palaemon vulgaris* swimming steadily (Tack et al., marsh
+//! Sources: about 7 cm/s for a 31 mm *Palaemon vulgaris* swimming steadily (Lou et al. 2024, marsh
 //! grass shrimp); tail flicks of 0.4-1.1 m/s on average in *Crangon crangon* of 11-69 mm
 //! (Arnott, Neil & Ansell 1998) and some 15 cm covered with the glide in *Pandalus danae*
 //! (Daniel & Meyhofer 1989). None of these measured *Lysmata*.

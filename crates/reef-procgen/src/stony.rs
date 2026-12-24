@@ -4,7 +4,7 @@
 //! The branches are capsules melted into each other where they fork, or a plate is a sheet of
 //! triangles with a rounded rim, over a crust that hugs the rock, meshed with Surface Nets.
 //! - *Stylophora*: polyps about 1.4 mm apart (calices are 0.85 to 1.19 mm wide in shallow water,
-//!   Malik et al. 2022), each a round mouth disc with twelve tentacles under a small hood that
+//!   Kramer et al. 2022), each a round mouth disc with twelve tentacles under a small hood that
 //!   points up the branch.
 //! - *Seriatopora*: the same kind of polyp in neat rows along needle-tipped branches.
 //! - *Montipora*: smaller polyps sunk into the upper face of the plates, without a hood.

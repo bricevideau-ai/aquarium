@@ -1,0 +1,64 @@
+# Water motion, light and heat
+
+Code: `reef-core/src/flow.rs`, `wavebox.rs`, `light.rs`, `thermal.rs`, `config.rs`, and `reef-kernels/src/lbm.rs`.
+How to read the tables: [README](README.md#how-to-read-these-pages).
+
+## Water motion
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Solver | lattice Boltzmann (D3Q19) on 1 cm cells, with a Smagorinsky model for smaller eddies, constant 0.10 | standard method | usual value |
+| Seawater density, viscosity | 1023.3 kg/m³, 9.2e-7 m²/s | 1023.2 kg/m³ (GSW) | density checked, viscosity usual value |
+| Energy in the small eddies | constant 0.094 (Yoshizawa) | – | usual value, no source opened |
+| Pumps | two of 400 L/h, nozzle 12 mm wide, 8.3 tank volumes per hour | Nozzle as on a small pump ([Maxi-Jet 400](https://bulkreefsupply.com/maxi-jet-powerhead-400.html)) | design choice |
+| Still layer on surfaces | 1.6 √(ν L/U) Sc^(−1/3), with L = 4 cm and Sc = 500 | laminar boundary layer; mass transfer on reefs follows the time-averaged speed ([Falter et al. 2004][falt]) | form published, **L assumed** |
+| Extra transfer in waves | up to 1.4 times | 1.3 to 1.4 on a reef flat (Falter et al.); 1.6 to 2.9 inside branching corals ([Reidenbach et al. 2006][reid]) | the low end was chosen |
+| Drag on walls | coefficient 0.0035 | – | assumed |
+
+## Wave box
+
+A standing wave from linear theory (Lamb, *Hydrodynamics*; Dean & Dalrymple, *Water Wave Mechanics*; neither opened): ω² = g k tanh(k h) with k = nπ/L, which gives 0.94 s in this tank. The maker of the wave box states about 1 s for a single wave ([Tunze manual][tunz]). Our 96 L tank is smaller than any the device is sold for (150 L and more), so the device here is imaginary.
+
+Damping (5% of critical) and the size of the wave are **assumed**. Slow currents that waves cause (streaming, Stokes drift) are left out.
+
+## Light
+
+Everything here is a **choice or an assumption without a recorded source**. Suggestions are welcome.
+
+| What | In the model |
+| --- | --- |
+| Weakening in water, five bands from violet to red | 0.020, 0.017, 0.025, 0.065, 0.350 per m (meant as clear tropical ocean) |
+| Refractive index | 1.338 |
+| Light sent back by sand and rock | 70% and 35% |
+| Lamp | 61 µmol photons/s, mostly blue, 55 cm above the tank floor |
+| Day | lights rise from 7 to 9 h, full until 17 h, off at 19 h |
+
+In 37 cm of water the weakening hardly matters: the red band loses about 12%, the others at most 2%. The shape of the light field comes from shadows and reflections, which are traced.
+
+## Heat and evaporation
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Heat capacity of seawater | 3993 J/kg/K | 3999 (GSW) | measured |
+| Heat of evaporation | 2.44 MJ/kg | 2.438 (GSW) | measured |
+| Evaporation | 1.9e-8 × (1 + 4.5 × surface agitation in m/s) kg/m²/s per Pa, about 0.7 L/day | 0.113 kg/m²/h for a still pool at 25.6 °C and 50% humidity ([Shah 2011][shah], converted from 0.0232 lb/h/ft²) | still-water rate fitted to it; the effect of agitation is assumed |
+| Heat conduction in water, in wet sand | 1.48e-7, 4.5e-7 m²/s | – | usual values |
+| Heat through the glass | 5.5 W/m²/K | – | assumed |
+| Tank, room | 25.5 °C, 21.5 °C, 50% humidity | – | design choice |
+
+## Open doubts
+
+- The length of 4 cm that sets the still layer is one value for every surface, from a flat pane to a polyp.
+- The plants and corals do not slow the water. Real canopies do, less so in waves ([Lowe et al. 2007](https://data-ww3.ifremer.fr/BIB/Lowe_etal_JGR2007.pdf), not reread).
+- The spectrum and strength of the lamp decide every growth rate in the tank.
+
+## References
+
+- Read in December 2026: [Shah 2011][shah], HPAC Engineering
+- Used when this part was written, not reread: [Falter et al. 2004][falt], Limnol. Oceanogr. 49; [Reidenbach et al. 2006][reid], Limnol. Oceanogr. 51; [Tunze manual][tunz]; [Monismith 2007](https://data-ww3.ifremer.fr/BIB/Monismith_ARFM2007.pdf), Annu. Rev. Fluid Mech. 39
+- Software: GSW 3
+
+[falt]: https://data-ww3.ifremer.fr/BIB/Falter_etal_LO2004.pdf
+[reid]: https://reidenbach.evsc.virginia.edu/files/reidenbach/files/reidenbach_et_al_2006_wave_morphology.pdf
+[tunz]: https://cdn.shopify.com/s/files/1/0486/6372/4197/files/gebrauchsanleitung-und-ersatzteilliste-tunze-wavebox-6208.pdf
+[shah]: https://www.hpac.com/humidity-control/article/20927124/simplified-method-of-calculating-evaporation-from-swimming-pools
