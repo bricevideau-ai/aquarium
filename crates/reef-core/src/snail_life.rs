@@ -641,6 +641,15 @@ impl EcologyState {
         self.life.respired_g += burnt as f64;
     }
 
+    /// Take out snail `k`, killed by a predator. Returns its dry matter (g).
+    pub(crate) fn lose_snail(&mut self, k: usize) -> f32 {
+        let s = self.snails.remove(k);
+        let g = s.condition * s.healthy_tissue_g() + s.eggs_g;
+        self.life.died[s.species as usize] += 1;
+        self.life.exported_g += g as f64;
+        g
+    }
+
     /// Part `grams` of food into what drifts off as fine crumbs (returned) and the pieces that
     /// sink to the sand, if there is a *Nassarius* to look for them.
     pub(crate) fn sink_pieces(&mut self, grams: f32, seed: u32) -> f32 {

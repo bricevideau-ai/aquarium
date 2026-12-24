@@ -6,14 +6,15 @@
 //! `URCHIN_CM` across, 2 by default), `CUCUMBERS` (black sea cucumbers, `CUCUMBER_CM` long, 8 by
 //! default), `CORALS` (colonies of *Stylophora*, `CORAL_CM` high, 3.5 by default), `HYSTRIX` and `MONTIPORA` (colonies of those), `XENIA`
 //! (fragments of pulsing *Xenia*), `BRIAREUM` (of *Briareum*), `TROCHUS`, `CERITH`, `STOMATELLA`,
-//! `COLUMBELLA`, `NASSARIUS` (grown snails), `NORI` (g/day for the snails).
+//! `COLUMBELLA`, `NASSARIUS` (grown snails), `NORI` (g/day for the snails),
+//! `AMBOINENSIS`, `DEBELIUS`, `WURDEMANNI` (*Lysmata* shrimps).
 use reef_core::{
     coral::StonySpecies,
     flow::FlowSolveOptions,
     light::LightSolveOptions,
     mat_coral::MatSpecies,
     snapshot::{load_checkpoint, save_checkpoint},
-    ReefWorld, SnailSpecies, TankConfig,
+    ReefWorld, ShrimpSpecies, SnailSpecies, TankConfig,
 };
 
 /// Mean of a per-patch field over the sand.
@@ -80,6 +81,11 @@ fn main() {
     for species in SnailSpecies::ALL {
         if let Some(n) = env(&format!("{species:?}").to_uppercase()) {
             w.set_snails(species, n as usize);
+        }
+    }
+    for species in ShrimpSpecies::ALL {
+        if let Some(n) = env(&format!("{species:?}").to_uppercase()) {
+            w.set_shrimps(species, n as usize);
         }
     }
     if let Some(g) = env("NORI") {
@@ -150,6 +156,15 @@ fn main() {
                     t.ecology.snail_condition[k],
                     t.ecology.snails_born[k],
                     t.ecology.snails_died[k],
+                );
+            }
+        }
+        for (q, species) in t.shrimps.iter().zip(ShrimpSpecies::ALL) {
+            if q.alive + (q.starved + q.killed) as usize > 0 {
+                println!(
+                    "      {}: {} alive, {:.1} mm, condition {:.2}, {} with eggs, {} larvae, {} molts, {} snails eaten, {} starved, {} killed",
+                    species.traits().name, q.alive, q.length_mm, q.condition, q.with_eggs,
+                    q.larvae, q.molts, q.snails_eaten, q.starved, q.killed,
                 );
             }
         }

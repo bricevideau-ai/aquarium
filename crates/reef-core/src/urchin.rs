@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cca::{CcaState, N_CCA_MORPHS};
 use crate::chemistry::BulkChemState;
-use crate::ecology::EcologyState;
+use crate::ecology::{leave_waste, EcologyState};
 use crate::light::LightFieldCache;
 use crate::macroalga::{Cnp, MacroalgaState};
 
@@ -567,23 +567,7 @@ impl UrchinState {
         add(SP_DIC, -calcite);
         add(SP_TA, -2.0 * calcite);
 
-        // Pellets of ordinary detritus as far as the composition allows; the tough rest rots
-        // with the shed leaves
-        let mol = tank.ecology.detritus_params;
-        let per_g = Cnp {
-            c: mol.mol_c_per_g as f64,
-            n: mol.mol_n_per_g as f64,
-            p: mol.mol_p_per_g as f64,
-        };
-        let pellets_g = (feces.c / per_g.c)
-            .min(feces.n / per_g.n)
-            .min(feces.p / per_g.p)
-            .max(0.0);
-        let area = tank.baked.patches.area_m2[u.patch_idx].max(1e-6);
-        tank.ecology.detritus_g_m2[u.patch_idx] += pellets_g as f32 / area;
-        let mut rest = feces;
-        rest.add(per_g.scaled(-pellets_g));
-        tank.macroalga.add_litter(rest, cell as u32);
+        leave_waste(tank.ecology, tank.macroalga, tank.baked, u.patch_idx, feces);
         self.returned.add(out);
         self.returned.add(feces);
     }
@@ -860,16 +844,16 @@ fn patches_within(
     found
 }
 
-fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-fn normalize(a: [f32; 3]) -> [f32; 3] {
+pub(crate) fn normalize(a: [f32; 3]) -> [f32; 3] {
     let l = dist(a, [0.0; 3]).max(1e-6);
     a.map(|x| x / l)
 }
 
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -878,7 +862,7 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 }
 
 /// `v` laid flat on the surface with normal `n`.
-fn tangent(n: [f32; 3], v: [f32; 3]) -> [f32; 3] {
+pub(crate) fn tangent(n: [f32; 3], v: [f32; 3]) -> [f32; 3] {
     let d = n[0] * v[0] + n[1] * v[1] + n[2] * v[2];
     let t: [f32; 3] = std::array::from_fn(|k| v[k] - d * n[k]);
     if dist(t, [0.0; 3]) > 1e-3 {

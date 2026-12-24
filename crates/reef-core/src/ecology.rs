@@ -17,6 +17,7 @@ use crate::config::{
 };
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
+use crate::macroalga::{Cnp, MacroalgaState};
 use crate::percolation::SandBedChemState;
 use crate::snail_life::{
     meal_at, Day, SnailLife, Water, ALGAE_G_M2, FEEDING_HOUR, N_SNAILS, STARVED, WEAK,
@@ -1626,6 +1627,31 @@ impl EcologyState {
             },
         }
     }
+}
+
+/// Leave feces or carrion on patch `i`: pellets of ordinary detritus as far as the composition
+/// allows; the tough rest rots with the leaves that the macroalga sheds.
+pub(crate) fn leave_waste(
+    ecology: &mut EcologyState,
+    macroalga: &mut MacroalgaState,
+    baked: &BakedAquascape,
+    i: usize,
+    m: Cnp,
+) {
+    let mol = ecology.detritus_params;
+    let per_g = Cnp {
+        c: mol.mol_c_per_g as f64,
+        n: mol.mol_n_per_g as f64,
+        p: mol.mol_p_per_g as f64,
+    };
+    let pellets_g = (m.c / per_g.c)
+        .min(m.n / per_g.n)
+        .min(m.p / per_g.p)
+        .max(0.0);
+    ecology.detritus_g_m2[i] += pellets_g as f32 / baked.patches.area_m2[i].max(1e-6);
+    let mut rest = m;
+    rest.add(per_g.scaled(-pellets_g));
+    macroalga.add_litter(rest, baked.patches.bulk_cell_idx[i]);
 }
 
 /// Let `scent` spread over the `open` patches: each smells of its strongest neighbour, times `decay`

@@ -123,6 +123,22 @@ var _pellet_instance := MultiMeshInstance3D.new()
 var _cucumber_spin: SpinBox
 # --cucumbers given: applies to a loaded tank as well
 var _cucumbers_asked: bool = false
+# Lysmata shrimps, their shed shells and their dead: one mesh each, moved by its own bones.
+# In the order of reef_core::shrimp::ShrimpSpecies
+const SHRIMPS: Array[Dictionary] = [
+	{"label": "Cleaner shrimps", "arg": "--cleaner-shrimps",
+		"tip": "Lysmata amboinensis, put in 42 mm long. Picks up leftovers and detritus, and now and then\ncatches a Stomatella. Rocks from side to side at its station to attract fish, more when hungry.\nLives in pairs: of three, one is killed after a molt."},
+	{"label": "Fire shrimps", "arg": "--fire-shrimps",
+		"tip": "Lysmata debelius, put in 38 mm long. Shy, comes out at night. Lives in pairs."},
+	{"label": "Peppermint shrimps", "arg": "--peppermint-shrimps",
+		"tip": "Lysmata wurdemanni, put in 34 mm long. Comes out at night and lives in groups."},
+]
+var _shrimps: Array[MeshInstance3D] = []
+var _shrimp_mesh: Mesh
+var _shrimp_shaders: Array[Shader] = []
+var _shrimp_spins: Array[SpinBox] = []
+# Species given on the command line: apply to a loaded tank as well
+var _shrimps_asked: Dictionary = {}
 # Stony corals: per colony a skin and its polyps, finer the nearer they are (m from the camera)
 const POLYP_RANGES: Array = [[0.30, 0.0], [0.13, 0.30], [0.0, 0.13]]
 # In the order of reef_core::coral::StonySpecies. `forms`, one for each colony: skin, polyp and
@@ -351,6 +367,13 @@ func _parse_cmdline_args() -> void:
 					_cucumber_spin.set_value_no_signal(float(args[i + 1]))
 					_cucumbers_asked = true
 					i += 1
+			"--cleaner-shrimps", "--fire-shrimps", "--peppermint-shrimps":
+				if i + 1 < args.size():
+					for k in SHRIMPS.size():
+						if SHRIMPS[k]["arg"] == args[i]:
+							_shrimp_spins[k].set_value_no_signal(float(args[i + 1]))
+							_shrimps_asked[k] = true
+					i += 1
 			"--night":
 				_night_toggle.set_pressed_no_signal(true)
 			"--uv":
@@ -491,6 +514,9 @@ func _setup_materials() -> void:
 		$TankRoot.add_child(body)
 		_cucumbers.append(body)
 
+	_shrimp_mesh = ReefController.build_shrimp_mesh()
+	_shrimp_shaders = [load("res://shaders/shrimp.gdshader"), load("res://shaders/shrimp_shed.gdshader")]
+
 	_corals.name = "Corals"
 	$TankRoot.add_child(_corals)
 	_mats.name = "MatCorals"
@@ -565,6 +591,7 @@ func _setup_ui() -> void:
 	_setup_urchin_row()
 	_setup_snail_rows()
 	_setup_cucumber_row()
+	_setup_shrimp_rows()
 	_setup_night_toggles()
 	_setup_rock_neck_row()
 	_setup_day_counter()
@@ -960,6 +987,55 @@ func _setup_cucumber_row() -> void:
 	row.add_child(_cucumber_spin)
 	_urchin_spin.get_parent().add_child(row)
 
+func _setup_shrimp_rows() -> void:
+	for k in SHRIMPS.size():
+		var row := HBoxContainer.new()
+		var label := Label.new()
+		label.text = SHRIMPS[k]["label"]
+		label.tooltip_text = SHRIMPS[k]["tip"]
+		label.mouse_filter = Control.MOUSE_FILTER_STOP
+		row.add_child(label)
+		var spin := SpinBox.new()
+		spin.max_value = 6
+		spin.value_changed.connect(func(v):
+			telem_label.text = controller.set_shrimps(k, int(v))
+			_place_shrimps(0.0))
+		row.add_child(spin)
+		_shrimp_spins.append(spin)
+		_urchin_spin.get_parent().add_child(row)
+
+## Move the shrimps on by `delta` seconds and lay out what they left behind.
+func _place_shrimps(delta: float) -> void:
+	var poses: Array = controller.shrimp_poses(delta)
+	while _shrimps.size() < poses.size():
+		var fresh := MeshInstance3D.new()
+		fresh.name = "Shrimp%d" % _shrimps.size()
+		fresh.mesh = _shrimp_mesh
+		fresh.material_override = ShaderMaterial.new()
+		# Its bones place it, not the node
+		fresh.custom_aabb = AABB(Vector3.ZERO, TANK_SIZE)
+		$TankRoot.add_child(fresh)
+		_shrimps.append(fresh)
+	for i in _shrimps.size():
+		var body := _shrimps[i]
+		body.visible = i < poses.size()
+		if not body.visible:
+			continue
+		var pose: Dictionary = poses[i]
+		var shed: bool = pose["state"] == 1
+		var mat := body.material_override as ShaderMaterial
+		mat.shader = _shrimp_shaders[1 if shed else 0]
+		body.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if shed
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+		mat.set_shader_parameter("bones", pose["bones"])
+		mat.set_shader_parameter("body_length", pose["length"])
+		mat.set_shader_parameter("species", pose["species"])
+		mat.set_shader_parameter("eggs", pose["eggs"])
+		mat.set_shader_parameter("ripe", pose["ripe"])
+		mat.set_shader_parameter("seed", pose["seed"])
+		mat.set_shader_parameter("dead", minf(0.4 + pose["age"], 1.0) if pose["state"] == 2 else 0.0)
+		mat.set_shader_parameter("light_intensity", _current_light_m)
+
 ## Lay the sea cucumbers and their pellets where they are now.
 func _place_cucumbers() -> void:
 	var poses: Array = controller.cucumber_poses()
@@ -1103,6 +1179,9 @@ func _rebuild_tank() -> void:
 	_snails_asked.clear()
 	controller.set_urchins(int(_urchin_spin.value))
 	controller.set_cucumbers(int(_cucumber_spin.value))
+	for k in SHRIMPS.size():
+		controller.set_shrimps(k, int(_shrimp_spins[k].value))
+	_shrimps_asked.clear()
 	for k in STONY_CORALS.size():
 		controller.set_corals(k, int(_coral_spins[k].value))
 	for k in MAT_CORALS.size():
@@ -1136,6 +1215,9 @@ func _on_tank_ready() -> void:
 	if _cucumbers_asked:
 		_cucumbers_asked = false
 		controller.set_cucumbers(int(_cucumber_spin.value))
+	for k: int in _shrimps_asked:
+		controller.set_shrimps(k, int(_shrimp_spins[k].value))
+	_shrimps_asked.clear()
 	for k: int in _corals_asked:
 		controller.set_corals(k, int(_coral_spins[k].value))
 	_corals_asked.clear()
@@ -1255,6 +1337,7 @@ func _sync_controls_to_tank() -> void:
 		_urchin_spin.set_value_no_signal(float(s.get("urchins", 0)))
 	if not _cucumbers_asked:
 		_cucumber_spin.set_value_no_signal(float(s.get("cucumbers", 0)))
+	_sync_shrimp_fields(s)
 	var colonies: PackedInt32Array = s.get("corals", PackedInt32Array())
 	for k in mini(colonies.size(), STONY_CORALS.size()):
 		if not _corals_asked.has(k):
@@ -1318,6 +1401,12 @@ func _poll_sim() -> void:
 					_refresh_meshes()
 	if _long_job_label != "" and controller.is_busy():
 		status_label.text = "%s %d%%" % [_long_job_label, int(controller.get_progress() * 100.0)]
+
+func _sync_shrimp_fields(s: Dictionary) -> void:
+	var shrimps: PackedInt32Array = s.get("shrimps", PackedInt32Array())
+	for k in mini(shrimps.size(), SHRIMPS.size()):
+		if not _shrimps_asked.has(k):
+			_shrimp_spins[k].set_value_no_signal(float(shrimps[k]))
 
 func _target_light_multiplier() -> float:
 	if _night_toggle.button_pressed:
@@ -1546,6 +1635,7 @@ func _process(delta: float) -> void:
 	if _section_dirty:
 		_refresh_section_meshes()
 		_update_legend()
+	_place_shrimps(delta)
 	if not _mat_drawn.is_empty():
 		var beats: PackedFloat32Array = controller.mat_coral_beats()
 		_sway_clock += delta

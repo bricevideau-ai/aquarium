@@ -14,6 +14,8 @@ pub mod macroalga;
 pub mod mat_coral;
 pub mod percolation;
 pub mod sandbed;
+pub mod shrimp;
+pub mod shrimp_swim;
 pub mod snail_life;
 pub mod snapshot;
 pub mod thermal;
@@ -39,6 +41,7 @@ pub use macroalga::{MacroalgaConfig, MacroalgaState, MacroalgaTelemetry, Sargass
 pub use percolation::{
     kozeny_carman_permeability, solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState,
 };
+pub use shrimp::{Shrimp, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
 pub use thermal::{ThermalState, ThermalTelemetry};
 pub use urchin::{Urchin, UrchinState, UrchinTelemetry};
 pub use wavebox::{StandingWave, WaveBoxConfig};

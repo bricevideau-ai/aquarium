@@ -28,6 +28,10 @@ pub mod sargassum;
 #[allow(clippy::needless_range_loop)]
 pub mod shell;
 #[allow(clippy::needless_range_loop)]
+pub mod shrimp;
+#[allow(clippy::needless_range_loop)]
+pub mod shrimp_rig;
+#[allow(clippy::needless_range_loop)]
 pub mod snail;
 pub mod snail_body;
 #[allow(clippy::needless_range_loop)]
