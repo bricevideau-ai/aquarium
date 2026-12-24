@@ -39,7 +39,9 @@ const FILM_DOC_YIELD: f32 = 0.3;
 const FILM_LOSS_PER_DAY: f32 = 0.06;
 const FILM_HALF_PAR: f32 = 30.0;
 const FILM_HALF_N: f32 = 0.0005;
-const FILM_HALF_DOC: f32 = 0.15;
+/// High, so that the film only lives on organic carbon where there is plenty: in a young tank the
+/// sand needs what little there is to turn nitrate into gas.
+const FILM_HALF_DOC: f32 = 1.0;
 
 /// Condition below which a snail gets weaker, and at which it dies. Starved snails live off
 /// their own tissue and lose more than half of it first.
