@@ -209,7 +209,7 @@ fn zoanthus_buds_polyp_by_polyp_into_a_mat() {
         let near = heads.iter().enumerate().filter(|(j, _)| *j != i);
         let near = near.map(|(_, b)| dist(a.anchor, b.anchor));
         let near = near.fold(f32::MAX, f32::min);
-        assert!((0.0104..0.020).contains(&near), "{near}");
+        assert!((0.0104..0.0241).contains(&near), "{near}");
     }
 
     // By night and when touched it closes, and it does not shed

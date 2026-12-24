@@ -27,6 +27,8 @@ pub struct HeadShape {
     /// Radius of the crown relative to the stalk.
     pub crown: f32,
     pub polyps: usize,
+    /// Size of its polyps relative to full-grown ones.
+    pub size: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -175,7 +177,7 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
             Polyp {
                 pos: on,
                 normal: look,
-                size: lerp(1.05, 0.72, f.powi(3)) * (0.86 + 0.24 * r(4)),
+                size: shape.size * lerp(1.05, 0.72, f.powi(3)) * (0.86 + 0.24 * r(4)),
                 height: (0.92 + 0.08 * cos).clamp(0.8, 1.0),
                 random: r(5),
             }
@@ -303,6 +305,8 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
             let f = 0.90 * ((i as f32 + 0.5) / count as f32).sqrt();
             let turn = (i as f32 * 0.381_966 + 0.05 * (r(1) - 0.5) + rand(6)).fract();
             let f = (f + 0.07 * (r(2) - 0.5)).clamp(0.02, 0.92);
+            // A single one stands in the middle
+            let f = if count == 1 { 0.02 } else { f };
             // Between the four vertices around it
             let (a, b) = (f.powf(1.25) * RINGS as f32, turn * SIDES as f32);
             let (i, j) = ((a as usize).min(RINGS - 1), (b as usize).min(SIDES - 1));
@@ -322,7 +326,7 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
                 pos: sub(mix(&m.positions), scale3(up, 0.0004)),
                 normal: look,
                 // The young ones stand at the rim
-                size: lerp(1.05, 0.78, f * f) * (0.80 + 0.36 * r(5)),
+                size: shape.size * lerp(1.05, 0.78, f * f) * (0.80 + 0.36 * r(5)),
                 height: 1.0,
                 random: r(6),
             }
@@ -346,6 +350,7 @@ mod tests {
             length: 0.0025,
             crown: 1.0,
             polyps: 26,
+            size: 1.0,
         };
         // A boulder, and the back glass
         let ball = |p: [f32; 3]| length(sub(p, [0.0, 0.05, 0.0])) - 0.05;
@@ -384,6 +389,7 @@ mod tests {
                 length: 0.022,
                 crown: 1.45,
                 polyps: 10,
+                size: 1.0,
             };
             let flat = |p: [f32; 3]| dot(p, shape.normal);
             let (m, _) = head_mesh(&shape, &flat);
@@ -406,6 +412,7 @@ mod tests {
             length: 0.022,
             crown: 1.45,
             polyps: 50,
+            size: 1.0,
         };
         let flat = |p: [f32; 3]| dot(sub(p, shape.anchor), shape.normal);
         let (m, polyps) = head_mesh(&shape, &flat);

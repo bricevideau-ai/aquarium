@@ -198,6 +198,13 @@ const MAT_CORALS: Array = [
 		"ranges": [[0.50, 0.0], [0.15, 0.50], [0.0, 0.15]],
 		"tones": [Color(0.40, 0.74, 0.04), Color(0.31, 0.72, 0.10), Color(0.51, 0.74, 0.05), Color(0.35, 0.68, 0.17)],
 	},
+	{
+		"label": "Zoanthus", "arg": "--zoanthus", "shader": "res://shaders/zoanthus.gdshader",
+		"tooltip": "Zoanthus, button polyps that spread as a mat, put in as pieces of seven polyps. Each piece has\ncolours of its own. They close at night, when touched and when they feel bad. They need light and\nnutrients, but no calcium or alkalinity. Taking a piece out also takes out all that has grown from it.",
+		"ranges": [[0.60, 0.0], [0.20, 0.60], [0.0, 0.20]],
+		# The shader has the colours of each piece
+		"tones": [Color.WHITE],
+	},
 ]
 var _mats := Node3D.new()
 var _mat_materials: Array[ShaderMaterial] = []
@@ -898,6 +905,7 @@ func _refresh_mat_corals() -> void:
 			node.set_instance_shader_parameter("anchor", d["anchor"])
 			node.set_instance_shader_parameter("stem", d["stem"])
 			node.set_instance_shader_parameter("tone", tones[int(d["founder"]) % tones.size()])
+			node.set_instance_shader_parameter("morph", float(d["founder"]))
 			node.set_instance_shader_parameter("health", d["health"])
 			node.set_instance_shader_parameter("ease", _mat_reach.get(seed, 1.0))
 		_mat_drawn[seed] = [now[seed], nodes]

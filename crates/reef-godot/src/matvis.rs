@@ -1,4 +1,4 @@
-//! Corals that grow as mats (*Xenia*, *Briareum*) for the viewer: a stalk or pad of crust per head,
+//! Corals that grow as mats (*Xenia*, *Briareum*, *Zoanthus*) for the viewer: a stalk or pad of crust per head,
 //! and its polyps.
 
 use godot::classes::multi_mesh::TransformFormat;
@@ -7,11 +7,11 @@ use godot::prelude::*;
 use reef_core::mat_coral::{Form, Head, MatSpecies};
 use reef_core::ReefWorld;
 use reef_procgen::mat_coral::{crust_mesh, head_mesh, HeadShape, Polyp};
-use reef_procgen::polyp;
+use reef_procgen::{polyp, zoanthid};
 
 /// Changes when a head should be drawn again: 4% in polyps, 10% in colour.
 fn revision(h: &Head) -> i64 {
-    let grown = (h.polyps.max(1.0).ln() * 25.0).round() as i64;
+    let grown = (h.polyps.max(0.01).ln() * 25.0).round() as i64;
     (grown * 32 + (h.symbionts * 10.0) as i64) * 32 + (h.open * 10.0) as i64
 }
 
@@ -25,14 +25,15 @@ pub fn heads(world: Option<&ReefWorld>) -> VarDictionary {
 
 /// One polyp of a species, from coarse to fine.
 pub fn polyp_meshes(species: MatSpecies) -> VarArray {
-    let shape = match species {
-        MatSpecies::Xenia => polyp::XENIA,
-        MatSpecies::Briareum => polyp::BRIAREUM,
+    let build = |detail| match species {
+        MatSpecies::Xenia => polyp::polyp_mesh(&polyp::XENIA, detail),
+        MatSpecies::Briareum => polyp::polyp_mesh(&polyp::BRIAREUM, detail),
+        MatSpecies::Zoanthus => zoanthid::zoanthid_mesh(&zoanthid::ZOANTHUS, detail),
     };
     (0..3)
         .map(|detail| {
             let mut mesh = ArrayMesh::new_gd();
-            crate::procvis::add_proc_surface(&mut mesh, &polyp::polyp_mesh(&shape, detail));
+            crate::procvis::add_proc_surface(&mut mesh, &build(detail));
             mesh.to_variant()
         })
         .collect()
@@ -84,7 +85,12 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
         radius: h.stalk_radius_m(),
         length: h.stalk_m(),
         crown: h.traits().crown,
-        polyps: h.polyps.round() as usize,
+        polyps: (h.polyps.round() as usize).max(1),
+        // Where a head is a single polyp, that is what grows
+        size: match h.species {
+            MatSpecies::Zoanthus => h.polyps.powf(0.4),
+            _ => 1.0,
+        },
     };
     let field = &world.baked.field;
     let build = match h.traits().form {

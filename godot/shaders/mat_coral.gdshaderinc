@@ -7,6 +7,9 @@
 // A species defines BODY_MM, TENTACLE_MM, DISC_MM (as its PolypShape), ARM_SPREAD (angle of an open
 // arm from the axis of the polyp, at root and tip), POLYP_LEAN, ARM_LEAN (STRING_MM if it RETRACTS), STALK_LEAN if it has
 // stalks, PULSES if it beats, and RETRACTS if it draws its polyps in, and then writes its own fragment(), which sets v_glow.
+// With OWN_POLYP it has polyps of another build: before including this it defines
+// own_polyp(uv, uv2, seat, open, clock, at, n), which turns a vertex of the mesh (at, n) into one of the
+// polyp (mm) as far open as `open`; of the above only BODY_MM and POLYP_LEAN are then needed.
 //
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
@@ -136,7 +139,9 @@ void vertex() {
 	vec3 arm_way = vec3(0.0, 1.0, 0.0);
 	float arm_at = 0.0;
 	float body_mm = BODY_MM;
+#ifndef OWN_POLYP
 	float arm_mm = TENTACLE_MM;
+#endif
 	v_open = 1.0;
 	v_disc = VERTEX.xz;
 	if (part > 3.5) {
@@ -145,6 +150,12 @@ void vertex() {
 	} else {
 		v_seat = INSTANCE_CUSTOM;
 		h = v_seat.y;
+#ifdef OWN_POLYP
+		// No two are open equally far, and between open and shut they differ most
+		v_open = clamp(ease + 1.6 * ease * (1.0 - ease) * (v_seat.x - 0.5) - 0.12 * v_seat.w * ease, 0.0, 1.0);
+		own_polyp(UV, UV2, v_seat, v_open, sway_clock, at, n);
+	}
+#else
 #ifdef PULSES
 		// Its own pace and moment; now and then one pauses, wide open
 		float t = beat_clock * (0.88 + 0.24 * v_seat.w) + 37.0 * v_seat.x;
@@ -231,6 +242,7 @@ void vertex() {
 #endif
 		}
 	}
+#endif
 	vec3 w = (MODEL_MATRIX * vec4(at, 1.0)).xyz;
 	n = normalize((MODEL_MATRIX * vec4(n, 0.0)).xyz);
 	float len = max(length(stem), 1e-4);
@@ -270,11 +282,16 @@ void vertex() {
 		up = turned * up / mm;
 		vec3 root = to + turned * ((MODEL_MATRIX * vec4(arm, 1.0)).xyz - from);
 		vec3 way = turned * normalize(mat3(MODEL_MATRIX) * arm_way);
+#ifdef OWN_POLYP
+		bool is_arm = false;
+#else
 		bool is_arm = part > 1.5;
+#endif
 		y = is_arm ? mm * body_mm : dot(w - seat, up);
 		mat3 again = bend(seat, up, mm * body_mm, y, u, POLYP_LEAN * vec2(0.75 + 0.5 * v_seat.w, 1.0), from, to);
 		w = to + again * (w - from);
 		n = again * n;
+#ifndef OWN_POLYP
 		if (is_arm) {
 			// and its arms from their roots
 			root = to + again * (root - from);
@@ -305,6 +322,7 @@ void vertex() {
 			w = to + again * (w - from);
 			n = again * n;
 		}
+#endif
 	}
 	v_world_pos = w;
 	if (section_removed(anchor)) {
