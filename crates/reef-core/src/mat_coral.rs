@@ -409,7 +409,7 @@ const ZOANTHUS: Traits = Traits {
     fragment: 7,
     // Discs then touch, with the tentacles of neighbours between each other; the skin bridges small
     // gaps
-    spacing_m: [0.0092, 0.0220],
+    spacing_m: [0.0076, 0.0190],
     packs: true,
     lift_m: 0.0085,
     loose_per_day: 0.0001,

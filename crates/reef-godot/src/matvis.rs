@@ -149,9 +149,10 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
             length: h.stalk_m(),
             crown: h.traits().crown,
             polyps: (h.polyps.round() as usize).max(1),
-            // Where a head is a single polyp, that is what grows
+            // Where a head is a single polyp, that is what grows: a bud first in width, so that it
+            // soon fills its place in the mat, then in flesh
             size: match h.species {
-                MatSpecies::Zoanthus => h.polyps.cbrt(),
+                MatSpecies::Zoanthus => h.polyps.powf(0.22),
                 _ => 1.0,
             },
         };

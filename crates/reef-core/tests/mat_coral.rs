@@ -209,7 +209,7 @@ fn zoanthus_buds_polyp_by_polyp_into_a_mat() {
     let around = |a: &reef_core::mat_coral::Head, r: f32| {
         heads.iter().filter(|b| dist(a.top(), b.top()) < r).count() - 1
     };
-    let mut six: Vec<usize> = heads.iter().map(|a| around(a, 1.45 * 0.0092)).collect();
+    let mut six: Vec<usize> = heads.iter().map(|a| around(a, 1.45 * 0.0076)).collect();
     six.sort();
     assert!(six[six.len() * 3 / 4] >= 5, "{six:?}");
     // Room for every disc, and one mat: each polyp has a neighbour
@@ -217,7 +217,7 @@ fn zoanthus_buds_polyp_by_polyp_into_a_mat() {
         let near = heads.iter().enumerate().filter(|(j, _)| *j != i);
         let near = near.map(|(_, b)| dist(a.top(), b.top()));
         let near = near.fold(f32::MAX, f32::min);
-        assert!((0.0091..0.0221).contains(&near), "{near}");
+        assert!((0.0075..0.0191).contains(&near), "{near}");
     }
 
     // When touched it closes, not at night, and it does not shed
