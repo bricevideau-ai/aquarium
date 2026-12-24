@@ -300,6 +300,9 @@ pub struct CleanupCrewConfig {
     /// *Lysmata* shrimps, in the order of [`crate::shrimp::ShrimpSpecies::ALL`].
     #[serde(default)]
     pub shrimps: [usize; 3],
+    /// Fishes, in the order of [`crate::fish::FishSpecies::ALL`].
+    #[serde(default)]
+    pub fishes: [usize; 1],
 }
 
 impl CleanupCrewConfig {
@@ -346,6 +349,7 @@ impl Default for CleanupCrewConfig {
             cucumber_count: 0,
             cucumber_length_m: small_cucumber_m(),
             shrimps: [0; 3],
+            fishes: [0; 1],
         }
     }
 }

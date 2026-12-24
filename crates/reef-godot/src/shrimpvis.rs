@@ -6,6 +6,8 @@ use godot::classes::ArrayMesh;
 use godot::prelude::*;
 use reef_core::shrimp::{RemainsOf, Shrimp};
 use reef_core::{ReefWorld, ShrimpSpecies};
+use reef_procgen::fish::body_distance;
+use reef_procgen::fish_rig::seen_from;
 use reef_procgen::shrimp_rig::{Drive, Rig};
 
 pub fn mesh() -> Gd<ArrayMesh> {
@@ -15,7 +17,7 @@ pub fn mesh() -> Gd<ArrayMesh> {
 }
 
 /// Two entries per bone for `shrimp.gdshaderinc`: quaternion, then shift.
-fn packed(bones: &[[f32; 8]]) -> PackedVector4Array {
+pub(crate) fn packed(bones: &[[f32; 8]]) -> PackedVector4Array {
     bones
         .iter()
         .flat_map(|b| {
@@ -30,7 +32,7 @@ fn packed(bones: &[[f32; 8]]) -> PackedVector4Array {
 /// Part of its resting time that a shrimp dances. Cleaners rock from side to side to be noticed by
 /// fish, hungry ones about twice as much (measured for *Urocaridella*, Becker et al. 2005); the
 /// shares themselves are assumed. Peppermint shrimps do not advertise.
-fn dance_share(s: &Shrimp, light_mult: f32) -> f32 {
+fn dance_share(s: &Shrimp, light_mult: f32, asked: bool) -> f32 {
     let keen = match s.species {
         ShrimpSpecies::Amboinensis => 0.30,
         ShrimpSpecies::Debelius => 0.08,
@@ -38,6 +40,10 @@ fn dance_share(s: &Shrimp, light_mult: f32) -> f32 {
     };
     if !s.route.is_empty() || s.shell_is_soft() || light_mult < 0.1 {
         return 0.0;
+    }
+    if asked {
+        // A client in sight
+        return 0.95;
     }
     let hunger = ((1.0 - s.condition()) / 0.25).clamp(0.0, 1.0);
     keen * (1.0 + hunger)
@@ -73,6 +79,19 @@ impl Troupe {
         self.rigs
             .retain(|id, _| w.shrimps.shrimps.iter().any(|s| s.id == *id));
         for s in &w.shrimps.shrimps {
+            // One that cleans a fish stands on that
+            let fishes = &w.fishes.fishes;
+            let on = s.client.filter(|c| c.on);
+            let client = on.and_then(|c| fishes.iter().find(|f| f.id == c.fish));
+            let client = client.map(|f| f.drive());
+            let underfoot = |p| match &client {
+                Some(d) => {
+                    let skin = body_distance(seen_from(d, p)) * d.length_m;
+                    skin.min(ground(p))
+                }
+                None => ground(p),
+            };
+            let asked = fishes.iter().any(|f| f.asks() == Some(s.id));
             let rig = self.rigs.entry(s.id).or_insert_with(|| Rig::new(s.id));
             let drive = Drive {
                 pos: s.pos,
@@ -81,10 +100,12 @@ impl Troupe {
                 length_m: s.length_m,
                 swimming: s.swim.is_some(),
                 fold: s.swim.as_ref().map_or(0.0, |w| w.fold()),
-                dancing: s.swim.is_none() && in_bout(rig.time, dance_share(s, light)),
+                dancing: s.swim.is_none()
+                    && s.client.is_none()
+                    && in_bout(rig.time, dance_share(s, light, asked)),
                 brooding: s.clutch.is_some(),
             };
-            let bones = rig.advance(&drive, &ground, dt.clamp(0.0, 0.08));
+            let bones = rig.advance(&drive, &underfoot, dt.clamp(0.0, 0.08));
             let mut d = VarDictionary::new();
             d.set("bones", &packed(&bones));
             d.set("species", s.species as i64);
@@ -107,7 +128,7 @@ impl Troupe {
             let (species, state) = match r.of {
                 RemainsOf::Molt(s) => (s, 1_i64),
                 RemainsOf::Shrimp(s) => (s, 2),
-                RemainsOf::Snail => continue,
+                RemainsOf::Snail | RemainsOf::Fish => continue,
             };
             let p = &w.baked.patches;
             let i = r.patch;

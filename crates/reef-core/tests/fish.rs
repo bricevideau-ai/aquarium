@@ -1,0 +1,251 @@
+//! Fishes that eat, grow, starve, hide and get cleaned, without losing any matter.
+
+use reef_core::fish::Waters;
+use reef_core::macroalga::Cnp;
+use reef_core::shrimp::RemainsOf;
+use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
+use reef_core::{
+    FishSpecies, FlowSolveOptions, LightSolveOptions, ReefWorld, ShrimpSpecies, TankConfig,
+};
+use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_O2, SP_TAN};
+
+/// A tank with only firefish and cleaner shrimps.
+fn tank(firefish: usize, cleaners: usize) -> ReefWorld {
+    let mut cfg = TankConfig::default();
+    cfg.cleanup_crew.trochus_count = 0;
+    cfg.cleanup_crew.cerith_count = 0;
+    cfg.cleanup_crew.shrimps = [cleaners, 0, 0];
+    cfg.cleanup_crew.fishes = [firefish];
+    ReefWorld::build(
+        cfg,
+        FlowSolveOptions {
+            coarse_steps: 300,
+            warmup_steps: 80,
+            average_steps: 30,
+            ..Default::default()
+        },
+        LightSolveOptions {
+            direct_samples: 8,
+            bounce_samples: 8,
+            volume_samples: 4,
+            ..Default::default()
+        },
+    )
+}
+
+/// Step only the fishes, hour by hour, with `drifting` g of food in the water; returns what they
+/// gave to the water (mol per species).
+fn keep(w: &mut ReefWorld, days: usize, drifting: f32) -> Vec<f64> {
+    let nb = w.baked.bulk_dims.len();
+    let mut flux = vec![0.0; N_SPECIES * nb];
+    for _ in 0..24 * days {
+        w.ecology.suspended_detritus_g = drifting;
+        let photo = &w.config.light.photoperiod;
+        let light = photo.mean_intensity(w.hour_of_day(), 1.0);
+        let mut waters = Waters {
+            baked: &w.baked,
+            chem: &w.bulk_chem,
+            temp_c: &w.thermal.temp_c,
+            ecology: &mut w.ecology,
+            macroalga: &mut w.macroalga,
+            shrimps: &mut w.shrimps,
+        };
+        w.fishes.step(&mut waters, light, 3600.0, &mut flux);
+        w.sim_time_s += 3600.0;
+    }
+    (0..N_SPECIES)
+        .map(|sp| flux[sp * nb..][..nb].iter().map(|v| *v as f64).sum())
+        .collect()
+}
+
+/// What came in and was eaten is still there, was taken out, or went back to the tank.
+fn assert_balanced(w: &ReefWorld) {
+    let s = &w.fishes;
+    for f in [|m: &Cnp| m.c, |m: &Cnp| m.n, |m: &Cnp| m.p] {
+        let left = f(&s.imported) + f(&s.eaten) - f(&s.exported) - f(&s.returned);
+        let err = (left - f(&s.total())).abs() / (f(&s.imported) + f(&s.eaten));
+        assert!(err < 1e-6, "left {left}, there {}", f(&s.total()));
+    }
+}
+
+fn gap(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt()
+}
+
+#[test]
+fn a_fed_fish_grows_and_breathes() {
+    let mut w = tank(1, 0);
+    let was = w.fishes.fishes[0].length_m;
+    let mass = w.fishes.fishes[0].fresh_g();
+    assert!((0.8..1.3).contains(&mass), "{mass} g");
+    let flux = keep(&mut w, 100, 0.05);
+    let f = &w.fishes.fishes[0];
+    assert!((1.05 * was..1.30 * was).contains(&f.length_m));
+    assert!((0.95..1.25).contains(&f.condition()), "{}", f.condition());
+    // A reef fish of this size breathes out half a millimole of carbon a day or somewhat more
+    let c_day = flux[SP_DIC] / 100.0;
+    assert!((3e-4..1.2e-3).contains(&c_day), "{c_day} mol C a day");
+    assert!((flux[SP_O2] + flux[SP_DIC]).abs() < 1e-3 * flux[SP_DIC]);
+    assert!(flux[SP_TAN] > 0.0);
+    // Nobody there to clean it
+    assert_eq!(w.telemetry().fishes[0].cleanings, 0);
+    assert!(f.itch > 0.95);
+    assert_balanced(&w);
+}
+
+#[test]
+fn a_fish_without_food_starves_within_weeks_and_lies_there() {
+    let mut w = tank(1, 0);
+    keep(&mut w, 8, 0.0);
+    assert_eq!(w.fishes.fishes.len(), 1, "dead within 8 days");
+    keep(&mut w, 60, 0.0);
+    assert!(w.fishes.fishes.is_empty());
+    assert_eq!(w.telemetry().fishes[0].starved, 1);
+    assert_eq!(w.shrimps.remains.len(), 1);
+    assert_eq!(w.shrimps.remains[0].of, RemainsOf::Fish);
+    assert!(w.shrimps.remains[0].food.c > 1e-3);
+    assert_balanced(&w);
+}
+
+#[test]
+fn cleaners_keep_a_pair_clean() {
+    let mut w = tank(5, 1);
+    assert_eq!(w.fishes.count(FishSpecies::Firefish), 2, "a pair at most");
+    let holes: Vec<_> = w.fishes.fishes.iter().map(|f| f.home.hole).collect();
+    assert!((0.025..0.14).contains(&gap(holes[0], holes[1])));
+    let fed = w.shrimps.eaten;
+    keep(&mut w, 20, 0.05);
+    assert!(w.telemetry().fishes[0].cleanings > 10);
+    assert!(w.shrimps.eaten.c > fed.c);
+    assert!(w.fishes.fishes.iter().all(|f| f.itch < 0.9));
+    assert_balanced(&w);
+    w.set_fishes(FishSpecies::Firefish, 0);
+    assert_balanced(&w);
+}
+
+#[test]
+fn a_saved_tank_with_fishes_goes_on_the_same() {
+    let mut w = tank(2, 2);
+    w.step_days(2.0);
+    let mut back = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
+    w.step_days(1.0);
+    back.step_days(1.0);
+    assert_eq!(
+        format!("{:?}", back.fishes.fishes),
+        format!("{:?}", w.fishes.fishes)
+    );
+    assert_eq!(back.bulk_chem.conc, w.bulk_chem.conc);
+    assert_balanced(&w);
+}
+
+/// Swim on for `s` seconds; checks every step.
+fn swim(w: &mut ReefWorld, s: usize, mut each: impl FnMut(&ReefWorld)) {
+    const DT: f32 = 1.0 / 60.0;
+    for _ in 0..60 * s {
+        let before: Vec<_> = w.fishes.fishes.iter().map(|f| (f.pos, f.nose)).collect();
+        w.advance_snails_visual(DT);
+        for (f, (pos, nose)) in w.fishes.fishes.iter().zip(before) {
+            let pace = gap(f.pos, pos) / DT / f.length_m;
+            assert!(pace < 14.0, "{pace} lengths per second");
+            assert!(gap(f.nose, nose) < 0.35, "spun round");
+            let room = w.baked.field.eval_rock_sdf(f.pos);
+            assert!(room > 0.003, "its middle is {room} m from the rock");
+            let sand = f.pos[1] - w.baked.field.sand_height(f.pos[0], f.pos[2]);
+            assert!(sand > 0.003 && f.pos[1] < 0.36);
+        }
+        each(w);
+    }
+}
+
+#[test]
+fn it_hovers_by_day_flees_and_sleeps_in_its_hole() {
+    let mut w = tank(2, 0);
+    // Noon
+    w.sim_time_s = 5.0 * 3600.0;
+    swim(&mut w, 60, |_| {});
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    let mut hidden = 0;
+    let mut speed = Vec::new();
+    let mut last = w.fishes.fishes[0].pos;
+    swim(&mut w, 240, |w| {
+        let f = &w.fishes.fishes[0];
+        hidden += f.motion.in_hole() as usize;
+        speed.push(gap(f.pos, last) * 60.0 / f.length_m);
+        last = f.pos;
+        for k in 0..3 {
+            lo[k] = lo[k].min(f.pos[k]);
+            hi[k] = hi[k].max(f.pos[k]);
+        }
+    });
+    assert_eq!(hidden, 0, "hid without a reason");
+    assert!(gap(lo, hi) > 0.04, "hung about in one spot");
+    speed.sort_by(f32::total_cmp);
+    let (mid, top) = (speed[speed.len() / 2], speed[speed.len() - 1]);
+    assert!(mid < 0.4, "restless: {mid} lengths per second");
+    assert!(top > 1.5, "never snapped at anything: {top}");
+
+    // A fright: gone within two seconds, back within a minute or so
+    w.fishes.startle(0);
+    swim(&mut w, 3, |_| {});
+    let f = &w.fishes.fishes[0];
+    assert!(f.motion.in_hole(), "at {:?}, hole {:?}", f.pos, f.home);
+    swim(&mut w, 60, |_| {});
+    assert!(!w.fishes.fishes[0].motion.in_hole());
+
+    // Midnight
+    w.sim_time_s = 16.0 * 3600.0;
+    swim(&mut w, 60, |_| {});
+    for f in &w.fishes.fishes {
+        assert!(f.motion.in_hole(), "awake at {:?}, {:?}", f.pos, f.home);
+        assert!(gap(f.pos, f.home.hole) < 0.005);
+        let ahead: f32 = (0..3).map(|k| f.nose[k] * f.home.out[k]).sum();
+        assert!(ahead > 0.9, "looks into the rock");
+    }
+}
+
+#[test]
+fn a_cleaner_swims_to_a_fish_that_asks_and_back() {
+    let mut w = tank(1, 2);
+    w.sim_time_s = 5.0 * 3600.0;
+    swim(&mut w, 5, |_| {});
+    let mut served = 0;
+    for _ in 0..4 {
+        w.fishes.seek_cleaner(0);
+        let (mut on, mut far) = (0, 0.0_f32);
+        swim(&mut w, 90, |w| {
+            let f = &w.fishes.fishes[0];
+            for s in &w.shrimps.shrimps {
+                assert_eq!(s.species, ShrimpSpecies::Amboinensis);
+                if s.client.is_some_and(|c| c.on) {
+                    on += 1;
+                    far = far.max(gap(s.pos, f.pos));
+                }
+            }
+        });
+        assert!(far < 0.02, "cleans from {far} m off");
+        served += (on > 60 * 8) as usize;
+        for s in &w.shrimps.shrimps {
+            assert!(s.client.is_none(), "still on it");
+        }
+    }
+    assert!(served >= 3, "cleaned {served} times of 4");
+}
+
+#[test]
+fn a_pair_does_not_crowd_one_cleaner() {
+    let mut w = tank(2, 1);
+    w.sim_time_s = 5.0 * 3600.0;
+    swim(&mut w, 5, |_| {});
+    let mut asked = 0;
+    for _ in 0..2 {
+        w.fishes.seek_cleaner(0);
+        w.fishes.seek_cleaner(1);
+        swim(&mut w, 60, |w| {
+            let f = &w.fishes.fishes;
+            asked += f.iter().any(|f| f.asks().is_some()) as usize;
+            assert!(f[0].asks().is_none() || f[1].asks().is_none());
+            assert!(gap(f[0].pos, f[1].pos) > 0.008, "one inside the other");
+        });
+    }
+    assert!(asked > 0, "neither went");
+}
