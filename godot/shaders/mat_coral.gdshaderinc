@@ -7,7 +7,11 @@
 // A species defines BODY_MM, TENTACLE_MM, DISC_MM (as its PolypShape), ARM_SPREAD (angle of an open
 // arm from the axis of the polyp, at root and tip), POLYP_LEAN, ARM_LEAN (STRING_MM if it RETRACTS), STALK_LEAN if it has
 // stalks, PULSES if it beats, and RETRACTS if it draws its polyps in, and then writes its own fragment(), which sets v_glow.
-//
+// With OWN_POLYP it has polyps of another build: before including this it defines
+// own_polyp(uv, uv2, seat, open, clock, at, n), which turns a vertex of the mesh (at, n) into one of the
+// polyp (mm) as far open as `open`; of the above only BODY_MM and POLYP_LEAN are then needed.
+// With PRESSED as well, own_polyp takes `walls` before `at`: planes between it and the polyps it
+// touches, as (way out, distance from the foot in mm), that it must stay within.
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
 
@@ -19,6 +23,17 @@ instance uniform vec3 tone : source_color = vec3(0.80, 0.72, 0.62);
 instance uniform vec2 health = vec2(1.0, 1.0);
 // How far its polyps have come out (RETRACTS): 1 = long strings, ~0.35 = short stars, 0 = in the crust
 instance uniform float ease = 1.0;
+#ifdef PRESSED
+// Planes halfway to the neighbours: (normal, distance from the origin (m)), the same for both
+instance uniform vec4 wall0 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall1 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall2 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall3 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall4 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall5 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall6 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall7 = vec4(0.0, 0.0, 0.0, 1.0);
+#endif
 // Beats since the start
 uniform float beat_clock = 0.0;
 // Seconds since the start
@@ -136,7 +151,9 @@ void vertex() {
 	vec3 arm_way = vec3(0.0, 1.0, 0.0);
 	float arm_at = 0.0;
 	float body_mm = BODY_MM;
+#ifndef OWN_POLYP
 	float arm_mm = TENTACLE_MM;
+#endif
 	v_open = 1.0;
 	v_disc = VERTEX.xz;
 	if (part > 3.5) {
@@ -145,6 +162,21 @@ void vertex() {
 	} else {
 		v_seat = INSTANCE_CUSTOM;
 		h = v_seat.y;
+#ifdef OWN_POLYP
+		// No two are open equally far, and between open and shut they differ most
+		v_open = clamp(ease + 1.6 * ease * (1.0 - ease) * (v_seat.x - 0.5) - 0.12 * v_seat.w * ease, 0.0, 1.0);
+#ifdef PRESSED
+		vec4 walls[8] = {wall0, wall1, wall2, wall3, wall4, wall5, wall6, wall7};
+		float unit = length(MODEL_MATRIX[1].xyz);
+		for (int i = 0; i < 8; i++) {
+			walls[i] = vec4(transpose(mat3(MODEL_MATRIX)) * walls[i].xyz, walls[i].w - dot(walls[i].xyz, MODEL_MATRIX[3].xyz)) / unit;
+		}
+		own_polyp(UV, UV2, v_seat, v_open, sway_clock, walls, at, n);
+#else
+		own_polyp(UV, UV2, v_seat, v_open, sway_clock, at, n);
+#endif
+	}
+#else
 #ifdef PULSES
 		// Its own pace and moment; now and then one pauses, wide open
 		float t = beat_clock * (0.88 + 0.24 * v_seat.w) + 37.0 * v_seat.x;
@@ -231,6 +263,7 @@ void vertex() {
 #endif
 		}
 	}
+#endif
 	vec3 w = (MODEL_MATRIX * vec4(at, 1.0)).xyz;
 	n = normalize((MODEL_MATRIX * vec4(n, 0.0)).xyz);
 	float len = max(length(stem), 1e-4);
@@ -270,11 +303,22 @@ void vertex() {
 		up = turned * up / mm;
 		vec3 root = to + turned * ((MODEL_MATRIX * vec4(arm, 1.0)).xyz - from);
 		vec3 way = turned * normalize(mat3(MODEL_MATRIX) * arm_way);
+#ifdef OWN_POLYP
+		bool is_arm = false;
+#else
 		bool is_arm = part > 1.5;
+#endif
 		y = is_arm ? mm * body_mm : dot(w - seat, up);
-		mat3 again = bend(seat, up, mm * body_mm, y, u, POLYP_LEAN * vec2(0.75 + 0.5 * v_seat.w, 1.0), from, to);
+#ifdef PRESSED
+		// Side by side they lean as one
+		float limp = 1.0;
+#else
+		float limp = 0.75 + 0.5 * v_seat.w;
+#endif
+		mat3 again = bend(seat, up, mm * body_mm, y, u, POLYP_LEAN * vec2(limp, 1.0), from, to);
 		w = to + again * (w - from);
 		n = again * n;
+#ifndef OWN_POLYP
 		if (is_arm) {
 			// and its arms from their roots
 			root = to + again * (root - from);
@@ -305,6 +349,7 @@ void vertex() {
 			w = to + again * (w - from);
 			n = again * n;
 		}
+#endif
 	}
 	v_world_pos = w;
 	if (section_removed(anchor)) {

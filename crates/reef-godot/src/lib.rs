@@ -333,19 +333,26 @@ impl ReefController {
         coralvis::colonies(self.sim.view.as_ref())
     }
 
-    /// Put fragments of a mat coral (0 = *Xenia*, 1 = *Briareum*, see `MatSpecies`) on the rock, or take the last
+    /// Put fragments of a mat coral (0 = *Xenia*, 1 = *Briareum*, 2 = *Zoanthus*, see `MatSpecies`) on the rock, or take the last
     /// ones out with all that has grown from them.
     #[func]
     fn set_mat_coral(&mut self, species: i64, count: i32) -> GString {
         if self.sim.view.is_none() {
             return "No tank initialized".into();
         }
-        let most = reef_core::mat_coral::MAX_FOUNDERS as i32;
         if let Some(&species) = MatSpecies::ALL.get(species as usize) {
-            let n = count.clamp(0, most) as usize;
+            let n = count.clamp(0, species.traits().most_fragments as i32) as usize;
             self.sim.tweak(Tweak::MatCoral(species, n));
         }
         self.get_telemetry()
+    }
+
+    /// Whether pieces of *Zoanthus* put in from now on are a mix of colour forms.
+    #[func]
+    fn set_zoanthus_mixed(&mut self, on: bool) {
+        if self.sim.view.is_some() {
+            self.sim.tweak(Tweak::ZoanthusMixed(on));
+        }
     }
 
     /// The heads of all mat corals in the tank, `seed` to a number that changes when one has to be
@@ -353,6 +360,12 @@ impl ReefController {
     #[func]
     fn mat_coral_heads(&self) -> VarDictionary {
         matvis::heads(self.sim.view.as_ref())
+    }
+
+    /// Planes between polyps that press against each other, by `seed` (see `matvis::walls`).
+    #[func]
+    fn mat_coral_walls(&self) -> VarDictionary {
+        matvis::walls(self.sim.view.as_ref())
     }
 
     /// How far the polyps of each head that can draw them in are out (0 to 1), by `seed`, in `light`
@@ -801,7 +814,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `nori_g_per_day`, `snails` (living ones per species), `urchins`, `cucumbers`, `shrimps` and `fishes` (per species), `corals`, `mat_corals` (fragments per species), `flow_lph`, `preset`, `seed`, `clean_back_glass`,
+    /// `feed_g_per_day`, `nori_g_per_day`, `snails` (living ones per species), `urchins`, `cucumbers`, `shrimps` and `fishes` (per species), `corals`, `mat_corals` (fragments per species), `zoanthus_mixed`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -846,6 +859,7 @@ impl ReefController {
             .map(|s| world.mat_corals.founders(*s) as i32)
             .collect();
         d.set("mat_corals", &fragments);
+        d.set("zoanthus_mixed", world.config.mat_corals.zoanthus_mixed);
         let shrimps: PackedInt32Array = ShrimpSpecies::ALL
             .iter()
             .map(|s| world.shrimps.count(*s) as i32)
@@ -2563,6 +2577,18 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     } else {
         String::new()
     };
+    let q = &wt.zoanthus;
+    let zoanthus = if q.heads > 0 {
+        format!(
+            "\nZoanthus: {} polyps over {:.0} cm2 | condition {:.0}%, symbionts {:.0}%",
+            q.heads,
+            q.cover_cm2,
+            q.condition * 100.0,
+            q.symbionts * 100.0,
+        )
+    } else {
+        String::new()
+    };
     let snails: String = SnailSpecies::ALL
         .into_iter()
         .zip([
@@ -2639,7 +2665,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         })
         .collect();
     let s = format!(
-        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}{}{}{}{}{}{}{}{}",
+        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}{}{}{}{}{}{}{}{}{}",
         t.sim_time_s / 86_400.0,
         t.hour_of_day,
         t.mean_water_temp_c,
@@ -2676,6 +2702,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         corals,
         xenia,
         briareum,
+        zoanthus,
     );
     GString::from(&s)
 }
