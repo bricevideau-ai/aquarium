@@ -16,6 +16,7 @@ use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
 use crate::flow::FlowFieldCache;
+use crate::shrimp_swim::Water;
 use crate::urchin::{cross, dist, normalize};
 
 type V3 = [f32; 3];
@@ -445,6 +446,10 @@ pub(crate) struct Sea<'a> {
     /// Large animals (place, radius).
     pub threats: &'a [(V3, f32)],
     pub cleaners: &'a [Station],
+    /// Cleaners that other fishes are with or on their way to.
+    pub taken: &'a [u32],
+    /// What the cleaners have to swim through.
+    pub water: &'a Water<'a>,
 }
 
 /// The body that is moved.
@@ -462,6 +467,11 @@ impl Motion {
     pub(crate) fn asks(&self) -> Option<u32> {
         let still = self.act == Act::Visit && self.way.is_empty() && self.waited > 0.0;
         self.host.filter(|_| still)
+    }
+
+    /// The shrimp it is with or on its way to.
+    pub(crate) fn host(&self) -> Option<u32> {
+        self.host
     }
 
     pub fn in_hole(&self) -> bool {
@@ -726,10 +736,11 @@ impl Motion {
 
     fn find_cleaner(&mut self, me: &Swimmer, sea: &Sea) -> bool {
         self.clean_s = 20.0;
-        let mut free: Vec<&Station> = sea.cleaners.iter().filter(|c| c.free).collect();
+        let mut free: Vec<&Station> = sea.cleaners.iter().collect();
+        free.retain(|c| c.free && !sea.taken.contains(&c.id));
         free.sort_by(|a, b| dist(a.pos, *me.pos).total_cmp(&dist(b.pos, *me.pos)));
         for c in free {
-            // A place a few centimetres off, in the open, in plain sight of it
+            // A place a few centimetres off, in the open, in plain sight of it, where it can come
             let spot = all_ways()
                 .filter(|w| dot(*w, c.normal) > 0.25)
                 .flat_map(|w| [0.055, 0.07, 0.09].map(|r| add(c.pos, w, r)))
@@ -737,6 +748,10 @@ impl Motion {
                     let from = add(c.pos, c.normal, 0.016);
                     sea.chart.room_at(sea.baked, *p) > 0.028
                         && sea.chart.clear(sea.baked, from, *p, 0.006)
+                        && sea
+                            .water
+                            .course(c.pos, c.normal, *p, towards(*p, c.pos))
+                            .is_some()
                 })
                 .max_by(|a, b| {
                     let like = |p: V3| p[2] - 0.5 * dist(p, c.pos);
@@ -808,6 +823,10 @@ impl Motion {
         *me.pos = std::array::from_fn(|k| was[k] + (place[k] - was[k]) * ease);
         self.vel = std::array::from_fn(|k| (me.pos[k] - was[k]) / dt.max(1e-4));
     }
+}
+
+fn towards(from: V3, to: V3) -> V3 {
+    normalize(std::array::from_fn(|k| to[k] - from[k]))
 }
 
 /// Which way a hovering fish points: into the current, snout a little up.

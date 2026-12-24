@@ -29,6 +29,7 @@ use crate::fish_swim::{Chart, Motion, Sea, Station, Swimmer, Territory};
 use crate::flow::FlowFieldCache;
 use crate::macroalga::{Cnp, MacroalgaState};
 use crate::shrimp::ShrimpState;
+use crate::shrimp_swim::Water;
 
 type V3 = [f32; 3];
 
@@ -507,22 +508,28 @@ impl FishState {
         food_g: f32,
         threats: &[(V3, f32)],
         cleaners: &[Station],
+        water: &Water,
         dt_real_s: f32,
     ) {
         let dt = dt_real_s.clamp(0.0, 0.08);
         if !self.chart.is_drawn() || dt == 0.0 {
             return;
         }
-        let sea = Sea {
-            baked,
-            flow,
-            chart: &self.chart,
-            light,
-            food_g,
-            threats,
-            cleaners,
-        };
-        for f in &mut self.fishes {
+        for i in 0..self.fishes.len() {
+            let others = self.fishes.iter().filter(|o| o.id != self.fishes[i].id);
+            let taken: Vec<u32> = others.filter_map(|o| o.motion.host()).collect();
+            let sea = Sea {
+                baked,
+                flow,
+                chart: &self.chart,
+                light,
+                food_g,
+                threats,
+                cleaners,
+                taken: &taken,
+                water,
+            };
+            let f = &mut self.fishes[i];
             let mut me = Swimmer {
                 id: f.id,
                 length_m: f.length_m,

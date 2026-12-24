@@ -140,7 +140,7 @@ var _shrimp_spins: Array[SpinBox] = []
 # Species given on the command line: apply to a loaded tank as well
 var _shrimps_asked: Dictionary = {}
 # Fishes, dead ones too: one mesh each (body, fins), moved by its own bones
-const FIREFISH_TIP: String = "Nemateleotris magnifica, put in 6 cm long. Hovers over its hole by day, facing the current, and snaps at\ndrifting food; sleeps in the hole. Lives in pairs: two at most. Needs food every day: raise the feeding,\n0.04 g a day is little for one. Visits a cleaner shrimp, if there is one."
+const FIREFISH_TIP: String = "Nemateleotris magnifica, put in 6 cm long. Hovers over its hole by day, facing the current, and snaps at\ndrifting food; sleeps in the hole. Lives in pairs: two at most. Needs food every day: 0.04 g keeps one,\na pair needs 0.1 g. Visits a cleaner shrimp, if there is one."
 var _fishes: Array[MeshInstance3D] = []
 var _fish_mesh: Mesh
 var _firefish_spin: SpinBox

@@ -403,6 +403,7 @@ impl ReefWorld {
                 self.ecology.suspended_detritus_g,
                 &threats,
                 &self.shrimps.stations(),
+                &self.shrimps.water(&self.baked),
                 dt_real_s,
             );
         }

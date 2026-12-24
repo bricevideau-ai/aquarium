@@ -230,3 +230,22 @@ fn a_cleaner_swims_to_a_fish_that_asks_and_back() {
     }
     assert!(served >= 3, "cleaned {served} times of 4");
 }
+
+#[test]
+fn a_pair_does_not_crowd_one_cleaner() {
+    let mut w = tank(2, 1);
+    w.sim_time_s = 5.0 * 3600.0;
+    swim(&mut w, 5, |_| {});
+    let mut asked = 0;
+    for _ in 0..2 {
+        w.fishes.seek_cleaner(0);
+        w.fishes.seek_cleaner(1);
+        swim(&mut w, 60, |w| {
+            let f = &w.fishes.fishes;
+            asked += f.iter().any(|f| f.asks().is_some()) as usize;
+            assert!(f[0].asks().is_none() || f[1].asks().is_none());
+            assert!(gap(f[0].pos, f[1].pos) > 0.008, "one inside the other");
+        });
+    }
+    assert!(asked > 0, "neither went");
+}

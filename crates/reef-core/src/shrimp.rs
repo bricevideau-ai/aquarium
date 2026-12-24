@@ -827,6 +827,12 @@ impl ShrimpState {
         true
     }
 
+    /// The water that shrimps swim through.
+    pub(crate) fn water<'a>(&'a self, baked: &'a BakedAquascape) -> Water<'a> {
+        let corals = &self.corals;
+        Water { baked, corals }
+    }
+
     /// The cleaner shrimps as a fish sees them.
     pub(crate) fn stations(&self) -> Vec<Station> {
         self.shrimps
@@ -1260,9 +1266,16 @@ impl ShrimpState {
             if s.random() > 1.0 - (-0.6 * dt).exp() {
                 return false;
             }
-            let side = f.side_towards(s.pos);
-            let (to, normal, _) = f.holdfast(ROAMS[0], side);
-            if let Some(swim) = water.course(s.pos, s.normal, to, normal) {
+            // The near flank, or else the other
+            let near = f.side_towards(s.pos);
+            for side in [near, -near] {
+                let (to, normal, _) = f.holdfast(ROAMS[0], side);
+                // Square to its skin, or else straight at it, the way the fish chose its place by
+                let straight = normalize(std::array::from_fn(|k| s.pos[k] - to[k]));
+                let course = |landing| water.course(s.pos, s.normal, to, landing);
+                let Some(swim) = course(normal).or_else(|| course(straight)) else {
+                    continue;
+                };
                 s.route.clear();
                 s.swim = Some(swim);
                 s.client = Some(Client {
