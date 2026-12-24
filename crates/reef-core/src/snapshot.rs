@@ -30,6 +30,7 @@ use crate::mat_coral::MatCoralState;
 use crate::percolation::{DarcyFlowCache, SandBedChemState};
 use crate::sandbed::SandSurface;
 use crate::shrimp::ShrimpState;
+use crate::snail_life::{SnailLife, SnailLifeV14};
 use crate::thermal::ThermalState;
 use crate::urchin::UrchinState;
 use crate::world::ReefWorld;
@@ -40,8 +41,9 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// version 10 appended sea cucumbers, version 11 stony corals, version 12 mat
 /// corals (*Xenia*), and version 13 the species of the stony corals (before, all were
 /// *Stylophora*), and version 14 how the snails feed and breed (snails of older saves start out
-/// well fed), and version 15 shrimps. All of them still load.
-pub const FORMAT_VERSION: u32 = 15;
+/// well fed), version 16 dove snails and *Nassarius*, and version 17 shrimps. All of them still
+/// load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 17;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -49,7 +51,9 @@ const VERSION_WITHOUT_CORALS: u32 = 10;
 const VERSION_WITHOUT_MAT_CORALS: u32 = 11;
 const VERSION_ONE_STONY_CORAL: u32 = 12;
 const VERSION_WITHOUT_SNAIL_LIFE: u32 = 13;
-const VERSION_WITHOUT_SHRIMPS: u32 = 14;
+const VERSION_THREE_SNAILS: u32 = 14;
+const VERSION_SHRIMP_DRAFT: u32 = 15;
+const VERSION_WITHOUT_SHRIMPS: u32 = 16;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -167,7 +171,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         MatCoralState,
     );
     let mut kinds = Vec::new();
-    let mut snails = None;
+    let mut snails: Option<(SnailLife, Vec<(f32, f32)>)> = None;
     let mut shrimps = ShrimpState::default();
     let (macroalga, urchins, cucumbers, mut corals, mat_corals): Living = match version {
         VERSION_WITHOUT_MACROALGA => {
@@ -207,7 +211,15 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
             let (all, rest) = postcard::take_from_bytes(rest).map_err(living)?;
             let (k, rest) = postcard::take_from_bytes(rest).map_err(living)?;
             kinds = k;
-            if version > VERSION_WITHOUT_SNAIL_LIFE {
+            if version == VERSION_SHRIMP_DRAFT {
+                return Err(invalid(
+                    "Version 15 .reef files come from an unfinished build",
+                ));
+            }
+            if version == VERSION_THREE_SNAILS {
+                let (life, eggs): (SnailLifeV14, _) = postcard::from_bytes(rest).map_err(living)?;
+                snails = Some((life.into(), eggs));
+            } else if version > VERSION_WITHOUT_SNAIL_LIFE {
                 let (life, rest) = postcard::take_from_bytes(rest).map_err(living)?;
                 snails = Some(life);
                 if version > VERSION_WITHOUT_SHRIMPS {

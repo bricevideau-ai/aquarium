@@ -403,7 +403,7 @@ impl ReefController {
     }
 
     /// `MultiMesh` of the snails of a species (index into `SnailSpecies::ALL`: Trochus, Cerith,
-    /// Stomatella).
+    /// Stomatella, Columbella, Nassarius).
     #[func]
     fn build_snail_multimesh(&mut self, species: i32) -> Gd<MultiMesh> {
         let mut mm = MultiMesh::new_gd();
@@ -453,8 +453,7 @@ impl ReefController {
     /// Half the length of the foot of a species (m).
     #[func]
     fn snail_half_length(species: i32) -> f32 {
-        let k = species.clamp(0, 2) as usize;
-        snaildrape::half_length(SnailSpecies::ALL[k])
+        0.5 * procvis::snail_model(species).foot_length
     }
 
     /// How many snails of each species live in the tank now, in the order of `SnailSpecies::ALL`.
@@ -518,10 +517,52 @@ impl ReefController {
                 let pos = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
                 let normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
                 let on_rock = PatchMaterial::from_u8(p.material[i]) == PatchMaterial::LiveRock;
-                (pos, normal, on_rock, i as u32)
+                let site = procvis::EggSite {
+                    pos,
+                    normal,
+                    on_rock,
+                    seed: i as u32,
+                };
+                (b.species, site)
             })
             .collect();
-        procvis::egg_strings_mesh(|p| field.eval_rock_sdf(p), &at)
+        let of = |kind: SnailSpecies| -> Vec<_> {
+            let mine = at.iter().filter(|(s, _)| *s == kind);
+            mine.map(|(_, site)| *site).collect()
+        };
+        let rock = |p| field.eval_rock_sdf(p);
+        let mut eggs = procvis::egg_strings(rock, &of(SnailSpecies::Cerith));
+        procvis::push_capsules(&mut eggs, rock, &of(SnailSpecies::Columbella));
+        procvis::array_mesh(&eggs)
+    }
+
+    /// The pieces of food on the sand: patch index and size of each, to tell when they change.
+    #[func]
+    fn morsels(&self) -> PackedInt32Array {
+        let Some(w) = &self.sim.view else {
+            return PackedInt32Array::new();
+        };
+        let pieces = w.ecology.life.morsels.iter();
+        pieces
+            .flat_map(|m| [m.patch as i32, (40.0 * m.grams.cbrt()) as i32])
+            .collect()
+    }
+
+    /// All of `morsels` as one mesh.
+    #[func]
+    fn build_morsel_mesh(&self) -> Gd<ArrayMesh> {
+        let Some(w) = &self.sim.view else {
+            return ArrayMesh::new_gd();
+        };
+        let p = &w.baked.patches;
+        let pieces = w.ecology.life.morsels.iter();
+        let at: Vec<_> = pieces
+            .map(|m| {
+                let i = m.patch;
+                ([p.pos_x[i], p.pos_y[i], p.pos_z[i]], m.grams, i as u32)
+            })
+            .collect();
+        procvis::array_mesh(&procvis::morsels(&at))
     }
 
     /// Update per-instance `INSTANCE_CUSTOM` `(diatom, turf, cyano, detritus_norm)` on the
@@ -2123,6 +2164,8 @@ impl ReefController {
                 SnailSpecies::Trochus => 0.0022,
                 SnailSpecies::Cerith => 0.0036,
                 SnailSpecies::Stomatella => 0.0014,
+                SnailSpecies::Columbella => 0.0014,
+                SnailSpecies::Nassarius => 0.0030,
             };
             let lift = lift * sc.min(1.0);
             let origin = Vector3::new(
@@ -2477,7 +2520,13 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     };
     let snails: String = SnailSpecies::ALL
         .into_iter()
-        .zip([e.trochus_alive, e.cerith_alive, e.stomatella_alive])
+        .zip([
+            e.trochus_alive,
+            e.cerith_alive,
+            e.stomatella_alive,
+            e.columbella_alive,
+            e.nassarius_alive,
+        ])
         .filter(|(s, n)| *n > 0 || e.snails_died[*s as usize] > 0)
         .map(|(s, n)| {
             let k = s as usize;

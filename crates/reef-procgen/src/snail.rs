@@ -3,7 +3,10 @@
 //! posture. Snail frame: sole on `y = 0`, `+Y` up, `+Z` forward, metres.
 
 use crate::proc_mesh::*;
-use crate::shell::{cerith, ear_shell, grow_shell, stomatella, trochus, ShellSpecies};
+use crate::shell::{
+    cerith, columbella, ear_shell, grow_shell, nassarius, stomatella, trochus, ShellSpecies,
+};
+use crate::snail_body::{Anatomy, Seat};
 use std::f32::consts::{PI, TAU};
 
 /// Body region codes carried in `uv2.x` for the body shader.
@@ -11,6 +14,7 @@ pub mod region {
     pub const SKIN: f32 = 0.0;
     pub const SOLE: f32 = 0.2;
     pub const TENTACLE: f32 = 0.4;
+    pub const SIPHON: f32 = 0.5;
     pub const EYE: f32 = 0.6;
     pub const OPERCULUM: f32 = 0.8;
 }
@@ -30,93 +34,179 @@ pub struct BodyParams {
     pub epipodial: usize,
     /// Their length relative to other trochids.
     pub epipodial_reach: f32,
-    pub siphon_length: f32,
-    pub operculum_radius: f32,
-    pub operculum_color: [f32; 3],
-    /// Shell posture: apex direction pitch from vertical toward the back (radians).
-    pub shell_pitch: f32,
-    /// Preferred direction for the aperture normal in the snail frame (the shell is turned
-    /// about its axis to face it as closely as possible).
-    pub aperture_facing: [f32; 3],
     /// Fraction of foot height the shell rim sinks into the body.
     pub shell_embed: f32,
     /// Forward offset of the aperture centre relative to the foot centre (m).
     pub shell_z: f32,
 }
 
-pub fn trochus_body() -> BodyParams {
-    BodyParams {
-        foot_length: 0.024,
-        foot_width: 0.013,
-        foot_height: 0.0055,
-        // Trochus: foot black on top, mottled grey-green sides, pale cream sole
-        skin_dorsal: [0.018, 0.020, 0.018],
-        skin_side: [0.07, 0.075, 0.06],
-        sole: [0.55, 0.48, 0.36],
-        tentacle_length: 0.009,
-        tentacle_radius: 0.00055,
-        epipodial: 6,
-        epipodial_reach: 1.0,
-        siphon_length: 0.0,
-        operculum_radius: 0.0042,
-        operculum_color: [0.20, 0.11, 0.04],
-        shell_pitch: 0.22,
-        aperture_facing: [0.3, -1.0, 0.5],
-        shell_embed: 0.75,
-        shell_z: 0.0,
-    }
+/// How a coiled shell is carried.
+#[derive(Clone, Copy, Debug)]
+pub struct Posture {
+    /// Lean of the apex from upright towards the tail (radians).
+    pub lean: f32,
+    /// Direction the mouth of the shell is turned to, as far as its axis allows.
+    pub mouth_facing: [f32; 3],
+    /// Height of its lowest point above the ground, and the middle of its mouth from the middle of
+    /// the foot (m).
+    pub clearance: f32,
+    pub forward: f32,
 }
 
-pub fn cerith_body() -> BodyParams {
-    BodyParams {
-        foot_length: 0.017,
-        foot_width: 0.0085,
-        foot_height: 0.0034,
-        // Cerith: speckled grey-brown head-foot, paler sole
-        skin_dorsal: [0.10, 0.085, 0.06],
-        skin_side: [0.16, 0.14, 0.10],
-        sole: [0.42, 0.38, 0.30],
-        tentacle_length: 0.0055,
-        tentacle_radius: 0.00038,
+/// *Trochus*: a dark, thick foot hidden under the shell but for its edge, a fringe with a few
+/// tentacles, a broad head with a short snout, long tentacles and eyes on stalks.
+fn trochus_animal() -> (Anatomy, Posture) {
+    let body = Anatomy {
+        foot: [0.0235, 0.0145, 0.0042],
+        foot_widest: 0.34,
+        tail: 1.15,
+        foot_horns: 0.0,
+        tail_cirri: 0.0,
+        head: [0.0, 0.0049, 0.0118],
+        head_radius: 0.0021,
+        snout: [0.0036, 0.0016, 0.0013],
+        tentacle_length: 0.0105,
+        tentacle_radius: 0.00044,
+        eye_stalk: 0.0016,
+        stalked_eyes: true,
+        epipodial: 4,
+        siphon: [0.0, 0.0],
+        operculum_radius: 0.0042,
+        skin: [0.030, 0.027, 0.024],
+        skin_side: [0.13, 0.125, 0.085],
+        sole: [0.55, 0.48, 0.36],
+        operculum: [0.20, 0.11, 0.04],
+    };
+    let posture = Posture {
+        lean: 0.24,
+        mouth_facing: [0.3, -1.0, 0.5],
+        clearance: 0.0024,
+        forward: 0.0015,
+    };
+    (body, posture)
+}
+
+/// *Cerithium*: a short foot, a wide and very long snout that sweeps the sand, thin tentacles with
+/// the eyes low on them, blotched green-brown skin.
+fn cerith_animal() -> (Anatomy, Posture) {
+    let body = Anatomy {
+        foot: [0.0115, 0.0078, 0.0024],
+        foot_widest: 0.25,
+        tail: 1.0,
+        foot_horns: 0.0004,
+        tail_cirri: 0.0,
+        head: [0.0, 0.0030, 0.0062],
+        head_radius: 0.00135,
+        snout: [0.0046, 0.00115, 0.00105],
+        tentacle_length: 0.0062,
+        tentacle_radius: 0.00026,
+        eye_stalk: 0.0011,
+        stalked_eyes: false,
         epipodial: 0,
-        epipodial_reach: 1.0,
-        siphon_length: 0.0022,
-        operculum_radius: 0.0022,
-        operculum_color: [0.16, 0.09, 0.035],
-        shell_pitch: 1.36,
-        aperture_facing: [0.15, -1.0, 0.2],
-        shell_embed: 0.35,
-        shell_z: 0.004,
-    }
+        siphon: [0.0022, 0.00065],
+        operculum_radius: 0.0019,
+        skin: [0.075, 0.075, 0.045],
+        skin_side: [0.20, 0.18, 0.12],
+        sole: [0.42, 0.38, 0.30],
+        operculum: [0.16, 0.09, 0.035],
+    };
+    let posture = Posture {
+        lean: 1.36,
+        mouth_facing: [0.15, -1.0, 0.2],
+        clearance: 0.0012,
+        forward: 0.0008,
+    };
+    (body, posture)
+}
+
+/// Dove snail: a narrow rose-red foot, a long siphon, thin tentacles; head and siphon olive yellow
+/// with dark specks.
+fn columbella_animal() -> (Anatomy, Posture) {
+    let body = Anatomy {
+        foot: [0.0135, 0.0046, 0.0019],
+        foot_widest: 0.20,
+        tail: 1.3,
+        foot_horns: 0.0004,
+        tail_cirri: 0.0,
+        head: [0.0, 0.0024, 0.0068],
+        head_radius: 0.00085,
+        snout: [0.0011, 0.00070, 0.00055],
+        tentacle_length: 0.0042,
+        tentacle_radius: 0.00020,
+        eye_stalk: 0.0011,
+        stalked_eyes: false,
+        epipodial: 0,
+        siphon: [0.0055, 0.00038],
+        operculum_radius: 0.0010,
+        skin: [0.40, 0.34, 0.12],
+        skin_side: [0.50, 0.24, 0.16],
+        sole: [0.46, 0.09, 0.09],
+        operculum: [0.22, 0.13, 0.05],
+    };
+    let posture = Posture {
+        lean: 1.46,
+        mouth_facing: [0.10, -1.0, 0.1],
+        clearance: 0.0010,
+        forward: 0.0004,
+    };
+    (body, posture)
+}
+
+/// *Nassarius*: a broad, thin foot with horned front corners and two tails, a long siphon held
+/// high, pale skin finely speckled with grey.
+fn nassarius_animal() -> (Anatomy, Posture) {
+    let body = Anatomy {
+        foot: [0.0250, 0.0125, 0.0026],
+        foot_widest: 0.16,
+        tail: 1.25,
+        foot_horns: 0.0016,
+        tail_cirri: 0.0028,
+        head: [0.0, 0.0034, 0.0098],
+        head_radius: 0.0014,
+        snout: [0.0016, 0.0011, 0.0009],
+        tentacle_length: 0.0075,
+        tentacle_radius: 0.00034,
+        eye_stalk: 0.0022,
+        stalked_eyes: false,
+        epipodial: 0,
+        siphon: [0.0120, 0.00075],
+        operculum_radius: 0.0020,
+        skin: [0.40, 0.33, 0.22],
+        skin_side: [0.58, 0.49, 0.35],
+        sole: [0.62, 0.57, 0.47],
+        operculum: [0.26, 0.15, 0.06],
+    };
+    let posture = Posture {
+        lean: 1.42,
+        mouth_facing: [0.10, -1.0, 0.1],
+        clearance: 0.0014,
+        forward: 0.0010,
+    };
+    (body, posture)
 }
 
 /// *Stomatella*: a foot far too large for the shell, drawn out into a tail that it can shed, long
 /// tentacles, and no operculum.
 pub fn stomatella_body() -> BodyParams {
     BodyParams {
-        foot_length: 0.036,
-        foot_width: 0.0160,
-        foot_height: 0.0050,
+        foot_length: 0.0252,
+        foot_width: 0.0112,
+        foot_height: 0.0035,
         // Mottled olive brown, paler along the edge of the foot
         skin_dorsal: [0.075, 0.055, 0.030],
         skin_side: [0.17, 0.125, 0.075],
         sole: [0.55, 0.47, 0.36],
-        tentacle_length: 0.0115,
-        tentacle_radius: 0.00050,
+        tentacle_length: 0.00805,
+        tentacle_radius: 0.00035,
         epipodial: 7,
         epipodial_reach: 0.5,
-        siphon_length: 0.0,
-        operculum_radius: 0.0,
-        operculum_color: [0.0; 3],
-        shell_pitch: 0.0,
-        aperture_facing: [0.0, -1.0, 0.0],
         shell_embed: 0.42,
-        shell_z: 0.0020,
+        shell_z: 0.0014,
     }
 }
 
 /// Sweep a circle of varying radius along a polyline; ends close to points.
-fn push_tube(
+pub(crate) fn push_tube(
     mesh: &mut ProcMesh,
     path: &[[f32; 3]],
     radii: &[f32],
@@ -164,13 +254,15 @@ fn push_tube(
     grid_indices(mesh, base, n, segs, true);
 }
 
-fn push_ellipsoid(
+/// `along` is its place on the tentacle that carries it (0 = root).
+pub(crate) fn push_ellipsoid(
     mesh: &mut ProcMesh,
     c: [f32; 3],
     r: [f32; 3],
     rot: [[f32; 3]; 3],
     col: [f32; 3],
     reg: f32,
+    along: f32,
 ) {
     let rings = 8;
     let segs = 12;
@@ -186,7 +278,7 @@ fn push_ellipsoid(
                 p,
                 nrm,
                 [u / TAU, v / PI],
-                [reg, v / PI],
+                [reg, along],
                 [col[0], col[1], col[2], 1.0],
             );
         }
@@ -322,6 +414,7 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
             rot_y(0.0),
             [0.005, 0.005, 0.006],
             region::EYE,
+            0.0,
         );
     }
     // Epipodial tentacles (trochids): slender filaments along the upper foot margin
@@ -352,43 +445,6 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
             push_tube(&mut mesh, &path, &radii, b.skin_side, region::TENTACLE, 6);
         }
     }
-    // Siphon (ceriths): a short inhalant tube raised forward over the head
-    if b.siphon_length > 0.0 {
-        let root = [0.0, b.foot_height * 1.2, head_z - b.foot_length * 0.15];
-        let path: Vec<[f32; 3]> = (0..7)
-            .map(|i| {
-                let g = i as f32 / 6.0;
-                [
-                    0.0,
-                    root[1] + b.siphon_length * 0.45 * g,
-                    root[2] + b.siphon_length * g,
-                ]
-            })
-            .collect();
-        let radii: Vec<f32> = (0..7)
-            .map(|i| b.tentacle_radius * (1.6 - 0.5 * i as f32 / 6.0))
-            .collect();
-        push_tube(&mut mesh, &path, &radii, b.skin_side, region::TENTACLE, 10);
-    }
-    // Operculum: corneous disc on the back of the foot, behind the shell
-    if b.operculum_radius > 0.0 {
-        let iz = (rows as f32 * 0.22) as usize;
-        let z = -half_l + b.foot_length * 0.22;
-        let c = [0.0, top_y[iz] + b.operculum_radius * 0.10, z];
-        let tilt = rot_x(-0.55);
-        push_ellipsoid(
-            &mut mesh,
-            c,
-            [
-                b.operculum_radius,
-                b.operculum_radius * 0.12,
-                b.operculum_radius * 0.92,
-            ],
-            tilt,
-            b.operculum_color,
-            region::OPERCULUM,
-        );
-    }
     mesh
 }
 
@@ -405,18 +461,19 @@ pub struct SnailModel {
     pub shell: ProcMesh,
     pub body: ProcMesh,
     pub species: ShellSpecies,
+    pub foot_length: f32,
 }
 
-/// Grow the shell and body for a species and seat the shell on the foot.
-pub fn build_snail(species: ShellSpecies, body: &BodyParams) -> SnailModel {
+/// Grow the shell of a species, turn it into its posture and build the animal that carries it.
+fn build_snail(species: ShellSpecies, (body, posture): (Anatomy, Posture)) -> SnailModel {
     let sm = grow_shell(&species.form);
     let mut shell = sm.mesh;
     // Shell frame: apex at origin, axis +Y toward apex, aperture roughly along +X.
-    let apex_dir = normalize([0.0, body.shell_pitch.cos(), -body.shell_pitch.sin()]);
-    // Turn the shell about its axis so the aperture normal points toward `aperture_facing`.
+    let apex_dir = normalize([0.0, posture.lean.cos(), -posture.lean.sin()]);
+    // Turn the shell about its axis so that the mouth faces where it should.
     let an = sm.aperture_normal;
     let an_perp = normalize(sub(an, scale3([0.0, 1.0, 0.0], an[1])));
-    let want = normalize(body.aperture_facing);
+    let want = normalize(posture.mouth_facing);
     let want_perp = sub(want, scale3(apex_dir, dot(want, apex_dir)));
     let want_perp = if length(want_perp) > 1e-4 {
         normalize(want_perp)
@@ -432,29 +489,60 @@ pub fn build_snail(species: ShellSpecies, body: &BodyParams) -> SnailModel {
         [local[0][2], local[1][2], local[2][2]],
     ];
     let r = mat_mul(world, local_t);
-    shell.transform(r, 1.0, [0.0, 0.0, 0.0]);
-    let ap = mat_vec(r, sm.aperture_center);
-    let (lo, _) = shell.bounds();
-    let foot_top = body.foot_height * (1.0 - body.shell_embed);
-    let offset = [-ap[0] * 0.6, foot_top - lo[1], body.shell_z - ap[2]];
-    shell.transform(
-        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-        1.0,
-        offset,
-    );
+    shell.transform(r, 1.0, [0.0; 3]);
+    let mouth = mat_vec(r, sm.aperture_center);
+    let (lo, hi) = shell.bounds();
+    let offset = [
+        // Over the foot, a little to the right
+        -0.45 * mouth[0] - 0.275 * (lo[0] + hi[0]),
+        posture.clearance - lo[1],
+        posture.forward - mouth[2],
+    ];
+    let still = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    shell.transform(still, 1.0, offset);
+
+    let mouth = add(mouth, offset);
+    let lip: Vec<[f32; 3]> = sm.lip.iter().map(|p| add(mat_vec(r, *p), offset)).collect();
+    let near = lip.iter().map(|p| length(sub(*p, mouth)));
+    let mouth_radius = near.fold(f32::MAX, f32::min);
+    let farthest = |from: [f32; 3]| {
+        let off = |p: &[f32; 3]| length(sub(*p, from));
+        *lip.iter()
+            .max_by(|a, b| off(a).total_cmp(&off(b)))
+            .expect("a lip")
+    };
+    let end = farthest(mouth);
+    let mouth_ends = [end, farthest(end)].map(|p| lerp3(mouth, p, 0.55));
+    let front = lip.iter().max_by(|a, b| a[2].total_cmp(&b[2]));
+    let seat = Seat {
+        mouth,
+        mouth_radius,
+        mouth_ends,
+        inward: scale3(mat_vec(r, an), -1.0),
+        canal: lerp3(*front.expect("a lip"), mouth, 0.12),
+    };
     SnailModel {
         shell,
-        body: build_body(body),
+        body: body.build(&seat),
         species,
+        foot_length: body.foot[0],
     }
 }
 
 pub fn trochus_snail() -> SnailModel {
-    build_snail(trochus(), &trochus_body())
+    build_snail(trochus(), trochus_animal())
 }
 
 pub fn cerith_snail() -> SnailModel {
-    build_snail(cerith(), &cerith_body())
+    build_snail(cerith(), cerith_animal())
+}
+
+pub fn columbella_snail() -> SnailModel {
+    build_snail(columbella(), columbella_animal())
+}
+
+pub fn nassarius_snail() -> SnailModel {
+    build_snail(nassarius(), nassarius_animal())
 }
 
 /// The ear shell lies flat on the front half of the animal.
@@ -471,8 +559,18 @@ pub fn stomatella_snail() -> SnailModel {
         shell,
         body: build_body(&body),
         species,
+        foot_length: body.foot_length,
     }
 }
+
+/// All species, in the order of `reef_core::SnailSpecies::ALL`.
+pub const SNAILS: [fn() -> SnailModel; 5] = [
+    trochus_snail,
+    cerith_snail,
+    stomatella_snail,
+    columbella_snail,
+    nassarius_snail,
+];
 
 #[cfg(test)]
 mod tests {
@@ -480,7 +578,7 @@ mod tests {
 
     #[test]
     fn snails_are_valid_and_stand_on_the_sole() {
-        for m in [trochus_snail(), cerith_snail(), stomatella_snail()] {
+        for m in SNAILS.map(|build| build()) {
             m.shell.validate().unwrap();
             m.body.validate().unwrap();
             let (lo, _) = m.body.bounds();
