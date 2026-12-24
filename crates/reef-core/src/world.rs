@@ -39,6 +39,8 @@ pub struct WorldTelemetry {
     pub montipora: CoralTelemetry,
     pub xenia: MatCoralTelemetry,
     pub briareum: MatCoralTelemetry,
+    /// Its heads are single polyps.
+    pub zoanthus: MatCoralTelemetry,
 }
 
 #[derive(Clone, Debug)]
@@ -62,7 +64,7 @@ pub struct ReefWorld {
     pub shrimps: ShrimpState,
     /// Colonies of stony corals.
     pub corals: CoralState,
-    /// Corals that grow as mats: pulsing *Xenia* and *Briareum*.
+    /// Corals that grow as mats: pulsing *Xenia*, *Briareum* and *Zoanthus*.
     pub mat_corals: MatCoralState,
     /// Live granular sand surface (bed load, creep, avalanches, digging, wall layers).
     pub sand: SandSurface,
@@ -704,6 +706,7 @@ impl ReefWorld {
             montipora: self.corals.telemetry(StonySpecies::Montipora),
             xenia: self.mat_corals.telemetry(MatSpecies::Xenia, &self.baked),
             briareum: self.mat_corals.telemetry(MatSpecies::Briareum, &self.baked),
+            zoanthus: self.mat_corals.telemetry(MatSpecies::Zoanthus, &self.baked),
         }
     }
 }

@@ -139,6 +139,9 @@ enum Commands {
         /// Fragments of the crust-forming soft coral *Briareum violaceum* on the rock; with `--resume`, left as they are unless given.
         #[arg(long)]
         briareum: Option<usize>,
+        /// Fragments (seven polyps each) of the button polyp *Zoanthus sansibaricus* on the rock; with `--resume`, left as they are unless given.
+        #[arg(long)]
+        zoanthus: Option<usize>,
         #[command(flatten)]
         rock: RockArgs,
         /// Output directory for `tank.toml`, `state.reef`, `telemetry.csv`, and VTK XML files.
@@ -182,6 +185,7 @@ fn main() {
             montipora,
             xenia,
             briareum,
+            zoanthus,
             rock,
             out,
             resume,
@@ -202,7 +206,7 @@ fn main() {
                 cucumbers,
                 shrimps: [cleaner_shrimps, fire_shrimps, peppermint_shrimps],
                 corals: [corals, hystrix, montipora],
-                mats: [xenia, briareum],
+                mats: [xenia, briareum, zoanthus],
             },
             out,
             resume,
@@ -323,7 +327,7 @@ fn run_simulation(
     let mut csv = BufWriter::new(File::create(out.join("telemetry.csv")).expect("create csv"));
     writeln!(
         csv,
-        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct,detritus_g_m2,silicate_umol_l,diatom_pct,turf_pct,cyano_pct,pods_density,infauna_density,bioturb_e9,trochus_n,cerith_n,sand_change_rms_mm,sand_change_max_mm,sand_surface_fines_pct,sand_substrate_fines_pct,sand_max_slope_deg,sargassum_dry_g,sargassum_length_cm,sargassum_n_pct,sargassum_p_pct,sargassum_plants,urchins,urchin_diameter_mm,urchin_condition,cucumbers,cucumber_length_cm,cucumber_condition,cucumber_sand_kg,corals,coral_height_cm,coral_area_cm2,coral_skeleton_g,coral_calcification_mg_cm2_d,coral_condition,coral_symbionts,xenia_heads,xenia_polyps,xenia_cover_cm2,xenia_beats_per_min,xenia_condition,briareum_pads,briareum_polyps,briareum_cover_cm2,briareum_lime_g,briareum_condition,hystrix,hystrix_height_cm,hystrix_area_cm2,hystrix_skeleton_g,hystrix_calcification_mg_cm2_d,hystrix_condition,montipora,montipora_width_cm,montipora_area_cm2,montipora_skeleton_g,montipora_calcification_mg_cm2_d,montipora_condition,stomatella_n,trochus_condition,trochus_born,trochus_died,cerith_condition,cerith_born,cerith_died,stomatella_condition,stomatella_born,stomatella_died,columbella_n,columbella_condition,columbella_born,columbella_died,nassarius_n,nassarius_condition,nassarius_died,cleaner_shrimp_n,cleaner_shrimp_length_mm,cleaner_shrimp_condition,cleaner_shrimp_snails_eaten,fire_shrimp_n,fire_shrimp_length_mm,fire_shrimp_condition,fire_shrimp_snails_eaten,peppermint_shrimp_n,peppermint_shrimp_length_mm,peppermint_shrimp_condition,peppermint_shrimp_snails_eaten"
+        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct,detritus_g_m2,silicate_umol_l,diatom_pct,turf_pct,cyano_pct,pods_density,infauna_density,bioturb_e9,trochus_n,cerith_n,sand_change_rms_mm,sand_change_max_mm,sand_surface_fines_pct,sand_substrate_fines_pct,sand_max_slope_deg,sargassum_dry_g,sargassum_length_cm,sargassum_n_pct,sargassum_p_pct,sargassum_plants,urchins,urchin_diameter_mm,urchin_condition,cucumbers,cucumber_length_cm,cucumber_condition,cucumber_sand_kg,corals,coral_height_cm,coral_area_cm2,coral_skeleton_g,coral_calcification_mg_cm2_d,coral_condition,coral_symbionts,xenia_heads,xenia_polyps,xenia_cover_cm2,xenia_beats_per_min,xenia_condition,briareum_pads,briareum_polyps,briareum_cover_cm2,briareum_lime_g,briareum_condition,zoanthus_polyps,zoanthus_cover_cm2,zoanthus_condition,hystrix,hystrix_height_cm,hystrix_area_cm2,hystrix_skeleton_g,hystrix_calcification_mg_cm2_d,hystrix_condition,montipora,montipora_width_cm,montipora_area_cm2,montipora_skeleton_g,montipora_calcification_mg_cm2_d,montipora_condition,stomatella_n,trochus_condition,trochus_born,trochus_died,cerith_condition,cerith_born,cerith_died,stomatella_condition,stomatella_born,stomatella_died,columbella_n,columbella_condition,columbella_born,columbella_died,nassarius_n,nassarius_condition,nassarius_died,cleaner_shrimp_n,cleaner_shrimp_length_mm,cleaner_shrimp_condition,cleaner_shrimp_snails_eaten,fire_shrimp_n,fire_shrimp_length_mm,fire_shrimp_condition,fire_shrimp_snails_eaten,peppermint_shrimp_n,peppermint_shrimp_length_mm,peppermint_shrimp_condition,peppermint_shrimp_snails_eaten"
     )
     .unwrap();
 
@@ -332,7 +336,7 @@ fn run_simulation(
         let w = world.step_seconds(step_s);
         write!(
             csv,
-            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2},{:.2},{:.2},{:.3},{:.3},{:.2},{},{},{:.3},{:.2},{:.2},{:.2},{:.1},{:.3},{:.1},{:.2},{:.3},{},{},{:.1},{:.3},{},{:.2},{:.3},{:.4},{},{:.2},{:.1},{:.2},{:.3},{:.3},{:.3},{},{:.0},{:.0},{:.1},{:.3},{},{:.0},{:.0},{:.2},{:.3},{},{:.2},{:.1},{:.2},{:.3},{:.3},{},{:.2},{:.1},{:.2},{:.3},{:.3},{},{:.3},{},{},{:.3},{},{},{:.3},{},{},{},{:.3},{},{},{},{:.3},{}",
+            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2},{:.2},{:.2},{:.3},{:.3},{:.2},{},{},{:.3},{:.2},{:.2},{:.2},{:.1},{:.3},{:.1},{:.2},{:.3},{},{},{:.1},{:.3},{},{:.2},{:.3},{:.4},{},{:.2},{:.1},{:.2},{:.3},{:.3},{:.3},{},{:.0},{:.0},{:.1},{:.3},{},{:.0},{:.0},{:.2},{:.3},{},{:.0},{:.3},{},{:.2},{:.1},{:.2},{:.3},{:.3},{},{:.2},{:.1},{:.2},{:.3},{:.3},{},{:.3},{},{},{:.3},{},{},{:.3},{},{},{},{:.3},{},{},{},{:.3},{}",
             w.thermal.sim_time_s / 86_400.0,
             w.thermal.hour_of_day,
             w.thermal.mean_water_temp_c,
@@ -397,6 +401,9 @@ fn run_simulation(
             w.briareum.cover_cm2,
             w.briareum.lime_g,
             w.briareum.condition,
+            w.zoanthus.heads,
+            w.zoanthus.cover_cm2,
+            w.zoanthus.condition,
             w.seriatopora.alive,
             w.seriatopora.height_cm,
             w.seriatopora.area_cm2,
@@ -548,6 +555,12 @@ fn run_simulation(
                 w.briareum.lime_g,
                 w.briareum.condition,
                 w.briareum.symbionts,
+            );
+        }
+        if w.zoanthus.heads > 0 {
+            println!(
+                "  Zoanthus: {} polyps over {:.0} cm2 | condition {:.2}, symbionts {:.2}",
+                w.zoanthus.heads, w.zoanthus.cover_cm2, w.zoanthus.condition, w.zoanthus.symbionts,
             );
         }
         for (name, c) in [
