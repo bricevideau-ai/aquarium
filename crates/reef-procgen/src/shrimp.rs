@@ -575,7 +575,7 @@ pub fn shrimp_mesh(seed: u64) -> ProcMesh {
                 let along = x / LINKS as f32;
                 Ring {
                     at: add(at, scale3(dir, along * len)),
-                    r: [r * (1.0 - 0.80 * along); 2],
+                    r: [r * (1.0 - 0.90 * along); 2],
                     along,
                     bones: bones(first + link, first + other, w),
                 }

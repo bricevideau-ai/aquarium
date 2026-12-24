@@ -1,0 +1,198 @@
+//! *Lysmata* shrimps for the viewer: their rigs, when a cleaner dances, shed shells and the dead.
+
+use std::collections::HashMap;
+
+use godot::classes::ArrayMesh;
+use godot::prelude::*;
+use reef_core::shrimp::{RemainsOf, Shrimp};
+use reef_core::{ReefWorld, ShrimpSpecies};
+use reef_procgen::shrimp_rig::{Drive, Rig};
+
+pub fn mesh() -> Gd<ArrayMesh> {
+    let mut mesh = ArrayMesh::new_gd();
+    crate::procvis::add_proc_surface(&mut mesh, &reef_procgen::shrimp::shrimp_mesh(1));
+    mesh
+}
+
+/// Two entries per bone for `shrimp.gdshaderinc`: quaternion, then shift.
+fn packed(bones: &[[f32; 8]]) -> PackedVector4Array {
+    bones
+        .iter()
+        .flat_map(|b| {
+            [
+                Vector4::new(b[0], b[1], b[2], b[3]),
+                Vector4::new(b[4], b[5], b[6], b[7]),
+            ]
+        })
+        .collect()
+}
+
+/// Part of its resting time that a shrimp dances. Cleaners rock from side to side to be noticed by
+/// fish, hungry ones about twice as much (measured for *Urocaridella*, Becker et al. 2005); the
+/// shares themselves are assumed. Peppermint shrimps do not advertise.
+fn dance_share(s: &Shrimp, light_mult: f32) -> f32 {
+    let keen = match s.species {
+        ShrimpSpecies::Amboinensis => 0.30,
+        ShrimpSpecies::Debelius => 0.08,
+        ShrimpSpecies::Wurdemanni => 0.0,
+    };
+    if !s.route.is_empty() || s.shell_is_soft() || light_mult < 0.1 {
+        return 0.0;
+    }
+    let hunger = ((1.0 - s.condition()) / 0.25).clamp(0.0, 1.0);
+    keen * (1.0 + hunger)
+}
+
+/// Bouts of some ten seconds that take up `share` of the time.
+fn in_bout(clock: f32, share: f32) -> bool {
+    let wave = 0.5 * ((clock * 0.23).sin() + (clock * 0.143 + 1.0).sin());
+    // The sum of two such waves is spread nearly evenly between -1 and 1
+    share > 0.0 && wave > 1.0 - 2.0 * share
+}
+
+#[derive(Default)]
+pub struct Troupe {
+    rigs: HashMap<u32, Rig>,
+}
+
+impl Troupe {
+    /// Move on by `dt` seconds. A dictionary for each shrimp, shed shell and dead shrimp: `bones`,
+    /// `species`, `length`, `eggs` (how full the brood, 0..1), `ripe` (their age, 0..1), `seed`,
+    /// `state` (0 alive, 1 empty shell, 2 dead) and `age` (of the remains, days).
+    pub fn poses(&mut self, world: Option<&ReefWorld>, dt: f32) -> VarArray {
+        let mut out = VarArray::new();
+        let Some(w) = world else {
+            return out;
+        };
+        let ground = |p| crate::snaildrape::ground(w, p);
+        let light = w
+            .config
+            .light
+            .photoperiod
+            .intensity_at_hour(w.hour_of_day());
+        self.rigs
+            .retain(|id, _| w.shrimps.shrimps.iter().any(|s| s.id == *id));
+        for s in &w.shrimps.shrimps {
+            let rig = self.rigs.entry(s.id).or_insert_with(|| Rig::new(s.id));
+            let drive = Drive {
+                pos: s.pos,
+                normal: s.normal,
+                heading: s.heading,
+                length_m: s.length_m,
+                dancing: in_bout(rig.time, dance_share(s, light)),
+                brooding: s.clutch.is_some(),
+            };
+            let bones = rig.advance(&drive, &ground, dt.clamp(0.0, 0.08));
+            let mut d = VarDictionary::new();
+            d.set("bones", &packed(&bones));
+            d.set("species", s.species as i64);
+            d.set("length", s.length_m);
+            let eggs = s
+                .clutch
+                .as_ref()
+                .map_or(0.0, |c| (c.eggs as f32 / 1000.0).min(1.0));
+            d.set("eggs", eggs);
+            d.set("ripe", s.clutch.as_ref().map_or(0.0, |c| c.ripe));
+            d.set(
+                "seed",
+                (s.id.wrapping_mul(2_654_435_761) >> 20) as f32 / 4096.0,
+            );
+            d.set("state", 0_i64);
+            d.set("age", 0.0_f32);
+            out.push(&d.to_variant());
+        }
+        for r in &w.shrimps.remains {
+            let (species, state) = match r.of {
+                RemainsOf::Molt(s) => (s, 1_i64),
+                RemainsOf::Shrimp(s) => (s, 2),
+                RemainsOf::Snail => continue,
+            };
+            let p = &w.baked.patches;
+            let i = r.patch;
+            let drive = Drive {
+                pos: [p.pos_x[i], p.pos_y[i], p.pos_z[i]],
+                normal: r.normal,
+                heading: r.heading,
+                length_m: r.length_m,
+                dancing: false,
+                brooding: false,
+            };
+            let mut d = VarDictionary::new();
+            d.set("bones", &packed(&Rig::fallen(&drive, i as u32, &ground)));
+            d.set("species", species as i64);
+            d.set("length", r.length_m);
+            d.set("eggs", 0.0_f32);
+            d.set("ripe", 0.0_f32);
+            d.set("seed", 0.5_f32);
+            d.set("state", state);
+            d.set("age", r.age);
+            out.push(&d.to_variant());
+        }
+        out
+    }
+}
+
+/// One shrimp on a floor at height 0, for the gallery.
+#[derive(GodotClass)]
+#[class(init, base = RefCounted)]
+pub struct ShrimpPuppet {
+    #[init(val = Rig::new(7))]
+    rig: Rig,
+}
+
+#[godot_api]
+impl ShrimpPuppet {
+    /// Start over as another individual.
+    #[func]
+    fn reset(&mut self, seed: i64) {
+        self.rig = Rig::new(seed as u32);
+    }
+
+    /// Move on by `dt` seconds and return its bones.
+    #[func]
+    fn pose(
+        &mut self,
+        pos: Vector3,
+        heading: Vector3,
+        length: f32,
+        dancing: bool,
+        brooding: bool,
+        dt: f32,
+    ) -> PackedVector4Array {
+        let drive = drive(pos, heading, length, dancing, brooding);
+        packed(&self.rig.advance(&drive, &|p| p[1], dt))
+    }
+
+    /// Bones of its empty shell on the floor.
+    #[func]
+    fn fallen(pos: Vector3, heading: Vector3, length: f32, seed: i64) -> PackedVector4Array {
+        let drive = drive(pos, heading, length, false, false);
+        packed(&Rig::fallen(&drive, seed as u32, &|p| p[1]))
+    }
+}
+
+fn drive(pos: Vector3, heading: Vector3, length_m: f32, dancing: bool, brooding: bool) -> Drive {
+    Drive {
+        pos: [pos.x, pos.y, pos.z],
+        normal: [0.0, 1.0, 0.0],
+        heading: [heading.x, heading.y, heading.z],
+        length_m,
+        dancing,
+        brooding,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bouts_take_their_share_of_the_time() {
+        for share in [0.0, 0.08, 0.3, 0.6] {
+            let n = 200_000;
+            let on = (0..n).filter(|i| in_bout(*i as f32 * 0.1, share)).count();
+            let part = on as f32 / n as f32;
+            assert!((part - share).abs() < 0.12, "{share}: {part}");
+        }
+    }
+}

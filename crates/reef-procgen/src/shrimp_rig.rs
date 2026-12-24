@@ -125,6 +125,8 @@ pub struct Rig {
     lift: f32,
     dance: f32,
     sway_phase: f32,
+    /// Whips sink to the ground.
+    limp: bool,
     /// Points along each whip.
     whips: [[V3; LINKS + 1]; WHIPS],
 }
@@ -142,6 +144,7 @@ impl Rig {
             lift: 0.0,
             dance: 0.0,
             sway_phase: 0.0,
+            limp: false,
             whips: [[[0.0; 3]; LINKS + 1]; WHIPS],
         }
     }
@@ -225,6 +228,44 @@ impl Rig {
         }
         self.busy_limbs(&mut out, len);
         self.trail_whips(&mut out, wide, ground, dt, fresh, len);
+        out.map(|b| b.packed())
+    }
+
+    /// Bones of an empty shell or a dead animal lying on its side.
+    pub fn fallen(d: &Drive, seed: u32, ground: &dyn Fn(V3) -> f32) -> [[f32; 8]; BONES] {
+        let mut rig = Rig::new(seed);
+        let len = d.length_m;
+        rig.limp = true;
+        rig.up = normalize(d.normal);
+        let up = d.normal;
+        let ahead = normalize(sub(d.heading, scale3(up, dot(d.heading, up))));
+        let stand = transpose([cross(up, ahead), up, ahead]);
+        let side = if seed % 2 == 0 { 1.0 } else { -1.0 };
+        let body = Bone {
+            turn: mat_mul(stand, mat_mul(rot_z(1.32 * side), rot_x(0.05))),
+            shift: add(
+                add(d.pos, scale3(up, 0.060 * len)),
+                scale3(cross(up, ahead), 0.08 * side * len),
+            ),
+        };
+        let mut out = [body; BONES];
+        rig.bend_tail(&mut out, 0.0, false, len);
+        for i in 0..LEGS {
+            let joints = leg_joints(i);
+            let own = 1.7 * i as f32 + seed as f32;
+            let fold = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let turns = [
+                rot_z(-fold * (0.35 + 0.15 * own.sin())),
+                rot_z(-fold * (0.45 + 0.20 * (own * 1.9).sin())),
+                rot_z(-fold * 0.3),
+            ];
+            let mut bone = body;
+            for (k, r) in turns.iter().enumerate() {
+                bone = bone.bent(*r, joints[k], len);
+                out[LEG_BONES + 3 * i + k] = bone;
+            }
+        }
+        rig.trail_whips(&mut out, 0.0, ground, 0.0, true, len);
         out.map(|b| b.packed())
     }
 
@@ -370,7 +411,7 @@ impl Rig {
             // They search about, each on its own; a dancer whips them
             let look = 0.20 * (own * 0.61).sin() + 0.10 * (own * 1.73).sin();
             let nod = 0.14 * (own * 0.47 + 1.0).sin() + 0.08 * (own * 1.31).sin();
-            let lash = wide * 0.30 * (2.0 * self.sway_phase + 1.1 * i as f32).sin();
+            let lash = wide * 0.18 * (2.0 * self.sway_phase + 1.1 * i as f32).sin();
             let aim = mat_mul(rot_y(look + lash), rot_x(nod));
             let mut way = mat_vec(aim, dir);
             // And bow outwards and back under the drag of the water
@@ -381,17 +422,22 @@ impl Rig {
             };
             let old = self.whips[i];
             let mut at = body.at(base, len);
+            let mut before = mat_vec(body.turn, way);
             self.whips[i][0] = at;
             for k in 0..LINKS {
                 let wave = 0.05 * (own * 1.9 - 0.8 * k as f32).sin();
                 way = normalize(add(way, add(bow, [wave, 0.6 * wave, 0.0])));
-                let mut to = add(at, scale3(mat_vec(body.turn, way), link));
+                let mut aim = mat_vec(body.turn, way);
+                if self.limp {
+                    aim = normalize(sub(aim, scale3(self.up, 0.30 * (k + 1) as f32)));
+                }
+                let mut to = add(at, scale3(aim, link));
                 if !fresh {
                     // The tips come last
-                    let rate = 26.0 / (1.0 + 0.9 * k as f32);
+                    let rate = 40.0 / (1.0 + 0.7 * k as f32);
                     to = lerp3(old[k + 1], to, 1.0 - (-rate * dt).exp());
                 }
-                let gap = 0.05 * len;
+                let gap = if self.limp { 0.008 } else { 0.05 } * len;
                 for _ in 0..2 {
                     let near = ground(to);
                     if near >= gap {
@@ -405,7 +451,17 @@ impl Rig {
                     });
                     to = add(to, scale3(normalize(slope), gap - near));
                 }
+                // Stiff bristles: they bow, but never fold
                 let along = normalize(sub(to, at));
+                let ahead = dot(along, before);
+                let limit: f32 = if self.limp { 0.9 } else { 0.30 };
+                let along = if ahead < limit.cos() {
+                    let aside = normalize(sub(along, scale3(before, ahead)));
+                    add(scale3(before, limit.cos()), scale3(aside, limit.sin()))
+                } else {
+                    along
+                };
+                before = along;
                 let next = add(at, scale3(along, link));
                 let turn = mat_mul(turn_to(mat_vec(body.turn, dir), along), body.turn);
                 let rest = add(base, scale3(dir, long * k as f32 / LINKS as f32));

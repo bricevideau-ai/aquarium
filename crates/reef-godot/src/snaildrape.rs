@@ -48,7 +48,7 @@ pub fn half_length(species: SnailSpecies) -> f32 {
 }
 
 /// Distance (m) to the nearest rock, sand or pane.
-fn ground(w: &ReefWorld, p: V3) -> f32 {
+pub fn ground(w: &ReefWorld, p: V3) -> f32 {
     let field = &w.baked.field;
     let walls = p[0]
         .min(field.tank.length_x - p[0])
