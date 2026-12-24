@@ -23,6 +23,7 @@ use crate::config::TankConfig;
 use crate::coral::CoralState;
 use crate::cucumber::CucumberState;
 use crate::ecology::EcologyState;
+use crate::fish::FishState;
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{MacroalgaState, MacroalgaStateV8};
@@ -41,9 +42,9 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// version 10 appended sea cucumbers, version 11 stony corals, version 12 mat
 /// corals (*Xenia*), and version 13 the species of the stony corals (before, all were
 /// *Stylophora*), and version 14 how the snails feed and breed (snails of older saves start out
-/// well fed), version 16 dove snails and *Nassarius*, and version 17 shrimps. All of them still
-/// load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 17;
+/// well fed), version 16 dove snails and *Nassarius*, version 17 shrimps, and version 18 fishes. All of them
+/// still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 18;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -54,6 +55,7 @@ const VERSION_WITHOUT_SNAIL_LIFE: u32 = 13;
 const VERSION_THREE_SNAILS: u32 = 14;
 const VERSION_SHRIMP_DRAFT: u32 = 15;
 const VERSION_WITHOUT_SHRIMPS: u32 = 16;
+const VERSION_WITHOUT_FISHES: u32 = 17;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -125,6 +127,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
             &world.ecology.life,
             &world.ecology.snail_eggs(),
             &world.shrimps,
+            &world.fishes,
         ),
         &mut out,
     )
@@ -173,6 +176,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     let mut kinds = Vec::new();
     let mut snails: Option<(SnailLife, Vec<(f32, f32)>)> = None;
     let mut shrimps = ShrimpState::default();
+    let mut fishes = FishState::default();
     let (macroalga, urchins, cucumbers, mut corals, mat_corals): Living = match version {
         VERSION_WITHOUT_MACROALGA => {
             config.macroalga.sargassum = false;
@@ -223,7 +227,11 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                 let (life, rest) = postcard::take_from_bytes(rest).map_err(living)?;
                 snails = Some(life);
                 if version > VERSION_WITHOUT_SHRIMPS {
-                    shrimps = postcard::from_bytes(rest).map_err(living)?;
+                    let (s, rest) = postcard::take_from_bytes(rest).map_err(living)?;
+                    shrimps = s;
+                    if version > VERSION_WITHOUT_FISHES {
+                        fishes = postcard::from_bytes(rest).map_err(living)?;
+                    }
                 }
             }
             all
@@ -254,6 +262,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         urchins,
         cucumbers,
         shrimps,
+        fishes,
         corals,
         mat_corals,
         sand: ck.sand,

@@ -7,14 +7,14 @@
 //! default), `CORALS` (colonies of *Stylophora*, `CORAL_CM` high, 3.5 by default), `HYSTRIX` and `MONTIPORA` (colonies of those), `XENIA`
 //! (fragments of pulsing *Xenia*), `BRIAREUM`, `ZOANTHUS`, `DISCOSOMA`, `RHODACTIS`, `RICORDEA` (of those), `TROCHUS`, `CERITH`, `STOMATELLA`,
 //! `COLUMBELLA`, `NASSARIUS` (grown snails), `NORI` (g/day for the snails),
-//! `AMBOINENSIS`, `DEBELIUS`, `WURDEMANNI` (*Lysmata* shrimps).
+//! `AMBOINENSIS`, `DEBELIUS`, `WURDEMANNI` (*Lysmata* shrimps), `FIREFISH`.
 use reef_core::{
     coral::StonySpecies,
     flow::FlowSolveOptions,
     light::LightSolveOptions,
     mat_coral::MatSpecies,
     snapshot::{load_checkpoint, save_checkpoint},
-    ReefWorld, ShrimpSpecies, SnailSpecies, TankConfig,
+    FishSpecies, ReefWorld, ShrimpSpecies, SnailSpecies, TankConfig,
 };
 
 /// Mean of a per-patch field over the sand.
@@ -85,6 +85,11 @@ fn main() {
     for species in ShrimpSpecies::ALL {
         if let Some(n) = env(&format!("{species:?}").to_uppercase()) {
             w.set_shrimps(species, n as usize);
+        }
+    }
+    for species in FishSpecies::ALL {
+        if let Some(n) = env(&format!("{species:?}").to_uppercase()) {
+            w.set_fishes(species, n as usize);
         }
     }
     if let Some(g) = env("NORI") {
@@ -179,6 +184,15 @@ fn main() {
                 println!(
                     "      {}: {} mushrooms, {:.0} cm2 of discs over {:.0} cm2, condition {:.2}, symbionts {:.2}, all mat corals: {} divided, {} died",
                     species.traits().name, q.heads, q.polyps, q.cover_cm2, q.condition, q.symbionts, q.divisions, q.died,
+                );
+            }
+        }
+        for (q, species) in t.fishes.iter().zip(FishSpecies::ALL) {
+            if q.alive + q.starved as usize > 0 {
+                println!(
+                    "      {}: {} alive, {:.1} mm, {:.2} g, condition {:.2}, {:.3} g eaten, cleaned {} times, {} starved",
+                    species.traits().name, q.alive, q.length_mm, q.fresh_g, q.condition,
+                    q.eaten_g, q.cleanings, q.starved,
                 );
             }
         }

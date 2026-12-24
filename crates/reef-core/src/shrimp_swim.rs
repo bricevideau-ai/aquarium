@@ -53,7 +53,8 @@ pub(crate) struct Water<'a> {
 }
 
 impl Water<'_> {
-    fn room(&self, q: V3) -> f32 {
+    /// Room (m) around `q` on the way between `ends`.
+    fn room(&self, q: V3, ends: [V3; 2]) -> f32 {
         let field = &self.baked.field;
         let tank = &field.tank;
         let walls = q[0]
@@ -65,7 +66,10 @@ impl Water<'_> {
         let open = field.eval_rock_sdf(q).min(sand).min(surface).min(walls);
         let among = self.corals.iter().any(|c| {
             let up = q[1] - c[1];
-            (0.0..0.12).contains(&up) && (q[0] - c[0]).hypot(q[2] - c[2]) < 0.025
+            let aside = |p: V3| (p[0] - c[0]).hypot(p[2] - c[2]);
+            // One that stands among corals may leave them, but not go deeper in
+            let keep = ends.iter().fold(0.025_f32, |m, e| m.min(0.95 * aside(*e)));
+            (0.0..0.12).contains(&up) && aside(q) < keep
         });
         if among {
             0.0
@@ -96,7 +100,7 @@ impl Water<'_> {
             );
             let clear = (1..32).all(|i| {
                 let q = swim.at(i as f32 / 32.0);
-                self.room(q) > ROOM_M.min(0.6 * dist(q, from)).min(0.6 * dist(q, to))
+                self.room(q, [from, to]) > ROOM_M.min(0.6 * dist(q, from)).min(0.6 * dist(q, to))
             });
             clear.then_some(swim)
         })
@@ -112,7 +116,7 @@ impl Water<'_> {
         for i in 1..=24 {
             let r = FLICK_M * i as f32 / 24.0;
             let q = std::array::from_fn(|k| from[k] + r * way[k]);
-            if self.room(q) < ROOM_M.min(0.5 * r) {
+            if self.room(q, [from, home]) < ROOM_M.min(0.5 * r) {
                 break;
             }
             reach = r;

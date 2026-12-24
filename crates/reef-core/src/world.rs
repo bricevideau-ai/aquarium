@@ -12,6 +12,7 @@ use crate::config::TankConfig;
 use crate::coral::{CoralState, CoralTelemetry, ReefSite, StonySpecies};
 use crate::cucumber::{CucumberState, CucumberTelemetry, SandFlat};
 use crate::ecology::{EcologyState, EcologyTelemetry, SnailSpecies};
+use crate::fish::{FishSpecies, FishState, FishTelemetry, Waters};
 use crate::flow::{solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
 use crate::light::{solve_spectral_light, LightFieldCache, LightSolveOptions};
 use crate::macroalga::{MacroalgaState, MacroalgaTelemetry};
@@ -34,6 +35,8 @@ pub struct WorldTelemetry {
     pub cucumbers: CucumberTelemetry,
     /// In the order of [`ShrimpSpecies::ALL`].
     pub shrimps: [ShrimpTelemetry; 3],
+    /// In the order of [`FishSpecies::ALL`].
+    pub fishes: [FishTelemetry; 1],
     pub stylophora: CoralTelemetry,
     pub seriatopora: CoralTelemetry,
     pub montipora: CoralTelemetry,
@@ -64,6 +67,8 @@ pub struct ReefWorld {
     pub cucumbers: CucumberState,
     /// *Lysmata* shrimps, their shed shells and what they have killed.
     pub shrimps: ShrimpState,
+    /// Fishes; the dead lie among the remains in `shrimps`.
+    pub fishes: FishState,
     /// Colonies of stony corals.
     pub corals: CoralState,
     /// Corals that grow as mats: pulsing *Xenia*, *Briareum*, *Zoanthus* and mushrooms.
@@ -148,6 +153,7 @@ impl ReefWorld {
             urchins,
             cucumbers,
             shrimps: ShrimpState::default(),
+            fishes: FishState::default(),
             corals: CoralState::default(),
             mat_corals: MatCoralState::default(),
             sand,
@@ -165,6 +171,10 @@ impl ReefWorld {
         for species in ShrimpSpecies::ALL {
             let n = world.config.cleanup_crew.shrimps[species as usize];
             world.set_shrimps(species, n);
+        }
+        for species in FishSpecies::ALL {
+            let n = world.config.cleanup_crew.fishes[species as usize];
+            world.set_fishes(species, n);
         }
         world
     }
@@ -285,6 +295,32 @@ impl ReefWorld {
         );
     }
 
+    /// Put fishes of a species in, or take the largest out, until there are `count` or as many as
+    /// the tank can hold.
+    pub fn set_fishes(&mut self, species: FishSpecies, count: usize) {
+        let count = count.min(species.traits().most);
+        self.config.cleanup_crew.fishes[species as usize] = count;
+        if count > 0 {
+            self.prepare_fishes();
+        }
+        self.fishes.set_count(
+            species,
+            count,
+            &self.baked,
+            &self.flow,
+            self.config.aquascape.seed,
+        );
+    }
+
+    fn prepare_fishes(&mut self) {
+        let (corals, mats) = (&self.corals, &self.mat_corals);
+        self.fishes.prepare(&self.baked, &self.flow, || {
+            let mut all = corals.obstacles();
+            all.extend(mats.obstacles());
+            all
+        });
+    }
+
     /// Put fragments of a stony coral on the rock, or take the last ones out, until there are
     /// `count` colonies of it.
     pub fn set_stony_coral(&mut self, species: StonySpecies, count: usize) {
@@ -312,9 +348,11 @@ impl ReefWorld {
         let snails = snails.map(|s| (s.pos, 0.006 * s.shell_scale));
         let urchins = self.urchins.urchins.iter();
         let shrimps = self.shrimps.shrimps.iter();
+        let fishes = self.fishes.fishes.iter();
         let near = snails
             .chain(urchins.map(|u| (u.pos, u.diameter_m)))
             .chain(shrimps.map(|s| (s.pos, 0.3 * s.length_m)))
+            .chain(fishes.map(|f| (f.pos, 0.2 * f.length_m)))
             .map(|(p, r)| {
                 let d: f32 = (0..3).map(|k| (p[k] - head.anchor[k]).powi(2)).sum();
                 d.sqrt() - r - head.stalk_radius_m()
@@ -348,6 +386,7 @@ impl ReefWorld {
         self.ecology.block_patches(&self.corals.blocked);
         self.ecology.block_patches(&self.mat_corals.blocked);
         self.shrimps.corals_changed();
+        self.fishes.corals_changed();
     }
 
     /// Advance smooth 60 FPS visual snail crawl along the `SurfacePatchGraph`.
@@ -357,6 +396,21 @@ impl ReefWorld {
         self.urchins.advance_visual(&self.baked, dt_real_s);
         let light = &self.config.light.photoperiod;
         let light_mult = light.intensity_at_hour(self.hour_of_day());
+        if !self.fishes.fishes.is_empty() {
+            self.prepare_fishes();
+            let urchins = self.urchins.urchins.iter();
+            let threats: Vec<_> = urchins.map(|u| (u.pos, 0.5 * u.diameter_m)).collect();
+            self.fishes.advance_visual(
+                &self.baked,
+                &self.flow,
+                light_mult,
+                self.ecology.suspended_detritus_g,
+                &threats,
+                &self.shrimps.stations(),
+                &self.shrimps.water(&self.baked),
+                dt_real_s,
+            );
+        }
         if self.shrimps.shrimps.is_empty() {
             return;
         }
@@ -370,6 +424,7 @@ impl ReefWorld {
             &self.ecology,
             light_mult,
             &self.urchins.urchins,
+            &self.fishes.fishes,
             dt_real_s,
         );
     }
@@ -534,7 +589,25 @@ impl ReefWorld {
             &mut bulk_flux_mol,
         );
 
-        // 2c''''. Shrimps forage, hunt, molt and breed
+        // 2c''''. Fishes feed, grow and visit the cleaner shrimps
+        if !self.fishes.fishes.is_empty() {
+            self.prepare_fishes();
+            self.fishes.step(
+                &mut Waters {
+                    baked: &self.baked,
+                    chem: &self.bulk_chem,
+                    temp_c: &self.thermal.temp_c,
+                    ecology: &mut self.ecology,
+                    macroalga: &mut self.macroalga,
+                    shrimps: &mut self.shrimps,
+                },
+                light_now,
+                dt_s,
+                &mut bulk_flux_mol,
+            );
+        }
+
+        // 2c'''''. Shrimps forage, hunt, molt and breed
         if !self.shrimps.shrimps.is_empty() || !self.shrimps.remains.is_empty() {
             self.shrimps.prepare(
                 &self.baked,
@@ -703,6 +776,7 @@ impl ReefWorld {
             urchins: self.urchins.telemetry(),
             cucumbers: self.cucumbers.telemetry(self.sand.porosity),
             shrimps: ShrimpSpecies::ALL.map(|s| self.shrimps.telemetry(s)),
+            fishes: FishSpecies::ALL.map(|s| self.fishes.telemetry(s)),
             stylophora: self.corals.telemetry(StonySpecies::Stylophora),
             seriatopora: self.corals.telemetry(StonySpecies::Seriatopora),
             montipora: self.corals.telemetry(StonySpecies::Montipora),
