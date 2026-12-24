@@ -1,5 +1,5 @@
-//! Corals that grow as mats (*Xenia*, *Briareum*) for the viewer: a stalk or pad of crust per head,
-//! and its polyps.
+//! Corals that grow as mats (*Xenia*, *Briareum*) for the viewer: a stalk, pad of crust or
+//! disc per head, and its polyps or tentacles.
 
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh};
@@ -7,11 +7,13 @@ use godot::prelude::*;
 use reef_core::mat_coral::{Form, Head, MatSpecies};
 use reef_core::ReefWorld;
 use reef_procgen::mat_coral::{crust_mesh, head_mesh, HeadShape, Polyp};
+use reef_procgen::mushroom::{self, mushroom_mesh, tentacle_mesh, DiscStyle, MushroomShape};
 use reef_procgen::polyp;
+use reef_procgen::proc_mesh::ProcMesh;
 
 /// Changes when a head should be drawn again: 4% in polyps, 10% in colour.
 fn revision(h: &Head) -> i64 {
-    let grown = (h.polyps.max(1.0).ln() * 25.0).round() as i64;
+    let grown = (h.polyps.max(0.02).ln() * 25.0).round() as i64 + 100;
     (grown * 32 + (h.symbionts * 10.0) as i64) * 32 + (h.open * 10.0) as i64
 }
 
@@ -25,17 +27,57 @@ pub fn heads(world: Option<&ReefWorld>) -> VarDictionary {
 
 /// One polyp of a species, from coarse to fine.
 pub fn polyp_meshes(species: MatSpecies) -> VarArray {
-    let shape = match species {
-        MatSpecies::Xenia => polyp::XENIA,
-        MatSpecies::Briareum => polyp::BRIAREUM,
+    let build = |detail: usize| match species {
+        MatSpecies::Xenia => polyp::polyp_mesh(&polyp::XENIA, detail),
+        MatSpecies::Briareum => polyp::polyp_mesh(&polyp::BRIAREUM, detail),
+        MatSpecies::Zoanthus => polyp::polyp_mesh(&polyp::XENIA, detail),
+        MatSpecies::Discosoma | MatSpecies::Rhodactis | MatSpecies::Ricordea => {
+            tentacle_mesh(disc_style(species).tentacle, detail)
+        }
     };
-    (0..3)
-        .map(|detail| {
-            let mut mesh = ArrayMesh::new_gd();
-            crate::procvis::add_proc_surface(&mut mesh, &polyp::polyp_mesh(&shape, detail));
-            mesh.to_variant()
-        })
-        .collect()
+    (0..3).map(|k| array_mesh(&build(k)).to_variant()).collect()
+}
+
+fn disc_style(species: MatSpecies) -> &'static DiscStyle {
+    match species {
+        MatSpecies::Rhodactis => &mushroom::RHODACTIS,
+        MatSpecies::Ricordea => &mushroom::RICORDEA,
+        _ => &mushroom::DISCOSOMA,
+    }
+}
+
+fn array_mesh(mesh: &ProcMesh) -> Gd<ArrayMesh> {
+    let mut out = ArrayMesh::new_gd();
+    crate::procvis::add_proc_surface(&mut out, mesh);
+    out
+}
+
+/// A mushroom on a flat rock at `at`, without a tank, for the gallery: like [`head`].
+pub fn sample(species: i64, at: Vector3, width_m: f32, mouths: i64, seed: i64) -> VarDictionary {
+    let mut d = VarDictionary::new();
+    let Some(&species) = MatSpecies::ALL.get(species as usize) else {
+        return d;
+    };
+    let anchor = [at.x, at.y, at.z];
+    let disc = 0.5 * width_m;
+    let shape = MushroomShape {
+        seed: seed as u32,
+        anchor,
+        normal: [0.0, 1.0, 0.0],
+        axis: [0.0, 1.0, 0.0],
+        radius: disc / species.traits().crown,
+        length: 0.44 * disc,
+        disc,
+        mouths: mouths as usize,
+        near: &[],
+    };
+    let (skin, list) = mushroom_mesh(disc_style(species), &shape, &|p| p[1] - anchor[1]);
+    d.set("mesh", &array_mesh(&skin));
+    let fine = array_mesh(&tentacle_mesh(disc_style(species).tentacle, 2));
+    d.set("polyps", &multimesh(&list, &fine));
+    d.set("stem", Vector3::new(0.0, shape.length, 0.0));
+    d.set("disc", disc);
+    d
 }
 
 fn vec3(a: [f32; 3]) -> Vector3 {
@@ -66,7 +108,7 @@ fn multimesh(list: &[Polyp], mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
 }
 
 /// `species`, `mesh` (the stalk or crust), `polyps` (a `MultiMesh` for each mesh in `polyps`), `bounds` of the head
-/// with its polyps, `anchor`, `stem` (from the anchor to the crown), `founder`, and `health` (symbionts, 1 = healthy; light left by its
+/// with its polyps, `anchor`, `stem` (from the anchor to the crown), `disc` (its radius), `founder`, and `health` (symbionts, 1 = healthy; light left by its
 /// neighbours). Empty when there is no such head.
 pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDictionary {
     let mut d = VarDictionary::new();
@@ -76,24 +118,44 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
     }) else {
         return d;
     };
-    let shape = HeadShape {
-        seed: h.seed,
-        anchor: h.anchor,
-        normal: h.normal,
-        axis: h.axis(),
-        radius: h.stalk_radius_m(),
-        length: h.stalk_m(),
-        crown: h.traits().crown,
-        polyps: h.polyps.round() as usize,
-    };
     let field = &world.baked.field;
-    let build = match h.traits().form {
-        Form::Stalk => head_mesh,
-        Form::Crust => crust_mesh,
+    let rock = |p: [f32; 3]| field.eval_rock_sdf(p);
+    let (skin, list) = if h.traits().form == Form::Disc {
+        let others = world.mat_corals.heads.iter();
+        let near: Vec<_> = others
+            .filter(|o| o.seed != h.seed && o.traits().form == Form::Disc)
+            .map(|o| (o.top(), o.crown_m()))
+            .filter(|(q, r)| vec3(*q).distance_to(vec3(h.top())) < r + h.crown_m())
+            .collect();
+        let shape = MushroomShape {
+            seed: h.seed,
+            anchor: h.anchor,
+            normal: h.normal,
+            axis: h.axis(),
+            radius: h.stalk_radius_m(),
+            length: h.stalk_m(),
+            disc: h.crown_m(),
+            mouths: h.mouths(),
+            near: &near,
+        };
+        mushroom_mesh(disc_style(h.species), &shape, &rock)
+    } else {
+        let shape = HeadShape {
+            seed: h.seed,
+            anchor: h.anchor,
+            normal: h.normal,
+            axis: h.axis(),
+            radius: h.stalk_radius_m(),
+            length: h.stalk_m(),
+            crown: h.traits().crown,
+            polyps: h.polyps.round() as usize,
+        };
+        match h.traits().form {
+            Form::Crust => crust_mesh(&shape, &rock),
+            _ => head_mesh(&shape, &rock),
+        }
     };
-    let (skin, list) = build(&shape, &|p| field.eval_rock_sdf(p));
-    let mut mesh = ArrayMesh::new_gd();
-    crate::procvis::add_proc_surface(&mut mesh, &skin);
+    let mesh = array_mesh(&skin);
     d.set("species", h.species as i64);
     d.set("mesh", &mesh);
     let each: VarArray = polyps
@@ -108,6 +170,7 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
     d.set("bounds", Aabb::new(anchor - reach, reach * 2.0));
     d.set("anchor", anchor);
     d.set("stem", vec3(h.axis()) * h.stalk_m());
+    d.set("disc", h.crown_m());
     d.set("founder", h.founder as i64);
     d.set("health", Vector2::new(h.symbionts, h.open));
     d

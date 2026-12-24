@@ -5,6 +5,7 @@
 //! mouth is 0..1). Of a tentacle, in millimetres and pointing to +Y: `uv` = ([`PART_TENTACLE`],
 //! place along it 0..1), `uv2` = (angle / turn, 0).
 
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 use reef_kernels::sdf_math::{hash3, hash_f32};
@@ -32,7 +33,7 @@ pub enum Tentacle {
 /// How the discs of a species are built. Sizes relative to the radius of the disc unless noted.
 pub struct DiscStyle {
     pub tentacle: Tentacle,
-    /// Room of one tentacle on the disc and at its rim (mm; 0 = none at the rim).
+    /// Least way between tentacles on the disc and at its rim (mm; 0 = none at the rim).
     pub apart_mm: [f32; 2],
     /// The disc rises to a ring around the mouth, and its rim hangs down.
     pub bulge: f32,
@@ -46,31 +47,31 @@ pub struct DiscStyle {
 /// *Discosoma nummiforme*: a nearly smooth disc with fine radial ridges and low warts.
 pub const DISCOSOMA: DiscStyle = DiscStyle {
     tentacle: Tentacle::Wart,
-    apart_mm: [2.1, 0.0],
-    bulge: 0.05,
-    droop: 0.10,
-    folds: 0.10,
+    apart_mm: [1.7, 0.0],
+    bulge: 0.06,
+    droop: 0.12,
+    folds: 0.17,
     bare: [2.0, 2.0],
 };
 
 /// *Rhodactis indosinensis*: a shag of fingers, a bare band, and a fringe at the rim.
 pub const RHODACTIS: DiscStyle = DiscStyle {
     tentacle: Tentacle::Finger,
-    apart_mm: [2.5, 1.5],
-    bulge: 0.10,
-    droop: 0.12,
-    folds: 0.11,
-    bare: [0.90, 0.97],
+    apart_mm: [1.45, 1.10],
+    bulge: 0.12,
+    droop: 0.14,
+    folds: 0.15,
+    bare: [0.945, 0.97],
 };
 
 /// *Ricordea florida*: packed with beads (up to 18 in each of 40 to 100 rows, den Hartog 1980), a
 /// sunken middle and a rim that rolls under.
 pub const RICORDEA: DiscStyle = DiscStyle {
     tentacle: Tentacle::Bead,
-    apart_mm: [1.75, 1.35],
-    bulge: 0.17,
-    droop: 0.24,
-    folds: 0.09,
+    apart_mm: [1.27, 1.15],
+    bulge: 0.18,
+    droop: 0.18,
+    folds: 0.14,
     bare: [2.0, 2.0],
 };
 
@@ -97,7 +98,7 @@ const UNDER: usize = 7;
 const COLUMN: usize = 8;
 /// Flesh between disc and underside (m).
 const THICK: f32 = 0.0013;
-const MOST_TENTACLES: f32 = 900.0;
+const MOST_TENTACLES: usize = 1700;
 
 /// Skin of a mushroom, and its tentacles. `rock` is the distance to the rock (m), over which the
 /// disc lies.
@@ -334,27 +335,62 @@ pub fn mushroom_mesh(
     };
     let mean = reach.iter().map(|r| r.0 * r.0).sum::<f32>() / SIDES as f32;
     let room = style.apart_mm.map(|a| a * 1e-3);
-    let n = (PI * mean / (room[0] * room[0])).min(MOST_TENTACLES) as usize;
-    let mut list = Vec::with_capacity(n + 200);
-    for i in 0..n {
+    // Strewn over the skin evenly, at least so far apart: the folded and drooping rim has more skin
+    // than the disc is wide, and so more tentacles
+    let mut skin = vec![0.0_f32; TOP * SIDES + 1];
+    for k in 0..TOP * SIDES {
+        let at = |i: usize, j: usize| disc[i * W + j];
+        let (i, j) = (k / SIDES, k % SIDES);
+        let across = [
+            sub(at(i + 1, j + 1), at(i, j)),
+            sub(at(i + 1, j), at(i, j + 1)),
+        ];
+        skin[k + 1] = skin[k] + 0.5 * length(cross(across[0], across[1]));
+    }
+    let all = skin[TOP * SIDES];
+    let tries = (12.0 * all / (room[0] * room[0])) as usize;
+    let mut list: Vec<Polyp> = Vec::with_capacity(tries / 12 + 200);
+    let mut taken: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
+    let cell = |p: [f32; 3]| p.map(|x| (x / room[0]).floor() as i32);
+    for i in 0..tries {
+        if list.len() >= MOST_TENTACLES {
+            break;
+        }
         let r = |k: i32| hash_f32(hash3(i as i32, k, 73, shape.seed));
-        let f = ((i as f32 + 0.5) / n as f32).sqrt() * 0.985 + 0.012 * (r(1) - 0.5);
-        let turn = i as f32 * 0.381_966 + rand(9) + 0.012 * (r(2) - 0.5) / f.max(0.15);
-        let (pos, normal, near) = on(f, turn);
+        let share = (i as f32 * 0.618_034 + rand(9)).fract() * all;
+        let k = skin.partition_point(|a| *a < share).clamp(1, TOP * SIDES) - 1;
+        let (a, b) = (ring(k / SIDES), ring(k / SIDES + 1));
+        let f = (a * a + (b * b - a * a) * r(1)).sqrt().min(0.985);
+        let (pos, normal, near) = on(f, ((k % SIDES) as f32 + r(2)) / SIDES as f32);
         if near > 0.22 || (style.bare[0]..style.bare[1]).contains(&f) {
             continue;
         }
+        let c = cell(pos);
+        let crowded = (0..27).any(|q| {
+            let at = [c[0] + q % 3 - 1, c[1] + q / 3 % 3 - 1, c[2] + q / 9 - 1];
+            let there = taken.get(&at).map_or(&[][..], |v| v);
+            there
+                .iter()
+                .any(|&o| length(sub(list[o].pos, pos)) < room[0])
+        });
+        if crowded {
+            continue;
+        }
+        taken.entry(c).or_default().push(list.len());
         let lean = 0.35 * (r(3) - 0.5);
         list.push(Polyp {
-            pos: sub(pos, scale3(normal, 0.0002)),
+            pos,
             normal: normalize(add(
                 normal,
                 add(scale3(u, lean), scale3(v, 0.35 * (r(4) - 0.5))),
             )),
-            size: 0.78 + 0.40 * r(5),
+            size: 0.76 + 0.44 * r(5),
             height: f,
             random: r(6),
         });
+    }
+    for t in &mut list {
+        t.pos = sub(t.pos, scale3(t.normal, 0.0002));
     }
     if room[1] > 0.0 {
         let n = (TAU * mean.sqrt() * 1.05 / room[1]) as usize;
@@ -384,16 +420,16 @@ pub fn tentacle_mesh(kind: Tentacle, detail: usize) -> ProcMesh {
     let profile: Vec<(f32, f32)> = match (kind, detail) {
         (Tentacle::Wart, 0) => vec![(0.62, -0.05), (0.30, 0.42)],
         (Tentacle::Wart, _) => vec![(0.75, -0.08), (0.56, 0.16), (0.42, 0.40), (0.20, 0.55)],
-        (Tentacle::Finger, 0) => vec![(0.60, -0.2), (0.50, 3.9)],
-        (Tentacle::Finger, 1) => vec![(0.62, -0.2), (0.46, 1.5), (0.46, 3.0), (0.36, 4.1)],
+        (Tentacle::Finger, 0) => vec![(0.80, -0.2), (0.66, 3.0)],
+        (Tentacle::Finger, 1) => vec![(0.82, -0.2), (0.55, 1.2), (0.53, 2.6), (0.40, 3.4)],
         (Tentacle::Finger, _) => vec![
-            (0.66, -0.2),
-            (0.50, 0.7),
-            (0.45, 1.5),
-            (0.44, 2.3),
-            (0.47, 3.1),
-            (0.45, 3.7),
-            (0.30, 4.12),
+            (0.84, -0.2),
+            (0.62, 0.6),
+            (0.53, 1.3),
+            (0.50, 2.0),
+            (0.54, 2.7),
+            (0.50, 3.2),
+            (0.30, 3.5),
         ],
         (Tentacle::Bead, 0) => vec![(0.45, -0.1), (0.95, 1.05), (0.45, 1.80)],
         (Tentacle::Bead, _) => {
@@ -415,9 +451,9 @@ pub fn tentacle_mesh(kind: Tentacle, detail: usize) -> ProcMesh {
     );
     if kind == Tentacle::Finger && detail > 0 {
         // Knobs of a forked one; the shader draws them in on the others
-        for (turn, y, out) in [(0.1_f32, 2.0, 1.35), (0.55, 2.7, 1.10)] {
+        for (turn, y, out) in [(0.1_f32, 1.3, 1.45), (0.55, 1.9, 1.20)] {
             let way = normalize([(turn * TAU).cos(), 0.75, (turn * TAU).sin()]);
-            let twig: Vec<(f32, f32)> = [(0.36, 0.0), (0.34, 0.6), (0.33, 0.85), (0.16, 1.0)]
+            let twig: Vec<(f32, f32)> = [(0.50, 0.0), (0.46, 0.6), (0.43, 0.85), (0.22, 1.0)]
                 .iter()
                 .map(|(r, l)| (*r, l * out))
                 .collect();
@@ -498,7 +534,7 @@ mod tests {
     fn a_disc_lies_over_the_rock_with_tentacles_on_it() {
         // A flat rock with a boulder beside the foot
         let rock = |p: [f32; 3]| (p[1] - 0.1).min(length(sub(p, [0.019, 0.104, 0.0])) - 0.009);
-        for (style, most) in [(DISCOSOMA, 500), (RHODACTIS, 420), (RICORDEA, 750)] {
+        for (style, most) in [(DISCOSOMA, 600), (RHODACTIS, 1100), (RICORDEA, 1500)] {
             let (m, list) = mushroom_mesh(&style, &shape(&[]), &rock);
             m.validate().unwrap();
             assert!((150..most).contains(&list.len()), "{}", list.len());

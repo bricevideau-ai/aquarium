@@ -84,7 +84,7 @@ void vertex() {
 		if (UV2.y > 0.0 && fract(v_seat.x * 13.7) > 0.45) {
 			q = vec3(0.0, UV2.y, 0.0);
 		}
-		q.y *= (0.65 + 0.55 * v_seat.w) * mix(0.45, 1.0, ease) * (v_seat.y > 0.98 ? 0.62 : 1.0);
+		q.y *= (0.60 + 0.70 * v_seat.w) * mix(0.45, 1.0, ease) * (v_seat.y > 0.98 ? 0.62 : 1.0);
 		q.xz *= v_seat.y > 0.98 ? 0.72 : 1.0;
 #endif
 #ifdef BEADS
@@ -156,13 +156,18 @@ void fragment() {
 		vec3 base = mix(centre_tone, tone, smoothstep(0.12, 0.50, f + 0.22 * patchy));
 		base = mix(base, rim_tone, smoothstep(0.93, 1.0, f + 0.04 * patchy));
 		if (stub) {
-			col = base * (0.80 + 0.38 * v_seat.w);
+			// Each has its own share of algae and pigment
+			col = mix(base, vec3(dot(base, vec3(0.35, 0.50, 0.15))), 0.28 * fract(v_seat.x * 31.7));
+			col *= 0.70 + 0.50 * v_seat.w;
 #ifdef BEADS
-			// Glassy skin over the algae inside, darker at the neck
+			// Glassy skin over the algae inside: pale at the edge, where one looks through skin alone
 			col = mix(col * 0.45, col, smoothstep(0.05, 0.45, UV.y));
-			col = mix(col, col * 1.25 + 0.03, smoothstep(0.75, 1.0, UV.y));
+			float edge = 1.0 - abs(dot(normalize(NORMAL), VIEW));
+			float freckles = noise3(lp * 5.0);
+			col = mix(col * (0.62 + 0.5 * freckles), col * 1.25 + vec3(0.03, 0.035, 0.03), smoothstep(0.35, 0.95, edge));
+			col = mix(col, col * 1.2 + 0.03, smoothstep(0.80, 1.0, UV.y));
 			ao = mix(0.35, 1.0, smoothstep(0.0, 0.55, UV.y));
-			rough = 0.22;
+			rough = 0.27;
 			thin = 0.6;
 #endif
 #ifdef FINGERS
@@ -178,10 +183,13 @@ void fragment() {
 #endif
 		} else {
 #ifdef WARTS
-			col = base;
+			// Blotches, as the algae lie thicker or thinner
+			col = mix(base, base * vec3(0.55, 0.50, 0.55), smoothstep(0.35, 0.75, noise3(lp * 0.22) * 0.7 + noise3(lp * 0.8) * 0.3));
+			rough = 0.50;
 #else
-			col = skin_tone * (0.80 + 0.4 * noise3(lp * 0.5));
-			ao = 0.55;
+			col = skin_tone * (0.60 + 0.5 * noise3(lp * 0.5) + 0.3 * noise3(lp * 1.7));
+			ao = 0.62;
+			rough = 0.62;
 #endif
 #ifdef RIDGES
 			// Ridges run from the mouth to the rim, more of them the farther out
@@ -206,7 +214,7 @@ void fragment() {
 			glow = mix(1.0, 1.4, lip);
 		}
 		// Its algae shade the colours
-		col = mix(col, col * 0.55 + brown * 0.5, 0.30 * algae);
+		col = mix(col, col * 0.55 + brown * 0.5, 0.45 * algae);
 	}
 	float bleached = 1.0 - smoothstep(0.10, 0.75, health.x);
 	col = mix(col, vec3(0.76, 0.76, 0.72), 0.75 * bleached);

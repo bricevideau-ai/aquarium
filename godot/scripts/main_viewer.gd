@@ -198,6 +198,24 @@ const MAT_CORALS: Array = [
 		"ranges": [[0.50, 0.0], [0.15, 0.50], [0.0, 0.15]],
 		"tones": [Color(0.40, 0.74, 0.04), Color(0.31, 0.72, 0.10), Color(0.51, 0.74, 0.05), Color(0.35, 0.68, 0.17)],
 	},
+	{
+		"label": "Discosoma", "arg": "--discosoma", "shader": "res://shaders/discosoma.gdshader",
+		"tooltip": "Discosoma, a mushroom coral with a nearly smooth disc up to 5 cm wide. It wants half shade and\nlittle else, bleaches in glare, and leaves pieces of its foot behind that grow into new ones.\nTaking one out also takes out all that has grown from it.",
+		"ranges": [[0.60, 0.0], [0.22, 0.60], [0.0, 0.22]],
+		"tones": MushroomLook.DISCOSOMA,
+	},
+	{
+		"label": "Rhodactis", "arg": "--rhodactis", "shader": "res://shaders/rhodactis.gdshader",
+		"tooltip": "Rhodactis, the hairy mushroom: a disc of 5 to 8 cm shaggy with short fingers. It splits in two,\nand spreads the fastest of the three mushrooms.\nTaking one out also takes out all that has grown from it.",
+		"ranges": [[0.60, 0.0], [0.22, 0.60], [0.0, 0.22]],
+		"tones": MushroomLook.RHODACTIS,
+	},
+	{
+		"label": "Ricordea", "arg": "--ricordea", "shader": "res://shaders/ricordea.gdshader",
+		"tooltip": "Ricordea florida, a mushroom coral packed with round beads, 3 to 6 cm wide. It splits in two every\nmonth or two and needs water of 22 to 31 C.\nTaking one out also takes out all that has grown from it.",
+		"ranges": [[0.60, 0.0], [0.22, 0.60], [0.0, 0.22]],
+		"tones": MushroomLook.RICORDEA,
+	},
 ]
 var _mats := Node3D.new()
 var _mat_materials: Array[ShaderMaterial] = []
@@ -897,7 +915,11 @@ func _refresh_mat_corals() -> void:
 			node.custom_aabb = d["bounds"]
 			node.set_instance_shader_parameter("anchor", d["anchor"])
 			node.set_instance_shader_parameter("stem", d["stem"])
-			node.set_instance_shader_parameter("tone", tones[int(d["founder"]) % tones.size()])
+			var tone: Variant = tones[int(d["founder"]) % tones.size()]
+			if tone is Array:
+				MushroomLook.dress(node, tone, d["disc"])
+			else:
+				node.set_instance_shader_parameter("tone", tone)
 			node.set_instance_shader_parameter("health", d["health"])
 			node.set_instance_shader_parameter("ease", _mat_reach.get(seed, 1.0))
 		_mat_drawn[seed] = [now[seed], nodes]
