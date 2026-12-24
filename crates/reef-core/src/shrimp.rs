@@ -1,0 +1,1118 @@
+//! Cleaner shrimps of the genus *Lysmata*: the scarlet cleaner (*L. amboinensis*), the fire shrimp
+//! (*L. debelius*) and the peppermint shrimp (*L. wurdemanni*).
+//!
+//! They live on what falls their way: food drifting in the water, detritus, the dead, and now and
+//! then a *Stomatella*. There are no fish in the tank to clean. Food passes through the gut; a
+//! shrimp absorbs what it needs, breathes out carbon, excretes the nitrogen and phosphorus it does
+//! not build in and drops the rest. Its shell does not grow: every few weeks, at night, it slips
+//! out of it, stretches, and hardens a new one with lime from the water. The empty shell lies about
+//! until it is eaten or has rotted and dissolved.
+//!
+//! Each starts life as a male and later is male and female at once, so any two grown ones breed.
+//! Right after a molt one spawns under its tail and carries the eggs until they hatch, just in time
+//! for the next molt. The larvae drift for months in the plankton and do not survive in a tank.
+//!
+//! *L. amboinensis* and *L. debelius* live in pairs. In a larger group the others kill whichever
+//! has just molted, until two are left. *L. wurdemanni* lives in crowds.
+//!
+//! Carbon, nitrogen and phosphorus are followed exactly ([`ShrimpState::total`]).
+//!
+//! Sources: sizes, eggs, incubation (12-13 days at 28 C) and ration (3.5% of the fresh mass per
+//! day), Tziouveli 2011 (thesis, James Cook University); molts (0.049-0.065 per day) and killing in
+//! groups, Wong & Michiels 2011 (Front. Zool. 8, 30); larvae 5-6 months, Fletcher et al. 1995;
+//! mating after the molt, Bauer & Holt 1998 (*L. wurdemanni*); oxygen use, Emmerson 1985 (*Palaemon
+//! pacificus*, with mass^0.832 and a Q10 of 3 near 30 C). That they eat *Stomatella* is known from
+//! aquarium keepers only. Constants marked "assumed" have no measurement of these species behind
+//! them.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+use reef_kernels::chem::{SP_CA, SP_DIC, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::PatchMaterial;
+use reef_procgen::BakedAquascape;
+use serde::{Deserialize, Serialize};
+
+use crate::chemistry::BulkChemState;
+use crate::ecology::{leave_waste, EcologyState, SnailSpecies};
+use crate::light::LightFieldCache;
+use crate::macroalga::{Cnp, MacroalgaState};
+use crate::urchin::{cross, dist, normalize, tangent};
+
+/// Fresh mass (g) = `MASS_A * L^3`, L in cm from the eyes to the end of the tail (assumed, usual for
+/// slender shrimps).
+const MASS_A: f32 = 0.0085;
+/// Soft tissue: carbon per fresh mass (`mol/g`), molar C:N and C:P (assumed, usual for shrimps).
+const SOFT_C: f32 = 0.0075;
+const C_TO_N: f64 = 4.4;
+const C_TO_P: f64 = 110.0;
+/// Calcium carbonate in a hard shell (`mol/g` fresh mass; assumed: 2% of it).
+const SHELL_LIME: f32 = 0.0002;
+/// Share of the soft tissue's carbon that leaves with a shed shell (assumed).
+const SHED: f64 = 0.06;
+
+/// Respiration at 25 C (`mol C/day` at 1 g fresh), its exponent and Q10, and the part left when it
+/// starves (assumed).
+const RESP: f32 = 0.40 * 24.0 / 32_000.0;
+const RESP_EXP: f32 = 0.832;
+const RESP_Q10: f32 = 3.0;
+const RESP_STARVED: f32 = 0.4;
+/// Most it eats per day (g dry at 1 g fresh, with the same exponent) and how long food stays in the
+/// gut (days, assumed).
+const RATION: f32 = 0.035;
+const GUT_DAYS: f32 = 0.25;
+/// Share digested of drifting food, of detritus, and of flesh (assumed).
+const DIGEST_DRIFT: f64 = 0.75;
+const DIGEST_DETRITUS: f64 = 0.45;
+const DIGEST_FLESH: f64 = 0.85;
+/// Share of the food drifting in the tank that a wide-awake 45 mm shrimp gets hold of per day
+/// (assumed).
+const CATCH_PER_DAY: f32 = 3.0;
+/// Share of the detritus it picks off a patch in passing (assumed).
+const PICK: f32 = 0.5;
+
+/// Soft tissue relative to a normal shrimp of its length: the most it stores, and where it dies
+/// (assumed).
+const FULL: f32 = 1.25;
+const STARVED: f32 = 0.5;
+
+/// Days between molts and until eggs hatch at 28 C, for a 45 mm animal; twice as long 10 C cooler
+/// (assumed). Small ones molt more often.
+const MOLT_DAYS: f32 = 15.0;
+const HATCH_DAYS: f32 = 13.0;
+/// Longest step in length at one molt (assumed).
+const MOLT_STEP: f32 = 0.06;
+/// How long the new shell stays soft, and how fast it takes up lime (days, assumed).
+const SOFT_DAYS: f32 = 1.0;
+const HARDENING_DAYS: f32 = 0.7;
+/// Chance that a crowd of a pair-living species kills one that has just molted (assumed).
+const KILLED_AT_MOLT: f32 = 0.5;
+/// Eggs of a 42.9 mm shrimp, how that grows with its length, and their share of the soft tissue.
+const EGGS: f32 = 1144.0;
+const EGGS_EXP: f32 = 3.6;
+const ROE: f64 = 0.08;
+
+/// Times a day a hungry shrimp sets out to catch a *Stomatella*, and the part of it when it is well
+/// fed (assumed).
+const HUNTS_PER_DAY: f32 = 0.25;
+const HUNTS_FED: f32 = 0.2;
+/// It easily overpowers a snail up to this share of its own length; a larger one often gets away
+/// (assumed).
+const EASY_PREY: f32 = 0.30;
+const HARD_PREY_LUCK: f32 = 0.35;
+/// How close it has to be to reach food (m).
+const REACH_M: f32 = 0.025;
+
+/// What a dead body or shed shell loses to rot, and its lime by dissolving (1/day, assumed).
+const ROT_PER_DAY: f32 = 0.4;
+const DISSOLVE_PER_DAY: f32 = 0.2;
+/// Remains are gone after this time (days).
+const REMAINS_DAYS: f32 = 8.0;
+
+/// Outings per hour when wide awake, how far they go (m), and walking speed (body lengths per second).
+const TRIPS_PER_HOUR: f32 = 6.0;
+const TRIP_M: f32 = 0.22;
+const WALK_LENGTHS_S: f32 = 0.35;
+const TURN_RAD_S: f32 = 2.2;
+/// Light (PAR) below which a patch counts as a hideout.
+const DARK_PAR: f32 = 25.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShrimpSpecies {
+    /// Scarlet cleaner shrimp, *L. amboinensis*.
+    Amboinensis,
+    /// Fire shrimp, *L. debelius*.
+    Debelius,
+    /// Peppermint shrimp, *L. wurdemanni*.
+    Wurdemanni,
+}
+
+/// Everything that tells one species from another.
+#[derive(Clone, Copy, Debug)]
+pub struct ShrimpTraits {
+    pub name: &'static str,
+    /// Length (m) from the eyes to the end of the tail: when bought, when it can lay eggs, at most.
+    pub stock_m: f32,
+    pub mature_m: f32,
+    pub max_m: f32,
+    /// Lives in pairs and tolerates no third.
+    pub pairs: bool,
+    /// How active it is by day, relative to the night.
+    pub by_day: f32,
+}
+
+impl ShrimpSpecies {
+    pub const ALL: [Self; 3] = [Self::Amboinensis, Self::Debelius, Self::Wurdemanni];
+
+    pub fn traits(self) -> &'static ShrimpTraits {
+        match self {
+            // Stands at its station in the open, day and night
+            Self::Amboinensis => &ShrimpTraits {
+                name: "Cleaner shrimp",
+                stock_m: 0.042,
+                mature_m: 0.037,
+                max_m: 0.060,
+                pairs: true,
+                by_day: 0.6,
+            },
+            Self::Debelius => &ShrimpTraits {
+                name: "Fire shrimp",
+                stock_m: 0.038,
+                mature_m: 0.034,
+                max_m: 0.050,
+                pairs: true,
+                by_day: 0.1,
+            },
+            Self::Wurdemanni => &ShrimpTraits {
+                name: "Peppermint shrimp",
+                stock_m: 0.034,
+                mature_m: 0.030,
+                max_m: 0.050,
+                pairs: false,
+                by_day: 0.1,
+            },
+        }
+    }
+
+    /// Whether it spends the day hidden.
+    fn hides(self) -> bool {
+        self.traits().by_day < 0.3
+    }
+}
+
+/// Eggs glued under the tail.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Clutch {
+    pub eggs: u32,
+    pub tissue: Cnp,
+    /// How far they have developed: 1 = ready to hatch.
+    pub ripe: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemainsOf {
+    /// An empty shell after a molt.
+    Molt(ShrimpSpecies),
+    /// A dead shrimp.
+    Shrimp(ShrimpSpecies),
+    /// A killed snail.
+    Snail,
+}
+
+/// Something dead lying about.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Remains {
+    pub of: RemainsOf,
+    pub patch: usize,
+    pub normal: [f32; 3],
+    pub heading: [f32; 3],
+    pub length_m: f32,
+    pub food: Cnp,
+    pub lime_mol: f64,
+    /// Age (days).
+    pub age: f32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Shrimp {
+    pub id: u32,
+    pub species: ShrimpSpecies,
+    pub length_m: f32,
+    /// Soft tissue, ripening eggs inside, digestible food in the gut and the rest of it (`mol`).
+    pub soft: Cnp,
+    pub roe: Cnp,
+    pub gut: Cnp,
+    pub waste: Cnp,
+    /// Lime in the shell (`mol CaCO3`).
+    pub shell_mol: f64,
+    pub clutch: Option<Clutch>,
+    /// Days since the last molt, and how far along the next is: 1 = due.
+    pub since_molt: f32,
+    pub molt: f32,
+    /// Out to catch a snail.
+    pub hunting: bool,
+    pub home: usize,
+    pub patch_idx: usize,
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    pub heading: [f32; 3],
+    /// Patches still to walk over, the next one last.
+    pub route: Vec<u32>,
+    /// Seconds it still stays where it is.
+    pub pause_s: f32,
+    /// Times the simulation itself has moved it (rather than the viewer).
+    walks: u32,
+    rng: u32,
+}
+
+impl Shrimp {
+    pub fn fresh_g(&self) -> f32 {
+        fresh_mass_g(self.length_m)
+    }
+
+    /// Soft tissue relative to a normal shrimp of this length.
+    pub fn condition(&self) -> f32 {
+        self.soft.c as f32 / soft_c_mol(self.length_m)
+    }
+
+    pub fn shell_is_soft(&self) -> bool {
+        self.since_molt < SOFT_DAYS
+    }
+
+    fn mature(&self) -> bool {
+        self.length_m >= self.species.traits().mature_m
+    }
+
+    fn ration_g_day(&self) -> f32 {
+        RATION * self.fresh_g().powf(RESP_EXP)
+    }
+
+    /// Dry food (g) that still fits in the gut.
+    fn room_g(&self, mol_c_per_g: f32) -> f32 {
+        let held = (self.gut.c + self.waste.c) as f32 / mol_c_per_g;
+        let wants = ((FULL - self.condition()) / 0.1).clamp(0.15, 1.0);
+        (self.ration_g_day() * GUT_DAYS * wants - held).max(0.0)
+    }
+
+    fn swallow(&mut self, m: Cnp, digestible: f64) {
+        self.gut.add(m.scaled(digestible));
+        self.waste.add(m.scaled(1.0 - digestible));
+    }
+
+    fn matter(&self) -> Cnp {
+        let mut t = self.soft;
+        for m in [self.roe, self.gut, self.waste] {
+            t.add(m);
+        }
+        if let Some(c) = &self.clutch {
+            t.add(c.tissue);
+        }
+        t
+    }
+
+    fn random(&mut self) -> f32 {
+        self.rng = hash_u32(self.rng.wrapping_add(0x9e37_79b9));
+        (self.rng >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    /// Outings per hour now, relative to a wide-awake shrimp.
+    fn activity(&self, light_mult: f32) -> f32 {
+        let day = light_mult.clamp(0.0, 1.0);
+        let awake = 1.0 + (self.species.traits().by_day - 1.0) * day;
+        if self.shell_is_soft() {
+            0.1 * awake
+        } else {
+            awake
+        }
+    }
+
+    fn stand_on(&mut self, patch: usize, baked: &BakedAquascape) {
+        let p = &baked.patches;
+        let to = at(baked, patch);
+        let dir: [f32; 3] = std::array::from_fn(|k| to[k] - self.pos[k]);
+        self.patch_idx = patch;
+        self.pos = to;
+        self.normal = [p.norm_x[patch], p.norm_y[patch], p.norm_z[patch]];
+        let l = dist(dir, [0.0; 3]).max(1e-6);
+        self.heading = tangent(
+            self.normal,
+            std::array::from_fn(|k| 0.4 * self.heading[k] + dir[k] / l),
+        );
+    }
+}
+
+fn fresh_mass_g(length_m: f32) -> f32 {
+    MASS_A * (length_m * 100.0).powi(3)
+}
+
+fn soft_c_mol(length_m: f32) -> f32 {
+    fresh_mass_g(length_m) * SOFT_C
+}
+
+fn soft_tissue(c: f64) -> Cnp {
+    Cnp {
+        c,
+        n: c / C_TO_N,
+        p: c / C_TO_P,
+    }
+}
+
+/// Numbers of one species.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ShrimpTelemetry {
+    pub alive: usize,
+    /// Longest one.
+    pub length_mm: f32,
+    /// Lowest condition of any of them (1 = normal).
+    pub condition: f32,
+    /// How many carry eggs, and the larvae hatched so far.
+    pub with_eggs: usize,
+    pub larvae: u32,
+    pub molts: u32,
+    pub snails_eaten: u32,
+    pub starved: u32,
+    pub killed: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+struct Tally {
+    larvae: u32,
+    molts: u32,
+    snails_eaten: u32,
+    starved: u32,
+    killed: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ShrimpState {
+    pub shrimps: Vec<Shrimp>,
+    pub remains: Vec<Remains>,
+    /// Carbon, nitrogen and phosphorus (`mol`) brought in and taken out with animals, eaten or
+    /// killed, and given back to the tank.
+    pub imported: Cnp,
+    pub exported: Cnp,
+    pub eaten: Cnp,
+    pub returned: Cnp,
+    tally: [Tally; 3],
+    next_id: u32,
+    /// Derived from the geometry and the corals; empty until needed.
+    #[serde(skip)]
+    walkable: Vec<bool>,
+}
+
+/// The parts of the tank a shrimp lives on and gives back to.
+pub struct Haunt<'a> {
+    pub baked: &'a BakedAquascape,
+    pub chem: &'a BulkChemState,
+    pub temp_c: &'a [f32],
+    pub ecology: &'a mut EcologyState,
+    pub macroalga: &'a mut MacroalgaState,
+}
+
+impl ShrimpState {
+    pub fn count(&self, species: ShrimpSpecies) -> usize {
+        self.shrimps.iter().filter(|s| s.species == species).count()
+    }
+
+    /// Add grown shrimps of a species, or take the largest out, until there are `count`.
+    pub fn set_count(
+        &mut self,
+        species: ShrimpSpecies,
+        count: usize,
+        baked: &BakedAquascape,
+        light: &LightFieldCache,
+        seed: u64,
+    ) {
+        while self.count(species) > count {
+            let largest = (0..self.shrimps.len())
+                .filter(|&i| self.shrimps[i].species == species)
+                .max_by(|&a, &b| {
+                    self.shrimps[a]
+                        .length_m
+                        .total_cmp(&self.shrimps[b].length_m)
+                });
+            let s = self.shrimps.remove(largest.expect("counted"));
+            self.exported.add(s.matter());
+        }
+        while self.count(species) < count {
+            self.next_id += 1;
+            let mut rng = hash_u32(seed as u32 ^ self.next_id.wrapping_mul(0x2c1b_3c6d));
+            let Some(home) = self.find_home(species, baked, light, rng) else {
+                break;
+            };
+            rng = hash_u32(rng ^ 0x5bd1_e995);
+            let spread = (rng >> 8) as f32 / (1u32 << 24) as f32;
+            let length_m = species.traits().stock_m * (0.94 + 0.12 * spread);
+            let soft = soft_tissue(soft_c_mol(length_m) as f64);
+            self.imported.add(soft);
+            let mut s = Shrimp {
+                id: self.next_id,
+                species,
+                length_m,
+                soft,
+                roe: Cnp::default(),
+                gut: Cnp::default(),
+                waste: Cnp::default(),
+                shell_mol: (fresh_mass_g(length_m) * SHELL_LIME) as f64,
+                clutch: None,
+                since_molt: 5.0,
+                // Not all in step
+                molt: 0.2 + 0.6 * ((rng & 0xff) as f32 / 255.0),
+                hunting: false,
+                home,
+                patch_idx: home,
+                pos: at(baked, home),
+                normal: [0.0, 1.0, 0.0],
+                heading: [0.0, 0.0, 1.0],
+                route: Vec::new(),
+                pause_s: 5.0,
+                walks: 0,
+                rng,
+            };
+            s.stand_on(home, baked);
+            // Out of its hole, towards the front of the tank
+            s.heading = tangent(s.normal, [spread - 0.5, 0.0, 1.0]);
+            self.shrimps.push(s);
+        }
+    }
+
+    /// Carbon, nitrogen and phosphorus in all shrimps and in what lies dead (`mol`).
+    pub fn total(&self) -> Cnp {
+        let mut t = Cnp::default();
+        for s in &self.shrimps {
+            t.add(s.matter());
+        }
+        for r in &self.remains {
+            t.add(r.food);
+        }
+        t
+    }
+
+    pub fn telemetry(&self, species: ShrimpSpecies) -> ShrimpTelemetry {
+        let of_kind = || self.shrimps.iter().filter(|s| s.species == species);
+        let t = self.tally[species as usize];
+        ShrimpTelemetry {
+            alive: of_kind().count(),
+            length_mm: of_kind().fold(0.0, |m: f32, s| m.max(s.length_m)) * 1000.0,
+            condition: of_kind()
+                .map(|s| s.condition())
+                .reduce(f32::min)
+                .unwrap_or(0.0),
+            with_eggs: of_kind().filter(|s| s.clutch.is_some()).count(),
+            larvae: t.larvae,
+            molts: t.molts,
+            snails_eaten: t.snails_eaten,
+            starved: t.starved,
+            killed: t.killed,
+        }
+    }
+
+    /// Forget where shrimps can walk, after corals have grown or gone.
+    pub(crate) fn corals_changed(&mut self) {
+        self.walkable.clear();
+    }
+
+    /// Work out where they can walk, unless that is known: not where corals stand. Needed before
+    /// [`Self::set_count`] and [`Self::step`].
+    pub(crate) fn prepare(&mut self, baked: &BakedAquascape, blocked: &[&[bool]]) {
+        if self.walkable.len() == baked.patches.len() {
+            return;
+        }
+        self.refresh_walkable(baked);
+        for b in blocked {
+            for (w, taken) in self.walkable.iter_mut().zip(b.iter()) {
+                *w &= !taken;
+            }
+        }
+    }
+
+    /// Rock and sand with room for a shrimp standing on its long legs.
+    fn refresh_walkable(&mut self, baked: &BakedAquascape) {
+        let p = &baked.patches;
+        let tank = &baked.field.tank;
+        self.walkable = (0..p.len())
+            .map(|i| {
+                let on = at(baked, i);
+                let over: [f32; 3] = [
+                    on[0] + 0.014 * p.norm_x[i],
+                    on[1] + 0.014 * p.norm_y[i],
+                    on[2] + 0.014 * p.norm_z[i],
+                ];
+                let inside = |v: f32, max: f32| v > 0.012 && v < max - 0.012;
+                matches!(
+                    PatchMaterial::from_u8(p.material[i]),
+                    PatchMaterial::LiveRock | PatchMaterial::SandTop
+                ) && baked.field.eval_rock_sdf(over) > 0.009
+                    && over[1] > baked.field.sand_height(over[0], over[2]) + 0.008
+                    && over[1] < tank.water_surface_y - 0.02
+                    && inside(over[0], tank.length_x)
+                    && inside(over[2], tank.depth_z)
+            })
+            .collect();
+    }
+
+    /// Where a new shrimp settles: a cleaner on a half-shaded ledge in sight of the front, the
+    /// others in the dark; next to its own kind.
+    fn find_home(
+        &self,
+        species: ShrimpSpecies,
+        baked: &BakedAquascape,
+        light: &LightFieldCache,
+        rng: u32,
+    ) -> Option<usize> {
+        let p = &baked.patches;
+        let depth = baked.field.tank.depth_z;
+        let kin: Vec<[f32; 3]> = self
+            .shrimps
+            .iter()
+            .filter(|s| s.species == species)
+            .map(|s| at(baked, s.home))
+            .collect();
+        let others: Vec<[f32; 3]> = self.shrimps.iter().map(|s| at(baked, s.home)).collect();
+        let score = |i: usize| {
+            let q = at(baked, i);
+            let par = light.peak_patch_par[i];
+            let shade = if species.hides() {
+                1.0 - (par / DARK_PAR).min(2.0)
+            } else {
+                1.0 - ((par - 45.0) / 45.0).abs().min(1.5)
+            };
+            let sight = if species.hides() {
+                0.3 * p.norm_z[i]
+            } else {
+                0.7 * p.norm_z[i] + 0.8 * q[2] / depth
+            };
+            let near = kin
+                .iter()
+                .map(|k| dist(*k, q))
+                .reduce(f32::min)
+                .map_or(0.0, |d| -(d - 0.05).abs() / 0.05);
+            let room = others.iter().all(|o| dist(*o, q) > 0.035);
+            let h = hash_u32(rng ^ i as u32) & 0xffff;
+            shade + sight + near + 0.3 * h as f32 / 65_535.0 - if room { 0.0 } else { 5.0 }
+        };
+        (0..p.len())
+            .filter(|&i| {
+                self.walkable[i]
+                    && PatchMaterial::from_u8(p.material[i]) == PatchMaterial::LiveRock
+                    // Stands or clings to a wall, but does not hang
+                    && p.norm_y[i] > 0.1
+            })
+            .map(|i| (score(i), i))
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, i)| i)
+    }
+
+    /// Shortest way over the surface from `from` to the first patch that `there` accepts, next
+    /// step last. Empty if it is there already, `None` if there is no way.
+    fn find_route(
+        &self,
+        from: usize,
+        baked: &BakedAquascape,
+        there: impl Fn(usize) -> bool,
+    ) -> Option<Vec<u32>> {
+        const FARTHEST: f32 = 0.8;
+        let p = &baked.patches;
+        let mut best = vec![f32::MAX; p.len()];
+        let mut came = vec![u32::MAX; p.len()];
+        // Micrometres, so that they can be ordered
+        let mut open = BinaryHeap::from([(Reverse(0u32), from as u32)]);
+        best[from] = 0.0;
+        while let Some((Reverse(d), i)) = open.pop() {
+            let i = i as usize;
+            let d = d as f32 * 1e-6;
+            if d > best[i] + 1e-5 {
+                continue;
+            }
+            if there(i) {
+                let mut route = Vec::new();
+                let mut k = i;
+                while k != from {
+                    route.push(k as u32);
+                    k = came[k] as usize;
+                }
+                return Some(route);
+            }
+            let first = p.nbr_offsets[i] as usize;
+            for (k, &nb) in p.neighbors(i).iter().enumerate() {
+                let n = nb as usize;
+                // Where something has grown over it, it still finds its way out
+                let step = p.nbr_dist_m[first + k] * if self.walkable[n] { 1.0 } else { 25.0 };
+                if !self.walkable[n] && self.walkable[i] {
+                    continue;
+                }
+                let to = d + step;
+                if to < best[n] - 1e-6 && to < FARTHEST {
+                    best[n] = to;
+                    came[n] = i as u32;
+                    open.push((Reverse((to * 1e6) as u32), nb));
+                }
+            }
+        }
+        None
+    }
+
+    /// Decide where shrimp `s` goes next and find the way.
+    fn set_out(
+        &self,
+        s: &mut Shrimp,
+        baked: &BakedAquascape,
+        ecology: &EcologyState,
+        light_mult: f32,
+    ) {
+        s.route.clear();
+        let here = s.pos;
+        let near = |i: usize, q: [f32; 3]| dist(at(baked, i), q) < 0.7 * REACH_M;
+        let resting = s.shell_is_soft() || s.random() > s.activity(light_mult);
+        if !resting && s.hunting {
+            let prey = ecology
+                .snails
+                .iter()
+                .filter(|n| n.species == SnailSpecies::Stomatella)
+                .min_by(|a, b| dist(a.pos, here).total_cmp(&dist(b.pos, here)));
+            if let Some(way) =
+                prey.and_then(|n| self.find_route(s.patch_idx, baked, |i| near(i, n.pos)))
+            {
+                s.route = way;
+                return;
+            }
+        }
+        let hungry = s.room_g(ecology.detritus_params.mol_c_per_g) > 0.0;
+        if !resting && hungry {
+            let meal = self
+                .remains
+                .iter()
+                .filter(|r| r.food.c > 1e-7)
+                .map(|r| at(baked, r.patch))
+                .min_by(|a, b| dist(*a, here).total_cmp(&dist(*b, here)));
+            if let Some(way) =
+                meal.and_then(|q| self.find_route(s.patch_idx, baked, |i| near(i, q)))
+            {
+                s.route = way;
+                return;
+            }
+        }
+        let goal = if resting {
+            s.home
+        } else {
+            // Of a few places around its home, the one with most to pick up
+            let home = at(baked, s.home);
+            let n = baked.patches.len();
+            let mut best = (f32::MIN, s.home);
+            for _ in 0..60 {
+                let i = ((s.random() * n as f32) as usize).min(n - 1);
+                let far = dist(at(baked, i), home);
+                if !self.walkable[i] || far > TRIP_M {
+                    continue;
+                }
+                let food = ecology.detritus_g_m2[i] / (1.0 + ecology.detritus_g_m2[i]);
+                let score = food - far / TRIP_M + 0.5 * s.random();
+                if score > best.0 {
+                    best = (score, i);
+                }
+            }
+            best.1
+        };
+        if let Some(way) = self.find_route(s.patch_idx, baked, |i| i == goal) {
+            s.route = way;
+        }
+    }
+
+    /// Forage, digest, molt and breed. Adds to `flux` (`sp * n_bulk + cell`, mol).
+    pub fn step(&mut self, tank: &mut Haunt, light_mult: f32, dt_s: f32, flux: &mut [f32]) {
+        let days = dt_s / 86_400.0;
+        self.rot(tank, days, flux);
+        if self.shrimps.is_empty() {
+            return;
+        }
+        let mut shrimps = std::mem::take(&mut self.shrimps);
+        for s in &mut shrimps {
+            self.forage(s, tank, light_mult, dt_s);
+            self.metabolize(s, tank, days, flux);
+        }
+        let night = light_mult < 0.05;
+        self.molt_and_breed(&mut shrimps, tank, night, days);
+        shrimps.retain(|s| {
+            let alive = s.condition() > STARVED;
+            if !alive {
+                self.tally[s.species as usize].starved += 1;
+                self.lay_out(s);
+            }
+            alive
+        });
+        self.shrimps = shrimps;
+    }
+
+    /// A dead shrimp is left where it stood.
+    fn lay_out(&mut self, s: &Shrimp) {
+        self.remains.push(Remains {
+            of: RemainsOf::Shrimp(s.species),
+            patch: s.patch_idx,
+            normal: s.normal,
+            heading: s.heading,
+            length_m: s.length_m,
+            food: s.matter(),
+            lime_mol: s.shell_mol,
+            age: 0.0,
+        });
+    }
+
+    /// What lies dead falls apart.
+    fn rot(&mut self, tank: &mut Haunt, days: f32, flux: &mut [f32]) {
+        let nb = tank.chem.bulk_dims.len();
+        for r in &mut self.remains {
+            r.age += days;
+            let old = r.age > REMAINS_DAYS || r.food.c < 1e-7;
+            let part = |rate: f32| {
+                if old {
+                    1.0
+                } else {
+                    1.0 - (-(rate * days) as f64).exp()
+                }
+            };
+            let lost = r.food.scaled(part(ROT_PER_DAY));
+            r.food.add(lost.scaled(-1.0));
+            leave_waste(tank.ecology, tank.macroalga, tank.baked, r.patch, lost);
+            self.returned.add(lost);
+            let lime = r.lime_mol * part(DISSOLVE_PER_DAY);
+            r.lime_mol -= lime;
+            let cell = tank.baked.patches.bulk_cell_idx[r.patch] as usize;
+            take_lime(flux, nb, cell, -lime);
+            if old {
+                r.age = f32::MAX;
+            }
+        }
+        self.remains.retain(|r| r.age < f32::MAX);
+    }
+
+    fn forage(&mut self, s: &mut Shrimp, tank: &mut Haunt, light_mult: f32, dt_s: f32) {
+        let days = dt_s / 86_400.0;
+        let g_c = tank.ecology.detritus_params.mol_c_per_g;
+        let awake = s.activity(light_mult);
+        if !s.hunting && !s.shell_is_soft() {
+            let hunger = ((1.1 - s.condition()) / 0.3).clamp(0.0, 1.0);
+            let rate = HUNTS_PER_DAY * awake * (HUNTS_FED + (1.0 - HUNTS_FED) * hunger);
+            s.hunting = s.random() < 1.0 - (-rate * days).exp();
+        }
+
+        // Food in the water brings out even one that hides, but it catches less of it
+        let size = (s.length_m / 0.045).powi(2);
+        let reach = CATCH_PER_DAY * size * awake.max(0.4) * days;
+        let drifting = &mut tank.ecology.suspended_detritus_g;
+        let g = (*drifting * (1.0 - (-reach).exp())).min(s.room_g(g_c));
+        *drifting -= g;
+        self.swallow_grams(s, g, DIGEST_DRIFT, tank);
+
+        if dt_s < 120.0 {
+            // The viewer walks it at frame rate; here it feeds where it stands
+            self.feed_here(s, tank, (dt_s / 20.0).min(1.0));
+            return;
+        }
+        // It ends the step at rest if it is mostly resting
+        let outings = TRIPS_PER_HOUR * dt_s / 3600.0;
+        let n = outings.clamp(1.0, 24.0) as usize;
+        for _ in 0..n {
+            self.set_out(s, tank.baked, tank.ecology, light_mult);
+            while let Some(next) = s.route.pop() {
+                s.stand_on(next as usize, tank.baked);
+                self.pick_up(s, tank, PICK);
+            }
+            self.feed_here(s, tank, 1.0);
+        }
+        s.walks = s.walks.wrapping_add(1);
+        s.pause_s = 0.0;
+    }
+
+    /// Eat `g` dry grams of ordinary particles.
+    fn swallow_grams(&mut self, s: &mut Shrimp, g: f32, digestible: f64, tank: &Haunt) {
+        let mol = tank.ecology.detritus_params;
+        let m = Cnp {
+            c: (g * mol.mol_c_per_g) as f64,
+            n: (g * mol.mol_n_per_g) as f64,
+            p: (g * mol.mol_p_per_g) as f64,
+        };
+        self.eaten.add(m);
+        s.swallow(m, digestible);
+    }
+
+    fn pick_up(&mut self, s: &mut Shrimp, tank: &mut Haunt, share: f32) {
+        let room = s.room_g(tank.ecology.detritus_params.mol_c_per_g);
+        let area = tank.baked.patches.area_m2[s.patch_idx].max(1e-6);
+        let lying = &mut tank.ecology.detritus_g_m2[s.patch_idx];
+        let g = (share * *lying * area).min(room);
+        *lying = (*lying - g / area).max(0.0);
+        self.swallow_grams(s, g, DIGEST_DETRITUS, tank);
+    }
+
+    /// Catch a snail, eat of what lies dead within reach, pick up detritus.
+    fn feed_here(&mut self, s: &mut Shrimp, tank: &mut Haunt, share: f32) {
+        let here = s.pos;
+        if s.hunting {
+            let prey =
+                tank.ecology.snails.iter().position(|n| {
+                    n.species == SnailSpecies::Stomatella && dist(n.pos, here) < REACH_M
+                });
+            if let Some(k) = prey {
+                self.attack(s, k, tank);
+            }
+        }
+        let g_c = tank.ecology.detritus_params.mol_c_per_g;
+        let room_c = (s.room_g(g_c) * g_c) as f64;
+        let meal = self
+            .remains
+            .iter_mut()
+            .filter(|r| r.food.c > 1e-7)
+            .find(|r| dist(at(tank.baked, r.patch), here) < REACH_M);
+        if let Some(r) = meal {
+            let bite = r.food.scaled((room_c * share as f64 / r.food.c).min(1.0));
+            r.food.add(bite.scaled(-1.0));
+            // Counted as eaten when it was killed, shed or laid out
+            s.swallow(bite, DIGEST_FLESH);
+        }
+        self.pick_up(s, tank, PICK * share);
+    }
+
+    fn attack(&mut self, s: &mut Shrimp, prey: usize, tank: &mut Haunt) {
+        s.hunting = false;
+        let n = &tank.ecology.snails[prey];
+        if n.length_m() > EASY_PREY * s.length_m && s.random() > HARD_PREY_LUCK {
+            return;
+        }
+        let mol = tank.ecology.detritus_params;
+        let (g, patch) = (tank.ecology.lose_snail(prey), s.patch_idx);
+        let flesh = Cnp {
+            c: (g * mol.mol_c_per_g) as f64,
+            n: (g * mol.mol_n_per_g) as f64,
+            p: (g * mol.mol_p_per_g) as f64,
+        };
+        self.eaten.add(flesh);
+        self.tally[s.species as usize].snails_eaten += 1;
+        self.remains.push(Remains {
+            of: RemainsOf::Snail,
+            patch,
+            normal: s.normal,
+            heading: s.heading,
+            length_m: 0.01,
+            food: flesh,
+            lime_mol: 0.0,
+            age: 0.0,
+        });
+    }
+
+    /// Digest, breathe, grow, harden the shell, excrete and defecate.
+    fn metabolize(&mut self, s: &mut Shrimp, tank: &mut Haunt, days: f32, flux: &mut [f32]) {
+        let nb = tank.chem.bulk_dims.len();
+        let cell = tank.baked.patches.bulk_cell_idx[s.patch_idx] as usize;
+        let passed = 1.0 - (-(days / GUT_DAYS) as f64).exp();
+        let digested = s.gut.scaled(passed);
+        let mut feces = s.waste.scaled(passed);
+        s.gut.add(digested.scaled(-1.0));
+        s.waste.add(feces.scaled(-1.0));
+
+        let q10 = RESP_Q10.powf((tank.temp_c[cell] - 25.0) / 10.0);
+        let fed = ((s.condition() - STARVED) / (1.0 - STARVED)).clamp(0.0, 1.0);
+        let resp = (RESP
+            * s.fresh_g().powf(RESP_EXP)
+            * q10
+            * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
+            * days) as f64;
+        let normal = soft_c_mol(s.length_m) as f64;
+        let wanted = (FULL as f64 * normal - s.soft.c).max(0.0) + resp;
+        let used = digested.scaled((wanted / digested.c.max(1e-30)).min(1.0));
+        let mut surplus = digested;
+        surplus.add(used.scaled(-1.0));
+        feces.add(surplus);
+
+        // Tissue keeps its composition; what does not fit is burnt or excreted
+        let build = if used.c > resp {
+            (used.c - resp).min(used.n * C_TO_N).min(used.p * C_TO_P)
+        } else {
+            (used.c - resp).max(-0.5 * s.soft.c)
+        };
+        let grown = soft_tissue(build);
+        s.soft.add(grown);
+        let mut out = used;
+        out.add(grown.scaled(-1.0));
+        let mut add = |sp: usize, v: f64| flux[sp * nb + cell] += v as f32;
+        add(SP_DIC, out.c);
+        add(SP_O2, -out.c);
+        add(SP_TAN, out.n);
+        add(SP_PO4, out.p);
+        add(SP_TA, out.n - out.p);
+
+        // Eggs ripen on what it has to spare
+        if s.mature() && s.soft.c > normal {
+            let room = (ROE * normal - s.roe.c).max(0.0);
+            let roe = soft_tissue((0.5 * (s.soft.c - normal)).min(room));
+            s.roe.add(roe);
+            s.soft.add(roe.scaled(-1.0));
+        }
+
+        let omega = ((tank.chem.omega_arag[cell] - 0.8) / 0.7).clamp(0.0, 1.0);
+        let missing = (s.fresh_g() * SHELL_LIME) as f64 - s.shell_mol;
+        let lime = missing.max(0.0) * (1.0 - (-days / HARDENING_DAYS).exp() as f64) * omega as f64;
+        s.shell_mol += lime;
+        take_lime(flux, nb, cell, lime);
+
+        leave_waste(tank.ecology, tank.macroalga, tank.baked, s.patch_idx, feces);
+        self.returned.add(out);
+        self.returned.add(feces);
+    }
+
+    fn molt_and_breed(
+        &mut self,
+        shrimps: &mut Vec<Shrimp>,
+        tank: &mut Haunt,
+        night: bool,
+        days: f32,
+    ) {
+        let mut dead = Vec::new();
+        for k in 0..shrimps.len() {
+            let species = shrimps[k].species;
+            let tally = &mut self.tally[species as usize];
+            let kin =
+                |(j, o): &(usize, &Shrimp)| *j != k && o.species == species && !dead.contains(j);
+            let company = shrimps.iter().enumerate().filter(kin).count();
+            let mate = shrimps
+                .iter()
+                .enumerate()
+                .filter(kin)
+                .any(|(_, o)| o.mature() && o.since_molt > SOFT_DAYS);
+            let s = &mut shrimps[k];
+            let cell = tank.baked.patches.bulk_cell_idx[s.patch_idx] as usize;
+            let warmth = 2.0_f32.powf((tank.temp_c[cell] - 28.0) / 10.0);
+            s.since_molt += days;
+            s.molt += days * warmth / (MOLT_DAYS * (s.length_m / 0.045).max(0.3));
+
+            if let Some(c) = &mut s.clutch {
+                c.ripe += days * warmth / HATCH_DAYS;
+                if c.ripe >= 1.0 && night {
+                    // The larvae drift off to be eaten, or caught in the pumps
+                    tally.larvae += c.eggs;
+                    let tissue = c.tissue;
+                    leave_waste(
+                        tank.ecology,
+                        tank.macroalga,
+                        tank.baked,
+                        s.patch_idx,
+                        tissue,
+                    );
+                    self.returned.add(tissue);
+                    s.clutch = None;
+                }
+                continue;
+            }
+            if s.molt < 1.0 || !night || s.condition() < 0.7 {
+                continue;
+            }
+
+            // Out of the old shell
+            tally.molts += 1;
+            let shed = s.soft.scaled(SHED);
+            s.soft.add(shed.scaled(-1.0));
+            self.remains.push(Remains {
+                of: RemainsOf::Molt(species),
+                patch: s.patch_idx,
+                normal: s.normal,
+                heading: s.heading,
+                length_m: s.length_m,
+                food: shed,
+                lime_mol: std::mem::take(&mut s.shell_mol),
+                age: 0.0,
+            });
+            s.molt = 0.0;
+            s.since_molt = 0.0;
+            s.hunting = false;
+            let slowing = 1.0 - (s.length_m / species.traits().max_m).powi(3);
+            let most = s.length_m * (1.0 + MOLT_STEP * slowing.max(0.0));
+            let filled = (s.soft.c as f32 / SOFT_C / MASS_A).cbrt() * 0.01;
+            s.length_m = s.length_m.max(most.min(filled));
+
+            if species.traits().pairs && company > 1 && s.random() < KILLED_AT_MOLT {
+                tally.killed += 1;
+                dead.push(k);
+                continue;
+            }
+            if mate && s.mature() && s.roe.c > 0.3 * ROE * soft_c_mol(s.length_m) as f64 {
+                let full = s.roe.c / (ROE * soft_c_mol(s.length_m) as f64);
+                let eggs = EGGS * (s.length_m / 0.0429).powf(EGGS_EXP) * (full as f32).min(1.0);
+                s.clutch = Some(Clutch {
+                    eggs: eggs as u32,
+                    tissue: std::mem::take(&mut s.roe),
+                    ripe: 0.0,
+                });
+            }
+        }
+        for &k in dead.iter().rev() {
+            let s = shrimps.remove(k);
+            self.lay_out(&s);
+        }
+    }
+
+    /// Frame-rate walk for the viewer, on its own copy of the tank.
+    pub fn advance_visual(
+        &mut self,
+        baked: &BakedAquascape,
+        ecology: &EcologyState,
+        light_mult: f32,
+        dt_real_s: f32,
+    ) {
+        let dt = dt_real_s.clamp(0.0, 0.08);
+        if self.walkable.len() != baked.patches.len() {
+            return;
+        }
+        let mut shrimps = std::mem::take(&mut self.shrimps);
+        for s in &mut shrimps {
+            let Some(&next) = s.route.last() else {
+                s.pause_s -= dt;
+                if s.pause_s <= 0.0 {
+                    self.set_out(s, baked, ecology, light_mult);
+                    // It rests at home, and picks about for a while elsewhere
+                    let long = if s.route.is_empty() { 25.0 } else { 6.0 };
+                    s.pause_s = long * (0.5 + 1.5 * s.random());
+                }
+                continue;
+            };
+            let next = next as usize;
+            let p = &baked.patches;
+            let to = at(baked, next);
+            let dir: [f32; 3] = std::array::from_fn(|k| to[k] - s.pos[k]);
+            let left = dist(dir, [0.0; 3]);
+            let want = tangent(s.normal, dir);
+            let facing: f32 = (0..3).map(|k| want[k] * s.heading[k]).sum();
+            // Turn first, then walk
+            let side = cross(s.normal, s.heading);
+            let off = (0..3).map(|k| want[k] * side[k]).sum::<f32>().atan2(facing);
+            let turn = off.clamp(-TURN_RAD_S * dt, TURN_RAD_S * dt);
+            let speed = WALK_LENGTHS_S * s.length_m * facing.clamp(0.1, 1.0);
+            let step = (speed * dt).min(left);
+            for k in 0..3 {
+                s.pos[k] += dir[k] / left.max(1e-6) * step;
+            }
+            let n = [p.norm_x[next], p.norm_y[next], p.norm_z[next]];
+            let ease = (step / 0.012).min(1.0);
+            s.normal = normalize(std::array::from_fn(|k| {
+                s.normal[k] + (n[k] - s.normal[k]) * ease
+            }));
+            s.heading = tangent(
+                s.normal,
+                std::array::from_fn(|k| s.heading[k] * turn.cos() + side[k] * turn.sin()),
+            );
+            if left - step < 0.002 {
+                s.patch_idx = next;
+                s.route.pop();
+            }
+        }
+        self.shrimps = shrimps;
+    }
+
+    /// Take over where the viewer has walked each shrimp, unless the simulation has walked it
+    /// since.
+    pub fn adopt_motion(&mut self, from: &[Shrimp]) {
+        for s in &mut self.shrimps {
+            let same = |f: &&Shrimp| f.id == s.id && f.walks == s.walks;
+            if let Some(f) = from.iter().find(same) {
+                s.patch_idx = f.patch_idx;
+                s.pos = f.pos;
+                s.normal = f.normal;
+                s.heading = f.heading;
+                s.route = f.route.clone();
+                s.pause_s = f.pause_s;
+                s.rng = f.rng;
+            }
+        }
+    }
+}
+
+/// Take `mol` CaCO3 out of the water of `cell`, or give it back.
+fn take_lime(flux: &mut [f32], n_bulk: usize, cell: usize, mol: f64) {
+    flux[SP_CA * n_bulk + cell] -= mol as f32;
+    flux[SP_DIC * n_bulk + cell] -= mol as f32;
+    flux[SP_TA * n_bulk + cell] -= 2.0 * mol as f32;
+}
+
+fn at(baked: &BakedAquascape, i: usize) -> [f32; 3] {
+    let p = &baked.patches;
+    [p.pos_x[i], p.pos_y[i], p.pos_z[i]]
+}

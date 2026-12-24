@@ -469,6 +469,15 @@ impl EcologyState {
         self.life.respired_g += burnt as f64;
     }
 
+    /// Take out snail `k`, killed by a predator. Returns its dry matter (g).
+    pub(crate) fn lose_snail(&mut self, k: usize) -> f32 {
+        let s = self.snails.remove(k);
+        let g = s.condition * s.healthy_tissue_g() + s.eggs_g;
+        self.life.died[s.species as usize] += 1;
+        self.life.exported_g += g as f64;
+        g
+    }
+
     /// Take the dead out; their bodies are torn apart and drift off as detritus.
     pub(crate) fn bury_dead_snails(&mut self) {
         let mut left = 0.0;

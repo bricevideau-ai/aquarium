@@ -589,6 +589,7 @@ impl ReefController {
             step_s: step_s.max(0.1),
             snails: Vec::new(),
             urchins: Vec::new(),
+            shrimps: Vec::new(),
         });
         true
     }
