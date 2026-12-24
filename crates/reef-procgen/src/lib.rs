@@ -20,6 +20,8 @@ pub use surface_nets::{bake_aquascape, BakedAquascape, SurfaceMesh, SurfacePatch
 #[allow(clippy::needless_range_loop)]
 pub mod mat_coral;
 #[allow(clippy::needless_range_loop)]
+pub mod mushroom;
+#[allow(clippy::needless_range_loop)]
 pub mod polyp;
 #[allow(clippy::needless_range_loop)]
 pub mod proc_mesh;
