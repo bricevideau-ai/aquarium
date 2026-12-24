@@ -76,6 +76,8 @@ pub struct ShellParams {
     pub wall_thickness: f32,
     /// Whorls at the apex that stay smooth (protoconch).
     pub protoconch_turns: f32,
+    /// The whorls wind around a solid pillar instead of leaving a hole along the axis.
+    pub pillar: bool,
     /// Largest dimension of the finished shell in metres.
     pub size_m: f32,
     /// Samples along the generating curve and along the growth spiral.
@@ -240,6 +242,7 @@ pub fn trochus() -> ShellSpecies {
             lip_flare: 0.03,
             wall_thickness: 0.10,
             protoconch_turns: 1.2,
+            pillar: false,
             size_m: 0.019,
             profile_samples: 96,
             growth_samples: 340,
@@ -338,6 +341,7 @@ pub fn cerith() -> ShellSpecies {
             lip_flare: 0.05,
             wall_thickness: 0.14,
             protoconch_turns: 1.6,
+            pillar: false,
             size_m: 0.024,
             profile_samples: 80,
             growth_samples: 420,
@@ -359,6 +363,161 @@ pub fn cerith() -> ShellSpecies {
             pigment_alt: [0.74, 0.66, 0.55],
             spiral_line_strength: 0.35,
             pattern_u: [0.0, 4.2],
+        },
+    }
+}
+
+/// Dove shell (*Columbella*): small, stout and heavy, the body whorl most of its height, with a long
+/// narrow mouth under a thickened lip and a smooth surface. White, netted and spotted with brown.
+pub fn columbella() -> ShellSpecies {
+    let thread = |u: f32| SpiralCord {
+        u,
+        width: 0.10,
+        height: 0.025,
+        beads_per_turn: 0.0,
+        bead_contrast: 0.0,
+    };
+    ShellSpecies {
+        name: "Columbella",
+        form: ShellParams {
+            turns: 6.5,
+            gain_per_turn: 1.46,
+            spire_half_angle_deg: 29.0,
+            // Upper suture, swollen shoulder, long body whorl narrowing to the short canal,
+            // columella, inner wall (hidden).
+            profile: vec![
+                [-0.48, 0.87],
+                [0.00, 0.72],
+                [0.42, 0.12],
+                [0.60, -0.85],
+                [0.34, -1.80],
+                [-0.40, -2.80],
+                [-1.30, -3.65],
+                [-2.00, -4.05],
+                [-2.30, -3.70],
+                [-1.70, -2.40],
+                [-1.45, -0.90],
+                [-1.45, 0.50],
+                [-1.00, 0.87],
+            ],
+            profile_weights: vec![
+                2.5, 3.0, 3.0, 3.0, 2.5, 2.0, 1.2, 0.8, 0.5, 0.3, 0.2, 0.2, 0.2,
+            ],
+            cords: vec![
+                thread(4.2),
+                thread(4.5),
+                thread(4.8),
+                thread(5.1),
+                thread(5.4),
+                thread(5.7),
+            ],
+            axial_ribs_per_turn: 0.0,
+            axial_rib_height: 0.0,
+            axial_rib_sharpness: 1.0,
+            axial_rib_u: [0.0, 4.0],
+            varix_every_turns: 0.0,
+            varix_height: 0.0,
+            lip_obliquity: 0.12,
+            lip_lead_u: 2.6,
+            lip_flare: 0.16,
+            wall_thickness: 0.26,
+            protoconch_turns: 1.5,
+            pillar: true,
+            size_m: 0.013,
+            profile_samples: 56,
+            growth_samples: 180,
+        },
+        pigment: PigmentParams {
+            diffusion: 0.45,
+            a: 0.75,
+            b: 0.08,
+            eps: 0.05,
+            pacemaker_rate: 0.0045,
+            substeps: 24,
+            trail: 0.62,
+        },
+        palette: ShellPalette {
+            ground: [0.88, 0.83, 0.72],
+            ground_alt: [0.82, 0.66, 0.45],
+            pigment: [0.42, 0.22, 0.11],
+            pigment_alt: [0.24, 0.13, 0.09],
+            spiral_line_strength: 0.10,
+            pattern_u: [0.0, 5.6],
+        },
+    }
+}
+
+/// *Nassarius*: an egg-shaped shell with a pointed spire, folded lengthwise and crossed by fine
+/// spiral grooves, a round mouth with a notch for the siphon, cream with soft brown bands.
+pub fn nassarius() -> ShellSpecies {
+    let cord = |u: f32| SpiralCord {
+        u,
+        width: 0.16,
+        height: 0.035,
+        beads_per_turn: 0.0,
+        bead_contrast: 0.0,
+    };
+    ShellSpecies {
+        name: "Nassarius",
+        form: ShellParams {
+            turns: 7.5,
+            gain_per_turn: 1.44,
+            spire_half_angle_deg: 23.0,
+            // Upper suture, shoulder, round whorl, base drawn in to the short canal, columella,
+            // inner wall (hidden).
+            profile: vec![
+                [-0.39, 0.92],
+                [0.08, 0.72],
+                [0.42, 0.10],
+                [0.52, -0.65],
+                [0.30, -1.40],
+                [-0.30, -2.05],
+                [-1.00, -2.60],
+                [-1.55, -2.90],
+                [-1.90, -2.55],
+                [-1.55, -1.50],
+                [-1.40, -0.40],
+                [-1.40, 0.50],
+                [-0.95, 0.92],
+            ],
+            profile_weights: vec![
+                2.5, 3.0, 3.0, 3.0, 2.2, 1.8, 1.0, 0.6, 0.4, 0.3, 0.2, 0.2, 0.2,
+            ],
+            cords: [0.5, 0.95, 1.4, 1.85, 2.3, 2.75, 3.2, 3.65, 4.1, 4.55, 5.0]
+                .map(cord)
+                .to_vec(),
+            axial_ribs_per_turn: 15.0,
+            axial_rib_height: 0.13,
+            axial_rib_sharpness: 1.5,
+            axial_rib_u: [0.2, 4.0],
+            varix_every_turns: 0.0,
+            varix_height: 0.0,
+            lip_obliquity: 0.10,
+            lip_lead_u: 2.6,
+            lip_flare: 0.12,
+            wall_thickness: 0.18,
+            protoconch_turns: 1.8,
+            pillar: true,
+            size_m: 0.021,
+            profile_samples: 72,
+            growth_samples: 320,
+        },
+        pigment: PigmentParams {
+            diffusion: 5.0,
+            a: 0.75,
+            b: 0.06,
+            eps: 0.045,
+            pacemaker_rate: 0.0003,
+            substeps: 60,
+            trail: 0.92,
+        },
+        palette: ShellPalette {
+            ground: [0.84, 0.77, 0.64],
+            ground_alt: [0.72, 0.62, 0.48],
+            pigment: [0.55, 0.40, 0.27],
+            pigment_alt: [0.40, 0.29, 0.21],
+            spiral_line_strength: 0.20,
+            pattern_u: [0.0, 4.6],
         },
     }
 }
@@ -594,6 +753,8 @@ pub struct ShellMesh {
     pub aperture_center: [f32; 3],
     /// Unit normal of the aperture plane, pointing out of the shell.
     pub aperture_normal: [f32; 3],
+    /// Outer edge of the lip, once around.
+    pub lip: Vec<[f32; 3]>,
 }
 
 /// Grow the shell surface described by `p`.
@@ -782,6 +943,10 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
     }
     grid_indices(&mut mesh, base_lip, lip_steps + 1, cols, true);
 
+    if p.pillar {
+        push_pillar(&mut mesh, p, h, center);
+    }
+
     // Scale to the requested size. Apex at origin, axis = +Y.
     let (lo, hi) = mesh.bounds();
     let height = hi[1] - lo[1];
@@ -822,12 +987,63 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
         an = scale3(an, -1.0);
     }
     ShellMesh {
-        mesh,
         height_m: height * s,
         radius_m: radius * s,
         base_y: lo[1] * s,
         aperture_center: ap,
         aperture_normal: an,
+        lip: (0..cols)
+            .map(|k| mesh.positions[base_outer as usize + last * cols + k])
+            .collect(),
+        mesh,
+    }
+}
+
+/// The columella: it fills the axis up to the inner side of the whorls and ends at the canal.
+fn push_pillar(mesh: &mut ProcMesh, p: &ShellParams, h: f32, center: [f32; 2]) {
+    const SEGS: usize = 28;
+    let bottom = (0..p.profile.len())
+        .min_by(|&a, &b| p.profile[a][1].total_cmp(&p.profile[b][1]))
+        .expect("a profile");
+    // (radius, height) down the axis: along the cone of the spire, then the inner side of the last
+    // whorl
+    let mut line: Vec<[f32; 2]> = Vec::new();
+    let inner: Vec<[f32; 2]> = p.profile[bottom + 1..]
+        .iter()
+        .rev()
+        .filter(|q| q[1] < 0.0)
+        .map(|q| [1.03 * (center[0] + h * q[0]), center[1] + h * q[1]])
+        .collect();
+    let top = inner[0];
+    line.extend((1..12).map(|i| [top[0] * i as f32 / 12.0, top[1] * i as f32 / 12.0]));
+    line.extend(&inner);
+    let end = inner[inner.len() - 1];
+    for f in [0.35_f32, 0.7, 0.95] {
+        line.push([end[0] * (1.0 - f * f).sqrt(), end[1] - 0.5 * h * f]);
+    }
+    let ring = |r: usize, k: usize| {
+        let (s, c) = (k as f32 / SEGS as f32 * TAU).sin_cos();
+        [line[r][0] * c, line[r][1], line[r][0] * s]
+    };
+    let pos: Vec<[f32; 3]> = (0..line.len() * SEGS)
+        .map(|i| ring(i / SEGS, i % SEGS))
+        .collect();
+    let normals = grid_normals(&pos, line.len(), SEGS, true, 1.0);
+    let base = mesh.vertex_count() as u32;
+    for (q, n) in pos.iter().zip(normals) {
+        let out = if dot(n, [q[0], 0.0, q[2]]) < 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        mesh.push_vertex(*q, scale3(n, out), [0.7, 1.0], [0.3, 0.5], [1.0; 4]);
+    }
+    for r in 0..line.len() - 1 {
+        for k in 0..SEGS {
+            let at = |r: usize, k: usize| base + (r * SEGS + k % SEGS) as u32;
+            mesh.push_tri_oriented(at(r, k), at(r, k + 1), at(r + 1, k));
+            mesh.push_tri_oriented(at(r, k + 1), at(r + 1, k + 1), at(r + 1, k));
+        }
     }
 }
 

@@ -10,7 +10,12 @@
 //!
 //! Ceriths (*Cerithium*) lay egg masses that hatch as crawling snails, so they breed in a tank
 //! without plankton (Cannon 1975, *C. moniliferum*). *Stomatella* spawn into the water, and larvae
-//! that live on yolk settle within days. *Trochus* are not bred here.
+//! that live on yolk settle within days. Dove snails (*Columbella*) glue a few clear capsules to
+//! rock and glass from which crawling young come out, and breed faster than all others. *Trochus*
+//! and *Nassarius* are not bred here: the larvae of *Nassarius* feed in the plankton for weeks.
+//!
+//! *Nassarius* lie buried in the sand and live on [`Morsel`]s: pieces of food that sink to the
+//! bottom, and dead snails.
 
 use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::{DetritusParams, ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
@@ -51,11 +56,23 @@ pub const STARVED: f32 = 0.4;
 const FULL: f32 = 1.25;
 /// Snails of one kind the tank keeps track of; young beyond that are lost.
 pub const MAX_SNAILS: usize = 60;
-/// Days until the eggs of a cerith hatch, and how high above the sand she sticks them.
-const HATCHING_DAYS: f32 = 16.0;
+/// How high above the sand a snail that comes from there sticks its eggs.
 const LAYING_HEIGHT_M: f32 = 0.02;
 /// Moon cycle (days). The tank starts at new moon.
 const MOON_DAYS: f64 = 29.53;
+/// Share of the food put in that sinks as pieces a *Nassarius* can find, in how many pieces, the
+/// hour of the daily feeding, and how fast pieces fall apart into crumbs. Assumed.
+const PIECES_SHARE: f32 = 0.4;
+const PIECES: usize = 8;
+pub(crate) const FEEDING_HOUR: f32 = 18.0;
+const CRUMBLING_PER_DAY: f32 = 2.0;
+/// How close (m) to its food a *Nassarius* crawls, the reach of its proboscis when others are in
+/// the way, and the room it leaves them.
+const MEAL_M: f32 = 0.014;
+const PROBOSCIS_M: f32 = 0.032;
+const ELBOW_M: f32 = 0.018;
+/// Weakest smell of food that brings a buried *Nassarius* out; a piece itself has 1.
+const FAINTEST_SMELL: f32 = 0.012;
 const CACO3_G_PER_MOL: f32 = 100.09;
 
 /// How a species multiplies.
@@ -98,8 +115,10 @@ pub struct SnailTraits {
     /// Scale at which it can breed, and the share of its tissue one clutch takes.
     pub mature_scale: f32,
     pub clutch: f32,
-    /// Days between two clutches, and from laying until the young are big enough to follow.
+    /// Days between two clutches, until the eggs hatch, and from laying until the young are big
+    /// enough to follow.
     pub rest_days: f32,
+    pub hatching_days: f32,
     pub nursery_days: f32,
     /// Young that live that long per clutch where there is plenty to eat, and their scale then.
     pub young: f32,
@@ -125,6 +144,7 @@ const TROCHUS: SnailTraits = SnailTraits {
     mature_scale: 1.0,
     clutch: 0.0,
     rest_days: 0.0,
+    hatching_days: 0.0,
     nursery_days: 0.0,
     young: 0.0,
     young_scale: 0.0,
@@ -150,6 +170,7 @@ const CERITH: SnailTraits = SnailTraits {
     mature_scale: 0.5,
     clutch: 0.04,
     rest_days: 30.0,
+    hatching_days: 16.0,
     nursery_days: 75.0,
     young: 1.5,
     young_scale: 0.17,
@@ -176,19 +197,87 @@ const STOMATELLA: SnailTraits = SnailTraits {
     mature_scale: 0.5,
     clutch: 0.08,
     rest_days: 20.0,
+    hatching_days: 0.0,
     nursery_days: 30.0,
     young: 3.0,
     young_scale: 0.20,
 };
 
+const COLUMBELLA: SnailTraits = SnailTraits {
+    name: "Dove snail",
+    length_m: 0.013,
+    max_scale: 1.15,
+    tissue_g: 0.02,
+    shell_g: 0.35,
+    upkeep_per_day: 0.02,
+    ration_per_day: 0.10,
+    absorbed: 0.5,
+    graze_m2_per_day: 0.012,
+    bite: [1.40, 0.60, 0.40, 0.40, 1.0],
+    speed: 0.9,
+    strides: 1,
+    growth_m_per_day: 0.0020 / 30.0,
+    // Columbella mercatoria: domes 2 to 3 mm wide with 16 to 27 eggs, of which 4 to 8 crawl out
+    // after 33 days. How often it lays and how many of the young live on are assumed
+    breeding: Breeding::EggMasses,
+    mature_scale: 0.6,
+    clutch: 0.05,
+    rest_days: 10.0,
+    hatching_days: 33.0,
+    nursery_days: 45.0,
+    young: 4.0,
+    young_scale: 0.18,
+};
+
+const NASSARIUS: SnailTraits = SnailTraits {
+    name: "Nassarius",
+    length_m: 0.021,
+    max_scale: 1.15,
+    tissue_g: 0.08,
+    shell_g: 1.0,
+    // It lies still most of its life, and gorges on what it finds
+    upkeep_per_day: 0.012,
+    ration_per_day: 3.0,
+    absorbed: 0.7,
+    graze_m2_per_day: 0.008,
+    bite: [0.10, 0.0, 0.0, 0.60, 0.0],
+    speed: 1.6,
+    strides: 10,
+    growth_m_per_day: 0.0015 / 30.0,
+    breeding: Breeding::None,
+    mature_scale: 1.0,
+    clutch: 0.0,
+    rest_days: 0.0,
+    hatching_days: 0.0,
+    nursery_days: 0.0,
+    young: 0.0,
+    young_scale: 0.0,
+};
+
+/// Number of snail species.
+pub const N_SNAILS: usize = SnailSpecies::ALL.len();
+
 impl SnailSpecies {
-    pub const ALL: [Self; 3] = [Self::Trochus, Self::Cerith, Self::Stomatella];
+    pub const ALL: [Self; 5] = [
+        Self::Trochus,
+        Self::Cerith,
+        Self::Stomatella,
+        Self::Columbella,
+        Self::Nassarius,
+    ];
+
+    /// It lives on the sand and never climbs; the others live on rock and glass.
+    pub fn on_sand(self) -> bool {
+        matches!(self, Self::Cerith | Self::Nassarius)
+    }
 
     pub fn traits(self) -> &'static SnailTraits {
         match self {
             Self::Trochus => &TROCHUS,
             Self::Cerith => &CERITH,
             Self::Stomatella => &STOMATELLA,
+            Self::Columbella => &COLUMBELLA,
+            Self::Nassarius => &NASSARIUS,
         }
     }
 }
@@ -210,6 +299,13 @@ impl SnailAgent {
     /// Every other snail of a kind is a female.
     fn female(&self) -> bool {
         self.id % 2 == 0
+    }
+
+    /// Whether a *Nassarius* that smells food of strength `smell` is up on the sand: it comes out
+    /// for a meal, and at night when it is hungry.
+    pub(crate) fn stays_up(&self, smell: f32, daylight: bool) -> bool {
+        let filled = if self.emerged > 0.5 { 1.2 } else { 1.1 };
+        (smell > FAINTEST_SMELL && self.condition < filled) || (!daylight && self.condition < 0.9)
     }
 
     /// Smaller animals burn and eat more for their mass.
@@ -241,8 +337,39 @@ impl Brood {
     /// Egg masses can be seen until the young crawl out of them.
     pub fn eggs_visible(&self) -> bool {
         let t = self.species.traits();
-        t.breeding == Breeding::EggMasses && t.nursery_days - self.days_left < HATCHING_DAYS
+        t.breeding == Breeding::EggMasses && t.nursery_days - self.days_left < t.hatching_days
     }
+}
+
+/// A piece of food or a dead snail (g dry) on the sand.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Morsel {
+    pub patch: usize,
+    pub grams: f32,
+}
+
+/// The piece for which a *Nassarius* at `pos` stops crawling: one right in front of it, or one in
+/// reach of its proboscis if another of the `snails` is in the way. If they `queue`, it also waits
+/// behind another further off.
+pub(crate) fn meal_at(
+    morsels: &[Morsel],
+    pos: [f32; 3],
+    id: u32,
+    snails: &[([f32; 3], u32)],
+    queue: bool,
+    baked: &BakedAquascape,
+) -> Option<[f32; 3]> {
+    let p = &baked.patches;
+    let gap = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+    let places = morsels.iter().filter(|m| m.grams > 0.0).map(|m| {
+        let i = m.patch;
+        [p.pos_x[i], p.pos_y[i], p.pos_z[i]]
+    });
+    let food = places.min_by(|a, b| gap(*a, pos).total_cmp(&gap(*b, pos)))?;
+    let left = gap(food, pos);
+    let ahead = |q: [f32; 3]| gap(q, pos) < ELBOW_M && gap(q, food) < left;
+    let crowded = || snails.iter().any(|(q, k)| *k != id && ahead(*q));
+    (left < MEAL_M || (queue || left < PROBOSCIS_M) && crowded()).then_some(food)
 }
 
 /// The nearest piece of glass or rock a finger's breadth above patch `from`: eggs are stuck to
@@ -268,8 +395,8 @@ pub struct SnailLife {
     /// Film of microbes and single-celled algae on rock and glass (`g/m^2` dry), per patch.
     pub film_g_m2: Vec<f32>,
     /// Per species: young that grew big enough to follow, and deaths.
-    pub born: [u32; 3],
-    pub died: [u32; 3],
+    pub born: [u32; N_SNAILS],
+    pub died: [u32; N_SNAILS],
     /// Dry matter (g) in animals put in, taken out, eaten, and respired.
     pub imported_g: f64,
     pub exported_g: f64,
@@ -283,6 +410,48 @@ pub struct SnailLife {
     /// Nori put in and taken out uneaten (g).
     pub nori_in_g: f64,
     pub nori_out_g: f64,
+    /// Fresh food on the sand; only kept while there are *Nassarius* to look for it.
+    pub morsels: Vec<Morsel>,
+}
+
+/// [`SnailLife`] in saves of version 14, with three species.
+#[derive(Deserialize)]
+pub(crate) struct SnailLifeV14 {
+    broods: Vec<Brood>,
+    film_g_m2: Vec<f32>,
+    born: [u32; 3],
+    died: [u32; 3],
+    imported_g: f64,
+    exported_g: f64,
+    eaten_g: f64,
+    respired_g: f64,
+    shell_mol: f64,
+    nori_g: f32,
+    nori_day: i64,
+    nori_in_g: f64,
+    nori_out_g: f64,
+}
+
+impl From<SnailLifeV14> for SnailLife {
+    fn from(v: SnailLifeV14) -> Self {
+        let widen = |a: [u32; 3]| std::array::from_fn(|k| a.get(k).copied().unwrap_or(0));
+        Self {
+            broods: v.broods,
+            film_g_m2: v.film_g_m2,
+            born: widen(v.born),
+            died: widen(v.died),
+            imported_g: v.imported_g,
+            exported_g: v.exported_g,
+            eaten_g: v.eaten_g,
+            respired_g: v.respired_g,
+            shell_mol: v.shell_mol,
+            nori_g: v.nori_g,
+            nori_day: v.nori_day,
+            nori_in_g: v.nori_in_g,
+            nori_out_g: v.nori_out_g,
+            morsels: Vec::new(),
+        }
+    }
 }
 
 /// What [`SnailLife`] needs to hand its gains and losses to the water.
@@ -386,6 +555,7 @@ impl EcologyState {
     ) {
         // Not in the save: the next step works it out, but the snails crawl before that
         self.stomatella_scent.resize(self.n_patches, 0.0);
+        self.nassarius_scent.resize(self.n_patches, 0.0);
         match saved {
             Some((life, eggs)) => {
                 self.life = life;
@@ -469,18 +639,98 @@ impl EcologyState {
         self.life.respired_g += burnt as f64;
     }
 
-    /// Take the dead out; their bodies are torn apart and drift off as detritus.
-    pub(crate) fn bury_dead_snails(&mut self) {
+    /// Part `grams` of food into what drifts off as fine crumbs (returned) and the pieces that
+    /// sink to the sand, if there is a *Nassarius* to look for them.
+    pub(crate) fn sink_pieces(&mut self, grams: f32, seed: u32) -> f32 {
+        if grams <= 0.0 || self.snail_count(SnailSpecies::Nassarius) == 0 {
+            return grams;
+        }
+        let open = self.walkable_mask(SnailSpecies::Nassarius);
+        let sand: Vec<usize> = (0..self.n_patches).filter(|&i| open[i]).collect();
+        if sand.is_empty() {
+            return grams;
+        }
+        let each = grams * PIECES_SHARE / PIECES as f32;
+        let land =
+            |k: u32| sand[hash_u32(seed ^ k.wrapping_mul(0x9e37_79b9)) as usize % sand.len()];
+        self.life
+            .morsels
+            .extend((1..=PIECES as u32).map(|k| Morsel {
+                patch: land(k),
+                grams: each,
+            }));
+        grams * (1.0 - PIECES_SHARE)
+    }
+
+    /// Pieces of food fall apart into crumbs that drift off.
+    pub(crate) fn crumble_morsels(&mut self, dt_days: f32) {
+        let stay = if self.snail_count(SnailSpecies::Nassarius) > 0 {
+            (-CRUMBLING_PER_DAY * dt_days).exp()
+        } else {
+            0.0
+        };
+        let mut lost = 0.0;
+        self.life.morsels.retain_mut(|m| {
+            let left = if m.grams > 1e-5 { m.grams * stay } else { 0.0 };
+            lost += m.grams - left;
+            m.grams = left;
+            left > 0.0
+        });
+        self.suspended_detritus_g += lost;
+    }
+
+    /// Eat up to `wants_g` of the pieces in reach of patch `p`.
+    pub(crate) fn eat_morsels(&mut self, p: usize, wants_g: f32, baked: &BakedAquascape) -> f32 {
+        let q = &baked.patches;
+        let mut eaten = 0.0;
+        for m in &mut self.life.morsels {
+            let d2 =
+                (q.pos_x[m.patch] - q.pos_x[p]).powi(2) + (q.pos_z[m.patch] - q.pos_z[p]).powi(2);
+            if d2 < PROBOSCIS_M * PROBOSCIS_M {
+                let bite = (wants_g - eaten).clamp(0.0, m.grams);
+                m.grams -= bite;
+                eaten += bite;
+                if m.grams <= 0.0 {
+                    // Eaten up: on to the next, if they still smell one
+                    self.nassarius_scent[m.patch] *= 0.35;
+                }
+            }
+        }
+        eaten
+    }
+
+    /// Take the dead out; their bodies are torn apart and drift off as detritus, or sink to the
+    /// sand below for the *Nassarius*.
+    pub(crate) fn bury_dead_snails(&mut self, baked: &BakedAquascape) {
         let mut left = 0.0;
+        let scavenged = self.snail_count(SnailSpecies::Nassarius) > 0;
+        let mut bodies: Vec<([f32; 3], f32)> = Vec::new();
         let died = &mut self.life.died;
         self.snails.retain(|s| {
             let lives = s.condition > STARVED && s.health > 0.05;
             if !lives {
-                left += s.condition * s.healthy_tissue_g() + s.eggs_g;
+                let grams = s.condition * s.healthy_tissue_g() + s.eggs_g;
+                if scavenged {
+                    bodies.push((s.pos, grams));
+                } else {
+                    left += grams;
+                }
                 died[s.species as usize] += 1;
             }
             lives
         });
+        for (pos, grams) in bodies {
+            let p = &baked.patches;
+            let open = self.walkable_mask(SnailSpecies::Nassarius);
+            let d2 = |i: usize| (p.pos_x[i] - pos[0]).powi(2) + (p.pos_z[i] - pos[2]).powi(2);
+            let below = (0..self.n_patches)
+                .filter(|&i| open[i])
+                .min_by(|&a, &b| d2(a).total_cmp(&d2(b)));
+            match below {
+                Some(patch) => self.life.morsels.push(Morsel { patch, grams }),
+                None => left += grams,
+            }
+        }
         self.suspended_detritus_g += left;
     }
 
@@ -524,7 +774,12 @@ impl EcologyState {
             for &k in &mothers {
                 let at = self.snails[k].patch_idx;
                 let patch = match t.breeding {
-                    Breeding::EggMasses => laying_site(at, baked),
+                    Breeding::EggMasses
+                        if PatchMaterial::from_u8(baked.patches.material[at])
+                            == PatchMaterial::SandTop =>
+                    {
+                        laying_site(at, baked)
+                    }
                     _ => at,
                 };
                 let s = &mut self.snails[k];
@@ -566,9 +821,10 @@ impl EcologyState {
             .filter(|&i| {
                 let mat = PatchMaterial::from_u8(baked.patches.material[i]);
                 self.walkable_mask(b.species)[i]
-                    && match b.species {
-                        SnailSpecies::Cerith => mat == PatchMaterial::SandTop,
-                        _ => mat == PatchMaterial::LiveRock,
+                    && if b.species.on_sand() {
+                        mat == PatchMaterial::SandTop
+                    } else {
+                        mat == PatchMaterial::LiveRock
                     }
             })
             .collect();
@@ -584,16 +840,21 @@ impl EcologyState {
                 .min(room)
                 .min((b.eggs_g / each) as usize);
             for k in 0..young {
-                // Young ceriths stay near the eggs, Stomatella larvae drift anywhere
-                let site = if b.species == SnailSpecies::Cerith {
+                // Young that crawl out of eggs stay near them, Stomatella larvae drift anywhere
+                let site = if t.breeding == Breeding::EggMasses {
                     let p = &baked.patches;
                     let d2 = |i: usize| {
                         (p.pos_x[i] - p.pos_x[b.patch]).powi(2)
                             + (p.pos_z[i] - p.pos_z[b.patch]).powi(2)
                     };
-                    let near: Vec<usize> =
+                    let mut near: Vec<usize> =
                         homes.iter().copied().filter(|&i| d2(i) < 0.0025).collect();
-                    let from = if near.is_empty() { &homes } else { &near };
+                    if near.is_empty() {
+                        near = homes.clone();
+                        near.sort_by(|&a, &b| d2(a).total_cmp(&d2(b)));
+                        near.truncate(20);
+                    }
+                    let from = &near;
                     from[hash_u32(roll ^ (k as u32 + 1)) as usize % from.len()]
                 } else {
                     homes[hash_u32(roll ^ (k as u32 + 1)) as usize % homes.len()]

@@ -100,6 +100,12 @@ enum Commands {
         /// *Stomatella* snails, which breed around the full moon; with `--resume`, left as they are unless given.
         #[arg(long)]
         stomatella: Option<usize>,
+        /// Dove snails (*Columbella*) on rock and glass, small and fast breeding; with `--resume`, left as they are unless given.
+        #[arg(long)]
+        columbella: Option<usize>,
+        /// *Nassarius* snails, scavengers buried in the sand; with `--resume`, left as they are unless given.
+        #[arg(long)]
+        nassarius: Option<usize>,
         /// Dried seaweed (nori) hung in the tank for the snails (g/day); with `--resume`, left as it is unless given.
         #[arg(long)]
         nori: Option<f32>,
@@ -154,6 +160,8 @@ fn main() {
             trochus,
             cerith,
             stomatella,
+            columbella,
+            nassarius,
             nori,
             urchins,
             cucumbers,
@@ -176,7 +184,7 @@ fn main() {
             days,
             open_evaporation,
             Stock {
-                snails: [trochus, cerith, stomatella],
+                snails: [trochus, cerith, stomatella, columbella, nassarius],
                 nori_g_per_day: nori,
                 urchins,
                 cucumbers,
@@ -192,7 +200,7 @@ fn main() {
 
 /// Animals asked for on the command line; what is not given stays as it is.
 struct Stock {
-    snails: [Option<usize>; 3],
+    snails: [Option<usize>; 5],
     nori_g_per_day: Option<f32>,
     urchins: Option<usize>,
     cucumbers: Option<usize>,
@@ -296,7 +304,7 @@ fn run_simulation(
     let mut csv = BufWriter::new(File::create(out.join("telemetry.csv")).expect("create csv"));
     writeln!(
         csv,
-        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct,detritus_g_m2,silicate_umol_l,diatom_pct,turf_pct,cyano_pct,pods_density,infauna_density,bioturb_e9,trochus_n,cerith_n,sand_change_rms_mm,sand_change_max_mm,sand_surface_fines_pct,sand_substrate_fines_pct,sand_max_slope_deg,sargassum_dry_g,sargassum_length_cm,sargassum_n_pct,sargassum_p_pct,sargassum_plants,urchins,urchin_diameter_mm,urchin_condition,cucumbers,cucumber_length_cm,cucumber_condition,cucumber_sand_kg,corals,coral_height_cm,coral_area_cm2,coral_skeleton_g,coral_calcification_mg_cm2_d,coral_condition,coral_symbionts,xenia_heads,xenia_polyps,xenia_cover_cm2,xenia_beats_per_min,xenia_condition,briareum_pads,briareum_polyps,briareum_cover_cm2,briareum_lime_g,briareum_condition,hystrix,hystrix_height_cm,hystrix_area_cm2,hystrix_skeleton_g,hystrix_calcification_mg_cm2_d,hystrix_condition,montipora,montipora_width_cm,montipora_area_cm2,montipora_skeleton_g,montipora_calcification_mg_cm2_d,montipora_condition,stomatella_n,trochus_condition,trochus_born,trochus_died,cerith_condition,cerith_born,cerith_died,stomatella_condition,stomatella_born,stomatella_died"
+        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct,detritus_g_m2,silicate_umol_l,diatom_pct,turf_pct,cyano_pct,pods_density,infauna_density,bioturb_e9,trochus_n,cerith_n,sand_change_rms_mm,sand_change_max_mm,sand_surface_fines_pct,sand_substrate_fines_pct,sand_max_slope_deg,sargassum_dry_g,sargassum_length_cm,sargassum_n_pct,sargassum_p_pct,sargassum_plants,urchins,urchin_diameter_mm,urchin_condition,cucumbers,cucumber_length_cm,cucumber_condition,cucumber_sand_kg,corals,coral_height_cm,coral_area_cm2,coral_skeleton_g,coral_calcification_mg_cm2_d,coral_condition,coral_symbionts,xenia_heads,xenia_polyps,xenia_cover_cm2,xenia_beats_per_min,xenia_condition,briareum_pads,briareum_polyps,briareum_cover_cm2,briareum_lime_g,briareum_condition,hystrix,hystrix_height_cm,hystrix_area_cm2,hystrix_skeleton_g,hystrix_calcification_mg_cm2_d,hystrix_condition,montipora,montipora_width_cm,montipora_area_cm2,montipora_skeleton_g,montipora_calcification_mg_cm2_d,montipora_condition,stomatella_n,trochus_condition,trochus_born,trochus_died,cerith_condition,cerith_born,cerith_died,stomatella_condition,stomatella_born,stomatella_died,columbella_n,columbella_condition,columbella_born,columbella_died,nassarius_n,nassarius_condition,nassarius_died"
     )
     .unwrap();
 
@@ -305,7 +313,7 @@ fn run_simulation(
         let w = world.step_seconds(step_s);
         writeln!(
             csv,
-            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2},{:.2},{:.2},{:.3},{:.3},{:.2},{},{},{:.3},{:.2},{:.2},{:.2},{:.1},{:.3},{:.1},{:.2},{:.3},{},{},{:.1},{:.3},{},{:.2},{:.3},{:.4},{},{:.2},{:.1},{:.2},{:.3},{:.3},{:.3},{},{:.0},{:.0},{:.1},{:.3},{},{:.0},{:.0},{:.2},{:.3},{},{:.2},{:.1},{:.2},{:.3},{:.3},{},{:.2},{:.1},{:.2},{:.3},{:.3},{},{:.3},{},{},{:.3},{},{},{:.3},{},{}",
+            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2},{:.2},{:.2},{:.3},{:.3},{:.2},{},{},{:.3},{:.2},{:.2},{:.2},{:.1},{:.3},{:.1},{:.2},{:.3},{},{},{:.1},{:.3},{},{:.2},{:.3},{:.4},{},{:.2},{:.1},{:.2},{:.3},{:.3},{:.3},{},{:.0},{:.0},{:.1},{:.3},{},{:.0},{:.0},{:.2},{:.3},{},{:.2},{:.1},{:.2},{:.3},{:.3},{},{:.2},{:.1},{:.2},{:.3},{:.3},{},{:.3},{},{},{:.3},{},{},{:.3},{},{},{},{:.3},{},{},{},{:.3},{}",
             w.thermal.sim_time_s / 86_400.0,
             w.thermal.hour_of_day,
             w.thermal.mean_water_temp_c,
@@ -392,6 +400,13 @@ fn run_simulation(
             w.ecology.snail_condition[2],
             w.ecology.snails_born[2],
             w.ecology.snails_died[2],
+            w.ecology.columbella_alive,
+            w.ecology.snail_condition[3],
+            w.ecology.snails_born[3],
+            w.ecology.snails_died[3],
+            w.ecology.nassarius_alive,
+            w.ecology.snail_condition[4],
+            w.ecology.snails_died[4],
         )
         .unwrap();
         last_t = Some(w);
@@ -428,7 +443,7 @@ fn run_simulation(
             w.cca.mean_health * 100.0,
         );
         println!(
-            "  Phase 3 Ecology: Feed={:.2} g/d | Detritus={:.2} g/m2 | Si={:.1} uM | Diatom={:.1}% Turf={:.1}% Cyano={:.1}% | Pods={:.2} Infauna={:.2} (Db={:.2}e-9) | Snails={}T+{}C+{}S",
+            "  Phase 3 Ecology: Feed={:.2} g/d | Detritus={:.2} g/m2 | Si={:.1} uM | Diatom={:.1}% Turf={:.1}% Cyano={:.1}% | Pods={:.2} Infauna={:.2} (Db={:.2}e-9) | Snails={}T+{}C+{}S+{}D+{}N",
             w.ecology.daily_feed_grams,
             w.ecology.mean_detritus_g_m2,
             w.ecology.silicate_umol_l,
@@ -441,6 +456,8 @@ fn run_simulation(
             w.ecology.trochus_alive,
             w.ecology.cerith_alive,
             w.ecology.stomatella_alive,
+            w.ecology.columbella_alive,
+            w.ecology.nassarius_alive,
         );
         for (k, species) in reef_core::SnailSpecies::ALL.into_iter().enumerate() {
             if w.ecology.snail_condition[k] > 0.0 || w.ecology.snails_died[k] > 0 {

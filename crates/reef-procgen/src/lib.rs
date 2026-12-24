@@ -29,6 +29,7 @@ pub mod sargassum;
 pub mod shell;
 #[allow(clippy::needless_range_loop)]
 pub mod snail;
+pub mod snail_body;
 #[allow(clippy::needless_range_loop)]
 pub mod stony;
 pub mod visual_rock;

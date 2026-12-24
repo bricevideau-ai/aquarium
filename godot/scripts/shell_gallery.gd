@@ -4,6 +4,7 @@ extends Node3D
 ##   --screenshot <png>   save a frame and quit
 ##   --view <0|1|2|3>     0 = all species, 1 = Trochus close, 2 = Cerith close, 3 = apertures
 ##   --view <8|9>         Stomatella from above, from the side
+##   --view <10+species>  two animals of a species from the side, 20+ from the front, 30+ from above
 
 var _shot := ""
 var _frames := -1
@@ -62,21 +63,17 @@ func _ready() -> void:
 	var shell_shader := load("res://shaders/snail_shell.gdshader")
 	var body_shader := load("res://shaders/snail_body.gdshader")
 	var nv := ReefController.shell_variant_count()
-	for species in [0, 1, 2]:
+	for species in 5:
+		if _view >= 10 and species != _view % 10:
+			continue
 		var mesh: ArrayMesh = ReefController.build_snail_mesh(species)
 		var smat := ShaderMaterial.new()
 		smat.shader = shell_shader
 		smat.set_shader_parameter("pigment_atlas", ReefController.build_shell_texture(species))
 		smat.set_shader_parameter("variants", nv)
-		smat.set_shader_parameter("nacreous_interior", species != 1)
 		var bmat := ShaderMaterial.new()
 		bmat.shader = body_shader
-		if species == 2:
-			smat.set_shader_parameter("apex_wear", 0.0)
-			smat.set_shader_parameter("fouling_strength", 0.15)
-			smat.set_shader_parameter("gloss", 1.0)
-			smat.set_shader_parameter("growth_lines_per_unit", 110.0)
-			bmat.set_shader_parameter("colour_spread", 1.0)
+		SnailLook.dress(species, smat, bmat)
 		mesh.surface_set_material(0, smat)
 		mesh.surface_set_material(1, bmat)
 		var mm := MultiMesh.new()
@@ -86,7 +83,7 @@ func _ready() -> void:
 		mm.instance_count = nv
 		for k in nv:
 			var x := (k - (nv - 1) * 0.5) * 0.032
-			var z: float = [-0.025, 0.025, 0.075][species]
+			var z: float = [-0.025, 0.025, 0.075, 0.12, 0.165][species]
 			var yaw := 0.5 + 0.35 * k
 			if _view >= 4 and _view < 8:
 				yaw = 0.0
@@ -104,6 +101,13 @@ func _ready() -> void:
 	cam.fov = 30
 	cam.near = 0.002
 	add_child(cam)
+	if _view >= 10:
+		var row: float = [-0.025, 0.025, 0.075, 0.12, 0.165][_view % 10]
+		var far: float = [0.9, 0.8, 1.2, 0.36, 0.75][_view % 10]
+		var at := Vector3([-0.03, -0.03, -0.03, -0.041, -0.036][_view % 10], 0.005 * far, row)
+		var from: Vector3 = [Vector3(-0.035, 0.018, 0.085), Vector3(0.0, 0.018, 0.095), Vector3(0.0, 0.09, 0.03), Vector3(0.06, 0.02, 0.06)][_view / 10 - 1]
+		cam.look_at_from_position(at + from * far, at)
+		return
 	match _view:
 		1:
 			cam.look_at_from_position(Vector3(0.0, 0.035, -0.025 + 0.075), Vector3(0.0, 0.006, -0.025))

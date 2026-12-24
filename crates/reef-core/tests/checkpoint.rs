@@ -34,6 +34,8 @@ fn fast_world() -> ReefWorld {
 fn resumed_checkpoint_continues_bit_for_bit() {
     let mut world = fast_world();
     world.set_snails(SnailSpecies::Stomatella, 3);
+    world.set_snails(SnailSpecies::Columbella, 2);
+    world.set_snails(SnailSpecies::Nassarius, 2);
     world.set_daily_nori_grams(0.05);
     world.step_days(2.0);
     world.feed_pinch(0.05);

@@ -276,11 +276,17 @@ impl Default for FeedingConfig {
 pub struct CleanupCrewConfig {
     /// Banded *Trochus* grazing snails (crawl on live rock & natural back glass, grazing diatoms & green turf).
     pub trochus_count: usize,
-    /// *Cerithium* / *Nassarius*-like sand snails (patrol coarse coral sand, grazing diatoms/detritus & driving bioturbation).
+    /// *Cerithium* sand snails (patrol coarse coral sand, grazing diatoms/detritus & driving bioturbation).
     pub cerith_count: usize,
     /// *Stomatella*, which graze rock and glass at night.
     #[serde(default)]
     pub stomatella_count: usize,
+    /// Dove snails (*Columbella*), small and fast breeding, on rock and glass.
+    #[serde(default)]
+    pub columbella_count: usize,
+    /// *Nassarius*, scavengers buried in the sand.
+    #[serde(default)]
+    pub nassarius_count: usize,
     /// Collector urchins (*Tripneustes gratilla*), and the test diameter (m) they are put in with.
     #[serde(default)]
     pub urchin_count: usize,
@@ -300,6 +306,8 @@ impl CleanupCrewConfig {
             SnailSpecies::Trochus => self.trochus_count,
             SnailSpecies::Cerith => self.cerith_count,
             SnailSpecies::Stomatella => self.stomatella_count,
+            SnailSpecies::Columbella => self.columbella_count,
+            SnailSpecies::Nassarius => self.nassarius_count,
         }
     }
 
@@ -308,6 +316,8 @@ impl CleanupCrewConfig {
             SnailSpecies::Trochus => &mut self.trochus_count,
             SnailSpecies::Cerith => &mut self.cerith_count,
             SnailSpecies::Stomatella => &mut self.stomatella_count,
+            SnailSpecies::Columbella => &mut self.columbella_count,
+            SnailSpecies::Nassarius => &mut self.nassarius_count,
         }
     }
 }
@@ -326,6 +336,8 @@ impl Default for CleanupCrewConfig {
             trochus_count: 4,
             cerith_count: 4,
             stomatella_count: 0,
+            columbella_count: 0,
+            nassarius_count: 0,
             urchin_count: 0,
             urchin_diameter_m: young_urchin_m(),
             cucumber_count: 0,

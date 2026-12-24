@@ -12,23 +12,23 @@ use godot::prelude::*;
 use reef_kernels::sdf_math::hash_u32;
 use reef_procgen::proc_mesh::{add, cross, normalize, scale3, sub, ProcMesh};
 use reef_procgen::shell::shell_albedo_atlas;
-use reef_procgen::snail::{cerith_snail, stomatella_snail, trochus_snail, SnailModel};
+use reef_procgen::snail::{SnailModel, SNAILS};
 
 /// Pigment atlas layout: individuals stacked vertically.
 pub const SHELL_TEX_W: usize = 256;
 pub const SHELL_TEX_H: usize = 512;
 pub const SHELL_VARIANTS: usize = 4;
 
-/// Species index used by the Godot side: 0 = Trochus, 1 = Cerith, 2 = Stomatella.
-fn snail_model(species: i32) -> &'static SnailModel {
-    static MODELS: [OnceLock<SnailModel>; 3] = [const { OnceLock::new() }; 3];
-    let k = species.clamp(0, 2) as usize;
-    MODELS[k].get_or_init([trochus_snail, cerith_snail, stomatella_snail][k])
+/// Model of the species with this index in `SnailSpecies::ALL`.
+pub fn snail_model(species: i32) -> &'static SnailModel {
+    static MODELS: [OnceLock<SnailModel>; SNAILS.len()] = [const { OnceLock::new() }; SNAILS.len()];
+    let k = species.clamp(0, SNAILS.len() as i32 - 1) as usize;
+    MODELS[k].get_or_init(SNAILS[k])
 }
 
 fn shell_atlas(species: i32) -> &'static Vec<u8> {
-    static ATLASES: [OnceLock<Vec<u8>>; 3] = [const { OnceLock::new() }; 3];
-    ATLASES[species.clamp(0, 2) as usize].get_or_init(|| {
+    static ATLASES: [OnceLock<Vec<u8>>; SNAILS.len()] = [const { OnceLock::new() }; SNAILS.len()];
+    ATLASES[species.clamp(0, SNAILS.len() as i32 - 1) as usize].get_or_init(|| {
         let m = snail_model(species);
         shell_albedo_atlas(
             &m.species,
@@ -168,18 +168,30 @@ pub fn nori_mesh(rock: impl Fn([f32; 3]) -> f32, at: [f32; 3]) -> Gd<ArrayMesh> 
     mesh
 }
 
+/// Where a snail has stuck its eggs.
+#[derive(Clone, Copy)]
+pub struct EggSite {
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    /// On rough rock, else on flat glass.
+    pub on_rock: bool,
+    pub seed: u32,
+}
+
 /// Egg masses of ceriths: one soft string each, 0.7 mm thick, glued down in tight zigzags. `at`
-/// holds where each is, the normal of its ground, whether that is rock (else flat glass), and a
-/// seed.
-pub fn egg_strings_mesh(
-    rock: impl Fn([f32; 3]) -> f32,
-    at: &[([f32; 3], [f32; 3], bool, u32)],
-) -> Gd<ArrayMesh> {
+/// holds where each is.
+pub fn egg_strings(rock: impl Fn([f32; 3]) -> f32, at: &[EggSite]) -> ProcMesh {
     const RADIUS: f32 = 0.00035;
     const SIDES: usize = 6;
     const PER_ROW: usize = 24;
     let mut pm = ProcMesh::default();
-    for &(pos, normal, on_rock, seed) in at {
+    for &EggSite {
+        pos,
+        normal,
+        on_rock,
+        seed,
+    } in at
+    {
         let roll =
             |k: u32| (hash_u32(seed ^ k.wrapping_mul(0x9e37_79b9)) & 0xffff) as f32 / 65535.0;
         let up = normalize(normal);
@@ -248,9 +260,194 @@ pub fn egg_strings_mesh(
             }
         }
     }
+    pm
+}
+
+/// Clear domes about 3 mm wide with pale embryos on their floor, a few side by side at each place,
+/// as dove snails glue them down. `UV2.x` is -2 for an embryo and -1 for the skin of a dome.
+pub fn push_capsules(pm: &mut ProcMesh, rock: impl Fn([f32; 3]) -> f32 + Copy, at: &[EggSite]) {
+    // Outline of a dome from its flange to its top: radius and height (mm)
+    const OUTLINE: [[f32; 2]; 9] = [
+        [1.75, 0.0],
+        [1.62, 0.10],
+        [1.32, 0.18],
+        [1.22, 0.50],
+        [1.12, 0.95],
+        [0.92, 1.38],
+        [0.62, 1.68],
+        [0.30, 1.82],
+        [0.0, 1.86],
+    ];
+    const SIDES: u32 = 20;
+    for site in at {
+        let roll =
+            |k: u32| (hash_u32(site.seed ^ k.wrapping_mul(0x9e37_79b9)) & 0xffff) as f32 / 65535.0;
+        let (u, v, up) = frame_on(site.normal);
+        let count = 2 + (roll(1) * 4.99) as u32;
+        for c in 0..count {
+            // Neighbours in a loose rosette, not quite touching
+            let turn = std::f32::consts::TAU * (c as f32 / 5.0 + 0.10 * roll(20 + c) + roll(2));
+            let far = if c == 0 {
+                0.0
+            } else {
+                0.0037 + 0.0011 * roll(30 + c)
+            };
+            let mut p = add(
+                site.pos,
+                add(scale3(u, far * turn.cos()), scale3(v, far * turn.sin())),
+            );
+            let mut n = up;
+            if site.on_rock {
+                (p, n) = onto_rock(rock, p, up);
+            }
+            let (a, b, n) = frame_on(n);
+            let size = 0.001 * (0.85 + 0.3 * roll(40 + c));
+            let place = |x: f32, y: f32, z: f32| {
+                let flat = add(scale3(a, x * size), scale3(b, z * size));
+                add(p, add(flat, scale3(n, y * size)))
+            };
+            // Embryos first: the clear skin is drawn over them
+            let embryos = 16 + (roll(50 + c) * 11.0) as u32;
+            for e in 0..embryos {
+                let r = 1.02 * ((e as f32 + 0.5) / embryos as f32).sqrt();
+                let (sin, cos) = (e as f32 * 2.399_963 + c as f32).sin_cos();
+                let h = 0.30 + 0.35 * roll(100 + 31 * c + e) * (1.1 - r);
+                push_ball(pm, place(r * cos, h, r * sin), 0.13 * size, [-2.0, 0.0]);
+            }
+            let base = pm.positions.len() as u32;
+            for (i, [r, y]) in OUTLINE.iter().enumerate() {
+                let [r0, y0] = OUTLINE[i.max(1) - 1];
+                let [r1, y1] = OUTLINE[(i + 1).min(OUTLINE.len() - 1)];
+                let (out, rise) = (y1 - y0, r0 - r1);
+                for k in 0..SIDES {
+                    let (s, co) = (k as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                    let side = add(scale3(a, co * out), scale3(b, s * out));
+                    let normal = normalize(add(side, scale3(n, rise.max(1e-3))));
+                    let uv = [k as f32 / SIDES as f32, i as f32 / 8.0];
+                    pm.push_vertex(place(r * co, *y, r * s), normal, uv, [-1.0, 0.0], [1.0; 4]);
+                }
+            }
+            for i in 0..OUTLINE.len() as u32 - 1 {
+                for k in 0..SIDES {
+                    let (q, w) = (base + i * SIDES + k, base + i * SIDES + (k + 1) % SIDES);
+                    pm.push_tri_oriented(q, w, q + SIDES);
+                    pm.push_tri_oriented(w, w + SIDES, q + SIDES);
+                }
+            }
+        }
+    }
+}
+
+/// Two directions along the ground and the one away from it.
+fn frame_on(normal: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
+    let up = normalize(normal);
+    let aside = if up[1].abs() > 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let u = normalize(cross(aside, up));
+    (u, cross(up, u), up)
+}
+
+/// The spot on the rock below `p`, seen along `up`, and the direction away from the rock there.
+fn onto_rock(rock: impl Fn([f32; 3]) -> f32, p: [f32; 3], up: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    const E: f32 = 0.0015;
+    let mut p = add(p, scale3(up, 0.005));
+    for _ in 0..40 {
+        p = add(p, scale3(up, -0.4 * rock(p).clamp(-0.002, 0.002)));
+    }
+    let slope = |k: usize| {
+        let (mut a, mut b) = (p, p);
+        a[k] += E;
+        b[k] -= E;
+        rock(a) - rock(b)
+    };
+    let n = add([slope(0), slope(1), slope(2)], scale3(up, 1e-5));
+    (p, normalize(n))
+}
+
+fn push_ball(pm: &mut ProcMesh, at: [f32; 3], r: f32, uv2: [f32; 2]) {
+    const RINGS: u32 = 4;
+    const SIDES: u32 = 6;
+    let base = pm.positions.len() as u32;
+    for i in 0..=RINGS {
+        let (s, c) = (i as f32 / RINGS as f32 * std::f32::consts::PI).sin_cos();
+        for k in 0..SIDES {
+            let (z, x) = (k as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+            let n = [s * x, c, s * z];
+            pm.push_vertex(add(at, scale3(n, r)), n, [0.0; 2], uv2, [1.0; 4]);
+        }
+    }
+    for i in 0..RINGS {
+        for k in 0..SIDES {
+            let (a, b) = (base + i * SIDES + k, base + i * SIDES + (k + 1) % SIDES);
+            pm.push_tri_oriented(a, b, a + SIDES);
+            pm.push_tri_oriented(b, b + SIDES, a + SIDES);
+        }
+    }
+}
+
+/// Pieces of food on the sand, each a curled strip of shrimp meat: place, dry mass (g), seed.
+pub fn morsels(at: &[([f32; 3], f32, u32)]) -> ProcMesh {
+    const RINGS: u32 = 14;
+    const SIDES: u32 = 10;
+    let mut pm = ProcMesh::default();
+    for &(pos, grams, seed) in at {
+        let roll =
+            |k: u32| (hash_u32(seed ^ k.wrapping_mul(0x9e37_79b9)) & 0xffff) as f32 / 65535.0;
+        // Four fifths of it is water; five times as long as thick
+        let radius = (5.0e-6 * grams / (std::f32::consts::PI * 8.0))
+            .cbrt()
+            .max(3e-4);
+        let bow = 1.2 + 1.6 * roll(1);
+        let (sin, cos) = (std::f32::consts::TAU * roll(2)).sin_cos();
+        let long = 9.0 * radius;
+        let base = pm.positions.len() as u32;
+        for i in 0..=RINGS {
+            let t = i as f32 / RINGS as f32;
+            let turn = bow * (t - 0.5);
+            let (s, c) = turn.sin_cos();
+            let (x, z) = (long / bow * s, long / bow * (c - 0.8));
+            // Thick in front, thin at the tail, notched between the segments
+            let thick = (4.0 * t * (1.0 - t)).powf(0.35) * (1.15 - 0.55 * t);
+            let notch = 1.0 - 0.10 * (t * 6.0 * std::f32::consts::TAU).cos().max(0.0);
+            let r = radius * thick * notch;
+            for k in 0..SIDES {
+                let (sy, cr) = (k as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                let local = [cr * s, sy, cr * c];
+                let q = [
+                    x + r * local[0],
+                    0.0025 + radius + r * local[1],
+                    z + r * local[2],
+                ];
+                let spin = |v: [f32; 3]| [v[0] * cos - v[2] * sin, v[1], v[0] * sin + v[2] * cos];
+                let tone = 0.85 + 0.3 * roll(10 + i);
+                pm.push_vertex(
+                    add(pos, spin(q)),
+                    spin(local),
+                    [t, k as f32 / SIDES as f32],
+                    [0.0; 2],
+                    [0.62 * tone, 0.34 * tone, 0.24 * tone, 1.0],
+                );
+            }
+        }
+        for i in 0..RINGS {
+            for k in 0..SIDES {
+                let (a, b) = (base + i * SIDES + k, base + i * SIDES + (k + 1) % SIDES);
+                pm.push_tri_oriented(a, b, a + SIDES);
+                pm.push_tri_oriented(b, b + SIDES, a + SIDES);
+            }
+        }
+    }
+    pm
+}
+
+/// `pm` as a mesh of one surface, or of none if it is empty.
+pub fn array_mesh(pm: &ProcMesh) -> Gd<ArrayMesh> {
     let mut mesh = ArrayMesh::new_gd();
     if !pm.indices.is_empty() {
-        add_proc_surface(&mut mesh, &pm);
+        add_proc_surface(&mut mesh, pm);
     }
     mesh
 }
