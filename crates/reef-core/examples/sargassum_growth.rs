@@ -5,8 +5,8 @@
 //! `START_G` (dry mass of the plant put in), `URCHINS` (collector urchins put in at the start,
 //! `URCHIN_CM` across, 2 by default), `CUCUMBERS` (black sea cucumbers, `CUCUMBER_CM` long, 8 by
 //! default), `CORALS` (colonies of *Stylophora*, `CORAL_CM` high, 3.5 by default), `HYSTRIX` and `MONTIPORA` (colonies of those), `XENIA`
-//! (fragments of pulsing *Xenia*), `BRIAREUM` (of *Briareum*), `TROCHUS`, `CERITH`, `STOMATELLA`
-//! (grown snails), `NORI` (g/day for the snails).
+//! (fragments of pulsing *Xenia*), `BRIAREUM` (of *Briareum*), `TROCHUS`, `CERITH`, `STOMATELLA`,
+//! `COLUMBELLA`, `NASSARIUS` (grown snails), `NORI` (g/day for the snails).
 use reef_core::{
     coral::StonySpecies,
     flow::FlowSolveOptions,
@@ -78,7 +78,7 @@ fn main() {
         w.set_mat_coral(MatSpecies::Briareum, n as usize);
     }
     for species in SnailSpecies::ALL {
-        if let Some(n) = env(&species.traits().name.to_uppercase()) {
+        if let Some(n) = env(&format!("{species:?}").to_uppercase()) {
             w.set_snails(species, n as usize);
         }
     }

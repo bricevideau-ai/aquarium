@@ -2,7 +2,8 @@ shader_type spatial;
 render_mode depth_draw_opaque;
 
 // Soft body of the procedural snails (reef_procgen::snail). COLOR = base skin colour (linear),
-// UV2.x = region (0 skin, 0.2 sole, 0.4 tentacle, 0.6 eye, 0.8 operculum), UV2.y = dorsal-ness.
+// UV2.x = region (0 skin, 0.2 sole, 0.4 tentacle, 0.5 siphon, 0.6 eye, 0.8 operculum), UV2.y = dorsal-ness, or
+// the place along a tentacle or siphon (0 root, 1 tip).
 
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 uniform float water_surface_y = 0.37;
@@ -10,6 +11,11 @@ uniform vec3 speckle_color : source_color = vec3(0.78, 0.74, 0.55);
 uniform float speckle_amount = 0.6;
 // How much individuals differ: brown, olive, pinkish and near-black animals of one species
 uniform float colour_spread : hint_range(0.0, 1.0) = 0.0;
+
+// Dark blotches run together over the skin, and dark rings across the snout and tentacles
+uniform float blotches : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 blotch_color : source_color = vec3(0.16, 0.11, 0.07);
+uniform float rings_on_head : hint_range(0.0, 1.0) = 0.0;
 
 // Half the length of the foot (m), and how lively the animal moves
 uniform float half_length = 0.012;
@@ -51,16 +57,21 @@ void vertex() {
 	float t = TIME + v_jitter * 90.0;
 	float z = VERTEX.z / half_length;
 	float edge = 1.0 - smoothstep(0.0, 0.10, VERTEX.y / half_length);
-	bool feeler = UV2.x > 0.3 && UV2.x < 0.5;
+	bool feeler = (UV2.x > 0.3 && UV2.x < 0.45) || (UV2.x > 0.55 && UV2.x < 0.7);
 	float ahead = max(z - 0.4, 0.0) / 0.6;
 	float behind = max(-z - 0.4, 0.0) / 0.6;
 	float search = sin(t * 0.9) * 0.65 + sin(t * 0.37 + 1.3) * 0.5;
 	vec3 move = vec3(0.0);
-	if (feeler) {
+	bool siphon = UV2.x > 0.45 && UV2.x < 0.55;
+	if (siphon) {
+		// It turns to where the smell comes from
+		ahead = 0.0;
+		move = vec3(sin(t * 0.8), 0.25 * sin(t * 0.5 + 1.0), 0.3 * sin(t * 0.63 + 2.0)) * 0.16 * UV2.y * UV2.y;
+	} else if (feeler) {
 		float out_there = UV2.y * UV2.y;
 		float side = VERTEX.x > 0.0 ? 1.0 : 0.0;
 		float reach = z > 0.55 ? 0.17 : 0.035;
-		float own = t * (1.7 + 0.5 * side) + side * 2.1 + floor(z * 4.0) * 1.7;
+		float own = t * (1.7 + 0.5 * side) + side * 2.1 + min(z, 0.55) * 7.0;
 		move = vec3(sin(own), 0.7 * sin(own * 0.71 + 1.0), 0.5 * sin(own * 0.53 + 2.0)) * reach * out_there;
 		ahead = min(ahead, 1.0);
 	} else if (UV2.x < 0.3) {
@@ -71,6 +82,15 @@ void vertex() {
 	move.x += 0.08 * sin(t * 0.9 - 1.6) * behind * behind;
 	VERTEX += move * half_length * liveliness;
 	if (draped) {
+		// A buried snail draws in and stretches its siphon up through the sand
+		float deep = texelFetch(drape, ivec2(0, INSTANCE_ID), 0).a;
+		if (siphon) {
+			VERTEX.y += deep * smoothstep(0.0, 0.7, UV2.y);
+		} else {
+			VERTEX *= 1.0 - 0.6 * smoothstep(0.0, 0.012, deep);
+		}
+	}
+	if (draped && !siphon) {
 		float at = (VERTEX.z / half_length + 1.0) * 4.0;
 		int i = int(clamp(floor(at), 0.0, 7.0));
 		float f = clamp(at - float(i), 0.0, 1.0);
@@ -100,7 +120,7 @@ void fragment() {
 	float rough = 0.48;
 	float sss = 0.35;
 	float bump_h = 0.0;
-	if (region < 0.1 || (region > 0.3 && region < 0.5)) {
+	if (region < 0.1 || (region > 0.3 && region < 0.55)) {
 		// Skin: mottled, with pale speckles and a fine wrinkled texture
 		float mott = noise3(lp * 0.9 + v_jitter * 11.0);
 		float morph = fract(v_jitter * 7.3);
@@ -110,9 +130,14 @@ void fragment() {
 		float marble = smoothstep(0.35, 0.65, noise3(lp * 0.55 + 3.0 + v_jitter * 23.0) * 0.6 + noise3(lp * 1.7) * 0.4);
 		col *= mix(1.0, mix(0.45, 1.9, marble), colour_spread);
 		col *= mix(0.65, 1.35, mott);
+		float patchy = noise3(lp * 0.75 + 5.0 + v_jitter * 31.0) * 0.65 + noise3(lp * 2.3) * 0.35;
+		col = mix(col, blotch_color * blotch_color, blotches * smoothstep(0.46, 0.60, patchy));
+		float snout = smoothstep(0.85, 1.05, lp.z / (half_length * 1000.0)) * step(region, 0.1);
+		float lines = smoothstep(0.35, 0.65, 0.5 + 0.5 * sin(lp.z * 9.0 + 2.0 * noise3(lp * 1.5)));
+		col *= mix(1.0, 0.30 + 0.70 * lines, rings_on_head * snout * UV2.y);
 		float spk = smoothstep(0.83, 0.90, noise3(lp * 3.2 + 7.0));
 		col = mix(col, speckle_color * 0.6, spk * speckle_amount * UV2.y);
-		if (region > 0.3) {
+		if (region > 0.3 && region < 0.45) {
 			// Banded tentacles
 			col *= mix(0.75, 1.2, smoothstep(0.3, 0.7, abs(fract(UV2.y * 5.0) - 0.5) * 2.0));
 		}

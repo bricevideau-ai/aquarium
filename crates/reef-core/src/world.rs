@@ -199,6 +199,7 @@ impl ReefWorld {
     /// Drop an immediate pinch of reef food (`g`) into the suspended organic pool.
     pub fn feed_pinch(&mut self, grams: f32) {
         self.ecology.add_feed_pinch(grams);
+        self.ecology.refresh_morsel_scent(&self.baked);
     }
 
     /// Put grown snails of a species in, or take some out, until there are `count`.
@@ -388,7 +389,7 @@ impl ReefWorld {
             &mut bulk_flux_mol,
         );
 
-        let cerith_before = self.cerith_sand_positions();
+        let snails_before = self.sand_snail_positions();
 
         // 2c. Phase 3: Detritus settling/mineralization, lower algae succession, microfauna
         //     bioturbation (coupling into `sand_chem.bioturbation_diff`), and grazing snails
@@ -483,9 +484,9 @@ impl ReefWorld {
             &mut bulk_flux_mol,
         );
 
-        // 2c'. Live sand surface: ceriths plough furrows along their path, then bed load,
+        // 2c'. Live sand surface: sand snails plough furrows along their path, then bed load,
         //      bioturbation creep, avalanches and the wall layers advance
-        self.plough_cerith_trails(&cerith_before);
+        self.plough_snail_trails(&snails_before);
         self.sand.step(
             dt_s,
             &self.ecology.infauna_density,
@@ -549,24 +550,24 @@ impl ReefWorld {
         self.telemetry_from_thermal(thermal)
     }
 
-    /// `(id, x, z)` of the living ceriths that sit on open sand.
-    fn cerith_sand_positions(&self) -> Vec<(u32, f32, f32)> {
+    /// `(id, x, z)` of the living snails that crawl on open sand.
+    fn sand_snail_positions(&self) -> Vec<(u32, f32, f32)> {
         let patches = &self.baked.patches;
         self.ecology
             .snails
             .iter()
             .filter(|s| {
                 s.alive
-                    && s.species == crate::ecology::SnailSpecies::Cerith
+                    && s.species.on_sand()
                     && patches.material[s.patch_idx] == reef_kernels::PatchMaterial::SandTop as u8
             })
             .map(|s| (s.id, s.pos[0], s.pos[2]))
             .collect()
     }
 
-    /// Each cerith that moved across the sand this step ploughs a furrow along its path.
-    fn plough_cerith_trails(&mut self, before: &[(u32, f32, f32)]) {
-        let after = self.cerith_sand_positions();
+    /// Each sand snail that moved across the sand this step ploughs a furrow along its path.
+    fn plough_snail_trails(&mut self, before: &[(u32, f32, f32)]) {
+        let after = self.sand_snail_positions();
         for &(id, x1, z1) in &after {
             let Some(&(_, x0, z0)) = before.iter().find(|b| b.0 == id) else {
                 continue;
@@ -581,7 +582,7 @@ impl ReefWorld {
                 .iter()
                 .find(|s| s.id == id)
                 .map_or(1.0, |s| s.shell_scale);
-            // A ~2.5 cm cerith ploughs a furrow about as wide as its shell aperture
+            // A snail of ~2.5 cm ploughs a furrow about as wide as its shell aperture
             self.sand.plough([x0, z0], [x1, z1], 0.008 * scale, 0.0025);
         }
     }

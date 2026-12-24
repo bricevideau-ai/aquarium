@@ -9,7 +9,6 @@ use godot::classes::{Image, ImageTexture};
 use godot::prelude::*;
 use reef_core::{ReefWorld, SnailAgent, SnailSpecies};
 use reef_procgen::proc_mesh::{add, cross, dot, length, normalize, scale3, sub};
-use reef_procgen::snail::{cerith_body, stomatella_body, trochus_body};
 
 /// Points along a body from tail to head, the middle one under the shell.
 const LINKS: usize = 9;
@@ -19,6 +18,11 @@ const ROWS: usize = reef_core::snail_life::MAX_SNAILS;
 /// A body is laid afresh every so many frames, and eases into its new shape.
 const EVERY: u32 = 3;
 const EASE: f32 = 0.35;
+/// Most that a snail comes out of the sand or sinks into it in a frame (share of the way).
+const RISE: f32 = 0.02;
+/// How deep a buried *Nassarius* sits at scale 1 (m), and how steeply it digs (rad).
+const BURIED_M: f32 = 0.017;
+const DIGGING_TILT: f32 = 0.45;
 
 type V3 = [f32; 3];
 
@@ -28,23 +32,20 @@ type V3 = [f32; 3];
 struct Lie {
     links: [(V3, V3); LINKS],
     normal: V3,
+    /// How far it is out of the sand.
+    out: f32,
     age: u32,
 }
 
 #[derive(Default)]
 pub struct Drapes {
     lies: HashMap<u32, Lie>,
-    textures: [Option<Gd<ImageTexture>>; 3],
+    textures: [Option<Gd<ImageTexture>>; reef_core::snail_life::N_SNAILS],
 }
 
 /// Half the length of the foot at scale 1 (m).
 pub fn half_length(species: SnailSpecies) -> f32 {
-    let body = match species {
-        SnailSpecies::Trochus => trochus_body(),
-        SnailSpecies::Cerith => cerith_body(),
-        SnailSpecies::Stomatella => stomatella_body(),
-    };
-    0.5 * body.foot_length
+    0.5 * crate::procvis::snail_model(species as i32).foot_length
 }
 
 /// Distance (m) to the nearest rock, sand or pane.
@@ -170,14 +171,41 @@ impl Drapes {
             }
             let links = links.expect("laid at first sight");
             let sink = links[MIDDLE].0[1];
+            let goal = match species {
+                SnailSpecies::Nassarius => s.emerged,
+                _ => 1.0,
+            };
+            let out = known.as_ref().map_or(goal, |l| l.out);
+            let out = out + (goal - out).clamp(-RISE, RISE);
+            let deep = BURIED_M * (1.0 - out);
+            // The siphon stretches by as much as the shell is under the sand
+            pixels[row * LINKS * 2 * 4 + 3] = deep;
             for (k, (p, n)) in links.iter().enumerate() {
                 let i = (row * LINKS * 2 + 2 * k) * 4;
                 pixels[i..i + 3].copy_from_slice(&[p[0], p[1] - sink, p[2]]);
                 pixels[i + 4..i + 7].copy_from_slice(n);
             }
-            seats.push([add(s.pos, scale3(normal, sink * scale)), right, normal, fwd]);
+            // Head first out of the sand, and tail last into it
+            let (sin, cos) = (DIGGING_TILT * (4.0 * out * (1.0 - out)).min(1.0)).sin_cos();
+            let nose = add(scale3(fwd, cos), scale3(normal, sin));
+            let back = add(scale3(normal, cos), scale3(fwd, -sin));
+            let mut foot = add(s.pos, scale3(normal, (sink - deep) * scale));
+            if species.on_sand() {
+                // Beside the glass, not through it
+                let tank = &w.baked.field.tank;
+                for (k, most) in [(0, tank.length_x), (2, tank.depth_z)] {
+                    let room = half * fwd[k].abs() + 0.4 * half * right[k].abs();
+                    foot[k] = foot[k].clamp(room * scale, most - room * scale);
+                }
+            }
+            seats.push([foot, right, back, nose]);
             let age = known.map_or(row as u32 % EVERY, |l| l.age) + 1;
-            let lie = Lie { links, normal, age };
+            let lie = Lie {
+                links,
+                normal,
+                out,
+                age,
+            };
             self.lies.insert(s.id, lie);
         }
         self.show(species, &pixels);
