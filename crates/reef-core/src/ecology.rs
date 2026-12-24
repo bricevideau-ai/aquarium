@@ -1203,12 +1203,14 @@ impl EcologyState {
                 let mut wants_g = appetite_g - total_eaten_g;
 
                 // Nori first: it holds far more than any film
+                let mut at_nori = false;
                 if species != SnailSpecies::Cerith && self.life.nori_g > 0.0 {
                     if let Some(at) = nori_at {
                         let d2 = (patches.pos_x[p] - patches.pos_x[at]).powi(2)
                             + (patches.pos_y[p] - patches.pos_y[at]).powi(2)
                             + (patches.pos_z[p] - patches.pos_z[at]).powi(2);
-                        if d2 < 0.03_f32.powi(2) {
+                        at_nori = d2 < 0.03_f32.powi(2);
+                        if at_nori {
                             let bite = wants_g
                                 .min(4.0 * appetite_g / visit_count as f32)
                                 .clamp(0.0, self.life.nori_g);
@@ -1274,13 +1276,14 @@ impl EcologyState {
                     self.life.film_g_m2[tp] -= gone;
                     eaten_here_g += gone * tp_area;
                     self.refresh_cover_sums(tp);
-                    // Dim local scent immediately so the snail advances along the algae margin
+                    // Dim local scent immediately so the snail advances along the algae margin;
+                    // it stays with the nori
                     let scent = match species {
                         SnailSpecies::Trochus => &mut self.trochus_scent,
                         SnailSpecies::Cerith => &mut self.cerith_scent,
                         SnailSpecies::Stomatella => &mut self.stomatella_scent,
                     };
-                    if scent[tp] < 1.0 {
+                    if !at_nori {
                         scent[tp] *= 0.35;
                     }
                 }
@@ -1584,7 +1587,8 @@ fn pick_next_snail_patch(
 
         // 3. Soft personal-space repulsion so multiple snails fan out across separate algae patches
         // They put up with company at a feast, such as a sheet of nori
-        let elbow_room = if scent[nb_i] > 1.01 { 0.08 } else { 0.45 };
+        let feast = species != SnailSpecies::Cerith && scent[nb_i] > 1.01;
+        let elbow_room = if feast { 0.08 } else { 0.45 };
         let mut crowd_pen = 0.0_f32;
         for &(op, oid) in other_snails {
             if oid == snail_id {
