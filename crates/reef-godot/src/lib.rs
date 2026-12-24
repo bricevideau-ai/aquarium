@@ -28,6 +28,7 @@ mod plantvis;
 mod procvis;
 mod sandvis;
 mod section;
+mod snaildrape;
 mod urchinvis;
 
 struct AquariumExtension;
@@ -53,6 +54,7 @@ pub struct ReefController {
     /// Render-only fine rock surface for the current tank (built on a helper thread after
     /// each build/load; `None` until ready, the simulation mesh is drawn meanwhile).
     visual_rock: Option<std::sync::Arc<procvis::VisualRock>>,
+    snail_drapes: snaildrape::Drapes,
     visual_rock_rx: Option<std::sync::mpsc::Receiver<procvis::VisualRock>>,
 }
 
@@ -65,6 +67,7 @@ impl INode for ReefController {
             particle_pos: Vec::new(),
             particle_rng: 0x1234_5678,
             visual_rock: None,
+            snail_drapes: snaildrape::Drapes::default(),
             visual_rock_rx: None,
         }
     }
@@ -373,11 +376,12 @@ impl ReefController {
     /// `MultiMesh` of the snails of a species (index into `SnailSpecies::ALL`: Trochus, Cerith,
     /// Stomatella).
     #[func]
-    fn build_snail_multimesh(&self, species: i32) -> Gd<MultiMesh> {
+    fn build_snail_multimesh(&mut self, species: i32) -> Gd<MultiMesh> {
         let mut mm = MultiMesh::new_gd();
         mm.set_transform_format(TransformFormat::TRANSFORM_3D);
         mm.set_use_custom_data(true);
         mm.set_mesh(&procvis::snail_array_mesh(species));
+        self.snail_drapes.clear();
         self.update_snail_multimesh(species, mm.clone());
         mm
     }
@@ -403,10 +407,25 @@ impl ReefController {
 
     /// Fast per-frame transform refresh without rebuilding geometry.
     #[func]
-    fn update_snail_multimesh(&self, species: i32, mut mm: Gd<MultiMesh>) {
+    fn update_snail_multimesh(&mut self, species: i32, mut mm: Gd<MultiMesh>) {
         if let Some(&species) = SnailSpecies::ALL.get(species as usize) {
             self.populate_snail_multimesh(&mut mm, species);
         }
+    }
+
+    /// How the bodies of a species lie on the ground, for `snail_body.gdshader`: a row per
+    /// instance of its multimesh.
+    #[func]
+    fn snail_drape_texture(&self, species: i32) -> Option<Gd<godot::classes::ImageTexture>> {
+        let species = SnailSpecies::ALL.get(species as usize)?;
+        self.snail_drapes.texture(*species)
+    }
+
+    /// Half the length of the foot of a species (m).
+    #[func]
+    fn snail_half_length(species: i32) -> f32 {
+        let k = species.clamp(0, 2) as usize;
+        snaildrape::half_length(SnailSpecies::ALL[k])
     }
 
     /// How many snails of each species live in the tank now, in the order of `SnailSpecies::ALL`.
@@ -2044,7 +2063,7 @@ impl ReefController {
         self.visual_rock_rx = Some(rx);
     }
 
-    fn populate_snail_multimesh(&self, mm: &mut Gd<MultiMesh>, species: SnailSpecies) {
+    fn populate_snail_multimesh(&mut self, mm: &mut Gd<MultiMesh>, species: SnailSpecies) {
         let Some(world) = self.sim.view.as_ref() else {
             mm.set_instance_count(0);
             return;
@@ -2056,17 +2075,8 @@ impl ReefController {
             .filter(|s| s.alive && s.species == species)
             .collect();
         mm.set_instance_count(matching.len() as i32);
-        for (i, s) in matching.iter().enumerate() {
-            let up = normalize3(s.normal);
-            // Project heading cleanly onto surface tangent plane
-            let dot_uh = s.heading[0] * up[0] + s.heading[1] * up[1] + s.heading[2] * up[2];
-            let fwd = normalize3([
-                s.heading[0] - dot_uh * up[0],
-                s.heading[1] - dot_uh * up[1],
-                s.heading[2] - dot_uh * up[2],
-            ]);
-            let right = normalize3(cross3(up, fwd));
-            let fwd_orth = normalize3(cross3(right, up));
+        let seats = self.snail_drapes.place(world, species, &matching);
+        for (i, (s, [foot, right, up, fwd_orth])) in matching.iter().zip(seats).enumerate() {
             let sc = s.shell_scale;
             let basis = Basis::from_cols(
                 Vector3::new(right[0] * sc, right[1] * sc, right[2] * sc),
@@ -2081,9 +2091,9 @@ impl ReefController {
             };
             let lift = lift * sc.min(1.0);
             let origin = Vector3::new(
-                s.pos[0] + up[0] * lift,
-                s.pos[1] + up[1] * lift,
-                s.pos[2] + up[2] * lift,
+                foot[0] + up[0] * lift,
+                foot[1] + up[1] * lift,
+                foot[2] + up[2] * lift,
             );
             mm.set_instance_transform(i as i32, Transform3D::new(basis, origin));
             // Per-individual look: pigment variant, colour jitter, algal fouling of the shell

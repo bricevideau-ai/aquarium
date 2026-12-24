@@ -20,6 +20,9 @@ use crate::light::LightFieldCache;
 use crate::percolation::SandBedChemState;
 use crate::snail_life::{Day, SnailLife, Water, ALGAE_G_M2, STARVED, WEAK};
 
+/// Fastest turn of a crawling snail on screen (rad/s, about 60 degrees). Assumed.
+const SNAIL_TURN_RAD_PER_S: f32 = 1.0;
+
 /// Midday light (PAR) of the places *Stomatella* spends the day in.
 const HIDING_PAR: f32 = 25.0;
 
@@ -613,7 +616,11 @@ impl EcologyState {
                 snail.edge_progress = 0.0;
             }
 
-            snail.edge_progress += speed_patches_s * dt;
+            // A snail that has to turn does so nearly on the spot, then crawls on
+            let ahead: f32 = (0..3)
+                .map(|k| snail.heading[k] * (pb_cur[k] - pa_cur[k]) / edge_len_m)
+                .sum();
+            snail.edge_progress += speed_patches_s * dt * ahead.clamp(0.15, 1.0);
             if snail.edge_progress >= 1.0 {
                 snail.edge_progress -= 1.0;
                 snail.last_patch_idx = snail.patch_idx;
@@ -670,13 +677,24 @@ impl EcologyState {
             let tlen = (tx * tx + ty * ty + tz * tz).sqrt();
             if tlen > 1e-4 {
                 let target_h = [tx / tlen, ty / tlen, tz / tlen];
-                // Smooth heading turn so shell never snaps abruptly
-                let blend = (dt * 6.0).min(1.0);
-                let hx = snail.heading[0] + (target_h[0] - snail.heading[0]) * blend;
-                let hy = snail.heading[1] + (target_h[1] - snail.heading[1]) * blend;
-                let hz = snail.heading[2] + (target_h[2] - snail.heading[2]) * blend;
-                let hlen = (hx * hx + hy * hy + hz * hz).sqrt().max(1e-5);
-                snail.heading = [hx / hlen, hy / hlen, hz / hlen];
+                let up = snail.normal;
+                let cross = |a: [f32; 3], b: [f32; 3]| {
+                    [
+                        a[1] * b[2] - a[2] * b[1],
+                        a[2] * b[0] - a[0] * b[2],
+                        a[0] * b[1] - a[1] * b[0],
+                    ]
+                };
+                let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                let lean = dot(snail.heading, up);
+                let level: [f32; 3] = std::array::from_fn(|k| snail.heading[k] - lean * up[k]);
+                let side = cross(up, target_h);
+                // Angle from where it must go, eased and never faster than a snail turns
+                let off = dot(level, side).atan2(dot(level, target_h));
+                let most = SNAIL_TURN_RAD_PER_S * dt;
+                let left = off - (off * (dt * 6.0).min(1.0)).clamp(-most, most);
+                snail.heading =
+                    std::array::from_fn(|k| target_h[k] * left.cos() + side[k] * left.sin());
             }
         }
     }

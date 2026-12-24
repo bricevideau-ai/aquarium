@@ -74,6 +74,7 @@ var _cerith_shell_mat: ShaderMaterial
 var _snail_body_mat: ShaderMaterial
 var _stomatella_shell_mat: ShaderMaterial
 var _stomatella_body_mat: ShaderMaterial
+var _cerith_body_mat: ShaderMaterial
 var _stomatella_multimesh: MultiMeshInstance3D
 var _stomatella_spin: SpinBox
 ## Fields of the snails, in the order of the simulation's species
@@ -469,6 +470,7 @@ func _setup_materials() -> void:
 	_stomatella_shell_mat.set_shader_parameter("growth_lines_per_unit", 110.0)
 	_stomatella_body_mat = _snail_body_mat.duplicate()
 	_stomatella_body_mat.set_shader_parameter("colour_spread", 1.0)
+	_cerith_body_mat = _snail_body_mat.duplicate()
 
 	_bed_shader_mat = ShaderMaterial.new()
 	_bed_shader_mat.shader = load("res://shaders/sand_cutaway.gdshader")
@@ -1054,12 +1056,22 @@ func _setup_stomatella_row() -> void:
 	_stomatella_multimesh = MultiMeshInstance3D.new()
 	trochus_multimesh.get_parent().add_child(_stomatella_multimesh)
 
+## Let the body materials know how the snails lie on the ground.
+func _mould_snail_bodies() -> void:
+	var mats := [_snail_body_mat, _cerith_body_mat, _stomatella_body_mat]
+	for k in mats.size():
+		var lie: ImageTexture = controller.snail_drape_texture(k)
+		mats[k].set_shader_parameter("half_length", ReefController.snail_half_length(k))
+		mats[k].set_shader_parameter("draped", lie != null)
+		mats[k].set_shader_parameter("drape", lie)
+
 ## Move the snails, and the nori they eat, to where they are now.
 func _place_snails() -> void:
 	var nodes := [trochus_multimesh, cerith_multimesh, _stomatella_multimesh]
 	for k in nodes.size():
 		if nodes[k].multimesh != null:
 			controller.update_snail_multimesh(k, nodes[k].multimesh)
+	_mould_snail_bodies()
 	var eggs: PackedInt32Array = controller.egg_masses()
 	if eggs != _egg_masses:
 		_egg_masses = eggs
@@ -1140,8 +1152,9 @@ func _on_tank_ready() -> void:
 	_coral_revision = -1
 	_pellet_instance.multimesh = controller.build_pellet_multimesh()
 	_assign_snail_materials(trochus_multimesh.multimesh, _snail_shader_mat)
-	_assign_snail_materials(cerith_multimesh.multimesh, _cerith_shell_mat)
+	_assign_snail_materials(cerith_multimesh.multimesh, _cerith_shell_mat, _cerith_body_mat)
 	_assign_snail_materials(_stomatella_multimesh.multimesh, _stomatella_shell_mat, _stomatella_body_mat)
+	_mould_snail_bodies()
 	_refresh_meshes()
 	if _wavebox_mm > 0.0:
 		_apply_wavebox()
@@ -1343,6 +1356,7 @@ func _apply_lighting(blend: float) -> void:
 	_snail_body_mat.set_shader_parameter("light_intensity", lm)
 	_stomatella_shell_mat.set_shader_parameter("light_intensity", lm)
 	_stomatella_body_mat.set_shader_parameter("light_intensity", lm)
+	_cerith_body_mat.set_shader_parameter("light_intensity", lm)
 	_water_shader_mat.set_shader_parameter("light_intensity", lm)
 	_section_rock_mat.set_shader_parameter("light_intensity", lm)
 	_plant_mat.set_shader_parameter("light_intensity", lm)
