@@ -189,19 +189,19 @@ fn nassarius_animal() -> (Anatomy, Posture) {
 /// tentacles, and no operculum.
 pub fn stomatella_body() -> BodyParams {
     BodyParams {
-        foot_length: 0.036,
-        foot_width: 0.0160,
-        foot_height: 0.0050,
+        foot_length: 0.0252,
+        foot_width: 0.0112,
+        foot_height: 0.0035,
         // Mottled olive brown, paler along the edge of the foot
         skin_dorsal: [0.075, 0.055, 0.030],
         skin_side: [0.17, 0.125, 0.075],
         sole: [0.55, 0.47, 0.36],
-        tentacle_length: 0.0115,
-        tentacle_radius: 0.00050,
+        tentacle_length: 0.00805,
+        tentacle_radius: 0.00035,
         epipodial: 7,
         epipodial_reach: 0.5,
         shell_embed: 0.42,
-        shell_z: 0.0020,
+        shell_z: 0.0014,
     }
 }
 

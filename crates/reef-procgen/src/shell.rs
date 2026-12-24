@@ -386,20 +386,20 @@ pub fn columbella() -> ShellSpecies {
         name: "Columbella",
         form: ShellParams {
             turns: 6.5,
-            gain_per_turn: 1.46,
-            spire_half_angle_deg: 29.0,
+            gain_per_turn: 1.56,
+            spire_half_angle_deg: 32.0,
             // Upper suture, swollen shoulder, long body whorl narrowing to the short canal,
             // columella, inner wall (hidden).
             profile: vec![
                 [-0.48, 0.87],
                 [0.00, 0.72],
                 [0.42, 0.12],
-                [0.60, -0.85],
-                [0.34, -1.80],
-                [-0.40, -2.80],
-                [-1.30, -3.65],
-                [-2.00, -4.05],
-                [-2.30, -3.70],
+                [0.52, -0.95],
+                [0.08, -2.00],
+                [-0.58, -3.10],
+                [-1.30, -3.95],
+                [-2.00, -4.40],
+                [-2.30, -4.05],
                 [-1.70, -2.40],
                 [-1.45, -0.90],
                 [-1.45, 0.50],
@@ -541,7 +541,7 @@ pub fn stomatella() -> ShellSpecies {
     form.profile = (0..8).map(around).collect();
     form.profile_weights = Vec::new();
     form.cords = Vec::new();
-    form.size_m = 0.020;
+    form.size_m = 0.014;
     ShellSpecies {
         name: "Stomatella",
         form,

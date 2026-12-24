@@ -264,7 +264,7 @@ pub fn egg_strings(rock: impl Fn([f32; 3]) -> f32, at: &[EggSite]) -> ProcMesh {
 }
 
 /// Clear domes about 3 mm wide with three to nine white eggs on their floor, a few near each other
-/// at each place, as dove snails glue them down. `UV2.x` is -2 for an egg and -1 for the skin of a dome.
+/// at each place, as dove snails glue them down. `UV2.x` is -2 for an egg and -1 for the skin.
 pub fn push_capsules(pm: &mut ProcMesh, rock: impl Fn([f32; 3]) -> f32 + Copy, at: &[EggSite]) {
     // Outline of a dome from its flange to its top: radius and height (mm)
     const OUTLINE: [[f32; 2]; 9] = [
@@ -300,15 +300,19 @@ pub fn push_capsules(pm: &mut ProcMesh, rock: impl Fn([f32; 3]) -> f32 + Copy, a
             if site.on_rock {
                 (p, n) = onto_rock(rock, p, up);
             }
-            let (a, b, n) = frame_on(n);
+            // Oval, each its own way round
+            let (sin, cos) = (std::f32::consts::TAU * roll(80 + c)).sin_cos();
+            let long = add(scale3(u, cos), scale3(v, sin));
+            let n = normalize(n);
+            let a = normalize(cross(cross(n, long), n));
+            let b = cross(n, a);
             let size = 0.001 * (0.85 + 0.3 * roll(40 + c));
             let place = |x: f32, y: f32, z: f32| {
-                let flat = add(scale3(a, x * size), scale3(b, z * size));
+                let flat = add(scale3(a, 1.08 * x * size), scale3(b, 0.94 * z * size));
                 add(p, add(flat, scale3(n, y * size)))
             };
-            // Eggs first, lying loosely on the floor: the clear skin is drawn over them. Mostly
-            // three to five, at times up to nine
-            let eggs = 3 + (6.99 * roll(50 + c).powi(2)) as u32;
+            // Eggs first, lying loosely on the floor: the clear skin is drawn over them
+            let eggs = 3 + (6.99 * roll(50 + c)) as u32;
             let mut laid: Vec<[f32; 2]> = Vec::new();
             for k in 0..60 {
                 let r = 0.92 * roll(100 + 97 * c + 2 * k).sqrt();

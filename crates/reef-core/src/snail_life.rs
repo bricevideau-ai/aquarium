@@ -178,7 +178,8 @@ const CERITH: SnailTraits = SnailTraits {
 
 const STOMATELLA: SnailTraits = SnailTraits {
     name: "Stomatella",
-    length_m: 0.020,
+    // Shells of S. varia are 6 to 17 mm long; the animal reaches 25 mm
+    length_m: 0.014,
     max_scale: 1.25,
     tissue_g: 0.10,
     // A thin ear of a shell, smaller than the animal
@@ -192,7 +193,7 @@ const STOMATELLA: SnailTraits = SnailTraits {
     // Quick for a snail: it has to get to its food and back in one night
     speed: 1.5,
     strides: 3,
-    growth_m_per_day: 0.0030 / 30.0,
+    growth_m_per_day: 0.0021 / 30.0,
     breeding: Breeding::Spawning,
     mature_scale: 0.5,
     clutch: 0.08,
@@ -218,7 +219,8 @@ const COLUMBELLA: SnailTraits = SnailTraits {
     strides: 1,
     growth_m_per_day: 0.0020 / 30.0,
     // Columbella mercatoria: domes 2 to 3 mm wide, of which 4 to 8 young crawl out after 33 days;
-    // those seen in aquaria hold 3 to 9 eggs. How often it lays and how many of the young live on are assumed
+    // those of Euplica in aquaria hold 3 to 9 eggs. How often it lays and how many of the young
+    // live on are assumed
     breeding: Breeding::EggMasses,
     mature_scale: 0.6,
     clutch: 0.05,
