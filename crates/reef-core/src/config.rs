@@ -376,7 +376,7 @@ pub struct TankConfig {
     /// Stony corals (see [`crate::coral`]).
     #[serde(default)]
     pub corals: crate::coral::CoralConfig,
-    /// Corals that grow as mats, *Xenia*, *Briareum*, *Zoanthus* (see [`crate::mat_coral`]).
+    /// Corals that grow as mats, *Xenia*, *Briareum*, *Zoanthus*, mushrooms (see [`crate::mat_coral`]).
     #[serde(default)]
     pub mat_corals: crate::mat_coral::MatCoralConfig,
 }

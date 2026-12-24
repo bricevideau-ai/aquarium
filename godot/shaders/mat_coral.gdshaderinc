@@ -12,6 +12,8 @@
 // polyp (mm) as far open as `open`; of the above only BODY_MM and POLYP_LEAN are then needed.
 // With PRESSED as well, own_polyp takes `walls` before `at`: planes between it and the polyps it
 // touches, as (way out, distance from the foot in mm), that it must stay within.
+// With OWN_VERTEX it brings its own vertex() too and needs none of these (mushroom.gdshaderinc).
+//
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
 
@@ -141,6 +143,7 @@ mat3 bend(vec3 root, vec3 axis, float len, float y, vec3 u, vec2 lean, out vec3 
 	return mat3(c * axis + s * way, c * way - s * axis, third) * transpose(mat3(axis, way, third));
 }
 
+#ifndef OWN_VERTEX
 void vertex() {
 	float part = UV.x;
 	vec3 at = VERTEX;
@@ -359,6 +362,7 @@ void vertex() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	v_caustic = water_motion_on > 0.5 ? water_caustic_at(v_world_pos) : 1.0;
 }
+#endif
 
 void light() {
 	float ndl = dot(NORMAL, LIGHT);

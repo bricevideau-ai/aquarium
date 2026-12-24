@@ -44,6 +44,8 @@ pub struct WorldTelemetry {
     pub briareum: MatCoralTelemetry,
     /// Its heads are single polyps.
     pub zoanthus: MatCoralTelemetry,
+    /// *Discosoma*, *Rhodactis* and *Ricordea*; heads are mushrooms, `polyps` the cm^2 of their discs.
+    pub mushrooms: [MatCoralTelemetry; 3],
 }
 
 #[derive(Clone, Debug)]
@@ -69,7 +71,7 @@ pub struct ReefWorld {
     pub fishes: FishState,
     /// Colonies of stony corals.
     pub corals: CoralState,
-    /// Corals that grow as mats: pulsing *Xenia*, *Briareum* and *Zoanthus*.
+    /// Corals that grow as mats: pulsing *Xenia*, *Briareum*, *Zoanthus* and mushrooms.
     pub mat_corals: MatCoralState,
     /// Live granular sand surface (bed load, creep, avalanches, digging, wall layers).
     pub sand: SandSurface,
@@ -781,6 +783,12 @@ impl ReefWorld {
             xenia: self.mat_corals.telemetry(MatSpecies::Xenia, &self.baked),
             briareum: self.mat_corals.telemetry(MatSpecies::Briareum, &self.baked),
             zoanthus: self.mat_corals.telemetry(MatSpecies::Zoanthus, &self.baked),
+            mushrooms: [
+                MatSpecies::Discosoma,
+                MatSpecies::Rhodactis,
+                MatSpecies::Ricordea,
+            ]
+            .map(|s| self.mat_corals.telemetry(s, &self.baked)),
         }
     }
 }

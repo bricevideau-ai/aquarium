@@ -1,6 +1,7 @@
 //! Mat corals: atoms and charge kept; *Xenia*, a mat that spreads over the rock without touching the
 //! calcium, and what slows its beat and starves it; *Briareum*, a crust that creeps outwards and needs
-//! alkalinity for the lime in it; *Zoanthus*, single polyps that bud next to each other.
+//! alkalinity for the lime in it; *Zoanthus*, single polyps that bud next to each other;
+//! the mushrooms *Discosoma*, *Rhodactis* and *Ricordea*, which split or leave pieces of their foot.
 
 use reef_core::coral::ReefSite;
 use reef_core::mat_coral::MatSpecies;
@@ -230,6 +231,89 @@ fn zoanthus_buds_polyp_by_polyp_into_a_mat() {
     assert!(w.mat_corals.heads.is_empty());
 }
 
+/// Area of the discs (cm^2) and number of mushrooms after `days` in good water, from one.
+fn mushrooms(species: MatSpecies, days: usize) -> (ReefWorld, f32, usize) {
+    let mut w = fast_world();
+    w.set_mat_coral(species, 1);
+    set(&mut w, SP_NO3, 0.05);
+    set(&mut w, SP_PO4, 0.001);
+    set(&mut w, SP_DOC, 0.1);
+    live(&mut w, days, 0.02);
+    let t = w.mat_corals.telemetry(species, &w.baked);
+    assert!(
+        t.died == 0 && t.condition > 0.8 && t.symbionts > 0.8,
+        "{species:?} {t:?}"
+    );
+    (w, t.polyps, t.heads)
+}
+
+#[test]
+fn mushrooms_split_or_leave_pieces_of_their_foot() {
+    let smallest = |w: &ReefWorld| {
+        let sizes = w.mat_corals.heads.iter().map(|h| 2.0 * h.crown_m());
+        sizes.fold(f32::MAX, f32::min)
+    };
+    for species in [MatSpecies::Rhodactis, MatSpecies::Ricordea] {
+        let (w, area, heads) = mushrooms(species, 150);
+        let from = species.traits().divides_at[0].min(25.0);
+        let doubling = 150.0 * 2.0_f32.ln() / (area / from).ln();
+        println!("{species:?}: {heads}, {area} cm2, doubles in {doubling} days");
+        assert!((35.0..90.0).contains(&doubling), "{doubling} days");
+        // Halves, not crumbs
+        assert!(heads >= 3 && smallest(&w) > 0.022, "{}", smallest(&w));
+    }
+    let (w, area, heads) = mushrooms(MatSpecies::Discosoma, 150);
+    println!("Discosoma: {heads}, {area} cm2, smallest {}", smallest(&w));
+    assert!(heads >= 4, "{heads} Discosoma");
+    let widest = w.mat_corals.heads.iter().map(|h| 2.0 * h.crown_m());
+    let widest = widest.fold(0.0, f32::max);
+    // Rarely over 5 cm across, and its young start small
+    assert!((0.036..0.056).contains(&widest), "{widest}");
+    assert!(smallest(&w) < 0.025, "{}", smallest(&w));
+}
+
+#[test]
+fn mushrooms_like_half_shade_and_bleach_in_glare() {
+    let mut w = fast_world();
+    let par = |w: &ReefWorld, k: usize| {
+        let d = w.light.bulk_dims;
+        let (x, y, z) = d.world_to_clamped_cell(w.mat_corals.heads[k].top());
+        w.light.bulk_peak_par[d.idx(x, y, z)]
+    };
+    w.set_mat_coral(MatSpecies::Discosoma, 2);
+    let brightest = w.light.bulk_peak_par.iter().fold(0.0_f32, |a, b| a.max(*b));
+    for k in 0..2 {
+        let here = par(&w, k);
+        assert!((15.0..170.0).contains(&here) && here < 0.6 * brightest);
+    }
+    set(&mut w, SP_NO3, 0.05);
+    set(&mut w, SP_PO4, 0.001);
+    w.light.bulk_peak_par.fill(400.0);
+    live(&mut w, 25, 0.02);
+    let burnt = w
+        .mat_corals
+        .telemetry(MatSpecies::Discosoma, &w.baked)
+        .symbionts;
+    w.set_mat_coral(MatSpecies::Discosoma, 0);
+    w.set_mat_coral(MatSpecies::Rhodactis, 2);
+    live(&mut w, 25, 0.02);
+    let hardy = w
+        .mat_corals
+        .telemetry(MatSpecies::Rhodactis, &w.baked)
+        .symbionts;
+    assert!(burnt < 0.7 && hardy > burnt + 0.15, "{burnt} {hardy}");
+}
+
+#[test]
+fn a_mushroom_draws_together_by_night_and_shuts_when_touched() {
+    let mut w = fast_world();
+    w.set_mat_coral(MatSpecies::Ricordea, 1);
+    let h = &w.mat_corals.heads[0];
+    assert!(h.reaching(3.0, 1.0, 1.0) > 0.99);
+    assert!((h.reaching(3.0, 0.0, 1.0) - 0.60).abs() < 0.01);
+    assert_eq!(h.reaching(3.0, 1.0, 0.0), 0.0);
+}
+
 #[test]
 fn a_zoanthus_garden_mixes_forms_and_comes_out_whole() {
     let mut w = fast_world();
@@ -339,4 +423,19 @@ fn it_is_saved_makes_way_for_stony_corals_and_is_taken_out() {
     w.set_mat_coral(MatSpecies::Xenia, 0);
     assert!((w.mat_corals.exported.n - out - held).abs() < 1e-15);
     assert!(w.mat_corals.heads.is_empty() && w.mat_corals.blocked.is_empty());
+}
+
+#[test]
+fn every_head_in_a_full_tank_can_be_told_from_the_others() {
+    // The viewer finds heads by their seed
+    let mut w = fast_world();
+    for species in MatSpecies::ALL {
+        w.set_mat_coral(species, species.traits().most_fragments);
+    }
+    let mut seeds: Vec<u32> = w.mat_corals.heads.iter().map(|h| h.seed).collect();
+    assert!(seeds.len() > 35, "{}", seeds.len());
+    let all = seeds.len();
+    seeds.sort();
+    seeds.dedup();
+    assert_eq!(seeds.len(), all);
 }

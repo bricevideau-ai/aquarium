@@ -1,13 +1,15 @@
 //! Corals that spread as a mat of heads or crust with polyps on top: *Xenia umbellata*, a soft
 //! coral whose polyps open and close all day long ("pulsing Xenia"), *Briareum violaceum*, a
 //! purple crust under a lawn of long polyps, and *Zoanthus sansibaricus*, a mat of button polyps
-//! (not a soft coral but a zoantharian, which grows the same way).
+//! (not a soft coral but a zoantharian, which grows the same way). Mushroom corals (corallimorphs) too:
+//! *Discosoma nummiforme*, *Rhodactis indosinensis* and *Ricordea florida*.
 //!
 //! A head ([`Head`]) is a fleshy stalk with a crown of polyps; one that has grown large divides,
 //! and the new head settles next to it, so that a fragment becomes a mat that creeps over the rock
 //! and up the back glass. A "head" of a crust ([`Form::Crust`]) is a pad of it as wide as a coin,
 //! and the pads close up into one skin. A "head" of *Zoanthus* is a single large polyp on its own
-//! piece of that skin, which buds a small one next to it. Heads of all species share the room and the light. What sets
+//! piece of that skin, which buds a small one next to it. A "head" of a mushroom is one broad disc on
+//! a short column ([`Form::Disc`]), whose `polyps` are square centimetres of disc. Heads of all species share the room and the light. What sets
 //! a species apart is in its [`Traits`]. Every step a head
 //! - photosynthesizes (its symbiotic algae) and breathes, in the light its neighbours leave it,
 //! - takes up dissolved organic carbon, ammonium, nitrate and phosphate, and a few particles,
@@ -45,6 +47,19 @@
 //!   their need as food; 9 mg C per polyp in *Z. sociatus* (Mar. Freshw. Res. 42, 1991);
 //! - small colonies in aquaria double in one to two months (aquarium guides, no measurement).
 //!
+//! Sources for the mushrooms (no rates per area have been found for any corallimorph):
+//! - *Rhodactis indosinensis* in Taiwan: discs of 4 to 5 cm on average; of the polyps seen
+//!   multiplying, 74% split in two, all over 5 cm and mostly 6 to 7 cm across, and 23% budded a small
+//!   one off at the foot (Chen et al. 1995, Zool. Stud. 34); a relative covered 25% more of a reef in
+//!   half a year (Lakshadweep, researchsquare rs-244068); *R. howesii* closes over its prey in 10 to
+//!   45 s (Hamner & Dunn 1980);
+//! - *Discosoma nummiforme*: discs rarely over 5 cm; at 31.5 C the yield of its algae halves (Hoadley
+//!   et al. 2016). Members of the genus leave pieces of their foot behind (*D. neglecta*), and
+//!   *D. unguja* suffers in strong light and moves into the shade (Kuguru et al. 2008, 2010);
+//! - *Ricordea florida*: discs up to ~8 cm with hundreds of beads and one or several mouths (den
+//!   Hartog 1980); does best at 40 to 60 umol/m^2/s and holds out from 22 to 31 C (Auburn
+//!   University thesis 10415/7063); splits every one to two months in a good tank (aquarists).
+//!
 //! Constants marked "assumed" have no measurement behind them.
 
 use reef_kernels::chem::{
@@ -73,6 +88,9 @@ pub enum Form {
     /// A pad of a thin crust with polyps all over: `stalk_radius_m` is its radius, `stalk_m` how
     /// thick it is.
     Crust,
+    /// One disc with a mouth in the middle on a short column. `polyps` is its area in cm^2, and
+    /// `crown` the radius of the disc relative to the column's.
+    Disc,
 }
 
 /// Needles of calcite (sclerites) in the flesh.
@@ -143,6 +161,10 @@ pub struct Traits {
     pub lift_m: f32,
     /// Chance per day that a head of full size loses a piece that takes hold elsewhere.
     pub loose_per_day: f32,
+    /// Chance per day that a head large enough to divide does so, if there is room.
+    pub divides_per_day: f32,
+    /// Midday light above which it bleaches, and which it avoids when it settles (`umol/m^2/s`).
+    pub glare_par: f32,
     /// It does not settle where less light than this arrives at midday (`umol/m^2/s`).
     pub dim_par: f32,
 }
@@ -154,7 +176,7 @@ pub struct Hides {
     /// How far they come out by condition.
     pub by_condition: &'static [(f32, f32)],
     pub sheds: Option<Sheds>,
-    /// How far they stay open at night.
+    /// How far they stay out in the dark, relative to the day.
     pub by_night: f32,
     /// Animals closer than this to the polyps make them hide (m).
     pub shy_m: f32,
@@ -251,6 +273,8 @@ const XENIA: Traits = Traits {
     packs: false,
     lift_m: 0.0,
     loose_per_day: 0.004,
+    divides_per_day: f32::INFINITY,
+    glare_par: f32::INFINITY,
     dim_par: 45.0,
 };
 
@@ -321,6 +345,8 @@ const BRIAREUM: Traits = Traits {
     packs: false,
     lift_m: 0.0,
     loose_per_day: 0.0005,
+    divides_per_day: f32::INFINITY,
+    glare_par: f32::INFINITY,
     dim_par: 30.0,
 };
 
@@ -387,7 +413,114 @@ const ZOANTHUS: Traits = Traits {
     packs: true,
     lift_m: 0.0085,
     loose_per_day: 0.0001,
+    divides_per_day: f32::INFINITY,
+    glare_par: f32::INFINITY,
     dim_par: 35.0,
+};
+
+/// Shared by the mushrooms, all assumed: shade plants among the corals, thick flesh that grows slowly.
+const MUSHROOM: Traits = Traits {
+    name: "",
+    form: Form::Disc,
+    // A square centimetre of disc
+    polyp_area_m2: 1.0e-4,
+    pmax: 105.0 * MG_O2_H,
+    resp: 24.0 * MG_O2_H,
+    ik_ref: 80.0,
+    ik_range: [25.0, 160.0],
+    // 10 mg C/cm^2 of disc, the column included, C:N 7, C:P 160
+    tissue: Cnp {
+        c: 0.85,
+        n: 0.85 / 7.0,
+        p: 0.85 / 160.0,
+    },
+    budding_per_day: 0.020,
+    uptake: [
+        (0.012 * UMOL_CM2_H, 4.0e-3),
+        (0.010 * UMOL_CM2_H, 3.0e-3),
+        (0.0008 * UMOL_CM2_H, 0.8e-3),
+        (1.2e-7, 0.10),
+    ],
+    clearance: 1.0e-6,
+    hot_c: 30.5,
+    cold_c: 20.0,
+    pulse: None,
+    lime: None,
+    // It draws together by night, when touched and when it feels bad
+    hides: Some(Hides {
+        by_condition: &[(0.30, 0.0), (0.60, 0.45), (0.85, 1.0)],
+        sheds: None,
+        by_night: 0.60,
+        shy_m: 0.004,
+    }),
+    sized_at: 20.0,
+    // A disc of 20 cm^2 is 5 cm wide
+    stalk_radius_m: 0.0252 / 2.8,
+    stalk_m: 0.011,
+    crown: 2.8,
+    reach_m: 0.0,
+    divides_at: [10.0, 16.0],
+    most_polyps: 24.0,
+    daughter: 0.45,
+    fewest: 0.4,
+    piece: 1.5,
+    most_fragments: 8,
+    fragment: 1,
+    spacing_m: [0.024, 0.044],
+    packs: false,
+    lift_m: 0.0,
+    loose_per_day: 0.0003,
+    divides_per_day: 1.0 / 7.0,
+    glare_par: 250.0,
+    dim_par: 20.0,
+};
+
+/// *Discosoma nummiforme*; sources at the top of this file. It leaves bits of its foot behind that
+/// grow into new ones.
+const DISCOSOMA: Traits = Traits {
+    name: "Discosoma",
+    daughter: 0.12,
+    divides_per_day: 1.0 / 18.0,
+    spacing_m: [0.021, 0.040],
+    glare_par: 170.0,
+    dim_par: 15.0,
+    // It hardly eats
+    clearance: 4.0e-7,
+    ..MUSHROOM
+};
+
+/// *Rhodactis indosinensis*, the largest; sources at the top of this file. It splits in two and
+/// catches the most food.
+const RHODACTIS: Traits = Traits {
+    name: "Rhodactis",
+    budding_per_day: 0.025,
+    clearance: 3.0e-6,
+    // One was photographed wide open at night
+    hides: Some(Hides {
+        by_condition: &[(0.30, 0.0), (0.60, 0.45), (0.85, 1.0)],
+        sheds: None,
+        by_night: 0.90,
+        shy_m: 0.004,
+    }),
+    divides_at: [21.0, 36.0],
+    most_polyps: 55.0,
+    spacing_m: [0.030, 0.055],
+    glare_par: 350.0,
+    dim_par: 25.0,
+    ..MUSHROOM
+};
+
+/// *Ricordea florida*; sources at the top of this file.
+const RICORDEA: Traits = Traits {
+    name: "Ricordea",
+    budding_per_day: 0.018,
+    clearance: 1.5e-6,
+    hot_c: 31.0,
+    cold_c: 22.0,
+    divides_at: [11.0, 24.0],
+    most_polyps: 36.0,
+    glare_par: 250.0,
+    ..MUSHROOM
 };
 
 /// The corals that grow this way. Append new ones: saves hold the number.
@@ -396,13 +529,19 @@ pub enum MatSpecies {
     Xenia,
     Briareum,
     Zoanthus,
+    Discosoma,
+    Rhodactis,
+    Ricordea,
 }
 
 impl MatSpecies {
-    pub const ALL: [MatSpecies; 3] = [
+    pub const ALL: [MatSpecies; 6] = [
         MatSpecies::Xenia,
         MatSpecies::Briareum,
         MatSpecies::Zoanthus,
+        MatSpecies::Discosoma,
+        MatSpecies::Rhodactis,
+        MatSpecies::Ricordea,
     ];
 
     pub const fn traits(self) -> &'static Traits {
@@ -410,6 +549,9 @@ impl MatSpecies {
             MatSpecies::Xenia => &XENIA,
             MatSpecies::Briareum => &BRIAREUM,
             MatSpecies::Zoanthus => &ZOANTHUS,
+            MatSpecies::Discosoma => &DISCOSOMA,
+            MatSpecies::Rhodactis => &RHODACTIS,
+            MatSpecies::Ricordea => &RICORDEA,
         }
     }
 }
@@ -430,6 +572,8 @@ const ABSORBED: f64 = 0.70;
 /// Bleaching (`1/day` per C) and recovery.
 const BLEACH_PER_C: f32 = 0.06;
 const RECOVERY_DAYS: f32 = 15.0;
+/// Bleaching in twice the light a species bears (`1/day`).
+const BLEACH_BY_GLARE: f32 = 0.05;
 /// No species may have more fragments than this in the tank.
 const FRAGMENTS: usize = 8;
 /// How far apart, at the least, the polyps of a garden are sprinkled (m).
@@ -451,6 +595,11 @@ pub struct MatCoralConfig {
     /// Pieces of *Zoanthus* put in from now on are a garden: single polyps of different colour forms
     /// sprinkled over one place, that grow into each other. Otherwise a piece is of one form.
     pub zoanthus_mixed: bool,
+    /// Mushrooms put in at the start: *Discosoma nummiforme*, *Rhodactis indosinensis* and *Ricordea
+    /// florida*.
+    pub discosoma: usize,
+    pub rhodactis: usize,
+    pub ricordea: usize,
     /// Polyps on each fragment of the others.
     pub polyps: f32,
 }
@@ -461,6 +610,9 @@ impl MatCoralConfig {
             MatSpecies::Xenia => &mut self.xenia,
             MatSpecies::Briareum => &mut self.briareum,
             MatSpecies::Zoanthus => &mut self.zoanthus,
+            MatSpecies::Discosoma => &mut self.discosoma,
+            MatSpecies::Rhodactis => &mut self.rhodactis,
+            MatSpecies::Ricordea => &mut self.ricordea,
         }
     }
 }
@@ -472,6 +624,9 @@ impl Default for MatCoralConfig {
             briareum: 0,
             zoanthus: 0,
             zoanthus_mixed: false,
+            discosoma: 0,
+            rhodactis: 0,
+            ricordea: 0,
             polyps: 25.0,
         }
     }
@@ -522,7 +677,9 @@ impl Head {
 
     pub fn stalk_radius_m(&self) -> f32 {
         let t = self.traits();
-        t.stalk_radius_m * (self.polyps / t.sized_at).powf(0.4)
+        // Discs grow in area, crowns get more crowded too
+        let by = if t.form == Form::Disc { 0.5 } else { 0.4 };
+        t.stalk_radius_m * (self.polyps / t.sized_at).powf(by)
     }
 
     /// Length of the stalk up to the crown (m).
@@ -531,6 +688,7 @@ impl Head {
         match t.form {
             Form::Stalk => t.stalk_m * (self.polyps / t.sized_at).powf(0.33),
             Form::Crust => t.stalk_m,
+            Form::Disc => t.stalk_m * (self.polyps / t.sized_at).sqrt(),
         }
     }
 
@@ -586,10 +744,15 @@ impl Head {
             let since = day.rem_euclid(t.every);
             (1.0 - rise(0.0, 1.0, since)).max(rise(t.shut, t.shut + t.reopens_in, since))
         });
-        feels
-            * shed
-            * (t.by_night + (1.0 - t.by_night) * rise(0.15, 0.35, light))
-            * rise(0.0, t.shy_m, animal_m)
+        let lit = t.by_night + (1.0 - t.by_night) * rise(0.15, 0.35, light);
+        feels * shed * lit * rise(0.0, t.shy_m, animal_m)
+    }
+
+    /// Mouths on a disc: a second one before it splits.
+    pub fn mouths(&self) -> usize {
+        let t = self.traits();
+        let splits = t.form == Form::Disc && t.daughter > 0.3;
+        1 + (splits && self.polyps > 0.85 * self.divides_at) as usize
     }
 
     /// Calcite in its flesh (`mol CaCO3`).
@@ -751,7 +914,7 @@ impl MatCoralState {
                         .map(|h| dist(h.anchor, q))
                         .fold(0.12, f32::min);
                     let front = q[2] / baked.field.tank.depth_z;
-                    ((ground.par(i) / 180.0).tanh() + 6.0 * near + 0.4 * front, i)
+                    (ground.likes(i, traits, 180.0) + 6.0 * near + 0.4 * front, i)
                 })
                 .filter(|&(_, i)| self.has_room(place(baked, i), traits))
                 .max_by(|a, b| a.0.total_cmp(&b.0));
@@ -761,7 +924,8 @@ impl MatCoralState {
             let polyps = config.polyps.max(5.0).min(traits.divides_at[0]);
             let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
             self.imported.add(tissue);
-            let line = (k + 4 * species as usize) as u32 + 1;
+            // Each fragment of each species has its own; those past the fourth were added later
+            let line = (k + 4 * species as usize + if k < 4 { 0 } else { 64 }) as u32 + 1;
             let seed = hash_u32(seed as u32 ^ line.wrapping_mul(0x51ab_3e17));
             let mut h = settle(species, baked, i, k as u8, polyps, tissue, seed);
             if traits.packs {
@@ -1064,7 +1228,8 @@ impl MatCoralState {
             add(SP_PO4, out.p);
             add(SP_TA, out.n - out.p);
 
-            let stress = BLEACH_PER_C * ((temp - t.hot_c).max(0.0) + (t.cold_c - temp).max(0.0));
+            let stress = BLEACH_PER_C * ((temp - t.hot_c).max(0.0) + (t.cold_c - temp).max(0.0))
+                + BLEACH_BY_GLARE * (peak / t.glare_par - 1.0).clamp(0.0, 1.5);
             let fed = (h.tissue.n / (t.tissue.n * area as f64)).clamp(0.3, 1.1) as f32;
             h.symbionts += (fed - h.symbionts) * (1.0 - (-days / RECOVERY_DAYS).exp())
                 - h.symbionts * stress * days;
@@ -1239,12 +1404,12 @@ impl MatCoralState {
             let luck = self.heads[k].random();
             let loose = full >= 1.0 && luck < t.loose_per_day * days;
             let h = &self.heads[k];
-            if !loose && h.polyps < h.divides_at {
+            if !loose && (h.polyps < h.divides_at || 1.0 - luck > t.divides_per_day * days) {
                 continue;
             }
             let (from, seed) = (h.anchor, h.rng);
             let chance = |i: usize| (hash_u32(seed ^ i as u32) >> 8) as f32 / (1u32 << 24) as f32;
-            let light = |i: usize| (ground.par(i) / 150.0).tanh();
+            let light = |i: usize| ground.likes(i, t, 150.0);
             let site = if t.packs {
                 let disc = h.disc();
                 (0..baked.patches.len())
@@ -1290,7 +1455,7 @@ impl MatCoralState {
             };
             let h = &mut self.heads[k];
             let share = if loose {
-                t.piece / h.polyps
+                (t.piece / h.polyps).min(0.5)
             } else {
                 t.daughter
             };
@@ -1372,6 +1537,13 @@ impl Ground<'_> {
         self.light.bulk_peak_par[c] * self.macroalga.canopy_light.get(c).unwrap_or(&1.0)
     }
 
+    /// How good the light over patch `i` is for a species, 0 to 1: the more the better, `enough` being
+    /// plenty, up to what it bears.
+    fn likes(&self, i: usize, t: &Traits, enough: f32) -> f32 {
+        let par = self.par(i);
+        (par / enough).tanh() / (1.0 + (par / (0.8 * t.glare_par)).powi(4))
+    }
+
     /// Rock or back glass with light and room for a head (other heads apart).
     fn suits(&self, i: usize, t: &Traits) -> bool {
         let (p, field) = (&self.baked.patches, &self.baked.field);
@@ -1418,6 +1590,7 @@ fn axis_on(n: [f32; 3], t: &Traits) -> [f32; 3] {
         // Up to the light
         Form::Crust if t.packs => normalize([n[0], n[1] + 0.35, n[2]]),
         Form::Crust => n,
+        Form::Disc => normalize([0.75 * n[0], 0.75 * n[1] + 0.45, 0.75 * n[2]]),
     }
 }
 
