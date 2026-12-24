@@ -35,7 +35,7 @@ const K_AGED_PER_S: f32 = 0.94 / (365.0 * 86_400.0);
 const AGED_ANOXIC_FACTOR: f32 = 0.1;
 /// Aged organic carbon in new live sand, `mol C` per `m^3` of bed (about 0.03% by weight). An
 /// assumption: it uses ~6 mmol O2/m^2/day, mid-range of the 3-15 measured in coarse carbonate
-/// sand (Rasheed et al. 2003), and lasts about a year.
+/// sand (Rasheed et al. 2004), and lasts about a year.
 const LIVE_SAND_ORGANIC_C: f32 = 36.0;
 /// Mixing of solids by burrowing animals relative to their mixing of porewater. At full density it
 /// gives ~20 cm^2/yr, the worldwide mean for marine sediments (Boudreau 1994).
@@ -70,7 +70,7 @@ pub struct DarcyFlowCache {
 }
 
 /// Kozeny-Carman permeability `k` (`m^2`) of natural carbonate sand. The effective diameter is
-/// `0.6 d50`, fitted to the two carbonate sands of Rasheed et al. (2003): 3.75e-10 m^2 at 0.83 mm
+/// `0.6 d50`, fitted to the two carbonate sands of Rasheed et al. (2004): 3.75e-10 m^2 at 0.83 mm
 /// and 1.37e-11 m^2 at 0.22 mm (this gives 3.0e-10 and 2.1e-11).
 #[inline]
 pub fn kozeny_carman_permeability(grain_diameter_mm: f32, porosity: f32) -> f32 {
@@ -737,7 +737,7 @@ mod tests {
 
     #[test]
     fn permeability_matches_measured_carbonate_sands() {
-        // Rasheed et al. 2003, table of permeability at porosity 0.42
+        // Rasheed et al. 2004, table of permeability at porosity 0.42
         for (grain_mm, measured) in [(0.829, 3.75e-10_f32), (0.221, 1.37e-11)] {
             let ratio = kozeny_carman_permeability(grain_mm, 0.42) / measured;
             assert!((0.6..1.7).contains(&ratio), "{grain_mm} mm: ratio {ratio}");
