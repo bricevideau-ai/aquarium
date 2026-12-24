@@ -129,8 +129,8 @@ pub fn swimmeret(i: usize) -> (V3, f32) {
     let k = i / 2;
     let s = 0.5 * (JOINTS[k] + JOINTS[k + 1]);
     (
-        [side * 0.45 * width(s), bottom(s) + 0.035, FRONT - s],
-        0.085 - 0.006 * k as f32,
+        [side * 0.45 * width(s), bottom(s) + 0.026, FRONT - s],
+        0.100 - 0.007 * k as f32,
     )
 }
 
@@ -587,15 +587,22 @@ pub fn shrimp_mesh(seed: u64) -> ProcMesh {
 
     for i in 0..10 {
         let (at, len) = swimmeret(i);
-        blade(
-            &mut m,
-            at,
-            add(at, [0.15 * at[0], -len, -0.012]),
-            0.017,
-            [1.0, 0.0, 0.3],
-            SWIM_BONES + i,
-            PART_SWIMMERET,
-        );
+        let side = at[0].signum();
+        // Two blades on each, the outer one turned to the side
+        for (out, short, flat) in [
+            (0.022, 1.0, [side * 0.7, 0.0, -0.7]),
+            (0.0, 0.85, [side, 0.0, 0.3]),
+        ] {
+            blade(
+                &mut m,
+                at,
+                add(at, [side * out, -len * short, -0.012]),
+                0.019,
+                flat,
+                SWIM_BONES + i,
+                PART_SWIMMERET,
+            );
+        }
     }
 
     // Eggs, packed around the swimmerets under the tail

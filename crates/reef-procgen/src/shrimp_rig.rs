@@ -22,6 +22,11 @@ const FIRST_FOOT: usize = LEGS - FEET;
 /// The dance, estimated from films: a bit more than one sway a second.
 const SWAYS_PER_S: f32 = 1.15;
 const SWAY: f32 = 0.13;
+/// Back and forth of the front limbs in the dance (by eye).
+const ROCKS_PER_S: f32 = 3.0;
+/// Beats of the swimmerets per second: 6-9 in a swimming *Palaemon vulgaris*; fewer when they fan.
+const BEATS_PER_S: f32 = 7.0;
+const FANS_PER_S: f32 = 1.4;
 
 /// What the animal is doing.
 #[derive(Clone, Copy, Debug)]
@@ -34,6 +39,10 @@ pub struct Drive {
     pub dancing: bool,
     /// Fans the eggs under its tail.
     pub brooding: bool,
+    /// Off the ground, driven by its swimmerets.
+    pub swimming: bool,
+    /// How far the tail is folded under the body in an escape, 0..1.
+    pub fold: f32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -125,6 +134,9 @@ pub struct Rig {
     lift: f32,
     dance: f32,
     sway_phase: f32,
+    /// How much it swims, 0..1.
+    swim: f32,
+    beat: f32,
     /// Whips sink to the ground.
     limp: bool,
     /// Points along each whip.
@@ -144,6 +156,8 @@ impl Rig {
             lift: 0.0,
             dance: 0.0,
             sway_phase: 0.0,
+            swim: 0.0,
+            beat: 0.0,
             limp: false,
             whips: [[[0.0; 3]; LINKS + 1]; WHIPS],
         }
@@ -158,7 +172,7 @@ impl Rig {
     /// distance (m) to the nearest solid thing.
     pub fn advance(&mut self, d: &Drive, ground: &dyn Fn(V3) -> f32, dt: f32) -> [[f32; 8]; BONES] {
         let len = d.length_m;
-        let jumped = length(sub(d.pos, self.last_pos)) > 0.5 * len;
+        let jumped = length(sub(d.pos, self.last_pos)) > if d.swimming { 4.0 } else { 0.5 } * len;
         let fresh = !self.known || jumped;
         self.known = true;
         self.time += dt;
@@ -174,6 +188,9 @@ impl Rig {
         self.last_pos = d.pos;
         let soft = |rate: f32| if fresh { 1.0 } else { 1.0 - (-rate * dt).exp() };
         self.up = normalize(lerp3(self.up, d.normal, soft(5.0)));
+        self.beat = (self.beat + TAU * lerp(FANS_PER_S, BEATS_PER_S, self.swim) * dt) % TAU;
+        let afloat = if d.swimming { 1.0 } else { 0.0 };
+        self.swim = lerp(self.swim, afloat, soft(8.0));
         let pace = length(self.velocity) / len;
         let dance = if d.dancing && pace < 0.02 { 1.0 } else { 0.0 };
         self.dance = lerp(self.dance, dance, soft(1.8));
@@ -190,6 +207,7 @@ impl Rig {
             .map(|i| dot(sub(self.feet[i].at, d.pos), up).clamp(-0.12 * len, 0.12 * len))
             .sum::<f32>()
             / FEET as f32;
+        let height = if d.swimming { 0.0 } else { height };
         self.lift = lerp(self.lift, height, soft(6.0));
 
         // The dance: the body sways and leans over planted feet, the head a little ahead of the
@@ -198,17 +216,19 @@ impl Rig {
         let sway = wide * self.sway_phase.sin();
         let breath = 0.006 * (t * 1.7).sin() + 0.008 * (t * 0.43).sin();
         let bob = 0.014 * wide * (2.0 * self.sway_phase).cos();
-        let waddle = (pace / 0.3).min(1.0) * 0.010 * (t * 9.0).sin();
+        let waddle = (1.0 - self.swim) * (pace / 0.3).min(1.0) * 0.010 * (t * 9.0).sin();
         let shift = [
             SWAY * sway + waddle + 0.006 * (t * 0.31).sin(),
             STAND + breath + bob - 0.012 * wide,
             0.008 * (t * 0.27).sin(),
         ];
+        // Rolled a little and tipped over by the folding tail
+        let fold = d.fold;
         let lean = mat_mul(
-            rot_z(-0.24 * sway),
+            rot_z(-0.24 * sway + 0.5 * fold),
             mat_mul(
                 rot_y(0.16 * wide * (self.sway_phase + 0.6).sin()),
-                rot_x(0.03 * (t * 0.37).sin()),
+                rot_x(0.03 * (t * 0.37).sin() + 0.7 * fold),
             ),
         );
         let body = Bone {
@@ -220,13 +240,16 @@ impl Rig {
         };
 
         let mut out = [body; BONES];
-        self.bend_tail(&mut out, wide, d.brooding, len);
+        self.bend_tail(&mut out, wide, d.brooding, fold, len);
+        if d.swimming {
+            self.tuck_feet(&body, len, soft(9.0));
+        }
         for i in 0..FEET {
             let k = i + FIRST_FOOT;
             let seg = plant_leg(&body, k, self.feet[i].at, up, len);
             out[LEG_BONES + 3 * k..LEG_BONES + 3 * k + 3].copy_from_slice(&seg);
         }
-        self.busy_limbs(&mut out, len);
+        self.busy_limbs(&mut out, wide, len);
         self.trail_whips(&mut out, wide, ground, dt, fresh, len);
         out.map(|b| b.packed())
     }
@@ -249,7 +272,7 @@ impl Rig {
             ),
         };
         let mut out = [body; BONES];
-        rig.bend_tail(&mut out, 0.0, false, len);
+        rig.bend_tail(&mut out, 0.0, false, 0.0, len);
         for i in 0..LEGS {
             let joints = leg_joints(i);
             let own = 1.7 * i as f32 + seed as f32;
@@ -267,6 +290,25 @@ impl Rig {
         }
         rig.trail_whips(&mut out, 0.0, ground, 0.0, true, len);
         out.map(|b| b.packed())
+    }
+
+    /// Legs drawn up under the body and trailing.
+    fn tuck_feet(&mut self, body: &Bone, len: f32, ease: f32) {
+        for i in 0..FEET {
+            let tip = leg_joints(i + FIRST_FOOT)[3];
+            let kick = 0.012 * (self.time * 5.0 + 1.3 * i as f32).sin();
+            let place = body.at([0.5 * tip[0], -0.155 + kick, tip[2] - 0.16], len);
+            // It must not lag behind a fast swimmer
+            let off = scale3(sub(self.feet[i].at, place), 1.0 - ease);
+            let short = (0.12 * len / length(off).max(1e-9)).min(1.0);
+            let at = add(place, scale3(off, short));
+            self.feet[i] = Foot {
+                at,
+                from: at,
+                to: at,
+                step: 1.0,
+            };
+        }
     }
 
     fn walk(&mut self, d: &Drive, stand: M3, ground: &dyn Fn(V3) -> f32, dt: f32, fresh: bool) {
@@ -330,6 +372,9 @@ impl Rig {
                 };
                 continue;
             }
+            if d.swimming {
+                continue;
+            }
             let foot = self.feet[i];
             if foot.step < 1.0 {
                 let step = (foot.step + dt / 0.17).min(1.0);
@@ -355,14 +400,16 @@ impl Rig {
     }
 
     /// The hump of the tail, and the swimmerets under it.
-    fn bend_tail(&self, out: &mut [Bone; BONES], wide: f32, brooding: bool, len: f32) {
+    fn bend_tail(&self, out: &mut [Bone; BONES], wide: f32, brooding: bool, fold: f32, len: f32) {
         let t = self.time;
-        let curl = 1.0 + 0.10 * (t * 0.33).sin() + if brooding { 0.08 } else { 0.0 };
+        // Held out straight in the water
+        let curl =
+            1.0 - 0.55 * self.swim + 0.10 * (t * 0.33).sin() + if brooding { 0.08 } else { 0.0 };
         const BEND: [f32; TAIL_BONES] = [0.10, 0.02, -0.26, -0.30, -0.16, 0.02, 0.22];
         for k in 1..=TAIL_BONES {
             // The tail lags behind the sway
             let swing = -0.045 * wide * (self.sway_phase - 0.35 * k as f32).sin();
-            let r = mat_mul(rot_y(swing), rot_x(BEND[k - 1] * curl));
+            let r = mat_mul(rot_y(swing), rot_x(lerp(BEND[k - 1] * curl, -0.52, fold)));
             out[k] = out[k - 1].bent(r, tail_joint(k), len);
         }
         // They beat in a wave from the back forwards, to fan the eggs or now and then
@@ -371,14 +418,16 @@ impl Rig {
         let fan = (0.7 * idle + pace + if brooding { 0.6 } else { 0.0 }).min(1.0);
         for i in 0..10 {
             let k = i / 2;
-            let beat = (t * 9.0 + 0.9 * k as f32).sin();
-            let r = rot_x(0.25 + fan * (0.12 + 0.42 * beat));
+            let beat = (self.beat + 1.1 * k as f32).sin();
+            // Folded back at rest
+            let rest = lerp(0.55 - 0.18 * fan, 0.12, self.swim);
+            let r = rot_x(rest + fan * lerp(0.42, 0.72, self.swim) * beat);
             out[SWIM_BONES + i] = out[k + 1].bent(r, swimmeret(i).0, len);
         }
     }
 
     /// Claws pick and wipe, maxillipeds comb.
-    fn busy_limbs(&self, out: &mut [Bone; BONES], len: f32) {
+    fn busy_limbs(&self, out: &mut [Bone; BONES], wide: f32, len: f32) {
         let t = self.time;
         let body = out[0];
         let mut chain = |first: usize, joints: &[V3], turns: &[M3]| {
@@ -405,11 +454,13 @@ impl Rig {
         }
         for i in 0..2 {
             let own = t * 1.1 + 2.3 * i as f32;
+            // A dancer also rocks its pale front limbs back and forth, fast
+            let rock = TAU * ROCKS_PER_S * t + PI * i as f32;
             let side = if i == 0 { 1.0 } else { -1.0 };
             let turns = [
                 mat_mul(
                     rot_y(side * 0.07 * own.sin()),
-                    rot_x(0.08 * (own * 1.7).sin()),
+                    rot_x(0.08 * (own * 1.7).sin() + 0.30 * wide * rock.sin()),
                 ),
                 rot_x(0.16 * (own * 1.7 + 0.7).sin()),
             ];
@@ -446,6 +497,8 @@ impl Rig {
                 _ => [0.060 * side, 0.020, -0.035],
             };
             let old = self.whips[i];
+            // Swept back by the swim
+            let bow = scale3(bow, 1.0 + 0.8 * self.swim);
             let mut at = body.at(base, len);
             let mut before = mat_vec(body.turn, way);
             self.whips[i][0] = at;
@@ -571,6 +624,8 @@ mod tests {
             length_m: 0.045,
             dancing,
             brooding: false,
+            swimming: false,
+            fold: 0.0,
         }
     }
 

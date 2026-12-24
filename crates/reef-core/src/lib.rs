@@ -15,6 +15,7 @@ pub mod mat_coral;
 pub mod percolation;
 pub mod sandbed;
 pub mod shrimp;
+pub mod shrimp_swim;
 pub mod snail_life;
 pub mod snapshot;
 pub mod thermal;

@@ -217,20 +217,97 @@ fn the_viewer_walks_them_smoothly_over_the_ground() {
     w.step_days(0.1);
     // They must walk in a tank fresh from a save, too
     let mut w = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
-    let mut moved = 0.0;
-    for _ in 0..60 * 120 {
+    let (mut moved, mut swam) = (0.0, 0.0);
+    let mut left: Vec<_> = w.shrimps.shrimps.iter().map(|s| s.pos).collect();
+    for _ in 0..60 * 600 {
         let before: Vec<[f32; 3]> = w.shrimps.shrimps.iter().map(|s| s.pos).collect();
         w.advance_snails_visual(1.0 / 60.0);
-        for (s, b) in w.shrimps.shrimps.iter().zip(before) {
+        for (k, (s, b)) in w.shrimps.shrimps.iter().zip(before).enumerate() {
             let d = (0..3)
                 .map(|k| (s.pos[k] - b[k]).powi(2))
                 .sum::<f32>()
                 .sqrt();
-            assert!(d < 0.001, "jumped {d} m");
+            // A walk, or a swim of at most two body lengths per second
+            let most = if s.swim.is_some() { 0.0025 } else { 0.0015 };
+            assert!(d < most, "jumped {d} m");
+            if s.swim.is_some() {
+                swam += d;
+                clear_of_rock(&w, k, left[k]);
+            } else {
+                left[k] = s.pos;
+            }
             moved += d;
             let across: f32 = (0..3).map(|k| s.normal[k] * s.heading[k]).sum();
             assert!(across.abs() < 1e-3);
         }
     }
     assert!(moved > 0.05, "hardly moved: {moved} m");
+    assert!(swam > 0.05, "hardly swam: {swam} m");
+}
+
+/// In the water it keeps off the rock, save where it leaves and lands.
+fn clear_of_rock(w: &ReefWorld, k: usize, start: [f32; 3]) {
+    let s = &w.shrimps.shrimps[k];
+    let p = &w.baked.patches;
+    let i = s.patch_idx;
+    let end = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+    let gap = |q: [f32; 3]| {
+        (0..3)
+            .map(|k| (q[k] - s.pos[k]).powi(2))
+            .sum::<f32>()
+            .sqrt()
+    };
+    if gap(start).min(gap(end)) > 0.015 {
+        let room = w.baked.field.eval_rock_sdf(s.pos);
+        assert!(room > 0.004, "shrimp {k} swam {room} m from the rock");
+    }
+}
+
+#[test]
+fn a_frightened_shrimp_flicks_away_and_lands() {
+    let mut w = tank([2, 2, 2]);
+    w.step_days(0.1);
+    w.advance_snails_visual(0.01);
+    for k in 0..6 {
+        let start = w.shrimps.shrimps[k].pos;
+        let ahead = w.shrimps.shrimps[k].heading;
+        let fright = std::array::from_fn(|i| start[i] + 0.03 * ahead[i]);
+        w.shrimps.startle(k, &w.baked, fright);
+        let mut fold: f32 = 0.0;
+        for _ in 0..12 {
+            w.advance_snails_visual(1.0 / 60.0);
+            let swim = w.shrimps.shrimps[k].swim.as_ref().expect("in the water");
+            fold = fold.max(swim.fold());
+        }
+        assert!(fold > 0.9);
+        // Saved in the middle of it, it still finds its feet
+        if k == 0 {
+            w = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
+        }
+        let mut landed = false;
+        for _ in 0..60 * 20 {
+            w.advance_snails_visual(1.0 / 60.0);
+            landed |= w.shrimps.shrimps[k].swim.is_none();
+            if !landed {
+                clear_of_rock(&w, k, start);
+            }
+        }
+        assert!(landed, "shrimp {k} never landed");
+    }
+}
+
+#[test]
+fn an_urchin_that_comes_too_close_startles_a_shrimp() {
+    let mut w = tank([1, 0, 0]);
+    w.step_days(0.1);
+    w.set_urchins(1);
+    w.advance_snails_visual(0.01);
+    let mut flicked = false;
+    for _ in 0..60 * 10 {
+        w.urchins.urchins[0].pos = w.shrimps.shrimps[0].pos;
+        w.advance_snails_visual(1.0 / 60.0);
+        let swim = w.shrimps.shrimps[0].swim.as_ref();
+        flicked |= swim.is_some_and(|s| s.flicking());
+    }
+    assert!(flicked);
 }

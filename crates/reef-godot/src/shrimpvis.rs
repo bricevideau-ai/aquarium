@@ -79,7 +79,9 @@ impl Troupe {
                 normal: s.normal,
                 heading: s.heading,
                 length_m: s.length_m,
-                dancing: in_bout(rig.time, dance_share(s, light)),
+                swimming: s.swim.is_some(),
+                fold: s.swim.as_ref().map_or(0.0, |w| w.fold()),
+                dancing: s.swim.is_none() && in_bout(rig.time, dance_share(s, light)),
                 brooding: s.clutch.is_some(),
             };
             let bones = rig.advance(&drive, &ground, dt.clamp(0.0, 0.08));
@@ -116,6 +118,8 @@ impl Troupe {
                 length_m: r.length_m,
                 dancing: false,
                 brooding: false,
+                swimming: false,
+                fold: 0.0,
             };
             let mut d = VarDictionary::new();
             d.set("bones", &packed(&Rig::fallen(&drive, i as u32, &ground)));
@@ -157,9 +161,15 @@ impl ShrimpPuppet {
         length: f32,
         dancing: bool,
         brooding: bool,
+        fold: f32,
         dt: f32,
     ) -> PackedVector4Array {
-        let drive = drive(pos, heading, length, dancing, brooding);
+        // Held off the floor, it swims
+        let drive = Drive {
+            swimming: pos.y > 0.0,
+            fold,
+            ..drive(pos, heading, length, dancing, brooding)
+        };
         packed(&self.rig.advance(&drive, &|p| p[1], dt))
     }
 
@@ -179,6 +189,8 @@ fn drive(pos: Vector3, heading: Vector3, length_m: f32, dancing: bool, brooding:
         length_m,
         dancing,
         brooding,
+        swimming: false,
+        fold: 0.0,
     }
 }
 

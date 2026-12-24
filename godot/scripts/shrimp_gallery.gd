@@ -6,7 +6,7 @@ extends Node3D
 ##   --view <0..4>        0 = all, 1..3 = one species, 4 = shed shell
 ##   --angle <deg>        turn the camera around the subject
 ##   --height <deg>       lift the camera
-##   --dance, --walk      what they do
+##   --dance, --walk, --swim, --flick   what they do (the camera follows a swimmer)
 ##   --eggs               they carry eggs
 
 const LENGTHS: Array[float] = [0.050, 0.045, 0.040]
@@ -18,6 +18,10 @@ var _frame := 0
 var _view := 0
 var _dance := false
 var _walk := false
+var _swim := false
+var _flick := false
+var _cam: Camera3D
+var _off := Vector3.ZERO
 var _eggs := false
 var _angle := 60.0
 var _height := 22.0
@@ -43,6 +47,10 @@ func _ready() -> void:
 				_dance = true
 			"--walk":
 				_walk = true
+			"--swim":
+				_swim = true
+			"--flick":
+				_flick = true
 			"--eggs":
 				_eggs = true
 
@@ -102,6 +110,7 @@ func _ready() -> void:
 			_pose(k, 1.0 / 30.0, 0.0)
 
 	var cam := Camera3D.new()
+	_cam = cam
 	cam.fov = 28
 	cam.near = 0.005
 	add_child(cam)
@@ -111,24 +120,40 @@ func _ready() -> void:
 		target = _place(_view - 1) + Vector3(0, 0.007, 0.004)
 		away = 0.115
 	var dir := Vector3(0, 0, 1).rotated(Vector3.RIGHT, -deg_to_rad(_height)).rotated(Vector3.UP, deg_to_rad(_angle))
+	if _flick:
+		away *= 3.2
+		target += Vector3(0, 0.03, -0.045)
 	cam.look_at_from_position(target + dir * away, target)
+	_off = cam.position - target
 
 func _place(k: int) -> Vector3:
 	return Vector3((k - 1) * 0.075, 0, 0)
 
 func _pose(k: int, dt: float, walked: float) -> void:
 	var at := _place(k) + Vector3(0, 0, walked * LENGTHS[k])
+	var fold := 0.0
+	if _swim:
+		at.y = 0.03
+	if _flick:
+		# Once a second and a half, as in the tank
+		var t := maxf(fmod(_frame / 30.0, 1.5) - 0.5, 0.0)
+		var gone := 0.12 * (1.0 - exp(-t / 0.10))
+		at += Vector3(0, 0.6, -0.8) * gone
+		fold = minf(t / 0.035, 1.0) * (1.0 - smoothstep(0.06, 0.22, t))
 	var bones: PackedVector4Array
 	if _view == 4:
 		bones = ShrimpPuppet.fallen(at, Vector3(0, 0, 1), LENGTHS[k], k)
 	else:
-		bones = _puppets[k].pose(at, Vector3(0, 0, 1), LENGTHS[k], _dance, _eggs, dt)
+		bones = _puppets[k].pose(at, Vector3(0, 0, 1), LENGTHS[k], _dance, _eggs, fold, dt)
 	(_bodies[k].material_override as ShaderMaterial).set_shader_parameter("bones", bones)
 
 func _process(delta: float) -> void:
 	var dt := 1.0 / 30.0 if _film != "" or _shot != "" else delta
 	for k in 3:
-		_pose(k, dt, 0.35 * _frame * dt if _walk else 0.0)
+		_pose(k, dt, (1.7 if _swim else 0.35) * _frame * dt if _walk or _swim else 0.0)
+	if _swim:
+		var k := clampi(_view - 1, 0, 2)
+		_cam.position = _place(k) + _off + Vector3(0, 0.03, 1.7 * _frame * dt * LENGTHS[k])
 	_frame += 1
 	if _shot != "" and _frame == 12:
 		get_viewport().get_texture().get_image().save_png(_shot)

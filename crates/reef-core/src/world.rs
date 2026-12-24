@@ -360,8 +360,13 @@ impl ReefWorld {
             &self.baked,
             &[&self.corals.blocked, &self.mat_corals.blocked],
         );
-        self.shrimps
-            .advance_visual(&self.baked, &self.ecology, light_mult, dt_real_s);
+        self.shrimps.advance_visual(
+            &self.baked,
+            &self.ecology,
+            light_mult,
+            &self.urchins.urchins,
+            dt_real_s,
+        );
     }
 
     /// Advance decoupled slow simulation (thermal, Jaubert percolation/chemistry, CCA, and Phase 3 ecology).

@@ -38,7 +38,8 @@ use crate::chemistry::BulkChemState;
 use crate::ecology::{leave_waste, EcologyState, SnailSpecies};
 use crate::light::LightFieldCache;
 use crate::macroalga::{Cnp, MacroalgaState};
-use crate::urchin::{cross, dist, normalize, tangent};
+use crate::shrimp_swim::{Swim, Water};
+use crate::urchin::{cross, dist, normalize, tangent, Urchin};
 
 /// Fresh mass (g) = `MASS_A * L^3`, L in cm from the eyes to the end of the tail (assumed, usual for
 /// slender shrimps).
@@ -115,6 +116,13 @@ const TRIPS_PER_HOUR: f32 = 6.0;
 const TRIP_M: f32 = 0.22;
 const WALK_LENGTHS_S: f32 = 0.35;
 const TURN_RAD_S: f32 = 2.2;
+/// It may swim to a place this far off (m), this often if it could walk straight there and if it
+/// would have to walk round (assumed).
+const SWIM_FROM_M: f32 = 0.06;
+const SWIM_ALONG: f32 = 0.3;
+const SWIM_ROUND: f32 = 0.85;
+/// How soon it flicks away from something that scares it (1/s, assumed).
+const FRIGHTS_PER_S: f32 = 2.0;
 /// Light (PAR) below which a patch counts as a hideout.
 const DARK_PAR: f32 = 25.0;
 
@@ -241,6 +249,9 @@ pub struct Shrimp {
     pub route: Vec<u32>,
     /// Seconds it still stays where it is.
     pub pause_s: f32,
+    /// Set while the viewer has it swimming. Then `patch_idx` is where it will land.
+    #[serde(skip)]
+    pub swim: Option<Swim>,
     /// Times the simulation itself has moved it (rather than the viewer).
     walks: u32,
     rng: u32,
@@ -379,6 +390,9 @@ pub struct ShrimpState {
     /// Derived from the geometry and the corals; empty until needed.
     #[serde(skip)]
     walkable: Vec<bool>,
+    /// Ground that corals stand on, found with `walkable`.
+    #[serde(skip)]
+    corals: Vec<[f32; 3]>,
 }
 
 /// The parts of the tank a shrimp lives on and gives back to.
@@ -447,6 +461,7 @@ impl ShrimpState {
                 heading: [0.0, 0.0, 1.0],
                 route: Vec::new(),
                 pause_s: 5.0,
+                swim: None,
                 walks: 0,
                 rng,
             };
@@ -500,6 +515,10 @@ impl ShrimpState {
             return;
         }
         self.refresh_walkable(baked);
+        self.corals = (0..baked.patches.len())
+            .filter(|&i| blocked.iter().any(|b| b.get(i) == Some(&true)))
+            .map(|i| at(baked, i))
+            .collect();
         for b in blocked {
             for (w, taken) in self.walkable.iter_mut().zip(b.iter()) {
                 *w &= !taken;
@@ -790,6 +809,9 @@ impl ShrimpState {
             return;
         }
         // It ends the step at rest if it is mostly resting
+        if s.swim.take().is_some() || (s.route.is_empty() && adrift(s, tank.baked)) {
+            s.stand_on(s.patch_idx, tank.baked);
+        }
         let outings = TRIPS_PER_HOUR * dt_s / 3600.0;
         let n = outings.clamp(1.0, 24.0) as usize;
         for _ in 0..n {
@@ -1036,6 +1058,7 @@ impl ShrimpState {
         baked: &BakedAquascape,
         ecology: &EcologyState,
         light_mult: f32,
+        urchins: &[Urchin],
         dt_real_s: f32,
     ) {
         let dt = dt_real_s.clamp(0.0, 0.08);
@@ -1043,7 +1066,51 @@ impl ShrimpState {
             return;
         }
         let mut shrimps = std::mem::take(&mut self.shrimps);
+        let others: Vec<_> = shrimps.iter().map(|s| (s.species, s.pos)).collect();
+        let water = Water {
+            baked,
+            corals: &self.corals,
+        };
         for s in &mut shrimps {
+            if let Some(mut swim) = s.swim.take() {
+                let flicking = swim.flicking();
+                let len = s.length_m;
+                if swim.advance(&mut s.pos, &mut s.normal, &mut s.heading, len, dt) {
+                    s.swim = Some(swim);
+                } else if flicking {
+                    self.swim_down(s, &water);
+                } else {
+                    let p = &baked.patches;
+                    let i = s.patch_idx;
+                    s.normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+                    s.heading = tangent(s.normal, s.heading);
+                    s.pause_s = 2.0 + 6.0 * s.random();
+                }
+                continue;
+            }
+            if s.route.is_empty() && adrift(s, baked) {
+                // Saved on its way
+                self.swim_down(s, &water);
+                continue;
+            }
+            // Large animals and shrimps of another kind that come too close give it a fright
+            let strange = others.iter().filter(|o| o.0 != s.species);
+            let fright = urchins
+                .iter()
+                .filter(|u| dist(u.pos, s.pos) < 0.5 * u.diameter_m + 0.5 * s.length_m)
+                .map(|u| u.pos)
+                .chain(
+                    strange
+                        .filter(|o| dist(o.1, s.pos) < 0.4 * s.length_m)
+                        .map(|o| o.1),
+                )
+                .next();
+            if let Some(from) = fright {
+                if s.random() < 1.0 - (-FRIGHTS_PER_S * dt).exp() {
+                    startle(s, &water, from);
+                    continue;
+                }
+            }
             let Some(&next) = s.route.last() else {
                 s.pause_s -= dt;
                 if s.pause_s <= 0.0 {
@@ -1051,6 +1118,7 @@ impl ShrimpState {
                     // It rests at home, and picks about for a while elsewhere
                     let long = if s.route.is_empty() { 25.0 } else { 6.0 };
                     s.pause_s = long * (0.5 + 1.5 * s.random());
+                    self.maybe_swim(s, &water);
                 }
                 continue;
             };
@@ -1087,6 +1155,74 @@ impl ShrimpState {
         self.shrimps = shrimps;
     }
 
+    /// Give shrimp `k` a fright from `from`: it flicks away backwards.
+    pub fn startle(&mut self, k: usize, baked: &BakedAquascape, from: [f32; 3]) {
+        let corals = &self.corals;
+        if let Some(s) = self.shrimps.get_mut(k) {
+            startle(s, &Water { baked, corals }, from);
+        }
+    }
+
+    /// Swim instead of walking the route just found, mostly where that is a long way round.
+    fn maybe_swim(&self, s: &mut Shrimp, water: &Water) {
+        let Some(&goal) = s.route.first() else {
+            return;
+        };
+        let to = at(water.baked, goal as usize);
+        let gap = dist(s.pos, to);
+        if gap < SWIM_FROM_M || s.shell_is_soft() {
+            return;
+        }
+        let mut walk = 0.0;
+        let mut q = s.pos;
+        for &i in s.route.iter().rev() {
+            let next = at(water.baked, i as usize);
+            walk += dist(q, next);
+            q = next;
+        }
+        let keen = if walk > 1.6 * gap {
+            SWIM_ROUND
+        } else {
+            SWIM_ALONG
+        };
+        if s.random() > keen {
+            return;
+        }
+        let p = &water.baked.patches;
+        let i = goal as usize;
+        let landing = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+        if let Some(swim) = water.course(s.pos, s.normal, to, landing) {
+            s.route.clear();
+            s.patch_idx = i;
+            s.swim = Some(swim);
+        }
+    }
+
+    /// From open water to a place to stand: where it was bound, or else the nearest it can reach.
+    fn swim_down(&self, s: &mut Shrimp, water: &Water) {
+        let p = &water.baked.patches;
+        let landing = |i: usize| [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+        let up = [0.0, 1.0, 0.0];
+        let mut near: Vec<(f32, usize)> = (0..p.len())
+            .filter(|&i| self.walkable[i])
+            .map(|i| (dist(at(water.baked, i), s.pos), i))
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let bound = s.patch_idx;
+        let some = near.iter().step_by(near.len().min(400) / 40 + 1).take(40);
+        let goals = std::iter::once(bound).chain(some.map(|n| n.1));
+        let found = goals
+            .filter(|&i| self.walkable[i])
+            .find_map(|i| Some((i, water.course(s.pos, up, at(water.baked, i), landing(i))?)));
+        let (i, swim) = found.unwrap_or_else(|| {
+            let i = near.first().map_or(bound, |n| n.1);
+            (i, Swim::straight(s.pos, at(water.baked, i), landing(i)))
+        });
+        s.route.clear();
+        s.patch_idx = i;
+        s.swim = Some(swim);
+    }
+
     /// Take over where the viewer has walked each shrimp, unless the simulation has walked it
     /// since.
     pub fn adopt_motion(&mut self, from: &[Shrimp]) {
@@ -1099,10 +1235,23 @@ impl ShrimpState {
                 s.heading = f.heading;
                 s.route = f.route.clone();
                 s.pause_s = f.pause_s;
+                s.swim = f.swim.clone();
                 s.rng = f.rng;
             }
         }
     }
+}
+
+/// Whether it is off the ground it is said to stand on.
+fn adrift(s: &Shrimp, baked: &BakedAquascape) -> bool {
+    dist(s.pos, at(baked, s.patch_idx)) > 0.02
+}
+
+fn startle(s: &mut Shrimp, water: &Water, from: [f32; 3]) {
+    let home = at(water.baked, s.home);
+    s.swim = Some(water.flick(s.pos, s.normal, s.heading, from, home));
+    s.route.clear();
+    s.patch_idx = s.home;
 }
 
 /// Take `mol` CaCO3 out of the water of `cell`, or give it back.
