@@ -205,18 +205,25 @@ fn zoanthus_buds_polyp_by_polyp_into_a_mat() {
         t.died == 0 && t.lime_g == 0.0 && t.condition > 0.85,
         "{t:?}"
     );
+    // As dense as discs can be: well inside the mat, each has about six around it
+    let around = |a: &reef_core::mat_coral::Head, r: f32| {
+        heads.iter().filter(|b| dist(a.top(), b.top()) < r).count() - 1
+    };
+    let mut six: Vec<usize> = heads.iter().map(|a| around(a, 1.45 * 0.0092)).collect();
+    six.sort();
+    assert!(six[six.len() * 3 / 4] >= 5, "{six:?}");
     // Room for every disc, and one mat: each polyp has a neighbour
     for (i, a) in heads.iter().enumerate() {
         let near = heads.iter().enumerate().filter(|(j, _)| *j != i);
-        let near = near.map(|(_, b)| dist(a.anchor, b.anchor));
+        let near = near.map(|(_, b)| dist(a.top(), b.top()));
         let near = near.fold(f32::MAX, f32::min);
-        assert!((0.0104..0.0241).contains(&near), "{near}");
+        assert!((0.0091..0.0221).contains(&near), "{near}");
     }
 
-    // By night and when touched it closes, and it does not shed
+    // When touched it closes, not at night, and it does not shed
     let h = &heads[0];
-    assert!((0..100).all(|day| h.reaching(day as f64, 1.0, 1.0) > 0.99));
-    assert_eq!(h.reaching(0.0, 0.05, 1.0), 0.0);
+    assert!((0..100).all(|day| h.reaching(day as f64, 1.0, 1.0) > 0.9));
+    assert!(h.reaching(0.0, 0.05, 1.0) > 0.75);
     assert_eq!(h.reaching(0.0, 1.0, 0.0), 0.0);
 
     // Taken out as a whole

@@ -301,9 +301,8 @@ impl ReefController {
         if self.sim.view.is_none() {
             return "No tank initialized".into();
         }
-        let most = reef_core::mat_coral::MAX_FOUNDERS as i32;
         if let Some(&species) = MatSpecies::ALL.get(species as usize) {
-            let n = count.clamp(0, most) as usize;
+            let n = count.clamp(0, species.traits().most_fragments as i32) as usize;
             self.sim.tweak(Tweak::MatCoral(species, n));
         }
         self.get_telemetry()

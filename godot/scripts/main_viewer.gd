@@ -200,8 +200,9 @@ const MAT_CORALS: Array = [
 	},
 	{
 		"label": "Zoanthus", "arg": "--zoanthus", "shader": "res://shaders/zoanthus.gdshader",
-		"tooltip": "Zoanthus, button polyps that spread as a mat, put in as pieces of seven polyps. Each piece has\ncolours of its own. They close at night, when touched and when they feel bad. They need light and\nnutrients, but no calcium or alkalinity. Taking a piece out also takes out all that has grown from it.",
+		"tooltip": "Zoanthus, button polyps that spread as a mat, put in as pieces of seven polyps. Each piece has\ncolours of its own. They close when touched and when they feel bad. They need light and\nnutrients, but no calcium or alkalinity. Taking a piece out also takes out all that has grown from it.",
 		"ranges": [[0.60, 0.0], [0.20, 0.60], [0.0, 0.20]],
+		"most": 8,
 		# The shader has the colours of each piece
 		"tones": [Color.WHITE],
 	},
@@ -881,7 +882,7 @@ func _add_coral_field(row: HBoxContainer, kind: Dictionary) -> SpinBox:
 	label.tooltip_text = kind["tooltip"]
 	label.mouse_filter = Control.MOUSE_FILTER_STOP
 	var spin := SpinBox.new()
-	spin.max_value = 4
+	spin.max_value = kind.get("most", 4)
 	row.add_child(label)
 	row.add_child(spin)
 	return spin

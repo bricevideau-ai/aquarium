@@ -25,9 +25,9 @@ pub struct ZoanthidShape {
 }
 
 /// *Zoanthus sansibaricus*: 40 to 58 tentacles, polyps 3 to 12 mm wide and up to 20 mm high (Reimer
-/// & Hickman 2009). The proportions of disc and tentacles are read from photographs.
+/// & Hickman 2009). The proportions of disc and tentacles are read from photographs; in good light the columns are short.
 pub const ZOANTHUS: ZoanthidShape = ZoanthidShape {
-    body: 12.0,
+    body: 7.5,
     disc: 4.2,
     tentacle: 2.7,
     tentacle_r: 0.36,
