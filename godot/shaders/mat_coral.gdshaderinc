@@ -10,7 +10,8 @@
 // With OWN_POLYP it has polyps of another build: before including this it defines
 // own_polyp(uv, uv2, seat, open, clock, at, n), which turns a vertex of the mesh (at, n) into one of the
 // polyp (mm) as far open as `open`; of the above only BODY_MM and POLYP_LEAN are then needed.
-//
+// With PRESSED as well, own_polyp takes `walls` before `at`: planes between it and the polyps it
+// touches, as (way out, distance from the foot in mm), that it must stay within.
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
 
@@ -22,6 +23,17 @@ instance uniform vec3 tone : source_color = vec3(0.80, 0.72, 0.62);
 instance uniform vec2 health = vec2(1.0, 1.0);
 // How far its polyps have come out (RETRACTS): 1 = long strings, ~0.35 = short stars, 0 = in the crust
 instance uniform float ease = 1.0;
+#ifdef PRESSED
+// Planes halfway to the neighbours: (normal, distance from the origin (m)), the same for both
+instance uniform vec4 wall0 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall1 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall2 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall3 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall4 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall5 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall6 = vec4(0.0, 0.0, 0.0, 1.0);
+instance uniform vec4 wall7 = vec4(0.0, 0.0, 0.0, 1.0);
+#endif
 // Beats since the start
 uniform float beat_clock = 0.0;
 // Seconds since the start
@@ -153,7 +165,16 @@ void vertex() {
 #ifdef OWN_POLYP
 		// No two are open equally far, and between open and shut they differ most
 		v_open = clamp(ease + 1.6 * ease * (1.0 - ease) * (v_seat.x - 0.5) - 0.12 * v_seat.w * ease, 0.0, 1.0);
+#ifdef PRESSED
+		vec4 walls[8] = {wall0, wall1, wall2, wall3, wall4, wall5, wall6, wall7};
+		float unit = length(MODEL_MATRIX[1].xyz);
+		for (int i = 0; i < 8; i++) {
+			walls[i] = vec4(transpose(mat3(MODEL_MATRIX)) * walls[i].xyz, walls[i].w - dot(walls[i].xyz, MODEL_MATRIX[3].xyz)) / unit;
+		}
+		own_polyp(UV, UV2, v_seat, v_open, sway_clock, walls, at, n);
+#else
 		own_polyp(UV, UV2, v_seat, v_open, sway_clock, at, n);
+#endif
 	}
 #else
 #ifdef PULSES
@@ -288,7 +309,13 @@ void vertex() {
 		bool is_arm = part > 1.5;
 #endif
 		y = is_arm ? mm * body_mm : dot(w - seat, up);
-		mat3 again = bend(seat, up, mm * body_mm, y, u, POLYP_LEAN * vec2(0.75 + 0.5 * v_seat.w, 1.0), from, to);
+#ifdef PRESSED
+		// Side by side they lean as one
+		float limp = 1.0;
+#else
+		float limp = 0.75 + 0.5 * v_seat.w;
+#endif
+		mat3 again = bend(seat, up, mm * body_mm, y, u, POLYP_LEAN * vec2(limp, 1.0), from, to);
 		w = to + again * (w - from);
 		n = again * n;
 #ifndef OWN_POLYP
