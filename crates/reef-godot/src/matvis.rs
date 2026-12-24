@@ -88,7 +88,7 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
         polyps: (h.polyps.round() as usize).max(1),
         // Where a head is a single polyp, that is what grows
         size: match h.species {
-            MatSpecies::Zoanthus => h.polyps.powf(0.4),
+            MatSpecies::Zoanthus => h.polyps.cbrt(),
             _ => 1.0,
         },
     };

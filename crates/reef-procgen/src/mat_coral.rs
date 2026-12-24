@@ -190,8 +190,8 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
 /// on it. Its thin rim ends inside the rock or the next pad, so that pads make one lumpy skin.
 /// `rock` is the distance to the rock (m); on glass (far from any rock) the pad is flat.
 pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh, Vec<Polyp>) {
-    const SIDES: usize = 30;
-    const RINGS: usize = 11;
+    // The skin under a single polyp is small and mostly hidden
+    let (sides, rings) = if shape.polyps == 1 { (16, 6) } else { (30, 11) };
     let rand = |k: i32| hash_f32(hash3(k, 23, 7, shape.seed));
     let on_rock = rock(shape.anchor).abs() < 0.010;
     let (u, v) = frame(shape.normal);
@@ -224,10 +224,10 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
         p
     };
     // Rings lie closer at the rim, where it curves down
-    let ring = |i: usize| (i as f32 / RINGS as f32).powf(0.8);
+    let ring = |i: usize| (i as f32 / rings as f32).powf(0.8);
     // Creep outwards from the middle along the rock, whichever way it turns
-    let w = SIDES + 1;
-    let mut ground = vec![([0.0; 3], shape.normal); (RINGS + 1) * w];
+    let w = sides + 1;
+    let mut ground = vec![([0.0; 3], shape.normal); (rings + 1) * w];
     let middle = if on_rock {
         (
             onto(shape.anchor, shape.normal),
@@ -238,11 +238,11 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
     };
     for j in 0..w {
         ground[j] = middle;
-        let turn = (j % SIDES) as f32 / SIDES as f32;
+        let turn = (j % sides) as f32 / sides as f32;
         let (sin, cos) = (turn * TAU).sin_cos();
         let mut way = add(scale3(u, cos), scale3(v, sin));
         let (mut p, mut n) = middle;
-        for i in 1..=RINGS {
+        for i in 1..=rings {
             let step = 0.5 * (ring(i) - ring(i - 1)) * rim(turn) * shape.radius;
             for _ in 0..2 {
                 if on_rock {
@@ -266,20 +266,20 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
     };
 
     let mut m = ProcMesh::default();
-    for i in 0..=RINGS {
+    for i in 0..=rings {
         let f = ring(i);
         for j in 0..w {
-            let turn = j as f32 / SIDES as f32;
+            let turn = j as f32 / sides as f32;
             let (p, n) = ground[i * w + j];
             let p = add(p, scale3(n, thick(f, turn)));
             m.push_vertex(p, n, [PART_STALK, 1.0 - f], [turn, 0.0], [1.0; 4]);
         }
     }
-    for i in 1..=RINGS {
+    for i in 1..=rings {
         for j in 0..w {
-            let at = |i: usize, j: usize| m.positions[i * w + j % SIDES];
-            let dr = sub(at((i + 1).min(RINGS), j), at(i - 1, j));
-            let dt = sub(at(i, j + 1), at(i, j + SIDES - 1));
+            let at = |i: usize, j: usize| m.positions[i * w + j % sides];
+            let dr = sub(at((i + 1).min(rings), j), at(i - 1, j));
+            let dt = sub(at(i, j + 1), at(i, j + sides - 1));
             let n = normalize(cross(dr, dt));
             let up = ground[i * w + j].1;
             // Where the rock folds it onto itself, the way out of the rock
@@ -289,8 +289,8 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
             }
         }
     }
-    for i in 0..RINGS as u32 {
-        for j in 0..SIDES as u32 {
+    for i in 0..rings as u32 {
+        for j in 0..sides as u32 {
             let w = w as u32;
             let q = i * w + j;
             m.push_tri_oriented(q, q + 1, q + w + 1);
@@ -308,8 +308,8 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
             // A single one stands in the middle
             let f = if count == 1 { 0.02 } else { f };
             // Between the four vertices around it
-            let (a, b) = (f.powf(1.25) * RINGS as f32, turn * SIDES as f32);
-            let (i, j) = ((a as usize).min(RINGS - 1), (b as usize).min(SIDES - 1));
+            let (a, b) = (f.powf(1.25) * rings as f32, turn * sides as f32);
+            let (i, j) = ((a as usize).min(rings - 1), (b as usize).min(sides - 1));
             let (a, b) = (a - i as f32, b - j as f32);
             let mix = |of: &[[f32; 3]]| {
                 let q = i * w + j;
@@ -322,11 +322,21 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
                 add(up, [0.0, 0.45, 0.0]),
                 [0.30 * (r(3) - 0.5), 0.0, 0.30 * (r(4) - 0.5)],
             ));
+            let look = if count == 1 {
+                let aside = [0.12 * (r(3) - 0.5), 0.0, 0.12 * (r(4) - 0.5)];
+                normalize(add(shape.axis, aside))
+            } else {
+                look
+            };
             Polyp {
                 pos: sub(mix(&m.positions), scale3(up, 0.0004)),
                 normal: look,
                 // The young ones stand at the rim
-                size: shape.size * lerp(1.05, 0.78, f * f) * (0.80 + 0.36 * r(5)),
+                size: if count == 1 {
+                    shape.size * (0.95 + 0.12 * r(5))
+                } else {
+                    lerp(1.05, 0.78, f * f) * (0.80 + 0.36 * r(5))
+                },
                 height: 1.0,
                 random: r(6),
             }

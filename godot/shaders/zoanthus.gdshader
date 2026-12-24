@@ -8,7 +8,7 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 // colours after photographs of living colonies; how far it leans is set by eye.
 #define OWN_POLYP
 #define POLYP_LEAN vec2(0.40, 0.080)
-#define BODY_MM 12.0
+#define BODY_MM 7.5
 #define DISC_MM 4.2
 #define TENTACLE_MM 2.7
 
@@ -78,18 +78,34 @@ void own_polyp(vec2 uv, vec2 uv2, vec4 seat, float open, float clock, inout vec3
 
 #include "res://shaders/mat_coral.gdshaderinc"
 
-// Which of the four colour forms: orange eye, purple with a blue ring, green, pink
+// Which of the eight colour forms: orange eye, purple with a blue ring, green, pink, golden, blue, red,
+// rust with a teal ring
 instance uniform float morph = 0.0;
 
-const vec3 MOUTH[4] = { vec3(0.32, 0.25, 0.33), vec3(0.34, 0.46, 0.10), vec3(0.20, 0.38, 0.17), vec3(0.26, 0.24, 0.46) };
-const vec3 INNER[4] = { vec3(0.44, 0.060, 0.004), vec3(0.050, 0.012, 0.045), vec3(0.008, 0.17, 0.030), vec3(0.42, 0.035, 0.12) };
-const vec3 RING[4] = { vec3(0.20, 0.13, 0.25), vec3(0.15, 0.20, 0.44), vec3(0.014, 0.065, 0.022), vec3(0.18, 0.080, 0.42) };
-const vec3 ROOT[4] = { vec3(0.095, 0.033, 0.012), vec3(0.050, 0.044, 0.010), vec3(0.17, 0.12, 0.070), vec3(0.075, 0.026, 0.014) };
-const vec3 TIP[4] = { vec3(0.075, 0.36, 0.010), vec3(0.085, 0.19, 0.012), vec3(0.29, 0.23, 0.14), vec3(0.060, 0.38, 0.020) };
+const vec3 MOUTH[8] = {
+	vec3(0.32, 0.25, 0.33), vec3(0.34, 0.46, 0.10), vec3(0.20, 0.38, 0.17), vec3(0.26, 0.24, 0.46),
+	vec3(0.46, 0.20, 0.050), vec3(0.42, 0.20, 0.15), vec3(0.40, 0.42, 0.060), vec3(0.10, 0.50, 0.12)
+};
+const vec3 INNER[8] = {
+	vec3(0.44, 0.060, 0.004), vec3(0.050, 0.012, 0.045), vec3(0.008, 0.17, 0.030), vec3(0.42, 0.035, 0.12),
+	vec3(0.46, 0.27, 0.012), vec3(0.10, 0.10, 0.42), vec3(0.30, 0.010, 0.012), vec3(0.20, 0.050, 0.012)
+};
+const vec3 RING[8] = {
+	vec3(0.20, 0.13, 0.25), vec3(0.15, 0.20, 0.44), vec3(0.014, 0.065, 0.022), vec3(0.18, 0.080, 0.42),
+	vec3(0.44, 0.10, 0.008), vec3(0.30, 0.30, 0.52), vec3(0.085, 0.008, 0.030), vec3(0.012, 0.25, 0.24)
+};
+const vec3 ROOT[8] = {
+	vec3(0.095, 0.033, 0.012), vec3(0.050, 0.044, 0.010), vec3(0.17, 0.12, 0.070), vec3(0.075, 0.026, 0.014),
+	vec3(0.15, 0.062, 0.012), vec3(0.045, 0.048, 0.030), vec3(0.10, 0.020, 0.014), vec3(0.10, 0.060, 0.010)
+};
+const vec3 TIP[8] = {
+	vec3(0.075, 0.36, 0.010), vec3(0.085, 0.19, 0.012), vec3(0.29, 0.23, 0.14), vec3(0.060, 0.38, 0.020),
+	vec3(0.42, 0.18, 0.014), vec3(0.16, 0.25, 0.040), vec3(0.46, 0.095, 0.010), vec3(0.36, 0.33, 0.016)
+};
 
 void fragment() {
 	int part = int(UV.x + 0.5);
-	int kind = clamp(int(morph + 0.5), 0, 3);
+	int kind = clamp(int(morph + 0.5), 0, 7);
 	float algae = clamp(health.x, 0.0, 1.1);
 	vec3 skin = vec3(0.115, 0.062, 0.066);
 	vec3 col;
