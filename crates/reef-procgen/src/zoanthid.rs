@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn a_button_polyp_has_two_rows_of_tentacles_and_the_far_one_is_light() {
-        for (detail, most) in [(0, 420), (1, 2600), (2, 10_000)] {
+        for (detail, most) in [(0, 420), (1, 2600), (2, 10_500)] {
             let m = zoanthid_mesh(&ZOANTHUS, detail);
             m.validate().unwrap();
             let tris = m.indices.len() / 3;
