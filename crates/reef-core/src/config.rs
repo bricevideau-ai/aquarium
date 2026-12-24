@@ -1,5 +1,6 @@
 //! Complete serializable tank, hardware, lighting, thermal, and glass policy configurations.
 
+use crate::ecology::SnailSpecies;
 use reef_procgen::{AquascapeConfig, JaubertBedConfig, TankDimensions};
 use serde::{Deserialize, Serialize};
 
@@ -253,6 +254,10 @@ pub struct FeedingConfig {
     pub daily_feed_grams: f32,
     /// Initial dissolved reactive silicate (`umol/L`) from fresh aragonite sand & glass (fuels early diatom phase).
     pub initial_silicate_umol_l: f32,
+    /// Dried seaweed (g) put on the rock every day for the grazing snails; what they leave is
+    /// taken out the next day.
+    #[serde(default)]
+    pub nori_g_per_day: f32,
 }
 
 impl Default for FeedingConfig {
@@ -262,6 +267,7 @@ impl Default for FeedingConfig {
             // while remaining well within healthy Jaubert denitrification & carbonate P-binding capacity)
             daily_feed_grams: 0.04,
             initial_silicate_umol_l: 16.0,
+            nori_g_per_day: 0.0,
         }
     }
 }
@@ -272,6 +278,9 @@ pub struct CleanupCrewConfig {
     pub trochus_count: usize,
     /// *Cerithium* / *Nassarius*-like sand snails (patrol coarse coral sand, grazing diatoms/detritus & driving bioturbation).
     pub cerith_count: usize,
+    /// *Stomatella*, which graze rock and glass at night.
+    #[serde(default)]
+    pub stomatella_count: usize,
     /// Collector urchins (*Tripneustes gratilla*), and the test diameter (m) they are put in with.
     #[serde(default)]
     pub urchin_count: usize,
@@ -282,6 +291,25 @@ pub struct CleanupCrewConfig {
     pub cucumber_count: usize,
     #[serde(default = "small_cucumber_m")]
     pub cucumber_length_m: f32,
+}
+
+impl CleanupCrewConfig {
+    /// Number of snails of a species the tank is stocked with.
+    pub fn snails(&self, species: SnailSpecies) -> usize {
+        match species {
+            SnailSpecies::Trochus => self.trochus_count,
+            SnailSpecies::Cerith => self.cerith_count,
+            SnailSpecies::Stomatella => self.stomatella_count,
+        }
+    }
+
+    pub fn snails_mut(&mut self, species: SnailSpecies) -> &mut usize {
+        match species {
+            SnailSpecies::Trochus => &mut self.trochus_count,
+            SnailSpecies::Cerith => &mut self.cerith_count,
+            SnailSpecies::Stomatella => &mut self.stomatella_count,
+        }
+    }
 }
 
 fn small_cucumber_m() -> f32 {
@@ -297,6 +325,7 @@ impl Default for CleanupCrewConfig {
         Self {
             trochus_count: 4,
             cerith_count: 4,
+            stomatella_count: 0,
             urchin_count: 0,
             urchin_diameter_m: young_urchin_m(),
             cucumber_count: 0,

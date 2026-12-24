@@ -72,6 +72,21 @@ var _pebble_shader_mat: ShaderMaterial
 var _snail_shader_mat: ShaderMaterial
 var _cerith_shell_mat: ShaderMaterial
 var _snail_body_mat: ShaderMaterial
+var _stomatella_shell_mat: ShaderMaterial
+var _stomatella_body_mat: ShaderMaterial
+var _cerith_body_mat: ShaderMaterial
+var _stomatella_multimesh: MultiMeshInstance3D
+var _stomatella_spin: SpinBox
+## Fields of the snails, in the order of the simulation's species
+var _snail_spins: Array[SpinBox] = []
+## Species whose number was given on the command line, and whether nori was
+var _snails_asked := {}
+var _nori_asked := false
+var _nori_spin: SpinBox
+var _nori_instance: MeshInstance3D
+## Egg strings of the ceriths, and the masses they were last built for
+var _egg_instance: MeshInstance3D
+var _egg_masses := PackedInt32Array()
 var _bed_shader_mat: ShaderMaterial
 var _water_shader_mat: ShaderMaterial
 var _godray_shader_mat: ShaderMaterial
@@ -345,11 +360,23 @@ func _parse_cmdline_args() -> void:
 				_uv_toggle.set_pressed_no_signal(true)
 			"--trochus":
 				if i + 1 < args.size():
-					trochus_spin.value = float(args[i + 1])
+					trochus_spin.set_value_no_signal(float(args[i + 1]))
+					_snails_asked[0] = true
 					i += 1
 			"--cerith":
 				if i + 1 < args.size():
-					cerith_spin.value = float(args[i + 1])
+					cerith_spin.set_value_no_signal(float(args[i + 1]))
+					_snails_asked[1] = true
+					i += 1
+			"--stomatella":
+				if i + 1 < args.size():
+					_stomatella_spin.set_value_no_signal(float(args[i + 1]))
+					_snails_asked[2] = true
+					i += 1
+			"--nori":
+				if i + 1 < args.size():
+					_nori_spin.set_value_no_signal(float(args[i + 1]))
+					_nori_asked = true
 					i += 1
 			_:
 				for k in STONY_CORALS.size():
@@ -435,6 +462,15 @@ func _setup_materials() -> void:
 	_cerith_shell_mat.set_shader_parameter("nacreous_interior", false)
 	_snail_body_mat = ShaderMaterial.new()
 	_snail_body_mat.shader = load("res://shaders/snail_body.gdshader")
+	_stomatella_shell_mat = _snail_shader_mat.duplicate()
+	_stomatella_shell_mat.set_shader_parameter("pigment_atlas", ReefController.build_shell_texture(2))
+	_stomatella_shell_mat.set_shader_parameter("apex_wear", 0.0)
+	_stomatella_shell_mat.set_shader_parameter("fouling_strength", 0.15)
+	_stomatella_shell_mat.set_shader_parameter("gloss", 1.0)
+	_stomatella_shell_mat.set_shader_parameter("growth_lines_per_unit", 110.0)
+	_stomatella_body_mat = _snail_body_mat.duplicate()
+	_stomatella_body_mat.set_shader_parameter("colour_spread", 1.0)
+	_cerith_body_mat = _snail_body_mat.duplicate()
 
 	_bed_shader_mat = ShaderMaterial.new()
 	_bed_shader_mat.shader = load("res://shaders/sand_cutaway.gdshader")
@@ -552,6 +588,7 @@ func _setup_ui() -> void:
 	_setup_coral_row()
 	_setup_mat_coral_fields()
 	_setup_urchin_row()
+	_setup_stomatella_row()
 	_setup_cucumber_row()
 	_setup_night_toggles()
 	_setup_rock_neck_row()
@@ -604,8 +641,6 @@ func _setup_ui() -> void:
 		feed_val_label.text = "%.2f g/d" % v
 		telem_label.text = controller.set_daily_feed_grams(float(v))
 	)
-	trochus_spin.value_changed.connect(func(_v): _update_cleanup_crew())
-	cerith_spin.value_changed.connect(func(_v): _update_cleanup_crew())
 	preset_opt.item_selected.connect(func(_i): _rebuild_tank())
 	overlay_opt.item_selected.connect(func(_i): _refresh_meshes())
 	bed_opt.item_selected.connect(func(_i): _refresh_meshes())
@@ -980,10 +1015,82 @@ func _setup_urchin_row() -> void:
 	row.add_child(_urchin_spin)
 	cerith_spin.get_parent().add_sibling(row)
 
-func _update_cleanup_crew() -> void:
-	telem_label.text = controller.set_cleanup_crew(int(trochus_spin.value), int(cerith_spin.value))
-	if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
-		controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
+func _setup_stomatella_row() -> void:
+	var row := HBoxContainer.new()
+	var label := Label.new()
+	label.text = "Stomatella"
+	label.tooltip_text = "Flat trochid snails with a small ear-shaped shell. They hide under the rock by day,\ngraze rock and glass at night, and spawn around the full moon."
+	label.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.add_child(label)
+	_stomatella_spin = SpinBox.new()
+	row.add_child(_stomatella_spin)
+	label = Label.new()
+	label.text = "Nori g/day"
+	label.tooltip_text = "Dried seaweed held on top of the rock for Trochus and Stomatella.\nWhat they leave is taken out the next day."
+	label.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.add_child(label)
+	_nori_spin = SpinBox.new()
+	_nori_spin.max_value = 1.0
+	_nori_spin.step = 0.01
+	_nori_spin.value_changed.connect(func(v): controller.set_daily_nori_grams(v))
+	row.add_child(_nori_spin)
+	cerith_spin.get_parent().add_sibling(row)
+	_snail_spins = [trochus_spin, cerith_spin, _stomatella_spin]
+	for k in _snail_spins.size():
+		_snail_spins[k].max_value = 60
+		_snail_spins[k].value_changed.connect(func(v):
+			telem_label.text = controller.set_snails(k, int(v))
+			_place_snails())
+
+	_nori_instance = MeshInstance3D.new()
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/nori.gdshader")
+	_nori_instance.material_override = mat
+	_nori_instance.visible = false
+	trochus_multimesh.get_parent().add_child(_nori_instance)
+	_egg_instance = MeshInstance3D.new()
+	var egg_mat := ShaderMaterial.new()
+	egg_mat.shader = load("res://shaders/snail_eggs.gdshader")
+	_egg_instance.material_override = egg_mat
+	trochus_multimesh.get_parent().add_child(_egg_instance)
+	_stomatella_multimesh = MultiMeshInstance3D.new()
+	trochus_multimesh.get_parent().add_child(_stomatella_multimesh)
+
+## Let the body materials know how the snails lie on the ground.
+func _mould_snail_bodies() -> void:
+	var mats := [_snail_body_mat, _cerith_body_mat, _stomatella_body_mat]
+	for k in mats.size():
+		var lie: ImageTexture = controller.snail_drape_texture(k)
+		mats[k].set_shader_parameter("half_length", ReefController.snail_half_length(k))
+		mats[k].set_shader_parameter("draped", lie != null)
+		mats[k].set_shader_parameter("drape", lie)
+
+## Move the snails, and the nori they eat, to where they are now.
+func _place_snails() -> void:
+	var nodes := [trochus_multimesh, cerith_multimesh, _stomatella_multimesh]
+	for k in nodes.size():
+		if nodes[k].multimesh != null:
+			controller.update_snail_multimesh(k, nodes[k].multimesh)
+	_mould_snail_bodies()
+	var eggs: PackedInt32Array = controller.egg_masses()
+	if eggs != _egg_masses:
+		_egg_masses = eggs
+		_egg_instance.mesh = controller.build_egg_mesh()
+	var nori: Vector4 = controller.nori_sheet()
+	var put_in := maxf(_nori_spin.value, 0.001)
+	_nori_instance.visible = nori.w > 0.0005
+	var at := Vector3(nori.x, nori.y, nori.z)
+	if _nori_instance.visible and (_nori_instance.mesh == null or _nori_instance.position != at):
+		_nori_instance.position = at
+		_nori_instance.mesh = controller.build_nori_mesh()
+	(_nori_instance.material_override as ShaderMaterial).set_shader_parameter("left", clampf(nori.w / put_in, 0.0, 1.0))
+
+## Snails breed and die: show how many there are now, unless a number is being typed.
+func _sync_snail_fields() -> void:
+	var now: PackedInt32Array = controller.snail_counts()
+	for k in mini(now.size(), _snail_spins.size()):
+		if not _snails_asked.has(k) and not _snail_spins[k].get_line_edit().has_focus():
+			_snail_spins[k].set_value_no_signal(now[k])
 
 func _rebuild_tank() -> void:
 	# Baking aquascape, LBM+Darcy flow and 5-band PAR run on the simulation thread;
@@ -1000,7 +1107,10 @@ func _rebuild_tank() -> void:
 	status_label.text = _long_job_label
 	# Queued behind the build, so they apply to the new tank
 	controller.set_daily_feed_grams(float(feed_slider.value))
-	controller.set_cleanup_crew(int(trochus_spin.value), int(cerith_spin.value))
+	controller.set_daily_nori_grams(_nori_spin.value)
+	for k in _snail_spins.size():
+		controller.set_snails(k, int(_snail_spins[k].value))
+	_snails_asked.clear()
 	controller.set_urchins(int(_urchin_spin.value))
 	controller.set_cucumbers(int(_cucumber_spin.value))
 	for k in STONY_CORALS.size():
@@ -1017,8 +1127,15 @@ func _on_tank_ready() -> void:
 	status_label.text = controller.get_summary()
 	telem_label.text = controller.get_telemetry()
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_opt.selected != 0)
-	trochus_multimesh.multimesh = controller.build_trochus_multimesh()
-	cerith_multimesh.multimesh = controller.build_cerith_multimesh()
+	for k: int in _snails_asked:
+		controller.set_snails(k, int(_snail_spins[k].value))
+	_snails_asked.clear()
+	if _nori_asked:
+		_nori_asked = false
+		controller.set_daily_nori_grams(_nori_spin.value)
+	trochus_multimesh.multimesh = controller.build_snail_multimesh(0)
+	cerith_multimesh.multimesh = controller.build_snail_multimesh(1)
+	_stomatella_multimesh.multimesh = controller.build_snail_multimesh(2)
 	if _urchins_asked:
 		_urchins_asked = false
 		controller.set_urchins(int(_urchin_spin.value))
@@ -1035,7 +1152,9 @@ func _on_tank_ready() -> void:
 	_coral_revision = -1
 	_pellet_instance.multimesh = controller.build_pellet_multimesh()
 	_assign_snail_materials(trochus_multimesh.multimesh, _snail_shader_mat)
-	_assign_snail_materials(cerith_multimesh.multimesh, _cerith_shell_mat)
+	_assign_snail_materials(cerith_multimesh.multimesh, _cerith_shell_mat, _cerith_body_mat)
+	_assign_snail_materials(_stomatella_multimesh.multimesh, _stomatella_shell_mat, _stomatella_body_mat)
+	_mould_snail_bodies()
 	_refresh_meshes()
 	if _wavebox_mm > 0.0:
 		_apply_wavebox()
@@ -1130,12 +1249,12 @@ func _make_water_surface_mesh() -> PlaneMesh:
 	m.subdivide_depth = 198
 	return m
 
-func _assign_snail_materials(mm: MultiMesh, shell_mat: ShaderMaterial) -> void:
+func _assign_snail_materials(mm: MultiMesh, shell_mat: ShaderMaterial, body_mat := _snail_body_mat) -> void:
 	if mm == null or mm.mesh == null:
 		return
 	mm.mesh.surface_set_material(0, shell_mat)
 	if mm.mesh.get_surface_count() > 1:
-		mm.mesh.surface_set_material(1, _snail_body_mat)
+		mm.mesh.surface_set_material(1, body_mat)
 
 ## Sync the HUD controls to a tank loaded from a checkpoint without re-triggering their handlers.
 func _sync_controls_to_tank() -> void:
@@ -1146,8 +1265,9 @@ func _sync_controls_to_tank() -> void:
 	feed_val_label.text = "%.2f g/d" % float(s["feed_g_per_day"])
 	flow_slider.set_value_no_signal(float(s["flow_lph"]))
 	flow_val_label.text = "%d L/h" % int(s["flow_lph"])
-	trochus_spin.set_value_no_signal(float(s["trochus"]))
-	cerith_spin.set_value_no_signal(float(s["cerith"]))
+	_sync_snail_fields()
+	if not _nori_asked:
+		_nori_spin.set_value_no_signal(float(s.get("nori_g_per_day", 0.0)))
 	if not _urchins_asked:
 		_urchin_spin.set_value_no_signal(float(s.get("urchins", 0)))
 	if not _cucumbers_asked:
@@ -1234,6 +1354,9 @@ func _apply_lighting(blend: float) -> void:
 	_snail_shader_mat.set_shader_parameter("light_intensity", lm)
 	_cerith_shell_mat.set_shader_parameter("light_intensity", lm)
 	_snail_body_mat.set_shader_parameter("light_intensity", lm)
+	_stomatella_shell_mat.set_shader_parameter("light_intensity", lm)
+	_stomatella_body_mat.set_shader_parameter("light_intensity", lm)
+	_cerith_body_mat.set_shader_parameter("light_intensity", lm)
 	_water_shader_mat.set_shader_parameter("light_intensity", lm)
 	_section_rock_mat.set_shader_parameter("light_intensity", lm)
 	_plant_mat.set_shader_parameter("light_intensity", lm)
@@ -1283,8 +1406,8 @@ func _refresh_meshes() -> void:
 	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films); the
 	# grains against the glass are left out when the cutaway shows data
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_is_overlay)
-	if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
-		controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
+	_place_snails()
+	_sync_snail_fields()
 
 	controller.update_urchin_multimesh(_urchin_instance.multimesh)
 	_place_cucumbers()
@@ -1457,8 +1580,7 @@ func _process(delta: float) -> void:
 	_update_particles(delta)
 	if _running_time and speed_opt.selected != 0:
 		controller.advance_snails(delta)
-		if trochus_multimesh.multimesh != null and cerith_multimesh.multimesh != null:
-			controller.update_snail_multimeshes(trochus_multimesh.multimesh, cerith_multimesh.multimesh)
+		_place_snails()
 		controller.update_urchin_multimesh(_urchin_instance.multimesh)
 	if _frames_until_shot > 0:
 		# Wait for queued fast-forwarding and the fine rock mesh before counting down

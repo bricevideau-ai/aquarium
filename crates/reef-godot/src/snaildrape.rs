@@ -1,0 +1,253 @@
+//! Snail bodies moulded to the ground. The shell is stiff, the foot is not: a chain of points is
+//! laid over rock, glass and sand along the length of every snail, and `snail_body.gdshader`
+//! bends the body along it.
+
+use std::collections::HashMap;
+
+use godot::classes::image::Format;
+use godot::classes::{Image, ImageTexture};
+use godot::prelude::*;
+use reef_core::{ReefWorld, SnailAgent, SnailSpecies};
+use reef_procgen::proc_mesh::{add, cross, dot, length, normalize, scale3, sub};
+use reef_procgen::snail::{cerith_body, stomatella_body, trochus_body};
+
+/// Points along a body from tail to head, the middle one under the shell.
+const LINKS: usize = 9;
+const MIDDLE: usize = LINKS / 2;
+/// Rows of the texture: the most snails of one kind.
+const ROWS: usize = reef_core::snail_life::MAX_SNAILS;
+/// A body is laid afresh every so many frames, and eases into its new shape.
+const EVERY: u32 = 3;
+const EASE: f32 = 0.35;
+
+type V3 = [f32; 3];
+
+/// How one snail lies: where its middle rests, its posture, and the chain as seen from there
+/// (position and up, in units of the snail's scale).
+#[derive(Clone)]
+struct Lie {
+    links: [(V3, V3); LINKS],
+    normal: V3,
+    age: u32,
+}
+
+#[derive(Default)]
+pub struct Drapes {
+    lies: HashMap<u32, Lie>,
+    textures: [Option<Gd<ImageTexture>>; 3],
+}
+
+/// Half the length of the foot at scale 1 (m).
+pub fn half_length(species: SnailSpecies) -> f32 {
+    let body = match species {
+        SnailSpecies::Trochus => trochus_body(),
+        SnailSpecies::Cerith => cerith_body(),
+        SnailSpecies::Stomatella => stomatella_body(),
+    };
+    0.5 * body.foot_length
+}
+
+/// Distance (m) to the nearest rock, sand or pane.
+fn ground(w: &ReefWorld, p: V3) -> f32 {
+    let field = &w.baked.field;
+    let walls = p[0]
+        .min(field.tank.length_x - p[0])
+        .min(p[2])
+        .min(field.tank.depth_z - p[2]);
+    let sand = p[1] - field.sand_height(p[0], p[2]);
+    field.eval_rock_sdf(p).min(sand).min(walls)
+}
+
+/// Bring `p` onto the ground; returns it with the direction away from the ground there.
+fn settle(w: &ReefWorld, mut p: V3, up: V3) -> (V3, V3) {
+    const E: f32 = 0.002;
+    let mut n = up;
+    for _ in 0..3 {
+        let d = |k: usize| {
+            let (mut a, mut b) = (p, p);
+            a[k] += E;
+            b[k] -= E;
+            ground(w, a) - ground(w, b)
+        };
+        let g = [d(0), d(1), d(2)];
+        if length(g) > 1e-6 {
+            n = normalize(g);
+        }
+        p = sub(p, scale3(n, 0.8 * ground(w, p).clamp(-0.004, 0.004)));
+    }
+    (p, n)
+}
+
+/// The part of `v` along the ground whose normal is `n`.
+fn along(v: V3, n: V3) -> V3 {
+    normalize(sub(v, scale3(n, dot(v, n))))
+}
+
+fn lay(w: &ReefWorld, s: &SnailAgent, step: f32) -> ([(V3, V3); LINKS], V3) {
+    let (mid, up) = settle(w, s.pos, s.normal);
+    let ahead = along(s.heading, up);
+    let mut at = [(mid, up); LINKS];
+    for (way, sign) in [(1isize, 1.0), (-1, -1.0)] {
+        let (mut p, mut n, mut f) = (mid, up, scale3(ahead, sign));
+        for k in 1..=MIDDLE as isize {
+            let (q, m) = settle(w, add(p, scale3(f, step)), n);
+            // Soft, but not a hinge
+            n = normalize(add(n, scale3(m, 0.8)));
+            f = along(sub(q, p), n);
+            p = q;
+            at[(MIDDLE as isize + way * k) as usize] = (p, n);
+        }
+    }
+    // Muscle evens out the small bumps
+    let mix = |a: V3, b: V3, c: V3| scale3(add(add(a, c), scale3(b, 2.0)), 0.25);
+    let mut soft = at;
+    for _ in 0..2 {
+        let from = soft;
+        for k in 1..LINKS - 1 {
+            let [a, b, c] = [from[k - 1], from[k], from[k + 1]];
+            soft[k] = (mix(a.0, b.0, c.0), normalize(mix(a.1, b.1, c.1)));
+        }
+    }
+    // The shell rests on the whole middle of the body, which holds it by a broad muscle and
+    // stays square to it
+    let rest = soft[MIDDLE - 2..=MIDDLE + 2].iter();
+    let normal = normalize(rest.fold([0.0; 3], |sum, (_, n)| add(sum, *n)));
+    for (k, grip) in [(MIDDLE - 1, 0.6), (MIDDLE, 0.9), (MIDDLE + 1, 0.6)] {
+        let free = soft[k].1;
+        soft[k].1 = normalize(add(free, scale3(sub(normal, free), grip)));
+    }
+    (soft, normal)
+}
+
+fn ease(a: V3, b: V3) -> V3 {
+    add(a, scale3(sub(b, a), EASE))
+}
+
+impl Drapes {
+    /// Lay `snails` (all of one species) on the ground and return where the shell of each sits:
+    /// its foot point and its right, up and forward directions.
+    pub fn place(
+        &mut self,
+        w: &ReefWorld,
+        species: SnailSpecies,
+        snails: &[&SnailAgent],
+    ) -> Vec<[V3; 4]> {
+        let half = half_length(species);
+        let mut pixels = vec![0.0_f32; ROWS * LINKS * 2 * 4];
+        let mut seats = Vec::with_capacity(snails.len());
+        for (row, s) in snails.iter().enumerate().take(ROWS) {
+            let scale = s.shell_scale;
+            let step = half * scale / MIDDLE as f32;
+            let known = self.lies.get(&s.id).cloned();
+            let due = known.as_ref().is_none_or(|l| l.age % EVERY == 0);
+            let fresh = due.then(|| lay(w, s, step));
+
+            let target = fresh.as_ref().map(|(_, n)| *n);
+            let normal = match (&known, target) {
+                (Some(l), Some(n)) => normalize(ease(l.normal, n)),
+                (Some(l), None) => l.normal,
+                (None, n) => n.unwrap_or(s.normal),
+            };
+            let fwd = along(s.heading, normal);
+            let right = normalize(cross(normal, fwd));
+            let here = |v: V3| [dot(v, right), dot(v, normal), dot(v, fwd)];
+            // The shell follows the crawl exactly, the ground under it is known at every laying
+            let mut links = known.as_ref().map(|l| l.links);
+            if let Some((world, _)) = &fresh {
+                let mut seen = [([0.0; 3], [0.0; 3]); LINKS];
+                for (to, (p, n)) in seen.iter_mut().zip(world) {
+                    *to = (scale3(here(sub(*p, s.pos)), 1.0 / scale), here(*n));
+                }
+                links = Some(match links {
+                    Some(mut old) => {
+                        for (o, n) in old.iter_mut().zip(&seen) {
+                            *o = (ease(o.0, n.0), normalize(ease(o.1, n.1)));
+                        }
+                        old
+                    }
+                    None => seen,
+                });
+            }
+            let links = links.expect("laid at first sight");
+            let sink = links[MIDDLE].0[1];
+            for (k, (p, n)) in links.iter().enumerate() {
+                let i = (row * LINKS * 2 + 2 * k) * 4;
+                pixels[i..i + 3].copy_from_slice(&[p[0], p[1] - sink, p[2]]);
+                pixels[i + 4..i + 7].copy_from_slice(n);
+            }
+            seats.push([add(s.pos, scale3(normal, sink * scale)), right, normal, fwd]);
+            let age = known.map_or(row as u32 % EVERY, |l| l.age) + 1;
+            let lie = Lie { links, normal, age };
+            self.lies.insert(s.id, lie);
+        }
+        self.show(species, &pixels);
+        seats
+    }
+
+    fn show(&mut self, species: SnailSpecies, pixels: &[f32]) {
+        let bytes: Vec<u8> = pixels.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let bytes = PackedByteArray::from(bytes.as_slice());
+        let size = (2 * LINKS as i32, ROWS as i32);
+        let format = Format::RGBAF;
+        let Some(img) = Image::create_from_data(size.0, size.1, false, format, &bytes) else {
+            return;
+        };
+        match &mut self.textures[species as usize] {
+            Some(t) => t.update(&img),
+            none => *none = ImageTexture::create_from_image(&img),
+        }
+    }
+
+    pub fn texture(&self, species: SnailSpecies) -> Option<Gd<ImageTexture>> {
+        self.textures[species as usize].clone()
+    }
+
+    /// Forget all snails, for another tank.
+    pub fn clear(&mut self) {
+        self.lies.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reef_core::{FlowSolveOptions, LightSolveOptions, TankConfig};
+
+    /// The foot follows the ground over its whole length, and the shell stands on it.
+    #[test]
+    fn bodies_lie_on_the_ground() {
+        let mut cfg = TankConfig::default();
+        *cfg.cleanup_crew.snails_mut(SnailSpecies::Stomatella) = 6;
+        let flow = FlowSolveOptions {
+            coarse_steps: 20,
+            warmup_steps: 5,
+            average_steps: 5,
+            ..Default::default()
+        };
+        let light = LightSolveOptions {
+            direct_samples: 1,
+            bounce_samples: 1,
+            volume_samples: 1,
+            ..Default::default()
+        };
+        let mut w = ReefWorld::build(cfg, flow, light);
+        let (mut off, mut n) = (0.0, 0);
+        for _ in 0..40 {
+            for _ in 0..25 {
+                w.advance_snails_visual(0.05);
+            }
+            for s in w.ecology.snails.iter().filter(|s| s.alive) {
+                let step = half_length(s.species) * s.shell_scale / MIDDLE as f32;
+                let (links, normal) = lay(&w, s, step);
+                assert!((length(normal) - 1.0).abs() < 1e-3);
+                for (p, up) in links {
+                    assert!((length(up) - 1.0).abs() < 1e-3 && p.iter().all(|x| x.is_finite()));
+                    off += ground(&w, p).abs();
+                    n += 1;
+                }
+            }
+        }
+        let mean_mm = 1000.0 * off / n as f32;
+        assert!(mean_mm < 1.0, "foot {mean_mm} mm off the ground on average");
+    }
+}

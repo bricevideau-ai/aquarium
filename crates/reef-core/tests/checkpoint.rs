@@ -8,6 +8,7 @@ use reef_core::snapshot::{
     checkpoint_from_bytes, checkpoint_to_bytes, load_checkpoint, save_checkpoint,
 };
 use reef_core::world::ReefWorld;
+use reef_core::SnailSpecies;
 
 fn fast_world() -> ReefWorld {
     let mut cfg = TankConfig::default();
@@ -32,12 +33,21 @@ fn fast_world() -> ReefWorld {
 #[test]
 fn resumed_checkpoint_continues_bit_for_bit() {
     let mut world = fast_world();
+    world.set_snails(SnailSpecies::Stomatella, 3);
+    world.set_daily_nori_grams(0.05);
     world.step_days(2.0);
     world.feed_pinch(0.05);
 
     let path = std::env::temp_dir().join(format!("reef_ck_test_{}.reef", std::process::id()));
     save_checkpoint(&world, &path).expect("save");
     let mut resumed = load_checkpoint(&path).expect("load");
+    // The viewer lets the snails crawl before the first step
+    let mut crawling = load_checkpoint(&path).expect("load");
+    let policy = crawling.config.glass_algae_policy;
+    for _ in 0..200 {
+        let (ecology, baked) = (&mut crawling.ecology, &crawling.baked);
+        ecology.advance_snails_visual(baked, policy, 0.05);
+    }
     let _ = std::fs::remove_file(&path);
 
     assert_eq!(resumed.sim_time_s, world.sim_time_s);

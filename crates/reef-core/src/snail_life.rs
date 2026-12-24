@@ -1,0 +1,653 @@
+//! What a grazing snail lives on: tissue built from what it eats and burnt to stay alive, a shell
+//! that takes lime from the water, eggs, and death by hunger. Moving and grazing are in
+//! [`crate::ecology`]; this module holds the species sheets ([`SnailTraits`]) and the budgets.
+//!
+//! A snail's **condition** is its soft tissue relative to a well-fed one with the same shell. It
+//! eats, absorbs part of it, and respires the rest of its needs from tissue. Above 1 it grows and
+//! lays down eggs, below [`WEAK`] it crawls and grazes less, and at [`STARVED`] it dies. All it is
+//! made of comes from and returns to the tank: faeces and dead bodies are detritus, respiration
+//! gives back carbon, nitrogen and phosphorus.
+//!
+//! Ceriths (*Cerithium*) lay egg masses that hatch as crawling snails, so they breed in a tank
+//! without plankton (Cannon 1975, *C. moniliferum*). *Stomatella* spawn into the water, and larvae
+//! that live on yolk settle within days. *Trochus* are not bred here.
+
+use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use reef_kernels::ecology::{DetritusParams, ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
+use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::PatchMaterial;
+use reef_procgen::BakedAquascape;
+use serde::{Deserialize, Serialize};
+
+use crate::ecology::{EcologyState, SnailAgent, SnailSpecies};
+
+/// Dry mass (`g/m^2`) of a full cover of diatoms, turf and cyanobacteria.
+pub const ALGAE_G_M2: [f32; 3] = [1.8, 7.5, 4.2];
+/// The thin film of bacteria and single-celled algae on every hard surface, coralline crust
+/// included, is what rock grazers live on where no turf is left. It is too thin to be seen or to
+/// shade anything, but grows back fast: up to two or three doublings a day in full light. In the shade its
+/// bacteria live on what the seaweed and corals leak. Full film (`g/m^2` dry), what sits in pits
+/// out of reach, growth on light and on dissolved organic carbon, losses to its own upkeep and
+/// tiny grazers, and the light (PAR), nitrogen and organic carbon (`mol/m^3`) that half satisfy it.
+const FILM_FULL_G_M2: f32 = 1.2;
+pub const FILM_PITS_G_M2: f32 = 0.06;
+const FILM_START_G_M2: f32 = 0.2;
+const FILM_GROWTH_PER_DAY: f32 = 2.0;
+const FILM_GROWTH_ON_DOC_PER_DAY: f32 = 0.3;
+/// Share of the organic carbon taken up that becomes film; the rest is respired.
+const FILM_DOC_YIELD: f32 = 0.3;
+const FILM_LOSS_PER_DAY: f32 = 0.06;
+const FILM_HALF_PAR: f32 = 30.0;
+const FILM_HALF_N: f32 = 0.0005;
+/// High, so that the film only lives on organic carbon where there is plenty: in a young tank the
+/// sand needs what little there is to turn nitrate into gas.
+const FILM_HALF_DOC: f32 = 1.0;
+
+/// Condition below which a snail gets weaker, and at which it dies. Starved snails live off
+/// their own tissue and lose more than half of it first.
+pub const WEAK: f32 = 0.7;
+pub const STARVED: f32 = 0.4;
+/// Condition a snail that has nothing left to grow stops eating at.
+const FULL: f32 = 1.25;
+/// Snails of one kind the tank keeps track of; young beyond that are lost.
+pub const MAX_SNAILS: usize = 60;
+/// Days until the eggs of a cerith hatch, and how high above the sand she sticks them.
+const HATCHING_DAYS: f32 = 16.0;
+const LAYING_HEIGHT_M: f32 = 0.02;
+/// Moon cycle (days). The tank starts at new moon.
+const MOON_DAYS: f64 = 29.53;
+const CACO3_G_PER_MOL: f32 = 100.09;
+
+/// How a species multiplies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Breeding {
+    /// Not in a tank.
+    None,
+    /// The female lays egg masses after mating, on the glass or rock next to her.
+    EggMasses,
+    /// All ripe animals shed eggs and sperm into the water in the nights around the full moon.
+    Spawning,
+}
+
+/// Everything that tells one snail species from another. Sizes belong to a snail of scale 1;
+/// tissue, shell and eggs go with the cube of the scale, grazed area with its square.
+#[derive(Clone, Copy, Debug)]
+pub struct SnailTraits {
+    pub name: &'static str,
+    /// Shell length (m) at scale 1, and the largest scale it grows to.
+    pub length_m: f32,
+    pub max_scale: f32,
+    /// Dry soft tissue and shell (g).
+    pub tissue_g: f32,
+    pub shell_g: f32,
+    /// Share of its tissue burnt per day when well fed at 25.5 C, and the most it can eat.
+    pub upkeep_per_day: f32,
+    pub ration_per_day: f32,
+    /// Share of the food absorbed; the rest leaves as faeces.
+    pub absorbed: f32,
+    /// Ground grazed per day (m^2), and how well it takes up diatoms, turf, cyanobacteria,
+    /// detritus and the film on hard surfaces while passing.
+    pub graze_m2_per_day: f32,
+    pub bite: [f32; 5],
+    /// Crawling speed relative to a Trochus, and surface patches passed in ten minutes of grazing.
+    pub speed: f32,
+    pub strides: usize,
+    /// Fastest growth of the shell (m/day).
+    pub growth_m_per_day: f32,
+    pub breeding: Breeding,
+    /// Scale at which it can breed, and the share of its tissue one clutch takes.
+    pub mature_scale: f32,
+    pub clutch: f32,
+    /// Days between two clutches, and from laying until the young are big enough to follow.
+    pub rest_days: f32,
+    pub nursery_days: f32,
+    /// Young that live that long per clutch where there is plenty to eat, and their scale then.
+    pub young: f32,
+    pub young_scale: f32,
+}
+
+const TROCHUS: SnailTraits = SnailTraits {
+    name: "Trochus",
+    length_m: 0.019,
+    max_scale: 1.5,
+    tissue_g: 0.12,
+    shell_g: 1.5,
+    upkeep_per_day: 0.02,
+    ration_per_day: 0.08,
+    absorbed: 0.5,
+    graze_m2_per_day: 0.035,
+    bite: [1.40, 1.25, 0.25, 0.35, 1.0],
+    speed: 1.0,
+    strides: 1,
+    // 2.3 to 2.6 mm a month in young Trochus niloticus on a reef flat
+    growth_m_per_day: 0.0025 / 30.0,
+    breeding: Breeding::None,
+    mature_scale: 1.0,
+    clutch: 0.0,
+    rest_days: 0.0,
+    nursery_days: 0.0,
+    young: 0.0,
+    young_scale: 0.0,
+};
+
+const CERITH: SnailTraits = SnailTraits {
+    name: "Cerith",
+    length_m: 0.024,
+    max_scale: 1.25,
+    tissue_g: 0.05,
+    shell_g: 1.0,
+    upkeep_per_day: 0.02,
+    ration_per_day: 0.08,
+    absorbed: 0.5,
+    graze_m2_per_day: 0.020,
+    bite: [1.45, 0.0, 0.75, 0.90, 0.0],
+    speed: 1.15,
+    strides: 1,
+    growth_m_per_day: 0.0020 / 30.0,
+    // Cerithium moniliferum: 1500 to 2000 eggs of about 0.2 mm in a clump, crawling young after
+    // 16 days, a hidden life at a fraction of a millimetre for months
+    breeding: Breeding::EggMasses,
+    mature_scale: 0.5,
+    clutch: 0.04,
+    rest_days: 30.0,
+    nursery_days: 75.0,
+    young: 1.5,
+    young_scale: 0.17,
+};
+
+const STOMATELLA: SnailTraits = SnailTraits {
+    name: "Stomatella",
+    length_m: 0.020,
+    max_scale: 1.25,
+    tissue_g: 0.10,
+    // A thin ear of a shell, smaller than the animal
+    shell_g: 0.15,
+    upkeep_per_day: 0.02,
+    // It has only the night to eat in
+    ration_per_day: 0.19,
+    absorbed: 0.5,
+    graze_m2_per_day: 0.080,
+    bite: [1.40, 0.90, 0.60, 0.50, 1.0],
+    // Quick for a snail: it has to get to its food and back in one night
+    speed: 1.5,
+    strides: 3,
+    growth_m_per_day: 0.0030 / 30.0,
+    breeding: Breeding::Spawning,
+    mature_scale: 0.5,
+    clutch: 0.08,
+    rest_days: 20.0,
+    nursery_days: 30.0,
+    young: 3.0,
+    young_scale: 0.20,
+};
+
+impl SnailSpecies {
+    pub const ALL: [Self; 3] = [Self::Trochus, Self::Cerith, Self::Stomatella];
+
+    pub fn traits(self) -> &'static SnailTraits {
+        match self {
+            Self::Trochus => &TROCHUS,
+            Self::Cerith => &CERITH,
+            Self::Stomatella => &STOMATELLA,
+        }
+    }
+}
+
+impl SnailAgent {
+    /// Dry tissue (g) of a well-fed snail with this shell.
+    pub fn healthy_tissue_g(&self) -> f32 {
+        self.species.traits().tissue_g * self.shell_scale.powi(3)
+    }
+
+    pub fn length_m(&self) -> f32 {
+        self.species.traits().length_m * self.shell_scale
+    }
+
+    fn mature(&self) -> bool {
+        self.shell_scale >= self.species.traits().mature_scale
+    }
+
+    /// Every other snail of a kind is a female.
+    fn female(&self) -> bool {
+        self.id % 2 == 0
+    }
+
+    /// Smaller animals burn and eat more for their mass.
+    fn pace(&self) -> f32 {
+        self.shell_scale.max(0.05).powf(-0.75)
+    }
+
+    /// The most it eats (g dry) in `dt_days`; less as it fills up.
+    pub(crate) fn appetite_g(&self, dt_days: f32) -> f32 {
+        let hunger = ((FULL - self.condition) / 0.15).clamp(0.0, 1.0);
+        self.species.traits().ration_per_day
+            * self.healthy_tissue_g()
+            * self.pace()
+            * hunger
+            * dt_days
+    }
+}
+
+/// Eggs or larvae on their way to becoming snails.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Brood {
+    pub species: SnailSpecies,
+    pub eggs_g: f32,
+    pub patch: usize,
+    pub days_left: f32,
+}
+
+impl Brood {
+    /// Egg masses can be seen until the young crawl out of them.
+    pub fn eggs_visible(&self) -> bool {
+        let t = self.species.traits();
+        t.breeding == Breeding::EggMasses && t.nursery_days - self.days_left < HATCHING_DAYS
+    }
+}
+
+/// The nearest piece of glass or rock a finger's breadth above patch `from`: eggs are stuck to
+/// something firm, not laid on loose sand.
+fn laying_site(from: usize, baked: &BakedAquascape) -> usize {
+    let p = &baked.patches;
+    let d2 = |i: usize| {
+        (p.pos_x[i] - p.pos_x[from]).powi(2)
+            + (p.pos_y[i] - p.pos_y[from] - LAYING_HEIGHT_M).powi(2)
+            + (p.pos_z[i] - p.pos_z[from]).powi(2)
+    };
+    (0..p.len())
+        .filter(|&i| PatchMaterial::from_u8(p.material[i]) != PatchMaterial::SandTop)
+        .filter(|&i| p.pos_y[i] > p.pos_y[from] + 0.5 * LAYING_HEIGHT_M && p.norm_y[i] > -0.3)
+        .min_by(|&a, &b| d2(a).total_cmp(&d2(b)))
+        .unwrap_or(from)
+}
+
+/// The parts of the snails' lives that saves before version 14 lack.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SnailLife {
+    pub broods: Vec<Brood>,
+    /// Film of microbes and single-celled algae on rock and glass (`g/m^2` dry), per patch.
+    pub film_g_m2: Vec<f32>,
+    /// Per species: young that grew big enough to follow, and deaths.
+    pub born: [u32; 3],
+    pub died: [u32; 3],
+    /// Dry matter (g) in animals put in, taken out, eaten, and respired.
+    pub imported_g: f64,
+    pub exported_g: f64,
+    pub eaten_g: f64,
+    pub respired_g: f64,
+    /// Skeleton (mol CaCO3) laid down as shell.
+    pub shell_mol: f64,
+    /// Dried seaweed held on the rock (g), and the day it was put in.
+    pub nori_g: f32,
+    nori_day: i64,
+    /// Nori put in and taken out uneaten (g).
+    pub nori_in_g: f64,
+    pub nori_out_g: f64,
+}
+
+/// What [`SnailLife`] needs to hand its gains and losses to the water.
+pub(crate) struct Water<'a> {
+    pub flux_mol: &'a mut [f32],
+    pub n_bulk: usize,
+    pub stoich: DetritusParams,
+}
+
+impl Water<'_> {
+    /// Respiration and excretion of `g` dry matter into cell `b`.
+    fn respire(&mut self, b: usize, g: f32) {
+        let (dp, n) = (self.stoich, self.n_bulk);
+        self.flux_mol[SP_DIC * n + b] += g * dp.mol_c_per_g;
+        self.flux_mol[SP_O2 * n + b] -= g * dp.mol_c_per_g;
+        self.flux_mol[SP_TAN * n + b] += g * dp.mol_n_per_g;
+        self.flux_mol[SP_PO4 * n + b] += g * dp.mol_p_per_g;
+        self.flux_mol[SP_TA * n + b] += g * (dp.mol_n_per_g - dp.mol_p_per_g);
+    }
+
+    /// Growth of film (g dry) in light and on dissolved organic carbon, with nitrate and phosphate
+    /// from cell `b`.
+    fn assimilate(&mut self, b: usize, on_light: f32, on_doc: f32) {
+        let (dp, n) = (self.stoich, self.n_bulk);
+        let doc = on_doc * dp.mol_c_per_g / FILM_DOC_YIELD;
+        let burnt = doc * (1.0 - FILM_DOC_YIELD);
+        let fixed = on_light * dp.mol_c_per_g;
+        let g = on_light + on_doc;
+        self.flux_mol[SP_DOC * n + b] -= doc;
+        self.flux_mol[SP_DIC * n + b] += burnt - fixed;
+        self.flux_mol[SP_O2 * n + b] += fixed - burnt;
+        self.flux_mol[SP_NO3 * n + b] -= g * dp.mol_n_per_g;
+        self.flux_mol[SP_PO4 * n + b] -= g * dp.mol_p_per_g;
+        self.flux_mol[SP_TA * n + b] += g * (dp.mol_n_per_g + dp.mol_p_per_g);
+    }
+
+    fn calcify(&mut self, b: usize, mol: f32) {
+        let n = self.n_bulk;
+        self.flux_mol[SP_CA * n + b] -= mol;
+        self.flux_mol[SP_DIC * n + b] -= mol;
+        self.flux_mol[SP_TA * n + b] -= 2.0 * mol;
+    }
+}
+
+/// The day's surroundings of one snail.
+pub(crate) struct Day {
+    pub dt_days: f32,
+    pub temp_c: f32,
+    /// Alkalinity (mol/m^3) of the water around it.
+    pub ta: f32,
+    pub cell: usize,
+}
+
+impl EcologyState {
+    /// A starting film on rock and on the panes that are left to grow over.
+    pub(crate) fn seed_film(&mut self, baked: &BakedAquascape) {
+        let material = &baked.patches.material;
+        self.life.film_g_m2 = (0..self.n_patches)
+            .map(|i| match PatchMaterial::from_u8(material[i]) {
+                PatchMaterial::LiveRock => FILM_START_G_M2,
+                _ => 0.0,
+            })
+            .collect();
+    }
+
+    /// Growth and upkeep of the film on patch `i`, paid from and to the water of its cell `b`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn grow_film(
+        &mut self,
+        i: usize,
+        b: usize,
+        area_m2: f32,
+        par: f32,
+        [din, po4, doc]: [f32; 3],
+        dt_days: f32,
+        water: &mut Water,
+    ) {
+        let f = self.life.film_g_m2[i].max(0.01);
+        let fed = (din / (FILM_HALF_N + din)).min(po4 / (FILM_HALF_N / 16.0 + po4));
+        let room = f * (1.0 - f / FILM_FULL_G_M2).max(0.0) * fed.max(0.0) * dt_days;
+        let on_light = FILM_GROWTH_PER_DAY * par / (FILM_HALF_PAR + par) * room;
+        let doc = doc.max(0.0);
+        let on_doc = FILM_GROWTH_ON_DOC_PER_DAY * doc / (FILM_HALF_DOC + doc) * room;
+        let lost = f * (1.0 - (-FILM_LOSS_PER_DAY * dt_days).exp());
+        water.assimilate(b, on_light * area_m2, on_doc * area_m2);
+        water.respire(b, lost * area_m2);
+        self.life.film_g_m2[i] = f + on_light + on_doc - lost;
+    }
+
+    /// Eggs carried and days since the last clutch of each snail, for a save.
+    pub(crate) fn snail_eggs(&self) -> Vec<(f32, f32)> {
+        let eggs = |s: &SnailAgent| (s.eggs_g, s.rested_days);
+        self.snails.iter().map(eggs).collect()
+    }
+
+    /// Restore what a save holds of the snails' lives; in an older one, hunger did not count.
+    pub(crate) fn set_snail_life(
+        &mut self,
+        saved: Option<(SnailLife, Vec<(f32, f32)>)>,
+        baked: &BakedAquascape,
+    ) {
+        // Not in the save: the next step works it out, but the snails crawl before that
+        self.stomatella_scent.resize(self.n_patches, 0.0);
+        match saved {
+            Some((life, eggs)) => {
+                self.life = life;
+                for (s, (eggs_g, rested)) in self.snails.iter_mut().zip(eggs) {
+                    s.eggs_g = eggs_g;
+                    s.rested_days = rested;
+                }
+            }
+            None => {
+                self.snails.iter_mut().for_each(|s| s.condition = 1.0);
+                self.seed_film(baked);
+            }
+        }
+    }
+
+    /// Dry matter (g) in all snails and broods.
+    pub fn snail_tissue_g(&self) -> f64 {
+        let snails: f64 = self
+            .snails
+            .iter()
+            .map(|s| (s.condition * s.healthy_tissue_g() + s.eggs_g) as f64)
+            .sum();
+        snails
+            + self
+                .life
+                .broods
+                .iter()
+                .map(|b| b.eggs_g as f64)
+                .sum::<f64>()
+    }
+
+    pub fn snail_count(&self, species: SnailSpecies) -> usize {
+        self.snails.iter().filter(|s| s.species == species).count()
+    }
+
+    /// Turn what snail `k` has eaten into tissue, shell and eggs, and burn its upkeep.
+    pub(crate) fn metabolize(&mut self, k: usize, eaten_g: f32, day: &Day, water: &mut Water) {
+        let s = &mut self.snails[k];
+        let t = s.species.traits();
+        let dt = day.dt_days;
+        let mut healthy = s.healthy_tissue_g();
+        let mut tissue = s.condition * healthy + eaten_g * t.absorbed;
+
+        // A hungry snail lives slower
+        let thrift = 0.4 + 0.6 * ((s.condition - STARVED) / (1.0 - STARVED)).clamp(0.0, 1.0);
+        let q10 = 1.07_f32.powf((day.temp_c - 25.5).clamp(-10.0, 10.0));
+        let burnt = (t.upkeep_per_day * healthy * s.pace() * thrift * q10 * dt).min(tissue);
+        tissue -= burnt;
+        water.respire(day.cell, burnt);
+
+        // What is left over goes into eggs and a larger shell with the tissue to fill it
+        s.rested_days += dt;
+        let mut spare = tissue - healthy;
+        if spare > 0.0 && t.breeding != Breeding::None && s.mature() {
+            let room = t.clutch * healthy - s.eggs_g;
+            let share = if s.shell_scale < t.max_scale {
+                0.5
+            } else {
+                1.0
+            };
+            let eggs = (share * spare).min(room).max(0.0);
+            s.eggs_g += eggs;
+            tissue -= eggs;
+            spare -= eggs;
+        }
+        if spare > 0.0 && s.shell_scale < t.max_scale {
+            // No shell without lime in the water
+            let lime = ((day.ta - 0.8) / 0.7).clamp(0.0, 1.0);
+            let slowing = 1.0 - (s.shell_scale / t.max_scale).powi(3);
+            let most = s.shell_scale + t.growth_m_per_day * dt * lime * slowing / t.length_m;
+            let filled = (tissue / t.tissue_g).cbrt();
+            let grown = filled.min(most).min(t.max_scale).max(s.shell_scale);
+            let mol = t.shell_g * (grown.powi(3) - s.shell_scale.powi(3)) / CACO3_G_PER_MOL;
+            water.calcify(day.cell, mol);
+            self.life.shell_mol += mol as f64;
+            s.shell_scale = grown;
+            healthy = s.healthy_tissue_g();
+        }
+        s.condition = tissue / healthy;
+        self.life.eaten_g += eaten_g as f64;
+        self.life.respired_g += burnt as f64;
+    }
+
+    /// Take the dead out; their bodies are torn apart and drift off as detritus.
+    pub(crate) fn bury_dead_snails(&mut self) {
+        let mut left = 0.0;
+        let died = &mut self.life.died;
+        self.snails.retain(|s| {
+            let lives = s.condition > STARVED && s.health > 0.05;
+            if !lives {
+                left += s.condition * s.healthy_tissue_g() + s.eggs_g;
+                died[s.species as usize] += 1;
+            }
+            lives
+        });
+        self.suspended_detritus_g += left;
+    }
+
+    /// Lay, spawn, and let the young of earlier broods appear. `day` counts from the start of
+    /// the tank.
+    pub(crate) fn breed_snails(
+        &mut self,
+        baked: &BakedAquascape,
+        light_mult: f32,
+        day: f64,
+        dt_days: f32,
+    ) {
+        let moon = (day / MOON_DAYS).fract();
+        let spawning_night = light_mult < 0.02 && (moon - 0.5).abs() * MOON_DAYS < 1.5;
+        for species in SnailSpecies::ALL {
+            let t = species.traits();
+            let of_kind = |s: &SnailAgent| s.species == species && s.mature() && s.condition > 0.9;
+            let ready = |s: &SnailAgent| {
+                of_kind(s)
+                    && s.eggs_g >= 0.95 * t.clutch * s.healthy_tissue_g()
+                    && s.rested_days >= t.rest_days
+            };
+            let (fathers, mothers): (Vec<usize>, Vec<usize>) = match t.breeding {
+                Breeding::None => continue,
+                Breeding::EggMasses => (
+                    (0..self.snails.len())
+                        .filter(|&k| of_kind(&self.snails[k]) && !self.snails[k].female())
+                        .collect(),
+                    (0..self.snails.len())
+                        .filter(|&k| ready(&self.snails[k]) && self.snails[k].female())
+                        .collect(),
+                ),
+                Breeding::Spawning if spawning_night => (0..self.snails.len())
+                    .filter(|&k| ready(&self.snails[k]))
+                    .partition(|&k| !self.snails[k].female()),
+                Breeding::Spawning => continue,
+            };
+            if fathers.is_empty() || mothers.is_empty() {
+                continue;
+            }
+            for &k in &mothers {
+                let at = self.snails[k].patch_idx;
+                let patch = match t.breeding {
+                    Breeding::EggMasses => laying_site(at, baked),
+                    _ => at,
+                };
+                let s = &mut self.snails[k];
+                self.life.broods.push(Brood {
+                    species,
+                    eggs_g: std::mem::take(&mut s.eggs_g),
+                    patch,
+                    days_left: t.nursery_days,
+                });
+                s.rested_days = 0.0;
+            }
+            if t.breeding == Breeding::Spawning {
+                // Sperm is food for the rest of the tank
+                for &k in &fathers {
+                    let s = &mut self.snails[k];
+                    self.suspended_detritus_g += std::mem::take(&mut s.eggs_g);
+                    s.rested_days = 0.0;
+                }
+            }
+        }
+
+        for b in &mut self.life.broods {
+            b.days_left -= dt_days;
+        }
+        let (grown, waiting) = std::mem::take(&mut self.life.broods)
+            .into_iter()
+            .partition(|b: &Brood| b.days_left <= 0.0);
+        self.life.broods = waiting;
+        for b in grown {
+            self.raise(&b, baked);
+        }
+    }
+
+    /// The few of a brood that found enough to eat start their lives as snails.
+    fn raise(&mut self, b: &Brood, baked: &BakedAquascape) {
+        let t = b.species.traits();
+        let n = self.n_patches;
+        let homes: Vec<usize> = (0..n)
+            .filter(|&i| {
+                let mat = PatchMaterial::from_u8(baked.patches.material[i]);
+                self.walkable_mask(b.species)[i]
+                    && match b.species {
+                        SnailSpecies::Cerith => mat == PatchMaterial::SandTop,
+                        _ => mat == PatchMaterial::LiveRock,
+                    }
+            })
+            .collect();
+        let mut left = b.eggs_g;
+        if !homes.is_empty() {
+            let food = homes.iter().map(|&i| self.food_g_m2(i)).sum::<f32>() / homes.len() as f32;
+            let roll = hash_u32(self.next_snail_id ^ (b.patch as u32).wrapping_mul(0x9e37_79b9));
+            let luck = (roll & 0xffff) as f32 / 65535.0;
+            let expected = 2.0 * t.young * food / (food + 0.10);
+            let each = t.tissue_g * t.young_scale.powi(3);
+            let room = MAX_SNAILS.saturating_sub(self.snail_count(b.species));
+            let young = ((expected * luck).round() as usize)
+                .min(room)
+                .min((b.eggs_g / each) as usize);
+            for k in 0..young {
+                // Young ceriths stay near the eggs, Stomatella larvae drift anywhere
+                let site = if b.species == SnailSpecies::Cerith {
+                    let p = &baked.patches;
+                    let d2 = |i: usize| {
+                        (p.pos_x[i] - p.pos_x[b.patch]).powi(2)
+                            + (p.pos_z[i] - p.pos_z[b.patch]).powi(2)
+                    };
+                    let near: Vec<usize> =
+                        homes.iter().copied().filter(|&i| d2(i) < 0.0025).collect();
+                    let from = if near.is_empty() { &homes } else { &near };
+                    from[hash_u32(roll ^ (k as u32 + 1)) as usize % from.len()]
+                } else {
+                    homes[hash_u32(roll ^ (k as u32 + 1)) as usize % homes.len()]
+                };
+                self.add_snail(b.species, site, t.young_scale, baked, roll ^ k as u32);
+                left -= each;
+                self.life.born[b.species as usize] += 1;
+            }
+        }
+        // The others fed the tank
+        self.suspended_detritus_g += left.max(0.0);
+    }
+
+    /// Film (g/m^2) on patch `i` that a snail can rasp off.
+    pub(crate) fn film_in_reach(&self, i: usize) -> f32 {
+        (self.life.film_g_m2[i] - FILM_PITS_G_M2).max(0.0)
+    }
+
+    /// Algae, film and detritus (g/m^2) on patch `i`.
+    fn food_g_m2(&self, i: usize) -> f32 {
+        let n = self.n_patches;
+        [ALGAE_DIATOM, ALGAE_TURF, ALGAE_CYANO]
+            .iter()
+            .map(|&a| self.algae_cover[a * n + i] * ALGAE_G_M2[a])
+            .sum::<f32>()
+            + self.detritus_g_m2[i]
+            + self.film_in_reach(i)
+    }
+
+    /// Put in a fresh piece of nori once a day and take out what is left of the last one.
+    pub(crate) fn hang_nori(&mut self, g_per_day: f32, day: f64) {
+        let today = day.floor() as i64 + 1;
+        if self.life.nori_day == today {
+            return;
+        }
+        self.life.nori_day = today;
+        self.life.nori_out_g += self.life.nori_g as f64;
+        self.life.nori_g = g_per_day.max(0.0);
+        self.life.nori_in_g += self.life.nori_g as f64;
+    }
+
+    /// Where the nori is held: under a rubber band on the rock, high up near the middle.
+    pub fn nori_patch(&self, baked: &BakedAquascape) -> Option<usize> {
+        let p = &baked.patches;
+        let middle = 0.5 * baked.field.tank.length_x;
+        (0..self.n_patches)
+            .filter(|&i| {
+                PatchMaterial::from_u8(p.material[i]) == PatchMaterial::LiveRock
+                    && self.walkable_mask(SnailSpecies::Trochus)[i]
+                    && p.norm_y[i] > 0.6
+            })
+            .max_by(|&a, &b| {
+                let score = |i: usize| p.pos_y[i] - 0.3 * (p.pos_x[i] - middle).abs();
+                score(a).total_cmp(&score(b))
+            })
+    }
+}

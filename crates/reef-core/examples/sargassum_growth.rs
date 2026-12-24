@@ -5,14 +5,15 @@
 //! `START_G` (dry mass of the plant put in), `URCHINS` (collector urchins put in at the start,
 //! `URCHIN_CM` across, 2 by default), `CUCUMBERS` (black sea cucumbers, `CUCUMBER_CM` long, 8 by
 //! default), `CORALS` (colonies of *Stylophora*, `CORAL_CM` high, 3.5 by default), `HYSTRIX` and `MONTIPORA` (colonies of those), `XENIA`
-//! (fragments of pulsing *Xenia*), `BRIAREUM` (of *Briareum*).
+//! (fragments of pulsing *Xenia*), `BRIAREUM` (of *Briareum*), `TROCHUS`, `CERITH`, `STOMATELLA`
+//! (grown snails), `NORI` (g/day for the snails).
 use reef_core::{
     coral::StonySpecies,
     flow::FlowSolveOptions,
     light::LightSolveOptions,
     mat_coral::MatSpecies,
     snapshot::{load_checkpoint, save_checkpoint},
-    ReefWorld, TankConfig,
+    ReefWorld, SnailSpecies, TankConfig,
 };
 
 /// Mean of a per-patch field over the sand.
@@ -76,6 +77,14 @@ fn main() {
     if let Some(n) = env("BRIAREUM") {
         w.set_mat_coral(MatSpecies::Briareum, n as usize);
     }
+    for species in SnailSpecies::ALL {
+        if let Some(n) = env(&species.traits().name.to_uppercase()) {
+            w.set_snails(species, n as usize);
+        }
+    }
+    if let Some(g) = env("NORI") {
+        w.set_daily_nori_grams(g);
+    }
     if let Some(f) = env("FEED") {
         w.set_daily_feed_grams(f);
     }
@@ -125,6 +134,25 @@ fn main() {
             t.xenia.divisions, t.xenia.died, t.xenia.doc_mmol,
             t.briareum.heads, t.briareum.polyps, t.briareum.cover_cm2, t.briareum.lime_g, t.briareum.condition, t.briareum.symbionts,
         );
+        for species in SnailSpecies::ALL {
+            let sizes = || {
+                let of_kind = w.ecology.snails.iter().filter(|s| s.species == species);
+                of_kind.map(|s| s.length_m() * 1000.0)
+            };
+            let k = species as usize;
+            if sizes().count() > 0 || t.ecology.snails_died[k] > 0 {
+                println!(
+                    "      {}: {} alive, {:.0} to {:.0} mm, condition {:.2}, born {}, died {}",
+                    species.traits().name,
+                    sizes().count(),
+                    sizes().fold(f32::MAX, f32::min),
+                    sizes().fold(0.0, f32::max),
+                    t.ecology.snail_condition[k],
+                    t.ecology.snails_born[k],
+                    t.ecology.snails_died[k],
+                );
+            }
+        }
         for (name, c) in [("hystrix", t.seriatopora), ("montipora", t.montipora)] {
             if c.height_cm > 0.0 {
                 println!(

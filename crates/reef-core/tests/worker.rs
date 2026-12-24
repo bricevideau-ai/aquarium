@@ -2,6 +2,7 @@
 //! keeps live tweaks, and drops results superseded by a rebuild.
 
 use reef_core::config::TankConfig;
+use reef_core::ecology::SnailSpecies;
 use reef_core::flow::FlowSolveOptions;
 use reef_core::light::LightSolveOptions;
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
@@ -59,14 +60,13 @@ fn worker_matches_direct_stepping_and_keeps_tweaks() {
         urchins: Vec::new(),
     });
     // A tweak sent while the job runs must survive the reply.
-    s.tweak(Tweak::CleanupCrew {
-        trochus: 2,
-        cerith: 1,
-    });
+    s.tweak(Tweak::Snails(SnailSpecies::Trochus, 2));
+    s.tweak(Tweak::Snails(SnailSpecies::Cerith, 1));
     for _ in 0..6 {
         direct.step_seconds(3600.0);
     }
-    direct.set_cleanup_crew(2, 1);
+    direct.set_snails(SnailSpecies::Trochus, 2);
+    direct.set_snails(SnailSpecies::Cerith, 1);
     s.wait_idle().unwrap();
     let view = s.view.as_ref().unwrap();
     assert_eq!(view.config.cleanup_crew.trochus_count, 2);

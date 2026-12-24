@@ -363,6 +363,107 @@ pub fn cerith() -> ShellSpecies {
     }
 }
 
+/// *Stomatella*: a thin glossy ear of about three whorls, the last of which is nearly the whole
+/// shell. Its surface comes from [`ear_shell`]; the form here only lays out the pigment atlas,
+/// whose columns run around the shell.
+pub fn stomatella() -> ShellSpecies {
+    let around = |k: usize| {
+        let a = k as f32 / 8.0 * TAU;
+        [a.cos(), a.sin()]
+    };
+    let mut form = trochus().form;
+    form.profile = (0..8).map(around).collect();
+    form.profile_weights = Vec::new();
+    form.cords = Vec::new();
+    form.size_m = 0.020;
+    ShellSpecies {
+        name: "Stomatella",
+        form,
+        pigment: PigmentParams {
+            diffusion: 0.8,
+            a: 0.75,
+            b: 0.07,
+            eps: 0.05,
+            pacemaker_rate: 0.0016,
+            substeps: 26,
+            trail: 0.72,
+        },
+        palette: ShellPalette {
+            // Olive to pinkish brown with cream flecks in spiral rows
+            ground: [0.34, 0.27, 0.17],
+            ground_alt: [0.44, 0.30, 0.25],
+            pigment: [0.80, 0.73, 0.58],
+            pigment_alt: [0.16, 0.12, 0.09],
+            spiral_line_strength: 0.0,
+            pattern_u: [0.0, 8.0],
+        },
+    }
+}
+
+/// An ear-shaped shell `length_m` long, lying open side down on `y = 0` with the head end at `+Z`
+/// and the low spire near the back. Rings around the off-centre apex are former lips, larger by
+/// the same factor each time; the suture between the whorls follows a logarithmic spiral.
+/// Channels as in [`ShellMesh::mesh`].
+pub fn ear_shell(length_m: f32) -> ProcMesh {
+    const RINGS: usize = 72;
+    const SEGS: usize = 176;
+    /// Growth per whorl.
+    const GAIN: f32 = 5.0;
+    let half = [0.33 * length_m, 0.5 * length_m];
+    let height = 0.19 * length_m;
+    let apex = [-0.09 * length_m, -0.34 * length_m];
+    // Ring sizes: even steps towards the lip, crowded at the apex
+    let size = |r: usize| 0.012 + 0.988 * (r as f32 / (RINGS - 1) as f32).powf(1.6);
+    let mut relief = Vec::with_capacity(RINGS * SEGS);
+    let mut pos = Vec::with_capacity(RINGS * SEGS);
+    for r in 0..RINGS {
+        let v = size(r);
+        for k in 0..SEGS {
+            let a = k as f32 / SEGS as f32 * TAU;
+            let whorl = (v.ln() / GAIN.ln() + a / TAU).rem_euclid(1.0);
+            // Each whorl bulges and dips into the suture, which fades out on the body whorl
+            let coil = 1.0 - smoothstep(0.45, 0.95, v);
+            let bulge = (whorl * PI).sin().sqrt() * 0.42 * v.powf(0.7) * coil;
+            let threads = (0.5 + 0.5 * (a * 22.0).cos()) * smoothstep(0.1, 0.5, v);
+            let egg = 1.0 + 0.10 * a.sin() * v;
+            let y = (1.0 - v.powf(2.3)).max(0.0).powf(0.62) + bulge - 0.10 * coil * v;
+            pos.push([
+                lerp(apex[0], 0.0, v) + half[0] * v * a.cos() * egg,
+                y * height + threads * 0.0008 * length_m,
+                lerp(apex[1], 0.0, v) + half[1] * v * a.sin(),
+            ]);
+            relief.push(0.25 * threads + bulge);
+        }
+    }
+    let up = grid_normals(&pos, RINGS, SEGS, true, 1.0);
+    let sign = if up.iter().map(|n| n[1]).sum::<f32>() < 0.0 {
+        -1.0
+    } else {
+        1.0
+    };
+    let mut mesh = ProcMesh::default();
+    for (i, q) in pos.iter().enumerate() {
+        let (r, k) = (i / SEGS, i % SEGS);
+        let region = if r == RINGS - 1 { 0.5 } else { 0.0 };
+        mesh.push_vertex(
+            *q,
+            scale3(up[i], sign),
+            // The apex end of the atlas is left out: this shell has no worn spire
+            [k as f32 / SEGS as f32, 0.25 + 0.75 * size(r)],
+            [relief[i], region],
+            [1.0; 4],
+        );
+    }
+    let at = |r: usize, k: usize| (r * SEGS + k % SEGS) as u32;
+    for r in 0..RINGS - 1 {
+        for k in 0..SEGS {
+            mesh.push_tri_oriented(at(r, k), at(r, k + 1), at(r + 1, k));
+            mesh.push_tri_oriented(at(r, k + 1), at(r + 1, k + 1), at(r + 1, k));
+        }
+    }
+    mesh
+}
+
 /// Closed centripetal-ish (uniform) Catmull-Rom loop through `pts`, evaluated at `u ∈ [0, n)`.
 fn catmull_rom_closed(pts: &[[f32; 2]], u: f32) -> [f32; 2] {
     let n = pts.len() as i32;
@@ -874,6 +975,19 @@ mod tests {
         let c_ratio = c.height_m / (2.0 * c.radius_m);
         assert!(t_ratio > 0.7 && t_ratio < 1.4, "trochus h/d {t_ratio}");
         assert!(c_ratio > 2.2, "cerith h/d {c_ratio}");
+    }
+
+    #[test]
+    fn an_ear_shell_is_flat_long_and_open_below() {
+        let m = ear_shell(0.02);
+        m.validate().unwrap();
+        let (lo, hi) = m.bounds();
+        let [w, h, l] = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+        assert!((l - 0.02).abs() < 0.001, "{l} long");
+        assert!((0.5..0.8).contains(&(w / l)), "{w} wide");
+        assert!((0.15..0.4).contains(&(h / l)), "{h} high");
+        let down = m.normals.iter().filter(|n| n[1] < -0.2).count();
+        assert!(down * 50 < m.normals.len(), "{down} normals face down");
     }
 
     #[test]

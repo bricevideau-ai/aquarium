@@ -11,7 +11,7 @@ use crate::config::PanePolicy;
 use crate::config::TankConfig;
 use crate::coral::{CoralState, CoralTelemetry, ReefSite, StonySpecies};
 use crate::cucumber::{CucumberState, CucumberTelemetry, SandFlat};
-use crate::ecology::{EcologyState, EcologyTelemetry};
+use crate::ecology::{EcologyState, EcologyTelemetry, SnailSpecies};
 use crate::flow::{solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
 use crate::light::{solve_spectral_light, LightFieldCache, LightSolveOptions};
 use crate::macroalga::{MacroalgaState, MacroalgaTelemetry};
@@ -201,12 +201,16 @@ impl ReefWorld {
         self.ecology.add_feed_pinch(grams);
     }
 
-    /// Live-adjust clean-up crew snail counts without resetting simulation state.
-    pub fn set_cleanup_crew(&mut self, trochus: usize, cerith: usize) {
-        self.config.cleanup_crew.trochus_count = trochus;
-        self.config.cleanup_crew.cerith_count = cerith;
+    /// Put grown snails of a species in, or take some out, until there are `count`.
+    pub fn set_snails(&mut self, species: SnailSpecies, count: usize) {
+        *self.config.cleanup_crew.snails_mut(species) = count;
         self.ecology
-            .set_snail_counts(trochus, cerith, &self.baked, self.config.aquascape.seed);
+            .set_snail_count(species, count, &self.baked, self.config.aquascape.seed);
+    }
+
+    /// Put this much nori (`g/day`) on the rock for the snails.
+    pub fn set_daily_nori_grams(&mut self, grams: f32) {
+        self.config.feeding.nori_g_per_day = grams.clamp(0.0, 1.0);
     }
 
     /// Put a young *Sargassum* on the rock, or take the plant out with all it has stored.
@@ -401,6 +405,7 @@ impl ReefWorld {
             &self.cca,
             &self.thermal.temp_c,
             hour,
+            self.sim_time_s / 86_400.0,
             dt_s,
             &mut bulk_flux_mol,
         );

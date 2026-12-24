@@ -2,7 +2,8 @@ extends Node3D
 ## Close-up gallery of the procedurally grown snails (4 individuals per species), for judging
 ## shells and bodies without building a tank. Run the scene directly; user args:
 ##   --screenshot <png>   save a frame and quit
-##   --view <0|1|2|3>     0 = both species, 1 = Trochus close, 2 = Cerith close, 3 = apertures
+##   --view <0|1|2|3>     0 = all species, 1 = Trochus close, 2 = Cerith close, 3 = apertures
+##   --view <8|9>         Stomatella from above, from the side
 
 var _shot := ""
 var _frames := -1
@@ -61,15 +62,21 @@ func _ready() -> void:
 	var shell_shader := load("res://shaders/snail_shell.gdshader")
 	var body_shader := load("res://shaders/snail_body.gdshader")
 	var nv := ReefController.shell_variant_count()
-	for species in [0, 1]:
+	for species in [0, 1, 2]:
 		var mesh: ArrayMesh = ReefController.build_snail_mesh(species)
 		var smat := ShaderMaterial.new()
 		smat.shader = shell_shader
 		smat.set_shader_parameter("pigment_atlas", ReefController.build_shell_texture(species))
 		smat.set_shader_parameter("variants", nv)
-		smat.set_shader_parameter("nacreous_interior", species == 0)
+		smat.set_shader_parameter("nacreous_interior", species != 1)
 		var bmat := ShaderMaterial.new()
 		bmat.shader = body_shader
+		if species == 2:
+			smat.set_shader_parameter("apex_wear", 0.0)
+			smat.set_shader_parameter("fouling_strength", 0.15)
+			smat.set_shader_parameter("gloss", 1.0)
+			smat.set_shader_parameter("growth_lines_per_unit", 110.0)
+			bmat.set_shader_parameter("colour_spread", 1.0)
 		mesh.surface_set_material(0, smat)
 		mesh.surface_set_material(1, bmat)
 		var mm := MultiMesh.new()
@@ -79,9 +86,9 @@ func _ready() -> void:
 		mm.instance_count = nv
 		for k in nv:
 			var x := (k - (nv - 1) * 0.5) * 0.032
-			var z := -0.025 if species == 0 else 0.025
+			var z: float = [-0.025, 0.025, 0.075][species]
 			var yaw := 0.5 + 0.35 * k
-			if _view >= 4:
+			if _view >= 4 and _view < 8:
 				yaw = 0.0
 			if _view == 3:
 				# Upside down, aperture toward the camera
@@ -109,6 +116,10 @@ func _ready() -> void:
 			# From below, through the ground plate (hidden); head toward the top of the image
 			ground.visible = false
 			cam.look_at_from_position(Vector3(-0.032, -0.09, 0.0), Vector3(-0.032, 0.0, 0.0), Vector3(0, 0, 1))
+		8:
+			cam.look_at_from_position(Vector3(0.0, 0.10, 0.075 + 0.05), Vector3(0.0, 0.0, 0.077))
+		9:
+			cam.look_at_from_position(Vector3(-0.115, 0.022, 0.125), Vector3(-0.045, 0.005, 0.077))
 		7:
 			# Cerith from straight ahead at ground level
 			cam.look_at_from_position(Vector3(-0.048, 0.004, 0.12), Vector3(-0.048, 0.006, 0.025))
