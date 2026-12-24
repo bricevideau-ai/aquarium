@@ -18,6 +18,10 @@ use crate::config::{
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::percolation::SandBedChemState;
+use crate::snail_life::{Day, SnailLife, Water, ALGAE_G_M2, STARVED, WEAK};
+
+/// Midday light (PAR) of the places *Stomatella* spends the day in.
+const HIDING_PAR: f32 = 25.0;
 
 /// Fraction of settled sand-top detritus per day carried into the pores by interfacial pore-water
 /// flow (particle filtration of permeable sand), at 2 mm grain size.
@@ -62,6 +66,9 @@ pub enum SnailSpecies {
     Trochus,
     /// *Cerithium* / *Nassarius*-like sand snail: sand-bed detritivore & diatom grazer driving local bioturbation.
     Cerith,
+    /// *Stomatella*: a flat, slug-like trochid with an ear-shaped shell, on rock and glass at night,
+    /// under the rocks by day.
+    Stomatella,
 }
 
 /// Discrete macro-invertebrate grazer navigating CSR surface patch edges in 3D world space.
@@ -78,12 +85,17 @@ pub struct SnailAgent {
     pub normal: [f32; 3],
     pub heading: [f32; 3],
     pub shell_scale: f32,
-    /// Metabolic energy reserve (`0..1`).
-    pub energy: f32,
+    /// Soft tissue relative to a well-fed snail with this shell (see [`crate::snail_life`]).
+    pub condition: f32,
     /// Physiological vigor (`0..1`).
     pub health: f32,
     pub alive: bool,
     rng_state: u32,
+    /// Dry mass (g) of the eggs or sperm it carries, and days since it last laid or spawned.
+    #[serde(skip)]
+    pub eggs_g: f32,
+    #[serde(skip)]
+    pub rested_days: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -100,7 +112,13 @@ pub struct EcologyTelemetry {
     pub mean_bioturbation_e9: f32,
     pub trochus_alive: usize,
     pub cerith_alive: usize,
+    pub stomatella_alive: usize,
     pub mean_snail_health: f32,
+    /// Per species (Trochus, Cerith, Stomatella): mean condition (1 = well fed), and young born and
+    /// deaths so far.
+    pub snail_condition: [f32; 3],
+    pub snails_born: [u32; 3],
+    pub snails_died: [u32; 3],
 }
 
 /// Complete Phase 3 ecological state coupled to Phase 1 flow/light and Phase 2 chemistry/CCA.
@@ -136,10 +154,18 @@ pub struct EcologyState {
     /// Geodesic max-decay olfactory scent fields along CSR edges pulling snails directly to algae/detritus.
     trochus_scent: Vec<f32>,
     cerith_scent: Vec<f32>,
+    /// Food by night, shade by day.
+    #[serde(skip)]
+    pub(crate) stomatella_scent: Vec<f32>,
+    /// It is day for the animals that hide from light.
+    #[serde(skip)]
+    daylight: bool,
+    #[serde(skip)]
+    pub life: SnailLife,
     pub detritus_params: DetritusParams,
     pub cumulative_feed_g: f64,
     pub cumulative_grazed_m2: f64,
-    next_snail_id: u32,
+    pub(crate) next_snail_id: u32,
 }
 
 impl EcologyState {
@@ -218,13 +244,19 @@ impl EcologyState {
             cerith_walkable,
             trochus_scent: vec![0.0_f32; n],
             cerith_scent: vec![0.0_f32; n],
+            stomatella_scent: vec![0.0_f32; n],
+            daylight: false,
+            life: SnailLife::default(),
             detritus_params: DetritusParams::default(),
             cumulative_feed_g: 0.0,
             cumulative_grazed_m2: 0.0,
             next_snail_id: 1,
         };
+        state.seed_film(baked);
         state.refresh_food_scent(baked, light, glass_policy);
-        state.set_snail_counts(crew.trochus_count, crew.cerith_count, baked, seed);
+        for species in SnailSpecies::ALL {
+            state.set_snail_count(species, crew.snails(species), baked, seed);
+        }
         state
     }
 
@@ -242,105 +274,77 @@ impl EcologyState {
         self.silicate_umol_l = (self.silicate_umol_l + g * 0.45).min(40.0);
     }
 
-    /// Live-adjust Trochus and Cerith clean-up crew counts without resetting tank simulation state.
-    pub fn set_snail_counts(
+    /// Put grown snails of a species in, or take the last ones out, until there are `target`.
+    pub fn set_snail_count(
         &mut self,
-        target_trochus: usize,
-        target_cerith: usize,
+        species: SnailSpecies,
+        target: usize,
         baked: &BakedAquascape,
         seed: u64,
     ) {
-        let trochus_walk = &self.trochus_walkable;
-        let cerith_walk = &self.cerith_walkable;
-        let adjust_species = |snails: &mut Vec<SnailAgent>,
-                              next_id: &mut u32,
-                              species: SnailSpecies,
-                              target: usize| {
-            let current = snails
-                .iter()
-                .filter(|s| s.species == species && s.alive)
-                .count();
-            if current > target {
-                let mut to_remove = current - target;
-                for i in (0..snails.len()).rev() {
-                    if to_remove == 0 {
-                        break;
+        while self.snail_count(species) > target {
+            let last = self.snails.iter().rposition(|s| s.species == species);
+            let s = self.snails.remove(last.expect("counted"));
+            self.life.exported_g += (s.condition * s.healthy_tissue_g() + s.eggs_g) as f64;
+        }
+        let missing = target - self.snail_count(species);
+        let candidates: Vec<usize> = (0..baked.patches.len())
+            .filter(|&i| {
+                let mat = PatchMaterial::from_u8(baked.patches.material[i]);
+                self.walkable_mask(species)[i]
+                    && match species {
+                        SnailSpecies::Cerith => mat == PatchMaterial::SandTop,
+                        _ => mat == PatchMaterial::LiveRock && baked.patches.norm_y[i] > 0.05,
                     }
-                    if snails[i].species == species {
-                        snails.remove(i);
-                        to_remove -= 1;
-                    }
-                }
-            } else if current < target {
-                let candidates: Vec<usize> = (0..baked.patches.len())
-                    .filter(|&i| {
-                        let mat = PatchMaterial::from_u8(baked.patches.material[i]);
-                        let ny = baked.patches.norm_y[i];
-                        match species {
-                            SnailSpecies::Trochus => {
-                                mat == PatchMaterial::LiveRock && trochus_walk[i] && ny > 0.05
-                            }
-                            SnailSpecies::Cerith => mat == PatchMaterial::SandTop && cerith_walk[i],
-                        }
-                    })
-                    .collect();
+            })
+            .collect();
+        if candidates.is_empty() {
+            return;
+        }
+        for k in 0..missing {
+            let h = hash_u32(
+                self.next_snail_id.wrapping_mul(2_654_435_761)
+                    ^ (seed as u32)
+                    ^ ((k as u32).wrapping_mul(97)),
+            );
+            let at = candidates[(h as usize) % candidates.len()];
+            let scale = 0.86 + ((h >> 8) & 0xff) as f32 / 255.0 * 0.30;
+            self.add_snail(species, at, scale, baked, h);
+            let s = self.snails.last().expect("just added");
+            self.life.imported_g += s.healthy_tissue_g() as f64;
+        }
+    }
 
-                if !candidates.is_empty() {
-                    let add_n = target - current;
-                    for k in 0..add_n {
-                        let id = *next_id;
-                        *next_id += 1;
-                        let h = hash_u32(
-                            id.wrapping_mul(2_654_435_761)
-                                ^ (seed as u32)
-                                ^ ((k as u32).wrapping_mul(97)),
-                        );
-                        let p_idx = candidates[(h as usize) % candidates.len()];
-                        let pos = [
-                            baked.patches.pos_x[p_idx],
-                            baked.patches.pos_y[p_idx],
-                            baked.patches.pos_z[p_idx],
-                        ];
-                        let normal = [
-                            baked.patches.norm_x[p_idx],
-                            baked.patches.norm_y[p_idx],
-                            baked.patches.norm_z[p_idx],
-                        ];
-                        let scale = 0.86 + ((h >> 8) & 0xff) as f32 / 255.0 * 0.30;
-                        let heading = tangent_from_normal(normal, h);
-                        snails.push(SnailAgent {
-                            id,
-                            species,
-                            patch_idx: p_idx,
-                            target_patch_idx: p_idx,
-                            last_patch_idx: p_idx,
-                            edge_progress: 0.0,
-                            pos,
-                            normal,
-                            heading,
-                            shell_scale: scale,
-                            energy: 0.80,
-                            health: 0.96,
-                            alive: true,
-                            rng_state: h ^ 0x9e37_79b9,
-                        });
-                    }
-                }
-            }
-        };
-
-        adjust_species(
-            &mut self.snails,
-            &mut self.next_snail_id,
-            SnailSpecies::Trochus,
-            target_trochus,
-        );
-        adjust_species(
-            &mut self.snails,
-            &mut self.next_snail_id,
-            SnailSpecies::Cerith,
-            target_cerith,
-        );
+    /// A well-fed snail on patch `at`.
+    pub(crate) fn add_snail(
+        &mut self,
+        species: SnailSpecies,
+        at: usize,
+        shell_scale: f32,
+        baked: &BakedAquascape,
+        h: u32,
+    ) {
+        let p = &baked.patches;
+        let normal = [p.norm_x[at], p.norm_y[at], p.norm_z[at]];
+        self.snails.push(SnailAgent {
+            id: self.next_snail_id,
+            species,
+            patch_idx: at,
+            target_patch_idx: at,
+            last_patch_idx: at,
+            edge_progress: 0.0,
+            pos: [p.pos_x[at], p.pos_y[at], p.pos_z[at]],
+            normal,
+            heading: tangent_from_normal(normal, h),
+            shell_scale,
+            condition: 1.0,
+            health: 0.96,
+            alive: true,
+            rng_state: h ^ 0x9e37_79b9,
+            eggs_g: 0.0,
+            rested_days: 0.0,
+        });
+        self.next_snail_id += 1;
     }
 
     /// Bring the cached sums of patch `i` in line with its algae covers.
@@ -382,7 +386,7 @@ impl EcologyState {
     /// Patches a snail species may crawl on (open, exposed surfaces).
     pub fn walkable_mask(&self, species: SnailSpecies) -> &[bool] {
         match species {
-            SnailSpecies::Trochus => &self.trochus_walkable,
+            SnailSpecies::Trochus | SnailSpecies::Stomatella => &self.trochus_walkable,
             SnailSpecies::Cerith => &self.cerith_walkable,
         }
     }
@@ -408,6 +412,7 @@ impl EcologyState {
     ) {
         let n = self.n_patches;
         let patches = &baked.patches;
+        self.stomatella_scent.resize(n, 0.0);
 
         // 1. Seed direct food concentrations on walkable exposed surfaces
         for i in 0..n {
@@ -434,9 +439,19 @@ impl EcologyState {
                 } else {
                     0.0
                 };
-                self.trochus_scent[i] = (t * 3.2 + d * 1.9 + c * 0.35) * substrate_w + lit_bias;
+                let litter = (self.detritus_g_m2[i] * 0.05).min(0.05) + self.film_in_reach(i);
+                self.trochus_scent[i] =
+                    (t * 3.2 + d * 1.9 + c * 0.35 + litter) * substrate_w + lit_bias;
+                self.stomatella_scent[i] = if !self.daylight {
+                    (t * 2.6 + d * 1.9 + c * 0.8 + litter) * substrate_w
+                } else if light.peak_patch_par[i] < HIDING_PAR && mat == PatchMaterial::LiveRock {
+                    1.0
+                } else {
+                    0.0
+                };
             } else {
                 self.trochus_scent[i] = 0.0;
+                self.stomatella_scent[i] = 0.0;
             }
 
             if c_ok {
@@ -449,45 +464,36 @@ impl EcologyState {
             }
         }
 
-        // 2. 48 geodesic max-decay CSR passes (~32-38 cm range so Trochus smell algae on back glass
-        //    from the live rock, cross the sand bed, and climb right up the glass!)
-        let mut next_t = self.trochus_scent.clone();
-        let mut next_c = self.cerith_scent.clone();
-        const DECAY_T: f32 = 0.93;
-        const DECAY_C: f32 = 0.91;
-
-        for _ in 0..48 {
-            for i in 0..n {
-                let mat_i = PatchMaterial::from_u8(patches.material[i]);
-                if self.trochus_walkable[i] && Self::is_trochus_material_allowed(mat_i, policy) {
-                    let mut best = self.trochus_scent[i];
-                    for &nb in patches.neighbors(i) {
-                        let nb_i = nb as usize;
-                        if self.trochus_walkable[nb_i] {
-                            let v = self.trochus_scent[nb_i] * DECAY_T;
-                            if v > best {
-                                best = v;
-                            }
-                        }
-                    }
-                    next_t[i] = best;
-                }
-                if self.cerith_walkable[i] {
-                    let mut best = self.cerith_scent[i];
-                    for &nb in patches.neighbors(i) {
-                        let nb_i = nb as usize;
-                        if self.cerith_walkable[nb_i] {
-                            let v = self.cerith_scent[nb_i] * DECAY_C;
-                            if v > best {
-                                best = v;
-                            }
-                        }
-                    }
-                    next_c[i] = best;
+        if self.life.nori_g > 1e-5 {
+            if let Some(i) = self.nori_patch(baked) {
+                self.trochus_scent[i] += 1.5;
+                if !self.daylight {
+                    self.stomatella_scent[i] += 1.5;
                 }
             }
-            std::mem::swap(&mut self.trochus_scent, &mut next_t);
-            std::mem::swap(&mut self.cerith_scent, &mut next_c);
+        }
+
+        // 2. 48 geodesic max-decay CSR passes (~32-38 cm range so Trochus smell algae on back glass
+        //    from the live rock, cross the sand bed, and climb right up the glass!)
+        const DECAY_T: f32 = 0.93;
+        const DECAY_C: f32 = 0.91;
+        if self.snail_count(SnailSpecies::Trochus) > 0 {
+            let open = |i: usize| {
+                let mat = PatchMaterial::from_u8(patches.material[i]);
+                self.trochus_walkable[i] && Self::is_trochus_material_allowed(mat, policy)
+            };
+            spread_scent(&mut self.trochus_scent, open, baked, DECAY_T);
+        }
+        if self.snail_count(SnailSpecies::Stomatella) > 0 {
+            let open = |i: usize| {
+                let mat = PatchMaterial::from_u8(patches.material[i]);
+                self.trochus_walkable[i] && Self::is_trochus_material_allowed(mat, policy)
+            };
+            spread_scent(&mut self.stomatella_scent, open, baked, DECAY_T);
+        }
+        if self.snail_count(SnailSpecies::Cerith) > 0 {
+            let open = |i: usize| self.cerith_walkable[i];
+            spread_scent(&mut self.cerith_scent, open, baked, DECAY_C);
         }
     }
 
@@ -501,7 +507,7 @@ impl EcologyState {
     ) -> bool {
         let mat = PatchMaterial::from_u8(baked.patches.material[idx]);
         match species {
-            SnailSpecies::Trochus => {
+            SnailSpecies::Trochus | SnailSpecies::Stomatella => {
                 self.trochus_walkable[idx] && Self::is_trochus_material_allowed(mat, policy)
             }
             SnailSpecies::Cerith => self.cerith_walkable[idx] && mat == PatchMaterial::SandTop,
@@ -559,6 +565,12 @@ impl EcologyState {
             let (walk_mask, scent) = match snail.species {
                 SnailSpecies::Trochus => (&self.trochus_walkable, &self.trochus_scent),
                 SnailSpecies::Cerith => (&self.cerith_walkable, &self.cerith_scent),
+                SnailSpecies::Stomatella => (&self.trochus_walkable, &self.stomatella_scent),
+            };
+            let hidden = |i: usize| {
+                snail.species == SnailSpecies::Stomatella
+                    && self.daylight
+                    && scent.get(i).is_some_and(|s| *s >= 1.0)
             };
             let pa_cur = [
                 patches.pos_x[snail.patch_idx],
@@ -577,13 +589,14 @@ impl EcologyState {
             .max(0.004);
             // Consistent physical crawl speed (~3.5 mm/s) across 5mm rock, 1cm sand & 2cm glass patches
             let speed_m_s = (0.0028 + 0.0018 * snail.health)
-                * match snail.species {
-                    SnailSpecies::Trochus => 1.0,
-                    SnailSpecies::Cerith => 1.15,
-                };
+                * snail.species.traits().speed
+                * snail.shell_scale.clamp(0.3, 1.0);
             let speed_patches_s = speed_m_s / edge_len_m;
 
             if snail.target_patch_idx == snail.patch_idx {
+                if hidden(snail.patch_idx) {
+                    continue;
+                }
                 snail.target_patch_idx = pick_next_snail_patch(
                     snail.id,
                     snail.species,
@@ -605,6 +618,10 @@ impl EcologyState {
                 snail.edge_progress -= 1.0;
                 snail.last_patch_idx = snail.patch_idx;
                 snail.patch_idx = snail.target_patch_idx;
+                if hidden(snail.patch_idx) {
+                    snail.edge_progress = 0.0;
+                    continue;
+                }
                 snail.target_patch_idx = pick_next_snail_patch(
                     snail.id,
                     snail.species,
@@ -681,6 +698,7 @@ impl EcologyState {
         cca: &CcaState,
         bulk_temp_c: &[f32],
         hour_of_day: f32,
+        day: f64,
         dt_s: f32,
         out_bulk_flux_mol: &mut [f32],
     ) {
@@ -877,6 +895,7 @@ impl EcologyState {
                 }
                 self.algae_total[i] = 0.0;
                 self.pods_density[i] = 0.0;
+                self.life.film_g_m2[i] = 0.0;
                 continue;
             }
 
@@ -971,11 +990,7 @@ impl EcologyState {
                 next_algae[a * n + i] = new_c;
 
                 // Biomass density per 100% cover (`g dry mass / m^2`)
-                let dry_g_per_m2 = match a {
-                    ALGAE_DIATOM => 1.8,
-                    ALGAE_TURF => 7.5,
-                    _ => 4.2,
-                };
+                let dry_g_per_m2 = ALGAE_G_M2[a];
                 if dc > 0.0 {
                     let dg = dc * area * dry_g_per_m2;
                     patch_biomass_growth_g += dg;
@@ -1024,6 +1039,22 @@ impl EcologyState {
                 out_bulk_flux_mol[SP_TA * n_bulk + bidx] += n_req + p_req;
             }
 
+            if !is_sand {
+                self.grow_film(
+                    i,
+                    bidx,
+                    area,
+                    peak_par * light_mult,
+                    [din, po4, chem.conc[SP_DOC * n_bulk + bidx]],
+                    dt_days,
+                    &mut Water {
+                        flux_mol: out_bulk_flux_mol,
+                        n_bulk,
+                        stoich: dp,
+                    },
+                );
+            }
+
             // 2c. Epiphytic Microfauna (Copepods & Amphipods)
             if matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) {
                 let food = (self.detritus_g_m2[i] * 0.5 + next_algae[ALGAE_DIATOM * n + i] * 1.4)
@@ -1064,7 +1095,15 @@ impl EcologyState {
         // 3. Discrete Grazing Snails (Geodesic Chemotaxis, Multi-Hop Grazing & Sand Stirring)
         // ------------------------------------------------------------------
         // Refresh geodesic olfactory scent fields so snails lock directly onto growing algae & detritus!
+        self.daylight = light_mult > 0.05;
+        self.hang_nori(feeding.nori_g_per_day, day);
         self.refresh_food_scent(baked, light, glass_policy);
+        let nori_at = self.nori_patch(baked);
+        let mut water = Water {
+            flux_mol: out_bulk_flux_mol,
+            n_bulk,
+            stoich: dp,
+        };
 
         // Decay previous sand-snail bioturbation stir impulse (~12h relaxation)
         let stir_decay = (-dt_days * 2.0).exp();
@@ -1097,13 +1136,19 @@ impl EcologyState {
             let tan_mg_l = chem.conc[SP_TAN * n_bulk + bidx0] * 14.007;
             let h2s_mg_l = chem.conc[SP_H2S * n_bulk + bidx0] * 34.08;
 
+            let traits = species.traits();
+            let health = self.snails[s_idx].health;
+
             // Walk along CSR graph during macro-steps
-            let visit_count = hops_per_step.max(1);
+            let visit_count = (hops_per_step * traits.strides).max(1);
             let sub_dt_days = dt_days / visit_count as f32;
 
+            let appetite_g = self.snails[s_idx].appetite_g(dt_days);
             let mut total_eaten_g = 0.0_f32;
             for step_k in 0..visit_count {
-                if hops_per_step > 0 && step_k > 0 {
+                let hiding = species == SnailSpecies::Stomatella && self.daylight;
+                let settled = hiding && self.stomatella_scent[self.snails[s_idx].patch_idx] >= 1.0;
+                if hops_per_step > 0 && step_k > 0 && !settled {
                     let cur_p = self.snails[s_idx].patch_idx;
                     let last_p = self.snails[s_idx].last_patch_idx;
                     let cur_h = self.snails[s_idx].heading;
@@ -1112,6 +1157,9 @@ impl EcologyState {
                         let (walk_mask, scent) = match species {
                             SnailSpecies::Trochus => (&self.trochus_walkable, &self.trochus_scent),
                             SnailSpecies::Cerith => (&self.cerith_walkable, &self.cerith_scent),
+                            SnailSpecies::Stomatella => {
+                                (&self.trochus_walkable, &self.stomatella_scent)
+                            }
                         };
                         pick_next_snail_patch(
                             snail_id,
@@ -1147,9 +1195,30 @@ impl EcologyState {
                     self.snails[s_idx].edge_progress = 0.0;
                 }
 
+                if hiding {
+                    continue;
+                }
                 let p = self.snails[s_idx].patch_idx;
                 let area = patches.area_m2[p].max(1e-6);
-                let bidx = patches.bulk_cell_idx[p] as usize;
+                let mut wants_g = appetite_g - total_eaten_g;
+
+                // Nori first: it holds far more than any film
+                if species != SnailSpecies::Cerith && self.life.nori_g > 0.0 {
+                    if let Some(at) = nori_at {
+                        let d2 = (patches.pos_x[p] - patches.pos_x[at]).powi(2)
+                            + (patches.pos_y[p] - patches.pos_y[at]).powi(2)
+                            + (patches.pos_z[p] - patches.pos_z[at]).powi(2);
+                        if d2 < 0.03_f32.powi(2) {
+                            let bite = wants_g
+                                .min(4.0 * appetite_g / visit_count as f32)
+                                .clamp(0.0, self.life.nori_g);
+                            self.life.nori_g -= bite;
+                            wants_g -= bite;
+                            total_eaten_g += bite;
+                            self.detritus_g_m2[p] += bite * (1.0 - traits.absorbed) / area;
+                        }
+                    }
+                }
 
                 // Graze current patch + immediate walkable neighborhood (represents grazing swath width!)
                 let mut graze_targets = [p; 7];
@@ -1165,84 +1234,58 @@ impl EcologyState {
                     }
                 }
 
-                // Realistic reef snail grazing capacity: ~0.018 m^2/day per adult Trochus/Cerith
-                let vigor =
-                    (0.35 + 0.65 * self.snails[s_idx].health) * self.snails[s_idx].shell_scale;
-                let max_clear_m2 = 0.020 * vigor * sub_dt_days;
+                // A small snail clears its share of what a grown one does
+                let scale = self.snails[s_idx].shell_scale;
+                let max_clear_m2 =
+                    traits.graze_m2_per_day * (0.35 + 0.65 * health) * scale * scale * sub_dt_days;
                 let clear_per_patch = max_clear_m2 / n_targets as f32;
 
-                let mut eaten_here_g = 0.0_f32;
-                for &tp in &graze_targets[..n_targets] {
+                // What it could take off each patch: share of the diatoms, turf, cyano, detritus, film
+                let mut bites = [[0.0_f32; 5]; 7];
+                let mut offered_g = 0.0_f32;
+                for (bite, &tp) in bites.iter_mut().zip(&graze_targets[..n_targets]) {
                     let tp_area = patches.area_m2[tp].max(1e-6);
                     let frac_cap = (clear_per_patch / tp_area).clamp(0.0, 0.92);
-
-                    match species {
-                        SnailSpecies::Trochus => {
-                            // Loves diatoms & green turf film; grazes cyano lightly
-                            let d_c = self.algae_cover[ALGAE_DIATOM * n + tp];
-                            let t_c = self.algae_cover[ALGAE_TURF * n + tp];
-                            let c_c = self.algae_cover[ALGAE_CYANO * n + tp];
-                            let rm_d = (d_c * frac_cap * 1.40).min(d_c);
-                            let rm_t = (t_c * frac_cap * 1.25).min(t_c);
-                            let rm_c = (c_c * frac_cap * 0.25).min(c_c);
-                            self.algae_cover[ALGAE_DIATOM * n + tp] = d_c - rm_d;
-                            self.algae_cover[ALGAE_TURF * n + tp] = t_c - rm_t;
-                            self.algae_cover[ALGAE_CYANO * n + tp] = c_c - rm_c;
-                            self.algae_total[tp] = (self.algae_cover[ALGAE_DIATOM * n + tp]
-                                + self.algae_cover[ALGAE_TURF * n + tp]
-                                + self.algae_cover[ALGAE_CYANO * n + tp])
-                                .min(1.0);
-                            self.cca_shade_index[tp] = (0.20
-                                * self.algae_cover[ALGAE_DIATOM * n + tp]
-                                + 0.85 * self.algae_cover[ALGAE_TURF * n + tp]
-                                + 0.85 * self.algae_cover[ALGAE_CYANO * n + tp])
-                                .clamp(0.0, 1.0);
-                            // Dim local scent immediately as snail mows the patch so it advances along the algae margin!
-                            self.trochus_scent[tp] *= 0.35;
-                            eaten_here_g += (rm_d * 1.8 + rm_t * 7.5 + rm_c * 4.2) * tp_area;
-                            self.cumulative_grazed_m2 += ((rm_d + rm_t + rm_c) * tp_area) as f64;
-                        }
-                        SnailSpecies::Cerith => {
-                            // Sand-bed detritivore & diatom/cyano film grazer!
-                            let d_c = self.algae_cover[ALGAE_DIATOM * n + tp];
-                            let c_c = self.algae_cover[ALGAE_CYANO * n + tp];
-                            let rm_d = (d_c * frac_cap * 1.45).min(d_c);
-                            let rm_c = (c_c * frac_cap * 0.75).min(c_c);
-                            self.algae_cover[ALGAE_DIATOM * n + tp] = d_c - rm_d;
-                            self.algae_cover[ALGAE_CYANO * n + tp] = c_c - rm_c;
-                            self.algae_total[tp] = (self.algae_cover[ALGAE_DIATOM * n + tp]
-                                + self.algae_cover[ALGAE_TURF * n + tp]
-                                + self.algae_cover[ALGAE_CYANO * n + tp])
-                                .min(1.0);
-                            self.cca_shade_index[tp] = (0.20
-                                * self.algae_cover[ALGAE_DIATOM * n + tp]
-                                + 0.85 * self.algae_cover[ALGAE_TURF * n + tp]
-                                + 0.85 * self.algae_cover[ALGAE_CYANO * n + tp])
-                                .clamp(0.0, 1.0);
-                            let det = self.detritus_g_m2[tp];
-                            let rm_det = (det * frac_cap * 0.90).min(det);
-                            self.detritus_g_m2[tp] = det - rm_det;
-                            self.cerith_scent[tp] *= 0.35;
-                            eaten_here_g += (rm_d * 1.8 + rm_c * 4.2 + rm_det) * tp_area;
-                            self.cumulative_grazed_m2 += ((rm_d + rm_c) * tp_area) as f64;
-                        }
+                    for (a, b) in bite.iter_mut().enumerate() {
+                        *b = (frac_cap * traits.bite[a]).min(1.0);
+                        let g_m2 = match a {
+                            3 => self.detritus_g_m2[tp],
+                            4 => self.film_in_reach(tp),
+                            _ => self.algae_cover[a * n + tp] * ALGAE_G_M2[a],
+                        };
+                        offered_g += *b * g_m2 * tp_area;
                     }
                 }
-
-                // Stoichiometric snail respiration, excretion & fecal pellet return (mass-conserving!)
-                if eaten_here_g > 1e-9 {
-                    total_eaten_g += eaten_here_g;
-                    // ~50% respired/excreted to dissolved DIC/TAN/PO4, ~30% fine fecal detritus, ~20% tissue/shell
-                    let excrete_g = eaten_here_g * 0.50;
-                    let fecal_g = eaten_here_g * 0.30;
-                    out_bulk_flux_mol[SP_DIC * n_bulk + bidx] += excrete_g * dp.mol_c_per_g;
-                    out_bulk_flux_mol[SP_O2 * n_bulk + bidx] -= excrete_g * dp.mol_c_per_g;
-                    out_bulk_flux_mol[SP_TAN * n_bulk + bidx] += excrete_g * dp.mol_n_per_g;
-                    out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] += excrete_g * dp.mol_p_per_g;
-                    out_bulk_flux_mol[SP_TA * n_bulk + bidx] +=
-                        excrete_g * (dp.mol_n_per_g - dp.mol_p_per_g);
-                    self.detritus_g_m2[p] = (self.detritus_g_m2[p] + fecal_g / area).min(25.0);
+                let share = (wants_g / offered_g.max(1e-12)).clamp(0.0, 1.0);
+                let mut eaten_here_g = 0.0_f32;
+                for (bite, &tp) in bites.iter().zip(&graze_targets[..n_targets]) {
+                    let tp_area = patches.area_m2[tp].max(1e-6);
+                    for a in 0..N_ALGAE_TYPES {
+                        let cover = &mut self.algae_cover[a * n + tp];
+                        let gone = *cover * bite[a] * share;
+                        *cover -= gone;
+                        eaten_here_g += gone * ALGAE_G_M2[a] * tp_area;
+                        self.cumulative_grazed_m2 += (gone * tp_area) as f64;
+                    }
+                    let gone = self.detritus_g_m2[tp] * bite[3] * share;
+                    self.detritus_g_m2[tp] -= gone;
+                    eaten_here_g += gone * tp_area;
+                    let gone = self.film_in_reach(tp) * bite[4] * share;
+                    self.life.film_g_m2[tp] -= gone;
+                    eaten_here_g += gone * tp_area;
+                    self.refresh_cover_sums(tp);
+                    // Dim local scent immediately so the snail advances along the algae margin
+                    let scent = match species {
+                        SnailSpecies::Trochus => &mut self.trochus_scent,
+                        SnailSpecies::Cerith => &mut self.cerith_scent,
+                        SnailSpecies::Stomatella => &mut self.stomatella_scent,
+                    };
+                    if scent[tp] < 1.0 {
+                        scent[tp] *= 0.35;
+                    }
                 }
+                total_eaten_g += eaten_here_g;
+                self.detritus_g_m2[p] += eaten_here_g * (1.0 - traits.absorbed) / area;
 
                 // Cerith snails actively stir the upper sand column as they plow through coral rubble!
                 if species == SnailSpecies::Cerith {
@@ -1251,7 +1294,9 @@ impl EcologyState {
                     let iz = ((patches.pos_z[p] / dx_b).floor() as isize)
                         .clamp(0, self.nz as isize - 1) as usize;
                     let col = idx_2d(ix, iz, self.nx);
-                    self.snail_stir[col] = (self.snail_stir[col] + 0.45 * vigor).min(1.6);
+                    self.snail_stir[col] = (self.snail_stir[col]
+                        + 0.45 * (0.35 + 0.65 * health) * scale * scale)
+                        .min(1.6);
                 }
             }
 
@@ -1266,9 +1311,19 @@ impl EcologyState {
                 }
             }
 
-            // Update snail energy & physiological health
-            let intake_norm = (total_eaten_g / (0.004 * dt_days.max(1e-4))).clamp(0.0, 2.0);
-            snail.energy = (snail.energy + (intake_norm * 0.18 - 0.04) * dt_days).clamp(0.15, 1.0);
+            // Tissue, shell and eggs from what it ate, then its health
+            self.metabolize(
+                s_idx,
+                total_eaten_g,
+                &Day {
+                    dt_days,
+                    temp_c: temp,
+                    ta: chem.conc[SP_TA * n_bulk + bidx0],
+                    cell: bidx0,
+                },
+                &mut water,
+            );
+            let snail = &mut self.snails[s_idx];
             let mut stress = 0.0_f32;
             if temp < 21.0 || temp > 29.5 {
                 stress += 0.25;
@@ -1283,11 +1338,16 @@ impl EcologyState {
                 stress += (h2s_mg_l - 0.15) * 0.8;
             }
             if stress > 0.02 {
-                snail.health = (snail.health - stress * dt_days).clamp(0.05, 1.0);
+                snail.health = (snail.health - stress * dt_days).clamp(0.0, 1.0);
             } else {
-                snail.health = (snail.health + 0.12 * snail.energy * dt_days).clamp(0.10, 1.0);
+                snail.health = (snail.health + 0.12 * snail.condition * dt_days).clamp(0.0, 1.0);
             }
+            // Hunger weakens it, whatever the water is like
+            let strength = (snail.condition - STARVED) / (WEAK - STARVED);
+            snail.health = snail.health.min(strength.clamp(0.10, 1.0));
         }
+        self.bury_dead_snails();
+        self.breed_snails(baked, light_mult, day, dt_days);
 
         // ------------------------------------------------------------------
         // 4. Sand-Bed Meiofauna Dynamics & Jaubert Bioturbation Coupling
@@ -1391,19 +1451,14 @@ impl EcologyState {
             }
         }
 
-        let mut trochus_alive = 0usize;
-        let mut cerith_alive = 0usize;
-        let mut health_sum = 0.0_f32;
-        for s in &self.snails {
-            if s.alive {
-                match s.species {
-                    SnailSpecies::Trochus => trochus_alive += 1,
-                    SnailSpecies::Cerith => cerith_alive += 1,
-                }
-                health_sum += s.health;
-            }
-        }
-        let total_snails = trochus_alive + cerith_alive;
+        let [trochus_alive, cerith_alive, stomatella_alive] =
+            SnailSpecies::ALL.map(|s| self.snail_count(s));
+        let health_sum: f32 = self.snails.iter().map(|s| s.health).sum();
+        let total_snails = self.snails.len();
+        let snail_condition = SnailSpecies::ALL.map(|species| {
+            let of_kind = self.snails.iter().filter(|s| s.species == species);
+            of_kind.map(|s| s.condition).sum::<f32>() / self.snail_count(species).max(1) as f32
+        });
 
         EcologyTelemetry {
             daily_feed_grams: 0.0, // Filled in by ReefWorld::telemetry_from_thermal
@@ -1426,11 +1481,44 @@ impl EcologyState {
             },
             trochus_alive,
             cerith_alive,
+            stomatella_alive,
+            snail_condition,
+            snails_born: self.life.born,
+            snails_died: self.life.died,
             mean_snail_health: if total_snails > 0 {
                 health_sum / total_snails as f32
             } else {
                 1.0
             },
+        }
+    }
+}
+
+/// Let `scent` spread over the `open` patches: each smells of its strongest neighbour, times `decay`
+/// per patch, up to 48 patches away.
+fn spread_scent(
+    scent: &mut Vec<f32>,
+    open: impl Fn(usize) -> bool,
+    baked: &BakedAquascape,
+    decay: f32,
+) {
+    let open: Vec<bool> = (0..scent.len()).map(open).collect();
+    let mut next = scent.clone();
+    for _ in 0..48 {
+        let mut changed = false;
+        for i in (0..scent.len()).filter(|&i| open[i]) {
+            let mut best = scent[i];
+            for &nb in baked.patches.neighbors(i) {
+                if open[nb as usize] {
+                    best = best.max(scent[nb as usize] * decay);
+                }
+            }
+            changed |= best != scent[i];
+            next[i] = best;
+        }
+        std::mem::swap(scent, &mut next);
+        if !changed {
+            break;
         }
     }
 }
@@ -1463,7 +1551,9 @@ fn pick_next_snail_patch(
         let nb_i = nb as usize;
         let mat = PatchMaterial::from_u8(patches.material[nb_i]);
         let mat_ok = match species {
-            SnailSpecies::Trochus => EcologyState::is_trochus_material_allowed(mat, policy),
+            SnailSpecies::Trochus | SnailSpecies::Stomatella => {
+                EcologyState::is_trochus_material_allowed(mat, policy)
+            }
             SnailSpecies::Cerith => mat == PatchMaterial::SandTop,
         };
         if !mat_ok {
@@ -1493,6 +1583,8 @@ fn pick_next_snail_patch(
         let momentum = align * 0.055;
 
         // 3. Soft personal-space repulsion so multiple snails fan out across separate algae patches
+        // They put up with company at a feast, such as a sheet of nori
+        let elbow_room = if scent[nb_i] > 0.8 { 0.08 } else { 0.45 };
         let mut crowd_pen = 0.0_f32;
         for &(op, oid) in other_snails {
             if oid == snail_id {
@@ -1504,13 +1596,14 @@ fn pick_next_snail_patch(
             let dist2 = rx * rx + ry * ry + rz * rz;
             if dist2 < 0.0009 {
                 // within 3 cm of another snail
-                crowd_pen -= (1.0 - (dist2 / 0.0009)) * 0.45;
+                crowd_pen -= (1.0 - (dist2 / 0.0009)) * elbow_room;
             }
         }
 
         // 4. Habitat preference for Trochus: favor exposed rock faces & glass walls over bare sand
-        let exposed_bias = if species == SnailSpecies::Trochus {
+        let exposed_bias = if species != SnailSpecies::Cerith {
             match mat {
+                PatchMaterial::LiveRock if species == SnailSpecies::Stomatella => 0.02,
                 PatchMaterial::LiveRock => patches.norm_y[nb_i].clamp(-0.5, 1.0) * 0.04,
                 PatchMaterial::SandTop => -0.025,
                 _ => 0.015, // natural glass panes are great grazing walls!

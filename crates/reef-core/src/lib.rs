@@ -14,6 +14,7 @@ pub mod macroalga;
 pub mod mat_coral;
 pub mod percolation;
 pub mod sandbed;
+pub mod snail_life;
 pub mod snapshot;
 pub mod thermal;
 pub mod urchin;

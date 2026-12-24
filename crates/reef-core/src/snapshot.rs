@@ -38,14 +38,16 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// Version 8 appended a single macroalga to version 7, version 9 holds several, and urchins, and
 /// version 10 appended sea cucumbers, version 11 stony corals, version 12 mat
 /// corals (*Xenia*), and version 13 the species of the stony corals (before, all were
-/// *Stylophora*). All of them still load.
-pub const FORMAT_VERSION: u32 = 13;
+/// *Stylophora*), and version 14 how the snails feed and breed (snails of older saves start out
+/// well fed). All of them still load.
+pub const FORMAT_VERSION: u32 = 14;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
 const VERSION_WITHOUT_CORALS: u32 = 10;
 const VERSION_WITHOUT_MAT_CORALS: u32 = 11;
 const VERSION_ONE_STONY_CORAL: u32 = 12;
+const VERSION_WITHOUT_SNAIL_LIFE: u32 = 13;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -114,6 +116,8 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
             &world.corals,
             &world.mat_corals,
             &world.corals.kinds(),
+            &world.ecology.life,
+            &world.ecology.snail_eggs(),
         ),
         &mut out,
     )
@@ -160,6 +164,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         MatCoralState,
     );
     let mut kinds = Vec::new();
+    let mut snails = None;
     let (macroalga, urchins, cucumbers, mut corals, mat_corals): Living = match version {
         VERSION_WITHOUT_MACROALGA => {
             config.macroalga.sargassum = false;
@@ -196,13 +201,18 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         VERSION_ONE_STONY_CORAL => postcard::from_bytes(rest).map_err(living)?,
         _ => {
             let (all, rest) = postcard::take_from_bytes(rest).map_err(living)?;
-            kinds = postcard::from_bytes(rest).map_err(living)?;
+            let (k, rest) = postcard::take_from_bytes(rest).map_err(living)?;
+            kinds = k;
+            if version > VERSION_WITHOUT_SNAIL_LIFE {
+                snails = Some(postcard::from_bytes(rest).map_err(living)?);
+            }
             all
         }
     };
     corals.set_kinds(kinds);
 
     let mut ecology = ck.ecology;
+    ecology.set_snail_life(snails, &baked);
     ecology.refresh_walkable(&baked);
     ecology.block_patches(&corals.blocked);
     ecology.block_patches(&mat_corals.blocked);

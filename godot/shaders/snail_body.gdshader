@@ -8,6 +8,8 @@ uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 uniform float water_surface_y = 0.37;
 uniform vec3 speckle_color : source_color = vec3(0.78, 0.74, 0.55);
 uniform float speckle_amount = 0.6;
+// How much individuals differ: brown, olive, pinkish and near-black animals of one species
+uniform float colour_spread : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_local;
 varying vec3 v_world_pos;
@@ -50,6 +52,12 @@ void fragment() {
 	if (region < 0.1 || (region > 0.3 && region < 0.5)) {
 		// Skin: mottled, with pale speckles and a fine wrinkled texture
 		float mott = noise3(lp * 0.9 + v_jitter * 11.0);
+		float morph = fract(v_jitter * 7.3);
+		vec3 tint = morph < 0.4 ? vec3(1.0) : morph < 0.65 ? vec3(0.75, 1.15, 0.7) : morph < 0.85 ? vec3(1.6, 0.95, 0.95) : vec3(0.35);
+		col *= mix(vec3(1.0), tint, colour_spread);
+		// Blotches run together into a marbled skin
+		float marble = smoothstep(0.35, 0.65, noise3(lp * 0.55 + 3.0 + v_jitter * 23.0) * 0.6 + noise3(lp * 1.7) * 0.4);
+		col *= mix(1.0, mix(0.45, 1.9, marble), colour_spread);
 		col *= mix(0.65, 1.35, mott);
 		float spk = smoothstep(0.83, 0.90, noise3(lp * 3.2 + 7.0));
 		col = mix(col, speckle_color * 0.6, spk * speckle_amount * UV2.y);

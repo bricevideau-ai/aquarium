@@ -178,17 +178,24 @@ impl ReefController {
         self.get_telemetry()
     }
 
-    /// Live-adjust clean-up crew grazing snail counts without resetting simulation state.
+    /// Put grown snails of a species in, or take some out, until there are `count`.
     #[func]
-    fn set_cleanup_crew(&mut self, trochus: i32, cerith: i32) -> GString {
+    fn set_snails(&mut self, species: i32, count: i32) -> GString {
         if self.sim.view.is_none() {
             return GString::from("No tank initialized");
         }
-        self.sim.tweak(Tweak::CleanupCrew {
-            trochus: trochus.clamp(0, 24) as usize,
-            cerith: cerith.clamp(0, 24) as usize,
-        });
+        let most = reef_core::snail_life::MAX_SNAILS as i32;
+        if let Some(&species) = SnailSpecies::ALL.get(species as usize) {
+            let n = count.clamp(0, most) as usize;
+            self.sim.tweak(Tweak::Snails(species, n));
+        }
         self.get_telemetry()
+    }
+
+    /// Put this much nori (`g/day`) on the rock for the snails.
+    #[func]
+    fn set_daily_nori_grams(&mut self, grams: f32) {
+        self.sim.tweak(Tweak::DailyNoriGrams(grams));
     }
 
     /// Put young collector urchins in, or take the largest out, until there are `count`.
@@ -363,25 +370,15 @@ impl ReefController {
         }
     }
 
-    /// Build a `MultiMesh` containing the procedural banded *Trochus* top-shell snails.
+    /// `MultiMesh` of the snails of a species (index into `SnailSpecies::ALL`: Trochus, Cerith,
+    /// Stomatella).
     #[func]
-    fn build_trochus_multimesh(&self) -> Gd<MultiMesh> {
+    fn build_snail_multimesh(&self, species: i32) -> Gd<MultiMesh> {
         let mut mm = MultiMesh::new_gd();
         mm.set_transform_format(TransformFormat::TRANSFORM_3D);
         mm.set_use_custom_data(true);
-        mm.set_mesh(&procvis::snail_array_mesh(0));
-        self.populate_snail_multimesh(&mut mm, SnailSpecies::Trochus);
-        mm
-    }
-
-    /// Build a `MultiMesh` containing the procedural spired *Cerithium* sand snails.
-    #[func]
-    fn build_cerith_multimesh(&self) -> Gd<MultiMesh> {
-        let mut mm = MultiMesh::new_gd();
-        mm.set_transform_format(TransformFormat::TRANSFORM_3D);
-        mm.set_use_custom_data(true);
-        mm.set_mesh(&procvis::snail_array_mesh(1));
-        self.populate_snail_multimesh(&mut mm, SnailSpecies::Cerith);
+        mm.set_mesh(&procvis::snail_array_mesh(species));
+        self.update_snail_multimesh(species, mm.clone());
         mm
     }
 
@@ -404,15 +401,34 @@ impl ReefController {
         procvis::SHELL_VARIANTS as i32
     }
 
-    /// Fast per-frame transform refresh for both snail `MultiMesh`es without rebuilding geometry.
+    /// Fast per-frame transform refresh without rebuilding geometry.
     #[func]
-    fn update_snail_multimeshes(
-        &self,
-        mut trochus_mm: Gd<MultiMesh>,
-        mut cerith_mm: Gd<MultiMesh>,
-    ) {
-        self.populate_snail_multimesh(&mut trochus_mm, SnailSpecies::Trochus);
-        self.populate_snail_multimesh(&mut cerith_mm, SnailSpecies::Cerith);
+    fn update_snail_multimesh(&self, species: i32, mut mm: Gd<MultiMesh>) {
+        if let Some(&species) = SnailSpecies::ALL.get(species as usize) {
+            self.populate_snail_multimesh(&mut mm, species);
+        }
+    }
+
+    /// How many snails of each species live in the tank now, in the order of `SnailSpecies::ALL`.
+    #[func]
+    fn snail_counts(&self) -> PackedInt32Array {
+        let count = |s| {
+            let view = self.sim.view.as_ref();
+            view.map_or(0, |w| w.ecology.snail_count(s) as i32)
+        };
+        SnailSpecies::ALL.into_iter().map(count).collect()
+    }
+
+    /// Where the snails' nori is and how much of it is left (g): `(x, y, z, g)`.
+    #[func]
+    fn nori_sheet(&self) -> Vector4 {
+        let left = |w: &ReefWorld| {
+            let i = w.ecology.nori_patch(&w.baked)?;
+            let p = &w.baked.patches;
+            let g = w.ecology.life.nori_g;
+            Some(Vector4::new(p.pos_x[i], p.pos_y[i], p.pos_z[i], g))
+        };
+        self.sim.view.as_ref().and_then(left).unwrap_or_default()
     }
 
     /// Update per-instance `INSTANCE_CUSTOM` `(diatom, turf, cyano, detritus_norm)` on the
@@ -610,7 +626,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `trochus`, `cerith`, `urchins`, `cucumbers`, `corals`, `mat_corals` (fragments per species), `flow_lph`, `preset`, `seed`, `clean_back_glass`,
+    /// `feed_g_per_day`, `nori_g_per_day`, `snails` (living ones per species), `urchins`, `cucumbers`, `corals`, `mat_corals` (fragments per species), `flow_lph`, `preset`, `seed`, `clean_back_glass`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -620,8 +636,8 @@ impl ReefController {
         };
         let cfg = &world.config;
         d.set("feed_g_per_day", cfg.feeding.daily_feed_grams);
-        d.set("trochus", cfg.cleanup_crew.trochus_count as i64);
-        d.set("cerith", cfg.cleanup_crew.cerith_count as i64);
+        d.set("nori_g_per_day", cfg.feeding.nori_g_per_day);
+        d.set("snails", &self.snail_counts());
         d.set("flow_lph", cfg.total_flow_lph());
         let preset = match cfg.aquascape.preset {
             AquascapePreset::TwinIslandCanyon => 1,
@@ -2016,7 +2032,9 @@ impl ReefController {
             let lift = match species {
                 SnailSpecies::Trochus => 0.0022,
                 SnailSpecies::Cerith => 0.0036,
+                SnailSpecies::Stomatella => 0.0014,
             };
+            let lift = lift * sc.min(1.0);
             let origin = Vector3::new(
                 s.pos[0] + up[0] * lift,
                 s.pos[1] + up[1] * lift,
@@ -2367,6 +2385,25 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     } else {
         String::new()
     };
+    let snails: String = SnailSpecies::ALL
+        .into_iter()
+        .zip([e.trochus_alive, e.cerith_alive, e.stomatella_alive])
+        .filter(|(s, n)| *n > 0 || e.snails_died[*s as usize] > 0)
+        .map(|(s, n)| {
+            let k = s as usize;
+            let fed = match e.snail_condition[k] {
+                _ if n == 0 => "none left",
+                c if c < 0.7 => "starving",
+                c if c < 0.9 => "hungry",
+                _ => "well fed",
+            };
+            let (born, died) = (e.snails_born[k], e.snails_died[k]);
+            format!(
+                "\n  {}: {n}, {fed} | born {born}, died {died}",
+                s.traits().name
+            )
+        })
+        .collect();
     let q = &wt.cucumbers;
     let cucumbers = if q.alive > 0 {
         format!(
@@ -2381,7 +2418,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         String::new()
     };
     let s = format!(
-        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}T+{}C{}{}{}{}{}{}",
+        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}{}{}{}{}{}{}",
         t.sim_time_s / 86_400.0,
         t.hour_of_day,
         t.mean_water_temp_c,
@@ -2409,8 +2446,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         e.turf_cover_pct,
         e.cyano_cover_pct,
         e.mean_pods_density,
-        e.trochus_alive,
-        e.cerith_alive,
+        snails,
         plant,
         urchins,
         cucumbers,

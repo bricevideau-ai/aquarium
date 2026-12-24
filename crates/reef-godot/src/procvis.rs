@@ -11,29 +11,23 @@ use godot::prelude::*;
 
 use reef_procgen::proc_mesh::ProcMesh;
 use reef_procgen::shell::shell_albedo_atlas;
-use reef_procgen::snail::{cerith_snail, trochus_snail, SnailModel};
+use reef_procgen::snail::{cerith_snail, stomatella_snail, trochus_snail, SnailModel};
 
 /// Pigment atlas layout: individuals stacked vertically.
 pub const SHELL_TEX_W: usize = 256;
 pub const SHELL_TEX_H: usize = 512;
 pub const SHELL_VARIANTS: usize = 4;
 
-/// Species index used by the Godot side: 0 = Trochus, 1 = Cerith.
+/// Species index used by the Godot side: 0 = Trochus, 1 = Cerith, 2 = Stomatella.
 fn snail_model(species: i32) -> &'static SnailModel {
-    static TROCHUS: OnceLock<SnailModel> = OnceLock::new();
-    static CERITH: OnceLock<SnailModel> = OnceLock::new();
-    if species == 1 {
-        CERITH.get_or_init(cerith_snail)
-    } else {
-        TROCHUS.get_or_init(trochus_snail)
-    }
+    static MODELS: [OnceLock<SnailModel>; 3] = [const { OnceLock::new() }; 3];
+    let k = species.clamp(0, 2) as usize;
+    MODELS[k].get_or_init([trochus_snail, cerith_snail, stomatella_snail][k])
 }
 
 fn shell_atlas(species: i32) -> &'static Vec<u8> {
-    static TROCHUS: OnceLock<Vec<u8>> = OnceLock::new();
-    static CERITH: OnceLock<Vec<u8>> = OnceLock::new();
-    let cell = if species == 1 { &CERITH } else { &TROCHUS };
-    cell.get_or_init(|| {
+    static ATLASES: [OnceLock<Vec<u8>>; 3] = [const { OnceLock::new() }; 3];
+    ATLASES[species.clamp(0, 2) as usize].get_or_init(|| {
         let m = snail_model(species);
         shell_albedo_atlas(
             &m.species,

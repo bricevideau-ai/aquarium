@@ -1,0 +1,205 @@
+//! Snails that eat, starve, grow and breed, without losing any matter on the way.
+
+use reef_core::snail_life::STARVED;
+use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
+use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, SnailSpecies, TankConfig};
+use reef_kernels::chem::N_SPECIES;
+use reef_kernels::ecology::{ALGAE_DIATOM, ALGAE_TURF};
+use reef_kernels::PatchMaterial;
+
+/// A tank with only the given numbers of Trochus, ceriths and Stomatella.
+fn tank(snails: [usize; 3]) -> ReefWorld {
+    let mut cfg = TankConfig::default();
+    for (species, n) in SnailSpecies::ALL.into_iter().zip(snails) {
+        *cfg.cleanup_crew.snails_mut(species) = n;
+    }
+    ReefWorld::build(
+        cfg,
+        FlowSolveOptions {
+            coarse_steps: 300,
+            warmup_steps: 80,
+            average_steps: 30,
+            ..Default::default()
+        },
+        LightSolveOptions {
+            direct_samples: 8,
+            bounce_samples: 8,
+            volume_samples: 4,
+            ..Default::default()
+        },
+    )
+}
+
+/// Set how much film covers rock and glass and how much detritus lies on rock and sand.
+fn lay_table(w: &mut ReefWorld, film: f32, detritus: f32) {
+    let n = w.ecology.n_patches;
+    w.ecology.algae_cover.fill(0.0);
+    for i in 0..n {
+        let sand = PatchMaterial::from_u8(w.baked.patches.material[i]) == PatchMaterial::SandTop;
+        w.ecology.algae_cover[ALGAE_DIATOM * n + i] = film;
+        if !sand {
+            w.ecology.algae_cover[ALGAE_TURF * n + i] = film;
+        }
+        w.ecology.algae_total[i] = 2.0 * film;
+        w.ecology.detritus_g_m2[i] = detritus;
+        // Nothing but what the test puts there
+        w.ecology.life.film_g_m2[i] = 0.0;
+    }
+    w.ecology.suspended_detritus_g = 0.0;
+}
+
+/// Step only the ecology, by `hours`; the water stays as it is.
+fn live(w: &mut ReefWorld, hours: f32) {
+    let mut flux = vec![0.0; N_SPECIES * w.baked.bulk_dims.len()];
+    let (hour, day) = (w.hour_of_day(), w.sim_days());
+    w.ecology.step(
+        &w.baked,
+        &w.config.bed,
+        &w.flow,
+        &w.light,
+        &w.config.light,
+        w.config.feeding,
+        w.config.glass_algae_policy,
+        &w.bulk_chem,
+        &mut w.sand_chem,
+        &w.cca,
+        &w.thermal.temp_c,
+        hour,
+        day,
+        hours * 3600.0,
+        &mut flux,
+    );
+    w.sim_time_s += hours as f64 * 3600.0;
+}
+
+/// Run for `days` with the table laid afresh every day.
+fn keep(w: &mut ReefWorld, days: usize, film: f32, detritus: f32) {
+    for _ in 0..days {
+        lay_table(w, film, detritus);
+        for _ in 0..8 {
+            live(w, 3.0);
+        }
+    }
+}
+
+#[test]
+fn snails_without_food_weaken_and_die() {
+    let mut w = tank([3, 3, 3]);
+    w.set_daily_feed_grams(0.0);
+    keep(&mut w, 25, 0.0, 0.0);
+    let t = w.telemetry().ecology;
+    assert_eq!(w.ecology.snails.len(), 9, "gone within 25 days");
+    for c in t.snail_condition {
+        assert!((STARVED..0.85).contains(&c), "condition {c} after 25 days");
+    }
+    let weak = t.mean_snail_health;
+    assert!(weak < 0.9, "health {weak}");
+
+    keep(&mut w, 60, 0.0, 0.0);
+    assert!(w.ecology.snails.is_empty(), "still alive after 85 days");
+    assert_eq!(w.telemetry().ecology.snails_died, [3, 3, 3]);
+}
+
+#[test]
+fn what_snails_are_made_of_is_all_accounted_for() {
+    let mut w = tank([3, 6, 4]);
+    keep(&mut w, 40, 0.10, 1.0);
+    let life = &w.ecology.life;
+    // Absorbed food and stocked animals are either still there, respired, or fell apart
+    let absorbed = 0.5 * life.eaten_g;
+    let left = life.imported_g + absorbed - life.respired_g - w.ecology.snail_tissue_g();
+    assert!(life.eaten_g > 0.3, "ate only {} g", life.eaten_g);
+    assert!(
+        left > -1e-4,
+        "{left} g of snail out of nothing (ate {})",
+        life.eaten_g
+    );
+    assert_eq!(life.died, [0, 0, 0]);
+    // Sperm of the Stomatella is all that may have left
+    assert!(left < 0.05 * life.imported_g + 0.02, "{left} g lost");
+    assert!(life.shell_mol > 0.0);
+}
+
+#[test]
+fn well_fed_ceriths_and_stomatella_breed_and_trochus_do_not() {
+    let mut w = tank([2, 4, 4]);
+    keep(&mut w, 110, 0.10, 1.0);
+    let t = w.telemetry().ecology;
+    assert_eq!(t.trochus_alive, 2);
+    assert_eq!(t.snails_born[0], 0);
+    assert!(t.cerith_alive > 4, "{} ceriths", t.cerith_alive);
+    assert!(t.stomatella_alive > 4, "{} Stomatella", t.stomatella_alive);
+    // The young are small and grow
+    let smallest = |w: &ReefWorld| {
+        let of_kind = w.ecology.snails.iter();
+        of_kind.map(|s| s.shell_scale).fold(f32::MAX, f32::min)
+    };
+    let small = smallest(&w);
+    assert!((0.15..0.6).contains(&small), "smallest {small}");
+
+    // Broods, eggs and food reserves survive a save
+    let bytes = checkpoint_to_bytes(&w).unwrap();
+    let mut back = checkpoint_from_bytes(&bytes).unwrap();
+    assert_eq!(back.ecology.life.broods.len(), w.ecology.life.broods.len());
+    w.step_days(0.2);
+    back.step_days(0.2);
+    assert_eq!(back.ecology.snail_tissue_g(), w.ecology.snail_tissue_g());
+    assert_eq!(back.ecology.algae_cover, w.ecology.algae_cover);
+}
+
+#[test]
+fn a_lone_cerith_does_not_breed() {
+    let mut w = tank([0, 1, 0]);
+    keep(&mut w, 60, 0.10, 1.0);
+    assert!(w.ecology.life.broods.is_empty());
+}
+
+#[test]
+fn stomatella_hide_by_day_and_graze_by_night() {
+    let mut w = tank([0, 0, 6]);
+    keep(&mut w, 1, 0.05, 0.3);
+    let (mut day_g, mut night_g) = (0.0, 0.0);
+    let mut in_shade = 0;
+    let mut seen = 0;
+    for _ in 0..48 {
+        let light = w
+            .config
+            .light
+            .photoperiod
+            .mean_intensity(w.hour_of_day(), 1.0);
+        let before = w.ecology.life.eaten_g;
+        live(&mut w, 1.0);
+        let ate = w.ecology.life.eaten_g - before;
+        if light > 0.05 {
+            day_g += ate;
+        } else {
+            night_g += ate;
+        }
+        // Late in the day all have found a place
+        if (15.0..17.0).contains(&w.hour_of_day()) {
+            for s in &w.ecology.snails {
+                seen += 1;
+                in_shade += (w.light.peak_patch_par[s.patch_idx] < 40.0) as usize;
+            }
+        }
+    }
+    assert_eq!(day_g, 0.0);
+    assert!(night_g > 0.0);
+    assert!(
+        in_shade * 4 >= seen * 3,
+        "{in_shade} of {seen} in the shade"
+    );
+}
+
+#[test]
+fn nori_keeps_trochus_alive() {
+    let mut w = tank([3, 0, 0]);
+    w.set_daily_feed_grams(0.0);
+    w.set_daily_nori_grams(0.06);
+    keep(&mut w, 60, 0.0, 0.0);
+    let c = w.telemetry().ecology.snail_condition[0];
+    assert!(w.ecology.snails.len() == 3 && c > 0.8, "condition {c}");
+    let life = &w.ecology.life;
+    let eaten = life.nori_in_g - life.nori_out_g - life.nori_g as f64;
+    assert!(eaten > 0.3, "ate {eaten} g of nori");
+}

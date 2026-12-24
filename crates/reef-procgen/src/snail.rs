@@ -3,7 +3,7 @@
 //! posture. Snail frame: sole on `y = 0`, `+Y` up, `+Z` forward, metres.
 
 use crate::proc_mesh::*;
-use crate::shell::{cerith, grow_shell, trochus, ShellSpecies};
+use crate::shell::{cerith, ear_shell, grow_shell, stomatella, trochus, ShellSpecies};
 use std::f32::consts::{PI, TAU};
 
 /// Body region codes carried in `uv2.x` for the body shader.
@@ -28,6 +28,8 @@ pub struct BodyParams {
     pub tentacle_radius: f32,
     /// Epipodial tentacles per side (trochids), 0 for none.
     pub epipodial: usize,
+    /// Their length relative to other trochids.
+    pub epipodial_reach: f32,
     pub siphon_length: f32,
     pub operculum_radius: f32,
     pub operculum_color: [f32; 3],
@@ -54,6 +56,7 @@ pub fn trochus_body() -> BodyParams {
         tentacle_length: 0.009,
         tentacle_radius: 0.00055,
         epipodial: 6,
+        epipodial_reach: 1.0,
         siphon_length: 0.0,
         operculum_radius: 0.0042,
         operculum_color: [0.20, 0.11, 0.04],
@@ -76,6 +79,7 @@ pub fn cerith_body() -> BodyParams {
         tentacle_length: 0.0055,
         tentacle_radius: 0.00038,
         epipodial: 0,
+        epipodial_reach: 1.0,
         siphon_length: 0.0022,
         operculum_radius: 0.0022,
         operculum_color: [0.16, 0.09, 0.035],
@@ -83,6 +87,31 @@ pub fn cerith_body() -> BodyParams {
         aperture_facing: [0.15, -1.0, 0.2],
         shell_embed: 0.35,
         shell_z: 0.004,
+    }
+}
+
+/// *Stomatella*: a foot far too large for the shell, drawn out into a tail that it can shed, long
+/// tentacles, and no operculum.
+pub fn stomatella_body() -> BodyParams {
+    BodyParams {
+        foot_length: 0.036,
+        foot_width: 0.0160,
+        foot_height: 0.0050,
+        // Mottled olive brown, paler along the edge of the foot
+        skin_dorsal: [0.075, 0.055, 0.030],
+        skin_side: [0.17, 0.125, 0.075],
+        sole: [0.55, 0.47, 0.36],
+        tentacle_length: 0.0115,
+        tentacle_radius: 0.00050,
+        epipodial: 7,
+        epipodial_reach: 0.5,
+        siphon_length: 0.0,
+        operculum_radius: 0.0,
+        operculum_color: [0.0; 3],
+        shell_pitch: 0.0,
+        aperture_facing: [0.0, -1.0, 0.0],
+        shell_embed: 0.42,
+        shell_z: 0.0020,
     }
 }
 
@@ -305,7 +334,7 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
             let hw = b.foot_width * 0.5 * env.powf(0.55) * (0.50 + 0.50 * t.powf(0.6));
             let z = -half_l + b.foot_length * t;
             let root = [side * hw * 0.92, top_y[idx] * 0.55, z];
-            let len = b.tentacle_length * (0.25 + 0.1 * ((k * 7) % 3) as f32);
+            let len = b.epipodial_reach * b.tentacle_length * (0.25 + 0.1 * ((k * 7) % 3) as f32);
             let path: Vec<[f32; 3]> = (0..6)
                 .map(|i| {
                     let g = i as f32 / 5.0;
@@ -428,13 +457,30 @@ pub fn cerith_snail() -> SnailModel {
     build_snail(cerith(), &cerith_body())
 }
 
+/// The ear shell lies flat on the front half of the animal.
+pub fn stomatella_snail() -> SnailModel {
+    let (species, body) = (stomatella(), stomatella_body());
+    let mut shell = ear_shell(species.form.size_m);
+    let seat = [
+        0.0,
+        body.foot_height * (1.0 - body.shell_embed),
+        body.shell_z,
+    ];
+    shell.transform(rot_y(0.0), 1.0, seat);
+    SnailModel {
+        shell,
+        body: build_body(&body),
+        species,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn snails_are_valid_and_stand_on_the_sole() {
-        for m in [trochus_snail(), cerith_snail()] {
+        for m in [trochus_snail(), cerith_snail(), stomatella_snail()] {
             m.shell.validate().unwrap();
             m.body.validate().unwrap();
             let (lo, _) = m.body.bounds();

@@ -12,6 +12,8 @@ uniform int variants = 4;
 uniform bool nacreous_interior = true;
 uniform float growth_lines_per_unit = 900.0;
 uniform float apex_wear = 0.35;
+// 1 for thin polished shells without beads and chalk
+uniform float gloss : hint_range(0.0, 1.0) = 0.0;
 uniform float fouling_strength : hint_range(0.0, 1.0) = 0.6;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 uniform float water_surface_y = 0.37;
@@ -93,11 +95,11 @@ void fragment() {
 		col *= mix(vec3(0.92, 0.95, 1.02), vec3(1.06, 1.0, 0.92), v_jitter);
 		// Beads and cords: pigment worn off the crests, slightly chalky
 		float crest = smoothstep(0.55, 1.0, relief);
-		col = mix(col, vec3(0.80, 0.76, 0.68), crest * 0.30);
+		col = mix(col, vec3(0.80, 0.76, 0.68), crest * 0.30 * (1.0 - gloss));
 		// Fine commarginal growth lines and micro-grain of the calcite
 		float gl = sin(UV.y * growth_lines_per_unit + noise3(lp * 2.0) * 3.0);
 		float grain = noise3(lp * 14.0);
-		bump_h = gl * 0.35 + relief * 1.5 + grain * 0.25;
+		bump_h = gl * mix(0.35, 0.10, gloss) + relief * 1.5 * (1.0 - gloss) + grain * mix(0.25, 0.05, gloss);
 		col *= mix(0.90, 1.04, grain);
 		// Worn, pitted apex: periostracum and pigment lost, chalky with a pink tinge
 		float apex = (1.0 - smoothstep(0.0, 0.22, UV.y)) * apex_wear * 2.0;
@@ -112,9 +114,10 @@ void fragment() {
 		float cca = smoothstep(0.62, 0.70, fbm3(lp * 0.9 + 3.7 + v_jitter * 9.0)) * (1.0 - smoothstep(0.35, 0.9, UV.y));
 		col = mix(col, vec3(0.55, 0.22, 0.38) * mix(0.8, 1.1, grain), cca * foul);
 		rough = mix(0.38, 0.70, film * foul) + (1.0 - smoothstep(0.0, 0.22, UV.y)) * 0.25;
+		rough = mix(rough, 0.16, gloss * (1.0 - film * foul));
 		if (region > 0.25) {
 			// Lip edge: freshly secreted, pale and smooth
-			col = mix(col, vec3(0.85, 0.82, 0.74), 0.6);
+			col = mix(col, vec3(0.85, 0.82, 0.74), mix(0.6, 0.2, gloss));
 			rough = 0.3;
 		}
 	}
@@ -141,7 +144,7 @@ void fragment() {
 	ALBEDO = col;
 	ROUGHNESS = rough;
 	SPECULAR = 0.5;
-	CLEARCOAT = region > 0.75 ? 0.6 : 0.15;
+	CLEARCOAT = region > 0.75 ? 0.6 : mix(0.15, 0.8, gloss);
 	CLEARCOAT_ROUGHNESS = 0.25;
 	EMISSION = col * 0.02 * light_intensity;
 }

@@ -19,7 +19,7 @@ use std::thread::JoinHandle;
 
 use crate::config::{PanePolicy, TankConfig};
 use crate::coral::StonySpecies;
-use crate::ecology::SnailAgent;
+use crate::ecology::{SnailAgent, SnailSpecies};
 use crate::flow::FlowSolveOptions;
 use crate::light::LightSolveOptions;
 use crate::mat_coral::MatSpecies;
@@ -32,10 +32,10 @@ use crate::world::{ReefWorld, WorldTelemetry};
 pub enum Tweak {
     DailyFeedGrams(f32),
     FeedPinch(f32),
-    CleanupCrew {
-        trochus: usize,
-        cerith: usize,
-    },
+    /// Nori put in for the snails (g/day).
+    DailyNoriGrams(f32),
+    /// Number of snails of a species.
+    Snails(SnailSpecies, usize),
     BackGlassCleaned(bool),
     WaveBox(Option<crate::wavebox::WaveBoxConfig>),
     /// Number of collector urchins.
@@ -55,7 +55,8 @@ impl Tweak {
         match *self {
             Tweak::DailyFeedGrams(g) => world.set_daily_feed_grams(g),
             Tweak::FeedPinch(g) => world.feed_pinch(g),
-            Tweak::CleanupCrew { trochus, cerith } => world.set_cleanup_crew(trochus, cerith),
+            Tweak::DailyNoriGrams(g) => world.set_daily_nori_grams(g),
+            Tweak::Snails(species, n) => world.set_snails(species, n),
             Tweak::Urchins(n) => world.set_urchins(n),
             Tweak::Cucumbers(n) => world.set_cucumbers(n),
             Tweak::StonyCoral(species, n) => world.set_stony_coral(species, n),
