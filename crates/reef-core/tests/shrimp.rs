@@ -215,6 +215,8 @@ fn a_saved_tank_goes_on_the_same() {
 fn the_viewer_walks_them_smoothly_over_the_ground() {
     let mut w = tank([2, 0, 2]);
     w.step_days(0.1);
+    // They must walk in a tank fresh from a save, too
+    let mut w = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
     let mut moved = 0.0;
     for _ in 0..60 * 120 {
         let before: Vec<[f32; 3]> = w.shrimps.shrimps.iter().map(|s| s.pos).collect();

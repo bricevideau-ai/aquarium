@@ -352,6 +352,14 @@ impl ReefWorld {
         self.urchins.advance_visual(&self.baked, dt_real_s);
         let light = &self.config.light.photoperiod;
         let light_mult = light.intensity_at_hour(self.hour_of_day());
+        if self.shrimps.shrimps.is_empty() {
+            return;
+        }
+        // Unknown in a tank just loaded
+        self.shrimps.prepare(
+            &self.baked,
+            &[&self.corals.blocked, &self.mat_corals.blocked],
+        );
         self.shrimps
             .advance_visual(&self.baked, &self.ecology, light_mult, dt_real_s);
     }

@@ -249,6 +249,8 @@ void fragment() {
 	if (part == 6 || part == 7) {
 		bump_h = 0.0;
 	}
+	// Too fine to be seen from afar, where it would only glitter
+	bump_h *= 1.0 - smoothstep(0.15, 0.6, length(fwidth(v_local)) * 120.0);
 	vec3 wn = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vec3 sg = cross(dpdy, wn) * dFdx(bump_h) + cross(wn, dpdx) * dFdy(bump_h);
 	float det = dot(dpdx, cross(dpdy, wn));

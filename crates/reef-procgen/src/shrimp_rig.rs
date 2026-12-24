@@ -274,16 +274,41 @@ impl Rig {
         let up = self.up;
         let find = |p: V3| {
             // Feel downwards for something to stand on
+            let mut found = false;
             let mut q = add(p, scale3(up, 0.12 * len));
             let mut gone = 0.0;
             for _ in 0..10 {
                 let gap = ground(q);
-                if gap.abs() < 0.004 * len || gone > 0.27 * len {
+                found = gap.abs() < 0.006 * len;
+                if found || gone > 0.27 * len {
                     break;
                 }
                 let go = gap.clamp(-0.05 * len, 0.08 * len);
                 q = sub(q, scale3(up, go));
                 gone += go;
+            }
+            if found {
+                return q;
+            }
+            // Over an edge: clasp the nearest side of what the body stands on
+            for near in [1.0, 0.7, 0.45] {
+                let mut q = lerp3(d.pos, p, near);
+                for _ in 0..8 {
+                    let gap = ground(q);
+                    if gap.abs() < 0.006 * len {
+                        break;
+                    }
+                    const E: f32 = 0.0015;
+                    let slope: V3 = std::array::from_fn(|a| {
+                        let mut b = q;
+                        b[a] += E;
+                        ground(b) - gap
+                    });
+                    q = sub(q, scale3(normalize(slope), 0.9 * gap));
+                }
+                if length(sub(q, d.pos)) < 0.34 * len && ground(q).abs() < 0.02 * len {
+                    return q;
+                }
             }
             q
         };
@@ -588,6 +613,25 @@ mod tests {
                     assert!(length(gap) < 0.01 * len);
                 }
             }
+        }
+    }
+
+    /// On a knob smaller than its stance it clasps the sides, and no foot hangs in the water.
+    #[test]
+    fn feet_find_the_sides_of_a_knob() {
+        let len = 0.045;
+        let knob = |p: V3| length([p[0], p[1] + 0.012, p[2]]) - 0.012;
+        let mut rig = Rig::new(5);
+        for _ in 0..120 {
+            rig.advance(&drive(0.0, false), &knob, 1.0 / 60.0);
+        }
+        for f in rig.feet.iter().filter(|f| f.step >= 1.0) {
+            assert!(
+                knob(f.at).abs() < 0.03 * len,
+                "{:?} is {} m off",
+                f.at,
+                knob(f.at)
+            );
         }
     }
 
