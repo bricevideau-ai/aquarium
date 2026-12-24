@@ -81,9 +81,14 @@ void vertex() {
 	move.z += 0.06 * sin(t * 0.61) * ahead;
 	move.x += 0.08 * sin(t * 0.9 - 1.6) * behind * behind;
 	VERTEX += move * half_length * liveliness;
-	if (siphon && draped) {
-		// A buried snail stretches it up through the sand
-		VERTEX.y += texelFetch(drape, ivec2(0, INSTANCE_ID), 0).a * smoothstep(0.0, 0.7, UV2.y);
+	if (draped) {
+		// A buried snail draws in and stretches its siphon up through the sand
+		float deep = texelFetch(drape, ivec2(0, INSTANCE_ID), 0).a;
+		if (siphon) {
+			VERTEX.y += deep * smoothstep(0.0, 0.7, UV2.y);
+		} else {
+			VERTEX *= 1.0 - 0.6 * smoothstep(0.0, 0.012, deep);
+		}
 	}
 	if (draped && !siphon) {
 		float at = (VERTEX.z / half_length + 1.0) * 4.0;
