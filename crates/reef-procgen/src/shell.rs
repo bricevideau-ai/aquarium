@@ -114,6 +114,9 @@ pub struct ShellPalette {
     pub spiral_line_strength: f32,
     /// Range of the profile parameter where the pigment pattern is drawn at full strength.
     pub pattern_u: [f32; 2],
+    /// Strength of irregular blotches over the ground (0..1): `ground_alt` patches netted with
+    /// `pigment`, `ground` left as pale spots.
+    pub mottle: f32,
 }
 
 /// A shell species preset: form, pigment model and colours.
@@ -263,6 +266,7 @@ pub fn trochus() -> ShellSpecies {
             pigment_alt: [0.36, 0.25, 0.20],
             spiral_line_strength: 0.15,
             pattern_u: [0.0, 3.2],
+            mottle: 0.0,
         },
     }
 }
@@ -363,6 +367,7 @@ pub fn cerith() -> ShellSpecies {
             pigment_alt: [0.74, 0.66, 0.55],
             spiral_line_strength: 0.35,
             pattern_u: [0.0, 4.2],
+            mottle: 0.0,
         },
     }
 }
@@ -437,12 +442,13 @@ pub fn columbella() -> ShellSpecies {
             trail: 0.62,
         },
         palette: ShellPalette {
-            ground: [0.88, 0.83, 0.72],
-            ground_alt: [0.82, 0.66, 0.45],
-            pigment: [0.42, 0.22, 0.11],
-            pigment_alt: [0.24, 0.13, 0.09],
+            ground: [0.84, 0.76, 0.62],
+            ground_alt: [0.74, 0.47, 0.17],
+            pigment: [0.27, 0.13, 0.08],
+            pigment_alt: [0.17, 0.10, 0.10],
             spiral_line_strength: 0.10,
-            pattern_u: [0.0, 5.6],
+            pattern_u: [0.0, 8.0],
+            mottle: 1.0,
         },
     }
 }
@@ -518,6 +524,7 @@ pub fn nassarius() -> ShellSpecies {
             pigment_alt: [0.40, 0.29, 0.21],
             spiral_line_strength: 0.20,
             pattern_u: [0.0, 4.6],
+            mottle: 0.0,
         },
     }
 }
@@ -555,6 +562,7 @@ pub fn stomatella() -> ShellSpecies {
             pigment_alt: [0.16, 0.12, 0.09],
             spiral_line_strength: 0.0,
             pattern_u: [0.0, 8.0],
+            mottle: 0.0,
         },
     }
 }
@@ -1030,13 +1038,18 @@ fn push_pillar(mesh: &mut ProcMesh, p: &ShellParams, h: f32, center: [f32; 2]) {
         .collect();
     let normals = grid_normals(&pos, line.len(), SEGS, true, 1.0);
     let base = mesh.vertex_count() as u32;
-    for (q, n) in pos.iter().zip(normals) {
+    for (i, (q, n)) in pos.iter().zip(normals).enumerate() {
+        // Its end shows beside the canal: coloured like the last whorl, there and back around
+        let (r, k) = (i / SEGS, i % SEGS);
+        let down = r as f32 / (line.len() - 1) as f32;
+        let around = 1.0 - (2.0 * k as f32 / SEGS as f32 - 1.0).abs();
+        let uv = [0.30 + 0.25 * down, 0.84 + 0.12 * around];
         let out = if dot(n, [q[0], 0.0, q[2]]) < 0.0 {
             -1.0
         } else {
             1.0
         };
-        mesh.push_vertex(*q, scale3(n, out), [0.7, 1.0], [0.3, 0.5], [1.0; 4]);
+        mesh.push_vertex(*q, scale3(n, out), uv, [0.3, 0.0], [1.0; 4]);
     }
     for r in 0..line.len() - 1 {
         for k in 0..SEGS {
@@ -1150,6 +1163,25 @@ pub fn shell_albedo_atlas(
                 );
                 let pcol = lerp3(pal.pigment, pal.pigment_alt, hue_mix);
                 let mut col3 = lerp3(gcol, pcol, smoothstep(0.12, 0.6, a));
+                if pal.mottle > 0.0 {
+                    // Blotches keep their size relative to the whorl, so they grow with the shell
+                    let turn = row as f32 / height as f32 * sp.form.turns;
+                    let noise = reef_kernels::sdf_math::value_noise_2d;
+                    // Bent coordinates give the blotches ragged edges
+                    let bent = [
+                        u + 0.30 * noise(u * 2.9, turn * 25.0, vseed ^ 21),
+                        turn + 0.026 * noise(u * 2.9, turn * 25.0, vseed ^ 22),
+                    ];
+                    let n = |across: f32, along: f32, k: u32| {
+                        noise(bent[0] * across, bent[1] * along, vseed ^ k)
+                    };
+                    let amber = smoothstep(-0.45, -0.10, n(1.5, 15.0, 11) + 0.4 * n(3.3, 34.0, 12));
+                    let net = smoothstep(-0.10, 0.12, n(1.8, 21.0, 13) + 0.6 * n(4.1, 45.0, 14));
+                    let spot = smoothstep(0.36, 0.50, n(2.3, 25.0, 15));
+                    let blotched = lerp3(lerp3(pal.ground, pal.ground_alt, amber), pcol, net);
+                    let blotched = lerp3(blotched, pal.ground, spot);
+                    col3 = lerp3(col3, blotched, pal.mottle * in_pat);
+                }
                 // Spiral lines darken the grooves for patterned species
                 col3 = lerp3(
                     col3,

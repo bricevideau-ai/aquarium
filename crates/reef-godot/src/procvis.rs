@@ -263,8 +263,8 @@ pub fn egg_strings(rock: impl Fn([f32; 3]) -> f32, at: &[EggSite]) -> ProcMesh {
     pm
 }
 
-/// Clear domes about 3 mm wide with pale embryos on their floor, a few side by side at each place,
-/// as dove snails glue them down. `UV2.x` is -2 for an embryo and -1 for the skin of a dome.
+/// Clear domes about 3 mm wide with three to nine white eggs on their floor, a few near each other
+/// at each place, as dove snails glue them down. `UV2.x` is -2 for an egg and -1 for the skin of a dome.
 pub fn push_capsules(pm: &mut ProcMesh, rock: impl Fn([f32; 3]) -> f32 + Copy, at: &[EggSite]) {
     // Outline of a dome from its flange to its top: radius and height (mm)
     const OUTLINE: [[f32; 2]; 9] = [
@@ -285,12 +285,12 @@ pub fn push_capsules(pm: &mut ProcMesh, rock: impl Fn([f32; 3]) -> f32 + Copy, a
         let (u, v, up) = frame_on(site.normal);
         let count = 2 + (roll(1) * 4.99) as u32;
         for c in 0..count {
-            // Neighbours in a loose rosette, not quite touching
+            // Neighbours set apart, one or two widths between them
             let turn = std::f32::consts::TAU * (c as f32 / 5.0 + 0.10 * roll(20 + c) + roll(2));
             let far = if c == 0 {
                 0.0
             } else {
-                0.0037 + 0.0011 * roll(30 + c)
+                0.0050 + 0.0025 * roll(30 + c)
             };
             let mut p = add(
                 site.pos,
@@ -306,13 +306,24 @@ pub fn push_capsules(pm: &mut ProcMesh, rock: impl Fn([f32; 3]) -> f32 + Copy, a
                 let flat = add(scale3(a, x * size), scale3(b, z * size));
                 add(p, add(flat, scale3(n, y * size)))
             };
-            // Embryos first: the clear skin is drawn over them
-            let embryos = 16 + (roll(50 + c) * 11.0) as u32;
-            for e in 0..embryos {
-                let r = 1.02 * ((e as f32 + 0.5) / embryos as f32).sqrt();
-                let (sin, cos) = (e as f32 * 2.399_963 + c as f32).sin_cos();
-                let h = 0.30 + 0.35 * roll(100 + 31 * c + e) * (1.1 - r);
-                push_ball(pm, place(r * cos, h, r * sin), 0.13 * size, [-2.0, 0.0]);
+            // Eggs first, lying loosely on the floor: the clear skin is drawn over them. Mostly
+            // three to five, at times up to nine
+            let eggs = 3 + (6.99 * roll(50 + c).powi(2)) as u32;
+            let mut laid: Vec<[f32; 2]> = Vec::new();
+            for k in 0..60 {
+                let r = 0.92 * roll(100 + 97 * c + 2 * k).sqrt();
+                let (sin, cos) = (std::f32::consts::TAU * roll(101 + 97 * c + 2 * k)).sin_cos();
+                let spot = [r * cos, r * sin];
+                let free = |q: &[f32; 2]| (q[0] - spot[0]).hypot(q[1] - spot[1]) > 0.40;
+                if laid.iter().all(free) {
+                    let ball = 0.20 + 0.04 * roll(300 + 97 * c + k);
+                    let at = place(spot[0], ball + 0.12, spot[1]);
+                    push_ball(pm, at, ball * size, [-2.0, 0.0]);
+                    laid.push(spot);
+                    if laid.len() as u32 == eggs {
+                        break;
+                    }
+                }
             }
             let base = pm.positions.len() as u32;
             for (i, [r, y]) in OUTLINE.iter().enumerate() {
@@ -368,8 +379,8 @@ fn onto_rock(rock: impl Fn([f32; 3]) -> f32, p: [f32; 3], up: [f32; 3]) -> ([f32
 }
 
 fn push_ball(pm: &mut ProcMesh, at: [f32; 3], r: f32, uv2: [f32; 2]) {
-    const RINGS: u32 = 4;
-    const SIDES: u32 = 6;
+    const RINGS: u32 = 8;
+    const SIDES: u32 = 12;
     let base = pm.positions.len() as u32;
     for i in 0..=RINGS {
         let (s, c) = (i as f32 / RINGS as f32 * std::f32::consts::PI).sin_cos();

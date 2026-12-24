@@ -227,7 +227,8 @@ impl Anatomy {
                 0.3 * thick,
             );
         }
-        d
+        // Nothing bulges out under the sole
+        d.max(-p[1])
     }
 
     /// Middle line of the head tentacle on `side`, from inside the head to its tip: out to the

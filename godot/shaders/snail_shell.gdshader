@@ -14,6 +14,8 @@ uniform float growth_lines_per_unit = 900.0;
 uniform float apex_wear = 0.35;
 // 1 for thin polished shells without beads and chalk
 uniform float gloss : hint_range(0.0, 1.0) = 0.0;
+// How white the lip of a full-grown shell is
+uniform float white_lip : hint_range(0.0, 1.0) = 0.0;
 uniform float fouling_strength : hint_range(0.0, 1.0) = 0.6;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 uniform float water_surface_y = 0.37;
@@ -118,6 +120,7 @@ void fragment() {
 		if (region > 0.25) {
 			// Lip edge: freshly secreted, pale and smooth
 			col = mix(col, vec3(0.85, 0.82, 0.74), mix(0.6, 0.2, gloss));
+			col = mix(col, vec3(0.84, 0.87, 0.88), white_lip);
 			rough = 0.3;
 		}
 	}

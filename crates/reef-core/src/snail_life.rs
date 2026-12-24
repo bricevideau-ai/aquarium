@@ -217,8 +217,8 @@ const COLUMBELLA: SnailTraits = SnailTraits {
     speed: 0.9,
     strides: 1,
     growth_m_per_day: 0.0020 / 30.0,
-    // Columbella mercatoria: domes 2 to 3 mm wide with 16 to 27 eggs, of which 4 to 8 crawl out
-    // after 33 days. How often it lays and how many of the young live on are assumed
+    // Columbella mercatoria: domes 2 to 3 mm wide, of which 4 to 8 young crawl out after 33 days;
+    // those seen in aquaria hold 3 to 9 eggs. How often it lays and how many of the young live on are assumed
     breeding: Breeding::EggMasses,
     mature_scale: 0.6,
     clutch: 0.05,

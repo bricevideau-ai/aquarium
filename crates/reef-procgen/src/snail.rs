@@ -119,7 +119,8 @@ fn cerith_animal() -> (Anatomy, Posture) {
     (body, posture)
 }
 
-/// Dove snail: a narrow foot, a long siphon, thin tentacles; pale skin with dark specks.
+/// Dove snail: a narrow rose-red foot, a long siphon, thin tentacles; head and siphon olive yellow
+/// with dark specks.
 fn columbella_animal() -> (Anatomy, Posture) {
     let body = Anatomy {
         foot: [0.0135, 0.0046, 0.0019],
@@ -137,9 +138,9 @@ fn columbella_animal() -> (Anatomy, Posture) {
         epipodial: 0,
         siphon: [0.0055, 0.00038],
         operculum_radius: 0.0010,
-        skin: [0.30, 0.22, 0.12],
-        skin_side: [0.50, 0.40, 0.25],
-        sole: [0.55, 0.50, 0.40],
+        skin: [0.40, 0.34, 0.12],
+        skin_side: [0.50, 0.24, 0.16],
+        sole: [0.46, 0.09, 0.09],
         operculum: [0.22, 0.13, 0.05],
     };
     let posture = Posture {

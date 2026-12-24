@@ -2,7 +2,7 @@ shader_type spatial;
 render_mode cull_back, depth_draw_opaque;
 
 // Eggs of ceriths: clear jelly packed with tiny pale eggs (UV.x counts the rows of the zigzag, UV.y
-// goes round). Eggs of dove snails: clear domes (UV2.x = -1) over pale embryos (UV2.x = -2).
+// goes round). Eggs of dove snails: clear domes (UV2.x = -1) over white eggs (UV2.x = -2).
 
 float hash21(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -24,7 +24,7 @@ void fragment() {
 	ROUGHNESS = 0.22;
 	SPECULAR = 0.45;
 	if (UV2.x < -1.5) {
-		ALBEDO = vec3(0.86, 0.82, 0.70);
+		ALBEDO = vec3(0.92, 0.92, 0.88);
 		ALPHA = 0.95;
 		ROUGHNESS = 0.5;
 	} else if (UV2.x < -0.5) {

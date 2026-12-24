@@ -15,7 +15,7 @@ const SHELL := [
 	{"nacreous_interior": true},
 	{"nacreous_interior": false},
 	{"nacreous_interior": true, "apex_wear": 0.0, "fouling_strength": 0.15, "gloss": 1.0, "growth_lines_per_unit": 110.0},
-	{"nacreous_interior": false, "apex_wear": 0.35, "fouling_strength": 0.35, "gloss": 0.8},
+	{"nacreous_interior": false, "apex_wear": 0.35, "fouling_strength": 0.35, "gloss": 0.6, "white_lip": 0.9},
 	{"nacreous_interior": false, "apex_wear": 0.2, "fouling_strength": 0.05, "gloss": 0.9},
 ]
 const BODY := [
