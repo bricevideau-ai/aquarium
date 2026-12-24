@@ -137,6 +137,19 @@ fn well_fed_ceriths_and_stomatella_breed_and_trochus_do_not() {
     let small = smallest(&w);
     assert!((0.15..0.6).contains(&small), "smallest {small}");
 
+    // Eggs are stuck to glass or rock, and are gone long before the young show up
+    let broods = &w.ecology.life.broods;
+    let laid: Vec<_> = broods
+        .iter()
+        .filter(|b| b.species == SnailSpecies::Cerith)
+        .collect();
+    assert!(!laid.is_empty());
+    for b in laid {
+        let sand = reef_kernels::PatchMaterial::SandTop as u8;
+        assert_ne!(w.baked.patches.material[b.patch], sand);
+        assert_eq!(b.eggs_visible(), b.days_left > 75.0 - 16.0);
+    }
+
     // Broods, eggs and food reserves survive a save
     let bytes = checkpoint_to_bytes(&w).unwrap();
     let mut back = checkpoint_from_bytes(&bytes).unwrap();

@@ -444,6 +444,38 @@ impl ReefController {
         }
     }
 
+    /// Where the egg masses that can be seen now are: one patch index each.
+    #[func]
+    fn egg_masses(&self) -> PackedInt32Array {
+        let Some(w) = &self.sim.view else {
+            return PackedInt32Array::new();
+        };
+        let broods = w.ecology.life.broods.iter();
+        let seen = broods.filter(|b| b.eggs_visible());
+        seen.map(|b| b.patch as i32).collect()
+    }
+
+    /// All of `egg_masses` as one mesh.
+    #[func]
+    fn build_egg_mesh(&self) -> Gd<ArrayMesh> {
+        let Some(w) = &self.sim.view else {
+            return ArrayMesh::new_gd();
+        };
+        let (field, p) = (&w.baked.field, &w.baked.patches);
+        let broods = w.ecology.life.broods.iter();
+        let at: Vec<_> = broods
+            .filter(|b| b.eggs_visible())
+            .map(|b| {
+                let i = b.patch;
+                let pos = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+                let normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+                let on_rock = PatchMaterial::from_u8(p.material[i]) == PatchMaterial::LiveRock;
+                (pos, normal, on_rock, i as u32)
+            })
+            .collect();
+        procvis::egg_strings_mesh(|p| field.eval_rock_sdf(p), &at)
+    }
+
     /// Update per-instance `INSTANCE_CUSTOM` `(diatom, turf, cyano, detritus_norm)` on the
     /// 3D coral-rubble pebbles so they reflect live Phase 3 benthic films and clean snail trails.
     #[func]

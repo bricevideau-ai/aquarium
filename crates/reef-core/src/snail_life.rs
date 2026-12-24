@@ -51,6 +51,9 @@ pub const STARVED: f32 = 0.4;
 const FULL: f32 = 1.25;
 /// Snails of one kind the tank keeps track of; young beyond that are lost.
 pub const MAX_SNAILS: usize = 60;
+/// Days until the eggs of a cerith hatch, and how high above the sand she sticks them.
+const HATCHING_DAYS: f32 = 16.0;
+const LAYING_HEIGHT_M: f32 = 0.02;
 /// Moon cycle (days). The tank starts at new moon.
 const MOON_DAYS: f64 = 29.53;
 const CACO3_G_PER_MOL: f32 = 100.09;
@@ -60,7 +63,7 @@ const CACO3_G_PER_MOL: f32 = 100.09;
 pub enum Breeding {
     /// Not in a tank.
     None,
-    /// The female lays egg masses after mating, wherever she is.
+    /// The female lays egg masses after mating, on the glass or rock next to her.
     EggMasses,
     /// All ripe animals shed eggs and sperm into the water in the nights around the full moon.
     Spawning,
@@ -232,6 +235,30 @@ pub struct Brood {
     pub eggs_g: f32,
     pub patch: usize,
     pub days_left: f32,
+}
+
+impl Brood {
+    /// Egg masses can be seen until the young crawl out of them.
+    pub fn eggs_visible(&self) -> bool {
+        let t = self.species.traits();
+        t.breeding == Breeding::EggMasses && t.nursery_days - self.days_left < HATCHING_DAYS
+    }
+}
+
+/// The nearest piece of glass or rock a finger's breadth above patch `from`: eggs are stuck to
+/// something firm, not laid on loose sand.
+fn laying_site(from: usize, baked: &BakedAquascape) -> usize {
+    let p = &baked.patches;
+    let d2 = |i: usize| {
+        (p.pos_x[i] - p.pos_x[from]).powi(2)
+            + (p.pos_y[i] - p.pos_y[from] - LAYING_HEIGHT_M).powi(2)
+            + (p.pos_z[i] - p.pos_z[from]).powi(2)
+    };
+    (0..p.len())
+        .filter(|&i| PatchMaterial::from_u8(p.material[i]) != PatchMaterial::SandTop)
+        .filter(|&i| p.pos_y[i] > p.pos_y[from] + 0.5 * LAYING_HEIGHT_M && p.norm_y[i] > -0.3)
+        .min_by(|&a, &b| d2(a).total_cmp(&d2(b)))
+        .unwrap_or(from)
 }
 
 /// The parts of the snails' lives that saves before version 14 lack.
@@ -495,11 +522,16 @@ impl EcologyState {
                 continue;
             }
             for &k in &mothers {
+                let at = self.snails[k].patch_idx;
+                let patch = match t.breeding {
+                    Breeding::EggMasses => laying_site(at, baked),
+                    _ => at,
+                };
                 let s = &mut self.snails[k];
                 self.life.broods.push(Brood {
                     species,
                     eggs_g: std::mem::take(&mut s.eggs_g),
-                    patch: s.patch_idx,
+                    patch,
                     days_left: t.nursery_days,
                 });
                 s.rested_days = 0.0;

@@ -9,7 +9,8 @@ use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{ArrayMesh, Image, ImageTexture};
 use godot::prelude::*;
 
-use reef_procgen::proc_mesh::ProcMesh;
+use reef_kernels::sdf_math::hash_u32;
+use reef_procgen::proc_mesh::{add, cross, normalize, scale3, sub, ProcMesh};
 use reef_procgen::shell::shell_albedo_atlas;
 use reef_procgen::snail::{cerith_snail, stomatella_snail, trochus_snail, SnailModel};
 
@@ -164,6 +165,93 @@ pub fn nori_mesh(rock: impl Fn([f32; 3]) -> f32, at: [f32; 3]) -> Gd<ArrayMesh> 
     }
     let mut mesh = ArrayMesh::new_gd();
     add_proc_surface(&mut mesh, &pm);
+    mesh
+}
+
+/// Egg masses of ceriths: one soft string each, 0.7 mm thick, glued down in tight zigzags. `at`
+/// holds where each is, the normal of its ground, whether that is rock (else flat glass), and a
+/// seed.
+pub fn egg_strings_mesh(
+    rock: impl Fn([f32; 3]) -> f32,
+    at: &[([f32; 3], [f32; 3], bool, u32)],
+) -> Gd<ArrayMesh> {
+    const RADIUS: f32 = 0.00035;
+    const SIDES: usize = 6;
+    const PER_ROW: usize = 24;
+    let mut pm = ProcMesh::default();
+    for &(pos, normal, on_rock, seed) in at {
+        let roll =
+            |k: u32| (hash_u32(seed ^ k.wrapping_mul(0x9e37_79b9)) & 0xffff) as f32 / 65535.0;
+        let up = normalize(normal);
+        let aside = if up[1].abs() > 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let u = normalize(cross(aside, up));
+        let v = cross(up, u);
+        let turn = (roll(1) - 0.5) * 1.6;
+        let (sin, cos) = turn.sin_cos();
+        let rows = 11 + (roll(2) * 7.0) as usize;
+        let n = rows * PER_ROW;
+        let line: Vec<[f32; 3]> = (0..=n)
+            .map(|i| {
+                let t = i as f32 / PER_ROW as f32;
+                let row = t.floor() as u32;
+                let f = t.fract();
+                let half = |k: u32| 0.0035 + 0.0035 * roll(10 + k);
+                let width = half(row) + (half(row + 1) - half(row)) * f;
+                let swing = (std::f32::consts::PI * t).cos();
+                // Rounded at the turns, straight between them
+                let x = width * (1.5 * swing).clamp(-1.0, 1.0).mul_add(0.5, 0.5 * swing)
+                    + 0.0010 * (t * 0.9 + 6.0 * roll(3)).sin();
+                let y = (t - 0.5 * rows as f32) * 0.00095
+                    + 0.00022 * (t * 5.1).sin()
+                    + 0.0009 * (x / 0.006 + 6.0 * roll(4) + 0.35 * t).sin();
+                let (a, b) = (x * cos - y * sin, x * sin + y * cos);
+                let mut p = add(pos, add(scale3(u, a), scale3(v, b)));
+                if on_rock {
+                    // Down onto the rock, from a little above it
+                    p = add(p, scale3(up, 0.006));
+                    for _ in 0..40 {
+                        p = add(
+                            p,
+                            scale3(up, -0.4 * (rock(p) - 1.2 * RADIUS).clamp(-0.002, 0.002)),
+                        );
+                    }
+                } else {
+                    p = add(p, scale3(up, 0.6 * RADIUS));
+                }
+                p
+            })
+            .collect();
+        let base = pm.positions.len() as u32;
+        for i in 0..=n {
+            let ahead = normalize(sub(line[(i + 1).min(n)], line[i.max(1) - 1]));
+            let side = normalize(cross(ahead, up));
+            let top = cross(side, ahead);
+            let end = (i.min(n - i) as f32 / 3.0).min(1.0).sqrt();
+            for k in 0..SIDES {
+                let (s, c) = (k as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                let normal = add(scale3(side, c), scale3(top, s));
+                let q = add(line[i], scale3(normal, RADIUS * end));
+                let uv = [i as f32 / PER_ROW as f32, k as f32 / SIDES as f32];
+                pm.push_vertex(q, normal, uv, uv, [1.0; 4]);
+            }
+        }
+        for i in 0..n as u32 {
+            for k in 0..SIDES as u32 {
+                let s = SIDES as u32;
+                let (a, b) = (base + i * s + k, base + i * s + (k + 1) % s);
+                pm.push_tri_oriented(a, b, a + s);
+                pm.push_tri_oriented(b, b + s, a + s);
+            }
+        }
+    }
+    let mut mesh = ArrayMesh::new_gd();
+    if !pm.indices.is_empty() {
+        add_proc_surface(&mut mesh, &pm);
+    }
     mesh
 }
 

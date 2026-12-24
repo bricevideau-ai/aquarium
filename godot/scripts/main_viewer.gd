@@ -83,6 +83,9 @@ var _snails_asked := {}
 var _nori_asked := false
 var _nori_spin: SpinBox
 var _nori_instance: MeshInstance3D
+## Egg strings of the ceriths, and the masses they were last built for
+var _egg_instance: MeshInstance3D
+var _egg_masses := PackedInt32Array()
 var _bed_shader_mat: ShaderMaterial
 var _water_shader_mat: ShaderMaterial
 var _godray_shader_mat: ShaderMaterial
@@ -1043,6 +1046,11 @@ func _setup_stomatella_row() -> void:
 	_nori_instance.material_override = mat
 	_nori_instance.visible = false
 	trochus_multimesh.get_parent().add_child(_nori_instance)
+	_egg_instance = MeshInstance3D.new()
+	var egg_mat := ShaderMaterial.new()
+	egg_mat.shader = load("res://shaders/snail_eggs.gdshader")
+	_egg_instance.material_override = egg_mat
+	trochus_multimesh.get_parent().add_child(_egg_instance)
 	_stomatella_multimesh = MultiMeshInstance3D.new()
 	trochus_multimesh.get_parent().add_child(_stomatella_multimesh)
 
@@ -1052,6 +1060,10 @@ func _place_snails() -> void:
 	for k in nodes.size():
 		if nodes[k].multimesh != null:
 			controller.update_snail_multimesh(k, nodes[k].multimesh)
+	var eggs: PackedInt32Array = controller.egg_masses()
+	if eggs != _egg_masses:
+		_egg_masses = eggs
+		_egg_instance.mesh = controller.build_egg_mesh()
 	var nori: Vector4 = controller.nori_sheet()
 	var put_in := maxf(_nori_spin.value, 0.001)
 	_nori_instance.visible = nori.w > 0.0005
