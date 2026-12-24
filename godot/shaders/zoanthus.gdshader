@@ -6,7 +6,10 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 // one hanging down. `ease` opens and closes it: it cups, the tentacles fold in over the disc, and at
 // last the rim draws together over them, so that a blunt knob with a dimple is left. Shapes and
 // colours after photographs of living colonies; how far it leans is set by eye.
+// In a mat it stays on its side of the planes to its neighbours: the disc takes the shape of the room
+// left, and tentacles that meet others turn up (the upper row) or down along them.
 #define OWN_POLYP
+#define PRESSED
 #define POLYP_LEAN vec2(0.40, 0.080)
 #define BODY_MM 7.5
 #define DISC_MM 4.2
@@ -28,17 +31,56 @@ float rim_wave(float a, vec4 seat, float o) {
 	return o * (0.45 * sin(2.0 * a + 40.0 * seat.x) + 0.28 * sin(3.0 * a + 71.0 * seat.w));
 }
 
-void own_polyp(vec2 uv, vec2 uv2, vec4 seat, float open, float clock, inout vec3 at, inout vec3 n) {
+// Room for its tentacles between the rim and a neighbour, and half the thickness of one (mm)
+#define FRINGE_MM 1.0
+#define HALF_MM 0.40
+
+// How far out the rim may go at the angle of `radial`
+float room_at(vec3 radial, float y, vec4 walls[8]) {
+	float room = DISC_MM;
+	for (int i = 0; i < 8; i++) {
+		float way = dot(walls[i].xyz, radial);
+		if (way > 0.1) {
+			float r = max((walls[i].w - walls[i].y * y - FRINGE_MM) / way, 0.45 * DISC_MM);
+			// The lesser of the two, rounded off where they are equal
+			float h = max(0.8 - abs(room - r), 0.0) / 0.8;
+			room = min(room, r) - 0.2 * h * h;
+		}
+	}
+	return max(room, 0.40 * DISC_MM);
+}
+
+// Moves the point `p` of a tentacle back behind the planes, and by as much up or down
+vec3 pressed(vec3 p, float turn, vec4 walls[8]) {
+	float over = 0.0;
+	for (int i = 0; i < 8; i++) {
+		over += max(dot(walls[i].xyz, p) + HALF_MM - walls[i].w, 0.0);
+	}
+	p.y += turn * min(over, 2.5);
+	for (int i = 0; i < 8; i++) {
+		float o = dot(walls[i].xyz, p) + HALF_MM - walls[i].w;
+		p -= walls[i].xyz * 0.5 * (o + sqrt(o * o + 0.02));
+	}
+	return p;
+}
+
+void own_polyp(vec2 uv, vec2 uv2, vec4 seat, float open, float clock, vec4 walls[8], inout vec3 at, inout vec3 n) {
 	float a = uv2.x * TAU;
 	vec3 radial = vec3(cos(a), 0.0, sin(a));
 	float s = uv.y;
 	float o = smoothstep(0.0, 1.0, open);
 	vec2 rim = column_at(1.0, o);
 	rim.y += rim_wave(a, seat, o);
+	// Squeezed in by its neighbours, the rim stands up a little
+	float squeeze = min(room_at(radial, rim.y, walls) / rim.x, 1.0);
+	float rise = 0.45 * rim.x * (1.0 - squeeze) * o;
+	rim.x *= squeeze;
+	rim.y += rise;
 	if (uv.x < 0.5) {
 		vec2 p = column_at(s, o);
 		vec2 d = column_at(s + 0.02, o) - column_at(s - 0.02, o);
-		at = radial * p.x + vec3(0.0, p.y + rim_wave(a, seat, o) * smoothstep(0.6, 1.0, s), 0.0);
+		p.x *= mix(1.0, squeeze, smoothstep(0.3, 1.0, s));
+		at = radial * p.x + vec3(0.0, p.y + (rim_wave(a, seat, o) + rise) * smoothstep(0.6, 1.0, s), 0.0);
 		n = normalize(radial * d.y - vec3(0.0, d.x, 0.0));
 	} else if (uv.x < 1.5) {
 		// Hollow, with the mouth on a cone in the middle; deeper the less it is open
@@ -64,12 +106,23 @@ void own_polyp(vec2 uv, vec2 uv2, vec4 seat, float open, float clock, inout vec3
 		// Folded away under the rim when it is shut
 		float size = smoothstep(0.02, 0.35, open);
 		float reach = TENTACLE_MM * mix(0.45, 1.0, o) * size * (0.82 + 0.34 * other);
-		vec2 arc = vec2(cos(ends.x) - cos(ts), sin(ts) - sin(ends.x)) / k;
-		vec3 along = radial * sin(ts) + vec3(0.0, cos(ts), 0.0);
-		vec3 up = vec3(0.0, sin(ts), 0.0) - radial * cos(ts);
 		vec3 q = at * mix(0.75, 1.0, o) * size;
-		at = radial * (0.95 * rim.x + reach * arc.x) + vec3(0.0, rim.y - 0.10 + 0.22 * uv2.y + reach * arc.y, 0.0)
-			+ side * (q.x + 0.35 * reach * (other - 0.5) * s * s) + up * q.z;
+		vec3 root = radial * 0.95 * rim.x + vec3(0.0, rim.y - 0.10 + 0.22 * uv2.y, 0.0);
+		// Its middle line here and a little further on, bent by what it meets
+		vec3 mid[2];
+		for (int i = 0; i < 2; i++) {
+			float si = s + 0.06 * float(i);
+			float ti = ends.x + k * si;
+			vec2 arc = vec2(cos(ends.x) - cos(ti), sin(ti) - sin(ends.x)) / k;
+			mid[i] = root + radial * reach * arc.x + vec3(0.0, reach * arc.y, 0.0)
+				+ side * 0.35 * reach * (other - 0.5) * si * si;
+			mid[i] = pressed(mid[i], mix(-0.5, 0.9, uv2.y), walls);
+		}
+		vec3 along = normalize(mid[1] - mid[0] + 1e-4 * vec3(0.0, cos(ts), 0.0) + 1e-4 * radial * sin(ts));
+		side = normalize(side - along * dot(side, along));
+		vec3 up = cross(side, along);
+		up *= dot(up, vec3(0.0, sin(ts), 0.0) - radial * cos(ts)) < 0.0 ? -1.0 : 1.0;
+		at = mid[0] + side * q.x + up * q.z;
 		// Its rounded end looks along it
 		float tip = smoothstep(0.86, 1.0, s);
 		n = normalize(side * n.x + up * n.z + along * 1.6 * tip);

@@ -362,6 +362,12 @@ impl ReefController {
         matvis::heads(self.sim.view.as_ref())
     }
 
+    /// Planes between polyps that press against each other, by `seed` (see `matvis::walls`).
+    #[func]
+    fn mat_coral_walls(&self) -> VarDictionary {
+        matvis::walls(self.sim.view.as_ref())
+    }
+
     /// How far the polyps of each head that can draw them in are out (0 to 1), by `seed`, in `light`
     /// relative to midday.
     #[func]

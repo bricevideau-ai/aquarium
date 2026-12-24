@@ -25,6 +25,54 @@ pub fn heads(world: Option<&ReefWorld>) -> VarDictionary {
     d
 }
 
+/// Size at which a head that is a single polyp is drawn (1 = full-grown): a bud grows first in width,
+/// so that it soon fills its place in the mat, then in flesh.
+fn drawn_size(polyps: f32) -> f32 {
+    polyps.powf(0.22)
+}
+
+/// Planes between each polyp that packs and up to eight it touches, by `seed`: (normal, distance from
+/// the origin), out of the polyp. Both of a pair get the same plane, nearer to the smaller one.
+pub fn walls(world: Option<&ReefWorld>) -> VarDictionary {
+    /// Reach of an open full-grown polyp with its tentacles (m).
+    const REACH: f32 = 0.0072;
+    let mut d = VarDictionary::new();
+    let list: Vec<(i64, Vector3, f32)> = world
+        .iter()
+        .flat_map(|w| &w.mat_corals.heads)
+        .filter(|h| h.traits().packs)
+        .map(|h| {
+            // In steps of 4%, so that the planes move only now and then
+            let polyps = ((h.polyps.max(0.01).ln() * 25.0).round() / 25.0).exp();
+            let size = drawn_size(polyps);
+            let disc = vec3(h.anchor) + vec3(h.axis()) * (h.stalk_m() + 0.0075 * size);
+            (h.seed as i64, disc, REACH * size)
+        })
+        .collect();
+    for &(seed, at, r) in &list {
+        let mut near: Vec<(f32, Vector4)> = list
+            .iter()
+            .filter(|o| o.0 != seed)
+            .filter_map(|&(_, other, ro)| {
+                let apart = other - at;
+                let far = apart.length();
+                if far >= r + ro || far < 1e-5 {
+                    return None;
+                }
+                let n = apart / far;
+                let share = (0.5 + 0.5 * (r * r - ro * ro) / (far * far)).clamp(0.35, 0.65);
+                let c = n.dot(at) + share * far;
+                Some((share * far, Vector4::new(n.x, n.y, n.z, c)))
+            })
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.resize(near.len().max(8), (0.0, Vector4::new(0.0, 0.0, 0.0, 1.0)));
+        let near: VarArray = near[..8].iter().map(|w| w.1.to_variant()).collect();
+        d.set(seed, &near);
+    }
+    d
+}
+
 /// One polyp of a species, from coarse to fine.
 pub fn polyp_meshes(species: MatSpecies) -> VarArray {
     let build = |detail: usize| match species {
@@ -149,10 +197,9 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
             length: h.stalk_m(),
             crown: h.traits().crown,
             polyps: (h.polyps.round() as usize).max(1),
-            // Where a head is a single polyp, that is what grows: a bud first in width, so that it
-            // soon fills its place in the mat, then in flesh
+            // Where a head is a single polyp, that is what grows
             size: match h.species {
-                MatSpecies::Zoanthus => h.polyps.powf(0.22),
+                MatSpecies::Zoanthus => drawn_size(h.polyps),
                 _ => 1.0,
             },
         };

@@ -240,6 +240,8 @@ var _mat_materials: Array[ShaderMaterial] = []
 var _mat_polyps: Array = []
 # Nodes of the heads by seed, so that only those that have grown are built again
 var _mat_drawn: Dictionary = {}
+# Planes between polyps that touch, by seed
+var _mat_walls: Dictionary = {}
 # How far the polyps of a head are out, for those that hide, and when to ask again
 var _mat_reach: Dictionary = {}
 var _mat_reach_wait := 0.0
@@ -957,6 +959,19 @@ func _refresh_mat_corals() -> void:
 			node.set_instance_shader_parameter("health", d["health"])
 			node.set_instance_shader_parameter("ease", _mat_reach.get(seed, 1.0))
 		_mat_drawn[seed] = [now[seed], nodes]
+		_mat_walls.erase(seed)
+	# Polyps of a mat keep to their side of the planes between them
+	var walls: Dictionary = controller.mat_coral_walls()
+	for seed: int in _mat_walls.keys():
+		if not walls.has(seed):
+			_mat_walls.erase(seed)
+	for seed: int in walls:
+		if _mat_walls.get(seed) == walls[seed] or not _mat_drawn.has(seed):
+			continue
+		_mat_walls[seed] = walls[seed]
+		for node: GeometryInstance3D in _mat_drawn[seed][1]:
+			for k in 8:
+				node.set_instance_shader_parameter("wall%d" % k, walls[seed][k])
 
 ## Polyps that hide do so within seconds and come out again more slowly.
 func _move_mat_polyps(delta: float) -> void:
