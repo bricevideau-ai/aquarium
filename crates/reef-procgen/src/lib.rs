@@ -39,3 +39,4 @@ pub mod snail_body;
 #[allow(clippy::needless_range_loop)]
 pub mod stony;
 pub mod visual_rock;
+pub mod zoanthid;

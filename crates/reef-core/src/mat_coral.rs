@@ -364,7 +364,7 @@ const ZOANTHUS: Traits = Traits {
         p: 0.76 / 150.0,
     },
     // A small polyp is full-grown in ~2 months, and the number doubles in 1.5
-    budding_per_day: 0.045,
+    budding_per_day: 0.038,
     // Assumed, like Xenia's; organic carbon a third of it
     uptake: [
         (0.012 * UMOL_CM2_H, 4.0e-3),
@@ -389,7 +389,7 @@ const ZOANTHUS: Traits = Traits {
     sized_at: 1.0,
     // The piece of crust it stands on
     stalk_radius_m: 0.0088,
-    stalk_m: 0.0018,
+    stalk_m: 0.0012,
     crown: 0.75,
     reach_m: 0.0,
     divides_at: [0.65, 0.90],
@@ -398,8 +398,9 @@ const ZOANTHUS: Traits = Traits {
     fewest: 0.06,
     piece: 0.20,
     fragment: 7,
-    // Discs then touch, and the tentacles of neighbours lie between each other
-    spacing_m: [0.0105, 0.0190],
+    // Discs then touch, and the tentacles of neighbours lie between each other;
+    // the skin bridges small gaps
+    spacing_m: [0.0105, 0.0240],
     packs: true,
     loose_per_day: 0.0001,
     divides_per_day: f32::INFINITY,

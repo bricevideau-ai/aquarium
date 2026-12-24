@@ -1,5 +1,5 @@
-//! Corals that grow as mats (*Xenia*, *Briareum*) for the viewer: a stalk, pad of crust or
-//! disc per head, and its polyps or tentacles.
+//! Corals that grow as mats (*Xenia*, *Briareum*, *Zoanthus*, mushrooms) for the viewer: a stalk,
+//! pad of crust or disc per head, and its polyps or tentacles.
 
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh};
@@ -8,12 +8,12 @@ use reef_core::mat_coral::{Form, Head, MatSpecies};
 use reef_core::ReefWorld;
 use reef_procgen::mat_coral::{crust_mesh, head_mesh, HeadShape, Polyp};
 use reef_procgen::mushroom::{self, mushroom_mesh, tentacle_mesh, DiscStyle, MushroomShape};
-use reef_procgen::polyp;
 use reef_procgen::proc_mesh::ProcMesh;
+use reef_procgen::{polyp, zoanthid};
 
 /// Changes when a head should be drawn again: 4% in polyps, 10% in colour.
 fn revision(h: &Head) -> i64 {
-    let grown = (h.polyps.max(0.02).ln() * 25.0).round() as i64 + 100;
+    let grown = (h.polyps.max(0.01).ln() * 25.0).round() as i64 + 200;
     (grown * 32 + (h.symbionts * 10.0) as i64) * 32 + (h.open * 10.0) as i64
 }
 
@@ -30,7 +30,7 @@ pub fn polyp_meshes(species: MatSpecies) -> VarArray {
     let build = |detail: usize| match species {
         MatSpecies::Xenia => polyp::polyp_mesh(&polyp::XENIA, detail),
         MatSpecies::Briareum => polyp::polyp_mesh(&polyp::BRIAREUM, detail),
-        MatSpecies::Zoanthus => polyp::polyp_mesh(&polyp::XENIA, detail),
+        MatSpecies::Zoanthus => zoanthid::zoanthid_mesh(&zoanthid::ZOANTHUS, detail),
         MatSpecies::Discosoma | MatSpecies::Rhodactis | MatSpecies::Ricordea => {
             tentacle_mesh(disc_style(species).tentacle, detail)
         }
@@ -148,7 +148,12 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
             radius: h.stalk_radius_m(),
             length: h.stalk_m(),
             crown: h.traits().crown,
-            polyps: h.polyps.round() as usize,
+            polyps: (h.polyps.round() as usize).max(1),
+            // Where a head is a single polyp, that is what grows
+            size: match h.species {
+                MatSpecies::Zoanthus => h.polyps.powf(0.4),
+                _ => 1.0,
+            },
         };
         match h.traits().form {
             Form::Crust => crust_mesh(&shape, &rock),
