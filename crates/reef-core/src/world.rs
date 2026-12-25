@@ -193,11 +193,13 @@ impl ReefWorld {
         self.sim_time_s / 86_400.0
     }
 
-    /// Live-update the combined flow of all pumps (`L/h`) and re-solve only the quasi-steady LBM flow
+    /// Live-update the combined flow of all pumps (`L/h`) and for how long each runs before the next
+    /// takes over (s, `None` = all run steadily), and re-solve only the quasi-steady LBM flow
     /// and 3D Jaubert Darcy percolation fields, preserving simulation time, temperature,
     /// porewater/bulk chemistry, and coralline algae state seamlessly.
-    pub fn set_pump_flow_lph(&mut self, flow_lph: f32, flow_opts: FlowSolveOptions) {
+    pub fn set_pumps(&mut self, flow_lph: f32, turn_s: Option<f32>, flow_opts: FlowSolveOptions) {
         self.config.set_total_flow_lph(flow_lph);
+        self.config.set_pump_turn_s(turn_s);
         self.upkeep.opts = flow_opts;
         self.upkeep.job = None;
         let shape = self.shape_now();

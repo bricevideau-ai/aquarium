@@ -15,6 +15,21 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 | Extra transfer in waves | up to 1.4 times | 1.3 to 1.4 on a reef flat (Falter et al.); 1.6 to 2.9 inside branching corals ([Reidenbach et al. 2006][reid]) | the low end was chosen |
 | Drag on walls | coefficient 0.0035 | – | assumed |
 
+## Pumps that take turns
+
+Off by default: both pumps then run all the time. When they take turns, each runs for the same time, at the flow it had before, while the other rests. So the tank gets half the flow of both pumps together, never more: in a Jaubert tank a stronger flow would carry oxygen into the sand and stop the denitrification.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Length of a turn | 1 to 30 s, 10 s suggested | 2 s to 1 min a pulse, pumps on opposite sides in antiphase ([EcoTech "Long Pulse"][eco]); 0.4 to 30 s ([Gyre][gyre]) | what such pumps offer; 10 s is a choice |
+| Starting and stopping | 1 s from rest to full | – | **assumed** |
+| Push on the water | grows with the square of the flow | momentum of a jet | physics |
+| Mean flow and its swing | the solver runs whole cycles on the fine grid, for at least 37 s before and 37 s during the average. The next solve repeats the mean flow to 0.5% and the pressure on the sand to 1% (`examples/pump_turns.rs`) | – | checked |
+| What the swing does | its root mean square adds to the mean flow for the still layer on surfaces, the grip on sand grains, gas exchange, corals and food | mass transfer on reefs follows the time-averaged speed (Falter et al.) | same rule as for the wave box |
+| Extra transfer because the flow reverses | none | 1.6 times at 5 s, 2.9 at 1 s, less for longer periods (Reidenbach et al.) | left out: turns are longer than what was measured. Turns of 1 to 3 s may be underrated |
+
+Left out: the swing does not mix the water further than the mean flow and the small eddies do, and the pressure it puts on the sand moves no water on average, so it carries nothing through the bed.
+
 ## Corals in the way
 
 A branch is thinner than a cell of the flow grid (1 cm), so the grid cannot show it. Each cell with stony coral in it slows the water by the drag of the branches inside, and the water still seeps through.
@@ -84,5 +99,7 @@ In 37 cm of water the weakening hardly matters: the red band loses about 12%, th
 [falt]: https://data-ww3.ifremer.fr/BIB/Falter_etal_LO2004.pdf
 [reid]: https://reidenbach.evsc.virginia.edu/files/reidenbach/files/reidenbach_et_al_2006_wave_morphology.pdf
 [tunz]: https://cdn.shopify.com/s/files/1/0486/6372/4197/files/gebrauchsanleitung-und-ersatzteilliste-tunze-wavebox-6208.pdf
+[eco]: https://support.ecotechmarine.com/hc/en-us/articles/206231108-VorTech-Modes-Explained
+[gyre]: https://reefs.com/magazine/gyre-review/
 [smba]: https://frouingroup.ucsd.edu/Aw_Chl/REFRENCES/Smith-Baker-1981.pdf
 [shah]: https://www.hpac.com/humidity-control/article/20927124/simplified-method-of-calculating-evaporation-from-swimming-pools
