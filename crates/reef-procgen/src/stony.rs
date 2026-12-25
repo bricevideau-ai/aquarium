@@ -112,6 +112,8 @@ pub struct ColonyShape {
     pub sheet: Vec<[([f32; 3], f32); 3]>,
     /// Ends of tubes that are hollowed out into a cup: middle of the rim, way out and radius.
     pub cups: Vec<([f32; 3], [f32; 3], f32)>,
+    /// Whether flesh covers these ends: they stop below it, without a bowl.
+    pub covered: bool,
     pub anchor: [f32; 3],
     /// Radius and thickness of the crust (m).
     pub base: [f32; 2],
@@ -355,16 +357,25 @@ fn distance_grid(shape: &ColonyShape, rock: &(dyn Fn([f32; 3]) -> f32 + Sync)) -
                     } else {
                         far
                     };
+                    // Each point belongs to the tube whose axis is nearest, so that the ends of two
+                    // tubes side by side meet without a step
+                    let mut cup: Option<(f32, f32, f32)> = None;
                     for (rim, way, r) in &shape.cups {
                         let q = sub(p, *rim);
-                        if dot(q, q) < (1.6 * r).powi(2) {
-                            // Cut flat, then a bowl
+                        if dot(q, q) < (1.9 * r).powi(2) {
                             let h = dot(q, *way);
                             let aside = length(sub(q, scale3(*way, h)));
-                            let bowl = 0.80 * r - (aside.powi(2) + (1.2 * h).powi(2)).sqrt();
-                            if aside < 1.15 * r {
-                                d = d.max(h).max(bowl);
+                            if cup.is_none_or(|c| aside < c.1) {
+                                cup = Some((h, aside, *r));
                             }
+                        }
+                    }
+                    if let Some((h, aside, r)) = cup {
+                        if shape.covered {
+                            d = d.max(h + 0.36 * r);
+                        } else {
+                            let bowl = 0.70 * r - (aside.powi(2) + (1.2 * h).powi(2)).sqrt();
+                            d = d.max(h).max(bowl);
                         }
                     }
                     // Living skeleton is never quite round
@@ -803,6 +814,7 @@ mod tests {
             look: STYLOPHORA,
             sheet: vec![],
             cups: vec![],
+            covered: false,
             seed: 5,
             stems: vec![
                 stem([0.1, 0.099, 0.1], [0.1, 0.115, 0.1], false),

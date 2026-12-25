@@ -116,8 +116,12 @@ func _add_large(d: Dictionary, kind: Dictionary, form: int) -> void:
 	_large_mats.append(mat)
 	for head: Dictionary in heads:
 		var nodes := LargePolypLook.nodes(d["species"], kind, mat, head["at"], head["seat"])
+		var walls: Array = head["walls"]
 		for node in nodes:
 			node.set_instance_shader_parameter("anchor", d["anchor"])
+			node.set_instance_shader_parameter("tube", head["foot"])
+			for k in 8:
+				node.set_instance_shader_parameter("wall%d" % k, walls[k])
 			node.set_instance_shader_parameter("health", Vector2(d["symbionts"], 1.0))
 			add_child(node)
 		_large.append([nodes, kind, d["expansion"]])

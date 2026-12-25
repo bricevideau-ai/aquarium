@@ -1,10 +1,10 @@
 extends Node3D
-## Close-up gallery of the corals on tubes, for judging their polyps without building a tank: the four
+## Close-up gallery of the corals on tubes, for judging their polyps without building a tank: the
 ## colour forms of one species side by side, behind each a polyp that divides. Run the scene directly;
 ## user args:
 ##   --screenshot <png>   save a frame and quit
 ##   --species <3..6>     Caulastrea, torch, hammer, frogspawn
-##   --one <0..3>         close to one form
+##   --one <0..5>         close to one form
 ##   --height <deg>       lift the camera
 ##   --light <0.14..1>    night to day: how far they are out
 ##   --plump <0..1>       how well they feel
@@ -79,18 +79,20 @@ func _ready() -> void:
 	var full: float = kind["full"] * 0.001
 	var apart := 4.0 * full if species == 3 else 7.0 * full
 	var tall := 0.05
-	for k in 4:
+	var count: int = kind["forms"].size()
+	for k in count:
 		var mat := LargePolypLook.material(kind, k)
 		mat.set_shader_parameter("drift", Vector3(current, 0.0, 0.3 * current))
 		for row in 2:
-			var at := Vector3((k - 1.5) * apart, tall, (0.5 - row) * apart)
+			var at := Vector3((k - 0.5 * (count - 1)) * apart, tall, (0.5 - row) * apart)
 			var random := fposmod(0.37 * k + 0.61 * row + 0.2, 1.0)
 			var turn := Basis(Vector3.UP, 0.6 * k + 0.5).scaled(Vector3.ONE * 0.001)
-			var seat := Vector4(random, 0.0 if row == 0 else kind["full"] * (0.5 + 0.25 * k), kind["full"] * (1.0 if row == 0 else 0.9), 1.0)
+			var seat := Vector4(random, 0.0 if row == 0 else kind["full"] * (0.5 + 0.25 * (k % 4)), kind["full"] * (1.0 if row == 0 else 0.9), 1.0)
 			var nodes := LargePolypLook.nodes(species, kind, mat, Transform3D(turn, at), seat)
 			for node in nodes:
 				add_child(node)
 				node.set_instance_shader_parameter("anchor", at)
+				node.set_instance_shader_parameter("tube", Vector4(0.0, 0.0, 0.9 * seat.z, seat.y))
 			LargePolypLook.open(nodes, kind, plump, lit)
 			var tube := MeshInstance3D.new()
 			var rod := CylinderMesh.new()
@@ -109,7 +111,7 @@ func _ready() -> void:
 	var target := Vector3(0, tall, 0)
 	var away := 9.0 * apart
 	if one >= 0:
-		target = Vector3((one - 1.5) * apart, tall, 0.0 if species == 3 else 0.5 * apart)
+		target = Vector3((one - 0.5 * (count - 1)) * apart, tall, 0.0 if species == 3 else 0.5 * apart)
 		away = 5.0 * apart if species == 3 else 3.6 * apart
 	var dir := Vector3(0, 0, 1).rotated(Vector3.RIGHT, -deg_to_rad(height))
 	cam.look_at_from_position(target + dir * away, target)

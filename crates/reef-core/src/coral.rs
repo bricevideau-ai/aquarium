@@ -367,6 +367,7 @@ const CAULASTREA: Traits = Traits {
     },
     calice: Some(Calice {
         widest_r: 0.0052,
+        skirt_r: 1.35,
         skirt_m: 0.008,
         crown_r: 0.0085,
         crown_m: 0.006,
@@ -424,6 +425,7 @@ const TORCH: Traits = Traits {
     name: "Torch",
     calice: Some(Calice {
         widest_r: 0.0140,
+        skirt_r: 0.80,
         skirt_m: 0.010,
         crown_r: 0.040,
         crown_m: 0.042,
@@ -438,6 +440,7 @@ const HAMMER: Traits = Traits {
     name: "Hammer",
     calice: Some(Calice {
         widest_r: 0.0150,
+        skirt_r: 0.80,
         skirt_m: 0.010,
         crown_r: 0.031,
         crown_m: 0.026,
@@ -452,6 +455,7 @@ const FROGSPAWN: Traits = Traits {
     name: "Frogspawn",
     calice: Some(Calice {
         widest_r: 0.0140,
+        skirt_r: 0.80,
         skirt_m: 0.010,
         crown_r: 0.030,
         crown_m: 0.026,

@@ -53,12 +53,13 @@ pub const CAULASTREA: LargePolyp = LargePolyp {
     ending: Ending::Point,
 };
 
-/// Long tubular tentacles with knob-like tips (Corals of the World). Numbers and sizes by eye.
+/// Long tubular tentacles with knob-like tips (Corals of the World), hardly wider than the tentacle in a
+/// photograph of a dozen of them. Numbers and sizes by eye.
 pub const TORCH: LargePolyp = LargePolyp {
-    tentacles: 84,
+    tentacles: 96,
     rings: 5,
     length: 42.0,
-    thick: [1.75, 1.25],
+    thick: [2.0, 1.6],
     ending: Ending::Knob,
 };
 
@@ -235,7 +236,7 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
     let ahead = [0.0, 1.0, 0.0];
     match shape.ending {
         Ending::Point => line.extend(knob([0.0; 3], ahead, thin, 1.12 * thin, 1.0, round)),
-        Ending::Knob => line.extend(knob([0.0; 3], ahead, thin, 1.6 * thin, 1.0, round)),
+        Ending::Knob => line.extend(knob([0.0; 3], ahead, thin, 1.25 * thin, 1.0, round)),
         Ending::Branches => line.extend(knob([0.0; 3], ahead, thin, 1.25 * thin, 0.6, round)),
         Ending::Anchor => {}
     }

@@ -35,11 +35,13 @@ The current each of them likes has [its own page](current-and-corals.md).
 | --- | --- | --- | --- |
 | *Caulastrea* by day | a thick wrinkled rim, 1.6 times as wide as the tube, around a sunken ribbed disc; pale bars on some | four photos by the project's owner | this genus |
 | *Caulastrea* after dark | about 28 short pointed tentacles between rim and disc, 5 mm long | counted on one of these photos; to 2 cm when it feeds (Gensou) | this genus |
-| Torch | 84 tentacles to 42 mm, round knobs | "large tubular tentacles with knob-like tips" (Corals of the World); in rings (Reef Builders 2024) | shape: this species; number and length by eye |
+| Torch | 96 tentacles to 42 mm, round tips a little wider than the tentacle | "large tubular tentacles with knob-like tips" (Corals of the World); in rings (Reef Builders 2024); a photo of a dozen of them by the project's owner | shape: this species; number and length by eye |
 | Hammer | 108 tentacles of 25 mm, plump pads on the ends, oval or bent like an anchor, that nearly touch | anchor or T (Luzon et al. 2017); ovals in a film sent by the owner | same |
 | Frogspawn | 64 stout tentacles of 25 mm with 4 to 6 twigs, a small flat cap on each | branching tentacles (same); shape after the same film | same |
 | At night | *Caulastrea* puts its tentacles out; the others draw in to half | tentacles out after dark (Gensou) | hobby; the others assumed |
-| Colours | four forms each, *Caulastrea* green throughout, brown with a green middle, teal, and mauve with cream bars | photos; torch grey-blue to grey-green, tips cream, green, pink or white (Corals of the World) | this species, by eye |
+| *Euphyllia* in bad condition | shut: the tentacles gone but for their round swollen ends, which lie packed on the end of the tube over a short ribbed skirt | a photo of a closed, unhappy hammer or torch by the project's owner | this group |
+| Polyps that touch | *Caulastrea* presses flat against its neighbours and swells up a little; long tentacles mingle | the photos of *Caulastrea* | way: this genus; amount by eye |
+| Colours | *Caulastrea* green throughout, brown with a green middle, teal, and mauve with cream bars; six forms of the torch, gold, green with pale pink tips, purple with green tips, pink with cream tips, apricot with lavender tips, and grey-blue; four each of the others | photos of *Caulastrea* and, under blue light, of the torch (all but gold and grey-blue); torch grey-blue to grey-green, tips cream, green, pink or white (Corals of the World) | this species, by eye |
 | Glow under blue light | mostly green, some cyan or yellow | peaks at 480 and 505 nm in green, 545 in yellow *E. paradivisa* ([study of its colour forms][colo]) | this species; brightness by eye |
 
 The tentacles have no movement of their own. Each is a soft string held at its root, turned into the simulated water flow over a length that its stiffness sets (assumed: 9 to 15 mm at 5 cm/s, shorter in a faster current). Flesh and tentacles swell and shrink with the light and with how well the coral feels.

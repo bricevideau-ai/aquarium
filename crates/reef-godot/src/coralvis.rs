@@ -73,6 +73,7 @@ fn shape(c: &Colony) -> ColonyShape {
     ColonyShape {
         look: *look(c.species),
         cups,
+        covered: c.alive,
         sheet: c.sheet.tris.iter().map(|t| t.map(corner)).collect(),
         seed: c.seed,
         stems: c
@@ -108,11 +109,70 @@ fn polyps(list: &[&Polyp], calice: f32, mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
     mm
 }
 
+/// How far the flesh of an open polyp reaches, in radii of its tube.
+fn flesh_reach(c: &Colony) -> f32 {
+    match c.species {
+        StonySpecies::Caulastrea => 1.75,
+        _ => 1.25,
+    }
+}
+
+/// The line between the mouths of a polyp, its radius, and how far its flesh reaches (m).
+struct Pressed {
+    ends: [Vector3; 2],
+    r: f32,
+    reach: f32,
+}
+
+/// Points of two lines that are nearest to each other.
+fn nearest(a: [Vector3; 2], b: [Vector3; 2]) -> (Vector3, Vector3) {
+    let on = |p: Vector3, l: [Vector3; 2]| {
+        let d = l[1] - l[0];
+        let t = (p - l[0]).dot(d) / d.length_squared().max(1e-12);
+        l[0] + d * t.clamp(0.0, 1.0)
+    };
+    let mut p = 0.5 * (a[0] + a[1]);
+    let mut q = on(p, b);
+    for _ in 0..8 {
+        p = on(q, a);
+        q = on(p, b);
+    }
+    (p, q)
+}
+
+/// Planes between a polyp and up to eight that its flesh would run into: (normal, distance from the
+/// origin), out of the polyp. Both of a pair get the same plane, so that they press flat against each
+/// other.
+fn walls(h: &coral_tubes::Head, reach: f32, all: &[Pressed]) -> VarArray {
+    let at = |s: f32| Vector3::from_array(std::array::from_fn(|k| h.at[k] + s * h.half[k]));
+    let ends = [at(-1.0), at(1.0)];
+    let mut near: Vec<(f32, Vector4)> = all
+        .iter()
+        .filter(|o| o.ends != ends)
+        .filter_map(|o| {
+            let (p, q) = nearest(ends, o.ends);
+            let far = (q - p).length();
+            if far >= reach * h.r + o.reach || far < 1e-5 {
+                return None;
+            }
+            let n = (q - p) / far;
+            let share = far * h.r / (h.r + o.r);
+            Some((share, Vector4::new(n.x, n.y, n.z, n.dot(p) + share)))
+        })
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near.resize(near.len().max(8), (0.0, Vector4::new(0.0, 0.0, 0.0, 1.0)));
+    near[..8].iter().map(|w| w.1.to_variant()).collect()
+}
+
 /// Polyps of a coral on tubes: `at` (millimetres to metres, mouth towards +Y, drawn out along X) and
-/// `seat` (random, half the way between two mouths and radius in mm, light left).
-fn heads_of(c: &Colony) -> VarArray {
+/// `seat` (random, half the way between two mouths and radius in mm, light left), `foot` (the tube at
+/// the end of the skirt: how far off the axis along X and Z, radius, and half the way between the two of
+/// a dividing polyp; mm) and `walls`.
+fn heads_of(c: &Colony, all: &[Pressed]) -> VarArray {
     let v = |a: [f32; 3]| Vector3::new(a[0], a[1], a[2]);
     let heads = coral_tubes::heads(c);
+    let reach = flesh_reach(c);
     let head = |(i, h): (usize, &coral_tubes::Head)| {
         let random = ((c.seed % 1000) as f32 * 0.137 + i as f32 * 0.618_034).fract();
         let up = v(h.dir);
@@ -127,6 +187,17 @@ fn heads_of(c: &Colony) -> VarArray {
             "seat",
             Vector4::new(random, half.length() * 1e3, h.r * 1e3, h.open),
         );
+        // The tube at the end of the skirt, off the axis of the polyp
+        let skirt = c.traits().calice.map_or(0.0, |t| t.skirt_r);
+        let off = v(h.foot) - (v(h.at) - up * skirt * h.r);
+        let foot = Vector4::new(
+            off.dot(long),
+            off.dot(long.cross(up)),
+            h.foot_r,
+            h.foot_half,
+        );
+        d.set("foot", foot * 1e3);
+        d.set("walls", &walls(h, reach, all));
         d.to_variant()
     };
     heads.iter().enumerate().map(head).collect()
@@ -140,6 +211,22 @@ pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
         return out;
     };
     let mut details: BTreeMap<usize, [Gd<ArrayMesh>; 3]> = BTreeMap::new();
+    let tubes = world.corals.colonies.iter();
+    let tubes = tubes.filter(|c| c.alive && c.traits().form == Form::Tubes);
+    let pressed: Vec<Pressed> = tubes
+        .flat_map(|c| {
+            let reach = flesh_reach(c);
+            coral_tubes::heads(c).into_iter().map(move |h| {
+                let v =
+                    |s: f32| Vector3::from_array(std::array::from_fn(|k| h.at[k] + s * h.half[k]));
+                Pressed {
+                    ends: [v(-1.0), v(1.0)],
+                    r: h.r,
+                    reach: reach * h.r,
+                }
+            })
+        })
+        .collect();
     for c in &world.corals.colonies {
         let look = look(c.species);
         let details = details.entry(c.species as usize).or_insert_with(|| {
@@ -157,7 +244,7 @@ pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
         d.set("mesh", &mesh);
         // Only the bare skeleton is left of a dead coral
         if c.alive && c.traits().form == Form::Tubes {
-            d.set("heads", &heads_of(c));
+            d.set("heads", &heads_of(c, &pressed));
             d.set("expansion", c.expansion(&world.flow));
         } else if c.alive {
             // In blocks of 3 cm, so that only the near ones need be drawn in full

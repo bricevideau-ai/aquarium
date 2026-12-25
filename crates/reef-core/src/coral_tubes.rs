@@ -22,6 +22,8 @@ use crate::vec3::{cross, dist, dot, normalize, sub, V3};
 pub struct Calice {
     /// Radius of a tube whose polyp is about to divide; the two halves share its area (m).
     pub widest_r: f32,
+    /// How far down the drawn skirt ends, in radii of the tube.
+    pub skirt_r: f32,
     /// How far the flesh reaches down the outside (m).
     pub skirt_m: f32,
     /// Radius of the crown of an open polyp, and how high it stands above the tube (m).
@@ -116,6 +118,35 @@ pub struct Head {
     /// Radius around the line between the mouths (m).
     pub r: f32,
     pub open: f32,
+    /// Where the skirt ends, [`Calice::skirt_r`] below the rim: middle of the tubes there, half the
+    /// way between the two of a dividing polyp, and their radius (m).
+    pub foot: V3,
+    pub foot_half: f32,
+    pub foot_r: f32,
+}
+
+/// Place and radius of the tube `depth` below the end of branch `i`, on into the one it grew from.
+fn down(c: &Colony, mut i: usize, mut depth: f32) -> (V3, f32) {
+    loop {
+        let nodes = &c.branches[i].nodes;
+        for w in nodes.windows(2).rev() {
+            let l = dist(w[0].pos, w[1].pos);
+            if l > depth {
+                let t = depth / l;
+                let at = std::array::from_fn(|k| w[1].pos[k] + t * (w[0].pos[k] - w[1].pos[k]));
+                return (at, w[1].radius + t * (w[0].radius - w[1].radius));
+            }
+            depth -= l;
+        }
+        // Tubes come after the one they grow out of
+        match c.branches[..i]
+            .iter()
+            .position(|b| b.tip().pos == nodes[0].pos)
+        {
+            Some(parent) => i = parent,
+            None => return (nodes[0].pos, nodes[0].radius),
+        }
+    }
 }
 
 /// How much faster the flesh of a dividing polyp pulls apart than its two tubes grow away from each
@@ -134,6 +165,7 @@ pub fn rims(c: &Colony) -> Vec<(V3, V3, f32)> {
 /// that of both, so that nothing jumps when a polyp begins to divide or parts. Only for looks: the
 /// halves are [`PULL`] times as far apart as their tubes until they stand side by side.
 pub fn heads(c: &Colony) -> Vec<Head> {
+    let skirt = calice(c.traits()).skirt_r;
     let tops = tops(c);
     let mut out = Vec::new();
     for (i, n) in &tops {
@@ -142,7 +174,11 @@ pub fn heads(c: &Colony) -> Vec<Head> {
             let start = c.branches[o.0].nodes[0].pos;
             o.0 != *i && start == b.nodes[0].pos
         });
+        let (foot, foot_r) = down(c, *i, skirt * n.radius);
         let round = Head {
+            foot,
+            foot_half: 0.0,
+            foot_r,
             at: n.pos,
             dir: b.dir,
             half: [0.0; 3],
@@ -166,12 +202,16 @@ pub fn heads(c: &Colony) -> Vec<Head> {
         if j < i {
             continue;
         }
+        let (other, other_r) = down(c, *j, skirt * o.radius);
         let both = PI * PI * (n.radius.powi(2) + o.radius.powi(2));
         let mean = |k: usize| b.dir[k] + c.branches[*j].dir[k];
         out.push(Head {
             at: from,
             dir: normalize(std::array::from_fn(mean)),
             half: way.map(|x| -0.5 * d * x),
+            foot: std::array::from_fn(|k| 0.5 * (foot[k] + other[k])),
+            foot_half: 0.5 * dist(foot, other),
+            foot_r: 0.5 * (foot_r + other_r),
             r: ((d * d + both).sqrt() - d) / PI,
             open: 0.5 * (n.open + o.open),
         });

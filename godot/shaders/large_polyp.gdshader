@@ -7,12 +7,16 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 // divides has two mouths and is drawn out along X. Nothing here moves by itself: the tentacles hang
 // in the live water and are swept by it, and the flesh swells and shrinks with `ease` and `plump`.
 #define OWN_VERTEX
+// Up to eight planes that it shares with polyps that it touches
+#define PRESSED
 // Light scatters inside thick flesh, so that its edge glows as well
 #define GLOW_FACING(ndl) (0.35 + 0.65 * abs(ndl))
 #include "res://shaders/mat_coral.gdshaderinc"
 
 // Random number, half the way between two mouths (mm), radius of the tube (mm), light left
 instance uniform vec4 seat = vec4(0.5, 0.0, 7.0, 1.0);
+// The tube where the skirt ends: off the axis along X and Z, radius, half the way between two (mm)
+instance uniform vec4 tube = vec4(0.0, 0.0, 7.0, 0.0);
 // How far the flesh is swollen: 1 = by a happy polyp, 0 = shut down on its skeleton
 instance uniform float plump = 1.0;
 
@@ -52,6 +56,10 @@ const vec2 NIGHT[13] = {vec2(0.0, 0.30), vec2(0.10, 0.40), vec2(0.20, 0.24), vec
 const vec2 SHUT[13] = {vec2(0.0, -0.20), vec2(0.12, -0.16), vec2(0.25, -0.25), vec2(0.60, -0.30), vec2(0.85, -0.10),
 	vec2(0.95, 0.05), vec2(1.03, 0.10), vec2(1.10, 0.0), vec2(1.12, -0.20), vec2(1.12, -0.60), vec2(1.10, -1.0),
 	vec2(1.08, -1.20), vec2(1.05, -1.4)};
+// The same for those with long tentacles: a low dome under their packed ends, and a short skirt
+const vec2 FIST[13] = {vec2(0.0, 0.16), vec2(0.08, 0.18), vec2(0.20, 0.17), vec2(0.42, 0.15), vec2(0.66, 0.11),
+	vec2(0.86, 0.05), vec2(1.00, -0.02), vec2(1.09, -0.10), vec2(1.13, -0.20), vec2(1.15, -0.38), vec2(1.14, -0.56),
+	vec2(1.10, -0.70), vec2(1.02, -0.80)};
 const vec2 CROWN[13] = {vec2(0.0, 0.10), vec2(0.07, 0.20), vec2(0.18, 0.13), vec2(0.40, 0.12), vec2(0.65, 0.16),
 	vec2(0.88, 0.20), vec2(1.06, 0.18), vec2(1.18, 0.08), vec2(1.22, -0.06), vec2(1.17, -0.25), vec2(1.10, -0.45),
 	vec2(1.06, -0.62), vec2(1.02, -0.80)};
@@ -59,7 +67,7 @@ const vec2 CROWN[13] = {vec2(0.0, 0.10), vec2(0.07, 0.20), vec2(0.18, 0.13), vec
 vec2 point(int i) {
 	i = clamp(i, 0, POINTS - 1);
 	vec2 open = kind == 0 ? mix(DAY[i], NIGHT[i], ease) : CROWN[i];
-	return mix(SHUT[i], open, plump);
+	return mix(kind == 0 ? SHUT[i] : FIST[i], open, plump);
 }
 
 // Smooth curve through the points
@@ -124,8 +132,22 @@ float lobe(float turn, out float which) {
 	return pow(abs(sin(PI * x)), 0.55);
 }
 
+// Moves the point `p` back behind the planes, `off` away from them, and up by some of that
+vec3 pressed(vec3 p, float off, vec4 walls[8]) {
+	float over = 0.0;
+	for (int i = 0; i < 8; i++) {
+		float o = dot(walls[i].xyz, p) + off - walls[i].w;
+		float back = 0.5 * (o + sqrt(o * o + 0.04));
+		p -= walls[i].xyz * back;
+		over += back;
+	}
+	// What is squeezed swells upwards
+	p.y += 0.25 * min(over, 0.4 * seat.z);
+	return p;
+}
+
 // A point of the flesh (mm)
-vec3 flesh(float turn, float v) {
+vec3 flesh(float turn, float v, vec4 walls[8]) {
 	vec4 o = outline(turn);
 	vec2 p = profile(v) * seat.z;
 	// Between two mouths the disc is a low ridge
@@ -145,15 +167,23 @@ vec3 flesh(float turn, float v) {
 	float two = smoothstep(0.35, 0.9, seat.y / seat.z);
 	float at_waist = 1.0 - smoothstep(0.0, 0.9 * seat.z + 0.2 * seat.y, abs(o.x + 0.35 * p.x * o.y));
 	float wide = p.x * mix(1.0, uneven, smoothstep(0.3, 0.6, v)) * (1.0 - 0.32 * two * at_waist);
-	vec3 at = vec3(o.x + o.y * wide, p.y, o.z * wide);
+	// Further down it follows the tube, which may bend or join another there, and ends on its skin
+	vec2 last = point(POINTS - 1);
+	float low = smoothstep(0.0, 1.0, p.y / (last.y * seat.z));
+	wide *= mix(1.0, (1.08 * tube.z + 0.4) / (last.x * seat.z), low);
+	wide = mix(wide, 0.75 * tube.z, smoothstep(0.95, 1.0, v));
+	vec3 at = vec3(o.x * mix(1.0, tube.w / max(seat.y, 1e-3), low) + o.y * wide, p.y, o.z * wide);
+	at.xz += tube.xy * low;
 	// and most are bent
 	float bent = (fract(seat.x * 13.7) - 0.5) * 0.9;
-	at.z += two * bent * (at.x * at.x / max(seat.y + seat.z, 1.0) - 0.4 * seat.y);
-	return at;
+	at.z += (1.0 - low) * two * bent * (at.x * at.x / max(seat.y + seat.z, 1.0) - 0.4 * seat.y);
+	return mix(pressed(at, 0.06, walls), at, smoothstep(0.93, 1.0, v));
 }
 
-vec3 current_mm(vec3 at) {
-	return water_motion_on > 0.5 ? current_at(at, 1.0) : drift;
+// The current that a tentacle feels at `at`. A crown is so dense that eddies smaller than itself die
+// out in it, and larger ones sway it as a whole: so ask nearer to its `middle`.
+vec3 current_in(vec3 at, vec3 middle) {
+	return water_motion_on > 0.5 ? current_at(mix(middle, at, 0.3), 1.0) : drift;
 }
 
 void vertex() {
@@ -163,12 +193,17 @@ void vertex() {
 	v_skin = vec4(UV2.x, UV.y, 0.0, 1.0);
 	v_seat = vec4(seat.x, UV2.y, 1.0, hash21(vec2(UV2.x * 57.0 + UV2.y * 7.0, seat.x * 91.0)));
 	v_open = ease;
-	vec3 to_world = vec3(0.0);
+	// The planes in the space of the polyp (mm)
+	vec4 walls[8] = {wall0, wall1, wall2, wall3, wall4, wall5, wall6, wall7};
+	float unit = length(MODEL_MATRIX[1].xyz);
+	for (int i = 0; i < 8; i++) {
+		walls[i] = vec4(transpose(mat3(MODEL_MATRIX)) * walls[i].xyz, walls[i].w - dot(walls[i].xyz, MODEL_MATRIX[3].xyz)) / unit;
+	}
 	if (UV.x < 0.5) {
-		at = flesh(UV2.x, v);
+		at = flesh(UV2.x, v, walls);
 		const float D = 0.004;
-		vec3 du = flesh(UV2.x + D, v) - flesh(UV2.x - D, v);
-		vec3 dv = flesh(UV2.x, min(v + 0.01, 1.0)) - flesh(UV2.x, max(v - 0.01, 0.0));
+		vec3 du = flesh(UV2.x + D, v, walls) - flesh(UV2.x - D, v, walls);
+		vec3 dv = flesh(UV2.x, min(v + 0.01, 1.0), walls) - flesh(UV2.x, max(v - 0.01, 0.0), walls);
 		n = cross(du, dv);
 		n = length(n) > 1e-7 ? normalize(n) : vec3(0.0, 1.0, 0.0);
 		float which;
@@ -179,13 +214,19 @@ void vertex() {
 	} else {
 		float own = v_seat.w;
 		float ring = UV2.y;
+		float out_by = clamp(ease * plump * (0.90 + 0.22 * own), 0.0, 1.1);
+		// The long ones never go in all the way: shut, their ends lie on the disc, packed like berries
+		float closed = 0.0;
+		if (kind == 1) {
+			closed = 1.0 - smoothstep(0.10, 0.45, out_by);
+			out_by = mix(0.05 + 0.06 * fract(own * 13.1), 1.0, out_by);
+		}
 		// Where it stands: Caulastrea has them between disc and rim, the others all over the disc
-		float root_v = kind == 0 ? mix(0.34, 0.41, ring) : mix(0.20, 0.52, sqrt(ring));
-		vec3 root = flesh(UV2.x, root_v);
+		float root_v = kind == 0 ? mix(0.34, 0.41, ring) : mix(mix(0.20, 0.06, closed), mix(0.52, 0.56, closed), sqrt(ring));
+		vec3 root = flesh(UV2.x, root_v, walls);
 		vec4 o = outline(UV2.x);
 		vec3 out_way = vec3(o.y, 0.0, o.z);
 		float grown = clamp(seat.z / full_r, 0.25, 1.15);
-		float out_by = clamp(ease * plump * (0.90 + 0.22 * own), 0.0, 1.1);
 		float len = reach_mm * grown * out_by * (kind == 0 ? 0.72 + 0.45 * fract(own * 7.7) : 0.84 + 0.26 * fract(own * 7.7));
 		// Rest: the inner ones stand, the outer ones lie outwards
 		vec2 rest = kind == 0 ? vec2(mix(0.25, 0.55, ring) + 0.35 * (own - 0.5), 0.35)
@@ -199,8 +240,9 @@ void vertex() {
 		way_out = normalize(way_out + side_way * 0.8 * (fract(own * 17.3) - 0.5));
 		vec3 foot = (MODEL_MATRIX * vec4(root, 1.0)).xyz;
 		vec3 lies = normalize(way_out * sin(rest.x + 0.5 * rest.y) + axis * cos(rest.x + 0.5 * rest.y));
-		vec3 u0 = current_mm(foot + axis * 0.35 * len * mm);
-		vec3 u1 = current_mm(foot + lies * len * mm);
+		vec3 middle = MODEL_MATRIX[3].xyz + axis * 0.6 * reach_mm * mm;
+		vec3 u0 = current_in(foot + axis * 0.35 * len * mm, middle);
+		vec3 u1 = current_in(foot + lies * len * mm, middle);
 		// They lie on the flesh and on one another, not in it
 		float under0 = max(-dot(u0, axis), 0.0) + (0.15 + 0.5 * own * (1.0 - ring)) * length(u0);
 		float under1 = max(-dot(u1, axis), 0.0) + (0.10 + 0.6 * own * (1.0 - ring)) * length(u1);
@@ -226,11 +268,25 @@ void vertex() {
 				p += way * along * mm / float(STEPS);
 			}
 		}
+		if (kind == 0) {
+			// The short ones stay on their side of the planes, the long ones mingle
+			vec3 q = transpose(mat3(MODEL_MATRIX)) * (p - MODEL_MATRIX[3].xyz) / (mm * mm);
+			p = (MODEL_MATRIX * vec4(pressed(q, 0.6, walls), 1.0)).xyz;
+		}
 		vec3 side = normalize(cross(way, abs(dot(way, side_way)) < 0.95 ? cross(side_way, way) : axis));
 		vec3 face = cross(side, way);
 		// Drawn in, it is short and thicker
 		float thick = grown * sqrt(clamp(out_by, 0.0, 1.0)) * smoothstep(0.02, 0.2, out_by);
+		if (kind == 1) {
+			thick = grown;
+		}
 		vec3 q = VERTEX * thick * mm;
+		if (kind == 1 && UV.x > 1.5) {
+			// Shut ends are round and swollen, some twice as wide as others
+			float swollen = full_r * grown * mix(0.12, 0.25, fract(own * 41.3)) * (1.25 - 0.45 * ring);
+			vec3 egg = vec3(1.0 + 0.35 * fract(own * 29.0), 0.80, 0.95);
+			q = mix(q, NORMAL * egg * swollen * mm, closed);
+		}
 		// Ends turn every way
 		float spin = TAU * fract(own * 23.7);
 		vec2 qxz = mat2(vec2(cos(spin), sin(spin)), vec2(-sin(spin), cos(spin))) * q.xz;
