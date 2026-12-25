@@ -151,24 +151,24 @@ mat3 bend(vec3 root, vec3 axis, float len, float y, vec3 u, vec2 lean, out vec3 
 // A point on the skin of an arm that is a limp string, `len` long, at `along` from its `root`.
 // At rest it leaves the polyp at the angle `rest.x` from its axis `up_way` towards `out_way` and
 // turns by `rest.y` more to its tip. Drag turns it into the current `u` over the length at which
-// its stiffness holds the drag, (E I / drag)^(1/3): `give` at 5 cm/s, less in a faster one. The
-// curve is followed from the root, so that it is as long as ever and bends smoothly.
+// its stiffness holds the drag, (E I / drag)^(1/3): `give` at 5 cm/s, less in a faster one. `u_tip`
+// is the current where its tip floats, so that a gust passes along it. It has no motion of its own:
+// in still water it only hangs. The curve is followed from the root, so that it is as long as ever
+// and bends smoothly.
 vec3 string_at(vec3 root, vec3 out_way, vec3 up_way, vec2 rest, float len, float along, vec3 rock_up,
-		vec3 u, float give, vec3 seat, float own, vec2 skin, vec3 skin_n, out vec3 n) {
-	// Flesh is a little heavier than water: where the current is weak it hangs down the slope
-	vec3 pull = u + vec3(0.0, -SINKS, 0.0);
-	float speed = length(pull);
+		vec3 u, vec3 u_tip, float give, float own, vec2 skin, vec3 skin_n, out vec3 n) {
+	// Flesh is a little heavier than water: where the current is weak it hangs down the slope.
 	// Strings lie on one another: none goes through the crust, some float higher
-	vec3 stream = pull - rock_up * dot(pull, rock_up)
-			+ rock_up * (max(dot(pull, rock_up), 0.0) + (0.08 + 0.42 * own) * speed);
-	stream = normalize(stream + 1e-5 * rock_up);
-	give *= pow(0.05 / max(speed, 0.004), 0.667);
+	vec3 pull = u + vec3(0.0, -SINKS, 0.0);
+	vec3 pull_tip = u_tip + vec3(0.0, -SINKS, 0.0);
+	float lift = 0.08 + 0.42 * own;
+	vec3 stream = pull + rock_up * (max(-dot(pull, rock_up), 0.0) + lift * length(pull));
+	vec3 stream_tip = pull_tip + rock_up * (max(-dot(pull_tip, rock_up), 0.0) + lift * length(pull_tip));
+	give *= pow(0.05 / max(0.5 * (length(pull) + length(pull_tip)), 0.004), 0.667);
 	vec3 aside = normalize(cross(rock_up, stream) + 1e-4 * out_way);
-	// Each has curls of its own, which turn slowly; neighbours swing together, the tip after the root
+	// Each has curls of its own
 	float r1 = fract(own * 17.31);
 	float r2 = fract(own * 41.77);
-	float swell = 6.0 * noise3(seat * 28.0);
-	float moves = smoothstep(0.0, 0.02, length(u));
 	vec3 at = root;
 	vec3 way = up_way;
 	const int STEPS = 6;
@@ -183,11 +183,9 @@ vec3 string_at(vec3 root, vec3 out_way, vec3 up_way, vec2 rest, float len, float
 		float turned = 0.90 * (1.0 - (1.0 + over) * exp(-over));
 		float curl = (0.40 * (r1 - 0.5) + 0.22 * sin(4.4 * s + TAU * r2)) * min(1.6 * s, 1.0)
 				+ 1.3 * (fract(own * 97.3) - 0.5) * smoothstep(0.75, 1.0, s);
-		float sway = moves * s * (0.26 * sin(1.35 * sway_clock + swell - 2.2 * s)
-				+ 0.14 * sin(0.83 * sway_clock + TAU * r1 - 3.0 * s));
-		float heave = 0.20 * sin(3.6 * s + TAU * r1) * s
-				+ moves * 0.12 * s * sin(1.05 * sway_clock + 1.7 * swell - 2.5 * s);
-		way = normalize(mix(lies, stream, turned) + aside * (curl + sway) + rock_up * heave);
+		float rise = 0.20 * sin(3.6 * s + TAU * r1) * s;
+		vec3 with_it = normalize(mix(stream, stream_tip, s) + 1e-5 * rock_up);
+		way = normalize(mix(lies, with_it, turned) + aside * curl + rock_up * rise);
 		if (i < STEPS) {
 			at += way * ds;
 		}
@@ -374,7 +372,8 @@ void vertex() {
 		// boundary layer over rough ground. Strings lie along the current whatever its speed and
 		// follow its slow turns, but a whole one swings round no faster than the water passes it,
 		// which evens out most of the eddies
-		u = 0.83 * current_at(seat + up * (0.020 / mm), 0.3);
+		vec3 off_rock = seat + up * (0.020 / mm);
+		u = 0.83 * current_at(off_rock, 0.5);
 #else
 		u = current_at(seat + up * body_mm, 1.0);
 #endif
@@ -408,7 +407,8 @@ void vertex() {
 			out_way = again * out_way;
 			vec3 axis_way = again * up;
 			w = string_at(root, out_way, axis_way, string_rest, reach, arm_at * mm, up, u,
-					STRING_MM * mm / sqrt(max(v_open, 0.1)), seat,
+					0.83 * current_at(off_rock + reach * normalize(u + 1e-5 * up), 0.5),
+					STRING_MM * mm / sqrt(max(v_open, 0.1)),
 					hash21(vec2(UV2.x * 57.0, v_seat.x * 91.0)), string_skin * mm, string_n, n);
 #else
 			again = bend(root, way, reach, mm * arm_at, u, ARM_LEAN * mix(0.5, 1.0, v_open), from, to);

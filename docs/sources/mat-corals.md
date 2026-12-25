@@ -37,7 +37,7 @@ It takes no lime: the tiny needles in its flesh are left out.
 | Crust | purple throughout, packed with needles | magenta needles to 1 mm ([Samimi-Namin & van Ofwegen 2016][sami]) | this species |
 | Side branches of the arms | too small to draw | "very small" (same) | this species |
 | Arms, fully out | 15 mm long, 0.5 mm thick to the tip; red-brown at the root, green only towards the tip | – | film of a living colony, sent by the owner of this project: 20 to 30 times as long as wide; the length itself is assumed |
-| Arms in the current | bend over within 3 mm in 5 cm/s, and sway slowly (periods of 5 to 8 s) | – | set by eye after that film, where they turn by some 10 degrees and neighbours go together; its current is not known |
+| Arms in the current | bend over within 3 mm in 5 cm/s; all their movement comes from the water, they have none of their own | – | set by eye after that film, where they turn by some 10 degrees within a few seconds and neighbours go together; its current is not known. Eddies finer than the live flow are drawn as half the current, not solved |
 | Growth | 8% per day at best, a patch about 2.5 cm wider a month | about an inch a month ([Goemans][goem]) | hobby, read as the width of a patch |
 | Low alkalinity | full speed at 3 meq/L, half at 1.5, none at 0.5 | slows below 3 meq/L (Goemans) | hobby; numbers below 3 assumed |
 | Lime | 6.7e-5 mol per polyp, about 0.05 g/cm² of crust | – | assumed |

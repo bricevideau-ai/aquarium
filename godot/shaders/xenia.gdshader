@@ -7,7 +7,7 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 // cup of arms that curve up, shut, a round ribbed bud; the current bends the bodies, not the cups.
 #define PULSES
 #define STALK_LEAN vec2(0.90, 0.055)
-#define POLYP_LEAN vec2(1.15, 0.045)
+#define POLYP_LEAN vec2(0.70, 0.050)
 #define ARM_LEAN vec2(0.30, 0.060)
 #define ARM_SPREAD vec2(1.28, 0.05)
 #define ARM_SHUT vec2(0.80, -1.00)
@@ -19,7 +19,7 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 void fragment() {
 	int part = int(UV.x + 0.5);
 	float algae = clamp(health.x, 0.0, 1.1);
-	vec3 pale = vec3(0.72, 0.56, 0.54);
+	vec3 pale = vec3(0.42, 0.23, 0.24);
 	// Its algae colour the flesh brown, most where the light is
 	vec3 brown = tone * vec3(0.62, 0.42, 0.34);
 	vec3 col;
@@ -45,7 +45,7 @@ void fragment() {
 		float lines = 0.5 + 0.5 * cos(atan(v_disc.y, v_disc.x + 1e-6) * 8.0);
 		col = mix(brown * 1.15, mix(tone, pale, 0.5), 0.35 * lines);
 		// The middle is the palest
-		col = mix(col, vec3(0.80, 0.70, 0.78), 0.8 * smoothstep(0.2, 0.9, UV.y));
+		col = mix(col, vec3(0.58, 0.46, 0.60), 0.8 * smoothstep(0.2, 0.9, UV.y));
 		ao = mix(0.45, 0.95, v_open);
 		thin = 0.3;
 	} else if (part == 2) {
@@ -55,15 +55,15 @@ void fragment() {
 			col = mix(col, brown, 0.25 * algae);
 		}
 		ao = mix(0.60, 1.0, UV.y);
-		thin = 0.6;
+		thin = 0.8;
 	} else {
 		// Pinnules: brown with algae, pale blunt ends
 		col = mix(mix(tone, pale, 0.4), brown, 0.45 * algae);
-		col = mix(col, vec3(0.80, 0.70, 0.76), 0.60 * UV2.y * UV2.y);
+		col = mix(col, vec3(0.50, 0.33, 0.43), 0.45 * UV2.y * UV2.y);
 		ao = mix(0.70, 1.0, UV2.y);
-		thin = 0.8;
+		thin = 0.9;
 	}
-	col *= 0.80 + 0.20 * v_seat.w;
+	col *= 0.66 + 0.20 * v_seat.w;
 	// Bleached flesh is white and glassy
 	col = mix(col, vec3(0.80, 0.80, 0.78), 0.85 * (1.0 - smoothstep(0.10, 0.75, health.x)));
 	ao *= mix(0.6, 1.0, health.y);

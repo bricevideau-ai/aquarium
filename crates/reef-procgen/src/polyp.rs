@@ -49,8 +49,8 @@ pub const XENIA: PolypShape = PolypShape {
     tentacle: 6.5,
     disc: 0.90,
     stem: 1.0,
-    pinnule: 0.95,
-    pinnule_r: 0.13,
+    pinnule: 1.0,
+    pinnule_r: 0.17,
     strings: false,
     rows: [17, 10],
 };

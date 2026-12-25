@@ -9,7 +9,7 @@ const LOOKS: Array = [
 	{
 		"shader": "res://shaders/xenia.gdshader",
 		"ranges": [[0.55, 0.0], [0.17, 0.55], [0.0, 0.17]],
-		"tones": [Color(0.84, 0.68, 0.64), Color(0.82, 0.62, 0.62), Color(0.76, 0.68, 0.74), Color(0.78, 0.62, 0.52)],
+		"tones": [Color(0.76, 0.54, 0.50), Color(0.76, 0.49, 0.50), Color(0.68, 0.52, 0.63), Color(0.70, 0.50, 0.41)],
 	},
 	{
 		"shader": "res://shaders/briareum.gdshader",
