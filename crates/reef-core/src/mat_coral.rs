@@ -1106,6 +1106,7 @@ impl MatCoralState {
         config: &MatCoralConfig,
         baked: &BakedAquascape,
         light: &LightFieldCache,
+        flow: &FlowFieldCache,
         pumps: &[PumpConfig],
         macroalga: &MacroalgaState,
         corals: &CoralState,
@@ -1120,6 +1121,7 @@ impl MatCoralState {
         let ground = Ground {
             baked,
             light,
+            flow,
             pumps,
             macroalga,
             corals: &corals.obstacles(),

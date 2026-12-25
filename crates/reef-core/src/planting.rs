@@ -4,7 +4,7 @@
 use reef_kernels::PatchMaterial;
 
 use crate::coral::{StonySpecies, MAX_COLONIES};
-use crate::macroalga::water_speed;
+use crate::current::{speed_at, CurrentTaste};
 use crate::mat_coral::MatSpecies;
 use crate::stock::Kind;
 use crate::vec3::{dist, dot, normalize, sub, V3};
@@ -49,8 +49,9 @@ pub struct Spot {
     /// light is known).
     pub par: f32,
     pub par_range: [f32; 2],
-    /// Speed of the water (m/s).
+    /// Speed of the water that passes it (m/s), and what the species makes of it.
     pub speed: f32,
+    pub current: CurrentTaste,
     /// Way to the nearest other coral (m), at most [`FAR_M`].
     pub room_m: f32,
 }
@@ -170,15 +171,16 @@ impl ReefWorld {
             d.idx(x, y, z)
         };
         let canopy = self.macroalga.canopy_light.get(cell).unwrap_or(&1.0);
-        let (par_range, full) = match kind {
+        let (par_range, current, full) = match kind {
             Kind::Stony(s) => (
                 s.traits().light_range(),
+                s.traits().current,
                 self.corals.count(s) >= MAX_COLONIES,
             ),
             Kind::Mat(s) => {
                 let t = s.traits();
                 let full = self.mat_corals.living_fragments(s) >= t.most_fragments;
-                ([t.dim_par, t.glare_par], full)
+                ([t.dim_par, t.glare_par], t.current, full)
             }
             _ => return None,
         };
@@ -217,7 +219,8 @@ impl ReefWorld {
             refusal,
             par: self.light.bulk_peak_par[cell] * canopy,
             par_range,
-            speed: water_speed(&self.flow, above),
+            speed: speed_at(&self.flow, at, normal),
+            current,
             room_m: gap(false),
         })
     }

@@ -432,6 +432,7 @@ impl ReefWorld {
             &self.config.mat_corals,
             &self.baked,
             &self.light,
+            &self.flow,
             &self.config.pumps,
             &self.macroalga,
             &self.corals,

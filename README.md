@@ -62,8 +62,8 @@ The simulation runs on a background thread, so the viewer stays responsive while
 
 The tabs at the top left open one panel each; **Look** closes them all, and `H` hides the controls altogether:
 
-- **Landscape**: the rock layout, and a new tank.
-- **Corals**: pick a species and a colour, then click a spot on the rock. A card tells how the spot suits it: light at noon against what the species does well in, current, and the way to the next coral, or why no coral can stand there (`reef_core::planting`). Click a coral in the tank to move it, add another like it or take it out.
+- **Landscape**: start a new tank from a layout or from one live rock, or lay the rocks by hand with **Move and add rocks**. Drag a rock to slide it, drag its ring to turn it; the card on the right tips, resizes, raises, copies or takes it out, and new rocks can come with a coral on them. Rocks fall onto what is below, rocks that lie on one go along with it, and one that is off balance slides down unless it is lowered into its neighbours, which fixes it (`reef_procgen::arrange`). **Put them in the tank** does so while the tank runs: water, sand and animals stay, everything that grows on a rock goes with it, and flow and light are solved again (`reef_core::rockwork`, with what it leaves out at the top). **New tank with these** starts over with them.
+- **Corals**: pick a species and a colour, then click a spot on the rock. A card tells how the spot suits it: light at noon against what the species does well in, current against what it likes and how fast it grows in it, and the way to the next coral, or why no coral can stand there (`reef_core::planting`). Click a coral in the tank to move it, add another like it or take it out.
 - **Animals**: how many of each; they find their own place.
 - **Care**: food, pumps, wave box, glass and light.
 - **Measure**: overlays, cuts through the reef, flow lines and readings.

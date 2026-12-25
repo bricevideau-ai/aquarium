@@ -305,6 +305,7 @@ func say(text: String) -> void:
 	_status_label.text = text
 	_status.visible = text != ""
 	_status.reset_size()
+	_status.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 
 ## Days since the tank was started, and its hour; `day` below 0 if there is none.
 func show_clock(day: float, hour: float) -> void:

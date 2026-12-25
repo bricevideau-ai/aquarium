@@ -39,6 +39,8 @@ const SEED_BITS: u64 = 0x7fff_ffff_ffff_ffff;
 pub enum Fault {
     /// Not held by the sand or other rock: it would be cut away.
     Loose,
+    /// Neither in balance nor fixed to other rock.
+    Tips,
     AboveWater,
     InTheGlass,
 }
@@ -431,8 +433,8 @@ impl Arrangement {
             self.rest(group, BED_IN_M);
             let now = self.pieces[group[0]].position;
             if (0..3).all(|a| (now[a] - before[a]).abs() < 1e-3) {
-                // Leans against the glass
-                return;
+                // The glass is in the way: see whether there is room for it the other way round
+                self.turn(self.pieces[group[0]].id, [0.0, 1.0, 0.0], 0.35);
             }
         }
     }
@@ -523,57 +525,90 @@ impl Arrangement {
         self.rest(&[k], deep);
     }
 
-    /// Where the sand is most open: farthest from the rocks and the glass.
-    pub fn open_spot(&self) -> [f32; 2] {
-        let room = |x: f32, z: f32| {
-            let glass = x
-                .min(z)
-                .min(self.tank.length_x - x)
-                .min(self.tank.depth_z - z);
-            self.pieces.iter().fold(1.6 * glass, |least, p| {
-                let away = (x - p.position[0]).hypot(z - p.position[2]);
-                least.min(away - p.scale[0].max(p.scale[2]))
-            })
-        };
-        let mut best = (f32::MIN, [0.0; 2]);
-        for i in 1..30 {
-            for k in 1..20 {
-                let (x, z) = (
-                    self.tank.length_x * i as f32 / 30.0,
-                    self.tank.depth_z * k as f32 / 20.0,
+    /// Move a rock to where it has the most room on the sand, turned as it needs to be.
+    /// Returns how much that is (m), below 0 if it stands in others there.
+    fn seek_room(&mut self, id: u32) -> f32 {
+        let Some(k) = self.index(id) else { return 0.0 };
+        let others = self.others(&[k]);
+        let start = self.pieces[k].clone();
+        let sand = self.bed.plenum_height_m + self.bed.sand_mean_depth_m;
+        let mut best = (f32::MIN, start.clone());
+        for turn in 0..8 {
+            let (s, c) = (turn as f32 * 0.5 * std::f32::consts::FRAC_PI_8).sin_cos();
+            self.pieces[k].rotation = turned([0.0, s, 0.0, c], start.rotation);
+            let points: Vec<V3> = {
+                self.pieces[k].position = [0.0; 3];
+                self.surface(k).collect()
+            };
+            let (lo, hi) = self.bounds(k);
+            let spots: Vec<V3> = (0..15 * 10)
+                .map(|n| [(n % 15) as f32 / 14.0, (n / 15) as f32 / 9.0])
+                .map(|[u, v]| {
+                    let along = |t: f32, a: usize, size: f32| {
+                        let (from, to) = (GLASS_GAP_M - lo[a], size - GLASS_GAP_M - hi[a]);
+                        from + t * (to - from)
+                    };
+                    let x = along(u, 0, self.tank.length_x);
+                    [x, sand - lo[1], along(v, 2, self.tank.depth_z)]
+                })
+                .collect();
+            let at = |spot: V3, q: V3| std::array::from_fn(|a| spot[a] + q[a]);
+            let room = spots
+                .par_iter()
+                .map(|&spot| {
+                    let gap = points
+                        .iter()
+                        .step_by(3)
+                        .map(|&q| self.gap(&others, at(spot, q)))
+                        .fold(f32::MAX, f32::min);
+                    (gap, spot)
+                })
+                .reduce(
+                    || (f32::MIN, [0.0; 3]),
+                    |a, b| if b.0 > a.0 { b } else { a },
                 );
-                if room(x, z) > best.0 {
-                    best = (room(x, z), [x, z]);
-                }
+            if room.0 > best.0 {
+                self.pieces[k].position = room.1;
+                best = (room.0, self.pieces[k].clone());
             }
         }
-        best.1
+        self.pieces[k] = best.1;
+        self.keep_in(&[k]);
+        self.rest(&[k], BED_IN_M);
+        best.0
     }
 
-    /// Put a new rock in at `(x, z)`, its shape by `seed`. Returns its id.
-    pub fn add(&mut self, archetype: RockArchetype, seed: u64, x: f32, z: f32) -> u32 {
-        self.put(shaped(archetype, &mut SplitMix64::new(seed)), x, z)
+    /// Put a new rock in where the sand is open, its shape by `seed`. Returns its id.
+    pub fn add(&mut self, archetype: RockArchetype, seed: u64) -> u32 {
+        self.put(shaped(archetype, &mut SplitMix64::new(seed)))
     }
 
     /// Put a rock in like the one there is, where the sand is most open.
     pub fn copy(&mut self, id: u32) -> Option<u32> {
         let piece = self.pieces[self.index(id)?].clone();
-        let [x, z] = self.open_spot();
-        Some(self.put(piece, x, z))
+        Some(self.put(piece))
     }
 
-    fn put(&mut self, piece: RockPiece, x: f32, z: f32) -> u32 {
+    fn put(&mut self, piece: RockPiece) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
         self.pieces.push(RockPiece {
             id,
-            position: [x, self.tank.water_surface_y, z],
             // Not fused with the rocks it touches
             cluster_id: (id % 8) as u16,
             ..piece
         });
+        // Where there is not enough room, a smaller one has to do
+        for _ in 0..4 {
+            self.sample();
+            if self.seek_room(id) > 0.0 {
+                break;
+            }
+            if let Some(p) = self.pieces.last_mut() {
+                p.scale = p.scale.map(|s| 0.85 * s);
+            }
+        }
         self.sample();
-        self.slide(id, x, z);
         id
     }
 
@@ -635,6 +670,12 @@ impl Arrangement {
         let mut faults: Vec<(u32, Fault)> = Vec::new();
         for id in self.loose(&field) {
             faults.push((id, Fault::Loose));
+        }
+        for p in &self.pieces {
+            let group = self.group(p.id);
+            if self.depth(&group) < FIXED_M && self.tips(&group).is_some() {
+                faults.push((p.id, Fault::Tips));
+            }
         }
         for (k, p) in self.pieces.iter().enumerate() {
             let (lo, hi) = self.bounds(k);
@@ -721,7 +762,7 @@ mod tests {
         assert!(a.settle().0.is_empty());
 
         // On the open sand
-        let id = a.add(RockArchetype::Boulder, 5, 0.50, 0.30);
+        let id = a.add(RockArchetype::Boulder, 5);
         let (faults, _) = a.settle();
         assert!(faults.is_empty(), "{faults:?}");
         let k = a.index(id).unwrap();
@@ -729,13 +770,15 @@ mod tests {
         assert!((-0.030..0.0).contains(&deep), "{deep}");
 
         // On top of the others, and along with the one it lies on
-        let top = a.add(RockArchetype::Rubble, 6, 0.50, 0.30);
+        let top = a.add(RockArchetype::Rubble, 6);
+        let at = a.pieces[a.index(id).unwrap()].position;
+        a.slide(top, at[0], at[2]);
         let (faults, open) = a.settle();
         assert!(faults.is_empty(), "{faults:?}");
         assert!((0.5..0.9).contains(&open), "{open}");
         assert_eq!(a.group(id).len(), 2);
         let was = a.pieces[a.index(top).unwrap()].position;
-        a.slide(id, 0.48, 0.29);
+        a.slide(id, at[0] - 0.02, at[2]);
         let now = a.pieces[a.index(top).unwrap()].position;
         assert!((now[0] - was[0] + 0.02).abs() < 1e-3, "{was:?} {now:?}");
         a.turn(id, [0.0, 1.0, 0.0], 0.5);
@@ -752,12 +795,19 @@ mod tests {
         let (faults, _) = a.settle();
         assert!(faults.is_empty(), "{faults:?}");
 
-        // Laid half over the edge of the reef, a shelf ends up in balance
-        let shelf = a.add(RockArchetype::Shelf, 7, 0.44, 0.20);
+        // Laid half over the edge of the reef, a shelf slides down, or is said not to hold
+        let shelf = a.add(RockArchetype::Shelf, 7);
+        a.slide(shelf, 0.44, 0.20);
+        let high = a.pieces[a.index(shelf).unwrap()].position[1];
+        let (faults, _) = a.settle();
+        assert!(faults.iter().all(|f| *f == (shelf, Fault::Tips)));
+        assert!(a.pieces[a.index(shelf).unwrap()].position[1] < high);
+        a.remove(shelf);
+
+        // A long one finds its place between the reef and the glass
+        a.add(RockArchetype::Shelf, 8);
         let (faults, _) = a.settle();
         assert!(faults.is_empty(), "{faults:?}");
-        let group = a.group(shelf);
-        assert!(a.tips(&group).is_none() || a.depth(&group) > FIXED_M);
     }
 
     #[test]

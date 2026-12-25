@@ -3,6 +3,7 @@
 
 use godot::prelude::*;
 
+use reef_core::current::Verdict;
 use reef_core::planting::{CoralId, Refusal, Target};
 use reef_core::stock::STOCK;
 use reef_core::worker::Tweak;
@@ -67,7 +68,9 @@ impl ReefController {
 
     /// How a patch suits entry `k` of `stock_list`, newly put in or, if `moving` is a coral in the tank,
     /// moved there: `at`, `normal`, `refusal` (empty if it can stand there), `par` with the light it
-    /// likes (`par_low`, `par_high`), `speed` of the water and `room` to the next coral (m).
+    /// likes (`par_low`, `par_high`), `speed` of the water (m/s) with
+    /// `speed_low` and `speed_high` it likes, `current` (-1 too calm for it, 1 too strong),
+    /// `current_growth` relative to the best current, and `room` to the next coral (m).
     #[func]
     fn coral_spot(&self, k: i64, patch: i64, moving: Vector2i) -> VarDictionary {
         let mut d = VarDictionary::new();
@@ -85,6 +88,15 @@ impl ReefController {
         d.set("par_low", s.par_range[0]);
         d.set("par_high", s.par_range[1]);
         d.set("speed", s.speed);
+        let verdict = match s.current.verdict(s.speed) {
+            Verdict::TooCalm => -1,
+            Verdict::Good => 0,
+            Verdict::TooStrong => 1,
+        };
+        d.set("current", verdict);
+        d.set("speed_low", s.current.best[0]);
+        d.set("speed_high", s.current.best[1]);
+        d.set("current_growth", s.current.growth(s.speed));
         d.set("room", s.room_m);
         d
     }

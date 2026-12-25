@@ -105,8 +105,11 @@ fn on_rock(field: &AquascapeField, at: [f32; 3], normal: [f32; 3]) -> Option<(u3
     Some((p.id, [a, std::array::from_fn(|k| b[k] - a[k])]))
 }
 
-/// Every coral in the tank: id, anchor, normal, radius (m), colour form.
-fn corals(w: &ReefWorld) -> Vec<(CoralId, [f32; 3], [f32; 3], f32, i64)> {
+/// Id, anchor, normal, radius (m) and colour form.
+type Coral = (CoralId, [f32; 3], [f32; 3], f32, i64);
+
+/// Every coral in the tank.
+fn corals(w: &ReefWorld) -> Vec<Coral> {
     let stony = w.corals.colonies.iter().map(|c| {
         let r = 0.5 * c.size_m()[1];
         (CoralId::Stony(c.seed), c.anchor, c.normal, r, c.form as i64)
@@ -175,6 +178,7 @@ impl ReefController {
             let words = match fault.map(|(_, f)| f) {
                 None => "",
                 Some(Fault::Loose) => "Not held firmly: lower it, or lay it on more rock",
+                Some(Fault::Tips) => "Not in balance: lay it on more rock, or lower it to fix it",
                 Some(Fault::AboveWater) => "Comes too close to the water surface",
                 Some(Fault::InTheGlass) => "Stands against the glass",
             };
@@ -365,10 +369,7 @@ impl ReefController {
         self.draft.seeds += 1;
         let seed = self.draft.seeds.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let mut new = None;
-        self.draft.step(|a| {
-            let [x, z] = a.open_spot();
-            new = Some(a.add(archetype, seed, x, z));
-        });
+        self.draft.step(|a| new = Some(a.add(archetype, seed)));
         let Some(rock) = new else { return -1 };
         if let Some(e) = usize::try_from(rider.x).ok().and_then(|k| STOCK.get(k)) {
             self.draft.riders.push(Rider {

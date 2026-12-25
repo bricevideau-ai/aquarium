@@ -47,6 +47,7 @@ var _fault_mat := _overlay(UiKit.BAD, 0.45)
 
 # Panels
 var _start_btn := UiKit.main_button("Move and add rocks", begin)
+var _wait_note := UiKit.note("The rocks are being laid. Corals can be placed again once they lie.")
 var _kinds := VBoxContainer.new()
 var _rider_opt := OptionButton.new()
 var _rider_colors := HFlowContainer.new()
@@ -106,6 +107,8 @@ func page() -> VBoxContainer:
 	_start_btn.tooltip_text = "Rearrange the rocks of this tank. Water, sand, corals and animals stay."
 	column.add_child(_start_btn)
 	column.add_child(_kinds)
+	_wait_note.visible = false
+	column.add_child(_wait_note)
 	return column
 
 func card() -> PanelContainer:
@@ -113,6 +116,10 @@ func card() -> PanelContainer:
 
 func bar() -> PanelContainer:
 	return _bar
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		_forget_dots()
 
 func _make_kinds() -> void:
 	_kinds.visible = false
@@ -203,6 +210,7 @@ func begin() -> void:
 func open() -> void:
 	_start_btn.visible = not active
 	_kinds.visible = active and not waiting
+	_wait_note.visible = waiting
 	new_tank_box.visible = not active
 	_bar.visible = active and not waiting
 	visible = active
@@ -230,6 +238,7 @@ func wait() -> void:
 	_card.visible = false
 	_ring.visible = false
 	_kinds.visible = false
+	_wait_note.visible = true
 	_bar.visible = false
 	for id: int in _nodes:
 		_nodes[id].material_overlay = null
@@ -243,14 +252,16 @@ func finish() -> void:
 	waiting = false
 	for id: int in _nodes:
 		_nodes[id].queue_free()
-	for table: Dictionary in [_nodes, _shapes, _rocks, _dots]:
+	for table: Dictionary in [_nodes, _shapes, _rocks]:
 		table.clear()
+	_forget_dots()
 	_to_draw.clear()
 	_picked = -1
 	_show_card()
 	_start_btn.visible = true
 	new_tank_box.visible = true
 	_kinds.visible = false
+	_wait_note.visible = false
 	_bar.visible = false
 	_show_draft(false)
 
@@ -330,12 +341,18 @@ func _refresh() -> void:
 
 ## Where the corals of the tank are: dots in their colours that go along with the rocks.
 func _place_dots() -> void:
-	_dots.clear()
+	_forget_dots()
 	for d: Dictionary in _controller.draft_corals():
 		var dot := _dot(d["entry"], d["form"], d["at"], d["normal"], maxf(d["radius"], 0.004))
 		if not _dots.has(d["rock"]):
 			_dots[d["rock"]] = []
 		_dots[d["rock"]].append(dot)
+
+func _forget_dots() -> void:
+	for rock: int in _dots:
+		for dot: MeshInstance3D in _dots[rock]:
+			dot.free()
+	_dots.clear()
 
 func _dot(entry: int, form: int, at: Vector3, normal: Vector3, radius: float) -> MeshInstance3D:
 	var dot := MeshInstance3D.new()

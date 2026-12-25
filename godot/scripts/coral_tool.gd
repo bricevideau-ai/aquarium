@@ -184,6 +184,9 @@ func _show_spot(patch: int) -> void:
 	elif spot["par"] > spot["par_high"]:
 		color = UiKit.POOR
 		words = "Too bright"
+	elif spot["current_growth"] < 0.75:
+		color = UiKit.POOR
+		words = "Too calm" if spot["current"] < 0 else "Too strong a current"
 	_place_ring(spot["at"], spot["normal"], NEW_RADIUS, color)
 	_title.text = "%s here" % _stock.list[entry]["label"]
 	_verdict.text = words
@@ -201,7 +204,12 @@ func _show_spot(patch: int) -> void:
 		_light_bar.low = spot["par_low"]
 		_light_bar.high = spot["par_high"]
 		_rows.add_child(_light_bar)
-		_rows.add_child(UiKit.row(["Current", UiKit.label("%.0f cm/s" % (spot["speed"] * 100.0), UiKit.DIM)]))
+		var flow := "%.0f cm/s, likes %.0f–%.0f" % [
+			spot["speed"] * 100.0, spot["speed_low"] * 100.0, spot["speed_high"] * 100.0]
+		_rows.add_child(UiKit.row(["Current", UiKit.label(flow, UiKit.DIM)]))
+		if spot["current"] != 0:
+			_rows.add_child(UiKit.note("Too %s for its best: grows at %d%% here" % [
+				"calm" if spot["current"] < 0 else "strong", roundi(spot["current_growth"] * 100.0)]))
 		var room: float = spot["room"]
 		var free := "nothing within 30 cm" if room >= 0.299 else "%.0f cm to the next coral" % (room * 100.0)
 		_rows.add_child(UiKit.row(["Room", UiKit.label(free, UiKit.DIM)]))
