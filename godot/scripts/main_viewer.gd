@@ -90,6 +90,8 @@ var _snow: GPUParticles3D
 var _flow_refine: int = 0
 var _water_warmup_s: float = 3.0
 var _init_load_path: String = ""
+# Films the tank if the command line asks for it
+var _film := TankFilm.new(self)
 # Wave box amplitude at the end walls (mm); 0 = none
 var _wavebox_mm: float = 0.0
 const WAVEBOX_DEFAULT_MM: float = 4.0
@@ -127,9 +129,25 @@ func _ready() -> void:
 		_long_job_label = controller.load_checkpoint(_init_load_path)
 	else:
 		_rebuild_tank()
-	if _init_fast_forward_days > 0.0:
-		# Queued after the build on the simulation thread
+	if _init_fast_forward_days > 0.0 and _init_load_path == "":
+		# Queued after the build on the simulation thread; a loaded tank gets it once it is there
 		_long_job_label = controller.request_days(_init_fast_forward_days)
+	add_child(_film)
+	if _film.path != "":
+		hud_root.visible = false
+		_film.make(orbit_camera)
+
+## Whether the tank is there and nothing is being computed that will change its looks.
+func is_settled() -> bool:
+	return _tank_ready and _long_job_label == "" and not controller.is_visual_pending()
+
+## Whether building or loading one has failed.
+func has_no_tank() -> bool:
+	return not _tank_ready and _long_job_label == ""
+
+## The water that moves on the GPU, or null.
+func live_water() -> WaterMotion:
+	return _water
 
 func _on_stock_changed(group: String, telemetry: String) -> void:
 	telem_label.text = telemetry
@@ -280,8 +298,9 @@ func _parse_cmdline_args() -> void:
 					_scrape_asked = true
 					i += 1
 			_:
-				# How many of an animal or coral
-				if i + 1 < args.size() and _stock.take_arg(args[i], args[i + 1]):
+				# How many of an animal or coral, or how to film them
+				if i + 1 < args.size() and (
+						_stock.take_arg(args[i], args[i + 1]) or _film.take_arg(args[i], args[i + 1])):
 					i += 1
 		i += 1
 
@@ -718,6 +737,9 @@ func _poll_sim() -> void:
 				_long_job_label = ""
 				_sync_controls_to_tank()
 				_on_tank_ready()
+				if _init_fast_forward_days > 0.0:
+					_long_job_label = controller.request_days(_init_fast_forward_days)
+					_init_fast_forward_days = 0.0
 			"flow":
 				_long_job_label = ""
 				status_label.text = controller.get_summary()
