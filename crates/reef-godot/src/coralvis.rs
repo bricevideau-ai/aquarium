@@ -3,11 +3,14 @@
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
-use reef_core::coral::{Colony, Form, StonySpecies, BASE_THICK_M};
+use reef_core::coral::{self, Colony, Form, StonySpecies, BASE_THICK_M};
 use reef_core::coral_tubes;
 use reef_core::ReefWorld;
 use reef_procgen::large_polyp::{self, large_polyp_mesh};
-use reef_procgen::stony::{self, colony_mesh, polyp_mesh, ColonyShape, Look, Polyp, Stem};
+use reef_procgen::proc_mesh::ProcMesh;
+use reef_procgen::stony::{
+    self, colony_mesh, leader_mesh, polyp_mesh, ColonyShape, Look, Polyp, Stem,
+};
 use std::collections::BTreeMap;
 
 fn look(species: StonySpecies) -> &'static Look {
@@ -15,6 +18,10 @@ fn look(species: StonySpecies) -> &'static Look {
         StonySpecies::Stylophora => &stony::STYLOPHORA,
         StonySpecies::Seriatopora => &stony::SERIATOPORA,
         StonySpecies::Montipora => &stony::MONTIPORA,
+        StonySpecies::Staghorn => &stony::STAGHORN,
+        StonySpecies::Tenuis => &stony::TENUIS,
+        StonySpecies::Table => &stony::TABLE,
+        StonySpecies::Humilis => &stony::HUMILIS,
         StonySpecies::Caulastrea
         | StonySpecies::Torch
         | StonySpecies::Hammer
@@ -100,7 +107,8 @@ fn polyps(list: &[&Polyp], calice: f32, mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
     let v = |a: [f32; 3]| Vector3::new(a[0], a[1], a[2]);
     for (i, p) in list.iter().enumerate() {
         // Young polyps near the tips are smaller; the hood stands on the side of the tip
-        let r = calice * (0.90 + 0.2 * p.random) * (1.0 - 0.25 * p.tip);
+        let young = if p.leads { 0.0 } else { 0.25 * p.tip };
+        let r = calice * (0.90 + 0.2 * p.random) * (1.0 - young);
         let (up, hood) = (v(p.normal), v(p.up));
         let basis = Basis::from_cols(hood.cross(up) * r, up * r, -hood * r);
         mm.set_instance_transform(i as i32, Transform3D::new(basis, v(p.pos)));
@@ -210,7 +218,7 @@ pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
     let Some(world) = world else {
         return out;
     };
-    let mut details: BTreeMap<usize, [Gd<ArrayMesh>; 3]> = BTreeMap::new();
+    let mut details = BTreeMap::new();
     let tubes = world.corals.colonies.iter();
     let tubes = tubes.filter(|c| c.alive && c.traits().form == Form::Tubes);
     let pressed: Vec<Pressed> = tubes
@@ -227,51 +235,91 @@ pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
             })
         })
         .collect();
+    let field = &world.baked.field;
     for c in &world.corals.colonies {
-        let look = look(c.species);
-        let details = details.entry(c.species as usize).or_insert_with(|| {
-            [0, 1, 2].map(|detail| {
-                let mut mesh = ArrayMesh::new_gd();
-                crate::procvis::add_proc_surface(&mut mesh, &polyp_mesh(look, detail));
-                mesh
-            })
-        });
-        let field = &world.baked.field;
-        let (skin, heads) = colony_mesh(&shape(c), &|p| field.eval_rock_sdf(p));
-        let mut mesh = ArrayMesh::new_gd();
-        crate::procvis::add_proc_surface(&mut mesh, &skin);
-        let mut d = VarDictionary::new();
-        d.set("mesh", &mesh);
-        // Only the bare skeleton is left of a dead coral
+        let mut d = drawn(c, &|p| field.eval_rock_sdf(p), &mut details);
         if c.alive && c.traits().form == Form::Tubes {
             d.set("heads", &heads_of(c, &pressed));
             d.set("expansion", c.expansion(&world.flow));
-        } else if c.alive {
-            // In blocks of 3 cm, so that only the near ones need be drawn in full
-            let mut blocks: BTreeMap<[i32; 3], Vec<&Polyp>> = BTreeMap::new();
-            for p in &heads {
-                let at = p.pos.map(|v| (v / 0.03).floor() as i32);
-                blocks.entry(at).or_default().push(p);
-            }
-            let mut list = VarArray::new();
-            for heads in blocks.values() {
-                let each: VarArray = details
-                    .iter()
-                    .map(|mesh| polyps(heads, look.calice, mesh).to_variant())
-                    .collect();
-                list.push(&each.to_variant());
-            }
-            d.set("polyps", &list);
         }
-        d.set(
-            "anchor",
-            Vector3::new(c.anchor[0], c.anchor[1], c.anchor[2]),
-        );
-        d.set("species", c.species as i64);
-        d.set("form", c.form as i64);
-        d.set("symbionts", c.symbionts);
-        d.set("alive", c.alive);
         out.push(&d.to_variant());
     }
     out
+}
+
+/// A polyp from coarse to fine, and the leading one of a branch of *Acropora*.
+type Details = [Option<[Gd<ArrayMesh>; 3]>; 2];
+
+fn details(look: &Look) -> Details {
+    let mesh = |shape: &ProcMesh| {
+        let mut mesh = ArrayMesh::new_gd();
+        crate::procvis::add_proc_surface(&mut mesh, shape);
+        mesh
+    };
+    let leader = look
+        .tube
+        .map(|_| [0, 1, 2].map(|detail| mesh(&leader_mesh(look, detail).expect("it has a tube"))));
+    [
+        Some([0, 1, 2].map(|detail| mesh(&polyp_mesh(look, detail)))),
+        leader,
+    ]
+}
+
+/// All of a colony but large polyps, see [`colonies`].
+fn drawn(
+    c: &Colony,
+    rock: &(dyn Fn([f32; 3]) -> f32 + Sync),
+    known: &mut BTreeMap<usize, Details>,
+) -> VarDictionary {
+    let look = look(c.species);
+    let details = known
+        .entry(c.species as usize)
+        .or_insert_with(|| details(look));
+    let (skin, heads) = colony_mesh(&shape(c), rock);
+    let mut mesh = ArrayMesh::new_gd();
+    crate::procvis::add_proc_surface(&mut mesh, &skin);
+    let mut d = VarDictionary::new();
+    d.set("mesh", &mesh);
+    // Only the bare skeleton is left of a dead coral
+    if c.alive && c.traits().form != Form::Tubes {
+        // In blocks of 3 cm, so that only the near ones need be drawn in full
+        let mut blocks: BTreeMap<([i32; 3], bool), Vec<&Polyp>> = BTreeMap::new();
+        for p in &heads {
+            let at = p.pos.map(|v| (v / 0.03).floor() as i32);
+            blocks.entry((at, p.leads)).or_default().push(p);
+        }
+        let mut list = VarArray::new();
+        for ((_, leads), heads) in &blocks {
+            let calice = match look.tube {
+                Some(tube) if *leads => tube.leader,
+                _ => look.calice,
+            };
+            let each: VarArray = details[*leads as usize]
+                .iter()
+                .flatten()
+                .map(|mesh| polyps(heads, calice, mesh).to_variant())
+                .collect();
+            list.push(&each.to_variant());
+        }
+        d.set("polyps", &list);
+    }
+    d.set(
+        "anchor",
+        Vector3::new(c.anchor[0], c.anchor[1], c.anchor[2]),
+    );
+    d.set("species", c.species as i64);
+    d.set("form", c.form as i64);
+    d.set("symbionts", c.symbionts);
+    d.set("alive", c.alive);
+    d
+}
+
+/// A colony about `size_m` high, or a table 1.7 times as wide, on a flat rock, without a tank.
+pub fn sample(species: i64, size_m: f32, seed: i64) -> VarDictionary {
+    let Some(species) = StonySpecies::ALL.get(species as usize) else {
+        return VarDictionary::new();
+    };
+    let c = coral::sample(*species, size_m, seed as u64);
+    let foot = c.anchor[1];
+    drawn(&c, &|p| p[1] - foot, &mut BTreeMap::new())
 }

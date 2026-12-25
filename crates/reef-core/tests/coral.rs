@@ -324,6 +324,47 @@ fn montipora_grows_a_scroll_of_thin_plates() {
 }
 
 #[test]
+fn acropora_grow_as_fast_as_published_each_in_its_own_shape() {
+    // Rim of the colony, mm a year: 44 in staghorns and tables and 30 in cushions (used by a model of
+    // the Great Barrier Reef); staghorn branches 50 to 96. No rate was found for A. humilis
+    for (species, mm_year, tall) in [
+        (StonySpecies::Staghorn, 40.0..90.0, 0.35..0.80),
+        (StonySpecies::Tenuis, 22.0..40.0, 0.35..0.75),
+        (StonySpecies::Table, 30.0..56.0, 0.25..0.70),
+        (StonySpecies::Humilis, 10.0..30.0, 0.50..1.05),
+    ] {
+        let mut w = fast_world();
+        w.set_stony_coral(species, 1);
+        let young = w.corals.telemetry(species);
+        set(&mut w, SP_NO3, 0.02);
+        set(&mut w, SP_PO4, 0.0005);
+        stream(&mut w, 0.20);
+        live(&mut w, 180, 0.02);
+        let t = w.corals.telemetry(species);
+        let wider = 0.5 * (t.width_cm - young.width_cm) * 10.0 * 365.0 / 180.0;
+        println!("{species:?}: rim {wider} mm/year\n  {young:?}\n  {t:?}");
+        assert!(t.alive == 1 && t.condition > 0.7 && t.symbionts > 0.7);
+        assert!(mm_year.contains(&wider), "{species:?}: {wider} mm/year");
+        assert!(t.branches > young.branches);
+        let shape = t.height_cm / t.width_cm;
+        assert!(
+            tall.contains(&shape),
+            "{species:?}: {shape} as tall as wide"
+        );
+        // Light at the tips, filled up behind them
+        let c = &w.corals.colonies[0];
+        let dense = t.skeleton_g / c.volume_m3() / 1e6;
+        assert!((0.85..2.2).contains(&dense), "{species:?}: {dense} g/cm3");
+        // Branches end in the thin leading polyp and are thicker behind it, and none is a bulb
+        let full = c.traits().full_r.expect("they taper");
+        for b in c.branches.iter().filter(|b| b.growing) {
+            assert!(b.tip().radius < 0.55 * full);
+        }
+        assert!(c.nodes().all(|n| n.radius < 1.4 * full));
+    }
+}
+
+#[test]
 fn stony_corals_of_all_kinds_are_saved_and_taken_out() {
     // This small tank has no room for all at once
     for some in StonySpecies::ALL.chunks(4) {

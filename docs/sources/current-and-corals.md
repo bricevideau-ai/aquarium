@@ -14,6 +14,7 @@ Still water leaves a stagnant layer on the tissue, which slows the exchange of o
 | *Stylophora* | 67% | 10 to 30 | 50 | bleached colonies recover fast at 20 cm/s and hardly at 3 or less ([Nakamura et al. 2003][naka]); growth of *Pocillopora acuta* below | relative; the range follows both |
 | *Seriatopora* | 67% | 8 to 25 | 45 | reefs it was taken from: 10.3 on average, 56.6 at most ([Li et al. 2025][li]); "moderate to high" in tanks ([guide][birds]) | relative, hobby |
 | *Montipora* | 40% | 15 to 35 | 50 | growth of *M. capitata* below; "don't worry about having too much flow" ([CORAL Magazine 2018][caps]) | relative, hobby |
+| *Acropora*, all four | 67% | 12 to 35 | 55 | lime and metabolism of *A. formosa* in still water ([Dennison & Barnes 1988][denn]); "strong, random, and variable", but no constant jet ([guide][acro]) | still water: this species; the rest hobby, speeds assumed |
 | *Caulastrea* | 65% | 4 to 15 | 30 | "low to moderate" ([guide][gens]), "moderate" ([guide][fish]) | hobby; speeds assumed |
 | Torch, hammer, frogspawn | 58% | 6 to 25 | 40 | growth of *Galaxea*, of the same family, below; "moderate to high", changing ([Reef Builders 2024][rb24]) | relative; the strong end is hobby, its speed assumed |
 | *Xenia* | 100% | 2 to 15 | 30 | no effect of the current on growth or beat ([Hill et al. 2023][hill], given as 200 to 650 L/h, not as a speed); pulses less or stops in a strong one ([Capman][capm]) | this species; the strong end is hobby, its speed assumed |
@@ -61,6 +62,7 @@ A coral put in without choosing a spot, a new head and a loose piece all go wher
 [birds]: https://www.bulkreefsupply.com/content/post/birdsnest-coral-care-guide
 [caps]: https://coralmagazine.com/2018/09/07/hats-off-to-monti-caps
 [hill]: https://pmc.ncbi.nlm.nih.gov/articles/PMC10472534/
+[acro]: https://www.queencitycorals.com/acropora-coral-care-guide/
 [capm]: https://web.augsburg.edu/~capman/aquaria/SpeciesInfoFiles/soft_XeniaRedSea.html
 [ora]: https://www.orafarm.com/product/green-star-polyps
 [goem]: https://www.saltcorner.com/LMAM/ShowChapter.php?ChapterID=22

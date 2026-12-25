@@ -638,6 +638,7 @@ pub fn leather_mesh(
             tip: 0.0,
             light: m.uv2s[t[0] as usize][1],
             random: rng.next_f32(),
+            leads: false,
         });
     }
     let polyps = seats.polyps.iter().map(|p| {

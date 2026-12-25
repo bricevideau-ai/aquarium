@@ -1,5 +1,7 @@
 //! Stony corals of shallow Indo-Pacific reefs: *Stylophora pistillata* with its blunt branches, the
 //! needle coral *Seriatopora hystrix*, and *Montipora capricornis*, a rising whorl of thin plates. Of
+//! the brightest water, *Acropora* in four shapes ([`crate::coral_axial`]): the staghorn *A. muricata*, the
+//! cushion *A. tenuis*, the table *A. hyacinthus* and the fingers of *A. humilis*. Of
 //! calmer places, with large fleshy polyps on tubes of their own ([`crate::coral_tubes`]): the candy
 //! cane *Caulastrea furcata*, and what aquarists call *Euphyllia*, the torch *E. glabrescens*, the
 //! hammer *E. paraancora* and the frogspawn *E. paradivisa* (the last two now in *Fimbriaphyllia*).
@@ -58,6 +60,15 @@
 //!   2018);
 //! - fragments gain 6.4 mm in height in 160 days (fragmentation study, ResearchGate 329066373).
 //!
+//! Sources for *Acropora* (more in `docs/sources/acropora.md`):
+//! - *A. hyacinthus* lays down 87 ug/cm^2/h at 175 umol photons/m^2/s (Venn et al. 2019); *A.
+//!   tenuis* 0.45 umol/cm^2/h by day and 0.18 at night, and fixes 1.32 (Kurihara et al. 2018);
+//! - *A. millepora* fixes 1.73 umol/cm^2/h, 1.24 of it net (journal.pone.0149598);
+//! - tips of *A. muricata* gain up to 48 mm in half a year, at a bulk density of 0.88 (Anderson et
+//!   al. 2017); tables widen by 44 mm a year all around, cushions by 30 (table S1 of ReefMod-GBR);
+//! - *A. humilis*: branches 8 to 24 mm thick, axial corallites 3 to 7 mm wide (van der Meij &
+//!   Visser 2011).
+//!
 //! Constants marked "assumed" have no measurement behind them.
 
 use reef_kernels::chem::{
@@ -65,13 +76,15 @@ use reef_kernels::chem::{
 };
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
-use reef_procgen::BakedAquascape;
+use reef_procgen::config::{RockArchetype, RockPiece};
+use reef_procgen::{bake_aquascape, AquascapeField, BakedAquascape};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 use crate::chemistry::BulkChemState;
-use crate::config::PumpConfig;
+use crate::config::{PumpConfig, TankConfig};
+use crate::coral_axial::{self, Habit};
 use crate::coral_sheet::{self, Sheet};
 use crate::coral_tubes::{self, Calice};
 use crate::current::{speed_at, CurrentTaste};
@@ -188,6 +201,8 @@ pub struct Traits {
     /// How fast the crust that grips the rock spreads (m/s), and how far (m).
     pub base_spread: f32,
     pub base_max_m: f32,
+    /// Branches led by one polyp at the tip, see [`crate::coral_axial`]; `None`: tips fork.
+    pub habit: Option<Habit>,
     /// The current it likes, see [`crate::current`].
     pub current: CurrentTaste,
     /// The calices and polyps on its tubes, if it has any.
@@ -238,6 +253,7 @@ const STYLOPHORA: Traits = Traits {
         harsh: 0.50,
     },
     calice: None,
+    habit: None,
 };
 
 /// *Seriatopora hystrix*; sources at the top of this file.
@@ -281,6 +297,7 @@ const SERIATOPORA: Traits = Traits {
         harsh: 0.45,
     },
     calice: None,
+    habit: None,
 };
 
 /// *Montipora capricornis*; sources at the top of this file.
@@ -322,6 +339,7 @@ const MONTIPORA: Traits = Traits {
         harsh: 0.50,
     },
     calice: None,
+    habit: None,
 };
 
 /// *Caulastrea furcata*; sources at the top of this file.
@@ -373,6 +391,7 @@ const CAULASTREA: Traits = Traits {
         crown_m: 0.006,
         opaque: 1.0,
     }),
+    habit: None,
 };
 
 /// What the three *Euphyllia* share; sources at the top of this file. Per polyp measured on *E.
@@ -418,6 +437,7 @@ const EUPHYLLIA: Traits = Traits {
         harsh: 0.40,
     },
     calice: None,
+    habit: None,
 };
 
 /// The torch, *Euphyllia glabrescens*: long tentacles that end in a round knob.
@@ -464,6 +484,165 @@ const FROGSPAWN: Traits = Traits {
     ..EUPHYLLIA
 };
 
+/// What the *Acropora* share; sources at the top of this file.
+const ACROPORA: Traits = Traits {
+    name: "",
+    form: Form::Branching,
+    // By day as measured on *A. hyacinthus*; day against night as in *A. tenuis*
+    calc_dark: 0.37 * UMOL_CM2_H,
+    calc_light: 0.87 * UMOL_CM2_H,
+    par_ref: 175.0,
+    // Between the two that were measured
+    pmax: 1.50 * UMOL_CM2_H,
+    resp: 0.35 * UMOL_CM2_H,
+    // At home in bright water; kept at 200 to 350 umol/m^2/s
+    ik_range: [80.0, 350.0],
+    // Assumed: thin tissue, as in *Seriatopora*
+    tissue: Cnp {
+        c: 0.80,
+        n: 0.80 / 8.5,
+        p: 0.80 / 200.0,
+    },
+    // Among the first to bleach (assumed half a degree)
+    hot_c: 29.5,
+    cold_c: 20.0,
+    // Bulk density of branch tips of *A. muricata*; older parts fill up, see [`MOST_FILLED`]
+    skeleton_g_m3: 0.88e6,
+    tip_share: 0.45,
+    tip_max: 0.046 * M_YEAR,
+    tip_r: 0.0012,
+    full_r: Some(0.0030),
+    step_m: 0.0025,
+    gap_m: 0.0030,
+    // Its tips do not fork
+    fork: 0.0,
+    fork_every_m: [1.0, 1.0],
+    side_branches: 0.0,
+    // Assumed
+    base_spread: 0.015 * M_YEAR,
+    base_max_m: 0.025,
+    // Metabolism of *A. formosa* in still water; the rest is hobby: strong and changing
+    current: CurrentTaste {
+        still: 0.67,
+        best: [0.12, 0.35],
+        harsh: 0.55,
+    },
+    calice: None,
+    habit: None,
+};
+
+/// The staghorn, *Acropora muricata* (once *A. formosa*): long branches with room between them.
+const STAGHORN: Traits = Traits {
+    name: "Staghorn",
+    // Up to 48 mm in half a year
+    tip_max: 0.096 * M_YEAR,
+    tip_r: 0.0015,
+    full_r: Some(0.0046),
+    step_m: 0.0030,
+    gap_m: 0.0080,
+    habit: Some(Habit {
+        limbs: 4,
+        stem_m: 0.010,
+        climb: 0.75,
+        hold: 0.05,
+        upright: 0.05,
+        limb_every_m: 0.040,
+        branchlet_every_m: 0.030,
+        twig_every_m: 0.040,
+        bud_angle: 0.95,
+        branchlet_m: [0.012, 0.040],
+        branchlet_pace: 0.6,
+        one_layer: false,
+        crooked: 0.16,
+    }),
+    ..ACROPORA
+};
+
+/// *Acropora tenuis*: a cushion of slender upright branchlets.
+const TENUIS: Traits = Traits {
+    name: "Tenuis",
+    // This species
+    calc_dark: 0.18 * UMOL_CM2_H,
+    calc_light: 0.45 * UMOL_CM2_H,
+    par_ref: 370.0,
+    pmax: 1.32 * UMOL_CM2_H,
+    resp: 0.30 * UMOL_CM2_H,
+    tip_max: 0.035 * M_YEAR,
+    tip_r: 0.0011,
+    full_r: Some(0.0028),
+    gap_m: 0.0032,
+    habit: Some(Habit {
+        limbs: 7,
+        stem_m: 0.008,
+        climb: 0.60,
+        hold: 0.08,
+        upright: 0.10,
+        limb_every_m: 0.020,
+        branchlet_every_m: 0.009,
+        twig_every_m: 0.016,
+        bud_angle: 0.85,
+        branchlet_m: [0.012, 0.030],
+        branchlet_pace: 0.8,
+        one_layer: false,
+        crooked: 0.14,
+    }),
+    ..ACROPORA
+};
+
+/// *Acropora hyacinthus*: a table on a short stalk, a lawn of branchlets on top.
+const TABLE: Traits = Traits {
+    name: "Table Acropora",
+    tip_r: 0.0013,
+    full_r: Some(0.0032),
+    step_m: 0.0032,
+    gap_m: 0.0022,
+    habit: Some(Habit {
+        limbs: 8,
+        stem_m: 0.020,
+        climb: 0.12,
+        hold: 0.30,
+        upright: 0.35,
+        limb_every_m: 0.008,
+        branchlet_every_m: 0.0080,
+        twig_every_m: 0.022,
+        bud_angle: 0.95,
+        branchlet_m: [0.011, 0.019],
+        branchlet_pace: 0.6,
+        one_layer: true,
+        crooked: 0.10,
+    }),
+    ..ACROPORA
+};
+
+/// *Acropora humilis*: a cluster of thick fingers from a broad foot.
+const HUMILIS: Traits = Traits {
+    name: "Humilis",
+    // Assumed: the slowest of the four
+    tip_max: 0.025 * M_YEAR,
+    tip_r: 0.0025,
+    // Branches 8 to 24 mm thick, axial corallites 3 to 7
+    full_r: Some(0.0062),
+    step_m: 0.0030,
+    gap_m: 0.0055,
+    base_max_m: 0.032,
+    habit: Some(Habit {
+        limbs: 6,
+        stem_m: 0.006,
+        climb: 0.85,
+        hold: 0.05,
+        upright: 0.16,
+        limb_every_m: 0.045,
+        branchlet_every_m: 0.030,
+        twig_every_m: 1.0,
+        bud_angle: 0.75,
+        branchlet_m: [0.025, 0.055],
+        branchlet_pace: 0.9,
+        one_layer: false,
+        crooked: 0.09,
+    }),
+    ..ACROPORA
+};
+
 /// The stony corals. Append new ones: saves hold the number.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StonySpecies {
@@ -475,10 +654,14 @@ pub enum StonySpecies {
     Torch,
     Hammer,
     Frogspawn,
+    Staghorn,
+    Tenuis,
+    Table,
+    Humilis,
 }
 
 impl StonySpecies {
-    pub const ALL: [StonySpecies; 7] = [
+    pub const ALL: [StonySpecies; 11] = [
         StonySpecies::Stylophora,
         StonySpecies::Seriatopora,
         StonySpecies::Montipora,
@@ -486,6 +669,10 @@ impl StonySpecies {
         StonySpecies::Torch,
         StonySpecies::Hammer,
         StonySpecies::Frogspawn,
+        StonySpecies::Staghorn,
+        StonySpecies::Tenuis,
+        StonySpecies::Table,
+        StonySpecies::Humilis,
     ];
 
     pub const fn traits(self) -> &'static Traits {
@@ -497,6 +684,10 @@ impl StonySpecies {
             StonySpecies::Torch => &TORCH,
             StonySpecies::Hammer => &HAMMER,
             StonySpecies::Frogspawn => &FROGSPAWN,
+            StonySpecies::Staghorn => &STAGHORN,
+            StonySpecies::Tenuis => &TENUIS,
+            StonySpecies::Table => &TABLE,
+            StonySpecies::Humilis => &HUMILIS,
         }
     }
 }
@@ -512,6 +703,10 @@ pub struct CoralConfig {
     pub torch: usize,
     pub hammer: usize,
     pub frogspawn: usize,
+    pub staghorn: usize,
+    pub tenuis: usize,
+    pub table_acropora: usize,
+    pub humilis: usize,
     /// Height of the branching fragments that are put in; plates are half as wide again (m).
     pub fragment_m: f32,
 }
@@ -526,6 +721,10 @@ impl CoralConfig {
             StonySpecies::Torch => &mut self.torch,
             StonySpecies::Hammer => &mut self.hammer,
             StonySpecies::Frogspawn => &mut self.frogspawn,
+            StonySpecies::Staghorn => &mut self.staghorn,
+            StonySpecies::Tenuis => &mut self.tenuis,
+            StonySpecies::Table => &mut self.table_acropora,
+            StonySpecies::Humilis => &mut self.humilis,
         }
     }
 }
@@ -540,6 +739,10 @@ impl Default for CoralConfig {
             torch: 0,
             hammer: 0,
             frogspawn: 0,
+            staghorn: 0,
+            tenuis: 0,
+            table_acropora: 0,
+            humilis: 0,
             fragment_m: 0.035,
         }
     }
@@ -877,7 +1080,8 @@ impl CoralState {
                 self.colonies.iter().all(|c| c.seed != seed)
             })
             .expect("a free seed");
-        let mut c = self.fragment(species, site, k, fragment_m, baked, seed);
+        let height_m = fragment_m.clamp(0.015, 0.08);
+        let mut c = self.fragment(species, site, k, height_m, baked, seed);
         c.form = form.unwrap_or(c.form) % 4;
         self.imported.add(c.tissue);
         self.colonies.push(c);
@@ -1479,35 +1683,81 @@ impl CoralState {
             calcification: 0.0,
             rng: hash_u32(seed ^ 0x6d2b_79f5),
         };
-        let height_m = height_m.clamp(0.015, 0.08);
         let mut all: Vec<Colony> = self.colonies.clone();
         all.push(young);
-        let last = all.len() - 1;
-        if t.form == Form::Plating {
-            coral_sheet::plant(&mut all, last, 1.5 * height_m, baked);
-        }
-        if t.form == Form::Tubes {
-            coral_tubes::plant(&mut all, last, height_m, baked);
-        }
-        for _ in 0..2000 {
-            let b = &all[last].branches;
-            if t.form != Form::Branching
-                || all[last].size_m()[0] >= height_m
-                || !b.iter().any(|b| b.growing)
-            {
-                break;
-            }
-            // A fifth of a millimetre at a time on every tip, thickening the rest in proportion
-            let tips = b.iter().filter(|b| b.growing).count() as f32;
-            let volume = tips * 0.0002 * PI * t.tip_r * t.tip_r / t.tip_share;
-            grow(&mut all, last, volume, 0.0002 / t.tip_max, baked);
-        }
+        grow_up(&mut all, height_m, baked);
         let mut c = all.pop().expect("just added");
         c.tissue = t.tissue.scaled(c.area_m2() as f64);
         let volume = c.volume_m3();
         c.imported_mol = (volume * t.skeleton_g_m3 / CACO3_G) as f64;
         c
     }
+}
+
+/// Let the last of the colonies, a bare stub, grow to `height_m` by the same rules as in the tank.
+fn grow_up(all: &mut [Colony], height_m: f32, baked: &BakedAquascape) {
+    let last = all.len() - 1;
+    let t = all[last].traits();
+    if t.form == Form::Plating {
+        coral_sheet::plant(all, last, 1.5 * height_m, baked);
+    }
+    if t.form == Form::Tubes {
+        coral_tubes::plant(all, last, height_m, baked);
+    }
+    if let Some(habit) = &t.habit {
+        coral_axial::plant(all, last, habit);
+    }
+    // A table hardly rises: it counts by its width
+    let reached = |c: &Colony| {
+        let [height, width] = c.size_m();
+        if t.habit.is_some() {
+            height.max(0.6 * width)
+        } else {
+            height
+        }
+    };
+    for _ in 0..2000 {
+        let b = &all[last].branches;
+        if t.form != Form::Branching
+            || reached(&all[last]) >= height_m
+            || !b.iter().any(|b| b.growing)
+        {
+            break;
+        }
+        // A fifth of a millimetre at a time on every tip, thickening the rest in proportion
+        let tips = b.iter().filter(|b| b.growing).count() as f32;
+        let volume = tips * 0.0002 * PI * t.tip_r * t.tip_r / t.tip_share;
+        grow(all, last, volume, 0.0002 / t.tip_max, baked);
+    }
+}
+
+/// A colony of `size_m` on a low rock, for a gallery.
+pub fn sample(species: StonySpecies, size_m: f32, seed: u64) -> Colony {
+    let tank = TankConfig::default();
+    let d = tank.dimensions;
+    let mut rocks = tank.aquascape.clone();
+    rocks.pieces = vec![RockPiece {
+        id: 0,
+        seed: 1,
+        archetype: RockArchetype::Shelf,
+        position: [0.5 * d.length_x, 0.13, 0.5 * d.depth_z],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [0.10, 0.04, 0.10],
+        cavity_strength: 0.0,
+        strata_bias: 0.0,
+        cluster_id: 0,
+    }];
+    let field = AquascapeField::from_config(d, tank.bed.clone(), &rocks);
+    let baked = bake_aquascape(field);
+    let p = &baked.patches;
+    let aside = |i: usize| (p.pos_x[i] - 0.5 * d.length_x).hypot(p.pos_z[i] - 0.5 * d.depth_z);
+    let site = (0..p.len())
+        .filter(|&i| {
+            PatchMaterial::from_u8(p.material[i]) == PatchMaterial::LiveRock && aside(i) < 0.03
+        })
+        .max_by(|&a, &b| p.pos_y[a].total_cmp(&p.pos_y[b]))
+        .expect("the top of the rock");
+    CoralState::default().fragment(species, site, 0, size_m, &baked, seed)
 }
 
 /// Widen the crust on the rock out of `volume` (m^3); returns what is left of it.
@@ -1524,6 +1774,10 @@ pub(crate) fn widen_base(c: &mut Colony, volume: f32, dt_s: f32) -> f32 {
 
 /// How much thicker a needle is for each metre back from its point.
 const TAPER: f32 = 0.13;
+
+/// The skeleton of *Acropora* is light at the tips and fills up behind them, until it is this dense on
+/// the whole (`g/m^3`, assumed; solid aragonite has 2.93e6).
+const MOST_FILLED: f32 = 2.0e6;
 
 /// How far it is from the end of each branch to the last point that grows out of it (m).
 fn beyond(branches: &[Branch]) -> Vec<f32> {
@@ -1548,13 +1802,18 @@ fn grow(colonies: &mut [Colony], k: usize, volume: f32, dt_s: f32, baked: &Baked
         return;
     }
     let t = c.traits();
+    let filled = c.skeleton_g() / c.volume_m3().max(1e-12);
     let mut thicken = widen_base(c, (1.0 - t.tip_share) * volume, dt_s);
 
     // Tips in the light lengthen fastest
     let share: Vec<f32> = c
         .branches
         .iter()
-        .map(|b| if b.growing { b.tip().open } else { 0.0 })
+        .map(|b| match &t.habit {
+            _ if !b.growing => 0.0,
+            Some(habit) => b.tip().open * coral_axial::pace(habit, b),
+            None => b.tip().open,
+        })
         .collect();
     let sum: f32 = share.iter().sum();
     let mut moved: Vec<usize> = Vec::new();
@@ -1565,7 +1824,8 @@ fn grow(colonies: &mut [Colony], k: usize, volume: f32, dt_s: f32, baked: &Baked
         }
         let r = b.tip().radius;
         let face = PI * r * r;
-        let longer = (t.tip_share * volume * share[i] / sum / face).min(t.tip_max * dt_s);
+        let fastest = t.tip_max * t.habit.map_or(1.0, |h| coral_axial::pace(&h, b));
+        let longer = (t.tip_share * volume * share[i] / sum / face).min(fastest * dt_s);
         used += longer * face;
         let dir = b.dir;
         let tip = b.nodes.last_mut().expect("nodes");
@@ -1618,7 +1878,11 @@ fn grow(colonies: &mut [Colony], k: usize, volume: f32, dt_s: f32, baked: &Baked
             PI * l * (w[0].radius * g[0] + w[1].radius * g[1])
         })
         .sum();
-    let dr = thicken / side.max(1e-8);
+    let mut dr = thicken / side.max(1e-8);
+    if t.habit.is_some() && filled < MOST_FILLED {
+        // Branches of *Acropora* keep their shape; what is left over fills the pores further back
+        dr = dr.min(TAPER * t.tip_max * dt_s);
+    }
     for (q, g) in c
         .branches
         .iter_mut()
@@ -1632,7 +1896,10 @@ fn grow(colonies: &mut [Colony], k: usize, volume: f32, dt_s: f32, baked: &Baked
         let b = &colonies[k].branches[i];
         let n = b.nodes.len();
         if dist(b.nodes[n - 2].pos, b.nodes[n - 1].pos) >= t.step_m {
-            advance_tip(colonies, k, i, baked);
+            match &t.habit {
+                Some(habit) => coral_axial::advance_tip(colonies, k, i, habit, baked),
+                None => advance_tip(colonies, k, i, baked),
+            }
         }
     }
 }
@@ -1822,6 +2089,6 @@ pub(crate) fn young_branch(
     }
 }
 
-fn lerp(range: [f32; 2], t: f32) -> f32 {
+pub(crate) fn lerp(range: [f32; 2], t: f32) -> f32 {
     range[0] + (range[1] - range[0]) * t
 }
