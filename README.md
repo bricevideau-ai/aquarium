@@ -85,6 +85,16 @@ The simulation's flow cache now also keeps turbulent kinetic energy (velocity va
 
 The fields are global shader uniforms (`water_velocity`, `water_surface`, `water_caustics`, see `water_common.gdshaderinc`) so future corals, algae and animals can sample the live flow. Compute shaders need importing: open the project in the editor once, or run `godot --headless --import --path godot`. `--flow-refine N` overrides the lattice; `--water-warmup S` runs S seconds of water before a `--screenshot`; `REEF_WATER_DEBUG=/tmp/prefix` also dumps slices of the fields.
 
+#### Filming the tank
+
+```bash
+godot --path godot --fixed-fps 30 --resolution 1280x720 -- --load tank.reef --film out.mp4 --film-seconds 10
+```
+
+films the viewer as it runs, without its panel, then quits (`godot/scripts/tank_film.gd`). `--fixed-fps` gives every picture the same share of a second, however long it takes to draw, so the water, corals and animals move in the film as fast as in the live viewer, also on a computer that is far too slow for that. All of the viewer's options work: `--view` places the camera and `--film-to`, with the same six numbers, makes it glide to another view; `--days 0.17` lets the tank run on a few hours first, for another time of day. `--film-settle S` is how long the tank lives before the first picture (20 s). The pictures are kept in `out.mp4.frames`; [ffmpeg](https://ffmpeg.org) makes the film of them and must be in the `PATH`.
+
+A script that directs the animals can use the same class; see the top of `tank_film.gd`. It should leave the viewer's `_process` on: whatever a new species needs to move is then in the film without another line.
+
 #### Cutting through the reef
 
 **Cut Through Reef** in the HUD takes away the front, back, left or right of the tank up to a vertical plane; **Cut depth** moves the plane. The cut shows the solid rock and the sand below it in the chosen sand view, read from the simulation's sand cells and blended between them (`crates/reef-godot/src/section.rs`; the shaders drop the removed part with `section_cut.gdshaderinc`). From the command line: `--cut front,0.5` (side, depth 0-1), for example with `--bed 4` for H2S. Porewater H2S is drawn on a logarithmic scale, 0.01 to 10 mg/L. Time since surfaced is only recorded at the glass, so that view is grey on the cut.
