@@ -1,8 +1,7 @@
-//! Fishes. The first is the firefish, *Nemateleotris magnifica*, a dartfish of up to 9 cm from
-//! Indo-Pacific reefs that is often kept in small tanks.
+//! Fishes: the firefish, a dartfish of up to 9 cm that is often kept in small tanks, and two tangs.
 //!
-//! By day it hovers over its hole and eats what drifts by; at night it lies in the hole. Food
-//! passes through the gut; the fish absorbs what it needs, breathes out carbon, excretes the
+//! By day a firefish hovers over its hole and eats what drifts by; at night it lies in the hole.
+//! Tangs roam the reef and graze the films on rock and glass, nori and seaweed. Food passes through the gut; the fish absorbs what it needs, breathes out carbon, excretes the
 //! nitrogen and phosphorus it does not build in, and drops the rest over the ground below. It grows
 //! all its life, ever more slowly, and one that finds too little gets thin and dies.
 //!
@@ -12,20 +11,22 @@
 //! Carbon, nitrogen and phosphorus are followed exactly ([`FishState::total`]).
 //!
 //! Sources: size, mass from length, diet and life in pairs, FishBase; metabolism of reef fishes at
-//! rest and its dependence on mass and temperature, Barneche et al. 2014 (Ecol. Lett. 17, 1067).
+//! rest and its dependence on mass and temperature, Barneche et al. 2014 (Ecol. Lett. 17, 1067);
+//! `docs/sources/firefish.md` and `docs/sources/reef-fishes.md` have them all.
 //! Constants marked "assumed" have no measurement of this species behind them.
 
+use reef_kernels::ecology::{ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
-use reef_procgen::fish;
-use reef_procgen::fish_rig::{place, seen_from, Drive};
+use reef_procgen::fish_rig::{place, seen_from, Drive, Shape};
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
 use crate::chemistry::BulkChemState;
-use crate::ecology::{leave_waste, EcologyState};
-use crate::fish_swim::{Chart, Motion, Sea, Station, Swimmer, Territory};
+use crate::ecology::{leave_waste, EcologyState, FILM_G_M2};
+use crate::fish_swim::{Chart, Habit, Motion, Sea, Shelter, Station, Swimmer, Territory};
 use crate::flow::FlowFieldCache;
+use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
 use crate::matter::{Body, Cnp, Makeup, Surroundings};
 use crate::random::roll;
@@ -34,9 +35,6 @@ use crate::shrimp_swim::Water;
 
 type V3 = [f32; 3];
 
-/// Fresh mass (g) = `MASS_A * L^MASS_B`, L in cm from the snout to the end of the tail.
-const MASS_A: f32 = 0.00389;
-const MASS_B: f32 = 3.12;
 /// Tissue: carbon per fresh mass (`mol/g`), molar C:N and, with the bones, C:P (assumed, usual for
 /// small fishes).
 const SOFT_C: f32 = 0.0095;
@@ -52,21 +50,16 @@ const RESP_EXP: f32 = 0.76;
 const RESP_EV: f32 = 0.589;
 const ACTIVE: f32 = 1.35;
 const RESP_STARVED: f32 = 0.5;
-/// Most it eats per day (g dry at 1 g fresh, with the same exponent) and how long food stays in the
-/// gut (days, assumed).
-const RATION: f32 = 0.045;
+/// How long food stays in the gut (days, assumed).
 const GUT_DAYS: f32 = 0.2;
-/// Share of its food that it digests (assumed; usual for flesh and prepared food).
-const DIGEST: f64 = 0.80;
-/// Share of the food drifting in the tank that a hungry 6 cm fish snaps up per day of full light
-/// (assumed: it sees and takes a crumb within an hour or so).
-const CATCH_PER_DAY: f32 = 24.0;
+/// Rock and glass that a grazer of 10 cm can go over per day (m2), and the share of the diatoms and
+/// turf that it takes off with its bites (assumed).
+const GRAZED_M2: f32 = 0.6;
+const BITTEN: [f32; 2] = [0.5, 0.8];
 
 /// Tissue relative to a normal fish of its length: the most it stores, and where it dies (assumed).
 const FULL: f32 = 1.2;
 const STARVED: f32 = 0.5;
-/// Growth in length: share of the way to its full size per year when well fed (assumed).
-const GROWTH_PER_YEAR: f32 = 1.2;
 
 /// Parasites and slime come back within about this time (days); how often a cleaner picks them off,
 /// what it leaves, and the share of the tissue that it takes as slime (assumed).
@@ -81,6 +74,10 @@ const DROP_M: f32 = 0.14;
 pub enum FishSpecies {
     /// Firefish, *Nemateleotris magnifica*.
     Firefish,
+    /// Yellow tang, *Zebrasoma flavescens*.
+    YellowTang,
+    /// Purple tang, *Zebrasoma xanthurum*.
+    PurpleTang,
 }
 
 /// Everything that tells one species from another.
@@ -90,22 +87,81 @@ pub struct FishTraits {
     /// Length (m) from the snout to the end of the tail: when bought, and at most.
     pub stock_m: f32,
     pub max_m: f32,
-    /// How many this tank can hold. Firefish live in pairs and fight others of their kind.
+    /// Most of them that the tank takes in. Firefish live in pairs and fight others of their kind,
+    /// and so do tangs.
     pub most: usize,
+    /// Fresh mass (g) = `a * L^b`, L in cm from the snout to the end of the tail.
+    pub mass: [f32; 2],
+    /// Growth in length: share of the way to its full size per year when well fed (assumed).
+    pub growth_per_year: f32,
+    /// Most it eats per day (g dry at 1 g fresh, with the exponent of its respiration; assumed).
+    ration: f32,
+    /// Share of its food that it digests (assumed; usual for flesh and prepared food, or algae).
+    digest: f64,
+    /// Share of the food drifting in the tank that a hungry one of 6 cm snaps up per day of full
+    /// light (assumed: a firefish sees and takes a crumb within an hour or so).
+    catch_per_day: f32,
+    /// It grazes films, nori and seaweed.
+    grazes: bool,
+    pub shape: Shape,
+    pub(crate) habit: Habit,
 }
 
+const FIREFISH: FishTraits = FishTraits {
+    name: "Firefish",
+    stock_m: 0.060,
+    max_m: 0.090,
+    most: 2,
+    mass: [0.00389, 3.12],
+    growth_per_year: 1.2,
+    ration: 0.045,
+    digest: 0.80,
+    catch_per_day: 24.0,
+    grazes: false,
+    shape: Shape::Firefish,
+    habit: Habit::FIREFISH,
+};
+
+const YELLOW_TANG: FishTraits = FishTraits {
+    name: "Yellow tang",
+    stock_m: 0.100,
+    max_m: 0.200,
+    most: 1,
+    mass: [0.0195, 2.98],
+    growth_per_year: 0.5,
+    ration: 0.070,
+    digest: 0.55,
+    catch_per_day: 12.0,
+    grazes: true,
+    shape: Shape::YellowTang,
+    habit: Habit::TANG,
+};
+
+const PURPLE_TANG: FishTraits = FishTraits {
+    name: "Purple tang",
+    max_m: 0.220,
+    shape: Shape::PurpleTang,
+    ..YELLOW_TANG
+};
+
 impl FishSpecies {
-    pub const ALL: [Self; 1] = [Self::Firefish];
+    pub const ALL: [Self; 3] = [Self::Firefish, Self::YellowTang, Self::PurpleTang];
 
     pub const fn traits(self) -> &'static FishTraits {
         match self {
-            Self::Firefish => &FishTraits {
-                name: "Firefish",
-                stock_m: 0.060,
-                max_m: 0.090,
-                most: 2,
-            },
+            Self::Firefish => &FIREFISH,
+            Self::YellowTang => &YELLOW_TANG,
+            Self::PurpleTang => &PURPLE_TANG,
         }
+    }
+
+    fn fresh_mass_g(self, length_m: f32) -> f32 {
+        let [a, b] = self.traits().mass;
+        a * (length_m * 100.0).powf(b)
+    }
+
+    fn soft_c_mol(self, length_m: f32) -> f32 {
+        self.fresh_mass_g(length_m) * SOFT_C
     }
 }
 
@@ -134,12 +190,12 @@ pub struct Fish {
 
 impl Fish {
     pub fn fresh_g(&self) -> f32 {
-        fresh_mass_g(self.length_m) * self.condition()
+        self.species.fresh_mass_g(self.length_m) * self.condition()
     }
 
     /// Tissue relative to a normal fish of this length.
     pub fn condition(&self) -> f32 {
-        self.soft.c as f32 / soft_c_mol(self.length_m)
+        self.soft.c as f32 / self.species.soft_c_mol(self.length_m)
     }
 
     fn matter(&self) -> Cnp {
@@ -153,7 +209,7 @@ impl Fish {
     fn room_g(&self, mol_c_per_g: f32) -> f32 {
         let held = (self.gut.c + self.waste.c) as f32 / mol_c_per_g;
         let wants = ((FULL - self.condition()) / 0.1).clamp(0.1, 1.0);
-        let ration = RATION * fresh_mass_g(self.length_m).powf(RESP_EXP);
+        let ration = self.species.traits().ration * self.species.fresh_mass_g(self.length_m).powf(RESP_EXP);
         (ration * GUT_DAYS * wants - held).max(0.0)
     }
 
@@ -164,6 +220,7 @@ impl Fish {
     /// How the viewer's rig is to hold it.
     pub fn drive(&self) -> Drive {
         Drive {
+            shape: self.species.traits().shape,
             pos: self.pos,
             nose: self.nose,
             lean: self.motion.lean,
@@ -179,7 +236,7 @@ impl Fish {
     /// from the skin, and the way towards the snout.
     pub(crate) fn holdfast(&self, s: f32, side: f32) -> (V3, V3, V3) {
         let d = self.drive();
-        let (p, n) = fish::flank(s, side);
+        let (p, n) = d.shape.flank(s, side);
         let at = place(&d, p);
         let out = place(&d, std::array::from_fn(|k| p[k] + n[k]));
         let normal = std::array::from_fn(|k| (out[k] - at[k]) / d.length_m);
@@ -195,14 +252,6 @@ impl Fish {
     pub fn asks(&self) -> Option<u32> {
         self.motion.asks()
     }
-}
-
-fn fresh_mass_g(length_m: f32) -> f32 {
-    MASS_A * (length_m * 100.0).powf(MASS_B)
-}
-
-fn soft_c_mol(length_m: f32) -> f32 {
-    fresh_mass_g(length_m) * SOFT_C
 }
 
 /// Numbers of one species.
@@ -236,11 +285,39 @@ pub struct FishState {
     pub exported: Cnp,
     pub eaten: Cnp,
     pub returned: Cnp,
-    tally: [Tally; 1],
+    /// In the order of [`FishSpecies::ALL`]; a save from before a species existed has fewer.
+    tally: Vec<Tally>,
     next_id: u32,
     /// Derived from the geometry and the corals; empty until needed.
     #[serde(skip)]
     chart: Chart,
+}
+
+/// As it was written up to version 21 of `.reef`, with the firefish alone.
+#[derive(Deserialize)]
+pub(crate) struct FishStateV21 {
+    fishes: Vec<Fish>,
+    imported: Cnp,
+    exported: Cnp,
+    eaten: Cnp,
+    returned: Cnp,
+    tally: [Tally; 1],
+    next_id: u32,
+}
+
+impl From<FishStateV21> for FishState {
+    fn from(old: FishStateV21) -> Self {
+        Self {
+            fishes: old.fishes,
+            imported: old.imported,
+            exported: old.exported,
+            eaten: old.eaten,
+            returned: old.returned,
+            tally: old.tally.to_vec(),
+            next_id: old.next_id,
+            chart: Chart::default(),
+        }
+    }
 }
 
 /// The parts of the tank a fish lives on and gives back to.
@@ -248,6 +325,7 @@ pub struct Waters<'a> {
     pub baked: &'a BakedAquascape,
     pub chem: &'a BulkChemState,
     pub temp_c: &'a [f32],
+    pub light: &'a LightFieldCache,
     pub ecology: &'a mut EcologyState,
     pub macroalga: &'a mut MacroalgaState,
     pub shrimps: &'a mut ShrimpState,
@@ -265,10 +343,7 @@ impl FishState {
         for (i, &homeless) in homeless.iter().enumerate() {
             let f = &self.fishes[i];
             if homeless {
-                let others = self.fishes.iter().filter(|o| o.id != f.id);
-                let kin = others.map(|o| o.home.hole).next();
-                let room = f.species.traits().max_m;
-                if let Some(home) = Territory::find(baked, flow, &self.chart, room, kin, f.rng) {
+                if let Some(home) = self.home_for(f.species, f.length_m, f.id, f.rng, baked, flow) {
                     self.fishes[i].home = home;
                 }
             }
@@ -276,6 +351,40 @@ impl FishState {
             f.motion = Motion::default();
             f.pos = f.home.places.first().copied().unwrap_or(f.home.mouth);
         }
+    }
+
+    /// A shelter and places for a fish of this species and length, near its kin where that matters.
+    fn home_for(
+        &self,
+        species: FishSpecies,
+        length_m: f32,
+        id: u32,
+        rng: u32,
+        baked: &BakedAquascape,
+        flow: &FlowFieldCache,
+    ) -> Option<Territory> {
+        let t = species.traits();
+        let kin = self
+            .fishes
+            .iter()
+            .find(|o| o.species == species && o.id != id);
+        let kin = kin.map(|o| o.home.hole);
+        // A hole has to do for the grown fish
+        let room = match t.habit.shelter {
+            Shelter::Hole => t.max_m,
+            Shelter::Crevice => length_m,
+        };
+        let others = self.fishes.iter().filter(|o| o.id != id);
+        let taken: Vec<V3> = others.map(|o| o.home.hole).collect();
+        Territory::settle(&t.habit, baked, flow, &self.chart, room, kin, &taken, rng)
+    }
+
+    fn tally(&mut self, species: FishSpecies) -> &mut Tally {
+        let k = species as usize;
+        if self.tally.len() <= k {
+            self.tally.resize(k + 1, Tally::default());
+        }
+        &mut self.tally[k]
     }
 
     pub fn count(&self, species: FishSpecies) -> usize {
@@ -304,13 +413,10 @@ impl FishState {
             let rng = hash_u32(seed as u32 ^ self.next_id.wrapping_mul(0x4f1b_bcdd));
             let spread = (rng >> 8) as f32 / (1u32 << 24) as f32;
             let length_m = species.traits().stock_m * (0.95 + 0.10 * spread);
-            let kin = self.fishes.iter().find(|f| f.species == species);
-            let kin = kin.map(|f| f.home.hole);
-            let room = species.traits().max_m;
-            let Some(home) = Territory::find(baked, flow, &self.chart, room, kin, rng) else {
+            let Some(home) = self.home_for(species, length_m, self.next_id, rng, baked, flow) else {
                 break;
             };
-            let soft = MAKEUP.tissue(soft_c_mol(length_m) as f64);
+            let soft = MAKEUP.tissue(species.soft_c_mol(length_m) as f64);
             self.imported.add(soft);
             self.fishes.push(Fish {
                 id: self.next_id,
@@ -342,7 +448,8 @@ impl FishState {
     pub fn telemetry(&self, species: FishSpecies) -> FishTelemetry {
         let of_kind = || self.fishes.iter().filter(|f| f.species == species);
         let largest = of_kind().max_by(|a, b| a.length_m.total_cmp(&b.length_m));
-        let t = self.tally[species as usize];
+        let t = self.tally.get(species as usize).copied();
+        let t = t.unwrap_or_default();
         FishTelemetry {
             alive: of_kind().count(),
             length_mm: largest.map_or(0.0, |f| f.length_m * 1000.0),
@@ -375,14 +482,12 @@ impl FishState {
         }
         self.chart = Chart::draw(baked, balls());
         for i in 0..self.fishes.len() {
-            if self.fishes[i].home.is_open(baked, &self.chart) {
+            let f = &self.fishes[i];
+            let habit = &f.species.traits().habit;
+            if f.home.is_open(habit, f.length_m, baked, &self.chart) {
                 continue;
             }
-            let f = &self.fishes[i];
-            let others = self.fishes.iter().filter(|o| o.id != f.id);
-            let kin = others.map(|o| o.home.hole).next();
-            let room = f.species.traits().max_m;
-            let found = Territory::find(baked, flow, &self.chart, room, kin, f.rng);
+            let found = self.home_for(f.species, f.length_m, f.id, f.rng, baked, flow);
             // With no other hole left it stays with the old one
             if let Some(home) = found {
                 self.fishes[i].home = home;
@@ -404,6 +509,9 @@ impl FishState {
                 f.pos = if day { f.home.places[0] } else { f.home.hole };
                 f.nose = f.home.out;
             }
+            if f.species.traits().grazes {
+                self.graze(f, tank, light_mult, days);
+            }
             self.feed(f, tank, light_mult, days);
             self.metabolize(f, tank, days, flux);
             self.be_cleaned(f, tank, light_mult, days);
@@ -411,10 +519,10 @@ impl FishState {
         fishes.retain(|f| {
             let alive = f.condition() > STARVED;
             if !alive {
-                self.tally[f.species as usize].starved += 1;
+                self.tally(f.species).starved += 1;
                 let below = ground_below(tank.baked, f.pos, 0.5);
                 tank.shrimps
-                    .lay_out_fish(f.matter(), f.length_m, below, f.nose, tank.baked);
+                    .lay_out_fish(f.species, f.matter(), f.length_m, below, f.nose, tank.baked);
                 self.returned.add(f.matter());
             }
             alive
@@ -428,14 +536,89 @@ impl FishState {
         let size = (f.length_m / 0.06).powi(2);
         let mol = tank.ecology.detritus_params;
         let drifting = &mut tank.ecology.suspended_detritus_g;
-        let caught = 1.0 - (-CATCH_PER_DAY * sight * size * days).exp();
+        let caught = 1.0 - (-f.species.traits().catch_per_day * sight * size * days).exp();
         let g = (*drifting * caught).min(f.room_g(mol.mol_c_per_g));
         *drifting -= g;
-        let m = Cnp::of_food(g, &mol);
+        self.swallow(f, Cnp::of_food(g, &mol), g);
+    }
+
+    fn swallow(&mut self, f: &mut Fish, m: Cnp, dry_g: f32) {
+        let digest = f.species.traits().digest;
         self.eaten.add(m);
-        self.tally[f.species as usize].eaten_g += g as f64;
-        f.gut.add(m.scaled(DIGEST));
-        f.waste.add(m.scaled(1.0 - DIGEST));
+        self.tally(f.species).eaten_g += dry_g as f64;
+        f.gut.add(m.scaled(digest));
+        f.waste.add(m.scaled(1.0 - digest));
+    }
+
+    /// Nori first, then the diatoms and turf on all rock and glass it can get its mouth to, and then
+    /// seaweed.
+    fn graze(&mut self, f: &mut Fish, tank: &mut Waters, light_mult: f32, days: f32) {
+        let sight = (light_mult / 0.3).clamp(0.0, 1.0);
+        let mol = tank.ecology.detritus_params;
+        let mut room = f.room_g(mol.mol_c_per_g);
+        if sight * room <= 0.0 {
+            return;
+        }
+        let nori = &mut tank.ecology.life.nori_g;
+        let g = (*nori * (1.0 - (-24.0 * sight * days).exp())).min(room);
+        *nori -= g;
+        room -= g;
+        self.swallow(f, Cnp::of_food(g, &mol), g);
+
+        let p = &tank.baked.patches;
+        let n = p.len();
+        let films = [ALGAE_DIATOM, ALGAE_TURF];
+        let within = |i: &usize| {
+            let (at, up) = (
+                [p.pos_x[*i], p.pos_y[*i], p.pos_z[*i]],
+                [p.norm_x[*i], p.norm_y[*i], p.norm_z[*i]],
+            );
+            PatchMaterial::from_u8(p.material[*i]) != PatchMaterial::SandTop
+                && self.chart.mouth_reaches(at, up)
+        };
+        let pasture: Vec<usize> = (0..n).filter(within).collect();
+        let area: f32 = pasture.iter().map(|&i| p.area_m2[i]).sum();
+        let gone_over = GRAZED_M2 * (f.length_m / 0.10).powi(2) * sight * days;
+        let part = 1.0 - (-gone_over / area.max(1e-6)).exp();
+        let e = &mut *tank.ecology;
+        let offered: f32 = pasture
+            .iter()
+            .map(|&i| {
+                let film = |a: usize| {
+                    e.algae_cover[films[a] * n + i] * BITTEN[a] * FILM_G_M2[films[a]]
+                };
+                part * p.area_m2[i] * (film(0) + film(1))
+            })
+            .sum();
+        let share = part * (room / offered.max(1e-12)).min(1.0);
+        let mut food = Cnp::default();
+        let mut dry = 0.0;
+        for &i in &pasture {
+            for (a, bitten) in films.into_iter().zip(BITTEN) {
+                let cover = &mut e.algae_cover[a * n + i];
+                let off = *cover * bitten * share;
+                *cover -= off;
+                let g = (off * FILM_G_M2[a] * p.area_m2[i]) as f64;
+                dry += g;
+                // Films are built with 70% of the detritus N and P content (see `ecology`)
+                food.add(Cnp {
+                    c: g * mol.mol_c_per_g as f64,
+                    n: g * 0.7 * mol.mol_n_per_g as f64,
+                    p: g * 0.7 * mol.mol_p_per_g as f64,
+                });
+            }
+            e.refresh_cover_sums(i);
+        }
+        room -= dry as f32;
+        self.swallow(f, food, dry as f32);
+
+        // Tough fronds only when it is still hungry, a bite here and there
+        let tank_mid = [0.5 * tank.baked.field.tank.length_x, 0.0, 0.0];
+        let bite = 0.5 * room.max(0.0) * (1.0 - (-24.0 * sight * days).exp());
+        let got = tank
+            .macroalga
+            .browse(tank_mid, 10.0, bite, tank.baked, tank.light);
+        self.swallow(f, got, got.c as f32 / mol.mol_c_per_g);
     }
 
     /// Digest, breathe, grow, excrete and defecate.
@@ -444,7 +627,7 @@ impl FishState {
         let cell = open_cell(tank.chem, [x, y, z], tank.baked, f.home.mouth);
         let passed = 1.0 - (-(days / GUT_DAYS) as f64).exp();
         let fed = ((f.condition() - STARVED) / (1.0 - STARVED)).clamp(0.0, 1.0);
-        let resp = (resting_mol_c_day(fresh_mass_g(f.length_m), tank.temp_c[cell])
+        let resp = (resting_mol_c_day(f.species.fresh_mass_g(f.length_m), tank.temp_c[cell])
             * ACTIVE
             * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
             * days) as f64;
@@ -454,7 +637,7 @@ impl FishState {
             waste: &mut f.waste,
             makeup: MAKEUP,
         };
-        let full = FULL as f64 * soft_c_mol(f.length_m) as f64;
+        let full = FULL as f64 * f.species.soft_c_mol(f.length_m) as f64;
         let (out, feces) = body.digest(passed, resp, full);
         let mut water = Surroundings {
             flux,
@@ -466,9 +649,16 @@ impl FishState {
         // A well-filled fish gets longer
         let filled = ((f.condition() - 1.0) / 0.05).clamp(0.0, 1.0);
         let left = (f.species.traits().max_m - f.length_m).max(0.0);
-        f.length_m += left * (1.0 - (-GROWTH_PER_YEAR / 365.0 * days * filled).exp());
+        f.length_m += left * (1.0 - (-f.species.traits().growth_per_year / 365.0 * days * filled).exp());
 
-        let spot = f.home.places[0];
+        // A roaming fish leaves them anywhere
+        let spot = match f.species.traits().habit.shelter {
+            Shelter::Hole => f.home.places[0],
+            Shelter::Crevice => {
+                let (n, any) = (f.home.places.len(), f.random());
+                f.home.places[((any * n as f32) as usize).min(n - 1)]
+            }
+        };
         let near = 0.3 + 0.7 * f.random();
         let turn = std::f32::consts::TAU * f.random();
         let at = [
@@ -493,7 +683,7 @@ impl FishState {
             f.soft.add(slime.scaled(-1.0));
             self.returned.add(slime);
             f.itch *= ITCH_LEFT;
-            self.tally[f.species as usize].cleanings += 1;
+            self.tally(f.species).cleanings += 1;
         }
     }
 
@@ -517,6 +707,9 @@ impl FishState {
         for i in 0..self.fishes.len() {
             let others = self.fishes.iter().filter(|o| o.id != self.fishes[i].id);
             let taken: Vec<u32> = others.filter_map(|o| o.motion.host()).collect();
+            // The one that has been here longer goes first
+            let others = self.fishes.iter().filter(|o| o.id < self.fishes[i].id);
+            let others: Vec<_> = others.map(|o| (o.pos, o.length_m)).collect();
             let sea = Sea {
                 baked,
                 flow,
@@ -527,12 +720,14 @@ impl FishState {
                 cleaners,
                 taken: &taken,
                 water,
+                others: &others,
             };
             let f = &mut self.fishes[i];
             let mut me = Swimmer {
                 id: f.id,
                 length_m: f.length_m,
                 itch: f.itch,
+                habit: &f.species.traits().habit,
                 home: &f.home,
                 pos: &mut f.pos,
                 nose: &mut f.nose,

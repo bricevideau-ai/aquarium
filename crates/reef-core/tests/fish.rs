@@ -7,6 +7,7 @@ use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::{
     FishSpecies, FlowSolveOptions, LightSolveOptions, ReefWorld, ShrimpSpecies, TankConfig,
 };
+use reef_kernels::ecology::ALGAE_TURF;
 use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_O2, SP_TAN};
 
 /// A tank with only firefish and cleaner shrimps.
@@ -15,7 +16,7 @@ fn tank(firefish: usize, cleaners: usize) -> ReefWorld {
     cfg.cleanup_crew.trochus_count = 0;
     cfg.cleanup_crew.cerith_count = 0;
     cfg.cleanup_crew.shrimps = [cleaners, 0, 0];
-    cfg.cleanup_crew.fishes = [firefish];
+    cfg.cleanup_crew.fishes[FishSpecies::Firefish as usize] = firefish;
     ReefWorld::build(
         cfg,
         FlowSolveOptions {
@@ -33,6 +34,14 @@ fn tank(firefish: usize, cleaners: usize) -> ReefWorld {
     )
 }
 
+fn tangs(yellow: usize, purple: usize, nori_g: f32) -> ReefWorld {
+    let mut w = tank(0, 0);
+    w.set_fishes(FishSpecies::YellowTang, yellow);
+    w.set_fishes(FishSpecies::PurpleTang, purple);
+    w.set_daily_nori_grams(nori_g);
+    w
+}
+
 /// Step only the fishes, hour by hour, with `drifting` g of food in the water; returns what they
 /// gave to the water (mol per species).
 fn keep(w: &mut ReefWorld, days: usize, drifting: f32) -> Vec<f64> {
@@ -46,6 +55,7 @@ fn keep(w: &mut ReefWorld, days: usize, drifting: f32) -> Vec<f64> {
             baked: &w.baked,
             chem: &w.bulk_chem,
             temp_c: &w.thermal.temp_c,
+            light: &w.light,
             ecology: &mut w.ecology,
             macroalga: &mut w.macroalga,
             shrimps: &mut w.shrimps,
@@ -102,7 +112,7 @@ fn a_fish_without_food_starves_within_weeks_and_lies_there() {
     assert!(w.fishes.fishes.is_empty());
     assert_eq!(w.telemetry().fishes[0].starved, 1);
     assert_eq!(w.shrimps.remains.len(), 1);
-    assert_eq!(w.shrimps.remains[0].of, RemainsOf::Fish);
+    assert_eq!(w.shrimps.remains[0].of, RemainsOf::Fish(FishSpecies::Firefish));
     assert!(w.shrimps.remains[0].food.c > 1e-3);
     assert_balanced(&w);
 }
@@ -248,4 +258,84 @@ fn a_pair_does_not_crowd_one_cleaner() {
         });
     }
     assert!(asked > 0, "neither went");
+}
+
+#[test]
+fn tangs_graze_the_glass_and_starve_without_more() {
+    let mut w = tangs(1, 0, 0.0);
+    let mass = w.fishes.fishes[0].fresh_g();
+    assert!((14.0..24.0).contains(&mass), "{mass} g");
+    let n = w.baked.patches.len();
+    let turf = |w: &ReefWorld| -> f32 {
+        let area = &w.baked.patches.area_m2;
+        let cover = &w.ecology.algae_cover[ALGAE_TURF * n..][..n];
+        cover.iter().zip(area).map(|(c, a)| c * a).sum()
+    };
+    w.ecology.algae_cover[ALGAE_TURF * n..][..n].fill(0.3);
+    let before = turf(&w);
+    keep(&mut w, 3, 0.0);
+    let after = turf(&w);
+    assert!(after < 0.8 * before, "{before} to {after} m2");
+    // Some of it grows where no mouth reaches
+    assert!(after > 0.03 * before);
+    assert!(w.telemetry().fishes[FishSpecies::YellowTang as usize].eaten_g > 0.3);
+    assert_balanced(&w);
+    keep(&mut w, 90, 0.0);
+    assert!(w.fishes.fishes.is_empty(), "lives on nothing");
+    let dead = w.shrimps.remains[0].of.fish();
+    assert_eq!(dead, Some(FishSpecies::YellowTang));
+    assert_balanced(&w);
+}
+
+#[test]
+fn nori_keeps_a_tang() {
+    let mut w = tangs(1, 0, 0.0);
+    let was = w.fishes.fishes[0].length_m;
+    for _ in 0..40 {
+        w.ecology.life.nori_g = 0.5;
+        keep(&mut w, 1, 0.0);
+    }
+    let f = &w.fishes.fishes[0];
+    assert!((0.95..1.25).contains(&f.condition()), "{}", f.condition());
+    assert!(f.length_m > was);
+    assert_balanced(&w);
+}
+
+#[test]
+fn tangs_roam_the_reef_and_pick_at_it() {
+    let mut w = tangs(1, 1, 0.0);
+    assert_eq!(w.fishes.fishes.len(), 2);
+    w.sim_time_s = 5.0 * 3600.0;
+    swim(&mut w, 5, |_| {});
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    let (mut bites, mut near, mut tight) = (0, 0, 0);
+    let mut open = false;
+    let mut steps = 0;
+    swim(&mut w, 240, |w| {
+        steps += 1;
+        let [a, b] = &w.fishes.fishes[..] else {
+            panic!("one is gone")
+        };
+        near += (gap(a.pos, b.pos) < 0.03) as usize;
+        for k in 0..3 {
+            lo[k] = lo[k].min(a.pos[k]);
+            hi[k] = hi[k].max(a.pos[k]);
+        }
+        let snout: [f32; 3] = std::array::from_fn(|k| a.pos[k] + 0.4 * a.length_m * a.nose[k]);
+        let gape = a.drive().gape > 0.5;
+        bites += (gape && !open) as usize;
+        open = gape;
+        tight += (w.baked.field.eval_rock_sdf(snout) < -0.004) as usize;
+    });
+    assert!(hi[0] - lo[0] > 0.25, "stays between {lo:?} and {hi:?}");
+    assert!((20..400).contains(&bites), "{bites} bites in four minutes");
+    assert!(near < steps / 50, "{near} of {steps} steps in each other");
+    assert!(tight < steps / 50, "{tight} of {steps} steps with the snout in the rock");
+
+    // At night both lie in their crevices
+    w.sim_time_s = 16.0 * 3600.0;
+    swim(&mut w, 90, |_| {});
+    for f in &w.fishes.fishes {
+        assert!(f.motion.in_hole(), "awake at {:?}, {:?}", f.pos, f.home);
+    }
 }

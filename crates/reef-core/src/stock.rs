@@ -38,7 +38,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 28] = [
+pub const STOCK: [Entry; 30] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -262,6 +262,22 @@ pub const STOCK: [Entry; 28] = [
         label: "Firefish",
         tip: "Nemateleotris magnifica, put in 6 cm long. Hovers over its hole by day, facing the current, and snaps at\ndrifting food; sleeps in the hole. Lives in pairs: two at most. Needs food every day: 0.04 g keeps one,\na pair needs 0.1 g. Visits a cleaner shrimp, if there is one.",
         most: FishSpecies::Firefish.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::YellowTang),
+        arg: "yellow-tang",
+        help: "Yellow tang (*Zebrasoma flavescens*, 10 cm long at first), for a large tank",
+        label: "Yellow tang",
+        tip: "Zebrasoma flavescens, put in 10 cm long; it grows to 20 cm. Roams the reef all day and grazes films, nori\nand seaweed off rock and glass; sleeps in a crevice. It eats more than the films of a small tank give:\nfeed it nori, some 0.3 g a day. A real one needs a tank of 300 litres or more.",
+        most: FishSpecies::YellowTang.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::PurpleTang),
+        arg: "purple-tang",
+        help: "Purple tang (*Zebrasoma xanthurum*, 10 cm long at first), for a large tank",
+        label: "Purple tang",
+        tip: "Zebrasoma xanthurum, from the Red Sea, put in 10 cm long; it grows to 22 cm. Lives like the yellow tang\nand eats as much. A real one needs a tank of 300 litres or more.",
+        most: FishSpecies::PurpleTang.traits().most,
     },
 ];
 

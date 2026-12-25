@@ -90,7 +90,7 @@ pub fn pelvic_joints(right: bool) -> [V3; 2] {
 }
 
 /// Smooth curve through `at` (cubic Hermite).
-fn profile(s: f32, at: &[(f32, f32)]) -> f32 {
+pub(crate) fn profile(s: f32, at: &[(f32, f32)]) -> f32 {
     let k = at
         .iter()
         .rposition(|p| p.0 <= s)
@@ -196,7 +196,7 @@ fn spine_bones(s: f32, jaw: f32) -> [f32; 4] {
     }
 }
 
-fn bones(a: usize, b: usize, w: f32, jaw: f32) -> [f32; 4] {
+pub(crate) fn bones(a: usize, b: usize, w: f32, jaw: f32) -> [f32; 4] {
     [a as f32 / 255.0, b as f32 / 255.0, w, jaw]
 }
 
@@ -304,7 +304,7 @@ fn eyes(m: &mut ProcMesh) {
 
 /// A fin: `cols` lines from base to edge with `rows` steps each. `at(u, h)` gives the point, its
 /// bones and the second value of `uv2s`.
-fn fin(
+pub(crate) fn fin(
     m: &mut ProcMesh,
     part: u32,
     cols: usize,

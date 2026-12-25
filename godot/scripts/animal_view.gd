@@ -13,7 +13,8 @@ var _shrimp_mesh: Mesh
 var _shrimp_shaders: Array[Shader] = []
 # Fishes, dead ones too: one mesh each (body, fins), moved by its own bones
 var _fishes: Array[MeshInstance3D] = []
-var _fish_mesh: Mesh
+## By shape, made when first needed
+var _fish_meshes: Dictionary = {}
 var _controller: ReefController
 
 func _init(controller: ReefController, most_cucumbers: int) -> void:
@@ -44,7 +45,6 @@ func _init(controller: ReefController, most_cucumbers: int) -> void:
 		add_child(body)
 		_cucumbers.append(body)
 
-	_fish_mesh = ReefController.build_fish_mesh()
 	_shrimp_mesh = ReefController.build_shrimp_mesh()
 	_shrimp_shaders = [load("res://shaders/shrimp.gdshader"), load("res://shaders/shrimp_shed.gdshader")]
 
@@ -103,17 +103,29 @@ func place_shrimps(delta: float, light_now: float) -> void:
 		mat.set_shader_parameter("dead", minf(0.4 + pose["age"], 1.0) if pose["state"] == 2 else 0.0)
 		mat.set_shader_parameter("light_intensity", light_now)
 
+## Shader of the body (`surface` 0) or fins (1) of a fish: the firefish (shape 0) has its own.
+static func fish_shader(shape: int, surface: int) -> Shader:
+	var kind := "fish" if shape == 0 else "reef_fish"
+	return load("res://shaders/%s%s.gdshader" % [kind, "" if surface == 0 else "_fins"])
+
+func _dress_fish(body: MeshInstance3D, shape: int) -> void:
+	if body.get_meta("shape", -1) == shape:
+		return
+	body.set_meta("shape", shape)
+	if not _fish_meshes.has(shape):
+		_fish_meshes[shape] = ReefController.build_fish_mesh(shape)
+	body.mesh = _fish_meshes[shape]
+	for k in 2:
+		var mat := ShaderMaterial.new()
+		mat.shader = fish_shader(shape, k)
+		body.set_surface_override_material(k, mat)
+
 ## Move the fishes on by `delta` seconds.
 func place_fishes(delta: float) -> void:
 	var poses: Array = _controller.fish_poses(delta)
 	while _fishes.size() < poses.size():
 		var fresh := MeshInstance3D.new()
 		fresh.name = "Fish%d" % _fishes.size()
-		fresh.mesh = _fish_mesh
-		for k in 2:
-			var mat := ShaderMaterial.new()
-			mat.shader = load("res://shaders/fish.gdshader" if k == 0 else "res://shaders/fish_fins.gdshader")
-			fresh.set_surface_override_material(k, mat)
 		add_child(fresh)
 		_fishes.append(fresh)
 	for i in _fishes.size():
@@ -122,6 +134,7 @@ func place_fishes(delta: float) -> void:
 		if not body.visible:
 			continue
 		var pose: Dictionary = poses[i]
+		_dress_fish(body, pose["species"])
 		# Its bones place it, not the node; the box also sorts its clear fins among the water and glass
 		var at: Vector4 = pose["bones"][1]
 		var reach: float = pose["body_length"]

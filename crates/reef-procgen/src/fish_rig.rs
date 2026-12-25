@@ -1,11 +1,13 @@
-//! Moves the mesh of [`crate::fish`]: a hovering firefish holds its place with its pectoral fins and
+//! Moves the meshes of [`crate::fish`] and [`crate::fish_plan`]. A hovering firefish holds its place with its pectoral fins and
 //! ripples along the long fins, beats its tail when it swims, folds its fins when it darts, and
-//! flicks its white pennant.
+//! flicks its white pennant. The other fishes go by the same bones, each with its own [`Gait`]: tangs
+//! row with their pectoral fins and beat the tail only in a hurry.
 
 use crate::fish::{
-    pectoral_joints, pelvic_joints, pennant, spine_joint, BONES, PECTORAL_BONES, PELVIC_BONES,
-    PENNANT, PENNANT_BONES, SPINE,
+    self, pectoral_joints, pelvic_joints, pennant, spine_joint, BONES, FRONT, PECTORAL_BONES,
+    PELVIC_BONES, PENNANT, PENNANT_BONES, SPINE,
 };
+use crate::fish_plan::{Plan, PURPLE_TANG, YELLOW_TANG};
 use crate::proc_mesh::{
     add, cross, dot, length, lerp, mat_mul, mat_vec, normalize, rot_x, rot_y, rot_z, scale3,
     smoothstep, sub,
@@ -15,17 +17,131 @@ use std::f32::consts::{PI, TAU};
 
 type V3 = [f32; 3];
 
-/// Distance covered per beat of the tail, in body lengths (0.6 to 0.8 is usual for fishes).
-const STRIDE: f32 = 0.65;
-/// Strokes of the pectoral fins of a hovering fish and breaths per second (by eye from films).
-const SCULLS_PER_S: f32 = 2.4;
+/// Breaths per second (by eye from films).
 const BREATHS_PER_S: f32 = 1.6;
 /// One flick of the pennant takes this long (s, by eye).
 const FLICK_S: f32 = 0.26;
 
+/// Whose body it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shape {
+    #[default]
+    Firefish,
+    YellowTang,
+    PurpleTang,
+}
+
+/// How a species swims.
+#[derive(Clone, Copy, Debug)]
+struct Gait {
+    /// Distance covered per beat of the tail, in body lengths (0.6 to 0.8 is usual for fishes).
+    stride: f32,
+    /// Speeds (body lengths per second) between which the tail takes over from the pectoral fins.
+    tail_from: [f32; 2],
+    /// How far each link bends when hovering and when swimming, and how much more the hind ones do.
+    wave: [f32; 2],
+    behind: i32,
+    /// Strokes of the pectoral fins per second when hovering, and how much more often at speed.
+    sculls_per_s: f32,
+    hurry: f32,
+    /// How far they swing (1 as a firefish does), and whether both go together (0) or by turns.
+    row: f32,
+    turns: f32,
+    /// Swing of the head against the tail when hovering and when swimming (rad).
+    wag: [f32; 2],
+    /// The hind part of a hovering fish hangs by this much (rad per link).
+    hang: f32,
+}
+
+const FIREFISH_GAIT: Gait = Gait {
+    stride: 0.65,
+    tail_from: [0.15, 1.6],
+    wave: [0.016, 0.34],
+    behind: 2,
+    sculls_per_s: 2.4,
+    hurry: 0.0,
+    row: 1.0,
+    turns: 0.55,
+    wag: [0.012, 0.085],
+    hang: 1.0,
+};
+
+/// Tangs keep the deep body stiff and swing only its hind end.
+const TANG_GAIT: Gait = Gait {
+    stride: 0.75,
+    tail_from: [0.8, 2.6],
+    wave: [0.006, 0.30],
+    behind: 5,
+    sculls_per_s: 1.7,
+    hurry: 0.9,
+    row: 1.55,
+    turns: 0.5,
+    wag: [0.010, 0.050],
+    hang: 0.0,
+};
+
+impl Shape {
+    pub const ALL: [Self; 3] = [Self::Firefish, Self::YellowTang, Self::PurpleTang];
+
+    /// Its outlines; the firefish has functions of its own.
+    pub fn plan(self) -> Option<&'static Plan> {
+        match self {
+            Self::Firefish => None,
+            Self::YellowTang => Some(&YELLOW_TANG),
+            Self::PurpleTang => Some(&PURPLE_TANG),
+        }
+    }
+
+    fn gait(self) -> &'static Gait {
+        match self {
+            Self::Firefish => &FIREFISH_GAIT,
+            Self::YellowTang | Self::PurpleTang => &TANG_GAIT,
+        }
+    }
+
+    fn joint(self, k: usize) -> V3 {
+        match self.plan() {
+            Some(p) => [0.0, 0.0, FRONT - (p.neck + p.link * (k as f32 - 1.0))],
+            None => spine_joint(k),
+        }
+    }
+
+    fn pectoral(self, right: bool) -> [V3; 2] {
+        match self.plan() {
+            Some(p) => p.paired_joints(&p.pectoral, right),
+            None => pectoral_joints(right),
+        }
+    }
+
+    fn pelvic(self, right: bool) -> [V3; 2] {
+        match self.plan() {
+            Some(p) => p.paired_joints(&p.pelvic, right),
+            None => pelvic_joints(right),
+        }
+    }
+
+    /// Distance (in body lengths) from the skin of a straight fish to `p`.
+    pub fn body_distance(self, p: V3) -> f32 {
+        match self.plan() {
+            Some(plan) => plan.body_distance(p),
+            None => fish::body_distance(p),
+        }
+    }
+
+    /// A place on its flank `s` from the snout, on its right side (+1) or left (-1), and the way out
+    /// from the skin.
+    pub fn flank(self, s: f32, side: f32) -> (V3, V3) {
+        match self.plan() {
+            Some(plan) => plan.flank(s, side),
+            None => fish::flank(s, side),
+        }
+    }
+}
+
 /// What the animal is doing.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Drive {
+    pub shape: Shape,
     /// Its middle, the way its snout points, and how far it leans over to its right side (rad).
     pub pos: V3,
     pub nose: V3,
@@ -57,6 +173,8 @@ pub struct Pose {
 
 pub struct Rig {
     pub time: f32,
+    /// Phase of the pectoral fins of a fish that rows faster the faster it swims.
+    row: f32,
     known: bool,
     last_pos: V3,
     last_nose: V3,
@@ -93,6 +211,7 @@ impl Rig {
     pub fn new(seed: u32) -> Self {
         Self {
             time: (seed.wrapping_mul(2_654_435_761) >> 16) as f32 * 0.01,
+            row: 0.0,
             known: false,
             last_pos: [0.0; 3],
             last_nose: [0.0, 0.0, 1.0],
@@ -112,6 +231,7 @@ impl Rig {
     /// Move on by `dt` seconds.
     pub fn advance(&mut self, d: &Drive, dt: f32) -> Pose {
         let len = d.length_m;
+        let gait = d.shape.gait();
         let stand = frame(d.nose, d.lean);
         if !self.known || length(sub(d.pos, self.last_pos)) > 1.5 * len {
             self.known = true;
@@ -135,9 +255,10 @@ impl Rig {
             for k in 1..SPINE {
                 self.turn[k] = lerp(self.turn[k], self.turn[k - 1], soft(60.0));
             }
-            let beats = (self.speed / STRIDE).clamp(0.9, 11.0);
+            let beats = (self.speed / gait.stride).clamp(0.9, 11.0);
+            self.row = (self.row + TAU * gait.hurry * self.speed.min(3.0) * dt) % (8.0 * TAU);
             self.beat = (self.beat + TAU * beats * dt) % (4.0 * TAU);
-            self.ripple = (self.ripple + TAU * lerp(1.5, 3.0, self.cruise()) * dt) % (8.0 * TAU);
+            self.ripple = (self.ripple + TAU * lerp(1.5, 3.0, self.cruise(gait)) * dt) % (8.0 * TAU);
             self.fins = lerp(
                 self.fins,
                 d.fins * (1.0 - 0.85 * smoothstep(2.0, 5.0, self.speed)),
@@ -150,7 +271,7 @@ impl Rig {
             }
             for k in 0..PENNANT {
                 let push =
-                    -0.10 * self.yaw - 0.05 * (self.beat - 0.5 * k as f32).sin() * self.cruise();
+                    -0.10 * self.yaw - 0.05 * (self.beat - 0.5 * k as f32).sin() * self.cruise(gait);
                 let idle = 0.05 * (self.time * 0.9 - 0.7 * k as f32).sin();
                 self.sway[k] = lerp(
                     self.sway[k],
@@ -165,18 +286,19 @@ impl Rig {
     }
 
     /// 0 when it hovers, 1 when it swims with its tail.
-    fn cruise(&self) -> f32 {
-        smoothstep(0.15, 1.6, self.speed)
+    fn cruise(&self, gait: &Gait) -> f32 {
+        smoothstep(gait.tail_from[0], gait.tail_from[1], self.speed)
     }
 
     fn pose(&self, d: &Drive, stand: M3) -> Pose {
         let len = d.length_m;
         let t = self.time;
-        let cruise = self.cruise();
+        let gait = d.shape.gait();
+        let cruise = self.cruise(gait);
         let hover = 1.0 - cruise;
         let live = if d.dead { 0.0 } else { 1.0 };
         // The head swings a little against the tail
-        let wag = live * lerp(0.012, 0.085, cruise) * (self.beat + 0.6).sin();
+        let wag = live * lerp(gait.wag[0], gait.wag[1], cruise) * (self.beat + 0.6).sin();
         let body = Bone {
             turn: mat_mul(stand, rot_y(wag)),
             shift: d.pos,
@@ -185,12 +307,14 @@ impl Rig {
         for k in 1..SPINE {
             let far = k as f32 / (SPINE - 1) as f32;
             // A wave runs down the back, growing towards the tail
-            let wave = lerp(0.016, 0.34, cruise) * (0.25 + 0.95 * far * far);
+            let stiff = (0.5 * gait.behind as f32 - 1.0).min(1.0);
+            let wave = lerp(gait.wave[0], gait.wave[1], cruise)
+                * (0.25 * (1.0 - stiff) + 0.95 * far.powi(gait.behind));
             let swim = wave * (self.beat - 0.50 * k as f32).sin();
             let lazy = 0.018 * hover * far * (t * 0.53 - 0.25 * k as f32).sin();
             let turn = (-0.035 * self.turn[k]).clamp(-0.16, 0.16);
             // The hind part hangs a little in a hovering fish
-            let hang = -hover * (0.020 + 0.006 * (t * 0.41).sin())
+            let hang = -hover * gait.hang * (0.020 + 0.006 * (t * 0.41).sin())
                 + (0.010 * self.pitch).clamp(-0.05, 0.05);
             let (side, down) = if d.dead {
                 (0.0, -0.010)
@@ -198,7 +322,7 @@ impl Rig {
                 (swim + lazy + turn, hang)
             };
             let r = mat_mul(rot_y(side), rot_x(down));
-            out[k] = out[k - 1].bent(r, spine_joint(k), len);
+            out[k] = out[k - 1].bent(r, d.shape.joint(k), len);
         }
 
         // The pennant: laid back when it folds its fins, down and up again in a flick
@@ -224,12 +348,14 @@ impl Rig {
             let right = i == 0;
             let side = if right { 1.0 } else { -1.0 };
             // They scull by turns; pressed to the body at speed
-            let phase = TAU * SCULLS_PER_S * t + if right { 0.0 } else { 0.55 * TAU };
-            let work = live * (0.35 + 0.65 * hover);
+            let phase = TAU * gait.sculls_per_s * t
+                + self.row
+                + if right { 0.0 } else { gait.turns * TAU };
+            let work = live * gait.row * (0.35 + 0.65 * hover);
             let open = lerp(-0.22, 0.50, self.fins) + work * 0.42 * phase.sin();
             let twist = work * 0.40 * (phase + 1.4).sin();
             let bow = work * 0.42 * (phase - 0.9).sin();
-            let joints = pectoral_joints(right);
+            let joints = d.shape.pectoral(right);
             // `+y` turns the right fin's tip inwards
             let a = out[0].bent(
                 mat_mul(rot_y(-side * open), rot_z(side * twist)),
@@ -242,7 +368,7 @@ impl Rig {
 
             let own = t * 0.8 + 1.9 * i as f32;
             let down = lerp(0.68, 0.0, self.fins) + 0.06 * own.sin() * live + 0.12 * cruise;
-            let joints = pelvic_joints(right);
+            let joints = d.shape.pelvic(right);
             let spread = side * (0.10 * self.fins + 0.03 * (own * 1.3).sin() * live);
             let a = out[0].bent(mat_mul(rot_z(spread), rot_x(down)), joints[0], len);
             let b = a.bent(

@@ -6,7 +6,6 @@ use godot::classes::ArrayMesh;
 use godot::prelude::*;
 use reef_core::shrimp::{RemainsOf, Shrimp};
 use reef_core::{ReefWorld, ShrimpSpecies};
-use reef_procgen::fish::body_distance;
 use reef_procgen::fish_rig::seen_from;
 use reef_procgen::shrimp_rig::{Drive, Rig};
 
@@ -86,7 +85,7 @@ impl Troupe {
             let client = client.map(|f| f.drive());
             let underfoot = |p| match &client {
                 Some(d) => {
-                    let skin = body_distance(seen_from(d, p)) * d.length_m;
+                    let skin = d.shape.body_distance(seen_from(d, p)) * d.length_m;
                     skin.min(ground(p))
                 }
                 None => ground(p),
@@ -128,7 +127,7 @@ impl Troupe {
             let (species, state) = match r.of {
                 RemainsOf::Molt(s) => (s, 1_i64),
                 RemainsOf::Shrimp(s) => (s, 2),
-                RemainsOf::Snail | RemainsOf::Fish => continue,
+                RemainsOf::Snail | RemainsOf::Firefish | RemainsOf::Fish(_) => continue,
             };
             let p = &w.baked.patches;
             let i = r.patch;

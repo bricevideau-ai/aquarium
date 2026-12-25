@@ -1,6 +1,7 @@
 //! Complete serializable tank, hardware, lighting, thermal, and glass policy configurations.
 
 use crate::ecology::SnailSpecies;
+use crate::fish::FishSpecies;
 use reef_procgen::{AquascapeConfig, JaubertBedConfig, TankDimensions};
 use serde::{Deserialize, Serialize};
 
@@ -418,8 +419,16 @@ pub struct CleanupCrewConfig {
     #[serde(default)]
     pub shrimps: [usize; 3],
     /// Fishes, in the order of [`crate::fish::FishSpecies::ALL`].
-    #[serde(default)]
-    pub fishes: [usize; 1],
+    #[serde(default, deserialize_with = "some_fishes")]
+    pub fishes: [usize; FishSpecies::ALL.len()],
+}
+
+/// A config from before some species existed lists fewer.
+fn some_fishes<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<[usize; FishSpecies::ALL.len()], D::Error> {
+    let given = Vec::<usize>::deserialize(d)?;
+    Ok(std::array::from_fn(|k| given.get(k).copied().unwrap_or(0)))
 }
 
 impl CleanupCrewConfig {
@@ -466,7 +475,7 @@ impl Default for CleanupCrewConfig {
             cucumber_count: 0,
             cucumber_length_m: small_cucumber_m(),
             shrimps: [0; 3],
-            fishes: [0; 1],
+            fishes: [0; FishSpecies::ALL.len()],
         }
     }
 }
