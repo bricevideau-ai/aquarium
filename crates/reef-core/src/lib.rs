@@ -36,8 +36,9 @@ pub mod world;
 pub use cca::{CcaState, CcaTelemetry, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE, N_CCA_MORPHS};
 pub use chemistry::{BiogeochemInputConfig, BulkChemState, BulkChemTelemetry};
 pub use config::{
-    CleanupCrewConfig, FeedingConfig, GlassAlgaePolicy, LightFixtureConfig, PanePolicy,
-    PhotoperiodConfig, PumpConfig, PumpSchedule, TankConfig, ThermalEvapConfig, WaterLevelMode,
+    lamp_from_text, CleanupCrewConfig, FeedingConfig, GlassAlgaePolicy, LightFixtureConfig,
+    PanePolicy, PhotoperiodConfig, PumpConfig, PumpSchedule, ReadyLamp, TankConfig,
+    ThermalEvapConfig, WaterLevelMode, READY_LAMPS,
 };
 pub use ecology::{EcologyState, EcologyTelemetry, SnailAgent, SnailSpecies};
 pub use fish::{Fish, FishSpecies, FishState, FishTelemetry};

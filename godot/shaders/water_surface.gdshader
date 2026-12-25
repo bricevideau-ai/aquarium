@@ -2,7 +2,8 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled;
 
 uniform float agitation : hint_range(0.05, 2.0) = 0.35;
-uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
+// Light of the lamps now, relative to midday, per colour (ReefLight.shine)
+global uniform vec3 lamp_light;
 
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
@@ -74,7 +75,7 @@ void fragment() {
 
 	vec3 water_col = mix(vec3(0.025, 0.10, 0.16), vec3(0.34, 0.52, 0.68), fresnel);
 	ALBEDO = water_col;
-	EMISSION = vec3(0.55, 0.72, 1.0) * (spec_led * 0.72 + meniscus * 0.22) * light_intensity;
+	EMISSION = vec3(0.55, 0.72, 1.0) * (spec_led * 0.72 + meniscus * 0.22) * lamp_light;
 	ROUGHNESS = 0.14;
 	SPECULAR = 0.42;
 	ALPHA = clamp(0.09 + fresnel * 0.42 + meniscus * 0.36 + spec_led * 0.28, 0.08, 0.72);

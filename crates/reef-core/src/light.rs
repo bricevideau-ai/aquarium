@@ -75,6 +75,63 @@ impl LightFieldCache {
         self.peak_patch_par.iter().map(|&p| p * m).collect()
     }
 
+    /// The same lamp with another spectrum, from `old` to `new` flux per band. Light is linear, so on
+    /// the surfaces this gives what tracing the rays again would. For the open water only the sum of
+    /// the bands is kept; its bands are told apart by the depth, straight down.
+    pub fn change_spectrum(
+        &mut self,
+        baked: &BakedAquascape,
+        old: &[f32; N_BANDS],
+        new: &[f32; N_BANDS],
+    ) {
+        let n = self.n_patches;
+        for b in 0..N_BANDS {
+            let r = new[b] / old[b];
+            self.peak_patch_band[b * n..(b + 1) * n]
+                .iter_mut()
+                .for_each(|e| *e *= r);
+        }
+        self.sum_bands(baked);
+
+        let d = self.bulk_dims;
+        let layer = (d.nx * d.ny) as usize;
+        for iy in 0..d.ny as usize {
+            let depth = baked.field.tank.water_surface_y - d.cell_center(0, iy, 0)[1];
+            let through = open_water_band_attenuation(depth.max(0.0));
+            let sum = |flux: &[f32; N_BANDS]| -> f32 {
+                flux.iter().zip(through).map(|(f, t)| f * t).sum()
+            };
+            let r = sum(new) / sum(old);
+            for iz in 0..d.nz as usize {
+                let row = iz * layer + iy * d.nx as usize;
+                self.bulk_peak_par[row..row + d.nx as usize]
+                    .iter_mut()
+                    .for_each(|p| *p *= r);
+            }
+        }
+    }
+
+    /// Work out from the light per band what all bands give together.
+    fn sum_bands(&mut self, baked: &BakedAquascape) {
+        let n = self.n_patches;
+        let (mut rock, mut sand) = ((0.0_f64, 0usize), (0.0_f64, 0usize));
+        for i in 0..n {
+            let bands: [f32; N_BANDS] = std::array::from_fn(|b| self.peak_patch_band[b * n + i]);
+            let par = bands.iter().sum::<f32>();
+            self.peak_patch_par[i] = par;
+            self.patch_blue_red_ratio[i] = (bands[1] + bands[2]) / bands[4].max(0.05);
+            let mean = match PatchMaterial::from_u8(baked.patches.material[i]) {
+                PatchMaterial::LiveRock => &mut rock,
+                PatchMaterial::SandTop => &mut sand,
+                _ => continue,
+            };
+            mean.0 += par as f64;
+            mean.1 += 1;
+        }
+        self.mean_rock_par = (rock.0 / rock.1.max(1) as f64) as f32;
+        self.mean_sand_par = (sand.0 / sand.1.max(1) as f64) as f32;
+    }
+
     /// The light below something that lets the share `through` (`0..1`) pass to each patch.
     pub(crate) fn dimmed(&self, through: impl Fn(usize) -> f32) -> Self {
         let mut out = self.clone();
@@ -466,33 +523,9 @@ pub fn solve_spectral_light(
         .collect();
 
     let mut peak_patch_band = vec![0.0_f32; N_BANDS * n_patches];
-    let mut peak_patch_par = vec![0.0_f32; n_patches];
-    let mut patch_blue_red_ratio = vec![0.0_f32; n_patches];
-
-    let mut rock_par_sum = 0.0_f64;
-    let mut rock_cnt = 0usize;
-    let mut sand_par_sum = 0.0_f64;
-    let mut sand_cnt = 0usize;
-
     for (i, bands) in patch_results.iter().enumerate() {
-        let mut par = 0.0_f32;
         for b in 0..N_BANDS {
             peak_patch_band[b * n_patches + i] = bands[b];
-            par += bands[b];
-        }
-        peak_patch_par[i] = par;
-        patch_blue_red_ratio[i] = (bands[1] + bands[2]) / bands[4].max(0.05);
-
-        match PatchMaterial::from_u8(baked.patches.material[i]) {
-            PatchMaterial::LiveRock => {
-                rock_par_sum += par as f64;
-                rock_cnt += 1;
-            }
-            PatchMaterial::SandTop => {
-                sand_par_sum += par as f64;
-                sand_cnt += 1;
-            }
-            _ => {}
         }
     }
 
@@ -525,16 +558,18 @@ pub fn solve_spectral_light(
         })
         .collect();
 
-    LightFieldCache {
+    let mut light = LightFieldCache {
         n_patches,
         bulk_dims: bdims,
         peak_patch_band,
-        peak_patch_par,
-        patch_blue_red_ratio,
+        peak_patch_par: vec![0.0; n_patches],
+        patch_blue_red_ratio: vec![0.0; n_patches],
         bulk_peak_par,
-        mean_rock_par: (rock_par_sum / rock_cnt.max(1) as f64) as f32,
-        mean_sand_par: (sand_par_sum / sand_cnt.max(1) as f64) as f32,
-    }
+        mean_rock_par: 0.0,
+        mean_sand_par: 0.0,
+    };
+    light.sum_bands(baked);
+    light
 }
 
 /// Analytical Beer-Lambert 1D open-water spectral check helper (used in verification tests).

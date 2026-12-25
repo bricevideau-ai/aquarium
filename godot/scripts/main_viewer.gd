@@ -82,6 +82,7 @@ var _film := TankFilm.new(self)
 var _wavebox_mm: float = 0.0
 const WAVEBOX_DEFAULT_MM: float = 4.0
 var _cut: SectionCut
+var _lamps: LampPanel
 # The Sargassum: one mesh, bent on the GPU by the live water
 var _plant_instance := MeshInstance3D.new()
 var _plant_mat: ShaderMaterial
@@ -95,8 +96,11 @@ func _ready() -> void:
 	_stock.changed.connect(_on_stock_changed)
 	_ui = ViewerUi.new()
 	hud_root.add_child(_ui)
+	_lamps = LampPanel.new(controller)
+	_ui.pages["Care"].add_child(_lamps)
 	_light = ReefLight.new(sun_light, reef_spot_light, $FillLight,
-		led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D, $WorldEnvironment.environment)
+		led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D, $WorldEnvironment.environment,
+		controller.ready_lamps()[0]["flux"])
 	_fog = ReefLight.make_haze(water_surface_instance.position.y)
 	$TankRoot.add_child(_fog)
 	_setup_materials()
@@ -302,7 +306,17 @@ func _parse_cmdline_args() -> void:
 				_ui.night_toggle.set_pressed_no_signal(true)
 			"--uv":
 				# The UV lamp instead of moonlight at night
-				_ui.uv_toggle.set_pressed_no_signal(true)
+				# How much of it, in percent; all if no number follows
+				var share := 1.0
+				if i + 1 < args.size() and args[i + 1].is_valid_float():
+					share = clampf(float(args[i + 1]) / 100.0, 0.0, 1.0)
+					i += 1
+				_lamps.set_uv_share(share)
+			"--lamp":
+				# reef-led, sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red (µmol/s)
+				if i + 1 < args.size():
+					_lamps.ask(args[i + 1])
+					i += 1
 			"--zoanthus-mixed":
 				_ui.mixed_toggle.set_pressed_no_signal(true)
 			"--nori":
@@ -449,7 +463,11 @@ func _setup_ui() -> void:
 		if b:
 			_ui.hold_midday_toggle.set_pressed_no_signal(false)
 		_apply_lighting(1.0))
-	_ui.uv_toggle.toggled.connect(func(_b): _apply_lighting(1.0))
+	_lamps.changed.connect(func(): _apply_lighting(1.0))
+	_lamps.settled.connect(func():
+		# The view of the light on the rock follows
+		if _tank_ready and _ui.overlay_opt.selected != 0:
+			_refresh_meshes())
 	_ui.particles_toggle.toggled.connect(func(b): particles_multimesh.visible = b and _snow == null)
 	_ui.flow_toggle.toggled.connect(func(b): flow_vectors_instance.visible = b)
 	_ui.streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
@@ -543,6 +561,7 @@ func _rebuild_tank(with_draft := false) -> void:
 	controller.set_daily_nori_grams(_ui.nori_spin.value)
 	controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
 	controller.set_zoanthus_mixed(_ui.mixed_toggle.button_pressed)
+	_lamps.send_to_new_tank()
 	_stock.stock_all()
 	if not _ui.plant_toggle.button_pressed:
 		controller.set_sargassum(false)
@@ -668,6 +687,7 @@ func _sync_controls_to_tank() -> void:
 	_ui.feed_slider.set_value_no_signal(float(s["feed_g_per_day"]))
 	_ui.flow_slider.set_value_no_signal(float(s["flow_lph"]))
 	_stock.count_again()
+	_lamps.meet_loaded_tank()
 	if not _nori_asked:
 		_ui.nori_spin.set_value_no_signal(float(s.get("nori_g_per_day", 0.0)))
 	if not _scrape_asked:
@@ -745,14 +765,13 @@ func _apply_lighting(blend: float) -> void:
 	var lm := _current_light_m
 	_reef_shader_mat.set_shader_parameter("light_intensity", lm)
 	_pebble_shader_mat.set_shader_parameter("light_intensity", lm)
-	_water_shader_mat.set_shader_parameter("light_intensity", lm)
 	_plant_mat.set_shader_parameter("light_intensity", lm)
-	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * lm if not surf_is_overlay else 0.0)
+	_godray_shader_mat.set_shader_parameter("intensity", 0.065 if not surf_is_overlay else 0.0)
 	_snails.light(lm)
 	_animals.light(lm)
 	_corals.light(lm)
 	_mats.light(lm)
-	_light.shine(lm, _ui.uv_toggle.button_pressed)
+	_light.shine(lm, _lamps.uv_share(), _lamps.spectrum())
 
 func _target_light_multiplier() -> float:
 	if _ui.night_toggle.button_pressed:
