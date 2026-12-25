@@ -232,6 +232,12 @@ impl ReefController {
         self.sim.tweak(Tweak::DailyNoriGrams(grams));
     }
 
+    /// Scrape the back glass every so many days (0 = never).
+    #[func]
+    fn set_scrape_back_glass_days(&mut self, days: f32) {
+        self.sim.tweak(Tweak::ScrapeBackGlassDays(days));
+    }
+
     /// `MultiMesh` of the collector urchins.
     #[func]
     fn build_urchin_multimesh(&self) -> Gd<MultiMesh> {
@@ -766,7 +772,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `nori_g_per_day`, `stock` (as `stock_counts`), `sargassum`, `zoanthus_mixed`, `wavebox_mm`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
+    /// `feed_g_per_day`, `nori_g_per_day`, `stock` (as `stock_counts`), `sargassum`, `zoanthus_mixed`, `wavebox_mm`, `flow_lph`, `preset`, `seed`, `clean_back_glass`, `scrape_back_glass_days`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -777,6 +783,7 @@ impl ReefController {
         let cfg = &world.config;
         d.set("feed_g_per_day", cfg.feeding.daily_feed_grams);
         d.set("nori_g_per_day", cfg.feeding.nori_g_per_day);
+        d.set("scrape_back_glass_days", cfg.scrape_back_glass_days);
         d.set("stock", &self.stock_counts());
         d.set("flow_lph", cfg.total_flow_lph());
         let preset = match cfg.aquascape.preset {

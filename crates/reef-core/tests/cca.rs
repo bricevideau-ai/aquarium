@@ -1,0 +1,114 @@
+//! Coralline crusts account for their carbon, and scraping the glass loses no food.
+
+use reef_core::config::TankConfig;
+use reef_core::flow::FlowSolveOptions;
+use reef_core::light::LightSolveOptions;
+use reef_core::world::ReefWorld;
+use reef_core::{CCA_PURPLE, N_CCA_MORPHS};
+use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_O2};
+use reef_kernels::PatchMaterial;
+
+/// Tissue carbon (`mol/m^2`) and lime of a full film, as in `cca`.
+const TISSUE_C: f64 = 0.152;
+const FILM_CACO3: f64 = 0.38;
+
+fn crusted_world() -> ReefWorld {
+    let mut w = ReefWorld::build(
+        TankConfig::default(),
+        FlowSolveOptions {
+            coarse_steps: 900,
+            warmup_steps: 160,
+            average_steps: 45,
+            ..Default::default()
+        },
+        LightSolveOptions {
+            direct_samples: 4,
+            bounce_samples: 4,
+            volume_samples: 4,
+            ..Default::default()
+        },
+    );
+    for i in 0..w.baked.patches.len() {
+        if w.baked.patches.material[i] == PatchMaterial::GlassBack as u8 {
+            w.cca.cover[CCA_PURPLE * w.cca.n_patches + i] = 0.4;
+            w.cca.total_cover[i] = 0.4;
+        }
+    }
+    w
+}
+
+/// Living carbon (`mol`): tissue and sugars.
+fn held(w: &ReefWorld) -> f64 {
+    let n = w.cca.n_patches;
+    (0..n)
+        .map(|i| {
+            let cover: f32 = (0..N_CCA_MORPHS).map(|m| w.cca.cover[m * n + i]).sum();
+            cover as f64 * w.baked.patches.area_m2[i] as f64 * TISSUE_C
+                + w.cca.reserve_mol[i] as f64
+        })
+        .sum()
+}
+
+#[test]
+fn carbon_taken_from_the_water_is_in_the_crust_or_leaked() {
+    let mut w = crusted_world();
+    let n_bulk = w.bulk_chem.bulk_dims.len();
+    let clean = vec![0.0_f32; w.cca.n_patches];
+    let (start, lime) = (held(&w), w.cca.cumulative_calcification_mol);
+    let mut flux = vec![0.0_f32; N_SPECIES * n_bulk];
+    for h in 0..48 {
+        w.cca.step(
+            &w.baked,
+            &w.flow,
+            &w.light,
+            &w.config.light,
+            &w.bulk_chem,
+            &w.thermal.temp_c,
+            &clean,
+            w.config.glass_algae_policy,
+            h as f32 % 24.0,
+            3600.0,
+            &mut flux,
+        );
+    }
+    let sum = |sp: usize| -> f64 {
+        flux[sp * n_bulk..][..n_bulk]
+            .iter()
+            .map(|f| *f as f64)
+            .sum()
+    };
+    let gained = held(&w) - start;
+    let lime = w.cca.cumulative_calcification_mol - lime;
+    assert!(gained > 0.0 && lime > 0.0 && sum(SP_DOC) > 0.0);
+    // One oxygen comes free for every carbon the crust keeps or leaks
+    let kept = gained + sum(SP_DOC);
+    assert!(
+        (sum(SP_O2) - kept).abs() < 0.01 * kept,
+        "{} {kept}",
+        sum(SP_O2)
+    );
+    let taken = -sum(SP_DIC);
+    assert!((taken - kept - lime).abs() < 0.01 * taken);
+}
+
+#[test]
+fn scraping_leaves_the_glass_bare_and_the_food_in_the_tank() {
+    let mut w = crusted_world();
+    let area: f64 = (0..w.cca.n_patches)
+        .filter(|&i| w.baked.patches.material[i] == PatchMaterial::GlassBack as u8)
+        .map(|i| w.baked.patches.area_m2[i] as f64)
+        .sum();
+    let waste_c = |w: &ReefWorld| {
+        let on_ground: f64 = (0..w.cca.n_patches)
+            .map(|i| (w.ecology.detritus_g_m2[i] * w.baked.patches.area_m2[i]) as f64)
+            .sum();
+        on_ground * w.ecology.detritus_params.mol_c_per_g as f64 + w.macroalga.litter.c
+    };
+    let before = waste_c(&w);
+    let lime = w.scrape_back_glass();
+    assert!((lime - 0.4 * area * FILM_CACO3).abs() < 1e-3 * lime);
+    let fallen = waste_c(&w) - before;
+    let tissue = 0.4 * area * TISSUE_C;
+    assert!((fallen - tissue).abs() < 0.02 * tissue, "{fallen} {tissue}");
+    assert_eq!(w.cca.telemetry(&w.baked).back_glass_cover_pct, 0.0);
+}

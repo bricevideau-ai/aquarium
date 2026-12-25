@@ -77,6 +77,9 @@ var _shell_mats: Array[ShaderMaterial] = []
 var _body_mats: Array[ShaderMaterial] = []
 ## Whether nori was given on the command line
 var _nori_asked := false
+## Days between two scrapings of the back glass, and whether the command line gave them
+var _scrape_spin: SpinBox
+var _scrape_asked := false
 var _nori_spin: SpinBox
 var _nori_instance: MeshInstance3D
 ## Eggs of the ceriths and dove snails, food on the sand, and what they were last built for
@@ -381,6 +384,11 @@ func _parse_cmdline_args() -> void:
 					_nori_spin.set_value_no_signal(float(args[i + 1]))
 					_nori_asked = true
 					i += 1
+			"--scrape-glass":
+				if i + 1 < args.size():
+					_scrape_spin.set_value_no_signal(float(args[i + 1]))
+					_scrape_asked = true
+					i += 1
 			_:
 				# How many of an animal or coral
 				if i + 1 < args.size() and _stock.take_arg(args[i], args[i + 1]):
@@ -578,6 +586,7 @@ func _setup_ui() -> void:
 		if _tank_ready:
 			_refresh_plant())
 	_setup_nori()
+	_setup_scraping()
 	_setup_mixed_toggle()
 	_setup_night_toggles()
 	_setup_rock_neck_row()
@@ -1026,6 +1035,17 @@ func _place_cucumbers() -> void:
 	if _pellet_instance.multimesh != null:
 		controller.update_pellet_multimesh(_pellet_instance.multimesh)
 
+## How often the back glass is scraped.
+func _setup_scraping() -> void:
+	var row := HBoxContainer.new()
+	row.add_child(StockPanel.hint_label("Scrape back glass, days", "Takes coralline and algae off the back glass every so many days, 0 for never.\nWhat comes off falls on the sand."))
+	_scrape_spin = SpinBox.new()
+	_scrape_spin.max_value = 365.0
+	_scrape_spin.step = 1.0
+	_scrape_spin.value_changed.connect(func(v): controller.set_scrape_back_glass_days(v))
+	row.add_child(_scrape_spin)
+	clean_glass_toggle.add_sibling(row)
+
 ## The nori in the panel, and what the snails eat and lay in the tank.
 func _setup_nori() -> void:
 	var nori_row := HBoxContainer.new()
@@ -1101,6 +1121,7 @@ func _rebuild_tank() -> void:
 	# Queued behind the build, so they apply to the new tank
 	controller.set_daily_feed_grams(float(feed_slider.value))
 	controller.set_daily_nori_grams(_nori_spin.value)
+	controller.set_scrape_back_glass_days(_scrape_spin.value)
 	controller.set_zoanthus_mixed(_mixed_toggle.button_pressed)
 	_stock.stock_all()
 	if not _plant_toggle.button_pressed:
@@ -1119,6 +1140,9 @@ func _on_tank_ready() -> void:
 	if _nori_asked:
 		_nori_asked = false
 		controller.set_daily_nori_grams(_nori_spin.value)
+	if _scrape_asked:
+		_scrape_asked = false
+		controller.set_scrape_back_glass_days(_scrape_spin.value)
 	for k in _snail_nodes.size():
 		var snails: MultiMesh = controller.build_snail_multimesh(k)
 		snails.mesh.surface_set_material(0, _shell_mats[k])
@@ -1235,6 +1259,8 @@ func _sync_controls_to_tank() -> void:
 	_stock.show_counts()
 	if not _nori_asked:
 		_nori_spin.set_value_no_signal(float(s.get("nori_g_per_day", 0.0)))
+	if not _scrape_asked:
+		_scrape_spin.set_value_no_signal(float(s.get("scrape_back_glass_days", 0.0)))
 	if not _stock.asked("mat"):
 		_mixed_toggle.set_pressed_no_signal(bool(s.get("zoanthus_mixed", false)))
 	clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
