@@ -56,10 +56,11 @@ use std::f32::consts::{PI, TAU};
 use crate::chemistry::BulkChemState;
 use crate::config::PumpConfig;
 use crate::coral_sheet::{self, Sheet};
+use crate::current::{speed_at, CurrentTaste};
 use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
-use crate::macroalga::{fluid_cell, water_speed, MacroalgaState};
+use crate::macroalga::{fluid_cell, MacroalgaState};
 use crate::matter::{uptake_dues, Cnp, Shortfall};
 use crate::random::roll;
 use crate::rockwork::Moves;
@@ -167,6 +168,8 @@ pub struct Traits {
     /// How fast the crust that grips the rock spreads (m/s), and how far (m).
     pub base_spread: f32,
     pub base_max_m: f32,
+    /// The current it likes, see [`crate::current`].
+    pub current: CurrentTaste,
 }
 
 const M_YEAR: f32 = 1.0 / 365.0 / 86_400.0;
@@ -206,6 +209,12 @@ const STYLOPHORA: Traits = Traits {
     side_branches: 0.07,
     base_spread: 0.010 * M_YEAR,
     base_max_m: 0.020,
+    // Growth of its relative *Pocillopora acuta*; where the best ends is assumed
+    current: CurrentTaste {
+        still: 0.67,
+        best: [0.10, 0.30],
+        harsh: 0.50,
+    },
 };
 
 /// *Seriatopora hystrix*; sources at the top of this file.
@@ -242,6 +251,12 @@ const SERIATOPORA: Traits = Traits {
     side_branches: 0.16,
     base_spread: 0.010 * M_YEAR,
     base_max_m: 0.015,
+    // Like *Stylophora*, but it is the finer of the two and also at home in lagoons (assumed)
+    current: CurrentTaste {
+        still: 0.67,
+        best: [0.08, 0.25],
+        harsh: 0.45,
+    },
 };
 
 /// *Montipora capricornis*; sources at the top of this file.
@@ -276,6 +291,12 @@ const MONTIPORA: Traits = Traits {
     side_branches: 0.0,
     base_spread: 0.015 * M_YEAR,
     base_max_m: 0.018,
+    // Growth of *M. capitata*, which gained most from a strong current
+    current: CurrentTaste {
+        still: 0.40,
+        best: [0.15, 0.35],
+        harsh: 0.50,
+    },
 };
 
 /// The stony corals. Append new ones: saves hold the number.
@@ -617,7 +638,7 @@ impl CoralState {
             self.exported.add(c.tissue);
         }
         while self.count(species) < count.min(MAX_COLONIES) {
-            let Some(site) = self.choose_site(baked, light, flow, pumps, macroalga) else {
+            let Some(site) = self.choose_site(species, baked, light, flow, pumps, macroalga) else {
                 break;
             };
             self.add(species, site, None, fragment_m, baked, seed);
@@ -887,13 +908,14 @@ impl CoralState {
                     let (ik, pmax) = acclimate(t, peak);
                     let lit = (peak * tank.light_mult / ik).tanh();
                     let f_t = (-((temp - 27.0) / 6.0).powi(2)).exp();
-                    // Thin boundary layers from ~5 cm/s on, a third slower in still water (assumed)
-                    let speed = water_speed(tank.flow, n.pos);
-                    let f_u = 0.67 + 0.33 * (speed / 0.05).sqrt().min(1.0);
+                    let speed = speed_at(tank.flow, n.pos, [0.0, 1.0, 0.0]);
+                    let exchange = t.current.exchange(speed);
 
-                    let gross = pmax * lit * pigment * f_t * f_u * a * dt_s;
+                    let gross =
+                        pmax * lit * pigment * f_t * exchange * t.current.lit(speed) * a * dt_s;
                     let resp = t.resp
                         * upkeep(t, ik, cover)
+                        * exchange
                         * 2.0_f32.powf((temp - 25.0) / 10.0)
                         * a
                         * dt_s;
@@ -905,7 +927,7 @@ impl CoralState {
                         * cells[at].carb
                         * healthy
                         * f_t
-                        * f_u
+                        * t.current.growth(speed)
                         * a
                         * dt_s;
                     laid += g;
@@ -919,7 +941,7 @@ impl CoralState {
                         let (v, ks) = UPTAKE[s];
                         let r = room[(s == 2) as usize];
                         cells[at].want[s] +=
-                            v * conc(sp) / (conc(sp) + ks) * r * f_t * f_u * a * dt_s;
+                            v * conc(sp) / (conc(sp) + ks) * r * f_t * exchange * a * dt_s;
                     }
                 }
             }
@@ -1121,10 +1143,11 @@ impl CoralState {
             .unzip();
     }
 
-    /// Where a coral would do well: on top of lit rock with moving water, room around and above
+    /// Where a coral would do well: on top of lit rock in the current it likes, room around and above
     /// it, away from the glass, the pumps, other corals and the Sargassum.
     fn choose_site(
         &self,
+        species: StonySpecies,
         baked: &BakedAquascape,
         light: &LightFieldCache,
         flow: &FlowFieldCache,
@@ -1172,9 +1195,9 @@ impl CoralState {
             let i_bulk = light.bulk_dims.idx(x, y, z);
             let par =
                 light.bulk_peak_par[i_bulk] * macroalga.canopy_light.get(i_bulk).unwrap_or(&1.0);
-            let speed = water_speed(flow, above);
+            let speed = speed_at(flow, [q[0], q[1] + 0.02, q[2]], [0.0, 1.0, 0.0]);
             let score = (par / 150.0).tanh()
-                + 0.4 * (speed / 0.05).min(1.0)
+                + 1.2 * species.traits().current.growth(speed)
                 + 0.2 * p.norm_y[i]
                 + 0.4 * q[2] / tank.depth_z;
             if best.is_none_or(|(s, _)| score > s) {

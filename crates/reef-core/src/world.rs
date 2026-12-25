@@ -395,7 +395,13 @@ impl ReefWorld {
                 d.sqrt() - r - head.stalk_radius_m()
             })
             .fold(f32::MAX, f32::min);
-        head.reaching(self.sim_days(), light, near)
+        let reach = head.reaching(self.sim_days(), light, near);
+        let t = head.traits();
+        if t.hides.is_none() {
+            return reach;
+        }
+        // A strong current keeps them in
+        reach * t.current.open(head.speed(&self.flow))
     }
 
     /// Put fragments of a mat coral on the rock, or take the last ones out with all that has
@@ -408,6 +414,7 @@ impl ReefWorld {
             &self.config.mat_corals,
             &self.baked,
             &self.light,
+            &self.flow,
             &self.config.pumps,
             &self.macroalga,
             &self.corals,
