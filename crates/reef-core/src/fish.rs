@@ -15,7 +15,6 @@
 //! rest and its dependence on mass and temperature, Barneche et al. 2014 (Ecol. Lett. 17, 1067).
 //! Constants marked "assumed" have no measurement of this species behind them.
 
-use reef_kernels::chem::{SP_DIC, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
 use reef_procgen::fish;
@@ -27,7 +26,9 @@ use crate::chemistry::BulkChemState;
 use crate::ecology::{leave_waste, EcologyState};
 use crate::fish_swim::{Chart, Motion, Sea, Station, Swimmer, Territory};
 use crate::flow::FlowFieldCache;
-use crate::macroalga::{Cnp, MacroalgaState};
+use crate::macroalga::MacroalgaState;
+use crate::matter::{Body, Cnp, Makeup, Surroundings};
+use crate::random::roll;
 use crate::shrimp::ShrimpState;
 use crate::shrimp_swim::Water;
 
@@ -39,8 +40,10 @@ const MASS_B: f32 = 3.12;
 /// Tissue: carbon per fresh mass (`mol/g`), molar C:N and, with the bones, C:P (assumed, usual for
 /// small fishes).
 const SOFT_C: f32 = 0.0095;
-const C_TO_N: f64 = 4.4;
-const C_TO_P: f64 = 42.0;
+const MAKEUP: Makeup = Makeup {
+    c_to_n: 4.4,
+    c_to_p: 42.0,
+};
 
 /// Respiration at rest: exp(-5.71) g C per day at 1 g and 20 C, its exponent and activation energy
 /// (eV); how much more an active fish uses, and the part left when it starves (assumed).
@@ -155,8 +158,7 @@ impl Fish {
     }
 
     fn random(&mut self) -> f32 {
-        self.rng = hash_u32(self.rng.wrapping_add(0x9e37_79b9));
-        (self.rng >> 8) as f32 / (1u32 << 24) as f32
+        roll(&mut self.rng)
     }
 
     /// How the viewer's rig is to hold it.
@@ -201,14 +203,6 @@ fn fresh_mass_g(length_m: f32) -> f32 {
 
 fn soft_c_mol(length_m: f32) -> f32 {
     fresh_mass_g(length_m) * SOFT_C
-}
-
-fn soft_tissue(c: f64) -> Cnp {
-    Cnp {
-        c,
-        n: c / C_TO_N,
-        p: c / C_TO_P,
-    }
 }
 
 /// Numbers of one species.
@@ -292,7 +286,7 @@ impl FishState {
             let Some(home) = Territory::find(baked, flow, &self.chart, room, kin, rng) else {
                 break;
             };
-            let soft = soft_tissue(soft_c_mol(length_m) as f64);
+            let soft = MAKEUP.tissue(soft_c_mol(length_m) as f64);
             self.imported.add(soft);
             self.fishes.push(Fish {
                 id: self.next_id,
@@ -413,11 +407,7 @@ impl FishState {
         let caught = 1.0 - (-CATCH_PER_DAY * sight * size * days).exp();
         let g = (*drifting * caught).min(f.room_g(mol.mol_c_per_g));
         *drifting -= g;
-        let m = Cnp {
-            c: (g * mol.mol_c_per_g) as f64,
-            n: (g * mol.mol_n_per_g) as f64,
-            p: (g * mol.mol_p_per_g) as f64,
-        };
+        let m = Cnp::of_food(g, &mol);
         self.eaten.add(m);
         self.tally[f.species as usize].eaten_g += g as f64;
         f.gut.add(m.scaled(DIGEST));
@@ -426,43 +416,28 @@ impl FishState {
 
     /// Digest, breathe, grow, excrete and defecate.
     fn metabolize(&mut self, f: &mut Fish, tank: &mut Waters, days: f32, flux: &mut [f32]) {
-        let nb = tank.chem.bulk_dims.len();
         let (x, y, z) = tank.chem.bulk_dims.world_to_clamped_cell(f.pos);
         let cell = open_cell(tank.chem, [x, y, z], tank.baked, f.home.mouth);
         let passed = 1.0 - (-(days / GUT_DAYS) as f64).exp();
-        let digested = f.gut.scaled(passed);
-        let mut feces = f.waste.scaled(passed);
-        f.gut.add(digested.scaled(-1.0));
-        f.waste.add(feces.scaled(-1.0));
-
         let fed = ((f.condition() - STARVED) / (1.0 - STARVED)).clamp(0.0, 1.0);
         let resp = (resting_mol_c_day(fresh_mass_g(f.length_m), tank.temp_c[cell])
             * ACTIVE
             * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
             * days) as f64;
-        let normal = soft_c_mol(f.length_m) as f64;
-        let wanted = (FULL as f64 * normal - f.soft.c).max(0.0) + resp;
-        let used = digested.scaled((wanted / digested.c.max(1e-30)).min(1.0));
-        let mut surplus = digested;
-        surplus.add(used.scaled(-1.0));
-        feces.add(surplus);
-
-        // Tissue keeps its composition; what does not fit is burnt or excreted
-        let build = if used.c > resp {
-            (used.c - resp).min(used.n * C_TO_N).min(used.p * C_TO_P)
-        } else {
-            (used.c - resp).max(-0.5 * f.soft.c)
+        let body = Body {
+            soft: &mut f.soft,
+            gut: &mut f.gut,
+            waste: &mut f.waste,
+            makeup: MAKEUP,
         };
-        let grown = soft_tissue(build);
-        f.soft.add(grown);
-        let mut out = used;
-        out.add(grown.scaled(-1.0));
-        let mut give = |sp: usize, v: f64| flux[sp * nb + cell] += v as f32;
-        give(SP_DIC, out.c);
-        give(SP_O2, -out.c);
-        give(SP_TAN, out.n);
-        give(SP_PO4, out.p);
-        give(SP_TA, out.n - out.p);
+        let full = FULL as f64 * soft_c_mol(f.length_m) as f64;
+        let (out, feces) = body.digest(passed, resp, full);
+        let mut water = Surroundings {
+            flux,
+            n_bulk: tank.chem.bulk_dims.len(),
+            cell,
+        };
+        water.take_up(out, 0.0);
 
         // A well-filled fish gets longer
         let filled = ((f.condition() - 1.0) / 0.05).clamp(0.0, 1.0);

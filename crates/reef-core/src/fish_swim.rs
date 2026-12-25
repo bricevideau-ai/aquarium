@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::flow::FlowFieldCache;
 use crate::shrimp_swim::Water;
-use crate::urchin::{cross, dist, normalize};
+use crate::vec3::{cross, dist, dot, normalize};
 
 type V3 = [f32; 3];
 
@@ -42,10 +42,6 @@ const DUSK: f32 = 0.06;
 
 fn add(a: V3, b: V3, k: f32) -> V3 {
     std::array::from_fn(|i| a[i] + k * b[i])
-}
-
-fn dot(a: V3, b: V3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 /// Open water and what is in the way.

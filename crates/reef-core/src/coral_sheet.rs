@@ -15,9 +15,8 @@ use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
-use crate::coral::{
-    cross, dist, dot, free_way, normalize, sub, widen_base, young_branch, Branch, Colony, Node,
-};
+use crate::coral::{free_way, widen_base, young_branch, Branch, Colony, Node};
+use crate::vec3::{cross, dist, dot, normalize, sub};
 
 /// Living surface of the lower face relative to the upper one.
 const UNDERSIDE: f32 = 0.3;

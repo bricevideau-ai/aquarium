@@ -35,7 +35,10 @@ use std::collections::HashMap;
 use crate::chemistry::BulkChemState;
 use crate::config::{LightFixtureConfig, PumpConfig};
 use crate::flow::FlowFieldCache;
-use crate::light::{LightFieldCache, N_BANDS};
+use crate::light::LightFieldCache;
+use crate::matter::Cnp;
+use crate::random::roll;
+use crate::vec3::dist;
 
 /// Structural carbon (`mol/g` dry): 28% of dry mass.
 const C_PER_G: f32 = 0.28 / 12.011;
@@ -225,14 +228,6 @@ impl Branch {
     }
 }
 
-/// Carbon, nitrogen and phosphorus (`mol`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Cnp {
-    pub c: f64,
-    pub n: f64,
-    pub p: f64,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Sargassum {
     pub seed: u32,
@@ -336,22 +331,6 @@ pub struct MacroalgaTelemetry {
     pub p_pct: f32,
     /// Net growth (%/day).
     pub growth_pct_day: f32,
-}
-
-impl Cnp {
-    pub fn add(&mut self, o: Cnp) {
-        self.c += o.c;
-        self.n += o.n;
-        self.p += o.p;
-    }
-
-    pub fn scaled(self, k: f64) -> Cnp {
-        Cnp {
-            c: self.c * k,
-            n: self.n * k,
-            p: self.p * k,
-        }
-    }
 }
 
 /// Growth limitation by one nutrient: 0 at the subsistence content, 1 from the critical one.
@@ -530,18 +509,8 @@ impl MacroalgaState {
         if self.canopy_light.is_empty() {
             return None;
         }
-        let mut out = light.clone();
-        let n = out.n_patches;
-        for i in 0..n {
-            let t = self.canopy_light[baked.patches.bulk_cell_idx[i] as usize];
-            if t < 1.0 {
-                out.peak_patch_par[i] *= t;
-                for b in 0..N_BANDS {
-                    out.peak_patch_band[b * n + i] *= t;
-                }
-            }
-        }
-        Some(out)
+        let cell = &baked.patches.bulk_cell_idx;
+        Some(light.dimmed(|i| self.canopy_light[cell[i] as usize]))
     }
 
     /// Leaf area per bulk cell, turned into the light that reaches the middle of each cell. Light
@@ -827,8 +796,7 @@ impl MacroalgaState {
     }
 
     fn random(&mut self) -> f32 {
-        self.rng = hash_u32(self.rng.wrapping_add(0x9e37_79b9));
-        (self.rng >> 8) as f32 / (1u32 << 24) as f32
+        roll(&mut self.rng)
     }
 
     /// Embryos settle around fertile plants. Returns true if a new plant came up.
@@ -920,10 +888,6 @@ impl MacroalgaState {
             .unwrap_or(&1.0);
         (light.peak_patch_par[i] * shade / IK).tanh() * (1.0 - bed).max(0.0)
     }
-}
-
-fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 fn young_plant(baked: &BakedAquascape, site: usize, seed: u32, mass: f32) -> Sargassum {

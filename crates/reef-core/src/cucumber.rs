@@ -25,7 +25,6 @@
 //! review of wild holothurian nutrition (PMC9293300). Constants marked "assumed" have no
 //! measurement of this species behind them.
 
-use reef_kernels::chem::{SP_CA, SP_DIC, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM};
 use reef_kernels::granular::RHO_GRAIN;
 use reef_kernels::sdf_math::hash_u32;
@@ -35,8 +34,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::chemistry::BulkChemState;
 use crate::ecology::{bury_detritus_in_sand, EcologyState};
-use crate::macroalga::{Cnp, MacroalgaState};
+use crate::macroalga::MacroalgaState;
+use crate::matter::{Cnp, Makeup, Surroundings};
 use crate::percolation::SandBedChemState;
+use crate::random::roll;
 use crate::sandbed::SandSurface;
 
 /// Fresh mass (g) = `MASS_A * L^3`, L in cm; growth constant (1/year) and largest length (cm).
@@ -45,8 +46,10 @@ const GROWTH_PER_YEAR: f32 = 0.11;
 const MAX_LENGTH_CM: f32 = 32.4;
 /// Tissue: carbon per fresh mass (`mol/g`), molar C:N and C:P.
 const SOFT_C: f32 = 0.1355 * 0.27 / 12.011;
-const C_TO_N: f64 = 4.53;
-const C_TO_P: f64 = 446.0;
+const MAKEUP: Makeup = Makeup {
+    c_to_n: 4.53,
+    c_to_p: 446.0,
+};
 /// Body radius relative to its length.
 pub const BODY_RADIUS: f32 = 0.125;
 
@@ -166,8 +169,7 @@ impl Cucumber {
     }
 
     fn random(&mut self) -> f32 {
-        self.rng = hash_u32(self.rng.wrapping_add(0x9e37_79b9));
-        (self.rng >> 8) as f32 / (1u32 << 24) as f32
+        roll(&mut self.rng)
     }
 
     /// Move the head to `to`; the rest of the body follows its path.
@@ -196,14 +198,6 @@ fn length_cm(fresh_g: f32) -> f32 {
 
 fn soft_c_mol(length_cm: f32) -> f64 {
     (MASS_A * length_cm.powi(3) * SOFT_C) as f64
-}
-
-fn soft_tissue(c: f64) -> Cnp {
-    Cnp {
-        c,
-        n: c / C_TO_N,
-        p: c / C_TO_P,
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -319,7 +313,7 @@ impl CucumberState {
             let Some((path, heading)) = body else {
                 break;
             };
-            let soft = soft_tissue(soft_c_mol(length_m * 100.0));
+            let soft = MAKEUP.tissue(soft_c_mol(length_m * 100.0));
             self.imported.add(soft);
             self.cucumbers.push(Cucumber {
                 id: self.next_id,
@@ -596,7 +590,7 @@ impl CucumberState {
         flux: &mut [f32],
     ) {
         let days = dt_s / 86_400.0;
-        let nb = tank.chem.bulk_dims.len();
+        let n_bulk = tank.chem.bulk_dims.len();
         let head = c.head();
         let cell = self.water_cell(tank, head);
         let q10 = 2.0_f32.powf((tank.temp_c[cell] - 27.0) / 10.0);
@@ -621,40 +615,23 @@ impl CucumberState {
         let regain = if c.condition() < 1.0 { 5.0 } else { 1.0 };
         let growth = (soft_c_mol(l + regain * longer) - c.soft.c).max(0.0);
 
-        let carbon = (ABSORB[0] * digested.c).min(growth + resp);
-        let n = ABSORB[1] * digested.n;
-        let p = ABSORB[2] * digested.p;
-        c.rectum.add(Cnp {
-            c: digested.c - carbon,
-            n: digested.n - n,
-            p: digested.p - p,
-        });
-        // Built-in tissue keeps its composition; what does not fit is burnt or excreted
-        let build = if carbon > resp {
-            (carbon - resp).min(n * C_TO_N).min(p * C_TO_P)
-        } else {
-            carbon - resp
+        let used = Cnp {
+            c: (ABSORB[0] * digested.c).min(growth + resp),
+            n: ABSORB[1] * digested.n,
+            p: ABSORB[2] * digested.p,
         };
-        let grown = soft_tissue(build);
-        c.soft.add(grown);
+        let mut unused = digested;
+        unused.add(used.scaled(-1.0));
+        c.rectum.add(unused);
+        let waste = MAKEUP.grow(&mut c.soft, used, resp, f64::INFINITY);
         c.peak_g = c.peak_g.max(c.fresh_g());
-        let waste = Cnp {
-            c: carbon - build,
-            n: n - grown.n,
-            p: p - grown.p,
-        };
         self.returned.add(waste);
         // Gut acid dissolves aragonite from the sand passing through
         let grains_kg = passed[0] * (RHO_GRAIN * (1.0 - tank.sand.porosity)) as f64;
         let aragonite = DISSOLVED * grains_kg * 1000.0 / 100.09;
         self.dissolved_mol += aragonite;
-        let mut add = |sp: usize, v: f64| flux[sp * nb + cell] += v as f32;
-        add(SP_DIC, waste.c + aragonite);
-        add(SP_O2, -waste.c);
-        add(SP_TAN, waste.n);
-        add(SP_PO4, waste.p);
-        add(SP_TA, waste.n - waste.p + 2.0 * aragonite);
-        add(SP_CA, aragonite);
+        let mut water = Surroundings { flux, n_bulk, cell };
+        water.take_up(waste, aragonite);
 
         let pellet = (c.intake_m3_day(tank.sand.porosity) / PELLETS_PER_DAY) as f64;
         while c.rectum_sand[0] >= pellet && pellet > 0.0 {
@@ -676,11 +653,7 @@ impl CucumberState {
             let feces = c.rectum.scaled(share);
             c.rectum.add(feces.scaled(-1.0));
             let mol = tank.ecology.detritus_params;
-            let per_g = Cnp {
-                c: mol.mol_c_per_g as f64,
-                n: mol.mol_n_per_g as f64,
-                p: mol.mol_p_per_g as f64,
-            };
+            let per_g = Cnp::per_gram(&mol);
             let g = (feces.c / per_g.c)
                 .min(feces.n / per_g.n)
                 .min(feces.p / per_g.p)
