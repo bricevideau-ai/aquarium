@@ -12,8 +12,9 @@ git worktree add --quiet --detach "$work/tree" "$base"
 target=$PWD/target
 cargo build --quiet --release -p reef-cli
 cp "$target/release/reef-cli" "$work/new"
-(cd "$work/tree" && CARGO_TARGET_DIR="$target" cargo build --quiet --release -p reef-cli)
-cp "$target/release/reef-cli" "$work/old"
+# Kept apart: cargo takes the crates of both trees for the same ones
+(cd "$work/tree" && CARGO_TARGET_DIR="$target/base" cargo build --quiet --release -p reef-cli)
+cp "$target/base/release/reef-cli" "$work/old"
 stock=(--trochus 4 --cerith 4 --stomatella 3 --columbella 3 --nassarius 2 --nori 0.05
     --urchins 1 --cucumbers 1 --cleaner-shrimps 2 --fire-shrimps 1 --peppermint-shrimps 1 --firefish 1
     --corals 1 --hystrix 1 --montipora 1 --xenia 1 --briareum 1 --zoanthus 1

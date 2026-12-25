@@ -61,6 +61,8 @@ var _lbm_pipeline: RID
 var _wave_pipeline: RID
 var _caustic_pipeline: RID
 var _lbm_sets: Array[RID] = []
+# Buffers that change as corals grow and sand moves, by their key in the setup
+var _shape_buffers: Dictionary = {}
 var _wave_sets: Array[RID] = []
 var _caustic_set: RID
 var _vel_tex: RID
@@ -127,6 +129,14 @@ func start(setup: Dictionary) -> bool:
 	get_tree().process_frame.connect(_try_publish, CONNECT_ONE_SHOT)
 	ready_changed.emit(true)
 	return true
+
+
+## Take in how the tank has changed (`ReefController.poll_live_shape`): the water goes on and finds
+## its way around grown corals and moved sand.
+func follow(shape: Dictionary) -> void:
+	if shape.is_empty() or not is_ready:
+		return
+	RenderingServer.call_on_render_thread(_update_shape.bind(shape))
 
 
 func _try_publish() -> void:
@@ -314,6 +324,8 @@ func _create_resources() -> void:
 	var f_b := _buffer(f_bytes)
 	var cells := _buffer(_setup["cells"])
 	var act := _buffer(_setup["actuators"])
+	var canopy := _buffer(_setup["canopy"])
+	_shape_buffers = {"cells": cells, "actuators": act, "canopy": canopy}
 	var init := _buffer(_setup["init_velocity"])
 	_vel_tex = _texture(RenderingDevice.TEXTURE_TYPE_3D, _dims)
 	_surf_tex = _texture(RenderingDevice.TEXTURE_TYPE_2D, Vector3i(_wave_grid.x, _wave_grid.y, 1))
@@ -338,6 +350,7 @@ func _create_resources() -> void:
 		var set := _rd.uniform_set_create([
 			_uniform(SB, 0, [pair[0]]), _uniform(SB, 1, [pair[1]]), _uniform(SB, 2, [cells]),
 			_uniform(SB, 3, [act]), _uniform(SB, 4, [init]), _uniform(IMG, 5, [_vel_tex]),
+			_uniform(SB, 6, [canopy]),
 		], lbm_shader, 0)
 		_lbm_sets.append(set)
 
@@ -369,6 +382,14 @@ func _create_resources() -> void:
 	_create_plant()
 
 
+func _update_shape(shape: Dictionary) -> void:
+	if _rd == null or _lbm_sets.is_empty():
+		return
+	for key in _shape_buffers:
+		var bytes: PackedByteArray = shape[key]
+		_rd.buffer_update(_shape_buffers[key], 0, bytes.size(), bytes)
+
+
 func _create_plant() -> void:
 	if _plant != null and _rd != null:
 		_plant.create(_rd, _vel_tex, _sampler)
@@ -393,6 +414,7 @@ func _free_resources() -> void:
 	_rids.clear()
 	_lbm_sets.clear()
 	_wave_sets.clear()
+	_shape_buffers.clear()
 
 
 func _lbm_dispatch(steps: int, mode: int) -> void:

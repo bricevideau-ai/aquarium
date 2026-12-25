@@ -737,6 +737,9 @@ func _poll_sim() -> void:
 				_ui.telemetry.text = controller.get_telemetry()
 				_refresh_meshes()
 				_start_water_motion()
+			"followed":
+				_ui.summary.text = controller.get_summary()
+				_refresh_meshes()
 			"days":
 				_long_job_label = ""
 				_ui.summary.text = controller.get_summary()
@@ -864,6 +867,8 @@ func _process(delta: float) -> void:
 	_animals.place_shrimps(delta, _current_light_m)
 	_animals.place_fishes(delta)
 	_mats.move(delta, _current_light_m)
+	if _water != null and _water.is_ready:
+		_water.follow(controller.poll_live_shape(_water.refine))
 	if _water != null and _frames_until_shot < 0:
 		_water.advance(delta)
 	_update_particles(delta)

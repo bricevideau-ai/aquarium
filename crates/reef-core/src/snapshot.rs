@@ -28,6 +28,7 @@ use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{MacroalgaState, MacroalgaStateV8};
 use crate::mat_coral::MatCoralState;
+use crate::obstruction::{water_cells, FlowUpkeep, SavedUpkeep};
 use crate::percolation::{DarcyFlowCache, SandBedChemState};
 use crate::sandbed::SandSurface;
 use crate::shrimp::ShrimpState;
@@ -42,9 +43,9 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// version 10 appended sea cucumbers, version 11 stony corals, version 12 mat
 /// corals (*Xenia*), and version 13 the species of the stony corals (before, all were
 /// *Stylophora*), and version 14 how the snails feed and breed (snails of older saves start out
-/// well fed), version 16 dove snails and *Nassarius*, version 17 shrimps, version 18 fishes, and version 19 the
-/// sugars that coralline crusts hold. All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 19;
+/// well fed), version 16 dove snails and *Nassarius*, version 17 shrimps, version 18 fishes, version 19 the
+/// sugars that coralline crusts hold, and version 20 the corals and sand the flow was solved around. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 20;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -57,6 +58,7 @@ const VERSION_SHRIMP_DRAFT: u32 = 15;
 const VERSION_WITHOUT_SHRIMPS: u32 = 16;
 const VERSION_WITHOUT_FISHES: u32 = 17;
 const VERSION_WITHOUT_CRUST_RESERVE: u32 = 18;
+const VERSION_WITHOUT_UPKEEP: u32 = 19;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -130,6 +132,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
             &world.shrimps,
             &world.fishes,
             &world.cca.reserve_mol,
+            SavedUpkeep::of(&world.upkeep),
         ),
         &mut out,
     )
@@ -156,7 +159,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         .map_err(|e| invalid(format!("decode config: {e}")))?;
     let field =
         AquascapeField::from_config(config.dimensions, config.bed.clone(), &config.aquascape);
-    let baked = bake_aquascape(field);
+    let mut baked = bake_aquascape(field);
     if baked.bulk_dims != ck.flow.bulk_dims
         || baked.patches.len() != ck.light.n_patches
         || ck.darcy.dims != ck.sand_chem.dims
@@ -179,6 +182,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     let mut snails: Option<(SnailLife, Vec<(f32, f32)>)> = None;
     let mut shrimps = ShrimpState::default();
     let mut fishes = FishState::default();
+    let mut upkeep: Option<SavedUpkeep> = None;
     let mut cca = ck.cca;
     cca.reserve_mol = vec![0.0; baked.patches.len()];
     let (macroalga, urchins, cucumbers, mut corals, mat_corals): Living = match version {
@@ -237,7 +241,11 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                         let (f, rest) = postcard::take_from_bytes(rest).map_err(living)?;
                         fishes = f;
                         if version > VERSION_WITHOUT_CRUST_RESERVE {
-                            cca.reserve_mol = postcard::from_bytes(rest).map_err(living)?;
+                            let (r, rest) = postcard::take_from_bytes(rest).map_err(living)?;
+                            cca.reserve_mol = r;
+                            if version > VERSION_WITHOUT_UPKEEP {
+                                upkeep = Some(postcard::from_bytes(rest).map_err(living)?);
+                            }
                         }
                     }
                 }
@@ -255,7 +263,14 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     // Reaction rates belong to the model, not to the tank: an older save runs on today's
     let mut bulk_chem = ck.bulk_chem;
     bulk_chem.reaction_params = PoreReactionParams::default();
+    let upkeep = upkeep.map_or_else(FlowUpkeep::default, |u| {
+        u.restore(&baked, &config, &ck.flow)
+    });
+    let mut sand = ck.sand;
+    baked.patches.bulk_cell_idx = water_cells(&baked, &upkeep.shape, &ck.flow);
+    sand.follow(&upkeep.shape, baked.lbm_dims.dx);
     Ok(ReefWorld {
+        upkeep,
         config,
         baked,
         flow: ck.flow,
@@ -273,7 +288,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         fishes,
         corals,
         mat_corals,
-        sand: ck.sand,
+        sand,
         sim_time_s: ck.sim_time_s,
         start_hour_of_day: ck.start_hour_of_day,
     })

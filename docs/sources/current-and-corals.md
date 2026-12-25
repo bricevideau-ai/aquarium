@@ -43,7 +43,8 @@ A coral put in without choosing a spot, a new head and a loose piece all go wher
 ## Open doubts
 
 - Every speed marked assumed. A measured range for any of the soft corals or mushrooms would help most.
-- Not modelled: corals slowing the water for each other, branches growing thicker or denser in strong water, waste settling on them in calm water, a mushroom drifting off, faster recovery from bleaching in a current.
+- Stony corals slow the water for themselves and for each other ([how](water-light-heat.md#corals-in-the-way)). The published growth was measured on small colonies, so a large one, calm inside, grows more slowly than they did.
+- Not modelled: soft corals slowing the water, branches growing thicker or denser in strong water, waste settling on them in calm water, a mushroom drifting off, faster recovery from bleaching in a current.
 
 ## References
 

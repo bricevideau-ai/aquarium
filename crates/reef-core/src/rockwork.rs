@@ -19,6 +19,7 @@ use crate::chemistry::BulkChemState;
 use crate::ecology::EcologyState;
 use crate::flow::{solve_quasi_steady_flow, FlowSolveOptions};
 use crate::light::{solve_spectral_light, LightSolveOptions};
+use crate::obstruction::FlowUpkeep;
 use crate::percolation::solve_jaubert_darcy_flow;
 use crate::sandbed::SandSurface;
 use crate::stock::Kind;
@@ -316,6 +317,13 @@ impl ReefWorld {
             self.config.bed.clone(),
             &self.config.aquascape,
         );
+        // The corals go with the rocks, so the flow is solved without them first, and once more for them
+        // in the background
+        self.upkeep = FlowUpkeep {
+            opts: flow_opts,
+            revision: self.upkeep.revision + 1,
+            ..Default::default()
+        };
         let old = std::mem::replace(&mut self.baked, bake_aquascape(field));
         let was_open = std::mem::take(&mut self.flow.bulk_fluid_frac);
 

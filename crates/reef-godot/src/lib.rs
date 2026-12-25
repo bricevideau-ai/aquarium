@@ -57,6 +57,7 @@ pub struct ReefController {
     school: fishvis::School,
     visual_rock_rx: Option<std::sync::mpsc::Receiver<procvis::VisualRock>>,
     draft: rockdraft::Draft,
+    live_shape: flowvis::LiveShape,
 }
 
 #[godot_api]
@@ -73,6 +74,7 @@ impl INode for ReefController {
             school: fishvis::School::default(),
             visual_rock_rx: None,
             draft: rockdraft::Draft::default(),
+            live_shape: flowvis::LiveShape::default(),
         }
     }
 }
@@ -269,7 +271,7 @@ impl ReefController {
     }
 
     /// Pick up a finished simulation job, if any. Returns `""` when nothing finished, else one of
-    /// `"built"`, `"loaded"`, `"rearranged"`, `"flow"`, `"advanced"`, `"days"`, `"saved"`, `"visual"` (the fine
+    /// `"built"`, `"loaded"`, `"rearranged"`, `"flow"`, `"followed"` (the flow has adapted to grown corals or moved sand), `"advanced"`, `"days"`, `"saved"`, `"visual"` (the fine
     /// render-only rock surface is ready: rebuild the surface mesh), or `"error: ..."`.
     #[func]
     fn poll_sim(&mut self) -> GString {
@@ -295,6 +297,7 @@ impl ReefController {
             JobKind::Built => "built",
             JobKind::Loaded => "loaded",
             JobKind::FlowUpdated => "flow",
+            JobKind::FlowFollowed => "followed",
             JobKind::Rearranged => "rearranged",
             JobKind::Advanced => "advanced",
             JobKind::AdvancedDays => "days",

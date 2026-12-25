@@ -1,6 +1,6 @@
 # Water motion, light and heat
 
-Code: `reef-core/src/flow.rs`, `wavebox.rs`, `light.rs`, `thermal.rs`, `config.rs`, and `reef-kernels/src/lbm.rs`.
+Code: `reef-core/src/flow.rs`, `obstruction.rs`, `wavebox.rs`, `light.rs`, `thermal.rs`, `config.rs`, and `reef-kernels/src/lbm.rs`.
 How to read the tables: [README](README.md#how-to-read-these-pages).
 
 ## Water motion
@@ -14,6 +14,22 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 | Still layer on surfaces | 1.6 √(ν L/U) Sc^(−1/3), with L = 4 cm and Sc = 500 | laminar boundary layer; mass transfer on reefs follows the time-averaged speed ([Falter et al. 2004][falt]) | form published, **L assumed** |
 | Extra transfer in waves | up to 1.4 times | 1.3 to 1.4 on a reef flat (Falter et al.); 1.6 to 2.9 inside branching corals ([Reidenbach et al. 2006][reid]) | the low end was chosen |
 | Drag on walls | coefficient 0.0035 | – | assumed |
+
+## Corals in the way
+
+A branch is thinner than a cell of the flow grid (1 cm), so the grid cannot show it. Each cell with stony coral in it slows the water by the drag of the branches inside, and the water still seeps through.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Drag of branches | ½ C a u² with a the frontal area per volume, along each axis on its own | the usual form for canopies and reefs ([Rosman & Hench 2011][rosm]) | published form |
+| Drag coefficient C | 2 [(6475 d + 32)/Re + 17 d + 3.2 φ + 0.5], d the branch diameter in m, φ the solid share, Re and u by the speed between the branches | fitted to random arrays of rigid cylinders, d 3 to 25 mm, φ up to 0.4, Re 12 to 3838 ([Sonnenwald et al. 2019][sonn]) | rods, not corals. *Seriatopora* (tips under 1 mm) and the dense heart of old colonies lie outside the fit |
+| Plates | loss of a screen as solid as the plate is in that direction, (1 − s)⁻² − 1, s at most 0.9 | – | form **assumed** |
+| Speed inside *Stylophora*, 8 × 10 cm | 37% of the speed without it (at 17 cm/s) | about 33 to 60% halfway through a dense *Pocillopora meandrina* at 15 cm/s ([Hossain & Staples 2020][hoss1], [the same][hoss2]) | not fitted; a relative |
+| Speed inside *Seriatopora*, 7 × 12 cm | 66% (at 16 cm/s) | about 50% in the looser *P. eydouxi* ([Hossain & Staples 2020][hoss1]) | not fitted; another species, with thicker branches |
+
+In the default tank the water is slower (1 to 5 cm/s), so more of it goes around: the same colonies let through 35% and about 50%.
+
+The flow is solved again, in the background, when at least 15 cm² and 10% of what stands in the way has changed, or when sand has moved by more than half a cell. It takes over one day of the tank's time later (at once in the viewer when nothing else is running). These limits are choices.
 
 ## Wave box
 
@@ -51,14 +67,19 @@ In 37 cm of water the weakening hardly matters: the red band loses about 12%, th
 ## Open doubts
 
 - The length of 4 cm that sets the still layer is one value for every surface, from a flat pane to a polyp.
-- The plants and corals do not slow the water. Real canopies do, less so in waves ([Lowe et al. 2007](https://data-ww3.ifremer.fr/BIB/Lowe_etal_JGR2007.pdf), not reread).
+- Plants and soft corals do not slow the water, and stony corals do not weaken the swing of a wave box. Real canopies do, though less than they weaken a steady current ([Lowe et al. 2007](https://data-ww3.ifremer.fr/BIB/Lowe_etal_JGR2007.pdf), not reread).
 - The spectrum and strength of the lamp decide every growth rate in the tank.
 
 ## References
 
-- Read in December 2026: [Shah 2011][shah], HPAC Engineering; [Smith & Baker 1981][smba], Appl. Opt. 20 (Table I only)
+- Read in December 2026: [Shah 2011][shah], HPAC Engineering; [Sonnenwald et al. 2019][sonn], J. Hydraul. Res.; [Rosman & Hench 2011][rosm], J. Geophys. Res. 116; Hossain & Staples 2020, [PLoS ONE (preprint)][hoss1] and [Fluids 5, 153][hoss2] (all these through an automatic summary of the text); [Smith & Baker 1981][smba], Appl. Opt. 20 (Table I only)
 - Used when this part was written, not reread: [Falter et al. 2004][falt], Limnol. Oceanogr. 49; [Reidenbach et al. 2006][reid], Limnol. Oceanogr. 51; [Tunze manual][tunz]; [Monismith 2007](https://data-ww3.ifremer.fr/BIB/Monismith_ARFM2007.pdf), Annu. Rev. Fluid Mech. 39
 - Software: GSW 3
+
+[sonn]: https://eprints.whiterose.ac.uk/136433/
+[rosm]: https://people.duke.edu/~jlh82/pubs/Rosman_and_Hench_2011_JGR.pdf
+[hoss1]: https://www.biorxiv.org/content/10.1101/839902v1.full
+[hoss2]: https://www.mdpi.com/2311-5521/5/3/153
 
 [falt]: https://data-ww3.ifremer.fr/BIB/Falter_etal_LO2004.pdf
 [reid]: https://reidenbach.evsc.virginia.edu/files/reidenbach/files/reidenbach_et_al_2006_wave_morphology.pdf

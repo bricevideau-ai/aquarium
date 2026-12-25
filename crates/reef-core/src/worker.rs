@@ -9,13 +9,18 @@
 //! own copy right away and also queued to the worker. Every command carries a sequence number,
 //! and every reply says which command it answers, so the front-end can re-apply tweaks the reply
 //! has not seen yet ([`Tweak::apply`]).
+//!
+//! When corals have grown or sand has moved, the flow is solved again on yet another thread
+//! ([`crate::obstruction`]) while the worker goes on; it takes over between two jobs and is
+//! reported as [`JobKind::FlowFollowed`].
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use reef_procgen::RockPiece;
 
@@ -134,6 +139,9 @@ pub enum JobKind {
     Advanced,
     AdvancedDays,
     FlowUpdated,
+    /// Not asked for by any job: the corals or the sand have changed enough that the flow was solved
+    /// again, in the background.
+    FlowFollowed,
     Rearranged,
     Saved,
     Loaded,
@@ -237,7 +245,7 @@ impl SimWorker {
     pub fn poll(&mut self) -> Result<Option<JobResult>, String> {
         match self.rx.try_recv() {
             Ok(r) => {
-                self.in_flight = self.in_flight.saturating_sub(1);
+                self.answered(&r);
                 Ok(Some(r))
             }
             Err(TryRecvError::Empty) => Ok(None),
@@ -254,8 +262,14 @@ impl SimWorker {
             .rx
             .recv()
             .map_err(|_| "simulation thread stopped".to_string())?;
-        self.in_flight = self.in_flight.saturating_sub(1);
+        self.answered(&r);
         Ok(r)
+    }
+
+    fn answered(&mut self, r: &JobResult) {
+        if r.kind != JobKind::FlowFollowed {
+            self.in_flight = self.in_flight.saturating_sub(1);
+        }
     }
 }
 
@@ -279,19 +293,41 @@ fn worker_loop(
     // Messages read ahead while collecting tweaks after a job, handled before the channel.
     let mut backlog: VecDeque<Msg> = VecDeque::new();
     let set_progress = |f: f32| progress.store(f.to_bits() as u64, Ordering::Relaxed);
+    let mut last_seq = 0;
     loop {
         let msg = match backlog.pop_front() {
             Some(m) => m,
-            None => match rx.recv() {
-                Ok(m) => m,
-                Err(_) => return,
-            },
+            None => {
+                // Corals may have been put in, moved or taken out
+                if let Some(w) = world.as_mut() {
+                    w.watch_shape();
+                }
+                match next_msg(&rx, &mut world) {
+                    Ok(Some(m)) => m,
+                    Ok(None) => {
+                        let followed = JobResult {
+                            seq: last_seq,
+                            kind: JobKind::FlowFollowed,
+                            world: world.as_ref().map(|w| Box::new(w.clone())),
+                            telemetry: None,
+                            error: None,
+                            cancelled: false,
+                        };
+                        if tx.send(followed).is_err() {
+                            return;
+                        }
+                        continue;
+                    }
+                    Err(_) => return,
+                }
+            }
         };
         let (seq, job) = match msg {
-            Msg::Tweak(_, t) => {
+            Msg::Tweak(seq, t) => {
                 if let Some(w) = world.as_mut() {
                     t.apply(w);
                 }
+                last_seq = seq;
                 continue;
             }
             Msg::Job(seq, job) => (seq, job),
@@ -301,7 +337,7 @@ fn worker_loop(
 
         // Tweaks queued while the job ran (and before any later job) are applied before the
         // world is sent back, so the reply is as current as possible.
-        let mut last_seq = seq;
+        last_seq = seq;
         if backlog.is_empty() {
             while let Ok(m) = rx.try_recv() {
                 match m {
@@ -322,6 +358,30 @@ fn worker_loop(
         set_progress(1.0);
         if tx.send(result).is_err() {
             return;
+        }
+    }
+}
+
+/// Wait for the next message, or until a flow solved in the background has taken over (`None`).
+fn next_msg(
+    rx: &Receiver<Msg>,
+    world: &mut Option<ReefWorld>,
+) -> Result<Option<Msg>, RecvTimeoutError> {
+    loop {
+        let Some(w) = world.as_mut().filter(|w| w.upkeep.is_solving()) else {
+            return rx
+                .recv()
+                .map(Some)
+                .map_err(|_| RecvTimeoutError::Disconnected);
+        };
+        if w.upkeep.is_ready() {
+            w.take_solved_flow();
+            return Ok(None);
+        }
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(m) => return Ok(Some(m)),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(e) => return Err(e),
         }
     }
 }
@@ -560,7 +620,10 @@ impl SimSession {
                 w.shrimps.adopt_motion(&old.shrimps.shrimps);
                 w.fishes.adopt_motion(&old.fishes.fishes);
             }
-            self.view = Some(*w);
+            match (r.kind, &mut self.view) {
+                (JobKind::FlowFollowed, Some(view)) => view.take_flow_of(*w),
+                _ => self.view = Some(*w),
+            }
         }
         if r.telemetry.is_some() {
             self.last_telemetry = r.telemetry;

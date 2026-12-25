@@ -15,6 +15,7 @@ use reef_kernels::{idx_2d, idx_3d, idx_sand, SandDims25D};
 use reef_procgen::{BakedAquascape, JaubertBedConfig};
 
 use crate::flow::FlowFieldCache;
+use crate::obstruction::WaterShape;
 
 const SEAWATER_MU: f32 = 9.4e-4; // Pa*s dynamic viscosity at 25.5 C, 35 ppt
 /// Porosity of the open plenum void beneath the bottom screen.
@@ -80,7 +81,11 @@ pub fn kozeny_carman_permeability(grain_diameter_mm: f32, porosity: f32) -> f32 
 }
 
 /// Bottom-most open bulk water cell above each `(ix, iz)` sand column (`30 x 20`).
-pub fn sand_top_bulk_cells(baked: &BakedAquascape, bulk_fluid_frac: &[f32]) -> Vec<usize> {
+fn sand_top_bulk_cells(
+    baked: &BakedAquascape,
+    shape: &WaterShape,
+    bulk_fluid_frac: &[f32],
+) -> Vec<usize> {
     let bulk_dims = baked.bulk_dims;
     let bnx = bulk_dims.nx as usize;
     let bny = bulk_dims.ny as usize;
@@ -89,7 +94,9 @@ pub fn sand_top_bulk_cells(baked: &BakedAquascape, bulk_fluid_frac: &[f32]) -> V
     for iz in 0..bnz {
         for ix in 0..bnx {
             let col = idx_2d(ix, iz, bnx);
-            let ys = baked.sand_height_2d[col];
+            let at = |i: usize| (i as f32 + 0.5) * bulk_dims.dx;
+            let ys =
+                baked.sand_height_2d[col] + shape.sand_shift(at(ix), at(iz), baked.lbm_dims.dx);
             let mut iy = (((ys - bulk_dims.origin[1]) / bulk_dims.dx).ceil() as isize)
                 .clamp(0, bny as isize - 1) as usize;
             while iy + 1 < bny && bulk_fluid_frac[idx_3d(ix, iy, iz, bnx, bny)] <= 0.05 {
@@ -105,6 +112,17 @@ pub fn sand_top_bulk_cells(baked: &BakedAquascape, bulk_fluid_frac: &[f32]) -> V
 /// conjugate gradient) and derive exactly divergence-free face discharges.
 pub fn solve_jaubert_darcy_flow(
     baked: &BakedAquascape,
+    bed: &JaubertBedConfig,
+    flow: &FlowFieldCache,
+) -> DarcyFlowCache {
+    solve_darcy_flow(baked, &WaterShape::default(), bed, flow)
+}
+
+/// The same under a flow solved for `shape`. The bed keeps its thickness; what follows moved sand is
+/// the water it exchanges with.
+pub(crate) fn solve_darcy_flow(
+    baked: &BakedAquascape,
+    shape: &WaterShape,
     bed: &JaubertBedConfig,
     flow: &FlowFieldCache,
 ) -> DarcyFlowCache {
@@ -147,7 +165,7 @@ pub fn solve_jaubert_darcy_flow(
         }
     };
 
-    let top_bulk_idx = sand_top_bulk_cells(baked, &flow.bulk_fluid_frac);
+    let top_bulk_idx = sand_top_bulk_cells(baked, shape, &flow.bulk_fluid_frac);
 
     // Face conductances g = k_face * A_face / (mu * L) (m^3 / (Pa s)); one per cell for its
     // +x / +z / upward face, plus the open top face to the water column.

@@ -28,6 +28,7 @@ use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
 use crate::flow::FlowFieldCache;
+use crate::obstruction::WaterShape;
 
 /// Heightfield cell size (m).
 pub const SAND_DX_M: f32 = 0.0025;
@@ -130,8 +131,11 @@ pub struct SandSurface {
     pub fines_sub: Vec<f32>,
     /// Mean near-bed velocity `[u_x, u_z]` (m/s) from the LBM.
     pub bed_u: Vec<[f32; 2]>,
-    /// Height of that velocity sample above the initial bed (m).
+    /// Height of that velocity sample above the bed the flow was solved for (m).
     pub bed_z: Vec<f32>,
+    /// How much higher than the initial bed the flow was solved for (m); empty: not at all.
+    #[serde(skip)]
+    pub(crate) level: Vec<f32>,
     /// RMS near-bed orbital velocity of the wave box (m/s).
     pub wave_urms: Vec<f32>,
     /// Surface particle biodiffusivity of the last step (m^2/s).
@@ -254,6 +258,7 @@ impl SandSurface {
             fines_sub: vec![INITIAL_FINES; n],
             bed_u: vec![[0.0; 2]; n],
             bed_z: vec![0.005; n],
+            level: Vec::new(),
             wave_urms: vec![0.0; n],
             db_surface: vec![0.0; n],
             fresh: vec![0.0; n],
@@ -353,6 +358,23 @@ impl SandSurface {
         s * a
     }
 
+    /// Take the bed the flow was solved for from `shape`; columns of the flow grid are `dx` wide.
+    pub(crate) fn follow(&mut self, shape: &WaterShape, dx: f32) {
+        self.level.clear();
+        if shape.sand.is_empty() {
+            return;
+        }
+        for c in 0..self.len() {
+            let [x, z] = self.cell_xz(c % self.nx, c / self.nx);
+            self.level.push(shape.sand_shift(x, z, dx));
+        }
+    }
+
+    /// Height of the bed the flow was solved for (m).
+    fn solved_y(&self, c: usize) -> f32 {
+        self.h0[c] + self.level.get(c).copied().unwrap_or(0.0)
+    }
+
     /// Sample the near-bed flow and wave box (call after the flow or wave box changes).
     pub fn refresh_forcing(&mut self, baked: &BakedAquascape, flow: &FlowFieldCache) {
         let dims = flow.lbm_dims;
@@ -375,7 +397,7 @@ impl SandSurface {
             for i in 0..self.nx {
                 let c = idx_2d(i, k, self.nx);
                 let [x, z] = self.cell_xz(i, k);
-                let y_bed = self.h0[c];
+                let y_bed = self.solved_y(c);
                 let fx = ((x - dims.origin[0]) / ldx - 0.5).clamp(0.0, (lnx - 1) as f32);
                 let fz = ((z - dims.origin[2]) / ldx - 0.5).clamp(0.0, (lnz - 1) as f32);
                 let i0 = fx.floor() as usize;
@@ -424,7 +446,7 @@ impl SandSurface {
         let u = self.bed_u[c];
         let u2 = u[0] * u[0] + u[1] * u[1] + self.wave_urms[c] * self.wave_urms[c];
         // Erosion moves the bed away from the sample point and lowers the shear
-        let z = (self.bed_z[c] + (self.h0[c] - self.h[c]))
+        let z = (self.bed_z[c] + (self.solved_y(c) - self.h[c]))
             .clamp(0.5 * self.bed_z[c], 4.0 * self.bed_z[c]);
         RHO_W * log_law_drag(z, self.d_coarse_m) * u2
     }
@@ -1351,6 +1373,7 @@ mod tests {
             fines_sub: vec![INITIAL_FINES; n],
             bed_u: vec![[0.0; 2]; n],
             bed_z: vec![0.005; n],
+            level: Vec::new(),
             wave_urms: vec![0.0; n],
             db_surface: vec![0.0; n],
             fresh: vec![0.0; n],
