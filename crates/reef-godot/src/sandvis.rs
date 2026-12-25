@@ -374,8 +374,8 @@ pub fn push_wall_strata(
                 let age_n = 1.0 - (-age[b] / AGE_SCALE_S).exp();
                 let f = fines[b];
                 let cc = match bed_mode {
-                    6 => crate::colormap_viridis((f / 0.08).clamp(0.0, 1.0)),
-                    7 => crate::colormap_viridis(age_n),
+                    6 => crate::paint::colormap_viridis((f / 0.08).clamp(0.0, 1.0)),
+                    7 => crate::paint::colormap_viridis(age_n),
                     _ => chem_color(wx, ym, wz),
                 };
                 let col = Color::from_rgba(cc.r, cc.g, cc.b, age_n);

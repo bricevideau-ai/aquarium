@@ -1,0 +1,242 @@
+//! The numbers of the tank as text for the panel.
+
+use godot::prelude::*;
+
+use reef_core::coral::StonySpecies;
+use reef_core::mat_coral::MatSpecies;
+use reef_core::{FishSpecies, ReefWorld, ShrimpSpecies, SnailSpecies};
+pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
+    let t = &wt.thermal;
+    let c = &wt.chem;
+    let a = &wt.cca;
+    let e = &wt.ecology;
+    let m = &wt.macroalga;
+    let plant = if m.branches > 0 {
+        format!(
+            "\nSargassum: {} plant{}, {:.1} cm, {:.2} g dry, {} branches, {:+.1} %/day | N {:.1}% P {:.2}% of dry mass",
+            m.plants,
+            if m.plants == 1 { "" } else { "s" },
+            m.length_cm, m.dry_g, m.branches, m.growth_pct_day, m.n_pct, m.p_pct,
+        )
+    } else {
+        String::new()
+    };
+    let u = &wt.urchins;
+    let urchins = if u.alive > 0 {
+        format!(
+            "\nCollector urchins: {}, largest {:.0} mm, condition {:.0}% | {:.2} g Sargassum eaten",
+            u.alive,
+            u.diameter_mm,
+            u.condition * 100.0,
+            u.browsed_g,
+        )
+    } else {
+        String::new()
+    };
+    let mut corals = String::new();
+    for (species, q) in StonySpecies::ALL.iter().zip(&wt.corals) {
+        if q.alive == 0 {
+            continue;
+        }
+        corals += &format!(
+            "\n{}: {}, up to {:.1} cm high and {:.1} cm wide, {:.0} g of skeleton | {:.2} mg CaCO3/cm2/day | condition {:.0}%, symbionts {:.0}%",
+            species.traits().name,
+            q.alive,
+            q.height_cm,
+            q.width_cm,
+            q.skeleton_g,
+            q.calcification,
+            q.condition * 100.0,
+            q.symbionts * 100.0,
+        );
+    }
+    let [xenia, briareum, zoanthus, mushroom_species @ ..] = &wt.mat_corals;
+    let q = xenia;
+    let xenia = if q.heads > 0 {
+        format!(
+            "\nXenia: {} heads, {:.0} polyps over {:.0} cm2 | {:.0} beats/min | condition {:.0}%, symbionts {:.0}%",
+            q.heads,
+            q.polyps,
+            q.cover_cm2,
+            q.beats,
+            q.condition * 100.0,
+            q.symbionts * 100.0,
+        )
+    } else {
+        String::new()
+    };
+    let q = briareum;
+    let briareum = if q.heads > 0 {
+        format!(
+            "\nBriareum: {} pads, {:.0} polyps over {:.0} cm2 | {:.1} g of lime | condition {:.0}%, symbionts {:.0}%",
+            q.heads,
+            q.polyps,
+            q.cover_cm2,
+            q.lime_g,
+            q.condition * 100.0,
+            q.symbionts * 100.0,
+        )
+    } else {
+        String::new()
+    };
+    let q = zoanthus;
+    let zoanthus = if q.heads > 0 {
+        format!(
+            "\nZoanthus: {} polyps over {:.0} cm2 | condition {:.0}%, symbionts {:.0}%",
+            q.heads,
+            q.cover_cm2,
+            q.condition * 100.0,
+            q.symbionts * 100.0,
+        )
+    } else {
+        String::new()
+    };
+    let mut mushrooms = String::new();
+    for (species, q) in MatSpecies::ALL[3..].iter().zip(mushroom_species) {
+        if q.heads > 0 {
+            mushrooms += &format!(
+                "\n{}: {} mushrooms, {:.0} cm2 of discs | condition {:.0}%, symbionts {:.0}%",
+                species.traits().name,
+                q.heads,
+                q.polyps,
+                q.condition * 100.0,
+                q.symbionts * 100.0,
+            );
+        }
+    }
+    let snails: String = SnailSpecies::ALL
+        .into_iter()
+        .zip([
+            e.trochus_alive,
+            e.cerith_alive,
+            e.stomatella_alive,
+            e.columbella_alive,
+            e.nassarius_alive,
+        ])
+        .filter(|(s, n)| *n > 0 || e.snails_died[*s as usize] > 0)
+        .map(|(s, n)| {
+            let k = s as usize;
+            let fed = match e.snail_condition[k] {
+                _ if n == 0 => "none left",
+                c if c < 0.7 => "starving",
+                c if c < 0.9 => "hungry",
+                _ => "well fed",
+            };
+            let (born, died) = (e.snails_born[k], e.snails_died[k]);
+            format!(
+                "\n  {}: {n}, {fed} | born {born}, died {died}",
+                s.traits().name
+            )
+        })
+        .collect();
+    let q = &wt.cucumbers;
+    let cucumbers = if q.alive > 0 {
+        format!(
+            "\nSea cucumbers: {}, largest {:.1} cm, {:.0} g ({:.0}% of its best) | {:.2} kg of sand eaten",
+            q.alive,
+            q.length_cm,
+            q.fresh_g,
+            q.condition * 100.0,
+            q.sand_kg,
+        )
+    } else {
+        String::new()
+    };
+    let shrimps: String = wt
+        .shrimps
+        .iter()
+        .zip(ShrimpSpecies::ALL)
+        .filter(|(q, _)| q.alive + (q.starved + q.killed) as usize > 0)
+        .map(|(q, s)| {
+            format!(
+                "\n{}: {}, largest {:.0} mm, condition {:.0}% | {} with eggs, {} snails eaten, {} dead",
+                s.traits().name,
+                q.alive,
+                q.length_mm,
+                q.condition * 100.0,
+                q.with_eggs,
+                q.snails_eaten,
+                q.starved + q.killed,
+            )
+        })
+        .collect();
+    let fishes: String = wt
+        .fishes
+        .iter()
+        .zip(FishSpecies::ALL)
+        .filter(|(q, _)| q.alive + q.starved as usize > 0)
+        .map(|(q, s)| {
+            format!(
+                "\n{}: {}, largest {:.0} mm, {:.1} g, condition {:.0}% | {:.2} g eaten, cleaned {} times, {} starved",
+                s.traits().name,
+                q.alive,
+                q.length_mm,
+                q.fresh_g,
+                q.condition * 100.0,
+                q.eaten_g,
+                q.cleanings,
+                q.starved,
+            )
+        })
+        .collect();
+    let s = format!(
+        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}{}{}{}{}{}{}{}{}{}{}",
+        t.sim_time_s / 86_400.0,
+        t.hour_of_day,
+        t.mean_water_temp_c,
+        c.o2_mg_l,
+        c.ph,
+        c.ta_dkh,
+        c.ca_mg_l,
+        c.tan_mg_l,
+        c.no2_mg_l,
+        c.no3_mg_l,
+        c.po4_mg_l,
+        e.silicate_umol_l,
+        c.plenum_o2_mg_l,
+        c.plenum_ph,
+        c.sand_max_h2s_mg_l,
+        e.mean_bioturbation_e9,
+        a.rock_total_cover_pct,
+        a.rock_pink_pct,
+        a.rock_purple_pct,
+        a.rock_burgundy_pct,
+        a.back_glass_cover_pct,
+        e.daily_feed_grams,
+        e.mean_detritus_g_m2,
+        e.diatom_cover_pct,
+        e.turf_cover_pct,
+        e.cyano_cover_pct,
+        e.mean_pods_density,
+        snails,
+        plant,
+        urchins,
+        cucumbers,
+        shrimps,
+        fishes,
+        corals,
+        xenia,
+        briareum,
+        zoanthus,
+        mushrooms,
+    );
+    GString::from(&s)
+}
+
+pub(crate) fn format_summary(world: &ReefWorld) -> String {
+    let flow_lph = world.config.total_flow_lph();
+    format!(
+        "Preset: {:?} | Seed: {} | Pumps: {:.0} L/h\nOpen Sand: {:.1}% | Patches: {} | Rock PAR: {:.1} | Sand PAR: {:.1}\nFlow Mean: {:.3} m/s | Max: {:.3} m/s | Bed dP: {:.3} Pa | Darcy: {:.1e} m/s",
+        world.config.aquascape.preset,
+        world.config.aquascape.seed,
+        flow_lph,
+        world.baked.total_open_sand_fraction * 100.0,
+        world.baked.patches.len(),
+        world.light.mean_rock_par,
+        world.light.mean_sand_par,
+        world.flow.mean_speed_ms,
+        world.flow.max_speed_ms,
+        world.flow.bed_pressure_std_pa,
+        world.darcy.mean_vp_ms,
+    )
+}

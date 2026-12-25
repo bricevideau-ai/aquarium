@@ -1,0 +1,272 @@
+//! Bridge for the animals and corals: how many there are, and what the viewer draws them from.
+
+use godot::classes::multi_mesh::TransformFormat;
+use godot::classes::{ArrayMesh, MultiMesh};
+use godot::prelude::*;
+
+use reef_core::mat_coral::MatSpecies;
+use reef_core::stock::{self, STOCK};
+use reef_core::worker::Tweak;
+use reef_core::ReefWorld;
+
+use crate::{
+    coralvis, cucumbervis, fishvis, matvis, plantvis, shrimpvis, urchinvis, ReefController,
+};
+#[godot_api(secondary)]
+impl ReefController {
+    /// What can live in the tank, in the order that `set_stock` and `stock_counts` go by
+    /// (`reef_core::stock::STOCK`): a dictionary each with `group`, `arg` (option on the command
+    /// line), `label`, `tip` and `most`.
+    #[func]
+    fn stock_list() -> VarArray {
+        let entry = |e: &stock::Entry| {
+            let mut d = VarDictionary::new();
+            d.set("group", e.kind.group());
+            d.set("arg", &GString::from(&format!("--{}", e.arg)));
+            d.set("label", e.label);
+            d.set("tip", e.tip);
+            d.set("most", e.most as i64);
+            d.to_variant()
+        };
+        STOCK.iter().map(entry).collect()
+    }
+
+    /// Put some of entry `k` of `stock_list` in, or take some out, until there are `count`.
+    #[func]
+    fn set_stock(&mut self, k: i64, count: i32) -> GString {
+        if self.sim.view.is_none() {
+            return "No tank initialized".into();
+        }
+        if let Some(e) = STOCK.get(k as usize) {
+            let n = (count.max(0) as usize).min(e.most);
+            self.sim.tweak(Tweak::Stock(e.kind, n));
+        }
+        self.get_telemetry()
+    }
+
+    /// How many there are of each entry of `stock_list` (see `reef_core::stock::Kind::count`).
+    #[func]
+    pub(crate) fn stock_counts(&self) -> PackedInt32Array {
+        let view = self.sim.view.as_ref();
+        let count = |e: &stock::Entry| view.map_or(0, |w| e.kind.count(w) as i32);
+        STOCK.iter().map(count).collect()
+    }
+
+    /// Whether pieces of *Zoanthus* put in from now on are a mix of colour forms.
+    #[func]
+    fn set_zoanthus_mixed(&mut self, on: bool) {
+        if self.sim.view.is_some() {
+            self.sim.tweak(Tweak::ZoanthusMixed(on));
+        }
+    }
+
+    /// `MultiMesh` of the collector urchins.
+    #[func]
+    fn build_urchin_multimesh(&self) -> Gd<MultiMesh> {
+        let mut mm = MultiMesh::new_gd();
+        mm.set_transform_format(TransformFormat::TRANSFORM_3D);
+        mm.set_use_custom_data(true);
+        mm.set_mesh(&urchinvis::mesh());
+        self.update_urchin_multimesh(mm.clone());
+        mm
+    }
+
+    /// Move the urchins to where they are now.
+    #[func]
+    fn update_urchin_multimesh(&self, mut mm: Gd<MultiMesh>) {
+        urchinvis::place(self.sim.view.as_ref(), &mut mm);
+    }
+
+    /// What the urchins scraped off the back glass, 2 mm per pixel from its lower left corner:
+    /// 1 = bare, fading as it is overgrown again. `null` if there is nothing to show.
+    #[func]
+    fn grazing_trail_image(&self) -> Option<Gd<godot::classes::Image>> {
+        urchinvis::trail_image(self.sim.view.as_ref()?)
+    }
+
+    /// Body of a sea cucumber, lying straight (see `cucumber.gdshader`).
+    #[func]
+    fn build_cucumber_mesh() -> Gd<ArrayMesh> {
+        cucumbervis::mesh()
+    }
+
+    /// Where the sea cucumbers lie now: a dictionary each with `spine`, `length` and `walked`.
+    #[func]
+    fn cucumber_poses(&self) -> VarArray {
+        cucumbervis::poses(self.sim.view.as_ref())
+    }
+
+    /// `MultiMesh` of the pellets of sand they leave behind.
+    #[func]
+    fn build_pellet_multimesh(&self) -> Gd<MultiMesh> {
+        let mut mm = MultiMesh::new_gd();
+        mm.set_transform_format(TransformFormat::TRANSFORM_3D);
+        mm.set_use_custom_data(true);
+        mm.set_mesh(&cucumbervis::pellet_mesh());
+        self.update_pellet_multimesh(mm.clone());
+        mm
+    }
+
+    #[func]
+    fn update_pellet_multimesh(&self, mut mm: Gd<MultiMesh>) {
+        cucumbervis::place_pellets(self.sim.view.as_ref(), &mut mm);
+    }
+
+    /// Body of a shrimp in one piece, moved by the bones from `shrimp_poses`.
+    #[func]
+    fn build_shrimp_mesh() -> Gd<ArrayMesh> {
+        shrimpvis::mesh()
+    }
+
+    /// Move the shrimps on by `delta` seconds: see `Troupe::poses`.
+    #[func]
+    fn shrimp_poses(&mut self, delta: f32) -> VarArray {
+        self.troupe.poses(self.sim.view.as_ref(), delta)
+    }
+
+    /// Body (surface 0) and fins (surface 1) of a firefish, moved by the bones from `fish_poses`.
+    #[func]
+    fn build_fish_mesh() -> Gd<ArrayMesh> {
+        fishvis::mesh()
+    }
+
+    /// Move the rigs of the fishes on by `delta` seconds: see `School::poses`.
+    #[func]
+    fn fish_poses(&mut self, delta: f32) -> VarArray {
+        self.school.poses(self.sim.view.as_ref(), delta)
+    }
+
+    /// Give fish `k` a fright, or (`clean`) send it to a cleaner shrimp.
+    #[func]
+    fn prompt_fish(&mut self, k: i64, clean: bool) {
+        if let Some(w) = self.sim.view.as_mut() {
+            if clean {
+                w.fishes.seek_cleaner(k as usize);
+            } else {
+                w.fishes.startle(k as usize);
+            }
+        }
+    }
+
+    /// Changes when the corals have grown enough to be drawn again.
+    #[func]
+    fn coral_revision(&self) -> i64 {
+        self.sim.view.as_ref().map_or(0, coralvis::revision)
+    }
+
+    /// Meshes, polyps and colours of the coral colonies (see `coralvis::colonies`).
+    #[func]
+    fn build_corals(&self) -> VarArray {
+        coralvis::colonies(self.sim.view.as_ref())
+    }
+
+    /// The heads of all mat corals in the tank, `seed` to a number that changes when one has to be
+    /// drawn again.
+    #[func]
+    fn mat_coral_heads(&self) -> VarDictionary {
+        matvis::heads(self.sim.view.as_ref())
+    }
+
+    /// Planes between polyps that press against each other, by `seed` (see `matvis::walls`).
+    #[func]
+    fn mat_coral_walls(&self) -> VarDictionary {
+        matvis::walls(self.sim.view.as_ref())
+    }
+
+    /// How far the polyps of each head that can draw them in are out (0 to 1), by `seed`, in `light`
+    /// relative to midday.
+    #[func]
+    fn mat_coral_reach(&self, light: f32) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        for w in self.sim.view.iter() {
+            for h in &w.mat_corals.heads {
+                if h.traits().hides.is_some() {
+                    d.set(h.seed as i64, w.polyps_reach(h, light));
+                }
+            }
+        }
+        d
+    }
+
+    /// Meshes and state of one head (see `matvis::head`); `polyps` holds what
+    /// `build_mat_coral_polyps` gave for each species.
+    #[func]
+    fn build_mat_coral_head(&self, seed: i64, polyps: VarArray) -> VarDictionary {
+        matvis::head(self.sim.view.as_ref(), seed, &polyps)
+    }
+
+    /// One polyp of each species, from coarse to fine.
+    #[func]
+    fn build_mat_coral_polyps() -> VarArray {
+        MatSpecies::ALL
+            .iter()
+            .map(|s| matvis::polyp_meshes(*s).to_variant())
+            .collect()
+    }
+
+    /// A mushroom coral on a flat rock, without a tank (see `matvis::sample`).
+    #[func]
+    fn build_mushroom_sample(
+        species: i64,
+        at: Vector3,
+        width_m: f32,
+        mouths: i64,
+        seed: i64,
+    ) -> VarDictionary {
+        matvis::sample(species, at, width_m, mouths, seed)
+    }
+
+    /// Mean beats per minute of the polyps of each species.
+    #[func]
+    fn mat_coral_beats(&self) -> PackedFloat32Array {
+        let beats = |w: &ReefWorld| {
+            MatSpecies::ALL
+                .iter()
+                .map(|s| w.mat_corals.beats(*s))
+                .collect()
+        };
+        self.sim.view.as_ref().map(beats).unwrap_or_default()
+    }
+
+    /// Put a young *Sargassum* on the rock, or take the plant out with all it has stored.
+    #[func]
+    fn set_sargassum(&mut self, present: bool) -> GString {
+        if self.sim.view.is_none() {
+            return GString::from("No tank initialized");
+        }
+        self.sim.tweak(Tweak::Sargassum(present));
+        self.get_telemetry()
+    }
+
+    /// Changes when the *Sargassum* has grown enough to be drawn again; 0 = no plant.
+    #[func]
+    fn sargassum_revision(&self) -> i64 {
+        self.sim.view.as_ref().map_or(0, plantvis::revision)
+    }
+
+    /// All *Sargassum* plants as they stand: `mesh` (still-water pose, see `reef_procgen::sargassum`),
+    /// `rest` and `mechanics` (f32 arrays, see `plantvis`), `branches`, `nodes`. Empty = no plant.
+    #[func]
+    fn build_sargassum(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let Some(world) = self.sim.view.as_ref() else {
+            return d;
+        };
+        let plants = &world.macroalga.plants[..];
+        if plants.is_empty() {
+            return d;
+        }
+        d.set("mesh", &plantvis::mesh(plants));
+        d.set(
+            "rest",
+            &PackedFloat32Array::from(plantvis::rest_nodes(plants).as_slice()),
+        );
+        d.set(
+            "mechanics",
+            &PackedFloat32Array::from(plantvis::mechanics(plants).as_slice()),
+        );
+        d.set("branches", plantvis::ROWS as i64);
+        d.set("nodes", reef_procgen::sargassum::BRANCH_NODES as i64);
+        d
+    }
+}

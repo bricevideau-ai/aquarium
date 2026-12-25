@@ -283,7 +283,7 @@ void vertex() {
 
 void fragment() {
 #ifdef SECTION_CUT
-	// Only in the variant used while the reef is cut (main_viewer.gd): a discard costs the
+	// Only in the variant used while the reef is cut (section_cut.gd): a discard costs the
 	// early depth test
 	if (section_removed(v_world_pos)) {
 		discard;

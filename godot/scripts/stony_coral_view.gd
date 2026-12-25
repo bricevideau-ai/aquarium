@@ -1,0 +1,101 @@
+class_name StonyCoralView
+extends Node3D
+## The stony corals in the tank.
+
+# Stony corals: per colony a skin and its polyps, finer the nearer they are (m from the camera)
+const POLYP_RANGES: Array = [[0.30, 0.0], [0.13, 0.30], [0.0, 0.13]]
+# In the order of reef_core::coral::StonySpecies. `forms`, one for each colony: skin, polyp and
+# tentacle tip in white light, then green and cyan fluorescent protein; `glow`: fluorescence of the
+# skin between the polyps
+const LOOKS: Array = [
+	{
+		"glow": Vector3.ZERO,
+		"forms": [
+			[Color(0.79, 0.36, 0.58), Color(0.44, 0.66, 0.36), Color(0.80, 0.95, 0.76), Vector2(1.0, 0.9)],
+			[Color(0.56, 0.38, 0.76), Color(0.60, 0.52, 0.74), Color(0.86, 0.90, 0.98), Vector2(0.45, 1.3)],
+			[Color(0.76, 0.60, 0.42), Color(0.50, 0.38, 0.22), Color(0.92, 0.88, 0.76), Vector2(0.35, 0.5)],
+			[Color(0.52, 0.68, 0.34), Color(0.38, 0.62, 0.30), Color(0.84, 0.95, 0.72), Vector2(1.5, 0.6)],
+		],
+	},
+	{
+		"glow": Vector3(0.0, 0.10, 0.14),
+		"forms": [
+			[Color(0.84, 0.44, 0.60), Color(0.62, 0.36, 0.38), Color(0.96, 0.86, 0.86), Vector2(0.0, 1.0)],
+			[Color(0.72, 0.76, 0.42), Color(0.46, 0.46, 0.20), Color(0.94, 0.95, 0.76), Vector2(0.0, 1.0)],
+			[Color(0.80, 0.68, 0.52), Color(0.48, 0.34, 0.20), Color(0.95, 0.90, 0.80), Vector2(0.0, 0.8)],
+			[Color(0.50, 0.55, 0.78), Color(0.42, 0.36, 0.40), Color(0.86, 0.90, 0.98), Vector2(0.0, 1.3)],
+		],
+	},
+	{
+		"glow": Vector3.ZERO,
+		"forms": [
+			[Color(0.80, 0.28, 0.12), Color(0.58, 0.22, 0.12), Color(0.94, 0.74, 0.56), Vector2(0.15, 0.2)],
+			[Color(0.34, 0.58, 0.28), Color(0.24, 0.42, 0.20), Color(0.72, 0.90, 0.60), Vector2(1.2, 0.2)],
+			[Color(0.52, 0.34, 0.60), Color(0.36, 0.42, 0.52), Color(0.80, 0.82, 0.96), Vector2(0.2, 0.7)],
+			[Color(0.60, 0.42, 0.26), Color(0.40, 0.28, 0.16), Color(0.88, 0.80, 0.66), Vector2(0.4, 0.2)],
+		],
+	},
+]
+var _light_now := 1.0
+var _mats: Array[ShaderMaterial] = []
+var _revision: int = 0
+var _controller: ReefController
+
+func _init(controller: ReefController) -> void:
+	_controller = controller
+	name = "Corals"
+
+## Draw all of them again next time, whether they have changed or not.
+func forget() -> void:
+	_revision = -1
+
+## Draw the corals again if they have grown, appeared or gone.
+func refresh() -> void:
+	var rev := _controller.coral_revision()
+	if rev == _revision:
+		return
+	_revision = rev
+	for c in get_children():
+		c.queue_free()
+	_mats.clear()
+	for d: Dictionary in _controller.build_corals():
+		var kind: Dictionary = LOOKS[d["species"]]
+		var form: Array = kind["forms"][int(d["form"]) % kind["forms"].size()]
+		for polyp: bool in [false, true]:
+			var mat := ShaderMaterial.new()
+			mat.shader = load("res://shaders/coral.gdshader")
+			mat.set_shader_parameter("is_polyp", polyp)
+			mat.set_shader_parameter("anchor", d["anchor"])
+			mat.set_shader_parameter("skin_color", form[0])
+			mat.set_shader_parameter("polyp_color", form[1])
+			mat.set_shader_parameter("point_color", form[2])
+			mat.set_shader_parameter("proteins", form[3])
+			mat.set_shader_parameter("skin_glow", kind["glow"])
+			mat.set_shader_parameter("symbionts", d["symbionts"])
+			mat.set_shader_parameter("alive", d["alive"])
+			_mats.append(mat)
+			if not polyp:
+				var skin := MeshInstance3D.new()
+				skin.mesh = d["mesh"]
+				skin.material_override = mat
+				add_child(skin)
+				continue
+			for block: Array in d.get("polyps", []):
+				for detail in block.size():
+					var heads := MultiMeshInstance3D.new()
+					heads.multimesh = block[detail]
+					heads.material_override = mat
+					heads.visibility_range_begin = POLYP_RANGES[detail][0]
+					heads.visibility_range_end = POLYP_RANGES[detail][1]
+					# The skin casts the shadow
+					heads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					add_child(heads)
+	light(_light_now)
+
+## Polyps open wide at night and draw in by day.
+func light(lm: float) -> void:
+	_light_now = lm
+	for mat in _mats:
+		mat.set_shader_parameter("light_intensity", lm)
+		mat.set_shader_parameter(
+			"extended", lerpf(1.0, 0.40, clampf((lm - ReefLight.NIGHT) / 0.4, 0.0, 1.0)))
