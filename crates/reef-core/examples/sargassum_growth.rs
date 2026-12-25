@@ -4,7 +4,8 @@
 //! Settings: `FEED` (g/day), `BARE=1` (no plant, for comparison),
 //! `START_G` (dry mass of the plant put in), `URCHINS` (collector urchins put in at the start,
 //! `URCHIN_CM` across, 2 by default), `CUCUMBERS` (black sea cucumbers, `CUCUMBER_CM` long, 8 by
-//! default), `CORALS` (colonies of *Stylophora*, `CORAL_CM` high, 3.5 by default), `HYSTRIX` and `MONTIPORA` (colonies of those), `XENIA`
+//! default), `CORALS` (colonies of *Stylophora*, `CORAL_CM` high, 3.5 by default), `HYSTRIX`, `MONTIPORA`, `CAULASTREA`,
+//! `TORCH`, `HAMMER` and `FROGSPAWN` (colonies of those), `XENIA`
 //! (fragments of pulsing *Xenia*), `BRIAREUM`, `ZOANTHUS`, `DISCOSOMA`, `RHODACTIS`, `RICORDEA` (of those), `TROCHUS`, `CERITH`, `STOMATELLA`,
 //! `COLUMBELLA`, `NASSARIUS` (grown snails), `NORI` (g/day for the snails), `SCRAPE` (the back
 //! glass, every so many days),
@@ -74,6 +75,11 @@ fn main() {
     if let Some(n) = env("MONTIPORA") {
         w.set_stony_coral(StonySpecies::Montipora, n as usize);
     }
+    for species in &StonySpecies::ALL[3..] {
+        if let Some(n) = env(&format!("{species:?}").to_uppercase()) {
+            w.set_stony_coral(*species, n as usize);
+        }
+    }
     if env("ZOANTHUS_MIXED").is_some() {
         w.config.mat_corals.zoanthus_mixed = true;
     }
@@ -119,7 +125,7 @@ fn main() {
         let t = w.step_days(print);
         day += print;
         let (m, c) = (t.macroalga, &t.chem);
-        let [stylophora, seriatopora, montipora] = t.corals;
+        let [stylophora, others @ ..] = t.corals;
         let [xenia, briareum, zoanthus, ..] = t.mat_corals;
         let nb = w.baked.bulk_dims.len();
         let doc = &w.bulk_chem.conc[reef_kernels::chem::SP_DOC * nb..][..nb];
@@ -209,11 +215,11 @@ fn main() {
                 );
             }
         }
-        for (name, c) in [("hystrix", seriatopora), ("montipora", montipora)] {
+        for (c, species) in others.iter().zip(&StonySpecies::ALL[1..]) {
             if c.height_cm > 0.0 {
                 println!(
-                    "      {name}: {} alive, {:.1} x {:.1} cm, {} branches, {:.0} cm2, {:.1} g, {:.2} mg/cm2/d, condition {:.2}, symbionts {:.2}",
-                    c.alive, c.height_cm, c.width_cm, c.branches, c.area_cm2, c.skeleton_g,
+                    "      {}: {} alive, {:.1} x {:.1} cm, {} branches, {:.0} cm2, {:.1} g, {:.2} mg/cm2/d, condition {:.2}, symbionts {:.2}",
+                    species.traits().name, c.alive, c.height_cm, c.width_cm, c.branches, c.area_cm2, c.skeleton_g,
                     c.calcification, c.condition, c.symbionts,
                 );
             }

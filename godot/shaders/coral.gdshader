@@ -23,6 +23,8 @@ uniform vec2 proteins = vec2(1.0, 1.0);
 uniform vec3 skin_glow = vec3(0.0);
 uniform float symbionts = 1.0;
 uniform bool alive = true;
+// Tubes that have no skin but under the polyps at their ends
+uniform bool bare = false;
 // Tentacles: 0 = drawn in, 1 = fully out
 uniform float extended : hint_range(0.0, 1.0) = 0.45;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
@@ -86,7 +88,19 @@ void fragment() {
 	const vec3 GREEN = vec3(0.03, 1.0, 0.24);
 	const vec3 CYAN = vec3(0.0, 0.62, 0.85);
 	const vec3 RED = vec3(0.55, 0.0, 0.012);
-	if (!alive) {
+	if (bare) {
+		// White where flesh covered it until lately, lower down a lawn of algae and pink crusts;
+		// fine ribs run along the tube
+		float old = 1.0 - smoothstep(0.0, 0.5, tip);
+		float patchy = noise3(lp * 0.22);
+		vec3 lawn = mix(vec3(0.36, 0.33, 0.20), vec3(0.27, 0.29, 0.13), noise3(lp * 0.8));
+		vec3 pink = vec3(0.50, 0.27, 0.36) * (0.8 + 0.4 * noise3(lp * 1.7));
+		col = mix(lawn, pink, smoothstep(0.52, 0.62, patchy));
+		col = mix(bone * 0.9, col, (alive ? old : 1.0) * (0.72 + 0.28 * noise3(lp * 0.6)));
+		col *= 0.82 + 0.3 * noise3(lp * 3.0);
+		bump_h = noise3(lp * vec3(2.6, 0.7, 2.6));
+		rough = 0.9;
+	} else if (!alive) {
 		// Bare skeleton, soon dusted with algae
 		col = mix(vec3(0.62, 0.60, 0.53), vec3(0.24, 0.25, 0.14), 0.75 * noise3(lp * 0.35));
 		bump_h = noise3(lp * 2.6);
@@ -127,7 +141,7 @@ void fragment() {
 		glow = (0.013 + 0.015 * grain) * (1.0 + 0.6 * tip) * proteins.x * GREEN + 0.05 * algae * RED
 			+ (0.7 + 0.3 * grain) * skin_glow;
 	}
-	if (alive) {
+	if (alive && !bare) {
 		float bleached = 1.0 - smoothstep(0.10, 0.75, symbionts);
 		col = mix(col, bone * 1.05, 0.88 * bleached);
 	}
@@ -149,6 +163,6 @@ void fragment() {
 	ALBEDO = mix(col * ao, vec3(0.010, 0.055, 0.12), tint);
 	ROUGHNESS = rough;
 	SPECULAR = 0.35;
-	SSS_STRENGTH = alive ? 0.12 : 0.0;
+	SSS_STRENGTH = alive && !bare ? 0.12 : 0.0;
 	EMISSION = col * ao * 0.02 * light_intensity;
 }

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use reef_core::coral::StonySpecies;
 use reef_core::mat_coral::{Form, MatSpecies};
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
 use reef_core::stock::STOCK;
@@ -445,7 +446,8 @@ fn run_simulation(
                 );
             }
         }
-        for (name, c) in ["Stylophora", "Hystrix", "Montipora"].iter().zip(&w.corals) {
+        for (species, c) in StonySpecies::ALL.iter().zip(&w.corals) {
+            let name = species.traits().name;
             if c.alive == 0 {
                 continue;
             }
@@ -510,7 +512,7 @@ fn run_simulation(
 fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     let mut columns = Vec::new();
     let mut add = |name: &str, value: String| columns.push((name.to_string(), value));
-    let [stylophora, hystrix, montipora] = &w.corals;
+    let [stylophora, hystrix, montipora, tubes @ ..] = &w.corals;
     let [xenia, briareum, zoanthus, mushrooms @ .., sarcophyton, lobophytum, sinularia, tree_sinularia] =
         &w.mat_corals;
     add("sim_day", format!("{:.3}", w.thermal.sim_time_s / 86_400.0));
@@ -703,6 +705,21 @@ fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         add(&format!("{name}_length_mm"), format!("{:.1}", q.length_mm));
         add(&format!("{name}_condition"), format!("{:.2}", q.condition));
         add(&format!("{name}_eaten_g"), format!("{:.3}", q.eaten_g));
+    }
+    for (c, species) in tubes.iter().zip(&StonySpecies::ALL[3..]) {
+        let name = species.traits().name.to_lowercase();
+        add(&name, c.alive.to_string());
+        add(&format!("{name}_height_cm"), format!("{:.2}", c.height_cm));
+        add(&format!("{name}_area_cm2"), format!("{:.1}", c.area_cm2));
+        add(
+            &format!("{name}_skeleton_g"),
+            format!("{:.2}", c.skeleton_g),
+        );
+        add(
+            &format!("{name}_calcification_mg_cm2_d"),
+            format!("{:.3}", c.calcification),
+        );
+        add(&format!("{name}_condition"), format!("{:.3}", c.condition));
     }
     for (q, name) in [
         (sarcophyton, "sarcophyton"),

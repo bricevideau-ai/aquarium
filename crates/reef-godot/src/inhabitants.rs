@@ -168,6 +168,12 @@ impl ReefController {
         coralvis::colonies(self.sim.view.as_ref())
     }
 
+    /// The large polyp of a stony coral on tubes, from coarse to fine; empty for other species.
+    #[func]
+    fn build_large_polyps(species: i64) -> VarArray {
+        coralvis::large_polyps(species)
+    }
+
     /// The heads of all mat corals in the tank, `seed` to a number that changes when one has to be
     /// drawn again.
     #[func]

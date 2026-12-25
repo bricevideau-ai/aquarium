@@ -469,6 +469,11 @@ void vertex() {
 }
 #endif
 
+// How much of its glow a surface shows that faces the lamp by `ndl`
+#ifndef GLOW_FACING
+#define GLOW_FACING(ndl) abs(ndl)
+#endif
+
 void light() {
 	float ndl = dot(NORMAL, LIGHT);
 	vec3 radiance = LIGHT_COLOR * ATTENUATION * v_caustic;
@@ -476,7 +481,7 @@ void light() {
 	float wrap = max((ndl + 0.25) / 1.25, 0.0);
 	DIFFUSE_LIGHT += radiance * (wrap + max(-ndl, 0.0) * BACKLIGHT * 0.6) / PI;
 	DIFFUSE_LIGHT += v_glow * max(radiance.r, max(radiance.g, radiance.b))
-		* fluor_excitation * abs(ndl) / PI / max(ALBEDO, vec3(0.002));
+		* fluor_excitation * GLOW_FACING(ndl) / PI / max(ALBEDO, vec3(0.002));
 	vec3 h = normalize(VIEW + LIGHT);
 	float a = max(ROUGHNESS * ROUGHNESS, 0.002);
 	float ndh = clamp(dot(NORMAL, h), 0.0, 1.0);

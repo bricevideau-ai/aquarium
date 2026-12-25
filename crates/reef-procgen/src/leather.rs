@@ -511,6 +511,8 @@ pub fn leather_mesh(
             })
             .collect(),
         sheet: b.sheet,
+        cups: Vec::new(),
+        covered: false,
         anchor: s.anchor,
         base: [1.35 * s.radius, 0.0020],
     };

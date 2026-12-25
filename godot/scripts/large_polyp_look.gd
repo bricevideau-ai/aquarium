@@ -1,0 +1,126 @@
+class_name LargePolypLook
+extends RefCounted
+## Colours and nodes of the corals on tubes, whose polyps are large: one mesh each, shaped by
+## large_polyp.gdshader. Of a colour form: rim or tentacles, then disc (Caulastrea) or tips, then bars
+## on the rim (Caulastrea) or disc, all in white light; what the first two and the bars give off; how
+## deep the lobes of the rim are and how strong its bars.
+
+# `large`: 0 = Caulastrea, 1 = long tentacles; `full`: radius of a full-grown polyp (mm); `reach`:
+# length of its tentacles; `give`: length over which 5 cm/s bends them; `room`: around the mouth (m)
+const CAULASTREA := {
+	"large": 0, "full": 5.2, "reach": 5.5, "give": 9.0, "room": 0.022,
+	"forms": [
+		# Green throughout
+		[Color(0.22, 0.69, 0.22), Color(0.34, 0.88, 0.32), Color(0.66, 0.94, 0.55),
+			Vector3(0.02, 0.50, 0.10), Vector3(0.04, 0.70, 0.14), Vector3(0.10, 0.75, 0.25), 0.55, 0.35],
+		# Two tones: brown with a green middle
+		[Color(0.55, 0.30, 0.18), Color(0.12, 0.80, 0.40), Color(0.91, 0.80, 0.51),
+			Vector3(0.03, 0.05, 0.03), Vector3(0.02, 0.80, 0.24), Vector3(0.12, 0.35, 0.12), 0.28, 0.85],
+		# Teal-blue
+		[Color(0.28, 0.59, 0.69), Color(0.32, 0.62, 0.64), Color(0.55, 0.80, 0.85),
+			Vector3(0.0, 0.34, 0.42), Vector3(0.0, 0.46, 0.36), Vector3(0.05, 0.50, 0.60), 0.85, 0.30],
+		# Mauve-grey with cream bars and a mint middle
+		[Color(0.48, 0.38, 0.44), Color(0.42, 0.76, 0.55), Color(0.90, 0.86, 0.76),
+			Vector3(0.05, 0.05, 0.10), Vector3(0.02, 0.50, 0.26), Vector3(0.14, 0.28, 0.24), 0.45, 1.0],
+	],
+}
+const TORCH := {
+	"large": 1, "full": 14.0, "reach": 42.0, "give": 15.0, "room": 0.075,
+	"forms": [
+		# Gold
+		[Color(0.72, 0.45, 0.08), Color(0.94, 0.80, 0.39), Color(0.37, 0.28, 0.10),
+			Vector3(0.20, 0.26, 0.02), Vector3(0.04, 0.10, 0.01), Vector3(0.50, 0.65, 0.10), 0.0, 0.0],
+		# Green, white to pink tips
+		[Color(0.20, 0.50, 0.20), Color(0.92, 0.74, 0.80), Color(0.30, 0.34, 0.12),
+			Vector3(0.05, 0.62, 0.12), Vector3(0.10, 0.22, 0.02), Vector3(0.62, 0.44, 0.60), 0.0, 0.0],
+		# Purple, green tips
+		[Color(0.42, 0.15, 0.32), Color(0.35, 0.86, 0.60), Color(0.27, 0.13, 0.19),
+			Vector3(0.24, 0.03, 0.16), Vector3(0.05, 0.02, 0.05), Vector3(0.04, 0.85, 0.48), 0.0, 0.0],
+		# Pink, cream tips
+		[Color(0.58, 0.28, 0.44), Color(0.94, 0.86, 0.78), Color(0.33, 0.20, 0.25),
+			Vector3(0.36, 0.10, 0.32), Vector3(0.08, 0.04, 0.08), Vector3(0.70, 0.55, 0.60), 0.0, 0.0],
+		# Apricot, lavender tips
+		[Color(0.74, 0.44, 0.25), Color(0.72, 0.58, 0.86), Color(0.45, 0.28, 0.12),
+			Vector3(0.50, 0.24, 0.12), Vector3(0.12, 0.08, 0.02), Vector3(0.44, 0.30, 0.72), 0.0, 0.0],
+		# Grey-blue, white tips
+		[Color(0.28, 0.32, 0.37), Color(0.90, 0.89, 0.86), Color(0.23, 0.23, 0.17),
+			Vector3(0.0, 0.05, 0.08), Vector3(0.0, 0.04, 0.04), Vector3(0.14, 0.40, 0.50), 0.0, 0.0],
+	],
+}
+const HAMMER := {
+	"large": 1, "full": 15.0, "reach": 25.0, "give": 15.0, "room": 0.055,
+	"forms": [
+		[Color(0.39, 0.21, 0.15), Color(0.68, 0.44, 0.52), Color(0.30, 0.17, 0.11),
+			Vector3(0.05, 0.03, 0.03), Vector3(0.02, 0.04, 0.02), Vector3(0.28, 0.14, 0.30), 0.0, 0.0],
+		[Color(0.30, 0.32, 0.13), Color(0.62, 0.86, 0.23), Color(0.25, 0.26, 0.10),
+			Vector3(0.01, 0.12, 0.03), Vector3(0.01, 0.08, 0.02), Vector3(0.06, 0.95, 0.16), 0.0, 0.0],
+		[Color(0.60, 0.37, 0.10), Color(0.93, 0.72, 0.21), Color(0.32, 0.25, 0.08),
+			Vector3(0.12, 0.16, 0.02), Vector3(0.03, 0.08, 0.01), Vector3(0.55, 0.60, 0.05), 0.0, 0.0],
+		[Color(0.32, 0.23, 0.32), Color(0.43, 0.78, 0.45), Color(0.23, 0.17, 0.17),
+			Vector3(0.03, 0.03, 0.07), Vector3(0.0, 0.05, 0.02), Vector3(0.02, 0.75, 0.30), 0.0, 0.0],
+	],
+}
+const FROGSPAWN := {
+	"large": 1, "full": 14.0, "reach": 25.0, "give": 14.0, "room": 0.055,
+	"forms": [
+		[Color(0.37, 0.30, 0.32), Color(0.32, 0.89, 0.52), Color(0.26, 0.21, 0.19),
+			Vector3(0.05, 0.07, 0.12), Vector3(0.01, 0.08, 0.02), Vector3(0.02, 0.90, 0.36), 0.0, 0.0],
+		[Color(0.16, 0.43, 0.19), Color(0.80, 0.50, 0.78), Color(0.17, 0.28, 0.11),
+			Vector3(0.01, 0.34, 0.09), Vector3(0.01, 0.12, 0.04), Vector3(0.36, 0.16, 0.45), 0.0, 0.0],
+		[Color(0.39, 0.28, 0.19), Color(0.91, 0.86, 0.72), Color(0.28, 0.21, 0.13),
+			Vector3(0.02, 0.05, 0.02), Vector3(0.01, 0.05, 0.01), Vector3(0.18, 0.44, 0.30), 0.0, 0.0],
+		[Color(0.30, 0.28, 0.39), Color(0.48, 0.83, 0.70), Color(0.23, 0.21, 0.21),
+			Vector3(0.02, 0.06, 0.12), Vector3(0.0, 0.05, 0.04), Vector3(0.02, 0.60, 0.42), 0.0, 0.0],
+	],
+}
+# From coarse to fine (m from the camera)
+const RANGES: Array = [[1.1, 0.0], [0.40, 1.1], [0.0, 0.40]]
+
+static var _meshes: Dictionary = {}
+
+static func material(kind: Dictionary, form: int) -> ShaderMaterial:
+	var look: Array = kind["forms"][form % kind["forms"].size()]
+	var short: bool = kind["large"] == 0
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/large_polyp.gdshader")
+	mat.set_shader_parameter("kind", kind["large"])
+	mat.set_shader_parameter("full_r", kind["full"])
+	mat.set_shader_parameter("reach_mm", kind["reach"])
+	mat.set_shader_parameter("give_mm", kind["give"])
+	mat.set_shader_parameter("body_color", look[0])
+	mat.set_shader_parameter("disc_color", look[1 if short else 2])
+	mat.set_shader_parameter("tip_color", look[2 if short else 1])
+	mat.set_shader_parameter("body_glow", look[3])
+	mat.set_shader_parameter("disc_glow", look[4])
+	mat.set_shader_parameter("tip_glow", look[5])
+	mat.set_shader_parameter("lobes", look[6])
+	mat.set_shader_parameter("bars", look[7])
+	return mat
+
+## One polyp at three distances.
+static func nodes(species: int, kind: Dictionary, mat: Material, at: Transform3D, seat: Vector4) -> Array[MeshInstance3D]:
+	if not _meshes.has(species):
+		_meshes[species] = ReefController.build_large_polyps(species)
+	var out: Array[MeshInstance3D] = []
+	# The bounds are in millimetres, as the mesh is
+	var room: float = kind["room"] * 1000.0 + seat.y
+	for detail in RANGES.size():
+		var node := MeshInstance3D.new()
+		node.mesh = _meshes[species][detail]
+		node.material_override = mat
+		node.transform = at
+		node.custom_aabb = AABB(-Vector3.ONE * room, Vector3.ONE * 2.0 * room)
+		node.visibility_range_begin = RANGES[detail][0]
+		node.visibility_range_end = RANGES[detail][1]
+		node.set_instance_shader_parameter("seat", seat)
+		out.append(node)
+	return out
+
+## Open or draw in a polyp for the light `lm`; `expansion` is how well it feels. Caulastrea is plump by
+## day and puts its tentacles out after dark; the others draw theirs in to about half at night.
+static func open(of: Array[MeshInstance3D], kind: Dictionary, expansion: float, lm: float) -> void:
+	var day := clampf((lm - ReefLight.NIGHT) / 0.4, 0.0, 1.0)
+	var out_by := 1.0 - day if kind["large"] == 0 else lerpf(0.5, 1.0, day)
+	for node in of:
+		node.set_instance_shader_parameter("ease", out_by)
+		node.set_instance_shader_parameter("plump", expansion)
