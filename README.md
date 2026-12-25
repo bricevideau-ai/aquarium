@@ -37,6 +37,9 @@ cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --flow-
 
 # Stress-test breakdown regime (2200 L/h wavemaker — flushes O2 deep into sand bed)
 cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --flow-lph 2200 --days 60 --out outputs/high_flow
+
+# The two pumps take turns of 10 s, one at a time, each at the 800 L/h that both moved together (Care tab in the viewer, also --pump-turns there)
+cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --pump-turns 10 --days 60 --out outputs/turns
 ```
 
 Each run writes `tank.toml`, `state.reef`, `telemetry.csv`, and standard VTK XML files (`flow_lbm.vti`, `bulk_water.vti`, `jaubert_sand.vtu`, `surfaces.vtp`) ready for **ParaView** (including ParaView's ANARI renderer), **VisIt**, or **PyVista**.
@@ -90,6 +93,8 @@ The simulation keeps a time-averaged flow (it steps an hour at a time). The view
 - **Particles**: marine snow is advected by the live velocity on the GPU, with a random walk for unresolved eddies.
 
 - **Wave box** (`reef_core::wavebox`, Care tab or `--wavebox <mm>`): a standing (seiche) wave at the tank's sloshing period, from linear wave theory (`omega^2 = g k tanh(k h)`, `k = n pi / L`; about 0.94 s for the default 60 cm tank over ~25 cm of water, matching Tunze's "about 1 s" for its Wavebox). In the live water the lid of the LES moves with the wave's surface velocity (Ladd moving-wall term), so the sloshing flow, its interaction with the rock and the ripples it carries are computed; the surface also rocks by the analytic `eta`. The simulation keeps its mean flow (a linear standing wave has no mean) and adds the wave's orbital velocity to the near-wall and surface statistics.
+
+- **Pumps that take turns** (`TankConfig::set_pump_turn_s`, Care tab or `--pump-turns <s>`): one pump runs while the other rests, and moves the whole flow alone, so the tank keeps its flow. The simulation then averages the flow over whole cycles, which takes minutes instead of seconds to solve, and keeps how far it swings around the mean; the live water starts from the flow at the start of a cycle and follows the pumps from there. Saves with format 20 still load.
 
 The simulation's flow cache now also keeps turbulent kinetic energy (velocity variance over the averaging window plus the Smagorinsky sub-grid part). Each surface patch's boundary layer and wall shear use the RMS speed of mean flow, turbulence and wave motion combined, with a mass-transfer gain for oscillatory flow (Falter et al. 2004; Reidenbach et al. 2006). Gas exchange and evaporation see the wave's surface velocity. `.reef` checkpoints are now format 3 (format 2 files are refused).
 

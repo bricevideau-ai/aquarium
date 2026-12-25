@@ -2,7 +2,8 @@
 //! and prints the redox state of the open sand, the sand under the rock and the plenum.
 //! `cargo run --release -p reef-core --example jaubert_bed -- <days> [out.reef]`
 //! Settings: `GRAIN` (mm), `CLOG` (permeability relative to clean sand),
-//! `LIVE_C` (organic carbon of the new live sand, times the default), `FEED` (g/day), `FLOW` (L/h, all pumps), `NO3_MAX` (mg/L, holds the
+//! `LIVE_C` (organic carbon of the new live sand, times the default), `FEED` (g/day), `FLOW` (L/h, all pumps),
+//! `TURNS` (s, the pumps run one after the other), `NO3_MAX` (mg/L, holds the
 //! tank's nitrate below this, as a fuge or skimmer would), `PRINT` (days between lines),
 //! `FROM` (a save whose water flow and light are reused, to skip that slow part: make one with
 //! `0 start.reef`).
@@ -35,6 +36,7 @@ fn main() {
     if let Some(q) = env("FLOW") {
         cfg.set_total_flow_lph(q);
     }
+    cfg.set_pump_turn_s(env("TURNS"));
     let no3_max = env("NO3_MAX").map(|v| v / 62.004);
     let print = env("PRINT").unwrap_or(10.0);
     let mut w = match std::env::var("FROM") {

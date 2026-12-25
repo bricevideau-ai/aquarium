@@ -212,6 +212,11 @@ func _parse_cmdline_args() -> void:
 					var v := float(args[i + 1])
 					_ui.flow_slider.value = v
 					i += 1
+			"--pump-turns":
+				# Seconds that each pump runs before the next takes over, 0 = both run all the time
+				if i + 1 < args.size():
+					_ui.turns_spin.set_value_no_signal(float(args[i + 1]))
+					i += 1
 			"--overlay":
 				if i + 1 < args.size():
 					_ui.overlay_opt.select(int(args[i + 1]))
@@ -438,7 +443,8 @@ func _setup_ui() -> void:
 
 	_ui.flow_slider.drag_ended.connect(func(changed):
 		if changed:
-			_update_pump_flow())
+			_update_pumps())
+	_ui.turns_spin.value_changed.connect(func(_v): _update_pumps())
 	_ui.feed_slider.value_changed.connect(func(v):
 		_ui.telemetry.text = controller.set_daily_feed_grams(float(v)))
 	_ui.feed_pinch_btn.pressed.connect(func(): _ui.telemetry.text = controller.feed_pinch(0.10))
@@ -538,9 +544,9 @@ func _note(text: String) -> void:
 	_noted = text
 	_noted_until_ms = Time.get_ticks_msec() + 6000
 
-func _update_pump_flow() -> void:
+func _update_pumps() -> void:
 	# Re-solves LBM+Darcy flow on the simulation thread, preserving biology & chemistry
-	_long_job_label = controller.update_pump_flow(float(_ui.flow_slider.value))
+	_long_job_label = controller.update_pumps(float(_ui.flow_slider.value), _ui.turns_spin.value)
 
 func _new_tank() -> void:
 	if _rock_tool.active:
@@ -558,6 +564,7 @@ func _rebuild_tank(with_draft := false) -> void:
 		_ui.preset_opt.selected,
 		_seed,
 		float(_ui.flow_slider.value),
+		_ui.turns_spin.value,
 		_ui.clean_glass_toggle.button_pressed,
 		_rock_attachment_mm,
 		with_draft
@@ -694,6 +701,7 @@ func _sync_controls_to_tank() -> void:
 		return
 	_ui.feed_slider.set_value_no_signal(float(s["feed_g_per_day"]))
 	_ui.flow_slider.set_value_no_signal(float(s["flow_lph"]))
+	_ui.turns_spin.set_value_no_signal(float(s.get("pump_turn_s", 0.0)))
 	_stock.count_again()
 	_lamps.meet_loaded_tank()
 	if not _nori_asked:

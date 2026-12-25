@@ -118,6 +118,8 @@ func start(setup: Dictionary) -> bool:
 	_dims = Vector3i(setup["nx"], setup["ny"], setup["nz"])
 	_n = _dims.x * _dims.y * _dims.z
 	_dt = setup["dt"]
+	# The flow it starts from is that at the start of the pumps' cycle
+	water_time_s = 0.0
 	_wave_grid = Vector2i(
 		int(round(float(setup["tank_x"]) / wave_dx)), int(round(float(setup["tank_z"]) / wave_dx))
 	)
@@ -220,7 +222,9 @@ func _update_pump_scales() -> void:
 			var hi: float = p["max_frac"]
 			var period: float = max(float(p["period_s"]), 0.01)
 			var phase := TAU * (water_time_s + float(p["phase_s"])) / period
-			s = lerpf(lo, hi, 0.5 + 0.5 * sin(phase))
+			var flow := lerpf(lo, hi, clampf(0.5 + float(p["steepness"]) * sin(phase), 0.0, 1.0))
+			# Thrust goes with the square of the flow (PumpSchedule::flow_at)
+			s = flow * flow
 		_pump_scales[i] = s
 
 

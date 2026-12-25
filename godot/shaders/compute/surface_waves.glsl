@@ -93,11 +93,12 @@ void main() {
 	float h = s.x;
 	float v = s.y;
 
-	// Laplacian at the departure point (neighbours of the nearest texel; reflective walls).
-	ivec2 q = clamp(ivec2(floor(back)), ivec2(0), ivec2(nx - 1, nz - 1));
-	float hc = state(q).x;
-	float lap = (state(q + ivec2(1, 0)).x + state(q - ivec2(1, 0)).x
-		+ state(q + ivec2(0, 1)).x + state(q - ivec2(0, 1)).x - 4.0 * hc) / (dx * dx);
+	// Laplacian at the departure point (reflective walls), interpolated like the height itself: from
+	// the nearest texel, ripples of two texels grew without end where the current was strong.
+	vec2 ex = vec2(1.0, 0.0);
+	vec2 ez = vec2(0.0, 1.0);
+	float lap = (state_bilinear(back + ex).x + state_bilinear(back - ex).x
+		+ state_bilinear(back + ez).x + state_bilinear(back - ez).x - 4.0 * h) / (dx * dx);
 
 	float nu_t = max(lid.w, sub.w);
 	// Velocity scale of the unresolved eddies plus the surface current's shear.

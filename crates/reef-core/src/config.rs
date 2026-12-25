@@ -45,12 +45,59 @@ impl Default for GlassAlgaePolicy {
 #[serde(tag = "mode", rename_all = "kebab-case")]
 pub enum PumpSchedule {
     Steady,
+    /// Between two shares of the full flow and back every `period_s`, `phase_s` ahead of the others.
     Pulse {
         min_frac: f32,
         max_frac: f32,
         period_s: f32,
         phase_s: f32,
     },
+}
+
+/// How long a pump takes to come up to speed or to stop (s, assumed).
+const PUMP_RAMP_S: f32 = 1.0;
+
+impl PumpSchedule {
+    pub fn period_s(&self) -> Option<f32> {
+        match self {
+            Self::Steady => None,
+            Self::Pulse { period_s, .. } => Some(period_s.max(0.1)),
+        }
+    }
+
+    /// How steeply a pulse rises: a sine this many times too tall, cut off at the top and bottom. A
+    /// short pulse is a plain sine.
+    pub fn steepness(period_s: f32) -> f32 {
+        0.5 / (std::f32::consts::PI * (PUMP_RAMP_S / period_s.max(0.1)).min(0.5)).sin()
+    }
+
+    /// Share of the full flow at time `t` (s).
+    pub fn flow_at(&self, t: f64) -> f32 {
+        match *self {
+            Self::Steady => 1.0,
+            Self::Pulse {
+                min_frac,
+                max_frac,
+                period_s,
+                phase_s,
+            } => {
+                let turn = (t + phase_s as f64) / period_s.max(0.1) as f64;
+                let sine = (std::f64::consts::TAU * turn.fract()).sin() as f32;
+                let up = (0.5 + Self::steepness(period_s) * sine).clamp(0.0, 1.0);
+                min_frac + (max_frac - min_frac) * up
+            }
+        }
+    }
+
+    /// Mean over a cycle of the flow to the power `n`: 1 for the water moved, 3 for the power.
+    pub fn mean_flow(&self, n: i32) -> f32 {
+        const PARTS: usize = 256;
+        let Some(period) = self.period_s() else {
+            return 1.0;
+        };
+        let at = |i: usize| self.flow_at((i as f64 + 0.5) / PARTS as f64 * period as f64);
+        (0..PARTS).map(|i| at(i).powi(n)).sum::<f32>() / PARTS as f32
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -478,8 +525,45 @@ impl Default for TankConfig {
 impl TankConfig {
     /// Combined flow of all pumps (`L/h`).
     pub fn total_flow_lph(&self) -> f32 {
-        self.pumps.iter().map(|p| p.flow_rate_lph).sum()
+        self.pumps
+            .iter()
+            .map(|p| p.flow_rate_lph * p.schedule.mean_flow(1))
+            .sum()
     }
+
+    /// For how long each pump runs before the next takes over (s); `None` if they run all the time.
+    pub fn pump_turn_s(&self) -> Option<f32> {
+        let period = self.pumps.first()?.schedule.period_s()?;
+        Some(period / self.pumps.len().max(2) as f32)
+    }
+
+    /// Let the pumps take turns of `turn_s` seconds, or run steadily together. The tank keeps its flow:
+    /// a pump that runs alone moves as much water as all of them did together.
+    pub fn set_pump_turn_s(&mut self, turn_s: Option<f32>) {
+        let total_lph = self.total_flow_lph();
+        let before = self.pump_turn_s();
+        let n = self.pumps.len().max(2) as f32;
+        for (i, p) in self.pumps.iter_mut().enumerate() {
+            p.schedule = match turn_s.filter(|t| *t > 0.0) {
+                None => PumpSchedule::Steady,
+                Some(t) => {
+                    let t = t.clamp(Self::PUMP_TURN_S[0], Self::PUMP_TURN_S[1]);
+                    PumpSchedule::Pulse {
+                        min_frac: 0.0,
+                        max_frac: 1.0,
+                        period_s: t * n,
+                        phase_s: -t * i as f32,
+                    }
+                }
+            };
+        }
+        if self.pump_turn_s().is_some() != before.is_some() {
+            self.set_total_flow_lph(total_lph);
+        }
+    }
+
+    /// Shortest and longest turn of a pump (s).
+    pub const PUMP_TURN_S: [f32; 2] = [1.0, 30.0];
 
     /// Scale the pumps to a combined flow of `lph`, keeping their shares (equal if all are off).
     pub fn set_total_flow_lph(&mut self, lph: f32) {

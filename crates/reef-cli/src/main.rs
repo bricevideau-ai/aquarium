@@ -91,6 +91,10 @@ enum Commands {
         /// Combined flow of the pumps in L/h (default 800 L/h, 8.3 tank volumes per hour; stress-test up to 2500 L/h).
         #[arg(long, default_value_t = 800.0)]
         flow_lph: f32,
+        /// Let the two pumps take turns, each running for so many seconds (1 to 30) at the combined flow; without it both
+        /// run all the time.
+        #[arg(long, value_name = "SECONDS")]
+        pump_turns: Option<f32>,
         /// Simulated duration in days (default 30 days for Phase 2 cycling & CCA growth).
         #[arg(long, default_value_t = 30.0)]
         days: f32,
@@ -124,6 +128,7 @@ fn main() {
             preset,
             seed,
             flow_lph,
+            pump_turns,
             days,
             open_evaporation,
             stock,
@@ -138,6 +143,7 @@ fn main() {
                 ..Default::default()
             },
             flow_lph,
+            pump_turns,
             days,
             open_evaporation,
             stock,
@@ -210,6 +216,7 @@ impl clap::Args for Counts {
 fn run_simulation(
     aquascape: AquascapeConfig,
     flow_lph: f32,
+    pump_turns: Option<f32>,
     days: f32,
     open_evaporation: bool,
     stock: StockArgs,
@@ -223,6 +230,7 @@ fn run_simulation(
         ..Default::default()
     };
     cfg.set_total_flow_lph(flow_lph);
+    cfg.set_pump_turn_s(pump_turns);
     if open_evaporation {
         cfg.thermal.water_level_mode = WaterLevelMode::OpenEvaporation;
     }

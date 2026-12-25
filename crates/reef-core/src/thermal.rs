@@ -205,7 +205,11 @@ impl ThermalState {
             .iter()
             .map(|p| {
                 let (px, py, pz) = dims.world_to_clamped_cell(p.position);
-                (idx_3d(px, py, pz, nx, ny), p.power_w)
+                // The power goes with the cube of the flow
+                (
+                    idx_3d(px, py, pz, nx, ny),
+                    p.power_w * p.schedule.mean_flow(3),
+                )
             })
             .collect();
 
