@@ -59,8 +59,23 @@ The default tank after 180 days, without algae, urchins or dosing, with two *Cau
 
 The flesh they add holds only about an eighth of the missing nitrate. The rest is probably turned into nitrogen gas in the sand, which gets more organic waste from them and runs short of oxygen, as the sulfide shows; we did not trace it.
 
+## Against an aquarists' guide
+
+[Riutta Reef][riut] sums up what keepers of *Euphyllia* go by. It gives no source for single numbers, so nothing here was changed after it.
+
+| | The guide | In the model |
+| --- | --- | --- |
+| Light | 50 to 150 µmol/m²/s to start with, less is fine too | agrees: saturated at 50 to 115 |
+| Temperature | 24 to 26 °C | agrees: harm below 20 and above 30 |
+| Stressed polyps | draw in completely | agrees: they shut |
+| Current | gentle swaying; the torch stands a little less than the other two | the same for all three, growth best at 6 to 25 cm/s; another guide says "moderate to high" ([Reef Builders 2024][rb24]) |
+| Tentacles | to 10 to 15 cm in the hammer, 20 and more in the torch | much shorter, 25 and 42 mm at most |
+| Neighbours | hammer and frogspawn mostly tolerate each other, the torch stings both | all keep their distance from any other coral |
+| Alkalinity | 7.5 to 9 dKH; swings of more than 0.5 a day can cost tissue | lime follows alkalinity, but swings do no harm |
+
 ## Open doubts
 
+- How long the tentacles should be: the guide's are four to six times ours.
 - Any measured photosynthesis, respiration or lime for a *Caulastrea*.
 - How often polyps divide, and how long the skeleton takes to follow.
 - Current in cm/s that any of the four opens in, or closes in.
@@ -78,5 +93,6 @@ The flesh they add holds only about an eighth of the missing nitrate. The rest i
 [caug]: https://www.researchgate.net/publication/329066373
 [re26]: https://datadryad.org/dataset/doi:10.5061/dryad.cjsxksnn2
 [rb24]: https://reefbuilders.com/2024/04/10/the-past-present-and-future-of-torch-corals-euphyllia-glabrescens
+[riut]: https://riuttareef.com/en/articles/euphyllia-deep-dive/
 [gens]: https://gensou.sg/?p=32629
 [fish]: https://www.fishlaboratory.com/?p=3142
