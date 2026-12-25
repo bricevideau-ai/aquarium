@@ -47,6 +47,8 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 | Skeleton | 1.8 g/cm³ | – | assumed |
 | Living surface of the underside | 30% of the top | – | assumed |
 
+The current each of them likes has [its own page](current-and-corals.md).
+
 ## Glow under UV (picture only)
 
 | What | In the picture | Published |
@@ -64,7 +66,7 @@ Brightness and colour forms are chosen by eye.
 - Photosynthesis of *Stylophora*: published values differ by a factor of six; the model sits at the top.
 - Tip growth: is there a measured rate per branch?
 - Any measured rate for *Montipora capricornis*, and calcification or branch growth of *Seriatopora hystrix*.
-- Not modelled: too much light, preference for strong or calm water (still water slows growth by up to a third in *Stylophora*, assumed), light and flow shaping the colony, spawning, breakage, stinging, anything that eats coral, and the coral slowing the water.
+- Not modelled: too much light, light and flow shaping the colony, spawning, breakage, stinging, anything that eats coral, and the coral slowing the water.
 
 ## References
 

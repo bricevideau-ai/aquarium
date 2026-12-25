@@ -11,6 +11,7 @@
 //! `AMBOINENSIS`, `DEBELIUS`, `WURDEMANNI` (*Lysmata* shrimps), `FIREFISH`.
 use reef_core::{
     coral::StonySpecies,
+    current::speed_at,
     flow::FlowSolveOptions,
     light::LightSolveOptions,
     mat_coral::MatSpecies,
@@ -214,6 +215,29 @@ fn main() {
                 );
             }
         }
+    }
+    let speeds = |name: &str, best: [f32; 2], at: Vec<f32>| {
+        if !at.is_empty() {
+            println!(
+                "{name}: current {:.1} cm/s ({:.1} to {:.1}), likes {:.0} to {:.0}",
+                at.iter().sum::<f32>() / at.len() as f32 * 100.0,
+                at.iter().fold(f32::MAX, |a, b| a.min(*b)) * 100.0,
+                at.iter().fold(0.0_f32, |a, b| a.max(*b)) * 100.0,
+                best[0] * 100.0,
+                best[1] * 100.0,
+            );
+        }
+    };
+    for s in StonySpecies::ALL {
+        let of_kind = w.corals.colonies.iter().filter(|c| c.species == s);
+        let at = of_kind.flat_map(|c| c.nodes());
+        let at = at.map(|n| speed_at(&w.flow, n.pos, [0.0, 1.0, 0.0]));
+        speeds(s.traits().name, s.traits().current.best, at.collect());
+    }
+    for s in MatSpecies::ALL {
+        let of_kind = w.mat_corals.heads.iter().filter(|h| h.species == s);
+        let at = of_kind.map(|h| h.speed(&w.flow));
+        speeds(s.traits().name, s.traits().current.best, at.collect());
     }
     println!(
         "missing uptake per species (mol): {:?}",

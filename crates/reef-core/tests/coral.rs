@@ -63,6 +63,12 @@ fn set(w: &mut ReefWorld, sp: usize, mol_m3: f32) {
     w.bulk_chem.conc[sp * nb..(sp + 1) * nb].fill(mol_m3);
 }
 
+/// Water that passes everything at `speed` (m/s).
+fn stream(w: &mut ReefWorld, speed: f32) {
+    w.flow.vel_mag.fill(speed);
+    w.flow.tke_m2s2.fill(0.0);
+}
+
 fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
@@ -196,6 +202,31 @@ fn it_slows_down_in_poor_water_and_dies_in_the_dark() {
     assert!(w.macroalga.litter.c > litter);
     let grams = w.corals.telemetry(StonySpecies::Stylophora).skeleton_g;
     assert!(grams > 1.0, "the skeleton stays");
+}
+
+#[test]
+fn stony_corals_want_a_current_but_not_a_jet() {
+    // Lime laid down in 60 days at 1, 20 and 55 cm/s
+    for (species, calm_share) in [
+        (StonySpecies::Stylophora, 0.67..0.85),
+        (StonySpecies::Seriatopora, 0.67..0.85),
+        (StonySpecies::Montipora, 0.42..0.65),
+    ] {
+        let [calm, fair, harsh] = [0.01, 0.20, 0.55].map(|speed| {
+            let mut w = fast_world();
+            w.set_stony_coral(species, 1);
+            set(&mut w, SP_NO3, 0.02);
+            set(&mut w, SP_PO4, 0.0005);
+            stream(&mut w, speed);
+            live(&mut w, 60, 0.02);
+            let t = w.corals.telemetry(species);
+            println!("{species:?} {speed} m/s: {t:?}");
+            assert!(t.alive == 1 && t.condition > 0.5);
+            w.corals.calcified_mol as f32
+        });
+        assert!(calm_share.contains(&(calm / fair)), "{}", calm / fair);
+        assert!(harsh < 0.6 * fair, "{}", harsh / fair);
+    }
 }
 
 #[test]
