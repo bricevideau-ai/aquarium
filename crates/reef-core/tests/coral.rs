@@ -340,9 +340,10 @@ fn stony_corals_of_all_kinds_are_saved_and_taken_out() {
         w.step_days(1.0);
         back.step_days(1.0);
         assert_eq!(back.corals.calcified_mol, w.corals.calcified_mol);
-        w.set_stony_coral(some[1], 0);
+        let middle = some.len() / 2;
+        w.set_stony_coral(some[middle], 0);
         let mut left = some.to_vec();
-        left.remove(1);
+        left.remove(middle);
         assert_eq!(kinds(&w), left);
     }
 }
