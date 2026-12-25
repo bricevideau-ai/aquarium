@@ -38,7 +38,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 28] = [
+pub const STOCK: [Entry; 29] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -141,6 +141,14 @@ pub const STOCK: [Entry; 28] = [
         help: "Colonies of the branching frogspawn coral *Euphyllia paradivisa*",
         label: "Frogspawn",
         tip: "Euphyllia (now Fimbriaphyllia) paradivisa, the branching frogspawn, put in 3.5 cm high: branched tentacles\nwith a knob on every end. Its tubes grow about a centimetre a year.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::WallHammer),
+        arg: "wall-hammer",
+        help: "Colonies of the wall hammer coral *Euphyllia ancora*",
+        label: "Wall hammer",
+        tip: "Euphyllia (now Fimbriaphyllia) ancora, the wall hammer or anchor coral, put in 3.5 cm high: one\nclosed cushion of short tentacles, each with a tip bent like an anchor or a C.",
         most: MAX_COLONIES,
     },
     Entry {

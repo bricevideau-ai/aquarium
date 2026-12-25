@@ -299,8 +299,8 @@ pub(crate) fn grow(
 
 /// Of the *Euphyllia*, which bear each other and crowd as they get old.
 pub(crate) fn kin(s: StonySpecies) -> bool {
-    use StonySpecies::{Frogspawn, Hammer, Torch};
-    matches!(s, Torch | Hammer | Frogspawn)
+    use StonySpecies::{Frogspawn, Hammer, Torch, WallHammer};
+    matches!(s, Torch | Hammer | Frogspawn | WallHammer)
 }
 
 /// How far a tube of radius `r` that ends at `at` is from what stands in its way (m): rock, sand,

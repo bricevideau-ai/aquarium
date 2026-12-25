@@ -468,6 +468,26 @@ const FROGSPAWN: Traits = Traits {
     ..EUPHYLLIA
 };
 
+/// The wall hammer, *Euphyllia* (*Fimbriaphyllia*) *ancora*: its polyps divide without parting, in
+/// winding walls. Here they are tubes that stand so close that the flesh closes over them. Rates of
+/// *E. paradivisa*; the narrow walls are assumed.
+const WALL_HAMMER: Traits = Traits {
+    name: "Wall hammer",
+    tip_r: 0.0078,
+    gap_m: 0.0015,
+    fork: 0.70,
+    fork_every_m: [0.008, 0.014],
+    calice: Some(Calice {
+        widest_r: 0.0110,
+        skirt_r: 0.80,
+        skirt_m: 0.012,
+        crown_r: 0.020,
+        crown_m: 0.015,
+        opaque: 0.95,
+    }),
+    ..EUPHYLLIA
+};
+
 /// The stony corals. Append new ones: saves hold the number.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StonySpecies {
@@ -479,10 +499,11 @@ pub enum StonySpecies {
     Torch,
     Hammer,
     Frogspawn,
+    WallHammer,
 }
 
 impl StonySpecies {
-    pub const ALL: [StonySpecies; 7] = [
+    pub const ALL: [StonySpecies; 8] = [
         StonySpecies::Stylophora,
         StonySpecies::Seriatopora,
         StonySpecies::Montipora,
@@ -490,6 +511,7 @@ impl StonySpecies {
         StonySpecies::Torch,
         StonySpecies::Hammer,
         StonySpecies::Frogspawn,
+        StonySpecies::WallHammer,
     ];
 
     pub const fn traits(self) -> &'static Traits {
@@ -501,6 +523,7 @@ impl StonySpecies {
             StonySpecies::Torch => &TORCH,
             StonySpecies::Hammer => &HAMMER,
             StonySpecies::Frogspawn => &FROGSPAWN,
+            StonySpecies::WallHammer => &WALL_HAMMER,
         }
     }
 }
@@ -516,6 +539,7 @@ pub struct CoralConfig {
     pub torch: usize,
     pub hammer: usize,
     pub frogspawn: usize,
+    pub wall_hammer: usize,
     /// Height of the branching fragments that are put in; plates are half as wide again (m).
     pub fragment_m: f32,
 }
@@ -530,6 +554,7 @@ impl CoralConfig {
             StonySpecies::Torch => &mut self.torch,
             StonySpecies::Hammer => &mut self.hammer,
             StonySpecies::Frogspawn => &mut self.frogspawn,
+            StonySpecies::WallHammer => &mut self.wall_hammer,
         }
     }
 }
@@ -544,6 +569,7 @@ impl Default for CoralConfig {
             torch: 0,
             hammer: 0,
             frogspawn: 0,
+            wall_hammer: 0,
             fragment_m: 0.035,
         }
     }

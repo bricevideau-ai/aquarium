@@ -51,6 +51,7 @@ const LOOKS: Array = [
 	LargePolypLook.TORCH,
 	LargePolypLook.HAMMER,
 	LargePolypLook.FROGSPAWN,
+	LargePolypLook.WALL_HAMMER,
 ]
 var _light_now := 1.0
 # Large polyps of the corals on tubes: their nodes, species and how far they are out by day

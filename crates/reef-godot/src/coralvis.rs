@@ -18,7 +18,8 @@ fn look(species: StonySpecies) -> &'static Look {
         StonySpecies::Caulastrea
         | StonySpecies::Torch
         | StonySpecies::Hammer
-        | StonySpecies::Frogspawn => &stony::TUBES,
+        | StonySpecies::Frogspawn
+        | StonySpecies::WallHammer => &stony::TUBES,
     }
 }
 
@@ -29,6 +30,7 @@ pub fn large_polyps(species: i64) -> VarArray {
         Some(StonySpecies::Torch) => &large_polyp::TORCH,
         Some(StonySpecies::Hammer) => &large_polyp::HAMMER,
         Some(StonySpecies::Frogspawn) => &large_polyp::FROGSPAWN,
+        Some(StonySpecies::WallHammer) => &large_polyp::WALL_HAMMER,
         _ => return VarArray::new(),
     };
     let build = |detail| {

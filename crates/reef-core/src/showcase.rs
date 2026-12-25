@@ -89,7 +89,9 @@ const fn mat(species: MatSpecies, form: u8, at_cm: V3, heads: usize, large: f32)
 }
 
 use MatSpecies::{Discosoma, Rhodactis, Zoanthus};
-use StonySpecies::{Caulastrea, Frogspawn, Hammer, Montipora, Seriatopora, Stylophora, Torch};
+use StonySpecies::{
+    Caulastrea, Frogspawn, Hammer, Montipora, Seriatopora, Stylophora, Torch, WallHammer,
+};
 
 /// Read off the front view, back to front. Where the coral of the real tank is not simulated, the
 /// nearest one that is stands in for it.
@@ -134,7 +136,7 @@ const GARDEN_CORALS: &[Planting] = &[
     colony(Hammer, 4, [46.1, 3.0, 43.0], 4.6, 6.5),
     colony(Frogspawn, 7, [55.2, 3.0, 41.0], 6.9, 13.0),
     colony(Torch, 8, [82.0, 4.0, 40.5], 5.5, 8.0),
-    colony(Hammer, 5, [14.1, 3.0, 42.0], 5.8, 9.1),
+    colony(WallHammer, 0, [14.1, 3.0, 42.0], 6.5, 9.5),
     colony(Torch, 1, [5.6, 3.0, 39.0], 10.3, 10.4),
     // Not of their kin: last, so that this dome fills what the others leave
     colony(Caulastrea, 2, [66.0, 3.0, 35.0], 13.0, 18.0),

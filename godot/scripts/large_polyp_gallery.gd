@@ -3,7 +3,7 @@ extends Node3D
 ## colour forms of one species side by side, behind each a polyp that divides. Run the scene directly;
 ## user args:
 ##   --screenshot <png>   save a frame and quit
-##   --species <3..6>     Caulastrea, torch, hammer, frogspawn
+##   --species <3..7>     Caulastrea, torch, hammer, frogspawn, wall hammer
 ##   --one <0..5>         close to one form
 ##   --height <deg>       lift the camera
 ##   --light <0.14..1>    night to day: how far they are out
