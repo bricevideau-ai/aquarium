@@ -42,8 +42,8 @@ var dragging := false
 var waiting := false
 var _grip := Vector3.ZERO
 var _ring := MeshInstance3D.new()
-var _picked_mat := _overlay(UiKit.ACCENT, 0.16)
-var _fault_mat := _overlay(UiKit.BAD, 0.30)
+var _picked_mat := _overlay(UiKit.ACCENT, 0.07)
+var _fault_mat := _overlay(UiKit.BAD, 0.15)
 
 # Panels
 var _start_btn := UiKit.main_button("Move and add rocks", begin)
@@ -188,7 +188,7 @@ func _make_bar() -> void:
 	_new_btn = UiKit.button("New tank with these", func(): asked.emit(true),
 		"Start over with these rocks: fresh sand, water and snails.\nOnly corals that come with a new rock are in it.")
 	_put_btn = UiKit.main_button("Put them in the tank", func(): asked.emit(false))
-	_put_btn.tooltip_text = "Corals and what else grows on a rock go with it. Takes about half a minute."
+	_put_btn.tooltip_text = "Corals and what else grows on a rock go with it.."
 	for part: Control in [_sand_label, _state_label, _undo_btn, UiKit.button("Cancel", drop), _new_btn, _put_btn]:
 		row.add_child(part)
 	_bar.visible = false
