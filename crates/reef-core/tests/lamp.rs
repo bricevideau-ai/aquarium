@@ -9,8 +9,12 @@ fn build(flux: Option<[f32; 5]>) -> ReefWorld {
     if let Some(flux) = flux {
         config.light.set_peak_flux(flux);
     }
-    ReefWorld::build(
-        config,
+    let (flow, light) = fast();
+    ReefWorld::build(config, flow, light)
+}
+
+fn fast() -> (FlowSolveOptions, LightSolveOptions) {
+    (
         FlowSolveOptions {
             coarse_steps: 300,
             warmup_steps: 80,
@@ -60,6 +64,21 @@ fn a_new_spectrum_gives_the_light_of_a_tank_built_with_it() {
     assert!(worst_difference(&w.light.peak_patch_band, &before.peak_patch_band) < 1e-3);
     assert!(worst_difference(&w.light.bulk_peak_par, &before.bulk_peak_par) < 1e-3);
     assert!((w.config.light.radiant_heat_w_at_peak - usual.radiant_heat_w_at_peak).abs() < 1e-3);
+}
+
+#[test]
+fn the_lamp_stays_when_the_rocks_are_moved() {
+    let mut w = build(None);
+    // Red light alone
+    w.set_lamp_spectrum([0.0, 0.0, 0.0, 0.0, 30.0]);
+    let mut rocks = w.config.aquascape.pieces.clone();
+    rocks.truncate(rocks.len() / 2);
+    let (flow, light) = fast();
+    w.rearrange_rocks(rocks, &[], flow, light);
+    let n = w.light.n_patches;
+    let total: f32 = w.light.peak_patch_par.iter().sum();
+    let red: f32 = w.light.peak_patch_band[4 * n..].iter().sum();
+    assert!(total > 0.0 && red > 0.99 * total, "{red} of {total}");
 }
 
 #[test]

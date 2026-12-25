@@ -30,65 +30,50 @@ var _asked := false
 func _init(controller: Node) -> void:
 	_controller = controller
 	_ready_lamps = controller.ready_lamps()
-	var open := CheckButton.new()
-	open.text = "Lamp colours"
-	open.tooltip_text = "How much light of each colour the daytime lamp gives (µmol/s)."
+	_uv = UiKit.slider(0.0, 100.0, 1.0, 0.0)
+	add_child(_row("UV in moonlight", _uv,
+		"Violet lamp mixed into the light after dark, up to nothing but violet: corals glow green and cyan,\ncoralline algae orange-red. Only for looking: it does not feed or harm anything."))
 	_choice = OptionButton.new()
 	for lamp: Dictionary in _ready_lamps:
 		_choice.add_item(lamp["name"])
 	_choice.add_item("Own colours")
 	_choice.set_item_disabled(_ready_lamps.size(), true)
-	_choice.tooltip_text = "Daytime lamp. All give the same amount of light in different colours: a blue reef lamp,\nthe sun over the sea, and what is left of it 10 m down in the clearest water."
+	_choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_choice.item_selected.connect(func(k):
 		set_spectrum(_ready_lamps[k]["flux"])
 		_send()
 		settled.emit())
-	_uv = _add_row(self, "UV in moonlight", 100.0,
-		"Violet lamp mixed into the light after dark, up to nothing but violet: corals glow green and cyan,\ncoralline algae orange-red. Only for looking: it does not feed or harm anything.", Color.WHITE)
-	add_child(_choice)
-	add_child(open)
+	add_child(UiKit.row(["Day lamp", _choice],
+		"All give the same amount of light in different colours: a blue reef lamp, the sun over the sea,\nand what is left of it 10 m down in the clearest water."))
 	var box := VBoxContainer.new()
 	box.visible = false
+	var open := UiKit.check("Tune its colours", false, "How much light of each colour the day lamp gives (µmol/s)")
 	open.toggled.connect(func(on): box.visible = on)
+	add_child(open)
 	add_child(box)
 	for band in BANDS:
-		var slider := _add_row(box, band[0], MOST_UMOL_S, band[1], band[2])
-		slider.step = 0.1
+		var slider := UiKit.slider(0.0, MOST_UMOL_S, 0.1, 0.0)
+		box.add_child(_row(band[0], slider, band[1], band[2]))
 		_bands.append(slider)
-	_total = Label.new()
-	_total.tooltip_text = "Light the lamp gives off at midday. Corals and algae grow by what reaches them."
-	_total.mouse_filter = Control.MOUSE_FILTER_STOP
+	_total = UiKit.note("")
 	box.add_child(_total)
 	for slider in _bands:
 		slider.value_changed.connect(func(_v): _send())
 	_uv.value_changed.connect(func(_v): _show_values(); changed.emit())
 	set_spectrum(usual_spectrum())
 
-func _add_row(into: Container, text: String, most: float, hint: String, colour: Color) -> HSlider:
-	var row := HBoxContainer.new()
-	var label := Label.new()
-	label.text = text
-	label.tooltip_text = hint
-	label.mouse_filter = Control.MOUSE_FILTER_STOP
-	label.modulate = colour
-	label.custom_minimum_size.x = 130.0
-	row.add_child(label)
-	var slider := HSlider.new()
-	slider.max_value = most
-	slider.step = 1.0
+func _row(text: String, slider: HSlider, hint: String, color := UiKit.TEXT) -> HBoxContainer:
 	slider.tooltip_text = hint
-	slider.custom_minimum_size.x = 150.0
-	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	slider.drag_ended.connect(func(moved): if moved: settled.emit())
-	row.add_child(slider)
-	var value := Label.new()
-	value.custom_minimum_size.x = 50.0
+	var value := UiKit.label("", UiKit.DIM)
+	value.custom_minimum_size.x = 48.0
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	row.add_child(value)
 	_values[slider] = value
-	into.add_child(row)
-	return slider
+	var row := UiKit.row([text, slider, value], hint)
+	var label: Label = row.get_child(0)
+	label.custom_minimum_size.x = 118.0
+	label.add_theme_color_override("font_color", color)
+	return row
 
 func _show_values() -> void:
 	_values[_uv].text = "%d %%" % int(_uv.value)
@@ -96,7 +81,7 @@ func _show_values() -> void:
 	for slider in _bands:
 		_values[slider].text = "%.1f" % slider.value
 		sum += slider.value
-	_total.text = "%.0f µmol/s in all" % sum
+	_total.text = "%.0f µmol/s in all at midday. What grows follows the light that reaches it." % sum
 	var now := spectrum()
 	_choice.select(_ready_lamps.size())
 	for k in _ready_lamps.size():

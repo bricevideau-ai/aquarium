@@ -1,6 +1,8 @@
 //! Phase 0: Composable procedural Jaubert tank aquascape and Surface Nets geometry/patch baker.
 
 pub mod aquascape;
+#[allow(clippy::needless_range_loop)]
+pub mod arrange;
 pub mod config;
 pub mod cucumber;
 #[allow(clippy::needless_range_loop)]

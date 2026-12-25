@@ -17,11 +17,15 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+use reef_procgen::RockPiece;
+
 use crate::config::{PanePolicy, TankConfig};
 use crate::ecology::SnailAgent;
 use crate::fish::Fish;
 use crate::flow::FlowSolveOptions;
 use crate::light::LightSolveOptions;
+use crate::planting::CoralId;
+use crate::rockwork::Rider;
 use crate::shrimp::Shrimp;
 use crate::snapshot::{load_checkpoint, save_checkpoint};
 use crate::stock::Kind;
@@ -37,6 +41,12 @@ pub enum Tweak {
     DailyNoriGrams(f32),
     /// Number of animals, colonies or fragments of one [`Entry`](crate::stock::Entry) of the stock.
     Stock(Kind, usize),
+    /// Put a coral on a surface patch, in a colour form.
+    PlantCoral(Kind, usize, u8),
+    /// Move a coral to another patch.
+    MoveCoral(CoralId, usize),
+    /// Take out a coral, of a mat with all that grew from the same fragment or only the one head.
+    TakeOutCoral(CoralId, bool),
     BackGlassCleaned(bool),
     /// Scrape the back glass every so many days (0 = never).
     ScrapeBackGlassDays(f32),
@@ -56,6 +66,13 @@ impl Tweak {
             Tweak::FeedPinch(g) => world.feed_pinch(g),
             Tweak::DailyNoriGrams(g) => world.set_daily_nori_grams(g),
             Tweak::Stock(kind, n) => kind.set(world, n),
+            Tweak::PlantCoral(kind, patch, form) => {
+                world.plant_coral(kind, patch, form);
+            }
+            Tweak::MoveCoral(id, patch) => {
+                world.move_coral(id, patch);
+            }
+            Tweak::TakeOutCoral(id, all) => world.take_out_coral(id, all),
             Tweak::ZoanthusMixed(on) => world.config.mat_corals.zoanthus_mixed = on,
             Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::LampSpectrum(flux) => world.set_lamp_spectrum(flux),
@@ -80,6 +97,8 @@ pub enum Job {
         flow_opts: FlowSolveOptions,
         light_opts: LightSolveOptions,
         start_hour_of_day: f32,
+        /// Corals that come with the rocks.
+        riders: Vec<Rider>,
     },
     /// Step `steps` times by `step_s` seconds. `snails`, `urchins`, `shrimps` and `fishes` carry the
     /// front-end's visual motion so it continues in the simulated world.
@@ -97,6 +116,13 @@ pub enum Job {
         flow_lph: f32,
         flow_opts: FlowSolveOptions,
     },
+    /// See [`ReefWorld::rearrange_rocks`]. Tweaks that name a surface patch must wait until it is done.
+    RearrangeRocks {
+        pieces: Vec<RockPiece>,
+        riders: Vec<Rider>,
+        flow_opts: FlowSolveOptions,
+        light_opts: LightSolveOptions,
+    },
     Save(PathBuf),
     Load(PathBuf),
 }
@@ -108,6 +134,7 @@ pub enum JobKind {
     Advanced,
     AdvancedDays,
     FlowUpdated,
+    Rearranged,
     Saved,
     Loaded,
 }
@@ -331,11 +358,13 @@ fn run_job(
             flow_opts,
             light_opts,
             start_hour_of_day,
+            riders,
         } => {
             cancel.store(false, Ordering::SeqCst);
             result.kind = JobKind::Built;
             let mut w = ReefWorld::build(*config, flow_opts, light_opts);
             w.start_hour_of_day = start_hour_of_day;
+            w.plant_riders(&riders);
             *world = Some(w);
         }
         Job::Load(path) => {
@@ -395,6 +424,18 @@ fn run_job(
             result.kind = JobKind::FlowUpdated;
             match world.as_mut() {
                 Some(w) => w.set_pump_flow_lph(flow_lph, flow_opts),
+                None => result.error = no_tank(),
+            }
+        }
+        Job::RearrangeRocks {
+            pieces,
+            riders,
+            flow_opts,
+            light_opts,
+        } => {
+            result.kind = JobKind::Rearranged;
+            match world.as_mut() {
+                Some(w) => w.rearrange_rocks(pieces, &riders, flow_opts, light_opts),
                 None => result.error = no_tank(),
             }
         }

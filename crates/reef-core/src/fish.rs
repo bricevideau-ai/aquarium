@@ -254,6 +254,30 @@ pub struct Waters<'a> {
 }
 
 impl FishState {
+    /// The rocks were moved. Fishes that lost the hole they lived in (`homeless`) look for another, and
+    /// all of them get out of the way.
+    pub(crate) fn find_new_homes(
+        &mut self,
+        homeless: &[bool],
+        baked: &BakedAquascape,
+        flow: &FlowFieldCache,
+    ) {
+        for (i, &homeless) in homeless.iter().enumerate() {
+            let f = &self.fishes[i];
+            if homeless {
+                let others = self.fishes.iter().filter(|o| o.id != f.id);
+                let kin = others.map(|o| o.home.hole).next();
+                let room = f.species.traits().max_m;
+                if let Some(home) = Territory::find(baked, flow, &self.chart, room, kin, f.rng) {
+                    self.fishes[i].home = home;
+                }
+            }
+            let f = &mut self.fishes[i];
+            f.motion = Motion::default();
+            f.pos = f.home.places.first().copied().unwrap_or(f.home.mouth);
+        }
+    }
+
     pub fn count(&self, species: FishSpecies) -> usize {
         self.fishes.iter().filter(|f| f.species == species).count()
     }

@@ -63,6 +63,7 @@ use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
 use crate::matter::{uptake_dues, Cnp, Shortfall};
 use crate::random::roll;
+use crate::rockwork::Moves;
 use crate::vec3::{cross, dist, dot, normalize, sub};
 
 /// `umol/cm^2/h` in `mol/m^2/s`.
@@ -602,6 +603,19 @@ fn upkeep(t: &Traits, ik: f32, cover: f32) -> f32 {
     (ik / (IK_RATIO * t.par_ref)).clamp(0.4, 1.0).sqrt() * (0.2 + 0.8 * cover.clamp(0.0, 1.0))
 }
 
+fn fragment_seed(species: StonySpecies, k: usize, seed: u64) -> u32 {
+    let line = (k + 8 * species as usize) as u32;
+    hash_u32(seed as u32 ^ (line + 1).wrapping_mul(0x2f6b_91d5))
+}
+
+impl Traits {
+    /// Midday light between which it does well (`umol/m^2/s`): it can adapt down to the first, and no
+    /// harm from too much is modelled.
+    pub fn light_range(&self) -> [f32; 2] {
+        [self.ik_range[0] / IK_RATIO, f32::INFINITY]
+    }
+}
+
 impl CoralState {
     /// Put in young colonies of a species, or take its last ones out, until there are `count`.
     #[allow(clippy::too_many_arguments)]
@@ -627,14 +641,101 @@ impl CoralState {
             let Some(site) = self.choose_site(species, baked, light, flow, pumps, macroalga) else {
                 break;
             };
-            let k = self.count(species);
-            let c = self.fragment(species, site, k, fragment_m, baked, seed);
-            self.imported.add(c.tissue);
-            self.colonies.push(c);
+            self.add(species, site, None, fragment_m, baked, seed);
         }
         if self.count(species) != before {
             self.refresh(baked);
         }
+    }
+
+    /// A young colony on patch `site`, in colour form `form` or the next one.
+    fn add(
+        &mut self,
+        species: StonySpecies,
+        site: usize,
+        form: Option<u8>,
+        fragment_m: f32,
+        baked: &BakedAquascape,
+        seed: u64,
+    ) {
+        // Seeds tell colonies apart, also after one in the middle was taken out
+        let k = (self.count(species)..)
+            .step_by(8 * StonySpecies::ALL.len())
+            .find(|&k| {
+                let seed = fragment_seed(species, k, seed);
+                self.colonies.iter().all(|c| c.seed != seed)
+            })
+            .expect("a free seed");
+        let mut c = self.fragment(species, site, k, fragment_m, baked, seed);
+        c.form = form.unwrap_or(c.form) % 4;
+        self.imported.add(c.tissue);
+        self.colonies.push(c);
+    }
+
+    /// Put a young colony on patch `site`, wherever that is.
+    pub(crate) fn plant(
+        &mut self,
+        species: StonySpecies,
+        site: usize,
+        form: Option<u8>,
+        fragment_m: f32,
+        baked: &BakedAquascape,
+        seed: u64,
+    ) {
+        self.add(species, site, form, fragment_m, baked, seed);
+        self.refresh(baked);
+    }
+
+    /// Break the colony with this seed off and glue it on patch `site`, standing as it did.
+    pub(crate) fn relocate(&mut self, seed: u32, site: usize, baked: &BakedAquascape) {
+        let p = &baked.patches;
+        let to = [p.pos_x[site], p.pos_y[site], p.pos_z[site]];
+        for c in self.colonies.iter_mut().filter(|c| c.seed == seed) {
+            let by = sub(to, c.anchor);
+            for n in c.branches.iter_mut().flat_map(|b| &mut b.nodes) {
+                n.pos = std::array::from_fn(|k| n.pos[k] + by[k]);
+            }
+            c.anchor = to;
+            c.normal = [p.norm_x[site], p.norm_y[site], p.norm_z[site]];
+            c.patch = site;
+        }
+        self.refresh(baked);
+    }
+
+    /// The rocks were moved: each colony goes with the one it stands on. Those whose rock was taken out,
+    /// or whose foot is buried now, are gone.
+    pub(crate) fn rearranged(&mut self, moves: &Moves) {
+        let exported = &mut self.exported;
+        self.colonies.retain_mut(|c| {
+            let was = c.patch;
+            let Some(i) = moves.spot(was) else {
+                exported.add(c.tissue);
+                return false;
+            };
+            c.patch = i;
+            for b in &mut c.branches {
+                b.dir = moves.direction(was, b.dir);
+                for n in &mut b.nodes {
+                    n.pos = moves.point(was, n.pos);
+                }
+            }
+            c.anchor = moves.point(was, c.anchor);
+            c.normal = moves.direction(was, c.normal);
+            true
+        });
+        self.refresh(moves.new);
+    }
+
+    /// Take the colony with this seed out.
+    pub(crate) fn take_out(&mut self, seed: u32, baked: &BakedAquascape) {
+        let exported = &mut self.exported;
+        self.colonies.retain(|c| {
+            if c.seed == seed {
+                exported.add(c.tissue);
+            }
+            c.seed != seed
+        });
+        self.refresh(baked);
     }
 
     pub fn count(&self, species: StonySpecies) -> usize {
@@ -1118,8 +1219,7 @@ impl CoralState {
     ) -> Colony {
         let p = &baked.patches;
         let t = species.traits();
-        let line = (k + 8 * species as usize) as u32;
-        let seed = hash_u32(seed as u32 ^ (line + 1).wrapping_mul(0x2f6b_91d5));
+        let seed = fragment_seed(species, k, seed);
         let anchor = [p.pos_x[site], p.pos_y[site], p.pos_z[site]];
         let normal = [p.norm_x[site], p.norm_y[site], p.norm_z[site]];
         let node = |up: f32| Node {

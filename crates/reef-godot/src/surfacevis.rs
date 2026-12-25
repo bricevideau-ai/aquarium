@@ -209,6 +209,8 @@ impl ReefController {
                     continue;
                 }
                 PatchMaterial::GlassBack if !show_back_glass => continue,
+                // A draft of other rockwork is shown instead
+                PatchMaterial::LiveRock if self.draft.shown => continue,
                 // Drawn from the live sand heightfield below
                 PatchMaterial::SandTop => continue,
                 // Drawn from the fine visual rock below once it is ready
@@ -252,7 +254,7 @@ impl ReefController {
             }
         }
 
-        if let Some(vr) = visual.as_ref() {
+        if let Some(vr) = visual.as_ref().filter(|_| !self.draft.shown) {
             // Fine eroded rock: material code 0.6 tells the shader the geometry already carries
             // the relief (no vertex displacement).
             let mat_code = 0.6 / 5.0;
@@ -284,27 +286,25 @@ impl ReefController {
             }
         }
 
-        if verts.is_empty() {
-            return mesh;
+        if !verts.is_empty() {
+            let mut arrays = VarArray::new();
+            arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+            arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
+            arrays.set(ArrayType::NORMAL.ord() as usize, &norms.to_variant());
+            arrays.set(ArrayType::COLOR.ord() as usize, &colors.to_variant());
+            arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
+            arrays.set(ArrayType::TEX_UV2.ord() as usize, &uv2s.to_variant());
+            arrays.set(ArrayType::CUSTOM0.ord() as usize, &custom0.to_variant());
+            arrays.set(ArrayType::CUSTOM1.ord() as usize, &custom1.to_variant());
+            let custom_flags = ArrayFormat::from_ord(
+                ((ArrayCustomFormat::RGBA8_UNORM.ord() as u64) << ArrayFormat::CUSTOM0_SHIFT.ord())
+                    | ((ArrayCustomFormat::RGBA8_UNORM.ord() as u64)
+                        << ArrayFormat::CUSTOM1_SHIFT.ord()),
+            );
+            mesh.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &arrays)
+                .flags(custom_flags)
+                .done();
         }
-
-        let mut arrays = VarArray::new();
-        arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
-        arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
-        arrays.set(ArrayType::NORMAL.ord() as usize, &norms.to_variant());
-        arrays.set(ArrayType::COLOR.ord() as usize, &colors.to_variant());
-        arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
-        arrays.set(ArrayType::TEX_UV2.ord() as usize, &uv2s.to_variant());
-        arrays.set(ArrayType::CUSTOM0.ord() as usize, &custom0.to_variant());
-        arrays.set(ArrayType::CUSTOM1.ord() as usize, &custom1.to_variant());
-        let custom_flags = ArrayFormat::from_ord(
-            ((ArrayCustomFormat::RGBA8_UNORM.ord() as u64) << ArrayFormat::CUSTOM0_SHIFT.ord())
-                | ((ArrayCustomFormat::RGBA8_UNORM.ord() as u64)
-                    << ArrayFormat::CUSTOM1_SHIFT.ord()),
-        );
-        mesh.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &arrays)
-            .flags(custom_flags)
-            .done();
         sandvis::add_sand_top_surface(
             &mut mesh,
             world,

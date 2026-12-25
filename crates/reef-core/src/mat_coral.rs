@@ -78,6 +78,7 @@ use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
 use crate::matter::{uptake_dues, Cnp, Shortfall};
 use crate::random::roll;
+use crate::rockwork::Moves;
 use crate::vec3::{dist, normalize};
 
 /// `mg O2/m^2/h` in `mol/m^2/s`.
@@ -931,7 +932,6 @@ impl MatCoralState {
         seed: u64,
     ) {
         let count = count.min(species.traits().most_fragments);
-        let mixed = config.zoanthus_mixed && species == MatSpecies::Zoanthus;
         let already = self.founders(species);
         if count == already {
             return;
@@ -983,55 +983,206 @@ impl MatCoralState {
             let Some((_, i)) = site else {
                 break;
             };
-            let polyps = config.polyps.max(5.0).min(traits.divides_at[0]);
-            let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
-            self.imported.add(tissue);
-            // Each fragment of each species has its own; those past the fourth were added later
-            let line = (k + 4 * species as usize + if k < 4 { 0 } else { 64 }) as u32 + 1;
-            let seed = hash_u32(seed as u32 ^ line.wrapping_mul(0x51ab_3e17));
-            let mut h = settle(species, baked, i, k as u8, polyps, tissue, seed);
-            if traits.packs {
-                h.normal = smooth_normal(baked, h.anchor);
-            }
-            self.heads.push(h);
-            // The other polyps of the piece, close around the first and no two of a size
-            let middle = place(baked, i);
-            for j in 1..traits.fragment as u32 {
-                let site = (0..baked.patches.len())
-                    .filter(|&i| dist(place(baked, i), middle) < 3.0 * traits.spacing_m[1])
-                    .filter(|&i| ground.suits(i, traits))
-                    .flat_map(|i| {
-                        let n = smooth_normal(baked, place(baked, i));
-                        spots(baked, i, seed ^ j).map(move |q| (i, q, n))
-                    })
-                    .filter_map(|(i, q, n)| Some((self.fit(q, n, traits)?, i, q, n)))
-                    .map(|(gap, i, q, n)| {
-                        let off = if mixed {
-                            let near = self.heads.iter().map(|h| dist(h.anchor, q));
-                            4.0 * (SPRINKLED_M - near.fold(f32::MAX, f32::min)).max(0.0)
-                        } else {
-                            gap
-                        };
-                        (off + 0.5 * dist(q, middle), i, q, n)
-                    })
-                    .min_by(|a, b| a.0.total_cmp(&b.0));
-                let Some((_, i, q, n)) = site else {
-                    break;
-                };
-                let seed = hash_u32(seed ^ j.wrapping_mul(0x9e37_79b9));
-                let polyps = polyps * (0.55 + 0.45 * (seed >> 8) as f32 / (1u32 << 24) as f32);
-                let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
-                self.imported.add(tissue);
-                let founder = if mixed { k + FRAGMENTS * j as usize } else { k };
-                let mut h = settle(species, baked, i, founder as u8, polyps, tissue, seed);
-                (h.anchor, h.normal) = (q, n);
-                self.heads.push(h);
-            }
+            self.add(species, i, k, None, config, &ground, seed);
             founders += 1;
         }
+        self.set_founders(species, founders);
+        self.refresh(baked);
+    }
+
+    /// A new fragment, the `k`th of its species, around patch `i`, in colour form `form` or its own.
+    #[allow(clippy::too_many_arguments)]
+    fn add(
+        &mut self,
+        species: MatSpecies,
+        i: usize,
+        k: usize,
+        form: Option<u8>,
+        config: &MatCoralConfig,
+        ground: &Ground,
+        seed: u64,
+    ) {
+        let (traits, baked) = (species.traits(), ground.baked);
+        let mixed = config.zoanthus_mixed && species == MatSpecies::Zoanthus && form.is_none();
+        let polyps = config.polyps.max(5.0).min(traits.divides_at[0]);
+        let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
+        self.imported.add(tissue);
+        // Each fragment of each species has its own; those past the fourth were added later
+        let line = (k + 4 * species as usize + if k < 4 { 0 } else { 64 }) as u32 + 1;
+        // Seeds tell heads apart, also after a fragment in the middle was taken out
+        let seed = (line..)
+            .step_by(256)
+            .map(|line| hash_u32(seed as u32 ^ line.wrapping_mul(0x51ab_3e17)))
+            .find(|&seed| self.heads.iter().all(|h| h.seed != seed))
+            .expect("a free seed");
+        let founder = form.map_or(k, |f| {
+            k + FRAGMENTS * ((f as usize + FRAGMENTS - k) % FRAGMENTS)
+        });
+        let mut h = settle(species, baked, i, founder as u8, polyps, tissue, seed);
+        if traits.packs {
+            h.normal = smooth_normal(baked, h.anchor);
+        }
+        self.heads.push(h);
+        // The other polyps of the piece, close around the first and no two of a size
+        let middle = place(baked, i);
+        for j in 1..traits.fragment as u32 {
+            let site = (0..baked.patches.len())
+                .filter(|&i| dist(place(baked, i), middle) < 3.0 * traits.spacing_m[1])
+                .filter(|&i| ground.suits(i, traits))
+                .flat_map(|i| {
+                    let n = smooth_normal(baked, place(baked, i));
+                    spots(baked, i, seed ^ j).map(move |q| (i, q, n))
+                })
+                .filter_map(|(i, q, n)| Some((self.fit(q, n, traits)?, i, q, n)))
+                .map(|(gap, i, q, n)| {
+                    let off = if mixed {
+                        let near = self.heads.iter().map(|h| dist(h.anchor, q));
+                        4.0 * (SPRINKLED_M - near.fold(f32::MAX, f32::min)).max(0.0)
+                    } else {
+                        gap
+                    };
+                    (off + 0.5 * dist(q, middle), i, q, n)
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((_, i, q, n)) = site else {
+                break;
+            };
+            let seed = hash_u32(seed ^ j.wrapping_mul(0x9e37_79b9));
+            let polyps = polyps * (0.55 + 0.45 * (seed >> 8) as f32 / (1u32 << 24) as f32);
+            let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
+            self.imported.add(tissue);
+            let founder = if mixed {
+                k + FRAGMENTS * j as usize
+            } else {
+                founder
+            };
+            let mut h = settle(species, baked, i, founder as u8, polyps, tissue, seed);
+            (h.anchor, h.normal) = (q, n);
+            self.heads.push(h);
+        }
+    }
+
+    fn set_founders(&mut self, species: MatSpecies, n: usize) {
         let at = species as usize;
         self.founders.resize(self.founders.len().max(at + 1), 0);
-        self.founders[at] = founders;
+        self.founders[at] = n;
+    }
+
+    /// Whether anything is left of fragment `k`.
+    fn lives(&self, species: MatSpecies, k: usize) -> bool {
+        let mut heads = self.heads.iter();
+        heads.any(|h| h.species == species && h.fragment() == k)
+    }
+
+    /// Fragments of which something is left.
+    pub fn living_fragments(&self, species: MatSpecies) -> usize {
+        let all = 0..self.founders(species);
+        all.filter(|&k| self.lives(species, k)).count()
+    }
+
+    /// Forget the fragments of which nothing is left. The later ones move up, each keeping its colour.
+    fn close_ranks(&mut self, species: MatSpecies) {
+        for k in (0..self.founders(species)).rev() {
+            if self.lives(species, k) {
+                continue;
+            }
+            for h in self.heads.iter_mut().filter(|h| h.species == species) {
+                if h.fragment() > k {
+                    let on = (h.founder as usize / FRAGMENTS + 1) % FRAGMENTS;
+                    h.founder = (h.fragment() - 1 + FRAGMENTS * on) as u8;
+                }
+            }
+            self.set_founders(species, self.founders(species) - 1);
+        }
+    }
+
+    /// Put a fragment on patch `i`, wherever that is.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn plant(
+        &mut self,
+        species: MatSpecies,
+        i: usize,
+        form: Option<u8>,
+        config: &MatCoralConfig,
+        baked: &BakedAquascape,
+        light: &LightFieldCache,
+        flow: &FlowFieldCache,
+        pumps: &[PumpConfig],
+        macroalga: &MacroalgaState,
+        corals: &CoralState,
+        glass: bool,
+        seed: u64,
+    ) {
+        self.close_ranks(species);
+        let k = self.founders(species);
+        if k >= species.traits().most_fragments {
+            return;
+        }
+        let ground = Ground {
+            baked,
+            light,
+            flow,
+            pumps,
+            macroalga,
+            corals: &corals.obstacles(),
+            glass,
+        };
+        self.add(species, i, k, form, config, &ground, seed);
+        self.set_founders(species, k + 1);
+        self.refresh(baked);
+    }
+
+    /// Cut the head with this seed off and let it take hold on patch `i`.
+    pub(crate) fn relocate(&mut self, seed: u32, i: usize, baked: &BakedAquascape) {
+        for h in self.heads.iter_mut().filter(|h| h.seed == seed) {
+            let p = &baked.patches;
+            h.anchor = place(baked, i);
+            h.normal = if h.traits().packs {
+                smooth_normal(baked, h.anchor)
+            } else {
+                [p.norm_x[i], p.norm_y[i], p.norm_z[i]]
+            };
+            h.patch = i;
+        }
+        self.refresh(baked);
+    }
+
+    /// The rocks were moved: each head goes with the one it stands on, or is gone if that was taken out
+    /// or it is buried now.
+    pub(crate) fn rearranged(&mut self, moves: &Moves) {
+        let exported = &mut self.exported;
+        self.heads.retain_mut(|h| {
+            let was = h.patch;
+            let Some(i) = moves.spot(was) else {
+                exported.add(h.tissue);
+                return false;
+            };
+            h.patch = i;
+            h.anchor = moves.point(was, h.anchor);
+            h.normal = moves.direction(was, h.normal);
+            true
+        });
+        for species in MatSpecies::ALL {
+            self.close_ranks(species);
+        }
+        self.refresh(moves.new);
+    }
+
+    /// Take out the head with this seed, or `all` that has grown from the same fragment.
+    pub(crate) fn take_out(&mut self, seed: u32, all: bool, baked: &BakedAquascape) {
+        let Some(h) = self.heads.iter().find(|h| h.seed == seed) else {
+            return;
+        };
+        let (species, k) = (h.species, h.fragment());
+        let exported = &mut self.exported;
+        self.heads.retain(|h| {
+            let goes = h.seed == seed || (all && h.species == species && h.fragment() == k);
+            if goes {
+                exported.add(h.tissue);
+            }
+            !goes
+        });
+        self.close_ranks(species);
         self.refresh(baked);
     }
 

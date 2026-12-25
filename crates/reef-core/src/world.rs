@@ -351,7 +351,14 @@ impl ReefWorld {
         );
     }
 
-    fn prepare_fishes(&mut self) {
+    pub(crate) fn prepare_shrimps(&mut self) {
+        self.shrimps.prepare(
+            &self.baked,
+            &[&self.corals.blocked, &self.mat_corals.blocked],
+        );
+    }
+
+    pub(crate) fn prepare_fishes(&mut self) {
         let (corals, mats) = (&self.corals, &self.mat_corals);
         self.fishes.prepare(&self.baked, &self.flow, || {
             let mut all = corals.obstacles();
@@ -426,8 +433,25 @@ impl ReefWorld {
         self.make_room_for_corals();
     }
 
+    pub(crate) fn plant_mat(&mut self, species: MatSpecies, i: usize, form: u8) {
+        self.mat_corals.plant(
+            species,
+            i,
+            Some(form),
+            &self.config.mat_corals,
+            &self.baked,
+            &self.light,
+            &self.flow,
+            &self.config.pumps,
+            &self.macroalga,
+            &self.corals,
+            self.config.glass_algae_policy.back == PanePolicy::Natural,
+            self.config.aquascape.seed,
+        );
+    }
+
     /// Animals walk around the corals as these stand now.
-    fn make_room_for_corals(&mut self) {
+    pub(crate) fn make_room_for_corals(&mut self) {
         self.ecology.refresh_walkable(&self.baked);
         self.ecology.block_patches(&self.corals.blocked);
         self.ecology.block_patches(&self.mat_corals.blocked);
@@ -1019,7 +1043,10 @@ mod tests {
 
 /// The standing wave a tank's wave box makes over its sand bed (mean bed height from the baked
 /// sand surface).
-fn wave_for(config: &TankConfig, baked: &BakedAquascape) -> Option<crate::wavebox::StandingWave> {
+pub(crate) fn wave_for(
+    config: &TankConfig,
+    baked: &BakedAquascape,
+) -> Option<crate::wavebox::StandingWave> {
     let cfg = config.wavebox.as_ref()?;
     let n = baked.sand_height_2d.len().max(1) as f32;
     let mean_bed_y = baked.sand_height_2d.iter().sum::<f32>() / n;

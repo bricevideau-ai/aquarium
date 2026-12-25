@@ -33,6 +33,7 @@ fn build_job() -> Job {
         flow_opts,
         light_opts,
         start_hour_of_day: 12.0,
+        riders: Vec::new(),
     }
 }
 
