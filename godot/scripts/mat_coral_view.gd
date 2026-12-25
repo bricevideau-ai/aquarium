@@ -1,6 +1,6 @@
 class_name MatCoralView
 extends Node3D
-## The corals that spread as mats, and the mushrooms.
+## The corals that spread as mats, the mushrooms and the leather corals.
 
 # Corals that grow as mats, in the order of reef_core::mat_coral::MatSpecies. Per head a stalk and
 # its polyps, finer the nearer they are (m from the camera). `tones`: colour of the flesh by the colour
@@ -36,6 +36,21 @@ const LOOKS: Array = [
 		"shader": "res://shaders/ricordea.gdshader",
 		"ranges": [[0.60, 0.0], [0.22, 0.60], [0.0, 0.22]],
 		"tones": MushroomLook.RICORDEA,
+	},
+	{
+		"shader": "res://shaders/sarcophyton.gdshader",
+		"ranges": [[0.62, 0.0], [0.24, 0.62], [0.0, 0.24]],
+		"tones": LeatherLook.SARCOPHYTON,
+	},
+	{
+		"shader": "res://shaders/lobophytum.gdshader",
+		"ranges": [[0.42, 0.0], [0.17, 0.42], [0.0, 0.17]],
+		"tones": LeatherLook.LOBOPHYTUM,
+	},
+	{
+		"shader": "res://shaders/sinularia.gdshader",
+		"ranges": [[0.36, 0.0], [0.14, 0.36], [0.0, 0.14]],
+		"tones": LeatherLook.SINULARIA,
 	},
 ]
 var _materials: Array[ShaderMaterial] = []
@@ -98,7 +113,9 @@ func refresh() -> void:
 			node.set_instance_shader_parameter("anchor", d["anchor"])
 			node.set_instance_shader_parameter("stem", d["stem"])
 			var tone: Variant = tones[int(d["form"]) % 8 % tones.size()]
-			if tone is Array:
+			if int(d["species"]) >= CoralPage.LEATHERS:
+				LeatherLook.dress(node, tone)
+			elif tone is Array:
 				MushroomLook.dress(node, tone, d["disc"])
 			else:
 				node.set_instance_shader_parameter("tone", tone)

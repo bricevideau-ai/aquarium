@@ -34,6 +34,10 @@ var plant_toggle := UiKit.check("Sargassum (macroalga)", true,
 	"A brown reef seaweed growing to the surface on the tank's nutrients.\nUnticking takes the plant out with all it has stored; ticking puts in a young one.")
 var mixed_toggle := UiKit.check("Mixed colours", false,
 	"Zoanthus put in from now on as single polyps of different colours, sprinkled over one place,\nthat grow into each other. Otherwise each piece is of one colour form.")
+## How wide leather corals are put in
+var leather_spin := UiKit.number(20.0, 0.5, "cm")
+var leather_row := UiKit.row(["Width of the piece", leather_spin],
+	"How wide a leather coral put in from now on is. A large one shades and slows the water\naround it from the first day; a small one grows into it over years.")
 
 # Care
 var feed_slider := UiKit.slider(0.0, 0.6, 0.02, 0.04)

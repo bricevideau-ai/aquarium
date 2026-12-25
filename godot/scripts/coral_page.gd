@@ -7,6 +7,8 @@ signal picked(entry: int, form: int)
 
 const GROUPS: Array[String] = ["stony", "mat"]
 const ZOANTHUS := 2
+## The first leather coral among the mats; the later ones are leather corals too.
+const LEATHERS := 6
 ## Colours of the Zoanthus forms, tentacles and inner disc, as in zoanthus.gdshader (linear).
 const ZOANTHUS_FORMS: Array = [
 	[Color(0.075, 0.36, 0.010), Color(0.44, 0.060, 0.004)], [Color(0.085, 0.19, 0.012), Color(0.15, 0.20, 0.44)],
@@ -19,6 +21,7 @@ var entry := -1
 var form := 0
 var _stock: TankStock
 var _mixed: CheckBox
+var _width: Control
 var _cards: Dictionary = {}
 var _colors := HFlowContainer.new()
 var _color_label := UiKit.label("Colour", UiKit.DIM, 13)
@@ -44,10 +47,12 @@ class Swatch extends Button:
 		draw_circle(c, 12.5, outer)
 		draw_circle(c, 6.0, inner)
 
-## `mixed`: the box for pieces of many colours, which only Zoanthus can have.
-func _init(stock: TankStock, mixed: CheckBox) -> void:
+## `mixed`: the box for pieces of many colours, which only Zoanthus can have. `width`: the row for the
+## size of leather corals.
+func _init(stock: TankStock, mixed: CheckBox, width: Control) -> void:
 	_stock = stock
 	_mixed = mixed
+	_width = width
 	add_child(UiKit.heading("Pick a coral, then a spot"))
 	var grid := GridContainer.new()
 	grid.columns = 3
@@ -61,6 +66,7 @@ func _init(stock: TankStock, mixed: CheckBox) -> void:
 	add_child(_color_label)
 	add_child(_colors)
 	add_child(_mixed)
+	add_child(_width)
 	pick(-1)
 
 func _card(k: int) -> Button:
@@ -106,6 +112,7 @@ func pick(k: int, color := 0) -> void:
 		swatch.pressed.connect(func(): pick(k, f))
 		_colors.add_child(swatch)
 	_mixed.visible = k >= 0 and _species["mat"].find(k) == ZOANTHUS
+	_width.visible = k >= 0 and _species["mat"].find(k) >= LEATHERS
 	picked.emit(entry, form)
 
 ## Colours to choose from, each the outer and the inner one.

@@ -1,4 +1,4 @@
-//! Corals that grow as mats (*Xenia*, *Briareum*, *Zoanthus*, mushrooms) for the viewer: a stalk,
+//! Corals that grow as mats (*Xenia*, *Briareum*, *Zoanthus*, mushrooms) and leather corals for the viewer: a stalk,
 //! pad of crust or disc per head, and its polyps or tentacles.
 
 use godot::classes::multi_mesh::TransformFormat;
@@ -6,6 +6,7 @@ use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
 use reef_core::mat_coral::{Form, Head, MatSpecies};
 use reef_core::ReefWorld;
+use reef_procgen::leather::{self, leather_mesh, LeatherShape};
 use reef_procgen::mat_coral::{crust_mesh, head_mesh, HeadShape, Polyp};
 use reef_procgen::mushroom::{self, mushroom_mesh, tentacle_mesh, DiscStyle, MushroomShape};
 use reef_procgen::proc_mesh::ProcMesh;
@@ -82,6 +83,9 @@ pub fn polyp_meshes(species: MatSpecies) -> VarArray {
         MatSpecies::Discosoma | MatSpecies::Rhodactis | MatSpecies::Ricordea => {
             tentacle_mesh(disc_style(species).tentacle, detail)
         }
+        MatSpecies::Sarcophyton | MatSpecies::Lobophytum | MatSpecies::Sinularia => {
+            leather::polyp_mesh(detail)
+        }
     };
     (0..3).map(|k| array_mesh(&build(k)).to_variant()).collect()
 }
@@ -128,6 +132,37 @@ pub fn sample(species: i64, at: Vector3, width_m: f32, mouths: i64, seed: i64) -
     d
 }
 
+/// A leather coral on a flat rock at `at`, without a tank, for the gallery: like [`head`].
+pub fn leather_sample(species: i64, at: Vector3, width_m: f32, seed: i64) -> VarDictionary {
+    let mut d = VarDictionary::new();
+    let species = MatSpecies::ALL.get(species as usize);
+    let Some((t, Form::Leather(kind))) = species.map(|s| (s.traits(), s.traits().form)) else {
+        return d;
+    };
+    let anchor = [at.x, at.y, at.z];
+    let size = 0.5 * width_m / (t.crown * t.stalk_radius_m);
+    let shape = LeatherShape {
+        kind,
+        seed: seed as u32,
+        anchor,
+        normal: [0.0, 1.0, 0.0],
+        axis: [0.0, 1.0, 0.0],
+        radius: t.stalk_radius_m * size,
+        length: t.stalk_m * size.powf(0.8),
+        crown: 0.5 * width_m,
+    };
+    let ground = |p: [f32; 3]| p[1] - anchor[1];
+    let (skin, list) = leather_mesh(&shape, &ground, &ground);
+    d.set("mesh", &array_mesh(&skin));
+    d.set(
+        "polyps",
+        &multimesh(&list, &array_mesh(&leather::polyp_mesh(2))),
+    );
+    let high = shape.length + kind.rise_m(shape.crown);
+    d.set("stem", Vector3::new(0.0, high, 0.0));
+    d
+}
+
 fn vec3(a: [f32; 3]) -> Vector3 {
     Vector3::new(a[0], a[1], a[2])
 }
@@ -168,7 +203,16 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
     };
     let field = &world.baked.field;
     let rock = |p: [f32; 3]| field.eval_rock_sdf(p);
-    let (skin, list) = if h.traits().form == Form::Disc {
+    let (skin, list) = if let Some(shape) = h.leather() {
+        let tank = &field.tank;
+        let room = |p: [f32; 3]| {
+            let side = p[0].min(tank.length_x - p[0]);
+            let end = p[2].min(tank.depth_z - p[2]);
+            let below = tank.water_surface_y - 0.004 - p[1];
+            field.eval_rock_sdf(p).min(side).min(end).min(below)
+        };
+        leather_mesh(&shape, &rock, &room)
+    } else if h.traits().form == Form::Disc {
         let others = world.mat_corals.heads.iter();
         let near: Vec<_> = others
             .filter(|o| o.seed != h.seed && o.traits().form == Form::Disc)
@@ -218,11 +262,11 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
         .map(|m| multimesh(&list, &m.to::<Gd<ArrayMesh>>()).to_variant())
         .collect();
     d.set("polyps", &each);
-    let reach = Vector3::ONE * (h.crown_m() + h.stalk_m() + 0.014);
+    let reach = Vector3::ONE * (h.crown_m() + h.stalk_m() + h.rise_m() + 0.014);
     let anchor = vec3(h.anchor);
     d.set("bounds", Aabb::new(anchor - reach, reach * 2.0));
     d.set("anchor", anchor);
-    d.set("stem", vec3(h.axis()) * h.stalk_m());
+    d.set("stem", vec3(h.axis()) * (h.stalk_m() + h.rise_m()));
     d.set("disc", h.crown_m());
     d.set("form", h.form() as i64);
     d.set("health", Vector2::new(h.symbionts, h.open));

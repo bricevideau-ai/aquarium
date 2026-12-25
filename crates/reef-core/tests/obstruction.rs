@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use reef_core::coral::StonySpecies;
+use reef_core::mat_coral::MatSpecies;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::stock::Kind;
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
@@ -182,4 +183,38 @@ fn the_viewer_gets_the_new_flow_without_asking_or_waiting() {
     s.submit(Job::AdvanceDays(0.1));
     let events = s.wait_idle().unwrap();
     assert_eq!(events.last().unwrap().kind, JobKind::AdvancedDays);
+}
+
+/// A large leather coral slows the water in and under its crown; one of a few centimetres does not
+/// count, nor do the thin mat corals.
+#[test]
+fn a_big_leather_coral_turns_the_water() {
+    let mut w = world();
+    w.set_mat_coral(MatSpecies::Xenia, 2);
+    hours(&mut w, 1);
+    assert!(!w.upkeep.is_solving(), "Xenia is not in the way");
+    w.config.mat_corals.leather_m = 0.12;
+    w.set_mat_coral(MatSpecies::Sarcophyton, 1);
+    let bare = w.flow.clone();
+    hours(&mut w, 1);
+    assert!(w.upkeep.is_solving());
+    hours(&mut w, 26);
+    assert_eq!(w.upkeep.revision, 1);
+    let cells: Vec<usize> = (w.upkeep.shape().canopy.iter())
+        .filter(|(_, d)| d.b.iter().sum::<f32>() > 30.0)
+        .map(|(i, _)| *i as usize)
+        .filter(|&i| w.flow.cell_kind[i] == CellKind::Fluid as u8)
+        .collect();
+    assert!(cells.len() > 40, "{} cells", cells.len());
+    let inside = |v: &[f32]| cells.iter().map(|&i| v[i]).sum::<f32>() / cells.len() as f32;
+    let (before, after) = (inside(&bare.vel_mag), inside(&w.flow.vel_mag));
+    println!("{before} {after} m/s in {} cells", cells.len());
+    assert!(
+        (0.02 * before..0.7 * before).contains(&after),
+        "{before} {after}"
+    );
+    // Taken out, the water comes back
+    w.set_mat_coral(MatSpecies::Sarcophyton, 0);
+    hours(&mut w, 1);
+    assert!(w.upkeep.is_solving());
 }

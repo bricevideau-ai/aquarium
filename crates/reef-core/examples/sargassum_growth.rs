@@ -77,6 +77,9 @@ fn main() {
     if env("ZOANTHUS_MIXED").is_some() {
         w.config.mat_corals.zoanthus_mixed = true;
     }
+    if let Some(cm) = env("LEATHER_CM") {
+        w.config.mat_corals.leather_m = 0.01 * cm;
+    }
     for species in MatSpecies::ALL {
         if let Some(n) = env(&format!("{species:?}").to_uppercase()) {
             w.set_mat_coral(species, n as usize);
@@ -117,7 +120,7 @@ fn main() {
         day += print;
         let (m, c) = (t.macroalga, &t.chem);
         let [stylophora, seriatopora, montipora] = t.corals;
-        let [xenia, briareum, zoanthus, mushrooms @ ..] = t.mat_corals;
+        let [xenia, briareum, zoanthus, ..] = t.mat_corals;
         let nb = w.baked.bulk_dims.len();
         let doc = &w.bulk_chem.conc[reef_kernels::chem::SP_DOC * nb..][..nb];
         let shade = w
@@ -189,10 +192,10 @@ fn main() {
                 z.heads, z.polyps / z.heads as f32, z.cover_cm2, z.condition, z.symbionts,
             );
         }
-        for (q, species) in mushrooms.iter().zip(&MatSpecies::ALL[3..]) {
+        for (q, species) in t.mat_corals.iter().zip(&MatSpecies::ALL).skip(3) {
             if q.heads > 0 {
                 println!(
-                    "      {}: {} mushrooms, {:.0} cm2 of discs over {:.0} cm2, condition {:.2}, symbionts {:.2}, all mat corals: {} divided, {} died",
+                    "      {}: {} heads, {:.0} cm2 of discs or crowns over {:.0} cm2, condition {:.2}, symbionts {:.2}, all mat corals: {} divided, {} died",
                     species.traits().name, q.heads, q.polyps, q.cover_cm2, q.condition, q.symbionts, q.divisions, q.died,
                 );
             }

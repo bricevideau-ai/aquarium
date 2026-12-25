@@ -42,6 +42,21 @@ pub struct Look {
     tentacles: f32,
     /// Length of the pale zone behind a growing tip (m).
     tip_zone: f32,
+    /// Where there are plates, the stems after the first are only their spokes, and not drawn.
+    spokes: bool,
+}
+
+impl Look {
+    /// A soft body without polyps of its own ([`crate::leather`]).
+    pub(crate) const fn flesh(cell: f32, melt: f32, lumps: f32) -> Self {
+        Self {
+            cell,
+            melt,
+            lumps,
+            spokes: false,
+            ..STYLOPHORA
+        }
+    }
 }
 
 pub const STYLOPHORA: Look = Look {
@@ -54,6 +69,7 @@ pub const STYLOPHORA: Look = Look {
     hood: 1.0,
     tentacles: 1.0,
     tip_zone: 0.011,
+    spokes: true,
 };
 
 pub const SERIATOPORA: Look = Look {
@@ -66,6 +82,7 @@ pub const SERIATOPORA: Look = Look {
     hood: 1.2,
     tentacles: 1.0,
     tip_zone: 0.008,
+    spokes: true,
 };
 
 pub const MONTIPORA: Look = Look {
@@ -79,6 +96,7 @@ pub const MONTIPORA: Look = Look {
     hood: 0.25,
     tentacles: 0.85,
     tip_zone: 0.004,
+    spokes: true,
 };
 
 /// Cells of the largest grid.
@@ -94,8 +112,7 @@ pub struct ColonyShape {
     pub look: Look,
     pub seed: u32,
     pub stems: Vec<Stem>,
-    /// Plates: points with half the thickness there. The stems after the first are then only
-    /// their spokes, and not drawn.
+    /// Plates: points with half the thickness there.
     pub sheet: Vec<[([f32; 3], f32); 3]>,
     pub anchor: [f32; 3],
     /// Radius and thickness of the crust (m).
@@ -144,7 +161,7 @@ fn plate(p: [f32; 3], t: &[([f32; 3], f32); 3]) -> f32 {
         .min(capsule(p, t[2], t[0]).0)
 }
 
-struct Grid {
+pub(crate) struct Grid {
     cell: f32,
     lo: [f32; 3],
     n: [usize; 3],
@@ -166,7 +183,7 @@ impl Grid {
     }
 
     /// Trilinear distance; far away outside the grid.
-    fn sample(&self, p: [f32; 3]) -> f32 {
+    pub(crate) fn sample(&self, p: [f32; 3]) -> f32 {
         let q: [f32; 3] = std::array::from_fn(|a| (p[a] - self.lo[a]) / self.cell);
         if (0..3).any(|a| q[a] < 0.0 || q[a] >= (self.n[a] - 1) as f32) {
             return 1.0;
@@ -184,7 +201,7 @@ impl Grid {
         s
     }
 
-    fn normal(&self, p: [f32; 3]) -> [f32; 3] {
+    pub(crate) fn normal(&self, p: [f32; 3]) -> [f32; 3] {
         let e = 0.75 * self.cell;
         normalize(std::array::from_fn(|a| {
             let (mut u, mut v) = (p, p);
@@ -195,12 +212,14 @@ impl Grid {
     }
 }
 
-fn distance_grid(shape: &ColonyShape, rock: &(dyn Fn([f32; 3]) -> f32 + Sync)) -> Grid {
+/// The body as distances on a grid.
+pub(crate) fn distance_grid(shape: &ColonyShape, rock: &(dyn Fn([f32; 3]) -> f32 + Sync)) -> Grid {
     let pad = 0.004;
     let reach = shape.base[0] + pad;
     let mut lo: [f32; 3] = std::array::from_fn(|a| shape.anchor[a] - reach);
     let mut hi: [f32; 3] = std::array::from_fn(|a| shape.anchor[a] + reach);
-    for (q, r) in shape.stems.iter().flat_map(|s| &s.nodes) {
+    let plates = shape.sheet.iter().flatten().filter(|_| !shape.look.spokes);
+    for (q, r) in shape.stems.iter().flat_map(|s| &s.nodes).chain(plates) {
         for a in 0..3 {
             lo[a] = lo[a].min(q[a] - r - pad);
             hi[a] = hi[a].max(q[a] + r + pad);
@@ -222,7 +241,7 @@ fn distance_grid(shape: &ColonyShape, rock: &(dyn Fn([f32; 3]) -> f32 + Sync)) -
     let far = (5.0 * melt).max(3.0 * cell);
     // A tip thinner than the grid would be lost
     let thin = 0.75 * cell;
-    let drawn = if shape.sheet.is_empty() {
+    let drawn = if shape.sheet.is_empty() || !look.spokes {
         &shape.stems[..]
     } else {
         &shape.stems[..1]
@@ -357,14 +376,9 @@ fn distance_grid(shape: &ColonyShape, rock: &(dyn Fn([f32; 3]) -> f32 + Sync)) -
     grid
 }
 
-/// Surface of the colony, and where its polyps sit. `rock` is the distance to the rock (m).
-pub fn colony_mesh(
-    shape: &ColonyShape,
-    rock: &(dyn Fn([f32; 3]) -> f32 + Sync),
-) -> (ProcMesh, Vec<Polyp>) {
-    let grid = distance_grid(shape, rock);
+/// One vertex per cell that the surface passes through (its number in each cell, and where it is).
+pub(crate) fn crossings(grid: &Grid) -> (Vec<u32>, Vec<[f32; 3]>) {
     let n = grid.n;
-    // One vertex per cell that the surface passes through
     let mut vertex = vec![u32::MAX; grid.d.len()];
     let mut points: Vec<[f32; 3]> = Vec::new();
     for k in 0..n[2] - 1 {
@@ -397,6 +411,45 @@ pub fn colony_mesh(
             }
         }
     }
+    (vertex, points)
+}
+
+/// Triangles between the vertices of [`crossings`], which `mesh` holds.
+pub(crate) fn join(grid: &Grid, vertex: &[u32], mesh: &mut ProcMesh) {
+    let n = grid.n;
+    for k in 1..n[2] - 1 {
+        for j in 1..n[1] - 1 {
+            for i in 1..n[0] - 1 {
+                let here = grid.d[grid.id(i, j, k)] < 0.0;
+                for a in 0..3 {
+                    let step = [(1, 0, 0), (0, 1, 0), (0, 0, 1)][a];
+                    if here == (grid.d[grid.id(i + step.0, j + step.1, k + step.2)] < 0.0) {
+                        continue;
+                    }
+                    let ring = match a {
+                        0 => [(0, 1, 1), (0, 0, 1), (0, 0, 0), (0, 1, 0)],
+                        1 => [(1, 0, 1), (0, 0, 1), (0, 0, 0), (1, 0, 0)],
+                        _ => [(1, 1, 0), (0, 1, 0), (0, 0, 0), (1, 0, 0)],
+                    };
+                    let v = ring.map(|(x, y, z)| vertex[grid.id(i - x, j - y, k - z)]);
+                    if v.contains(&u32::MAX) {
+                        continue;
+                    }
+                    mesh.push_tri_oriented(v[0], v[1], v[2]);
+                    mesh.push_tri_oriented(v[0], v[2], v[3]);
+                }
+            }
+        }
+    }
+}
+
+/// Surface of the colony, and where its polyps sit. `rock` is the distance to the rock (m).
+pub fn colony_mesh(
+    shape: &ColonyShape,
+    rock: &(dyn Fn([f32; 3]) -> f32 + Sync),
+) -> (ProcMesh, Vec<Polyp>) {
+    let grid = distance_grid(shape, rock);
+    let (vertex, points) = crossings(&grid);
 
     // Which way is up the branch, and how far the nearest growing tip is
     let mut near: HashMap<[i32; 3], Vec<(usize, usize)>> = HashMap::new();
@@ -467,30 +520,7 @@ pub fn colony_mesh(
     for (p, (n, uv, uv2)) in points.iter().zip(&channels) {
         mesh.push_vertex(*p, *n, *uv, *uv2, [1.0; 4]);
     }
-    for k in 1..n[2] - 1 {
-        for j in 1..n[1] - 1 {
-            for i in 1..n[0] - 1 {
-                let here = grid.d[grid.id(i, j, k)] < 0.0;
-                for a in 0..3 {
-                    let step = [(1, 0, 0), (0, 1, 0), (0, 0, 1)][a];
-                    if here == (grid.d[grid.id(i + step.0, j + step.1, k + step.2)] < 0.0) {
-                        continue;
-                    }
-                    let ring = match a {
-                        0 => [(0, 1, 1), (0, 0, 1), (0, 0, 0), (0, 1, 0)],
-                        1 => [(1, 0, 1), (0, 0, 1), (0, 0, 0), (1, 0, 0)],
-                        _ => [(1, 1, 0), (0, 1, 0), (0, 0, 0), (1, 0, 0)],
-                    };
-                    let v = ring.map(|(x, y, z)| vertex[grid.id(i - x, j - y, k - z)]);
-                    if v.contains(&u32::MAX) {
-                        continue;
-                    }
-                    mesh.push_tri_oriented(v[0], v[1], v[2]);
-                    mesh.push_tri_oriented(v[0], v[2], v[3]);
-                }
-            }
-        }
-    }
+    join(&grid, &vertex, &mut mesh);
     let mut seats = Seats::new(shape.look.polyp_gap);
     if shape.look.rows {
         settle_rows(shape, &grid, &place, rock, &mut seats);
@@ -500,14 +530,14 @@ pub fn colony_mesh(
 }
 
 /// Polyps that have a place, none closer to another than a gap.
-struct Seats {
-    gap: f32,
+pub(crate) struct Seats {
+    pub gap: f32,
     taken: HashMap<[i32; 3], Vec<[f32; 3]>>,
-    polyps: Vec<Polyp>,
+    pub polyps: Vec<Polyp>,
 }
 
 impl Seats {
-    fn new(gap: f32) -> Self {
+    pub fn new(gap: f32) -> Self {
         Self {
             gap,
             taken: HashMap::new(),
@@ -519,7 +549,7 @@ impl Seats {
         p.map(|v| (v / self.gap).floor() as i32)
     }
 
-    fn free(&self, p: [f32; 3]) -> bool {
+    pub fn free(&self, p: [f32; 3]) -> bool {
         let key = self.bin(p);
         (0..27).all(|c| {
             let k = [
@@ -532,7 +562,7 @@ impl Seats {
         })
     }
 
-    fn take(&mut self, polyp: Polyp) {
+    pub fn take(&mut self, polyp: Polyp) {
         let key = self.bin(polyp.pos);
         self.taken.entry(key).or_default().push(polyp.pos);
         self.polyps.push(polyp);

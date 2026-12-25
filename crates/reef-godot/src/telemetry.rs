@@ -3,7 +3,7 @@
 use godot::prelude::*;
 
 use reef_core::coral::StonySpecies;
-use reef_core::mat_coral::MatSpecies;
+use reef_core::mat_coral::{Form, MatSpecies};
 use reef_core::{FishSpecies, ReefWorld, ShrimpSpecies, SnailSpecies};
 pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     let t = &wt.thermal;
@@ -50,7 +50,7 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
             q.symbionts * 100.0,
         );
     }
-    let [xenia, briareum, zoanthus, mushroom_species @ ..] = &wt.mat_corals;
+    let [xenia, briareum, zoanthus, ..] = &wt.mat_corals;
     let q = xenia;
     let xenia = if q.heads > 0 {
         format!(
@@ -91,10 +91,22 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     } else {
         String::new()
     };
-    let mut mushrooms = String::new();
-    for (species, q) in MatSpecies::ALL[3..].iter().zip(mushroom_species) {
-        if q.heads > 0 {
-            mushrooms += &format!(
+    let mut large = String::new();
+    for (species, q) in MatSpecies::ALL.iter().zip(&wt.mat_corals).skip(3) {
+        if q.heads == 0 {
+            continue;
+        }
+        if let Form::Leather(_) = species.traits().form {
+            large += &format!(
+                "\n{}: {} colonies, {:.1} cm wide on average | condition {:.0}%, symbionts {:.0}%",
+                species.traits().name,
+                q.heads,
+                q.mean_width_cm(),
+                q.condition * 100.0,
+                q.symbionts * 100.0,
+            );
+        } else {
+            large += &format!(
                 "\n{}: {} mushrooms, {:.0} cm2 of discs | condition {:.0}%, symbionts {:.0}%",
                 species.traits().name,
                 q.heads,
@@ -218,7 +230,7 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         xenia,
         briareum,
         zoanthus,
-        mushrooms,
+        large,
     );
     GString::from(&s)
 }

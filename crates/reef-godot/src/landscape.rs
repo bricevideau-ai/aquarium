@@ -168,6 +168,11 @@ fn card(w: &ReefWorld, id: CoralId) -> Option<VarDictionary> {
             d.set("radius", h.crown_m());
             let polyps = h.polyps.round().max(1.0);
             let size = match polyps as i32 {
+                _ if h.leather().is_some() => format!(
+                    "{:.1} cm high, {:.1} cm wide",
+                    (h.stalk_m() + h.rise_m()) * 1e2,
+                    h.crown_m() * 2e2
+                ),
                 1 => format!("{:.1} cm across", h.crown_m() * 2e2),
                 n => format!("{n} polyps, {:.1} cm across", h.crown_m() * 2e2),
             };

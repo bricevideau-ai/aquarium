@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use reef_core::mat_coral::{Form, MatSpecies};
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
 use reef_core::stock::STOCK;
 use reef_core::{
@@ -162,6 +163,9 @@ struct StockArgs {
     /// Mix colour forms on each fragment of *Zoanthus* put in.
     #[arg(long)]
     zoanthus_mixed: bool,
+    /// Width (cm, 3 to 20) of the leather corals put in (*Sarcophyton*, *Lobophytum*, *Sinularia*).
+    #[arg(long, value_parser = clap::value_parser!(f32), value_name = "CM")]
+    leather_cm: Option<f32>,
 }
 
 /// How many of each entry of [`STOCK`] the command line asked for; what is not given stays as it is.
@@ -248,6 +252,9 @@ fn run_simulation(
         world.set_lamp_spectrum(flux);
     }
     world.config.mat_corals.zoanthus_mixed |= stock.zoanthus_mixed;
+    if let Some(cm) = stock.leather_cm {
+        reef_core::worker::Tweak::LeatherCm(cm).apply(&mut world);
+    }
     for (entry, n) in STOCK.iter().zip(stock.counts.0) {
         if let Some(n) = n {
             entry.kind.set(&mut world, n);
@@ -383,7 +390,7 @@ fn run_simulation(
                 w.urchins.browsed_g,
             );
         }
-        let [xenia, briareum, zoanthus, mushrooms @ ..] = &w.mat_corals;
+        let [xenia, briareum, zoanthus, ..] = &w.mat_corals;
         if xenia.heads > 0 {
             println!(
                 "  Xenia: {} heads, {:.0} polyps over {:.0} cm2 | {:.0} beats/min | condition {:.2}, symbionts {:.2}",
@@ -412,11 +419,21 @@ fn run_simulation(
                 zoanthus.heads, zoanthus.cover_cm2, zoanthus.condition, zoanthus.symbionts,
             );
         }
-        for (species, q) in reef_core::mat_coral::MatSpecies::ALL[3..]
-            .iter()
-            .zip(mushrooms)
-        {
-            if q.heads > 0 {
+        for (species, q) in MatSpecies::ALL.iter().zip(&w.mat_corals).skip(3) {
+            if q.heads == 0 {
+                continue;
+            }
+            if let Form::Leather(_) = species.traits().form {
+                println!(
+                    "  {}: {} colonies, {:.1} cm wide on average | {:.1} g of lime | condition {:.2}, symbionts {:.2}",
+                    species.traits().name,
+                    q.heads,
+                    q.mean_width_cm(),
+                    q.lime_g,
+                    q.condition,
+                    q.symbionts,
+                );
+            } else {
                 println!(
                     "  {}: {} mushrooms, {:.0} cm2 of discs over {:.0} cm2 | condition {:.2}, symbionts {:.2}",
                     species.traits().name,
@@ -494,7 +511,8 @@ fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     let mut columns = Vec::new();
     let mut add = |name: &str, value: String| columns.push((name.to_string(), value));
     let [stylophora, hystrix, montipora] = &w.corals;
-    let [xenia, briareum, zoanthus, mushrooms @ ..] = &w.mat_corals;
+    let [xenia, briareum, zoanthus, mushrooms @ .., sarcophyton, lobophytum, sinularia] =
+        &w.mat_corals;
     add("sim_day", format!("{:.3}", w.thermal.sim_time_s / 86_400.0));
     add("hour_of_day", format!("{:.2}", w.thermal.hour_of_day));
     add("temp_c", format!("{:.2}", w.thermal.mean_water_temp_c));
@@ -685,6 +703,18 @@ fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         add(&format!("{name}_length_mm"), format!("{:.1}", q.length_mm));
         add(&format!("{name}_condition"), format!("{:.2}", q.condition));
         add(&format!("{name}_eaten_g"), format!("{:.3}", q.eaten_g));
+    }
+    for (q, name) in [
+        (sarcophyton, "sarcophyton"),
+        (lobophytum, "lobophytum"),
+        (sinularia, "sinularia"),
+    ] {
+        add(&format!("{name}_n"), q.heads.to_string());
+        add(
+            &format!("{name}_width_cm"),
+            format!("{:.2}", q.mean_width_cm()),
+        );
+        add(&format!("{name}_condition"), format!("{:.3}", q.condition));
     }
     columns
 }

@@ -14,12 +14,17 @@
 //! for 3 to 25 mm, Re 12 to 3838 and up to 40% solid). Plates: loss of a screen of the same
 //! solidity, `(1 - s)^-2 - 1` (form assumed).
 //!
-//! Left out: eddies shed by the branches, swaying soft corals and plants, and the water that the
-//! skeletons displace.
+//! Leather corals count too: stalk, lobes and fingers as cylinders, their cap as a plate under a lawn of
+//! polyps. Fingers and polyps give way to the water, which lowers their drag; polyps are therefore
+//! counted by half (assumed), whether they are out or not, and the flesh as if it were stiff.
+//!
+//! Left out: eddies shed by the branches, thin soft corals and plants, and the water that the
+//! corals displace.
 
 use std::sync::{Arc, OnceLock};
 
 use reef_kernels::{idx_2d, CellKind, GridDims3D};
+use reef_procgen::leather::{self, Leather};
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
@@ -27,9 +32,10 @@ use crate::config::{PumpConfig, TankConfig};
 use crate::coral::{Colony, Form};
 use crate::coral_sheet;
 use crate::flow::{solve_flow, FlowFieldCache, FlowSolveOptions, SEAWATER_NU};
+use crate::mat_coral::Head;
 use crate::percolation::{solve_darcy_flow, DarcyFlowCache};
 use crate::sandbed::SandSurface;
-use crate::vec3::{dist, dot, sub};
+use crate::vec3::{cross, dist, dot, sub};
 
 /// The fits do not hold for cells more solid than these.
 const MOST_SOLID: f32 = 0.8;
@@ -138,8 +144,13 @@ fn fine_points(
     }
 }
 
-/// Drag of these corals in each cell of `dims` they reach into.
-fn canopy_of(colonies: &[Colony], dims: GridDims3D) -> Vec<(u32, Drag)> {
+/// Polyps on the cap of a *Sarcophyton*: number per m^2, width and length (m), and the share that
+/// counts, as they bend.
+const LAWN: (f32, f32, f32, f32) = (1.8e5, 0.0011, 0.010, 0.5);
+
+/// Drag of these corals in each cell of `dims` they reach into. Of the `heads`, only leather corals
+/// count.
+fn canopy_of(colonies: &[Colony], heads: &[Head], dims: GridDims3D) -> Vec<(u32, Drag)> {
     let mut cells = std::collections::BTreeMap::<u32, Filling>::new();
     let mut fill = |p: [f32; 3], add: &dyn Fn(&mut Filling)| {
         if let Some((x, y, z)) = dims.world_to_cell(p) {
@@ -181,9 +192,70 @@ fn canopy_of(colonies: &[Colony], dims: GridDims3D) -> Vec<(u32, Drag)> {
         }
     }
     let crumb = (dims.dx / FINE as f32).powi(3);
-    for p in inside {
+    let fine = |p: [i32; 3]| {
         let at = p.map(|v| (v as f32 + 0.5) * dims.dx / FINE as f32);
-        fill(std::array::from_fn(|k| dims.origin[k] + at[k]), &|f| {
+        std::array::from_fn(|k| dims.origin[k] + at[k])
+    };
+    for shape in heads.iter().filter_map(Head::leather) {
+        let body = leather::body(&shape);
+        for w in body.stems.iter().flat_map(|s| s.windows(2)) {
+            let ((p, a), (q, b)) = (w[0], w[1]);
+            let (l, d) = (dist(p, q), a + b);
+            if l <= 0.0 {
+                continue;
+            }
+            // Wider than a cell, some of them: spread over all cells they fill
+            let along = sub(q, p).map(|v| v / l);
+            let mut own = std::collections::BTreeSet::new();
+            fine_points(p, q, 0.5 * d, dims, &mut own);
+            let face = 4.0 * crumb / (std::f32::consts::PI * d);
+            for c in &own {
+                fill(fine(*c), &|f| {
+                    for (sum, t) in f.branches.iter_mut().zip(along) {
+                        *sum += face * (1.0 - t * t).max(0.0).sqrt();
+                    }
+                    f.counted += crumb;
+                    f.face += face;
+                    f.face_d += face * d;
+                });
+            }
+            inside.extend(own);
+        }
+        let (many, wide, long, stiff) = LAWN;
+        for t in &body.sheet {
+            let (ab, ac) = (sub(t[1].0, t[0].0), sub(t[2].0, t[0].0));
+            let n = cross(ab, ac).map(|v| 0.5 * v);
+            let area = dot(n, n).sqrt();
+            if area <= 0.0 {
+                continue;
+            }
+            let n = n.map(|v| v / area);
+            let up = if dot(n, shape.axis) < 0.0 { -1.0 } else { 1.0 };
+            let mid = |off: f32| -> [f32; 3] {
+                std::array::from_fn(|k| (t[0].0[k] + t[1].0[k] + t[2].0[k]) / 3.0 + up * off * n[k])
+            };
+            fill(mid(0.0), &|f| {
+                for (sum, n) in f.plates.iter_mut().zip(n) {
+                    *sum += area * n.abs();
+                }
+            });
+            if shape.kind == Leather::Cap {
+                let face = many * area * wide * long * stiff;
+                fill(mid(0.5 * long + t[0].1), &|f| {
+                    for (sum, n) in f.branches.iter_mut().zip(n) {
+                        *sum += face * (1.0 - n * n).max(0.0).sqrt();
+                    }
+                    let volume = many * area * std::f32::consts::FRAC_PI_4 * wide * wide * long;
+                    f.counted += volume;
+                    f.volume += volume;
+                    f.face += face;
+                    f.face_d += face * wide;
+                });
+            }
+        }
+    }
+    for p in inside {
+        fill(fine(p), &|f| {
             f.volume += crumb;
         });
     }
@@ -196,6 +268,7 @@ impl WaterShape {
     pub fn now(
         solved: &WaterShape,
         colonies: &[Colony],
+        heads: &[Head],
         sand: &SandSurface,
         dims: GridDims3D,
     ) -> Self {
@@ -224,7 +297,7 @@ impl WaterShape {
             heights.clear();
         }
         Self {
-            canopy: canopy_of(colonies, dims),
+            canopy: canopy_of(colonies, heads, dims),
             sand_nx: if heights.is_empty() { 0 } else { dims.nx },
             sand: heights,
         }
