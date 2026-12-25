@@ -19,6 +19,9 @@ signal ready_changed(is_ready: bool)
 @export var refine: int = 1
 ## Upper bound on LBM steps per frame; below real time the water runs in slow motion.
 @export var max_steps_per_frame: int = 24
+## Never run in slow motion, however long a frame takes (films).
+var keep_up := false
+var paused := false
 ## Ripple grid spacing (m).
 @export var wave_dx: float = 0.00125
 @export var caustic_slices: int = 24
@@ -163,14 +166,15 @@ func _exit_tree() -> void:
 	stop()
 
 
-## Advance the water by `delta` real seconds (bounded by `max_steps_per_frame`).
+## Advance the water by `delta` real seconds (bounded by `max_steps_per_frame`
+## unless `keep_up`).
 func advance(delta: float) -> void:
-	if not is_ready:
+	if not is_ready or paused:
 		return
-	_acc = min(_acc + delta, _dt * max_steps_per_frame)
+	_acc = _acc + delta if keep_up else minf(_acc + delta, _dt * max_steps_per_frame)
 	var steps := int(floor(_acc / _dt))
 	_acc -= steps * _dt
-	_wave_acc = min(_wave_acc + delta, 0.04)
+	_wave_acc = _wave_acc + delta if keep_up else minf(_wave_acc + delta, 0.04)
 	var wave_steps := int(floor(_wave_acc / _wave_dt))
 	_wave_acc -= wave_steps * _wave_dt
 	water_time_s += steps * _dt
