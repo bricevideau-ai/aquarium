@@ -50,11 +50,11 @@ The **shape** of these reactions is standard for sediment models. Their **maximu
 | What | In the model | Published | Basis |
 | --- | --- | --- | --- |
 | Fastest respiration, ammonium oxidation, nitrite oxidation, denitrification, sulfate reduction (mol/m³ pore water/s) | 9e-6, 1.6e-5, 1.8e-5, 7.5e-6, 9e-7 | – | **fitted** |
-| O2 at half speed, respiration | 15 µmol/L | 20 ([Krumins et al. 2013][krum]) | near published |
+| O2 at half speed, respiration | 20 µmol/L | the same ([Krumins et al. 2013][krum], table 5, after Thullner et al. 2005) | published model |
 | O2 at half speed, nitrification | 25 µmol/L | – | assumed |
-| Nitrate at half speed | 8 µmol/L | 5 (same) | near published |
-| O2 that halves denitrification | 15 µmol/L | 7 (same) | **twice the published value** |
-| O2 that halves sulfate reduction | 4 µmol/L | 0.7 (same) | **six times the published value** |
+| Nitrate at half speed | 5 µmol/L | the same | published model |
+| O2 that halves denitrification | 7 µmol/L | the same, after Wang & Van Cappellen 1996 | published model |
+| O2 that halves sulfate reduction | 0.7 µmol/L | the same, after Wang & Van Cappellen 1996 | published model |
 | Nitrate that halves sulfate reduction | 4 µmol/L | – | assumed; sulfide release from fish-farm sludge does resume when nitrate runs out ([Schwermer et al. 2010][schw], not reread) |
 | Organic carbon, ammonium, nitrite at half speed | 30, 6, 5 µmol/L | – | assumed |
 | Effect of temperature | doubles per 10 °C | – | assumed, usual value |
@@ -106,7 +106,6 @@ Background inputs of a freshly started tank (`BiogeochemInputConfig`: curing roc
 ## Open doubts
 
 - The bacterial rates are fitted to one behaviour, not measured.
-- Two inhibition constants (oxygen on denitrification and on sulfate reduction) are higher than the published model we took the others from.
 - Sulfide is left out of the pH calculation; its alkalinity is counted as bicarbonate.
 - Phosphate that binds to aragonite never comes back, although the binding is reversible (Millero et al. 2001, not opened). The binding rates are assumed.
 - Oxidation of sulfide by nitrate is left out. It made no difference in tests.

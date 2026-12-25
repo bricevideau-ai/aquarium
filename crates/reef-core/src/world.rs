@@ -3,6 +3,7 @@
 //! Phase 3 feeding/detritus, 3-guild lower algae, microfauna bioturbation & grazing snails.
 
 use reef_kernels::chem::N_SPECIES;
+use reef_kernels::PatchMaterial;
 use reef_procgen::{bake_aquascape, AquascapeField, BakedAquascape};
 
 use crate::cca::{CcaState, CcaTelemetry};
@@ -11,7 +12,7 @@ use crate::config::PanePolicy;
 use crate::config::TankConfig;
 use crate::coral::{CoralState, CoralTelemetry, ReefSite, StonySpecies};
 use crate::cucumber::{CucumberState, CucumberTelemetry, SandFlat};
-use crate::ecology::{EcologyState, EcologyTelemetry, SnailSpecies};
+use crate::ecology::{leave_waste, EcologyState, EcologyTelemetry, SnailSpecies};
 use crate::fish::{FishSpecies, FishState, FishTelemetry, Waters};
 use crate::flow::{solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
 use crate::light::{solve_spectral_light, LightFieldCache, LightSolveOptions};
@@ -227,6 +228,39 @@ impl ReefWorld {
         *self.config.cleanup_crew.snails_mut(species) = count;
         self.ecology
             .set_snail_count(species, count, &self.baked, self.config.aquascape.seed);
+    }
+
+    /// Scrape crusts and algae off the back glass. The living part falls to the sand below and rots;
+    /// the flakes of lime are not followed any further. Returns that lime (`mol CaCO3`).
+    pub fn scrape_back_glass(&mut self) -> f64 {
+        let p = &self.baked.patches;
+        let all = |m: PatchMaterial| -> Vec<usize> {
+            (0..p.len())
+                .filter(|&i| PatchMaterial::from_u8(p.material[i]) == m)
+                .collect()
+        };
+        let (glass, sand) = (all(PatchMaterial::GlassBack), all(PatchMaterial::SandTop));
+        let mut lime = 0.0;
+        for i in glass {
+            let off2 =
+                |j: usize| (p.pos_x[j] - p.pos_x[i]).powi(2) + (p.pos_z[j] - p.pos_z[i]).powi(2);
+            let below = sand
+                .iter()
+                .copied()
+                .min_by(|&a, &b| off2(a).total_cmp(&off2(b)))
+                .unwrap_or(i);
+            let (mut waste, chalk) = self.cca.scrape(i, p.area_m2[i]);
+            waste.add(self.ecology.scrape(i, p.area_m2[i]));
+            lime += chalk;
+            leave_waste(
+                &mut self.ecology,
+                &mut self.macroalga,
+                &self.baked,
+                below,
+                waste,
+            );
+        }
+        lime
     }
 
     /// Put this much nori (`g/day`) on the rock for the snails.
@@ -685,7 +719,12 @@ impl ReefWorld {
             self.bulk_chem.exchange_defect_mol[sp] -= mol;
         }
 
+        let every = self.config.scrape_back_glass_days as f64 * 86_400.0;
+        let before = self.sim_time_s;
         self.sim_time_s += dt_s as f64;
+        if every > 0.0 && (before / every).floor() < (self.sim_time_s / every).floor() {
+            self.scrape_back_glass();
+        }
         self.telemetry_from_thermal(thermal)
     }
 

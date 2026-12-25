@@ -5,7 +5,7 @@
 //! - `1`: Mid-light Purple (`Lithophyllum / Titanoderma`-like): vertical rock faces & back glass, `opt PAR ~65`
 //! - `2`: Cryptic Burgundy (`Mesophyllum / Peyssonnelia`-like): shaded overhangs & arch undersides, `opt PAR ~22`
 
-use reef_kernels::chem::{SP_CA, SP_DIC, SP_MG, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_MG, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
 use reef_procgen::BakedAquascape;
@@ -14,11 +14,37 @@ use crate::chemistry::BulkChemState;
 use crate::config::{GlassAlgaePolicy, LightFixtureConfig, PanePolicy};
 use crate::flow::FlowFieldCache;
 use crate::light::{LightFieldCache, N_BANDS};
+use crate::macroalga::Cnp;
 
 pub const N_CCA_MORPHS: usize = 3;
 pub const CCA_PINK: usize = 0;
 pub const CCA_PURPLE: usize = 1;
 pub const CCA_BURGUNDY: usize = 2;
+
+/// Living tissue in a coralline film (`mol/m^2` at full cover); carbon at C:N 10 (assumed).
+pub(crate) const TISSUE: Cnp = Cnp {
+    c: 0.152,
+    n: 0.0152,
+    p: 0.00095,
+};
+/// Calcite in that film, thin (~0.08 mm), young and porous (`mol/m^2`).
+pub(crate) const FILM_CACO3: f32 = 0.38;
+/// Gross photosynthesis at full cover and best light (`mol O2/m^2/day`), 12 mmol/m^2/h: between 6
+/// (Briggs & Carpenter 2019) and 12.8 to 22.8 (Chisholm 2003). With the respiration below, a crust
+/// in full light gains 0.03 mol/m^2 in 24 h under our lamp; 0.025 was measured (Haas et al. 2013).
+const PHOTOSYNTHESIS: f32 = 0.29;
+/// Respiration in full light (`mol O2/m^2/day`), 2.7 to 4.5 mmol/m^2/h (Chisholm 2003). A crust used
+/// to less light respires less, in proportion (assumed), but at least `LEAST_RESPIRATION` of this.
+const RESPIRATION: f32 = 0.086;
+const LEAST_RESPIRATION: f32 = 0.1;
+/// Share of gross photosynthesis that leaks out as dissolved organic carbon: gives the
+/// 2.3 mmol/m^2/day of Haas et al. (2013), 9.4% of the net gain over a day.
+const LEAK: f32 = 0.02;
+/// Sugars a crust can hold (`mol C/m^2`), enough for a night (assumed). It respires what is over.
+const RESERVE_MAX: f32 = 0.06;
+/// Inorganic nitrogen that halves growth (`mol/m^3`). Lime growth rose 1.9 and 2.3 times when 7 umol/L
+/// was raised to 20 and 23 (Johnson & Carpenter 2018), which gives 19 and 27.
+const K_DIN: f32 = 0.019;
 
 struct CcaMorphSpec {
     /// Optimal daily-peak PUR (`umol/m^2/s`) for Steele P-I curve.
@@ -90,6 +116,9 @@ pub struct CcaState {
     pub total_cover: Vec<f32>,
     /// Cumulative high-Mg calcite deposited (`mol CaCO3`).
     pub cumulative_calcification_mol: f64,
+    /// Sugars held for the night and for growth (`mol C` per patch); saved apart, since version 19.
+    #[serde(skip)]
+    pub reserve_mol: Vec<f32>,
 }
 
 impl CcaState {
@@ -131,6 +160,7 @@ impl CcaState {
             health,
             total_cover,
             cumulative_calcification_mol: 0.0,
+            reserve_mol: vec![0.0; n],
         }
     }
 
@@ -197,6 +227,7 @@ impl CcaState {
                 }
                 self.total_cover[i] = 0.0;
                 self.thickness_mm[i] = 0.0;
+                self.reserve_mol[i] = 0.0;
                 continue;
             }
 
@@ -217,13 +248,15 @@ impl CcaState {
             // steady CCA growth while moderate flow accelerates calcification further.
             let f_flow = 0.35 + 0.65 / (1.0 + dbl / 0.0018);
 
-            // Calcification saturation + real-world phosphate inhibition above ~0.4 mg/L
-            let f_omega = ((omega - 1.15) / 2.2).clamp(0.0, 1.15);
+            // Calcification saturation + real-world phosphate inhibition above ~0.4 mg/L.
+            // No net growth at 100 umol/kg carbonate and 1000 bicarbonate, an aragonite saturation
+            // of 1.6 (Comeau et al. 2013)
+            let f_omega = ((omega - 1.6) / 1.75).clamp(0.0, 1.15);
             let f_po4_inhib = 1.0 / (1.0 + (po4 / 0.0055).powi(2));
             let f_calc = f_omega * f_po4_inhib;
 
             // Monod nutrient uptake (needs trace DIN & PO4)
-            let f_nut = (din / (0.002 + din)) * (po4 / (0.00008 + po4));
+            let f_nut = (din / (K_DIN + din)) * (po4 / (0.00008 + po4));
 
             // Compute peak-day PUR per morphotype (for growth niche) and instantaneous PUR (for diurnal O2/DIC)
             let mut peak_pur = [0.0_f32; N_CCA_MORPHS];
@@ -247,7 +280,9 @@ impl CcaState {
             let is_glass = mat != PatchMaterial::LiveRock;
 
             let mut patch_calc_mol = 0.0_f32;
-            let mut patch_photo_mol = 0.0_f32;
+            // Photosynthesis and respiration over the step (`mol C`)
+            let (mut fixed, mut burnt) = (0.0_f32, 0.0_f32);
+            let mut growth = [0.0_f32; N_CCA_MORPHS];
             let mut bleach_stress = if algae_cov > 0.65 {
                 (algae_cov - 0.65) * 0.45
             } else {
@@ -311,23 +346,41 @@ impl CcaState {
                     }
                 }
 
-                let new_c = (c_m + dc).clamp(0.0, 1.0);
-                next_cover[m * n + i] = new_c;
+                growth[m] = dc.min(1.0 - c_m);
 
-                // Calcification & diurnal photosynthesis stoichiometry
-                if dc > 0.0 {
-                    // ~0.38 mol CaCO3 per m^2 for a thin (~0.08 mm) young porous high-Mg calcite CCA film
-                    patch_calc_mol += dc * area * 0.38;
-                }
                 if c_m > 0.005 {
-                    // Diurnal photosynthesis vs dark respiration (both rates assumed;
-                    // Chisholm 2003 measured 2 to 3 times more on the Great Barrier Reef, see docs/sources/algae.md)
                     let inst_x = ((pur_peak * light_mult) / spec.opt_pur.max(1.0)).clamp(0.0, 4.0);
                     let f_inst = (inst_x * (1.0 - inst_x).exp()).clamp(0.0, 1.0);
-                    let net_p = (0.16 * f_inst - 0.035) * f_flow * f_temp * self.health[i];
-                    patch_photo_mol += c_m * area * net_p * dt_days;
+                    let living = c_m * area * f_flow * f_temp * self.health[i] * dt_days;
+                    fixed += PHOTOSYNTHESIS * f_inst * living;
+                    burnt += RESPIRATION * f_light.max(LEAST_RESPIRATION) * living;
                 }
             }
+
+            // Photosynthesis pays for respiration, leaked carbon and new tissue, in this order. A
+            // crust that has nothing left stops growing, and one that has too much respires it.
+            // Spores and the thin edge spreading from next door are not held back
+            let leaked = LEAK * fixed;
+            let held = self.reserve_mol[i];
+            let budget = (held + fixed - leaked - burnt).max(0.0);
+            let tissue = TISSUE.c as f32 * area;
+            let wanted = growth.iter().sum::<f32>() * tissue;
+            let paid = if wanted > budget && tot_prev > 0.05 {
+                budget / wanted
+            } else {
+                1.0
+            };
+            for m in 0..N_CCA_MORPHS {
+                let dc = growth[m] * paid;
+                next_cover[m * n + i] = prev_cover[m * n + i] + dc;
+                patch_calc_mol += dc * area * FILM_CACO3;
+            }
+            let grown = wanted * paid;
+            self.reserve_mol[i] = (budget - grown)
+                .max(0.0)
+                .min(RESERVE_MAX * area * tot_prev.min(1.0));
+            // What the crust took from the water for good, or gave back
+            let patch_photo_mol = self.reserve_mol[i] - held + grown + leaked;
 
             // Renormalize if total cover slightly exceeded 1.0
             let sum_c: f32 = (0..N_CCA_MORPHS).map(|m| next_cover[m * n + i]).sum();
@@ -371,10 +424,24 @@ impl CcaState {
                 // Photosynthesis: +O2, -DIC (night respiration: -O2, +DIC) -> drives diurnal pH & O2 swings!
                 out_bulk_flux_mol[SP_O2 * n_bulk + bidx] += patch_photo_mol;
                 out_bulk_flux_mol[SP_DIC * n_bulk + bidx] -= patch_photo_mol;
+                out_bulk_flux_mol[SP_DOC * n_bulk + bidx] += leaked;
             }
         }
 
         self.cover = next_cover;
+    }
+
+    /// Take the crust off patch `i` and return its living tissue (`mol`) and lime (`mol CaCO3`).
+    pub(crate) fn scrape(&mut self, i: usize, area: f32) -> (Cnp, f64) {
+        let mut off = 0.0;
+        for m in 0..N_CCA_MORPHS {
+            off += std::mem::take(&mut self.cover[m * self.n_patches + i]);
+        }
+        self.total_cover[i] = 0.0;
+        self.thickness_mm[i] = 0.0;
+        let mut tissue = TISSUE.scaled((off * area) as f64);
+        tissue.c += std::mem::take(&mut self.reserve_mol[i]) as f64;
+        (tissue, (off * area * FILM_CACO3) as f64)
     }
 
     pub fn telemetry(&self, baked: &BakedAquascape) -> CcaTelemetry {

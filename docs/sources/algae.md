@@ -5,22 +5,29 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 
 ## Coralline crusts
 
-Three forms, named after the light they like: pink (like *Porolithon*), purple (like *Lithophyllum*) and burgundy (like *Mesophyllum*). They are types, not species. Nearly all numbers are **assumed**, and this is one of the weakest parts of the model.
+Three forms, named after the light they like: pink (like *Porolithon*), purple (like *Lithophyllum*) and burgundy (like *Mesophyllum*). They are types, not species. Published numbers come from other species or from *Porolithon onkodes* and are used for all three.
 
 | What | In the model | Published | Basis |
 | --- | --- | --- | --- |
-| Fastest photosynthesis | 0.16 mol O2/m²/day at full cover | About 0.31 to 0.55 (12.8 to 22.8 mmol/m²/h, gross, on the Great Barrier Reef, [Chisholm 2003][chis03]) | **2 to 3 times below the measurements** |
-| Respiration | 0.035 mol O2/m²/day | About 0.065 to 0.108 (2.7 to 4.5 mmol/m²/h, same) | **2 to 3 times below** |
+| Fastest photosynthesis | 12 mmol O2/m²/h, gross, at full cover | 6 in *Porolithon onkodes* in the lab ([Briggs & Carpenter 2019][briggs]); 12.8 to 22.8 on the Great Barrier Reef ([Chisholm 2003][chis03]) | measured, between the two studies |
+| Net gain over a whole day | about 34 mmol O2/m² in full light under our lamp | 25 ± 1.7 in *Hydrolithon reinboldii* ([Haas et al. 2013][haas]) | follows from the rates above and below |
+| Respiration | 3.6 mmol O2/m²/h in full light, less in proportion for a crust that lives in less light | 2.7 to 4.5 (Chisholm 2003); 43% higher in bright than in dim light (Briggs & Carpenter 2019) | measured; the link to light assumed |
+| Organic carbon leaked | 2% of gross photosynthesis, about 2.4 mmol/m²/day | 2.28 ± 0.60 mmol/m²/day, 9.4% of the net gain (Haas et al. 2013) | measured |
+| Sugars held for the night | up to 60 mmol C/m²; what is over is respired | – | assumed |
+| Nitrogen that halves growth | 19 µmol/L (nitrate and ammonium together) | Lime growth rose 1.9 and 2.3 times when 7 µmol/L, mostly ammonium, was raised to 20 and 23 ([Johnson & Carpenter 2018][john]), which gives 19 and 27 | derived from two points; nitrate counts like ammonium, although corallines prefer ammonium ([Nguyen et al. 2020][nguy], abstract) |
+| Phosphate that halves growth | 0.08 µmol/L | – | assumed |
 | Calcification | 0.38 mol CaCO3 per m² of new crust, none afterwards | Living crusts lay down 0.8 to 9.1 g/m²/day for as long as they live ([Chisholm 2000][chis00]) | **mature crust wrongly takes no lime** |
 | Growth of cover | 0.16, 0.18, 0.15 per day at most | – | assumed |
 | Best light (weighted by colour) | 135, 65, 24 µmol/m²/s; bleaches above 340, 190, 85 | – | assumed |
-| Effect of aragonite saturation | (Ω − 1.15)/2.2, at most 1.15 | – | assumed |
+| Effect of aragonite saturation (Ω) on growth | (Ω − 1.6)/1.75, at most 1.15 | No net growth at 100 µmol/kg carbonate and 1000 bicarbonate, an Ω of 1.6 ([Comeau et al. 2013][com]) | onset measured, slope assumed |
 | Phosphate that halves calcification | 5.5 µmol/L (0.5 mg/L) | – | assumed |
 | Best temperature | 25.5 °C; stress above 29 and below 20.5 °C | – | assumed |
 | Magnesium in the crust | 12% | – | usual value for high-magnesium calcite |
 | Nitrogen and phosphorus in new crust | 0.04 and 0.0025 per mole of CaCO3 | Redfield ratio | assumed |
 
-The two rates are for a day of light at the full midday value, so the comparison in the first two rows uses the published hourly rates times 24, as the model does.
+Photosynthesis itself does not slow down when nitrogen or alkalinity is low. Nitrogen changed the pigments a lot and the electron transport little (Johnson & Carpenter 2018), and more CO2 did not change gross photosynthesis (Briggs & Carpenter 2019). We found no measurement at the low alkalinity of a tank.
+
+The back glass can be scraped every so many days. The living part of what comes off falls on the sand and rots. The flakes of lime are not followed.
 
 ## Diatoms, turf and cyanobacteria
 
@@ -63,14 +70,17 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 
 ## Open doubts
 
-- Coralline photosynthesis and respiration should probably be 2 to 3 times higher, and mature crust should keep calcifying. The second would lower alkalinity noticeably: at 1.7 g/m²/day, 0.11 m² of crust uses about 1.9 mmol a day.
+- Growth should be checked at nitrate alone and at alkalinities below 1 mmol/L: both limits rest on one study each.
+- Films, turf and cyanobacteria still have the flaw the crusts had: their photosynthesis is not linked to their growth.
+- Mature crust should keep calcifying. This would lower alkalinity noticeably: at 1.7 g/m²/day, 0.11 m² of crust uses about 1.9 mmol a day.
 - Film algae rest on observation only. Measured growth and nutrient constants would be welcome.
 - Not modelled: the plant slowing the water, seasons, trimming, coralline on snail shells.
 
 ## References
 
 - Read in December 2026: [Chisholm 2000][chis00], Limnol. Oceanogr. 45, 1476–1484, doi 10.4319/lo.2000.45.7.1476; [Chisholm 2003][chis03], Limnol. Oceanogr. 48, 1376–1387; [Schaffelke & Klumpp 1998a][sk], Mar. Ecol. Prog. Ser. 164, 199–211; [Haas et al. 2013][haas], PeerJ 1, e108; [Florabase][flora]; [Loffler 2019][loff], thesis, James Cook University, doi 10.25903/5d942f23045ff
-- Abstract: Schaffelke & Klumpp 1998b, [Mar. Ecol. Prog. Ser. 170, 95–105](https://int-res.com/abstracts/meps/v170/p95-105); [Kendrick & Walker 1995][kw], J. Exp. Mar. Biol. Ecol. 192, 273–288; [Boller & Carrington 2006][bol], J. Exp. Biol. 209, 1894–1903
+- Read in December 2026 for the crusts: [Briggs & Carpenter 2019][briggs], Sci. Rep. 9; [Johnson & Carpenter 2018][john]; [Comeau et al. 2013][com], PLoS ONE
+- Abstract: [Nguyen et al. 2020][nguy], J. Appl. Phycol. 32, 2583–2597; Schaffelke & Klumpp 1998b, [Mar. Ecol. Prog. Ser. 170, 95–105](https://int-res.com/abstracts/meps/v170/p95-105); [Kendrick & Walker 1995][kw], J. Exp. Mar. Biol. Ecol. 192, 273–288; [Boller & Carrington 2006][bol], J. Exp. Biol. 209, 1894–1903
 - Not reread: [Ito 2023][ito], Kagoshima University
 
 [chis00]: https://biomar.fciencias.unam.mx/Sobretiros/Informacion%20algas/Algas/alfabetico/c/Calcification%20by%20crustose%20coralline.......Limn.%20_%20Ocean.%202000.pdf
@@ -82,3 +92,7 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 [kw]: https://research-repository.uwa.edu.au/en/publications/dispersal-of-propagules-of-sargassum-spp-sargassaceae-phaeophyta-/
 [bol]: https://core.ac.uk/download/212937992.pdf
 [ito]: https://ir.kagoshima-u.ac.jp/record/16505
+[briggs]: https://doi.org/10.1038/s41598-019-40620-8
+[john]: https://pmc.ncbi.nlm.nih.gov/articles/PMC6083234
+[com]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3574344
+[nguy]: https://doi.org/10.1007/s10811-019-02019-w

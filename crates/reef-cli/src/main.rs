@@ -152,6 +152,9 @@ struct StockArgs {
     /// Dried seaweed (nori) hung in the tank for the snails (g/day); with `--resume`, left as it is unless given.
     #[arg(long)]
     nori: Option<f32>,
+    /// Scrape the back glass clean every so many days (0 = never); with `--resume`, left as it is unless given.
+    #[arg(long)]
+    scrape_glass: Option<f32>,
     /// Mix colour forms on each fragment of *Zoanthus* put in.
     #[arg(long)]
     zoanthus_mixed: bool,
@@ -233,6 +236,9 @@ fn run_simulation(
     };
     if let Some(g) = stock.nori {
         world.set_daily_nori_grams(g);
+    }
+    if let Some(days) = stock.scrape_glass {
+        world.config.scrape_back_glass_days = days.max(0.0);
     }
     world.config.mat_corals.zoanthus_mixed |= stock.zoanthus_mixed;
     for (entry, n) in STOCK.iter().zip(stock.counts.0) {

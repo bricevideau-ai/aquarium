@@ -142,6 +142,9 @@ pub struct EcologyTelemetry {
     pub snails_died: [u32; N_SNAILS],
 }
 
+/// Dry mass (`g/m^2` at full cover) of diatoms, turf and cyanobacteria.
+pub(crate) const FILM_G_M2: [f32; 3] = [1.8, 7.5, 4.2];
+
 /// Complete Phase 3 ecological state coupled to Phase 1 flow/light and Phase 2 chemistry/CCA.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct EcologyState {
@@ -382,6 +385,26 @@ impl EcologyState {
             [ALGAE_DIATOM, ALGAE_TURF, ALGAE_CYANO].map(|a| self.algae_cover[a * n + i]);
         self.algae_total[i] = (d + t + c).min(1.0);
         self.cca_shade_index[i] = (0.20 * d + 0.85 * (t + c)).clamp(0.0, 1.0);
+    }
+
+    /// Take the algal films off patch `i` and return what they held (`mol`).
+    pub(crate) fn scrape(&mut self, i: usize, area: f32) -> Cnp {
+        let mol = self.detritus_params;
+        let mut g = 0.0;
+        for (a, g_m2) in [ALGAE_DIATOM, ALGAE_TURF, ALGAE_CYANO]
+            .into_iter()
+            .zip(FILM_G_M2)
+        {
+            g += (std::mem::take(&mut self.algae_cover[a * self.n_patches + i]) * g_m2 * area)
+                as f64;
+        }
+        self.refresh_cover_sums(i);
+        // Films are built with 70% of the detritus N and P content
+        Cnp {
+            c: g * mol.mol_c_per_g as f64,
+            n: g * 0.7 * mol.mol_n_per_g as f64,
+            p: g * 0.7 * mol.mol_p_per_g as f64,
+        }
     }
 
     #[inline]

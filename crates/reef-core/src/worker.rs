@@ -38,6 +38,8 @@ pub enum Tweak {
     /// Number of animals, colonies or fragments of one [`Entry`](crate::stock::Entry) of the stock.
     Stock(Kind, usize),
     BackGlassCleaned(bool),
+    /// Scrape the back glass every so many days (0 = never).
+    ScrapeBackGlassDays(f32),
     WaveBox(Option<crate::wavebox::WaveBoxConfig>),
     /// Whether pieces of *Zoanthus* put in from now on mix colour forms.
     ZoanthusMixed(bool),
@@ -55,6 +57,7 @@ impl Tweak {
             Tweak::ZoanthusMixed(on) => world.config.mat_corals.zoanthus_mixed = on,
             Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),
+            Tweak::ScrapeBackGlassDays(days) => world.config.scrape_back_glass_days = days.max(0.0),
             Tweak::BackGlassCleaned(clean) => {
                 world.config.glass_algae_policy.back = if clean {
                     PanePolicy::Cleaned

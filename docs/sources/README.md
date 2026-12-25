@@ -54,18 +54,15 @@ These have no measurement behind them, and the results depend on them:
 
 ## Where the model and its sources disagree
 
-Found while these pages were put together. The model has not been changed for them yet.
+The rule is to follow the literature unless there is a good reason not to. These are the known exceptions, with the reason:
 
-| What | In the model | Source |
-| --- | --- | --- |
-| Photosynthesis and respiration of coralline crusts | 0.16 and 0.035 mol O2/m²/day | 0.31 to 0.55 and 0.065 to 0.108, so 2 to 3 times higher ([algae.md](algae.md)) |
-| Mature coralline crust | stops laying down lime | goes on, at 0.8 to 9.1 g/m²/day ([algae.md](algae.md)) |
-| Light that harms *Ricordea florida* | above 250 µmol/m²/s | does best at 40 to 60 and is stressed in open shallow water ([mushroom-corals.md](mushroom-corals.md)) |
-| Photosynthesis of *Stylophora* | 1.40 µmol O2/cm²/h | from 0.20 to about 1.2 ([stony-corals.md](stony-corals.md)) |
-| Oxygen that slows denitrification and sulfate reduction | 15 and 4 µmol/L | 7 and 0.7 ([chemistry.md](chemistry.md)) |
-| Molting of cleaner shrimps | every 15 days at 28 °C, 18 at 25.5 °C | every 15 days at 24 to 25 °C ([shrimps.md](shrimps.md)) |
-| Largest collector urchin | 100 mm | up to 160 mm ([urchin-and-cucumber.md](urchin-and-cucumber.md)) |
-| Carbon the sea cucumber absorbs | 30% | 30% in one study, 9.5% in another ([urchin-and-cucumber.md](urchin-and-cucumber.md)) |
+| What | In the model | Source | Why |
+| --- | --- | --- | --- |
+| Mature coralline crust | stops laying down lime | goes on, at 0.8 to 9.1 g/m²/day ([algae.md](algae.md)) | planned, not built yet |
+| Photosynthesis of *Stylophora* | 1.40 µmol O2/cm²/h at most | from 0.20 to about 1.2 ([stony-corals.md](stony-corals.md)) | sources differ sixfold. The highest was measured below full light, and starved or barely fed corals gave the lowest |
+| Carbon the sea cucumber absorbs | 30% | 30% in one study, 9.5% in another ([urchin-and-cucumber.md](urchin-and-cucumber.md)) | the first study also gives the nitrogen we use |
+| Dissolution of the sand | 40 times slower than measured on loose grains | [chemistry.md](chemistry.md) | packed grains under a biofilm; the result hardly depends on it |
+| Decay of fresh waste in the sand | 24 per year | 8 per year for natural sediment ([chemistry.md](chemistry.md)) | fish food is fresher than anything that reaches the sea floor |
 
 ## Keeping these pages true
 

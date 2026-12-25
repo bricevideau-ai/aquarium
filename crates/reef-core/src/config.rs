@@ -363,6 +363,9 @@ pub struct TankConfig {
     pub light: LightFixtureConfig,
     pub thermal: ThermalEvapConfig,
     pub glass_algae_policy: GlassAlgaePolicy,
+    /// Scrape a naturally kept back pane clean every so many days; 0 never does.
+    #[serde(default)]
+    pub scrape_back_glass_days: f32,
     #[serde(default)]
     pub feeding: FeedingConfig,
     #[serde(default)]
@@ -391,6 +394,7 @@ impl Default for TankConfig {
             light: LightFixtureConfig::default(),
             thermal: ThermalEvapConfig::default(),
             glass_algae_policy: GlassAlgaePolicy::default(),
+            scrape_back_glass_days: 0.0,
             feeding: FeedingConfig::default(),
             cleanup_crew: CleanupCrewConfig::default(),
             wavebox: None,
