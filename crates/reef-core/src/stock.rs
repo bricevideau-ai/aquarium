@@ -38,7 +38,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 24] = [
+pub const STOCK: [Entry; 28] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -190,6 +190,38 @@ pub const STOCK: [Entry; 24] = [
         label: "Ricordea",
         tip: "Ricordea florida, a mushroom coral packed with round beads, 3 to 6 cm wide. It splits in two every\nmonth or two and needs water of 22 to 31 C. Each has colours of its own.\nTaking one out also takes out all that has grown from it.",
         most: MatSpecies::Ricordea.traits().most_fragments,
+    },
+    Entry {
+        kind: Kind::Mat(MatSpecies::Sarcophyton),
+        arg: "sarcophyton",
+        help: "Toadstool leather corals *Sarcophyton glaucum* on the rock",
+        label: "Sarcophyton",
+        tip: "Sarcophyton glaucum, the toadstool: a stalk under a broad cap that folds as it widens, by a centimetre\nor so a year, under a lawn of long polyps. They hide at night, when touched and for days while it sheds\na waxy film. It likes a gentle current, and slows the water around it as it grows.",
+        most: MatSpecies::Sarcophyton.traits().most_fragments,
+    },
+    Entry {
+        kind: Kind::Mat(MatSpecies::Lobophytum),
+        arg: "lobophytum",
+        help: "Lobed leather corals *Lobophytum pauciflorum* on the rock",
+        label: "Lobophytum",
+        tip: "Lobophytum pauciflorum, a devil's hand: thick upright lobes on a low body, with short polyps. It wants\nmore light and current than the toadstool, and grows slowly. It slows the water around it.",
+        most: MatSpecies::Lobophytum.traits().most_fragments,
+    },
+    Entry {
+        kind: Kind::Mat(MatSpecies::Sinularia),
+        arg: "sinularia",
+        help: "Finger leather corals *Sinularia flexibilis* on the rock",
+        label: "Finger Sinularia",
+        tip: "Sinularia flexibilis, a finger leather: a bush of long soft fingers that sway in the current, and the\nfastest grower of the leather corals. Once in many years it splits in two.",
+        most: MatSpecies::Sinularia.traits().most_fragments,
+    },
+    Entry {
+        kind: Kind::Mat(MatSpecies::TreeSinularia),
+        arg: "tree-sinularia",
+        help: "Tree-like leather corals (*Sinularia*, species unknown) on the rock",
+        label: "Tree Sinularia",
+        tip: "A Sinularia that grows as a small tree: smooth pale limbs that fork into knobbly branchlets, with\nsmall brown polyps that curl like tiny hands. Its rates are taken from Sinularia flexibilis.",
+        most: MatSpecies::TreeSinularia.traits().most_fragments,
     },
     Entry {
         kind: Kind::Cucumber,

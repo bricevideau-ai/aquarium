@@ -7,6 +7,7 @@ pub mod config;
 pub mod cucumber;
 #[allow(clippy::needless_range_loop)]
 pub mod grain_pack;
+pub mod leather;
 mod support;
 pub mod surface_nets;
 pub mod urchin;

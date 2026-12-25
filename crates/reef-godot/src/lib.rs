@@ -341,7 +341,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `nori_g_per_day`, `stock` (as `stock_counts`), `sargassum`, `zoanthus_mixed`, `wavebox_mm`, `flow_lph`, `preset`, `seed`, `clean_back_glass`, `scrape_back_glass_days`,
+    /// `feed_g_per_day`, `nori_g_per_day`, `stock` (as `stock_counts`), `sargassum`, `zoanthus_mixed`, `leather_cm`, `wavebox_mm`, `flow_lph`, `preset`, `seed`, `clean_back_glass`, `scrape_back_glass_days`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -378,6 +378,7 @@ impl ReefController {
         );
         d.set("sargassum", !world.macroalga.plants.is_empty());
         d.set("zoanthus_mixed", world.config.mat_corals.zoanthus_mixed);
+        d.set("leather_cm", 100.0 * world.config.mat_corals.leather_m);
         d.set(
             "wavebox_mm",
             cfg.wavebox.map(|w| w.amplitude_m * 1e3).unwrap_or(0.0),

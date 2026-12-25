@@ -67,7 +67,7 @@ In 37 cm of water the weakening hardly matters: the red band loses about 12%, th
 ## Open doubts
 
 - The length of 4 cm that sets the still layer is one value for every surface, from a flat pane to a polyp.
-- Plants and soft corals do not slow the water, and stony corals do not weaken the swing of a wave box. Real canopies do, though less than they weaken a steady current ([Lowe et al. 2007](https://data-ww3.ifremer.fr/BIB/Lowe_etal_JGR2007.pdf), not reread).
+- Plants and thin soft corals do not slow the water ([leather corals do](leather-corals.md#in-the-way-of-the-water)), and corals do not weaken the swing of a wave box. Real canopies do, though less than they weaken a steady current ([Lowe et al. 2007](https://data-ww3.ifremer.fr/BIB/Lowe_etal_JGR2007.pdf), not reread).
 - The spectrum and strength of the lamp decide every growth rate in the tank.
 
 ## References
