@@ -55,6 +55,8 @@ pub enum Tweak {
     ZoanthusMixed(bool),
     /// Plant or take out the *Sargassum*.
     Sargassum(bool),
+    /// Peak light of the lamp per band (µmol/s).
+    LampSpectrum([f32; crate::light::N_BANDS]),
 }
 
 impl Tweak {
@@ -73,6 +75,7 @@ impl Tweak {
             Tweak::TakeOutCoral(id, all) => world.take_out_coral(id, all),
             Tweak::ZoanthusMixed(on) => world.config.mat_corals.zoanthus_mixed = on,
             Tweak::Sargassum(on) => world.set_sargassum(on),
+            Tweak::LampSpectrum(flux) => world.set_lamp_spectrum(flux),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),
             Tweak::ScrapeBackGlassDays(days) => world.config.scrape_back_glass_days = days.max(0.0),
             Tweak::BackGlassCleaned(clean) => {

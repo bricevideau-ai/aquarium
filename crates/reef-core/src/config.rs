@@ -200,6 +200,76 @@ pub struct LightFixtureConfig {
     pub photoperiod: PhotoperiodConfig,
 }
 
+/// A lamp ready to choose: name, command line name, and peak light per band as in
+/// [`LightFixtureConfig::peak_flux_umol_s`].
+pub struct ReadyLamp {
+    pub name: &'static str,
+    pub arg: &'static str,
+    pub flux_umol_s: [f32; 5],
+}
+
+/// The usual lamp first. All give the same 61 µmol/s, so that only the colours differ. Sunlight is the
+/// ASTM G173-03 global spectrum (AM 1.5); under water it is weakened wavelength by wavelength with the
+/// diffuse attenuation of the clearest ocean water (Smith & Baker 1981, Table I). See
+/// `docs/sources/water-light-heat.md`.
+pub const READY_LAMPS: [ReadyLamp; 3] = [
+    ReadyLamp {
+        name: "Reef LED",
+        arg: "reef-led",
+        flux_umol_s: [7.5, 26.0, 12.5, 9.5, 5.5],
+    },
+    ReadyLamp {
+        name: "Sun at the surface",
+        arg: "sun",
+        flux_umol_s: [3.8, 7.6, 8.9, 14.1, 26.6],
+    },
+    ReadyLamp {
+        name: "Sun at 10 m",
+        arg: "sun-10m",
+        flux_umol_s: [7.8, 16.0, 16.7, 17.4, 3.1],
+    },
+];
+
+/// The lamp named `text` in [`READY_LAMPS`], or five numbers separated by commas (`µmol/s`).
+pub fn lamp_from_text(text: &str) -> Result<[f32; 5], String> {
+    if let Some(lamp) = READY_LAMPS.iter().find(|l| l.arg == text) {
+        return Ok(lamp.flux_umol_s);
+    }
+    let numbers: Option<Vec<f32>> = text
+        .split(',')
+        .map(|t| {
+            t.trim()
+                .parse()
+                .ok()
+                .filter(|f: &f32| f.is_finite() && *f >= 0.0)
+        })
+        .collect();
+    numbers.and_then(|n| n.try_into().ok()).ok_or_else(|| {
+        let names: Vec<&str> = READY_LAMPS.iter().map(|l| l.arg).collect();
+        format!(
+            "needs {} or five numbers separated by commas",
+            names.join(", ")
+        )
+    })
+}
+
+impl LightFixtureConfig {
+    /// Least light a band can be turned down to (`µmol/s`): nothing one would notice, but the light
+    /// that has been traced can still be scaled back up from it.
+    pub const MIN_BAND_FLUX_UMOL_S: f32 = 0.01;
+
+    /// Give the lamp another spectrum (`µmol/s` per band). Its heat follows the energy of the light,
+    /// which for one photon goes with the inverse of the wavelength.
+    pub fn set_peak_flux(&mut self, flux: [f32; 5]) {
+        const MID_WAVELENGTH_NM: [f32; 5] = [415.0, 452.5, 497.5, 552.5, 642.5];
+        let energy =
+            |f: &[f32; 5]| -> f32 { f.iter().zip(MID_WAVELENGTH_NM).map(|(f, nm)| f / nm).sum() };
+        let before = energy(&self.peak_flux_umol_s);
+        self.peak_flux_umol_s = flux.map(|f| f.max(Self::MIN_BAND_FLUX_UMOL_S));
+        self.radiant_heat_w_at_peak *= energy(&self.peak_flux_umol_s) / before;
+    }
+}
+
 impl Default for LightFixtureConfig {
     fn default() -> Self {
         Self {
@@ -208,7 +278,7 @@ impl Default for LightFixtureConfig {
             panel_size_xz: [0.34, 0.14],
             beam_half_angle_deg: 52.0,
             // Classic 14K-18K Indo-Pacific marine LED spectrum (blue-dominant)
-            peak_flux_umol_s: [7.5, 26.0, 12.5, 9.5, 5.5],
+            peak_flux_umol_s: READY_LAMPS[0].flux_umol_s,
             radiant_heat_w_at_peak: 14.0,
             photoperiod: PhotoperiodConfig::default(),
         }

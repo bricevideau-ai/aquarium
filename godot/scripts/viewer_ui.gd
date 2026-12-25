@@ -49,8 +49,6 @@ var hold_midday_toggle := UiKit.check("Hold midday", false,
 	"Midday light whatever the tank's clock says: no flashing when time runs fast.\nThe simulation keeps its own day.")
 var night_toggle := UiKit.check("Hold night", false,
 	"Show the tank as at night whatever its clock says. The simulation keeps its own day.")
-var uv_toggle := UiKit.check("UV lamp at night", false,
-	"A dim violet lamp after dark: corals glow green and cyan, coralline algae orange-red.\nOnly for looking: it does not feed or harm anything.")
 var _feed_value := UiKit.label("", UiKit.DIM)
 var _flow_value := UiKit.label("", UiKit.DIM)
 
@@ -260,7 +258,6 @@ func _add_care() -> void:
 	page.add_child(clean_glass_toggle)
 	page.add_child(UiKit.heading("Light"))
 	page.add_child(UiKit.row([hold_midday_toggle, night_toggle]))
-	page.add_child(uv_toggle)
 	feed_slider.value_changed.connect(func(_v): show_values())
 	flow_slider.value_changed.connect(func(_v): show_values())
 	show_values()

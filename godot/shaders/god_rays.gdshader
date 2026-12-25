@@ -3,6 +3,9 @@ render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
 
 uniform float intensity : hint_range(0.0, 1.0) = 0.16;
 
+// Light of the lamps now, relative to midday, per colour (ReefLight.shine)
+global uniform vec3 lamp_light;
+
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
 
@@ -33,6 +36,7 @@ void fragment() {
 	float vert_fade = smoothstep(0.0, 0.15, v_uv.y) * smoothstep(1.0, 0.15, v_uv.y);
 
 	vec3 beam_col = vec3(0.28, 0.66, 0.98);
-	ALBEDO = beam_col * rays * horiz_fade * vert_fade * intensity;
-	ALPHA = clamp(rays * horiz_fade * vert_fade * intensity, 0.0, 0.35);
+	ALBEDO = beam_col * rays * horiz_fade * vert_fade * intensity * lamp_light;
+	float lamp = max(lamp_light.r, max(lamp_light.g, lamp_light.b));
+	ALPHA = clamp(rays * horiz_fade * vert_fade * intensity * lamp, 0.0, 0.35);
 }
