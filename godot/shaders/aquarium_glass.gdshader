@@ -1,6 +1,9 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_front;
 
+// Light of the lamps now, relative to midday, per colour (ReefLight.shine)
+global uniform vec3 lamp_light;
+
 varying vec3 v_local_pos;
 
 void vertex() {
@@ -24,7 +27,7 @@ void fragment() {
 	vec3 edge_tint = vec3(0.45, 0.88, 0.82);
 	vec3 pane_tint = vec3(0.75, 0.92, 0.98);
 	ALBEDO = mix(pane_tint, edge_tint, edge_line);
-	EMISSION = edge_tint * edge_line * 0.35;
+	EMISSION = edge_tint * edge_line * 0.35 * lamp_light;
 	ROUGHNESS = 0.04;
 	SPECULAR = 0.95;
 	ALPHA = clamp(0.025 + fresnel * 0.18 + edge_line * 0.58, 0.02, 0.72);

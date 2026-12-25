@@ -2,7 +2,8 @@ shader_type spatial;
 render_mode cull_disabled;
 // Inside of the rock where the section plane cuts it (section.rs): pale, porous old coral.
 
-uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
+// Light of the lamps now, relative to midday, per colour (ReefLight.shine)
+global uniform vec3 lamp_light;
 
 varying vec3 v_world_pos;
 
@@ -41,7 +42,7 @@ void fragment() {
 	col = mix(col, vec3(0.20, 0.155, 0.105), pores * 0.8);
 	ALBEDO = col;
 	// The cut faces mostly turn away from the lamps overhead: keep them readable
-	EMISSION = col * 0.40 * light_intensity;
+	EMISSION = col * 0.40 * lamp_light;
 	ROUGHNESS = 0.95;
 	SPECULAR = 0.2;
 }

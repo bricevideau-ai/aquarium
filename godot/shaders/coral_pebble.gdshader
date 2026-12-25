@@ -10,6 +10,9 @@ uniform float glass_guide_depth : hint_range(0.002, 0.08) = 0.011;
 uniform float glass_guide_gain : hint_range(0.0, 2.0) = 0.85;
 uniform float glass_deep_floor : hint_range(0.0, 1.0) = 0.12;
 
+// Light of the lamps now, relative to midday, per colour (ReefLight.shine)
+global uniform vec3 lamp_light;
+
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/caustic_light.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
@@ -220,7 +223,7 @@ void fragment() {
 	col = mix(col, vec3(0.02, 0.08, 0.16), water_tint_amt);
 
 	// Subtle translucent aragonite bounce so undersides stay warm cream while preserving crisp 3D shadows & caustics!
-	float sss_warm = mix(0.025, 0.065, smoothstep(-0.3, 0.8, wn.y)) * light_intensity;
+	vec3 sss_warm = mix(0.025, 0.065, smoothstep(-0.3, 0.8, wn.y)) * lamp_light;
 	if (buried) {
 		caustic_add = vec3(0.0);
 		// The overhead light itself is blocked by the grains above; what is left arrives guided
@@ -230,7 +233,7 @@ void fragment() {
 	col *= mix(vec3(1.0), vec3(0.88, 0.80, 0.58), deep);
 	ALBEDO = col * 0.80 * contact;
 	EMISSION = (col * sss_warm + caustic_add * 0.44 * (col + vec3(0.05, 0.08, 0.10))) * contact
-		+ col * guided * bury * glass_guide_gain * light_intensity;
+		+ col * guided * bury * glass_guide_gain * lamp_light;
 	ROUGHNESS = clamp(mix(0.80, 0.58, pits) + rough_kind, 0.15, 1.0);
 	SPECULAR = 0.40;
 	METALLIC = 0.0;
