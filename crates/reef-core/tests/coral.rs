@@ -2,6 +2,7 @@
 //! itself, and what slows it down.
 
 use reef_core::coral::{carbonate_response, Colony, ReefSite, StonySpecies};
+use reef_core::coral_dome;
 use reef_core::coral_tubes::{heads, with_polyp};
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
@@ -373,6 +374,8 @@ fn corals_on_tubes_lengthen_and_their_polyps_divide() {
         (StonySpecies::Torch, 7.0..14.0, 19.0..30.0),
         (StonySpecies::Hammer, 7.0..14.0, 20.0..40.0),
         (StonySpecies::Frogspawn, 7.0..14.0, 19.0..30.0),
+        // Calices 16.5 to 26.8 mm wide; pieces gain 10 to 12 mm in half a year, both ends together
+        (StonySpecies::Lobophyllia, 6.0..14.0, 16.0..27.5),
     ] {
         let mut w = fast_world();
         w.set_stony_coral(species, 1);
@@ -479,4 +482,46 @@ fn a_candy_cane_polyp_pulls_apart_within_weeks() {
     let days = oval as f32 / ((tubes(&w) - before) / 2) as f32;
     println!("{days} days");
     assert!((14.0..70.0).contains(&days), "{days} days to divide");
+}
+
+#[test]
+fn a_flowerpot_grows_as_a_closed_dome() {
+    let mut w = fast_world();
+    w.set_stony_coral(StonySpecies::Goniopora, 1);
+    set(&mut w, SP_NO3, 0.02);
+    set(&mut w, SP_PO4, 0.0005);
+    stream(&mut w, 0.10);
+    let widest = |w: &ReefWorld| {
+        let rays = w.corals.colonies[0].branches.iter();
+        rays.map(coral_dome::ray_m).fold(0.0, f32::max)
+    };
+    let (young, was) = (w.corals.telemetry(StonySpecies::Goniopora), widest(&w));
+    live(&mut w, 365, 0.02);
+    let t = w.corals.telemetry(StonySpecies::Goniopora);
+    let mm = 1000.0 * (widest(&w) - was);
+    println!("{young:?}\n{t:?}\n{mm} mm");
+    assert_eq!(t.alive, 1);
+    assert!(t.condition > 0.7 && t.symbionts > 0.7);
+    // Published: 1.2 to 3 mg/cm^2 a day, from the weight of small pieces
+    assert!((1.0..3.0).contains(&t.calcification));
+    assert!((2.0..9.0).contains(&mm), "{mm} mm in a year");
+
+    let c = &w.corals.colonies[0];
+    let grams = c.volume_m3() * c.traits().skeleton_g_m3;
+    assert!(
+        (grams / t.skeleton_g - 1.0).abs() < 0.10,
+        "{grams} g, {t:?}"
+    );
+    // No gaps in it: the ball of each ray that grows overlaps with others
+    for (i, b) in c.branches.iter().enumerate().filter(|(_, b)| b.growing) {
+        let others = c.branches.iter().enumerate().filter(|(j, _)| *j != i);
+        let near = others.map(|(_, o)| dist(o.tip().pos, b.tip().pos));
+        assert!(near.fold(f32::MAX, f32::min) < 1.2 * b.tip().radius);
+    }
+    // It stays out of the glass and the sand
+    let tank = &w.baked.field.tank;
+    for p in c.branches.iter().map(coral_dome::surface) {
+        assert!(p[0] > 0.0 && p[0] < tank.length_x && p[2] > 0.0 && p[2] < tank.depth_z);
+        assert!(p[1] < tank.water_surface_y - 0.02);
+    }
 }

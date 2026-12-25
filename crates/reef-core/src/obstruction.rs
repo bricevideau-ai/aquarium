@@ -161,7 +161,7 @@ fn canopy_of(colonies: &[Colony], heads: &[Head], dims: GridDims3D) -> Vec<(u32,
     for c in colonies {
         // The first branch of a plating coral is its column, the others are the spokes of the sheet
         let stems = match c.traits().form {
-            Form::Branching | Form::Tubes => &c.branches[..],
+            Form::Branching | Form::Tubes | Form::Massive => &c.branches[..],
             Form::Plating => &c.branches[..1],
         };
         for w in stems.iter().flat_map(|b| b.nodes.windows(2)) {

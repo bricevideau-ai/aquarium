@@ -38,7 +38,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 28] = [
+pub const STOCK: [Entry; 30] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -141,6 +141,22 @@ pub const STOCK: [Entry; 28] = [
         help: "Colonies of the branching frogspawn coral *Euphyllia paradivisa*",
         label: "Frogspawn",
         tip: "Euphyllia (now Fimbriaphyllia) paradivisa, the branching frogspawn, put in 3.5 cm high: branched tentacles\nwith a knob on every end. Its tubes grow about a centimetre a year.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Goniopora),
+        arg: "goniopora",
+        help: "Colonies of the flowerpot coral *Goniopora columna*",
+        label: "Goniopora",
+        tip: "Goniopora columna, the flowerpot, put in as a small dome 2 cm high: hundreds of flowers with 24 petals on\nstalks up to 4 cm long, which stream in the current by day and draw in at night. The dome gains a few\nmillimetres a year all over. It likes a gentle current, half shade and 5 cm of room.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Lobophyllia),
+        arg: "lobophyllia",
+        help: "Colonies of the lobed brain coral *Lobophyllia hemprichii*",
+        label: "Lobophyllia",
+        tip: "Lobophyllia hemprichii, the lobed brain coral, put in with one or two polyps: each a fleshy ring 3 to 4 cm\nwide, covered with beads, around a bright middle. By night it puts out short tentacles with white tips.\nIt likes a gentle current and half shade.",
         most: MAX_COLONIES,
     },
     Entry {
