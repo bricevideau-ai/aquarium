@@ -22,6 +22,7 @@ use crate::ecology::SnailAgent;
 use crate::fish::Fish;
 use crate::flow::FlowSolveOptions;
 use crate::light::LightSolveOptions;
+use crate::planting::CoralId;
 use crate::shrimp::Shrimp;
 use crate::snapshot::{load_checkpoint, save_checkpoint};
 use crate::stock::Kind;
@@ -37,6 +38,12 @@ pub enum Tweak {
     DailyNoriGrams(f32),
     /// Number of animals, colonies or fragments of one [`Entry`](crate::stock::Entry) of the stock.
     Stock(Kind, usize),
+    /// Put a coral on a surface patch, in a colour form.
+    PlantCoral(Kind, usize, u8),
+    /// Move a coral to another patch.
+    MoveCoral(CoralId, usize),
+    /// Take out a coral, of a mat with all that grew from the same fragment or only the one head.
+    TakeOutCoral(CoralId, bool),
     BackGlassCleaned(bool),
     /// Scrape the back glass every so many days (0 = never).
     ScrapeBackGlassDays(f32),
@@ -54,6 +61,13 @@ impl Tweak {
             Tweak::FeedPinch(g) => world.feed_pinch(g),
             Tweak::DailyNoriGrams(g) => world.set_daily_nori_grams(g),
             Tweak::Stock(kind, n) => kind.set(world, n),
+            Tweak::PlantCoral(kind, patch, form) => {
+                world.plant_coral(kind, patch, form);
+            }
+            Tweak::MoveCoral(id, patch) => {
+                world.move_coral(id, patch);
+            }
+            Tweak::TakeOutCoral(id, all) => world.take_out_coral(id, all),
             Tweak::ZoanthusMixed(on) => world.config.mat_corals.zoanthus_mixed = on,
             Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),

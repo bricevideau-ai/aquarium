@@ -16,6 +16,7 @@ pub mod macroalga;
 pub mod mat_coral;
 pub mod matter;
 pub mod percolation;
+pub mod planting;
 mod random;
 pub mod sandbed;
 pub mod shrimp;

@@ -16,6 +16,7 @@ mod cucumbervis;
 mod fishvis;
 mod flowvis;
 mod inhabitants;
+mod landscape;
 mod matvis;
 mod paint;
 mod pebbles;

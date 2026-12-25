@@ -410,8 +410,24 @@ impl ReefWorld {
         self.make_room_for_corals();
     }
 
+    pub(crate) fn plant_mat(&mut self, species: MatSpecies, i: usize, form: u8) {
+        self.mat_corals.plant(
+            species,
+            i,
+            Some(form),
+            &self.config.mat_corals,
+            &self.baked,
+            &self.light,
+            &self.config.pumps,
+            &self.macroalga,
+            &self.corals,
+            self.config.glass_algae_policy.back == PanePolicy::Natural,
+            self.config.aquascape.seed,
+        );
+    }
+
     /// Animals walk around the corals as these stand now.
-    fn make_room_for_corals(&mut self) {
+    pub(crate) fn make_room_for_corals(&mut self) {
         self.ecology.refresh_walkable(&self.baked);
         self.ecology.block_patches(&self.corals.blocked);
         self.ecology.block_patches(&self.mat_corals.blocked);
