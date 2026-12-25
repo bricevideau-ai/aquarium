@@ -14,11 +14,14 @@ use crate::coral::{CoralState, CoralTelemetry, ReefSite, StonySpecies};
 use crate::cucumber::{CucumberState, CucumberTelemetry, SandFlat};
 use crate::ecology::{leave_waste, EcologyState, EcologyTelemetry, SnailSpecies};
 use crate::fish::{FishSpecies, FishState, FishTelemetry, Waters};
-use crate::flow::{solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
+use crate::flow::{solve_flow, solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
 use crate::light::{solve_spectral_light, LightFieldCache, LightSolveOptions};
 use crate::macroalga::{MacroalgaState, MacroalgaTelemetry};
 use crate::mat_coral::{MatCoralState, MatCoralTelemetry, MatSpecies};
-use crate::percolation::{solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState};
+use crate::obstruction::{water_cells, FlowJob, FlowUpkeep, WaterShape, TAKES_OVER_AFTER_S};
+use crate::percolation::{
+    solve_darcy_flow, solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState,
+};
 use crate::sandbed::{SandSurface, SandSurfaceStats};
 use crate::shrimp::{Haunt, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
 use crate::thermal::{ThermalState, ThermalTelemetry};
@@ -51,6 +54,8 @@ pub struct ReefWorld {
     pub baked: BakedAquascape,
     pub flow: FlowFieldCache,
     pub darcy: DarcyFlowCache,
+    /// Keeps the flow in step with the corals and the sand.
+    pub upkeep: FlowUpkeep,
     pub light: LightFieldCache,
     pub thermal: ThermalState,
     pub sand_chem: SandBedChemState,
@@ -140,6 +145,10 @@ impl ReefWorld {
             baked,
             flow,
             darcy,
+            upkeep: FlowUpkeep {
+                opts: flow_opts,
+                ..Default::default()
+            },
             light,
             thermal,
             sand_chem,
@@ -189,13 +198,79 @@ impl ReefWorld {
     /// porewater/bulk chemistry, and coralline algae state seamlessly.
     pub fn set_pump_flow_lph(&mut self, flow_lph: f32, flow_opts: FlowSolveOptions) {
         self.config.set_total_flow_lph(flow_lph);
-        self.flow = solve_quasi_steady_flow(&self.baked, &self.config.pumps, flow_opts);
+        self.upkeep.opts = flow_opts;
+        self.upkeep.job = None;
+        let shape = self.shape_now();
+        let mut flow = solve_flow(&self.baked, &self.config.pumps, &shape, None, flow_opts);
+        let darcy = solve_darcy_flow(&self.baked, &shape, &self.config.bed, &flow);
+        flow.couple_bed_exchange(&darcy.top_bulk_idx, &darcy.q_top);
+        self.take_flow(shape, flow, darcy);
+    }
+
+    fn shape_now(&self) -> WaterShape {
+        let solved = &self.upkeep.shape;
+        let dims = self.baked.lbm_dims;
+        WaterShape::now(solved, &self.corals.colonies, &self.sand, dims)
+    }
+
+    /// Look whether corals or sand have changed enough since the flow was solved, and if so start to
+    /// solve it anew in the background. Looks once a day and whenever the corals were changed.
+    pub(crate) fn watch_shape(&mut self) {
+        let seen = Some((self.corals.revision, self.sim_days() as u32));
+        if self.upkeep.job.is_some() || self.upkeep.seen == seen {
+            return;
+        }
+        self.upkeep.seen = seen;
+        let shape = self.shape_now();
+        if !shape.differs(&self.upkeep.shape, self.baked.lbm_dims.dx) {
+            return;
+        }
+        self.upkeep.job = Some(FlowJob::start(
+            shape,
+            self.sim_time_s + TAKES_OVER_AFTER_S,
+            &self.baked,
+            &self.config,
+            &self.flow,
+            self.upkeep.opts,
+        ));
+    }
+
+    /// Let the flow that was solved in the background take over; waits for it if it is not done.
+    pub(crate) fn take_solved_flow(&mut self) {
+        if let Some(job) = self.upkeep.job.take() {
+            let (flow, darcy) = job.wait().clone();
+            self.take_flow((*job.shape).clone(), flow, darcy);
+        }
+    }
+
+    fn take_flow(&mut self, shape: WaterShape, flow: FlowFieldCache, darcy: DarcyFlowCache) {
+        let was = std::mem::replace(&mut self.flow, flow);
+        self.darcy = darcy;
+        self.upkeep.shape = shape;
+        self.upkeep.revision += 1;
+        if was.bulk_fluid_frac != self.flow.bulk_fluid_frac {
+            self.baked.patches.bulk_cell_idx =
+                water_cells(&self.baked, &self.upkeep.shape, &self.flow);
+            self.thermal.fill_opened(&was.bulk_fluid_frac, &self.flow);
+            self.bulk_chem
+                .sand_moved(&self.baked, &was.bulk_fluid_frac, &self.flow);
+        }
         self.flow
             .apply_wave_box(&self.baked, wave_for(&self.config, &self.baked).as_ref());
-        self.darcy = solve_jaubert_darcy_flow(&self.baked, &self.config.bed, &self.flow);
-        self.flow
-            .couple_bed_exchange(&self.darcy.top_bulk_idx, &self.darcy.q_top);
+        self.sand.follow(&self.upkeep.shape, self.baked.lbm_dims.dx);
         self.sand.refresh_forcing(&self.baked, &self.flow);
+    }
+
+    /// Take only the flow from `other`, a later state of the same tank, and what changed with it: the
+    /// animals stay where they are.
+    pub(crate) fn take_flow_of(&mut self, other: Self) {
+        self.baked.patches.bulk_cell_idx = other.baked.patches.bulk_cell_idx;
+        self.flow = other.flow;
+        self.darcy = other.darcy;
+        self.upkeep = other.upkeep;
+        self.thermal = other.thermal;
+        self.bulk_chem = other.bulk_chem;
+        self.sand = other.sand;
     }
 
     /// Add, change or remove the wave box. Only the oscillatory flow statistics (near-wall
@@ -492,6 +567,11 @@ impl ReefWorld {
 
     /// Advance decoupled slow simulation (thermal, Jaubert percolation/chemistry, CCA, and Phase 3 ecology).
     pub fn step_seconds(&mut self, dt_s: f32) -> WorldTelemetry {
+        // 0. A flow around the corals and the sand as they are now
+        if matches!(&self.upkeep.job, Some(j) if j.due_s <= self.sim_time_s) {
+            self.take_solved_flow();
+        }
+        self.watch_shape();
         let hour = self.hour_of_day();
 
         // 1. Thermal & evaporation

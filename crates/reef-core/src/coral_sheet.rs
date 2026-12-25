@@ -72,6 +72,22 @@ pub(crate) fn pieces(c: &Colony) -> impl Iterator<Item = ([f32; 3], f32, [f32; 3
     })
 }
 
+/// The sheet in small pieces: middle, one-sided area and normal. A triangle can be longer than a cell
+/// of the flow grid, so each is split in four.
+pub(crate) fn crumbs(c: &Colony) -> impl Iterator<Item = ([f32; 3], f32, [f32; 3])> + '_ {
+    c.sheet
+        .tris
+        .iter()
+        .zip(pieces(c))
+        .flat_map(|(t, (mid, face, normal))| {
+            let outer = t.map(|at| {
+                let p = node(c, at).pos;
+                std::array::from_fn(|k| 0.5 * (mid[k] + p[k]))
+            });
+            [mid, outer[0], outer[1], outer[2]].map(|p| (p, 0.25 * face, normal))
+        })
+}
+
 /// Side of the column.
 fn column_area(c: &Colony) -> f32 {
     let nodes = &c.branches[0].nodes;

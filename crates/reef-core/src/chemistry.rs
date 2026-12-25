@@ -209,6 +209,40 @@ impl BulkChemState {
         self.rock_guilds = guilds;
     }
 
+    /// Sand has moved, so that other cells hold water now: all solutes stay in the tank. `was_open`:
+    /// water in each cell before (0..1).
+    pub(crate) fn sand_moved(
+        &mut self,
+        baked: &BakedAquascape,
+        was_open: &[f32],
+        flow: &FlowFieldCache,
+    ) {
+        let n = self.bulk_dims.len();
+        let open = &flow.bulk_fluid_frac;
+        for sp in self.conc.chunks_mut(n) {
+            let held = |c: &[f32], open: &[f32]| -> f64 {
+                c.iter().zip(open).map(|(c, f)| *c as f64 * *f as f64).sum()
+            };
+            let before = held(sp, was_open);
+            fill_opened(sp, was_open, open);
+            let after = held(sp, open);
+            if after > 0.0 {
+                let share = before / after;
+                sp.iter_mut().for_each(|c| *c = (*c as f64 * share) as f32);
+            }
+        }
+        for values in [&mut self.ph, &mut self.omega_arag, &mut self.co2_aq] {
+            fill_opened(values, was_open, open);
+        }
+        for (cell, i) in self
+            .rock_bulk_indices
+            .iter_mut()
+            .zip(&self.rock_patch_indices)
+        {
+            *cell = baked.patches.bulk_cell_idx[*i] as usize;
+        }
+    }
+
     pub fn new(baked: &BakedAquascape, cfg: &TankConfig) -> Self {
         let dims = baked.bulk_dims;
         let n_bulk = dims.len();

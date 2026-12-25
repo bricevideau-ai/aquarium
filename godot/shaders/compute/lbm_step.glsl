@@ -2,8 +2,8 @@
 #version 450
 
 // Live D3Q19 regularized lattice Boltzmann + Smagorinsky LES step: a GLSL port of
-// reef_kernels::lbm::lbm_step_cell (same lattice, collision, Guo forcing, Brinkman sand drag,
-// bounce-back walls and free-slip lid, which a wave box can move), run continuously so the flow keeps its eddies instead
+// reef_kernels::lbm::lbm_step_cell (same lattice, collision, Guo forcing, Brinkman sand drag, drag of
+// coral branches, bounce-back walls and free-slip lid, which a wave box can move), run continuously so the flow keeps its eddies instead
 // of being time-averaged. Pump jets are the same momentum sources, whose force follows the square
 // of the pump's pulse schedule. Mode 1 initializes populations to equilibrium at the cached mean flow.
 
@@ -18,6 +18,8 @@ layout(set = 0, binding = 3, std430) restrict readonly buffer Act { vec4 act[]; 
 layout(set = 0, binding = 4, std430) restrict readonly buffer Init { vec4 init_u[]; };
 // xyz: velocity in m/s, w: eddy viscosity in m^2/s
 layout(set = 0, binding = 5, rgba16f) restrict writeonly uniform image3D vel_img;
+// Drag of corals: the water loses b_k (|u| + w) u_k per step, b = xyz
+layout(set = 0, binding = 6, std430) restrict readonly buffer Canopy { vec4 canopy[]; };
 
 layout(push_constant, std430) uniform Params {
 	ivec4 dims; // nx, ny, nz, mode (0 step, 1 init)
@@ -135,6 +137,14 @@ void main() {
 		float damp = 1.0 / (1.0 + drag);
 		force -= rho * (1.0 - damp) * u;
 		u *= damp;
+	}
+	vec4 thicket = canopy[idx];
+	if (thicket.x + thicket.y + thicket.z > 0.0) {
+		vec3 m = (j + force) * inv_rho;
+		vec3 q = 1.0 + thicket.xyz * thicket.w;
+		vec3 w = m * 2.0 / (q + sqrt(q * q + 4.0 * thicket.xyz * length(m)));
+		force = rho * w - j;
+		u = 0.5 * (j * inv_rho + w);
 	}
 	if (kind == TOP) {
 		u.y = v_lid;

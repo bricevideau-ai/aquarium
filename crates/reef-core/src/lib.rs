@@ -16,6 +16,7 @@ pub mod light;
 pub mod macroalga;
 pub mod mat_coral;
 pub mod matter;
+pub mod obstruction;
 pub mod percolation;
 pub mod planting;
 mod random;
@@ -42,12 +43,14 @@ pub use config::{
 pub use ecology::{EcologyState, EcologyTelemetry, SnailAgent, SnailSpecies};
 pub use fish::{Fish, FishSpecies, FishState, FishTelemetry};
 pub use flow::{
-    live_flow_setup, solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions, LiveFlowSetup,
+    live_flow_setup, solve_flow, solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions,
+    LiveFlowSetup,
 };
 pub use light::{
     solve_spectral_light, LightFieldCache, LightSolveOptions, BAND_KD_OLIGOTROPHIC, N_BANDS,
 };
 pub use macroalga::{MacroalgaConfig, MacroalgaState, MacroalgaTelemetry, Sargassum};
+pub use obstruction::{FlowUpkeep, WaterShape};
 pub use percolation::{
     kozeny_carman_permeability, solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState,
 };

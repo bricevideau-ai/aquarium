@@ -1,11 +1,13 @@
 //! Bridge for the water: inputs of the live flow, waves, drifting particles, arrows and streamlines.
 
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
+
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::ArrayMesh;
 use godot::prelude::*;
 
 use reef_core::worker::Tweak;
-use reef_core::{FlowSolveOptions, ReefWorld};
+use reef_core::{FlowSolveOptions, LiveFlowSetup, ReefWorld};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::{idx_3d, CellKind};
 
@@ -15,39 +17,74 @@ use crate::ReefController;
 /// Fixed physical speed scale (m/s) for flow arrows & streamlines.
 const FLOW_VIS_REF_SPEED_MS: f32 = 0.16;
 const N_FLOW_PARTICLES: usize = 420;
+
+/// Which shape of the tank the live water knows, and a newer one on its way.
+#[derive(Default)]
+pub(crate) struct LiveShape {
+    revision: u32,
+    coming: Option<Receiver<ShapeBytes>>,
+}
+
+/// The part of a [`LiveFlowSetup`] that changes as corals grow and sand moves, packed for the GPU.
+struct ShapeBytes {
+    cells: Vec<u8>,
+    actuators: Vec<u8>,
+    canopy: Vec<u8>,
+}
+
+impl ShapeBytes {
+    fn of(s: &LiveFlowSetup) -> Self {
+        let cell = |i: usize| {
+            let drag = (s.brinkman_drag[i].clamp(0.0, 1.0) * 255.0).round() as u32;
+            let word = s.cell_kind[i] as u32 | (s.actuator_pump[i] as u32) << 8 | drag << 16;
+            word.to_le_bytes()
+        };
+        let vec4 = |v: &[[f32; 4]]| v.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        Self {
+            cells: (0..s.dims.len()).flat_map(cell).collect(),
+            actuators: vec4(&s.actuator),
+            canopy: vec4(&s.canopy),
+        }
+    }
+}
+
+fn live_setup(world: &ReefWorld, refine: i32) -> LiveFlowSetup {
+    reef_core::live_flow_setup(
+        &world.baked,
+        &world.config.pumps,
+        world.upkeep.shape(),
+        &world.flow,
+        FlowSolveOptions::default().smagorinsky_cs,
+        refine.max(1) as u32,
+    )
+}
+
 #[godot_api(secondary)]
 impl ReefController {
     /// Inputs for the viewer's live (time-resolved) GPU LBM: the same lattice and pump forcing as
     /// the simulation, `refine` times finer. Empty when no tank is loaded. Keys: `nx ny nz dx`
-    /// `origin` (Vector3), `dt`, `u_scale`, `tau0`, `cs`, `cells` (u32 per cell: kind | pump << 8 |
+    /// `origin` (Vector3), `dt`, `u_scale`, `tau0`, `cs`, `canopy` (vec4 f32 per cell, drag of the corals), `cells` (u32 per cell: kind | pump << 8 |
     /// drag * 255 << 16), `actuators` (vec4 f32 per cell), `init_velocity` (vec4 f32 per cell,
     /// lattice units), `water_surface_y`, `pumps` (Array of Dictionary with the pulse schedule).
     #[func]
-    fn live_flow_setup(&self, refine: i32) -> VarDictionary {
+    fn live_flow_setup(&mut self, refine: i32) -> VarDictionary {
         let mut d = VarDictionary::new();
         let Some(world) = self.sim.view.as_ref() else {
             return d;
         };
-        let s = reef_core::live_flow_setup(
-            &world.baked,
-            &world.config.pumps,
-            &world.flow,
-            FlowSolveOptions::default().smagorinsky_cs,
-            refine.max(1) as u32,
-        );
+        self.live_shape = LiveShape {
+            revision: world.upkeep.revision,
+            coming: None,
+        };
+        let s = live_setup(world, refine);
         let n = s.dims.len();
-        let mut cells: Vec<u8> = Vec::with_capacity(n * 4);
-        for i in 0..n {
-            let drag = (s.brinkman_drag[i].clamp(0.0, 1.0) * 255.0).round() as u32;
-            let word = s.cell_kind[i] as u32 | (s.actuator_pump[i] as u32) << 8 | drag << 16;
-            cells.extend_from_slice(&word.to_le_bytes());
-        }
-        let mut act: Vec<u8> = Vec::with_capacity(n * 16);
+        let ShapeBytes {
+            cells,
+            actuators,
+            canopy,
+        } = ShapeBytes::of(&s);
         let mut init: Vec<u8> = Vec::with_capacity(n * 16);
         for i in 0..n {
-            for v in s.actuator[i] {
-                act.extend_from_slice(&v.to_le_bytes());
-            }
             let u = s.init_velocity[i];
             for v in [u[0], u[1], u[2], 1.0] {
                 init.extend_from_slice(&v.to_le_bytes());
@@ -66,7 +103,8 @@ impl ReefController {
         d.set("tau0", s.tau0);
         d.set("cs", s.smagorinsky_cs);
         d.set("cells", &PackedByteArray::from(cells.as_slice()));
-        d.set("actuators", &PackedByteArray::from(act.as_slice()));
+        d.set("actuators", &PackedByteArray::from(actuators.as_slice()));
+        d.set("canopy", &PackedByteArray::from(canopy.as_slice()));
         d.set("init_velocity", &PackedByteArray::from(init.as_slice()));
         d.set("water_surface_y", world.config.dimensions.water_surface_y);
         d.set("tank_x", world.config.dimensions.length_x);
@@ -91,6 +129,38 @@ impl ReefController {
         }
         d.set("pumps", &pumps);
         d.set("wave", &wave_dict(world.wave()));
+        d
+    }
+
+    /// What the live water has to go around now, if that has changed since the last call or since
+    /// `live_flow_setup`: `cells`, `actuators` and `canopy` as there, else empty. Worked out on a
+    /// helper thread; call every frame.
+    #[func]
+    fn poll_live_shape(&mut self, refine: i32) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let Some(world) = self.sim.view.as_ref() else {
+            return d;
+        };
+        if let Some(rx) = &self.live_shape.coming {
+            match rx.try_recv() {
+                Ok(s) => {
+                    d.set("cells", &PackedByteArray::from(s.cells.as_slice()));
+                    d.set("actuators", &PackedByteArray::from(s.actuators.as_slice()));
+                    d.set("canopy", &PackedByteArray::from(s.canopy.as_slice()));
+                    self.live_shape.coming = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.live_shape.coming = None,
+            }
+        } else if self.live_shape.revision != world.upkeep.revision {
+            self.live_shape.revision = world.upkeep.revision;
+            let (tx, rx) = channel();
+            let world = world.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(ShapeBytes::of(&live_setup(&world, refine)));
+            });
+            self.live_shape.coming = Some(rx);
+        }
         d
     }
 

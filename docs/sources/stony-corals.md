@@ -66,7 +66,7 @@ Brightness and colour forms are chosen by eye.
 - Photosynthesis of *Stylophora*: published values differ by a factor of six; the model sits at the top.
 - Tip growth: is there a measured rate per branch?
 - Any measured rate for *Montipora capricornis*, and calcification or branch growth of *Seriatopora hystrix*.
-- Not modelled: too much light, light and flow shaping the colony, spawning, breakage, stinging, anything that eats coral, and the coral slowing the water.
+- Not modelled: too much light, light and flow shaping the colony, spawning, breakage, stinging, anything that eats coral.
 
 ## References
 

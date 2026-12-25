@@ -92,6 +92,9 @@ pub fn lbm_init_cell(idx: usize, f: &mut [f32]) {
 /// Using a pull scheme (reading incoming populations from neighbors in `f_curr` and
 /// writing post-collision populations to `f_next[idx * Q + q]`) guarantees
 /// race-free parallel execution across every fluid cell `idx` on CPU or GPU (`claspr`).
+///
+/// `canopy` holds the drag of thin branches in each cell (empty = none): the water loses
+/// `b_k (|u| + creep) u_k` per step along axis `k`, given as `[b_x, b_y, b_z, creep]`.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub fn lbm_step_cell(
@@ -101,6 +104,7 @@ pub fn lbm_step_cell(
     params: &LbmParams,
     cell_kind: &[u8],
     brinkman_drag: &[f32],
+    canopy: &[[f32; 4]],
     force_x: &[f32],
     force_y: &[f32],
     force_z: &[f32],
@@ -205,6 +209,27 @@ pub fn lbm_step_cell(
         ux *= damp;
         uy *= damp;
         uz *= damp;
+    }
+
+    if let Some(&[bx, by, bz, creep]) = canopy.get(idx).filter(|c| c[0] + c[1] + c[2] > 0.0) {
+        // Taken at the end of the step, so that any drag is stable
+        let m = [
+            (jx + fx) * inv_rho,
+            (jy + fy) * inv_rho,
+            (jz + fz) * inv_rho,
+        ];
+        let speed = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+        let left = |b: f32| {
+            let q = 1.0 + b * creep;
+            2.0 / (q + (q * q + 4.0 * b * speed).sqrt())
+        };
+        let w = [m[0] * left(bx), m[1] * left(by), m[2] * left(bz)];
+        fx = rho * w[0] - jx;
+        fy = rho * w[1] - jy;
+        fz = rho * w[2] - jz;
+        ux = 0.5 * (jx * inv_rho + w[0]);
+        uy = 0.5 * (jy * inv_rho + w[1]);
+        uz = 0.5 * (jz * inv_rho + w[2]);
     }
 
     // Enforce zero vertical velocity on top free-slip surface

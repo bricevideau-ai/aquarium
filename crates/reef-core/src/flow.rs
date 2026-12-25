@@ -14,9 +14,10 @@ use reef_kernels::{idx_2d, idx_3d, CellKind, GridDims2D, GridDims3D};
 use reef_procgen::BakedAquascape;
 
 use crate::config::PumpConfig;
+use crate::obstruction::WaterShape;
 
 const SEAWATER_RHO: f32 = 1023.3; // kg/m^3 at 25.5 C, 35 ppt
-const SEAWATER_NU: f32 = 9.2e-7; // m^2/s kinematic viscosity
+pub(crate) const SEAWATER_NU: f32 = 9.2e-7; // m^2/s kinematic viscosity
 /// Yoshizawa constant relating Smagorinsky eddy viscosity to sub-grid TKE.
 const SGS_CK: f32 = 0.094;
 /// Mass-transfer gain of purely oscillatory flow over steady flow of the same speed
@@ -24,7 +25,7 @@ const SGS_CK: f32 = 0.094;
 /// 1.6-2.9 inside branching corals at 1-5 s periods). The conservative end is used.
 const WAVE_MASS_TRANSFER_GAIN: f32 = 0.4;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FlowSolveOptions {
     /// Steps on the `2 cm` coarse grid to establish full tank recirculation rapidly.
     pub coarse_steps: usize,
@@ -126,7 +127,11 @@ pub struct FlowFieldCache {
     pub mass_drift_rel: f32,
 }
 
-fn classify_grid(baked: &BakedAquascape, dims: GridDims3D) -> (Vec<u8>, Vec<f32>) {
+fn classify_grid(
+    baked: &BakedAquascape,
+    shape: &WaterShape,
+    dims: GridDims3D,
+) -> (Vec<u8>, Vec<f32>) {
     let nx = dims.nx as usize;
     let ny = dims.ny as usize;
     let nz = dims.nz as usize;
@@ -139,7 +144,8 @@ fn classify_grid(baked: &BakedAquascape, dims: GridDims3D) -> (Vec<u8>, Vec<f32>
             for ix in 0..nx {
                 let idx = idx_3d(ix, iy, iz, nx, ny);
                 let c = dims.cell_center(ix, iy, iz);
-                let ys = baked.field.sand_height(c[0], c[2]);
+                let ys = baked.field.sand_height(c[0], c[2])
+                    + shape.sand_shift(c[0], c[2], baked.lbm_dims.dx);
 
                 if baked.field.eval_rock_sdf(c) <= 0.0 {
                     cell_kind[idx] = CellKind::SolidRockOrGlass as u8;
@@ -232,6 +238,7 @@ fn run_lbm_grid(
     dims: GridDims3D,
     cell_kind: &[u8],
     brinkman_drag: &[f32],
+    canopy: &[[f32; 4]],
     actuators: &[PumpActuatorCell],
     params: &LbmParams,
     init_vel_rho: Option<(&[f32], &[f32], &[f32], &[f32])>,
@@ -322,6 +329,7 @@ fn run_lbm_grid(
                             params,
                             cell_kind,
                             brinkman_drag,
+                            canopy,
                             &force_x,
                             &force_y,
                             &force_z,
@@ -912,9 +920,21 @@ fn project_face_fluxes(
     (max_div / max_q) as f32
 }
 
+/// The flow in a tank as baked, from water at rest.
 pub fn solve_quasi_steady_flow(
     baked: &BakedAquascape,
     pumps: &[PumpConfig],
+    opts: FlowSolveOptions,
+) -> FlowFieldCache {
+    solve_flow(baked, pumps, &WaterShape::default(), None, opts)
+}
+
+/// The flow around corals and moved sand (`shape`), found from the flow `start` or from water at rest.
+pub fn solve_flow(
+    baked: &BakedAquascape,
+    pumps: &[PumpConfig],
+    shape: &WaterShape,
+    start: Option<&FlowFieldCache>,
     opts: FlowSolveOptions,
 ) -> FlowFieldCache {
     let dims = baked.lbm_dims;
@@ -941,11 +961,11 @@ pub fn solve_quasi_steady_flow(
     let u_scale = dx / dt_lbm; // m/s per lattice unit (same on both coarse & fine grids since dt_c = 2*dt_f!)
 
     // 2. Stage 1 (Coarse 2 cm multigrid spin-up): rapidly establish full tank recirculation
-    let (cell_kind_fine, drag_fine) = classify_grid(baked, dims);
+    let (cell_kind_fine, drag_fine) = classify_grid(baked, shape, dims);
     let has_active_pump = pumps.iter().any(|p| p.flow_rate_lph > 0.0);
 
     let init_fine = if has_active_pump && opts.coarse_steps > 0 {
-        let (cell_kind_c, drag_c) = classify_grid(baked, bdims);
+        let (cell_kind_c, drag_c) = classify_grid(baked, shape, bdims);
         let dt_c = dt_lbm * 2.0; // same acoustic velocity u_scale = dx_c / dt_c = dx_f / dt_f!
         let nu_lat_c = (SEAWATER_NU * dt_c / (bdims.dx * bdims.dx)).max(1e-4);
         let params_c = LbmParams {
@@ -955,6 +975,17 @@ pub fn solve_quasi_steady_flow(
             nu_lat0: nu_lat_c,
             _pad: 0.0,
         };
+        let canopy_c = shape.lattice_drag(dims, 0, bdims, u_scale);
+        let start_c = start.map(|s| {
+            let lattice = |v: &[f32]| -> Vec<f32> { v.iter().map(|v| v / u_scale).collect() };
+            let still = vec![1.0_f32; bdims.len()];
+            [
+                lattice(&s.bulk_vel_x),
+                lattice(&s.bulk_vel_y),
+                lattice(&s.bulk_vel_z),
+                still,
+            ]
+        });
         let act_c = build_pump_actuators(bdims, &cell_kind_c, pumps, u_scale);
         let LbmAverages {
             ux: c_ux,
@@ -966,9 +997,12 @@ pub fn solve_quasi_steady_flow(
             bdims,
             &cell_kind_c,
             &drag_c,
+            &canopy_c,
             &act_c,
             &params_c,
-            None,
+            start_c
+                .as_ref()
+                .map(|[x, y, z, r]| (&x[..], &y[..], &z[..], &r[..])),
             opts.coarse_steps,
             40,
         );
@@ -1016,6 +1050,7 @@ pub fn solve_quasi_steady_flow(
         nu_lat0,
         _pad: 0.0,
     };
+    let canopy_fine = shape.lattice_drag(dims, 1, dims, u_scale);
     let act_fine = build_pump_actuators(dims, &cell_kind_fine, pumps, u_scale);
     let LbmAverages {
         ux: avg_ux,
@@ -1029,6 +1064,7 @@ pub fn solve_quasi_steady_flow(
         dims,
         &cell_kind_fine,
         &drag_fine,
+        &canopy_fine,
         &act_fine,
         &params_fine,
         init_fine
@@ -1167,7 +1203,8 @@ pub fn solve_quasi_steady_flow(
     for cz in 0..bnz {
         for cx in 0..bnx {
             let col = idx_2d(cx, cz, bnx);
-            let ys = baked.sand_height_2d[col];
+            let c = [(cx as f32 + 0.5) * bdims.dx, (cz as f32 + 0.5) * bdims.dx];
+            let ys = baked.sand_height_2d[col] + shape.sand_shift(c[0], c[1], dx);
             let iy_bed =
                 (((ys - dims.origin[1]) / dx).ceil() as isize).clamp(0, ny as isize - 1) as usize;
 
@@ -1337,6 +1374,9 @@ pub struct LiveFlowSetup {
     pub actuator: Vec<[f32; 4]>,
     /// Index into `pumps` of the actuator in each cell (`u8::MAX` = none).
     pub actuator_pump: Vec<u8>,
+    /// Drag of the corals per cell, in lattice units: along x, y and z, and the creeping speed (see
+    /// `reef_kernels::lbm::lbm_step_cell`).
+    pub canopy: Vec<[f32; 4]>,
     /// Initial lattice velocity (the cached mean flow, trilinearly resampled).
     pub init_velocity: Vec<[f32; 3]>,
 }
@@ -1345,6 +1385,7 @@ pub struct LiveFlowSetup {
 pub fn live_flow_setup(
     baked: &BakedAquascape,
     pumps: &[PumpConfig],
+    shape: &WaterShape,
     cache: &FlowFieldCache,
     smagorinsky_cs: f32,
     refine: u32,
@@ -1363,7 +1404,9 @@ pub fn live_flow_setup(
     let nu_lat0 = (SEAWATER_NU * dt_s / (dims.dx * dims.dx)).max(1e-4);
     let tau0 = 3.0 * nu_lat0 + 0.5;
 
-    let (cell_kind, brinkman_drag) = classify_grid(baked, dims);
+    let (cell_kind, brinkman_drag) = classify_grid(baked, shape, dims);
+    let mut canopy = shape.lattice_drag(base, refine as usize, dims, u_scale);
+    canopy.resize(dims.len(), [0.0; 4]);
     let mut actuator = vec![[0.0_f32; 4]; dims.len()];
     let mut actuator_pump = vec![u8::MAX; dims.len()];
     for (pi, pump) in pumps.iter().enumerate() {
@@ -1420,6 +1463,7 @@ pub fn live_flow_setup(
         brinkman_drag,
         actuator,
         actuator_pump,
+        canopy,
         init_velocity,
     }
 }
@@ -1444,8 +1488,22 @@ mod live_tests {
             smagorinsky_cs: 0.1,
         };
         let cache = solve_quasi_steady_flow(&baked, &config.pumps, opts);
-        let s1 = live_flow_setup(&baked, &config.pumps, &cache, 0.1, 1);
-        let s2 = live_flow_setup(&baked, &config.pumps, &cache, 0.1, 2);
+        let s1 = live_flow_setup(
+            &baked,
+            &config.pumps,
+            &WaterShape::default(),
+            &cache,
+            0.1,
+            1,
+        );
+        let s2 = live_flow_setup(
+            &baked,
+            &config.pumps,
+            &WaterShape::default(),
+            &cache,
+            0.1,
+            2,
+        );
         assert_eq!(s1.cell_kind, cache.cell_kind);
         assert_eq!(s2.dims.len(), 8 * s1.dims.len());
         assert!((s1.u_scale - s2.u_scale).abs() < 1e-4 * s1.u_scale);
