@@ -125,6 +125,10 @@ impl ReefController {
             pd.set("max_frac", hi);
             pd.set("period_s", period);
             pd.set("phase_s", phase);
+            pd.set(
+                "steepness",
+                reef_core::config::PumpSchedule::steepness(period),
+            );
             pumps.push(&pd.to_variant());
         }
         d.set("pumps", &pumps);

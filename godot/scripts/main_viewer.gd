@@ -44,6 +44,8 @@ var _current_light_m: float = 1.0
 var _tank_ready: bool = false
 # The panel follows the tank being built, instead of the tank the panel
 var _syncs_after_build := false
+# What the panel was set to before a tank that brought its own settings
+var _own_settings := {}
 var _inflight_sim_s: float = 0.0
 var _long_job_label: String = ""
 var _noted := ""
@@ -217,6 +219,11 @@ func _parse_cmdline_args() -> void:
 				if i + 1 < args.size():
 					var v := float(args[i + 1])
 					_ui.flow_slider.value = v
+					i += 1
+			"--pump-turns":
+				# Seconds that each pump runs before the next takes over, 0 = both run all the time
+				if i + 1 < args.size():
+					_ui.turns_spin.set_value_no_signal(float(args[i + 1]))
 					i += 1
 			"--overlay":
 				if i + 1 < args.size():
@@ -459,7 +466,8 @@ func _setup_ui() -> void:
 
 	_ui.flow_slider.drag_ended.connect(func(changed):
 		if changed:
-			_update_pump_flow())
+			_update_pumps())
+	_ui.turns_spin.value_changed.connect(func(_v): _update_pumps())
 	_ui.feed_slider.value_changed.connect(func(v):
 		_ui.telemetry.text = controller.set_daily_feed_grams(float(v)))
 	_ui.feed_pinch_btn.pressed.connect(func(): _ui.telemetry.text = controller.feed_pinch(0.10))
@@ -559,9 +567,9 @@ func _note(text: String) -> void:
 	_noted = text
 	_noted_until_ms = Time.get_ticks_msec() + 6000
 
-func _update_pump_flow() -> void:
+func _update_pumps() -> void:
 	# Re-solves LBM+Darcy flow on the simulation thread, preserving biology & chemistry
-	_long_job_label = controller.update_pump_flow(float(_ui.flow_slider.value))
+	_long_job_label = controller.update_pumps(float(_ui.flow_slider.value), _ui.turns_spin.value)
 
 func _new_tank() -> void:
 	if _rock_tool.active:
@@ -575,15 +583,21 @@ func _rebuild_tank(with_draft := false) -> void:
 	# _on_tank_ready() finishes the scene when poll_sim() reports "built".
 	_tank_ready = false
 	_sim_accum_s = 0.0
+	var showcase := _ui.preset_opt.selected >= ViewerUi.SHOWCASE
+	if showcase and _own_settings.is_empty():
+		_own_settings = _settings()
+	elif not showcase and not _own_settings.is_empty():
+		_restore_settings()
 	_long_job_label = controller.build_tank(
 		_ui.preset_opt.selected,
 		_seed,
 		float(_ui.flow_slider.value),
+		_ui.turns_spin.value,
 		_ui.clean_glass_toggle.button_pressed,
 		_rock_attachment_mm,
 		with_draft
 	)
-	if _ui.preset_opt.selected >= ViewerUi.SHOWCASE and not with_draft:
+	if showcase:
 		# It comes with its corals, its food and its lamps
 		_syncs_after_build = true
 		return
@@ -598,6 +612,30 @@ func _rebuild_tank(with_draft := false) -> void:
 	if not _ui.plant_toggle.button_pressed:
 		controller.set_sargassum(false)
 
+## What was set in the panel, to go back to after a tank that brought its own.
+func _settings() -> Dictionary:
+	var out := {}
+	for control: Range in [_ui.feed_slider, _ui.flow_slider, _ui.turns_spin, _ui.nori_spin, _ui.scrape_spin]:
+		out[control] = control.value
+	for toggle: BaseButton in [_ui.clean_glass_toggle, _ui.plant_toggle]:
+		out[toggle] = toggle.button_pressed
+	out["counts"] = _stock.counts.duplicate()
+	out["lamp"] = _lamps.spectrum()
+	return out
+
+func _restore_settings() -> void:
+	for key: Variant in _own_settings:
+		if key is Range:
+			key.set_value_no_signal(_own_settings[key])
+		elif key is BaseButton:
+			key.set_pressed_no_signal(_own_settings[key])
+	_stock.counts = _own_settings["counts"]
+	_stock.leave_corals_out()
+	_lamps.set_spectrum(_own_settings["lamp"])
+	_own_settings = {}
+	_ui.flow_slider.max_value = ViewerUi.MAX_FLOW_LPH
+	_ui.show_values()
+
 func _on_tank_ready() -> void:
 	_tank_ready = true
 	var frame: Dictionary = controller.tank_frame()
@@ -609,6 +647,7 @@ func _on_tank_ready() -> void:
 		(_fog.material as FogMaterial).density = ReefLight.HAZE / pow(maxf(TankFrame.wider(), 1.0), 2.0)
 		if not _view_asked:
 			orbit_camera.show_tank()
+	_light.expose_for(_lamps.spectrum() if not TankFrame.usual() else _lamps.usual_spectrum())
 	# In a wide tank the camera stands too far off to see the shadows of single grains
 	sand_pebbles_multimesh.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if TankFrame.wider() <= 1.5
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
@@ -733,7 +772,9 @@ func _sync_controls_to_tank() -> void:
 	if s.is_empty():
 		return
 	_ui.feed_slider.set_value_no_signal(float(s["feed_g_per_day"]))
+	_ui.flow_slider.max_value = maxf(ViewerUi.MAX_FLOW_LPH, float(s["flow_lph"]))
 	_ui.flow_slider.set_value_no_signal(float(s["flow_lph"]))
+	_ui.turns_spin.set_value_no_signal(float(s.get("pump_turn_s", 0.0)))
 	_stock.count_again()
 	_lamps.meet_loaded_tank()
 	if not _nori_asked:

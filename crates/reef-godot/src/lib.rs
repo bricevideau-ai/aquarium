@@ -94,6 +94,7 @@ impl ReefController {
         preset_idx: i32,
         seed: i64,
         flow_lph: f32,
+        pump_turn_s: f32,
         clean_all_glass: bool,
         rock_attachment_mm: Vector3,
         with_draft: bool,
@@ -103,9 +104,13 @@ impl ReefController {
             2 => AquascapePreset::ReefSlopeLedge,
             _ => AquascapePreset::CentralBommie,
         };
-        let mut cfg = TankConfig::default();
-        cfg.aquascape.preset = preset;
-        cfg.aquascape.seed = seed.max(0) as u64;
+        let showcase = usize::try_from(preset_idx - rockdraft::SINGLE_ROCK - 1).ok();
+        let showcase = showcase.and_then(|k| SHOWCASES.get(k));
+        let mut cfg = showcase.map_or_else(TankConfig::default, |s| (s.config)());
+        if showcase.is_none() {
+            cfg.aquascape.preset = preset;
+            cfg.aquascape.seed = seed.max(0) as u64;
+        }
         cfg.aquascape.attachment = RockAttachment {
             neck_cutoff_mm: rock_attachment_mm.x,
             visual_neck_cutoff_mm: rock_attachment_mm.y,
@@ -116,19 +121,18 @@ impl ReefController {
         if with_draft {
             (cfg.aquascape.pieces, riders) = self.draft.take();
             cfg.aquascape.max_sand_coverage = 1.0;
+            // On other rocks its corals would not find their places
+            cfg.showcase = None;
         } else if preset_idx == rockdraft::SINGLE_ROCK {
             cfg.aquascape.pieces =
                 Arrangement::single(cfg.dimensions, cfg.bed.clone(), &cfg.aquascape).pieces;
             cfg.aquascape.max_sand_coverage = 1.0;
         }
-        cfg.set_total_flow_lph(flow_lph.clamp(0.0, 3000.0));
-        let showcase = usize::try_from(preset_idx - rockdraft::SINGLE_ROCK - 1).ok();
-        if let Some(s) = showcase
-            .and_then(|k| SHOWCASES.get(k))
-            .filter(|_| !with_draft)
-        {
-            cfg = (s.config)();
-        } else if clean_all_glass {
+        if showcase.is_none() {
+            cfg.set_total_flow_lph(flow_lph.clamp(0.0, 3000.0));
+            cfg.set_pump_turn_s(Some(pump_turn_s));
+        }
+        if clean_all_glass {
             cfg.glass_algae_policy = GlassAlgaePolicy {
                 front: PanePolicy::Cleaned,
                 back: PanePolicy::Cleaned,
@@ -174,19 +178,26 @@ impl ReefController {
         d
     }
 
-    /// Re-solve only LBM flow and 3D Darcy sand percolation for a new pump flow rate without
+    /// Re-solve only LBM flow and 3D Darcy sand percolation for a new pump flow rate, or pumps
+    /// that take turns of `turn_s` seconds (0 = all run steadily), without
     /// resetting simulation day, water chemistry, thermal state, or coralline algae growth.
     /// Runs on the simulation thread; `poll_sim` returns `"flow"` when done.
     #[func]
-    fn update_pump_flow(&mut self, flow_lph: f32) -> GString {
+    fn update_pumps(&mut self, flow_lph: f32, turn_s: f32) -> GString {
         if self.sim.view.is_none() {
             return GString::from("No tank initialized");
         }
-        self.sim.submit(Job::SetPumpFlow {
+        self.sim.submit(Job::SetPumps {
             flow_lph,
+            turn_s: Some(turn_s),
             flow_opts: rockdraft::flow_quality(),
         });
-        GString::from(&format!("Re-solving flow for {:.0} L/h...", flow_lph))
+        let turns = if turn_s > 0.0 {
+            " in turns (some minutes)"
+        } else {
+            ""
+        };
+        GString::from(&format!("Re-solving flow for {flow_lph:.0} L/h{turns}..."))
     }
 
     #[func]
@@ -375,7 +386,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `nori_g_per_day`, `stock` (as `stock_counts`), `sargassum`, `zoanthus_mixed`, `leather_cm`, `wavebox_mm`, `flow_lph`, `preset`, `seed`, `clean_back_glass`, `scrape_back_glass_days`,
+    /// `feed_g_per_day`, `nori_g_per_day`, `stock` (as `stock_counts`), `sargassum`, `zoanthus_mixed`, `leather_cm`, `wavebox_mm`, `flow_lph`, `pump_turn_s` (0 = steady), `preset`, `seed`, `clean_back_glass`, `scrape_back_glass_days`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -389,6 +400,7 @@ impl ReefController {
         d.set("scrape_back_glass_days", cfg.scrape_back_glass_days);
         d.set("stock", &self.stock_counts());
         d.set("flow_lph", cfg.total_flow_lph());
+        d.set("pump_turn_s", cfg.pump_turn_s().unwrap_or(0.0));
         let named = |s: &reef_core::showcase::Showcase| Some(s.arg) == cfg.showcase.as_deref();
         let showcase = SHOWCASES.iter().position(named);
         let preset = match cfg.aquascape.preset {

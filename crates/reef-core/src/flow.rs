@@ -24,6 +24,10 @@ const SGS_CK: f32 = 0.094;
 /// (Falter et al. 2004 used 1.3-1.4 for a wave-driven reef flat; Reidenbach et al. 2006 measured
 /// 1.6-2.9 inside branching corals at 1-5 s periods). The conservative end is used.
 const WAVE_MASS_TRANSFER_GAIN: f32 = 0.4;
+/// Time on the fine grid before and during the average with pulsing pumps, relative to that on the
+/// coarse grid. At the default 31 s and ten seconds a turn: see `examples/pump_turns.rs`.
+const RUN_UP: f32 = 1.2;
+const AVERAGED: f32 = 1.2;
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FlowSolveOptions {
@@ -119,12 +123,26 @@ pub struct FlowFieldCache {
     pub patch_dbl_thickness_m: Vec<f32>,
     /// Wave box standing wave the patch statistics include.
     pub wave: Option<crate::wavebox::StandingWave>,
+    /// How the flow swings with pumps that pulse or take turns; `None` if they run steadily. Saves keep
+    /// it apart.
+    #[serde(skip)]
+    pub swing: Option<PumpSwing>,
 
     // Summary diagnostics
     pub mean_speed_ms: f32,
     pub max_speed_ms: f32,
     pub bed_pressure_std_pa: f32,
     pub mass_drift_rel: f32,
+}
+
+/// Flow of pumps that pulse or take turns, on the `1 cm` grid. All other fields of a
+/// [`FlowFieldCache`] are means over whole cycles, `tke_m2s2` includes this swing.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PumpSwing {
+    /// Root mean square of what the velocity departs from its mean (m/s).
+    pub rms_ms: Vec<f32>,
+    /// Velocity at the start of a cycle, x, y and z (m/s).
+    pub start: [Vec<f32>; 3],
 }
 
 fn classify_grid(
@@ -167,6 +185,8 @@ fn classify_grid(
 /// Share of a pump's thrust applied to one cell.
 struct PumpActuatorCell {
     idx: usize,
+    /// Index of the pump.
+    pump: usize,
     /// Body force on the cell (lattice units).
     force_lat: [f32; 3],
 }
@@ -185,7 +205,7 @@ fn build_pump_actuators(
     let dx = dims.dx;
     let mut out = Vec::new();
 
-    for pump in pumps {
+    for (pi, pump) in pumps.iter().enumerate() {
         if pump.flow_rate_lph <= 0.0 {
             continue;
         }
@@ -217,6 +237,7 @@ fn build_pump_actuators(
                         w_sum += w;
                         out.push(PumpActuatorCell {
                             idx,
+                            pump: pi,
                             force_lat: [dir[0] * w, dir[1] * w, dir[2] * w],
                         });
                     }
@@ -232,6 +253,37 @@ fn build_pump_actuators(
     out
 }
 
+/// Pumps that pulse or take turns, on the clock of an LBM run.
+struct PumpClock<'a> {
+    pumps: &'a [PumpConfig],
+    dt_s: f32,
+    /// The run ends at the start of a cycle.
+    steps: usize,
+}
+
+impl PumpClock<'_> {
+    /// Thrust of each pump at `step`, relative to that at full flow: it goes with the square of the flow.
+    fn thrust(&self, step: usize) -> Vec<f32> {
+        let t = (step as f64 - self.steps as f64) * self.dt_s as f64;
+        self.pumps
+            .iter()
+            .map(|p| {
+                let period = p.schedule.period_s().unwrap_or(1.0) as f64;
+                p.schedule.flow_at(t.rem_euclid(period)).powi(2)
+            })
+            .collect()
+    }
+}
+
+/// Longest cycle of the pumps (s), if any is not steady.
+fn pump_cycle_s(pumps: &[PumpConfig]) -> Option<f32> {
+    pumps
+        .iter()
+        .filter(|p| p.flow_rate_lph > 0.0)
+        .filter_map(|p| p.schedule.period_s())
+        .reduce(f32::max)
+}
+
 /// Run LBM iterations on an arbitrary 3D grid with optional initial velocity/density seed.
 #[allow(clippy::too_many_arguments)]
 fn run_lbm_grid(
@@ -244,6 +296,7 @@ fn run_lbm_grid(
     init_vel_rho: Option<(&[f32], &[f32], &[f32], &[f32])>,
     warmup_steps: usize,
     average_steps: usize,
+    clock: Option<&PumpClock>,
 ) -> LbmAverages {
     let nx = dims.nx as usize;
     let ny = dims.ny as usize;
@@ -294,6 +347,8 @@ fn run_lbm_grid(
     let mut acc_uy = vec![0.0_f32; n_cells];
     let mut acc_uz = vec![0.0_f32; n_cells];
     let mut acc_rho = vec![0.0_f32; n_cells];
+    // Rounding errors of a long sum near 1 would drown the pressure: sum the small differences
+    let rho_base = if clock.is_some() { 1.0 } else { 0.0 };
     let mut acc_nut = vec![0.0_f32; n_cells];
     let mut acc_u2 = vec![0.0_f32; n_cells];
 
@@ -309,6 +364,20 @@ fn run_lbm_grid(
         .max(1.0);
 
     for step in 0..total_steps {
+        if let Some(clock) = clock {
+            let thrust = clock.thrust(step);
+            for act in actuators {
+                for f in [&mut force_x, &mut force_y, &mut force_z] {
+                    f[act.idx] = 0.0;
+                }
+            }
+            for act in actuators {
+                let s = thrust[act.pump];
+                force_x[act.idx] += s * act.force_lat[0];
+                force_y[act.idx] += s * act.force_lat[1];
+                force_z[act.idx] += s * act.force_lat[2];
+            }
+        }
         f_next
             .par_chunks_mut(slab_size * Q)
             .zip(rho_buf.par_chunks_mut(slab_size))
@@ -354,7 +423,7 @@ fn run_lbm_grid(
                 acc_ux[i] += ux_buf[i];
                 acc_uy[i] += uy_buf[i];
                 acc_uz[i] += uz_buf[i];
-                acc_rho[i] += rho_buf[i];
+                acc_rho[i] += rho_buf[i] - rho_base;
                 acc_nut[i] += nut_buf[i];
                 acc_u2[i] += ux_buf[i] * ux_buf[i] + uy_buf[i] * uy_buf[i] + uz_buf[i] * uz_buf[i];
             }
@@ -374,7 +443,7 @@ fn run_lbm_grid(
         acc_ux[i] *= inv_avg;
         acc_uy[i] *= inv_avg;
         acc_uz[i] *= inv_avg;
-        acc_rho[i] *= inv_avg;
+        acc_rho[i] = rho_base + acc_rho[i] * inv_avg;
         acc_nut[i] *= inv_avg;
         acc_u2[i] *= inv_avg;
     }
@@ -393,6 +462,7 @@ fn run_lbm_grid(
         rho: acc_rho,
         nu_turb: acc_nut,
         tke: acc_tke,
+        last: [ux_buf, uy_buf, uz_buf],
         mass_drift_rel,
     }
 }
@@ -406,6 +476,8 @@ struct LbmAverages {
     nu_turb: Vec<f32>,
     /// Resolved turbulent kinetic energy (velocity variance / 2) over the averaging window.
     tke: Vec<f32>,
+    /// Velocity at the end of the run.
+    last: [Vec<f32>; 3],
     mass_drift_rel: f32,
 }
 
@@ -964,7 +1036,34 @@ pub fn solve_flow(
     let (cell_kind_fine, drag_fine) = classify_grid(baked, shape, dims);
     let has_active_pump = pumps.iter().any(|p| p.flow_rate_lph > 0.0);
 
-    let init_fine = if has_active_pump && opts.coarse_steps > 0 {
+    // Pumps that pulse: average over whole cycles, and end at the start of one. The large eddies that
+    // each turn throws off are only resolved on the fine grid, so it needs a run-up as well.
+    let cycle_s = pump_cycle_s(pumps);
+    let last_time = start
+        .and_then(|s| s.swing.as_ref())
+        .filter(|_| cycle_s.is_some());
+    let (warmup_steps, average_steps) = match cycle_s {
+        None => (opts.warmup_steps, opts.average_steps),
+        Some(cycle) => {
+            let patience = opts.coarse_steps as f32 * 2.0 * dt_lbm;
+            let whole = |s: f32| ((s / cycle).ceil().max(1.0) * cycle / dt_lbm).round() as usize;
+            let run_up = if last_time.is_some() {
+                0.5 * RUN_UP
+            } else {
+                RUN_UP
+            };
+            (whole(run_up * patience), whole(AVERAGED * patience))
+        }
+    };
+    let fine_steps = warmup_steps + average_steps;
+    let clock = |dt_s: f32, steps: usize| cycle_s.map(|_| PumpClock { pumps, dt_s, steps });
+
+    let init_fine = if let Some(swing) = last_time {
+        // Goes on from where the last solve ended
+        let [x, y, z] = &swing.start;
+        let lattice = |v: &[f32]| -> Vec<f32> { v.iter().map(|v| v / u_scale).collect() };
+        Some((lattice(x), lattice(y), lattice(z), vec![1.0; n_cells]))
+    } else if has_active_pump && opts.coarse_steps > 0 {
         let (cell_kind_c, drag_c) = classify_grid(baked, shape, bdims);
         let dt_c = dt_lbm * 2.0; // same acoustic velocity u_scale = dx_c / dt_c = dx_f / dt_f!
         let nu_lat_c = (SEAWATER_NU * dt_c / (bdims.dx * bdims.dx)).max(1e-4);
@@ -1005,6 +1104,7 @@ pub fn solve_flow(
                 .map(|[x, y, z, r]| (&x[..], &y[..], &z[..], &r[..])),
             opts.coarse_steps,
             40,
+            clock(dt_c, opts.coarse_steps + 40 + fine_steps / 2).as_ref(),
         );
 
         // Prolongate coarse 2 cm velocity & density field onto the fine 1 cm grid (trilinear)
@@ -1059,6 +1159,7 @@ pub fn solve_flow(
         rho: avg_rho,
         nu_turb: avg_nut,
         tke: avg_tke,
+        last,
         mass_drift_rel,
     } = run_lbm_grid(
         dims,
@@ -1070,8 +1171,9 @@ pub fn solve_flow(
         init_fine
             .as_ref()
             .map(|(x, y, z, r)| (x.as_slice(), y.as_slice(), z.as_slice(), r.as_slice())),
-        opts.warmup_steps,
-        opts.average_steps,
+        warmup_steps,
+        average_steps,
+        clock(dt_lbm, fine_steps).as_ref(),
     );
 
     // 4. Convert time-averaged lattice quantities into SI physical units
@@ -1121,6 +1223,12 @@ pub fn solve_flow(
             }
         }
     }
+    let swing = cycle_s.map(|_| PumpSwing {
+        rms_ms: avg_tke.iter().map(|k| (2.0 * k).sqrt() * u_scale).collect(),
+        start: last.map(|v| v.into_iter().map(|v| v * u_scale).collect()),
+    });
+    // Mean square of the swing in a cell, for what follows the speed and not the mean flow
+    let swing2 = |i: usize| swing.as_ref().map_or(0.0, |s| s.rms_ms[i].powi(2));
     let mean_speed_ms = (speed_sum / fluid_open_count.max(1) as f64) as f32;
 
     // 5. Exact 2x2x2 coarsening onto the 2 cm bulk grid (Phase 2 contract #1 & #4)
@@ -1221,13 +1329,15 @@ pub fn solve_flow(
                     let fi = idx_3d(fx, iy_bed, fz, nx, ny);
                     if fine_main[fi] {
                         p_acc += pressure_pa[fi];
-                        let uh = (vel_x[fi] * vel_x[fi] + vel_z[fi] * vel_z[fi]).sqrt();
+                        let uh =
+                            (vel_x[fi] * vel_x[fi] + vel_z[fi] * vel_z[fi] + swing2(fi)).sqrt();
                         u_bed_acc += uh;
                         p_cnt += 1;
                     }
                     let ti = idx_3d(fx, ny - 1, fz, nx, ny);
                     if CellKind::from_u8(cell_kind_fine[ti]) != CellKind::SolidRockOrGlass {
-                        surf_u_acc += (vel_x[ti] * vel_x[ti] + vel_z[ti] * vel_z[ti]).sqrt();
+                        surf_u_acc +=
+                            (vel_x[ti] * vel_x[ti] + vel_z[ti] * vel_z[ti] + swing2(ti)).sqrt();
                         surf_cnt += 1;
                     }
                 }
@@ -1344,6 +1454,7 @@ pub fn solve_flow(
         patch_wall_shear_pa: vec![0.0; n_patches],
         patch_dbl_thickness_m: vec![0.003; n_patches],
         wave: None,
+        swing,
         mean_speed_ms,
         max_speed_ms,
         bed_pressure_std_pa,
@@ -1377,7 +1488,8 @@ pub struct LiveFlowSetup {
     /// Drag of the corals per cell, in lattice units: along x, y and z, and the creeping speed (see
     /// `reef_kernels::lbm::lbm_step_cell`).
     pub canopy: Vec<[f32; 4]>,
-    /// Initial lattice velocity (the cached mean flow, trilinearly resampled).
+    /// Initial lattice velocity, trilinearly resampled: the cached mean flow, or that at the start of a
+    /// cycle of pulsing pumps.
     pub init_velocity: Vec<[f32; 3]>,
 }
 
@@ -1418,6 +1530,10 @@ pub fn live_flow_setup(
     }
 
     let (bnx, bny, bnz) = (base.nx as usize, base.ny as usize, base.nz as usize);
+    let [from_x, from_y, from_z] = match &cache.swing {
+        Some(s) => [&s.start[0], &s.start[1], &s.start[2]],
+        None => [&cache.vel_x, &cache.vel_y, &cache.vel_z],
+    };
     let sample = |field: &[f32], p: [f32; 3]| -> f32 {
         let fx = ((p[0] - base.origin[0]) / base.dx - 0.5).clamp(0.0, (bnx - 1) as f32);
         let fy = ((p[1] - base.origin[1]) / base.dx - 0.5).clamp(0.0, (bny - 1) as f32);
@@ -1445,9 +1561,9 @@ pub fn live_flow_setup(
                 }
                 let c = dims.cell_center(ix, iy, iz);
                 init_velocity[i] = [
-                    (sample(&cache.vel_x, c) / u_scale).clamp(-0.1, 0.1),
-                    (sample(&cache.vel_y, c) / u_scale).clamp(-0.1, 0.1),
-                    (sample(&cache.vel_z, c) / u_scale).clamp(-0.1, 0.1),
+                    (sample(from_x, c) / u_scale).clamp(-0.1, 0.1),
+                    (sample(from_y, c) / u_scale).clamp(-0.1, 0.1),
+                    (sample(from_z, c) / u_scale).clamp(-0.1, 0.1),
                 ];
             }
         }

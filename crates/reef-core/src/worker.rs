@@ -124,8 +124,10 @@ pub enum Job {
     },
     /// Fast-forward with [`ReefWorld::MACRO_STEP_S`] steps.
     AdvanceDays(f32),
-    SetPumpFlow {
+    /// See [`ReefWorld::set_pumps`].
+    SetPumps {
         flow_lph: f32,
+        turn_s: Option<f32>,
         flow_opts: FlowSolveOptions,
     },
     /// See [`ReefWorld::rearrange_rocks`]. Tweaks that name a surface patch must wait until it is done.
@@ -484,13 +486,14 @@ fn run_job(
                 None => result.error = no_tank(),
             }
         }
-        Job::SetPumpFlow {
+        Job::SetPumps {
             flow_lph,
+            turn_s,
             flow_opts,
         } => {
             result.kind = JobKind::FlowUpdated;
             match world.as_mut() {
-                Some(w) => w.set_pump_flow_lph(flow_lph, flow_opts),
+                Some(w) => w.set_pumps(flow_lph, turn_s, flow_opts),
                 None => result.error = no_tank(),
             }
         }

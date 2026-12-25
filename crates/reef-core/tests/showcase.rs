@@ -25,7 +25,11 @@ fn build(config: TankConfig) -> ReefWorld {
 #[test]
 fn every_coral_of_a_showcase_grows_to_its_size() {
     for tank in &SHOWCASES {
-        let world = build((tank.config)());
+        let mut config = (tank.config)();
+        // Solving whole turns of the pumps takes minutes, and has a test of its own
+        config.set_pump_turn_s(None);
+        let world = build(config);
+        let mut small = Vec::new();
         let mut colonies = world.corals.colonies.iter();
         for coral in tank.corals {
             let Grown::Colony(high, wide, _) = coral.size else {
@@ -34,12 +38,15 @@ fn every_coral_of_a_showcase_grows_to_its_size() {
             let c: &Colony = colonies.next().expect("one colony for each");
             let [h, w] = c.size_m();
             let part = (100.0 * h / high).max(100.0 * w / wide);
-            assert!(part > 0.6, "{coral:?} is {h} m high and {w} m wide");
+            if part < 0.6 {
+                small.push(format!("{coral:?} is {h} m high and {w} m wide"));
+            }
             let off = ((c.anchor[0] - 0.01 * coral.at_cm[0]).powi(2)
                 + (c.anchor[2] - 0.01 * coral.at_cm[2]).powi(2))
             .sqrt();
             assert!(off < 0.05, "{coral:?} stands {off} m from its place");
         }
+        assert!(small.is_empty(), "{small:#?}");
         assert!(colonies.next().is_none());
         assert!(!world.mat_corals.heads.is_empty());
     }

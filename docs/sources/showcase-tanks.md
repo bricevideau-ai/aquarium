@@ -12,7 +12,7 @@ Shown by [DaniReef, 19 April 2023][dani]. The numbers come from the article; pla
 | --- | --- | --- | --- |
 | Tank | 120 × 50 × 50 cm, water to 46 cm | 120 × 50 × 50 cm, 300 L | measured; water line by eye |
 | Sump | none | there is one | left out: the dosing below does its work |
-| Pumps | two on the side panes near the back, 9000 L/h each, one after the other, 10 s each | two Jebao SLW-20 at 90 %, used in turn, 9000 L/h or 30 times the tank an hour | measured; time of a turn and place **assumed** |
+| Pumps | two on the side panes near the back, 9000 L/h each, one after the other, 5 s each | two Jebao SLW-20 at 90 %, used in turn, 9000 L/h or 30 times the tank an hour | measured; time of a turn and place **assumed** |
 | Lamps | one panel, 90 × 14 cm, 26 cm above the water | three AI Hydra 26 HD | their height and spread **assumed** |
 | Light | about 180 to 260 µmol/m²/s at the feet of the highest corals, 110 to 200 at most of the *Euphyllia* | about 300 at the tops of the tallest corals, 120 to 165 on the *Euphyllia*, 70 on *Zoanthus* | strength of the panel **fitted**, colours **assumed** |
 | Alkalinity, calcium, magnesium | 7.5 dKH, 410 and 1325 mg/L | 7 to 8, 400 to 420, 1300 to 1350 | measured, middle of the range |

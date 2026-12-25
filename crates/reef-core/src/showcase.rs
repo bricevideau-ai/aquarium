@@ -116,7 +116,7 @@ const GARDEN_CORALS: &[Planting] = &[
     stout(colony(Stylophora, 0, [68.0, 18.0, 32.0], 9.0, 11.0), 1.5),
     colony(Montipora, 2, [7.0, 15.5, 28.0], 10.0, 8.0),
     // Lower half: large polyps, one against the other
-    colony(Caulastrea, 2, [66.0, 3.0, 35.0], 13.0, 18.0),
+    colony(Frogspawn, 5, [76.0, 4.0, 40.5], 6.9, 7.8),
     colony(Caulastrea, 0, [58.5, 6.0, 31.0], 9.0, 8.0),
     colony(Hammer, 1, [25.0, 14.5, 25.0], 5.8, 11.7),
     colony(Frogspawn, 4, [36.7, 11.0, 29.0], 5.8, 10.4),
@@ -133,10 +133,11 @@ const GARDEN_CORALS: &[Planting] = &[
     colony(Frogspawn, 1, [43.0, 4.0, 37.0], 5.8, 6.5),
     colony(Hammer, 4, [46.1, 3.0, 43.0], 4.6, 6.5),
     colony(Frogspawn, 7, [55.2, 3.0, 41.0], 6.9, 13.0),
-    colony(Frogspawn, 5, [74.5, 4.0, 42.0], 6.9, 7.8),
     colony(Torch, 8, [82.0, 4.0, 40.5], 5.5, 8.0),
     colony(Hammer, 5, [14.1, 3.0, 42.0], 5.8, 9.1),
     colony(Torch, 1, [5.6, 3.0, 39.0], 10.3, 10.4),
+    // Not of their kin: last, so that this dome fills what the others leave
+    colony(Caulastrea, 2, [66.0, 3.0, 35.0], 13.0, 18.0),
     // Mats between them
     mat(Zoanthus, 1, [95.2, 6.0, 40.0], 70, 1.0),
     mat(Zoanthus, 6, [106.9, 6.0, 40.0], 60, 1.0),
@@ -245,7 +246,7 @@ fn euphyllia_garden() -> TankConfig {
         schedule: PumpSchedule::Pulse {
             min_frac: 0.0,
             max_frac: 1.0,
-            period_s: 20.0,
+            period_s: 10.0,
             phase_s,
         },
     };
@@ -254,10 +255,7 @@ fn euphyllia_garden() -> TankConfig {
         dimensions,
         bed,
         aquascape,
-        pumps: vec![
-            pump("left", 0.06, 1.0, 0.0),
-            pump("right", 1.14, -1.0, 10.0),
-        ],
+        pumps: vec![pump("left", 0.06, 1.0, 0.0), pump("right", 1.14, -1.0, 5.0)],
         light: LightFixtureConfig {
             center_xz: [0.60, 0.25],
             mount_y_m: 0.72,

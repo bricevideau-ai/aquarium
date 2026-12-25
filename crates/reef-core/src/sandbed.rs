@@ -136,7 +136,7 @@ pub struct SandSurface {
     /// How much higher than the initial bed the flow was solved for (m); empty: not at all.
     #[serde(skip)]
     pub(crate) level: Vec<f32>,
-    /// RMS near-bed orbital velocity of the wave box (m/s).
+    /// RMS near-bed velocity of the wave box and of pulsing pumps (m/s).
     pub wave_urms: Vec<f32>,
     /// Surface particle biodiffusivity of the last step (m^2/s).
     pub db_surface: Vec<f32>,
@@ -381,14 +381,20 @@ impl SandSurface {
         let (lnx, lny, lnz) = (dims.nx as usize, dims.ny as usize, dims.nz as usize);
         let ldx = dims.dx;
         let _ = baked;
-        // Velocity and height above the bed of the first water cell over a column
-        let sample_col = |fx: usize, fz: usize, y_bed: f32| -> Option<([f32; 2], f32)> {
+        // Velocity and height above the bed of the first water cell over a column, and how much the
+        // velocity swings with pulsing pumps
+        let sample_col = |fx: usize, fz: usize, y_bed: f32| -> Option<([f32; 2], f32, f32)> {
             let iy0 = (((y_bed - dims.origin[1]) / ldx - 0.5).floor() as isize + 1).max(0) as usize;
             for iy in iy0..(iy0 + 3).min(lny) {
                 let li = idx_3d(fx, iy, fz, lnx, lny);
                 if CellKind::from_u8(flow.cell_kind[li]) == CellKind::Fluid {
                     let yc = dims.origin[1] + (iy as f32 + 0.5) * ldx;
-                    return Some(([flow.vel_x[li], flow.vel_z[li]], (yc - y_bed).max(0.002)));
+                    let swing = flow.swing.as_ref().map_or(0.0, |s| s.rms_ms[li]);
+                    return Some((
+                        [flow.vel_x[li], flow.vel_z[li]],
+                        (yc - y_bed).max(0.002),
+                        swing,
+                    ));
                 }
             }
             None
@@ -406,6 +412,7 @@ impl SandSurface {
                 let tz = fz - k0 as f32;
                 let mut u = [0.0f32; 2];
                 let mut zs = 0.0f32;
+                let mut swing = 0.0f32;
                 let mut wsum = 0.0f32;
                 for (di, dk, w) in [
                     (0, 0, (1.0 - tx) * (1.0 - tz)),
@@ -418,10 +425,11 @@ impl SandSurface {
                     if w <= 0.0 {
                         continue;
                     }
-                    if let Some((v, zz)) = sample_col(ci, ck, y_bed) {
+                    if let Some((v, zz, s)) = sample_col(ci, ck, y_bed) {
                         u[0] += w * v[0];
                         u[1] += w * v[1];
                         zs += w * zz;
+                        swing += w * s;
                         wsum += w;
                     }
                 }
@@ -432,10 +440,15 @@ impl SandSurface {
                     self.bed_u[c] = [0.0; 2];
                     self.bed_z[c] = 0.005;
                 }
-                self.wave_urms[c] = flow.wave.map_or(0.0, |w| {
+                let wave = flow.wave.map_or(0.0, |w| {
                     let a = w.velocity_amplitude([x, y_bed + 0.003, z]);
                     (a[0] * a[0] + a[2] * a[2]).sqrt() * std::f32::consts::FRAC_1_SQRT_2
                 });
+                self.wave_urms[c] = if flow.swing.is_some() {
+                    wave.hypot(swing / wsum.max(1e-6))
+                } else {
+                    wave
+                };
             }
         }
     }
