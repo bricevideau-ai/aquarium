@@ -1,5 +1,6 @@
 //! Fishes that eat, grow, starve, hide and get cleaned, without losing any matter.
 
+use reef_core::coral::StonySpecies;
 use reef_core::fish::Waters;
 use reef_core::matter::Cnp;
 use reef_core::shrimp::RemainsOf;
@@ -7,8 +8,8 @@ use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::{
     FishSpecies, FlowSolveOptions, LightSolveOptions, ReefWorld, ShrimpSpecies, TankConfig,
 };
-use reef_kernels::ecology::ALGAE_TURF;
 use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_O2, SP_TAN};
+use reef_kernels::ecology::ALGAE_TURF;
 
 /// A tank with only firefish and cleaner shrimps.
 fn tank(firefish: usize, cleaners: usize) -> ReefWorld {
@@ -39,6 +40,16 @@ fn tangs(yellow: usize, purple: usize, nori_g: f32) -> ReefWorld {
     w.set_fishes(FishSpecies::YellowTang, yellow);
     w.set_fishes(FishSpecies::PurpleTang, purple);
     w.set_daily_nori_grams(nori_g);
+    w
+}
+
+/// Three clownfish and three anthias, with a few torch corals or none.
+fn groups(torches: usize) -> ReefWorld {
+    let mut w = tank(0, 0);
+    w.set_stony_coral(StonySpecies::Torch, torches);
+    w.set_fishes(FishSpecies::Clownfish, 3);
+    w.set_fishes(FishSpecies::Anthias, 3);
+    assert_eq!(w.fishes.fishes.len(), 6);
     w
 }
 
@@ -112,7 +123,10 @@ fn a_fish_without_food_starves_within_weeks_and_lies_there() {
     assert!(w.fishes.fishes.is_empty());
     assert_eq!(w.telemetry().fishes[0].starved, 1);
     assert_eq!(w.shrimps.remains.len(), 1);
-    assert_eq!(w.shrimps.remains[0].of, RemainsOf::Fish(FishSpecies::Firefish));
+    assert_eq!(
+        w.shrimps.remains[0].of,
+        RemainsOf::Fish(FishSpecies::Firefish)
+    );
     assert!(w.shrimps.remains[0].food.c > 1e-3);
     assert_balanced(&w);
 }
@@ -330,7 +344,10 @@ fn tangs_roam_the_reef_and_pick_at_it() {
     assert!(hi[0] - lo[0] > 0.25, "stays between {lo:?} and {hi:?}");
     assert!((20..400).contains(&bites), "{bites} bites in four minutes");
     assert!(near < steps / 50, "{near} of {steps} steps in each other");
-    assert!(tight < steps / 50, "{tight} of {steps} steps with the snout in the rock");
+    assert!(
+        tight < steps / 50,
+        "{tight} of {steps} steps with the snout in the rock"
+    );
 
     // At night both lie in their crevices
     w.sim_time_s = 16.0 * 3600.0;
@@ -338,4 +355,86 @@ fn tangs_roam_the_reef_and_pick_at_it() {
     for f in &w.fishes.fishes {
         assert!(f.motion.in_hole(), "awake at {:?}, {:?}", f.pos, f.home);
     }
+}
+
+#[test]
+fn clownfish_live_in_a_torch_and_anthias_in_the_open() {
+    let mut w = groups(3);
+    let crowns: Vec<_> = w
+        .corals
+        .colonies
+        .iter()
+        .flat_map(reef_core::coral_tubes::crowns)
+        .collect();
+    let to_torch = |p: [f32; 3]| {
+        let d = crowns.iter().map(|(at, r, _)| gap(*at, p) - r);
+        d.fold(f32::MAX, f32::min)
+    };
+    w.sim_time_s = 5.0 * 3600.0;
+    swim(&mut w, 5, |_| {});
+    let (mut steps, mut far, mut tight) = (0, [0.0_f32; 6], 0);
+    swim(&mut w, 120, |w| {
+        steps += 1;
+        for (i, f) in w.fishes.fishes.iter().enumerate() {
+            far[i] += to_torch(f.pos).max(0.0);
+            tight += (w.baked.field.eval_rock_sdf(f.pos) < 0.004) as usize;
+        }
+    });
+    let far = far.map(|d| d / steps as f32);
+    assert!(far[..3].iter().all(|d| *d < 0.10), "{far:?} m from a torch");
+    assert!(
+        far[3..].iter().sum::<f32>() > far[..3].iter().sum::<f32>(),
+        "{far:?} m from a torch"
+    );
+    assert_eq!(tight, 0, "steps in the rock");
+
+    // At night the clownfish lie among the tentacles, side by side
+    w.sim_time_s = 16.0 * 3600.0;
+    swim(&mut w, 90, |_| {});
+    for f in &w.fishes.fishes {
+        assert!(f.motion.in_hole(), "awake at {:?}, {:?}", f.pos, f.home);
+        if f.species == FishSpecies::Clownfish {
+            assert!(to_torch(f.pos) < 0.03, "{:?} from a torch", to_torch(f.pos));
+        }
+    }
+
+    // Without the corals they hide in the rocks
+    w.set_stony_coral(StonySpecies::Torch, 0);
+    swim(&mut w, 1, |_| {});
+    for f in &w.fishes.fishes {
+        assert!(w.baked.field.eval_rock_sdf(f.home.hole) < 0.06);
+    }
+}
+
+#[test]
+fn the_largest_leads_its_group() {
+    let mut w = groups(0);
+    let leaders = |w: &ReefWorld, s| {
+        let of_kind = w.fishes.fishes.iter().filter(|f| f.species == s);
+        of_kind.filter(|f| w.fishes.leads(f)).count()
+    };
+    for s in [FishSpecies::Clownfish, FishSpecies::Anthias] {
+        assert_eq!(leaders(&w, s), 1);
+        let first = w.fishes.fishes.iter().find(|f| f.species == s);
+        assert!(w.fishes.leads(first.unwrap()));
+        // One alone leads nobody
+        w.set_fishes(s, 1);
+        assert_eq!(leaders(&w, s), 0);
+    }
+}
+
+#[test]
+fn groups_live_on_what_they_are_said_to_need() {
+    // The food in the water is what is left over after they and the snails have eaten
+    let mut w = groups(0);
+    keep(&mut w, 30, 0.05);
+    assert_eq!(w.fishes.fishes.len(), 6);
+    for s in [FishSpecies::Clownfish, FishSpecies::Anthias] {
+        let t = w.fishes.telemetry(s);
+        assert!(t.condition > 0.9, "{s:?} {t:?}");
+        let each = t.eaten_g / 30.0 / 3.0;
+        println!("{s:?}: {each:.3} g a day each");
+        assert!((0.02..0.35).contains(&each), "{s:?} eats {each} g a day");
+    }
+    assert_balanced(&w);
 }

@@ -43,7 +43,8 @@ pub struct School {
 
 impl School {
     /// Move on by `dt` seconds. A dictionary for each living and dead fish: the uniforms of its
-    /// shaders, with `species` (its shape), `night` (1 in the dark), `body_length`, `seed` and `dead` (how
+    /// shaders, with `species` (its shape), `night` (1 in the dark),
+    /// `leads` (1 for the largest of a group), `body_length`, `seed` and `dead` (how
     /// pale death has made it).
     pub fn poses(&mut self, world: Option<&ReefWorld>, dt: f32) -> VarArray {
         let mut out = VarArray::new();
@@ -61,6 +62,7 @@ impl School {
             let mut d = uniforms(&rig.advance(&drive, dt.clamp(0.0, 0.08)));
             d.set("species", drive.shape as i64);
             d.set("night", night);
+            d.set("leads", if w.fishes.leads(f) { 1.0_f32 } else { 0.0 });
             d.set("body_length", f.length_m);
             d.set(
                 "seed",
@@ -94,6 +96,7 @@ impl School {
             let mut d = uniforms(&Rig::new(i as u32).advance(&drive, 0.0));
             d.set("species", shape as i64);
             d.set("night", 0.0_f32);
+            d.set("leads", 0.0_f32);
             d.set("body_length", r.length_m);
             d.set("seed", 0.5_f32);
             d.set("dead", (0.4 + r.age).min(1.0));

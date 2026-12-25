@@ -49,6 +49,8 @@ pub(crate) enum Shelter {
     Hole,
     /// The best covered place between the rocks.
     Crevice,
+    /// The soft crown of a coral that stands in for an anemone, or a crevice where there is none.
+    Host,
 }
 
 /// What a species spends its day with.
@@ -74,6 +76,10 @@ pub(crate) struct Habit {
     pub snout_up: f32,
     /// It flees from large animals that come close.
     pub shy: bool,
+    /// It hides near others of its species.
+    pub shoals: bool,
+    /// How far a hovering one bobs (a firefish: 1).
+    pub bob: f32,
 }
 
 impl Habit {
@@ -89,6 +95,8 @@ impl Habit {
         likes: [1.0, 0.4, 0.0, 1.2],
         snout_up: 0.24,
         shy: true,
+        shoals: true,
+        bob: 1.0,
     };
     pub const TANG: Self = Self {
         shelter: Shelter::Crevice,
@@ -102,6 +110,69 @@ impl Habit {
         likes: [0.0, 0.5, 0.2, 0.6],
         snout_up: 0.0,
         shy: false,
+        shoals: false,
+        bob: 1.0,
+    };
+    pub const CLOWNFISH: Self = Self {
+        shelter: Shelter::Host,
+        room: 0.20,
+        range_m: 0.16,
+        cruise: 1.3,
+        turn: 3.5,
+        stay_s: (1.0, 8.0),
+        picks: 0.0,
+        plankton: true,
+        likes: [0.2, 0.2, 0.3, 0.8],
+        snout_up: 0.12,
+        shy: false,
+        shoals: true,
+        bob: 2.5,
+    };
+    pub const ANTHIAS: Self = Self {
+        shelter: Shelter::Crevice,
+        room: 0.24,
+        range_m: 0.30,
+        cruise: 1.6,
+        turn: 3.2,
+        stay_s: (2.0, 9.0),
+        picks: 0.0,
+        plankton: true,
+        likes: [1.1, 0.5, 0.9, 0.8],
+        snout_up: 0.05,
+        shy: false,
+        shoals: true,
+        bob: 1.6,
+    };
+
+    pub const CARDINALFISH: Self = Self {
+        shelter: Shelter::Crevice,
+        room: 0.26,
+        range_m: 0.13,
+        cruise: 0.8,
+        turn: 2.2,
+        stay_s: (6.0, 25.0),
+        picks: 0.0,
+        plankton: true,
+        likes: [0.1, 0.5, 0.0, 1.0],
+        snout_up: 0.0,
+        shy: true,
+        shoals: true,
+        bob: 0.8,
+    };
+    pub const WRASSE: Self = Self {
+        shelter: Shelter::Crevice,
+        room: 0.20,
+        range_m: 3.0,
+        cruise: 1.7,
+        turn: 4.0,
+        stay_s: (0.2, 1.6),
+        picks: 0.55,
+        plankton: true,
+        likes: [0.0, -0.6, 0.0, 0.5],
+        snout_up: 0.0,
+        shy: false,
+        shoals: false,
+        bob: 1.0,
     };
 
     /// Room (m) that one of this length keeps on its way.
@@ -122,6 +193,8 @@ pub(crate) struct Chart {
     room: Vec<f32>,
     /// Corals, as balls.
     balls: Vec<(V3, f32)>,
+    /// Soft crowns that a clownfish may live in, the best first.
+    hosts: Vec<(V3, f32)>,
 }
 
 impl Chart {
@@ -129,7 +202,11 @@ impl Chart {
         !self.room.is_empty()
     }
 
-    pub(crate) fn draw(baked: &BakedAquascape, balls: Vec<(V3, f32)>) -> Self {
+    pub(crate) fn draw(
+        baked: &BakedAquascape,
+        balls: Vec<(V3, f32)>,
+        hosts: Vec<(V3, f32)>,
+    ) -> Self {
         let tank = &baked.field.tank;
         let n = [tank.length_x, tank.water_surface_y, tank.depth_z]
             .map(|l| (l / CELL_M).ceil() as usize);
@@ -137,6 +214,7 @@ impl Chart {
             n,
             room: Vec::new(),
             balls,
+            hosts,
         };
         let room = (0..n[0] * n[1] * n[2])
             .map(|c| chart.room_at(baked, chart.middle(c)))
@@ -348,23 +426,88 @@ impl Territory {
         match habit.shelter {
             Shelter::Hole => Self::find(baked, flow, chart, length_m, kin, seed),
             Shelter::Crevice => {
-                Self::crevice(habit, baked, flow, chart, length_m, taken, seed)
-            },
+                Self::crevice(habit, baked, flow, chart, length_m, kin, taken, seed)
+            }
+            Shelter::Host => Self::host(habit, baked, flow, chart, length_m, kin, taken, seed)
+                .or_else(|| Self::crevice(habit, baked, flow, chart, length_m, kin, taken, seed)),
         }
+    }
+
+    /// A bed among the soft tentacles of a coral, with that of its kin if there is one.
+    #[allow(clippy::too_many_arguments)]
+    fn host(
+        habit: &Habit,
+        baked: &BakedAquascape,
+        flow: &FlowFieldCache,
+        chart: &Chart,
+        length_m: f32,
+        kin: Option<V3>,
+        taken: &[V3],
+        seed: u32,
+    ) -> Option<Self> {
+        let wide = habit.room_m(length_m);
+        let mut dice = Dice(seed ^ 0x2f8e_91c3);
+        let mut hosts = chart.hosts.clone();
+        if let Some(kin) = kin {
+            let from = |h: &(V3, f32)| dist(h.0, kin) - h.1;
+            hosts.sort_by(|a, b| from(a).total_cmp(&from(b)));
+        }
+        for (c, r) in hosts {
+            let mut beds: Vec<(f32, V3, V3)> = Vec::new();
+            for w in all_ways().filter(|w| w[1] > 0.2) {
+                let bed = (0..8)
+                    .map(|k| add(c, w, 0.7 * r + 0.006 * k as f32))
+                    .find(|b| chart.room_at(baked, *b) > 0.8 * wide);
+                let score = w[1] + 0.4 * w[2] + 0.5 * dice.roll();
+                let free = |b: &V3| taken.iter().all(|t| dist(*t, *b) > 0.35 * length_m);
+                beds.extend(bed.filter(free).map(|b| (score, b, w)));
+            }
+            beds.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (_, hole, w) in beds {
+                let mouth = (4..14)
+                    .map(|k| add(hole, w, 0.12 * length_m * k as f32))
+                    .find(|m| chart.room_at(baked, *m) > 1.05 * wide);
+                let Some(mouth) = mouth else {
+                    continue;
+                };
+                let there = chart.reach(mouth, wide);
+                let mut t = Self {
+                    hole,
+                    out: normalize([w[0], 0.0, w[2] + 0.3]),
+                    mouth,
+                    places: Vec::new(),
+                };
+                t.spread_places(habit, baked, flow, chart, &there, 1.15 * wide, &mut dice);
+                if t.places.is_empty() {
+                    continue;
+                }
+                // It keeps coming back to the tentacles
+                for place in t.places.iter_mut().skip(1).step_by(2) {
+                    *place = mouth;
+                }
+                return Some(t);
+            }
+        }
+        None
     }
 
     /// The best covered place between the rocks from which a fish `length_m` long can reach most of
     /// the open water; in a tank without any, a quiet corner.
+    #[allow(clippy::too_many_arguments)]
     fn crevice(
         habit: &Habit,
         baked: &BakedAquascape,
         flow: &FlowFieldCache,
         chart: &Chart,
         length_m: f32,
+        kin: Option<V3>,
         taken: &[V3],
         seed: u32,
     ) -> Option<Self> {
         const LOOKS: usize = 2500;
+        /// Those that live together hide within this distance (m).
+        const TOGETHER_M: f32 = 0.20;
+        let kin = kin.filter(|_| habit.shoals);
         let wide = habit.room_m(length_m);
         // It lies there on edge, thinner than it is deep
         let snug = (0.13 * length_m).max(HOLE_ROOM_M);
@@ -377,7 +520,9 @@ impl Territory {
         for _ in 0..LOOKS.min(4 * open.len()) {
             let c = open[((dice.roll() * open.len() as f32) as usize).min(open.len() - 1)];
             let q = chart.middle(c);
-            if taken.iter().any(|t| dist(*t, q) < 0.9 * length_m) {
+            if taken.iter().any(|t| dist(*t, q) < 0.9 * length_m)
+                || kin.is_some_and(|k| dist(k, q) > TOGETHER_M)
+            {
                 continue;
             }
             let shut = |w: &V3| {
@@ -387,7 +532,12 @@ impl Territory {
             };
             let (closed, ways): (Vec<V3>, Vec<V3>) = all_ways().partition(shut);
             let cover = closed.len() as f32 / 26.0;
-            let score = cover + if closed.iter().any(|w| w[1] > 0.7) { 0.25 } else { 0.0 }
+            let score = cover
+                + if closed.iter().any(|w| w[1] > 0.7) {
+                    0.25
+                } else {
+                    0.0
+                }
                 - 0.5 * q[1] / baked.field.tank.water_surface_y
                 + 0.1 * dice.roll();
             if found.len() > 40 && score < found[0].0 - 0.2 {
@@ -414,20 +564,23 @@ impl Territory {
                 found.truncate(60);
             }
         }
-        found.into_iter().take(12).find_map(|(_, hole, out, mouth)| {
-            let there = chart.reach(mouth, wide);
-            if 2 * there.iter().filter(|t| **t).count() < roomy {
-                return None;
-            }
-            let mut t = Self {
-                hole,
-                out,
-                mouth,
-                places: Vec::new(),
-            };
-            t.spread_places(habit, baked, flow, chart, &there, 1.3 * wide, &mut dice);
-            (!t.places.is_empty()).then_some(t)
-        })
+        found
+            .into_iter()
+            .take(12)
+            .find_map(|(_, hole, out, mouth)| {
+                let there = chart.reach(mouth, wide);
+                if 2 * there.iter().filter(|t| **t).count() < roomy {
+                    return None;
+                }
+                let mut t = Self {
+                    hole,
+                    out,
+                    mouth,
+                    places: Vec::new(),
+                };
+                t.spread_places(habit, baked, flow, chart, &there, 1.3 * wide, &mut dice);
+                (!t.places.is_empty()).then_some(t)
+            })
     }
 
     /// Up to a dozen places over the water within its range, the ones it likes best first.
@@ -568,6 +721,14 @@ impl Territory {
         chart: &Chart,
     ) -> bool {
         if habit.shelter != Shelter::Hole {
+            let near = |h: &(V3, f32)| dist(h.0, self.hole) < h.1 + length_m;
+            // The coral it lived in is gone, or there is one at last
+            if habit.shelter == Shelter::Host
+                && !chart.hosts.is_empty()
+                && !chart.hosts.iter().any(near)
+            {
+                return false;
+            }
             let wide = habit.room_m(length_m);
             let mut all = self.places.iter().chain([&self.mouth]);
             return all.all(|p| chart.room_at(baked, *p) > wide)
@@ -853,7 +1014,8 @@ impl Motion {
         }
         if self.stay_s <= 0.0 {
             self.stay_s = self.dice.between(me.habit.stay_s.0, me.habit.stay_s.1);
-            if me.habit.picks > 0.0 && self.dice.roll() < me.habit.picks && self.find_pick(me, sea) {
+            if me.habit.picks > 0.0 && self.dice.roll() < me.habit.picks && self.find_pick(me, sea)
+            {
                 return;
             }
             let n = me.home.places.len();
@@ -872,7 +1034,10 @@ impl Motion {
             let aside: V3 = std::array::from_fn(|_| self.dice.between(-1.0, 1.0));
             let dir = normalize(add(aside, *me.nose, 0.9));
             let to = add(*me.pos, dir, self.dice.between(0.35, 0.9) * me.length_m);
-            if sea.chart.clear(sea.baked, *me.pos, to, me.habit.room_m(me.length_m)) {
+            if sea
+                .chart
+                .clear(sea.baked, *me.pos, to, me.habit.room_m(me.length_m))
+            {
                 self.way = vec![to];
                 self.act = Act::Snap;
                 return;
@@ -885,6 +1050,7 @@ impl Motion {
             0.0035 * (0.47 * t).sin(),
             0.0025 * (0.53 * t + 1.0).sin(),
         ];
+        let ride = ride.map(|r| me.habit.bob * r);
         if me.habit.shelter != Shelter::Hole && dist(self.place, *me.pos) > me.length_m {
             // Pushed off, or it gave up on its way
             self.place = *me.pos;
@@ -947,7 +1113,11 @@ impl Motion {
         }
         let w = ((speed / l - 0.35) / 0.5).clamp(0.0, 1.0);
         let want = normalize(std::array::from_fn(|k| w * going[k] + (1.0 - w) * into[k]));
-        turn(me.nose, want, if lengths > 2.0 { 11.0 } else { me.habit.turn } * dt);
+        turn(
+            me.nose,
+            want,
+            if lengths > 2.0 { 11.0 } else { me.habit.turn } * dt,
+        );
         left
     }
 
@@ -1063,8 +1233,13 @@ impl Motion {
     fn go_in(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) {
         let fleeing = self.act == Act::Flee;
         let home = me.home;
-        let depth = dot(std::array::from_fn(|k| me.pos[k] - home.hole[k]), home.out);
-        let aside = dist(*me.pos, add(home.hole, home.out, depth));
+        // Into the crown of a coral from above, into a hole straight on
+        let up = match me.habit.shelter {
+            Shelter::Host => normalize(std::array::from_fn(|k| home.mouth[k] - home.hole[k])),
+            _ => home.out,
+        };
+        let depth = dot(std::array::from_fn(|k| me.pos[k] - home.hole[k]), up);
+        let aside = dist(*me.pos, add(home.hole, up, depth));
         let size = if me.habit.shelter == Shelter::Hole {
             1.0
         } else {
@@ -1079,7 +1254,13 @@ impl Motion {
                 self.way = way.unwrap_or_else(|| vec![home.mouth]);
             }
             let next = *self.way.last().expect("not empty");
-            let left = self.swim_to(me, sea, next, if fleeing { DART } else { me.habit.cruise }, dt);
+            let left = self.swim_to(
+                me,
+                sea,
+                next,
+                if fleeing { DART } else { me.habit.cruise },
+                dt,
+            );
             if left < if fleeing { 0.02 } else { 0.012 } * size && self.way.len() > 1 {
                 self.way.pop();
             }
@@ -1103,7 +1284,12 @@ impl Motion {
             BACK_IN * ((facing - 0.80) / 0.15).clamp(0.0, 1.0)
         } * me.length_m;
         let left = dist(*me.pos, home.hole);
-        let ahead = normalize(std::array::from_fn(|k| home.hole[k] - me.pos[k]));
+        // Back to the middle of the way in first, or a larger fish hangs on its edge
+        let aim = match me.habit.shelter {
+            Shelter::Hole => home.hole,
+            _ => add(home.hole, up, (depth - 0.012 + 3.0 * aside).max(0.0)),
+        };
+        let ahead = normalize(std::array::from_fn(|k| aim[k] - me.pos[k]));
         let v = pace.min(6.0 * left);
         let ease = 1.0 - (-10.0 * dt).exp();
         for k in 0..3 {
@@ -1135,7 +1321,12 @@ impl Motion {
             self.place = me.home.places[((self.dice.roll() * n as f32) as usize).min(n - 1)];
             self.way = sea
                 .chart
-                .way(sea.baked, me.home.mouth, self.place, me.habit.room_m(me.length_m))
+                .way(
+                    sea.baked,
+                    me.home.mouth,
+                    self.place,
+                    me.habit.room_m(me.length_m),
+                )
                 .unwrap_or_else(|| vec![self.place]);
             self.way.push(me.home.mouth);
             self.stay_s = self.dice.between(me.habit.stay_s.0, me.habit.stay_s.1);

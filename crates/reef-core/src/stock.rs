@@ -38,7 +38,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 30] = [
+pub const STOCK: [Entry; 34] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -276,8 +276,40 @@ pub const STOCK: [Entry; 30] = [
         arg: "purple-tang",
         help: "Purple tang (*Zebrasoma xanthurum*, 10 cm long at first), for a large tank",
         label: "Purple tang",
-        tip: "Zebrasoma xanthurum, from the Red Sea, put in 10 cm long; it grows to 22 cm. Lives like the yellow tang\nand eats as much. A real one needs a tank of 300 litres or more.",
+        tip: "Zebrasoma xanthurum, from the Red Sea, put in 10 cm long; it grows to 25 cm. Lives like the yellow tang\nand eats as much. A real one needs a tank of 300 litres or more.",
         most: FishSpecies::PurpleTang.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::Clownfish),
+        arg: "clownfish",
+        help: "Clownfish (*Amphiprion ocellaris*, 6.5 cm long at first, the others smaller; three at most)",
+        label: "Clownfish",
+        tip: "Amphiprion ocellaris, the first put in 6.5 cm long, the others smaller. Stays around a torch, hammer or\nfrogspawn coral, or else a toadstool or Xenia, and sleeps in its tentacles; with none of them, among the\nrocks. Eats what drifts by, some 0.05 g a day each.",
+        most: FishSpecies::Clownfish.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::Anthias),
+        arg: "anthias",
+        help: "Lyretail anthias (*Pseudanthias squamipinnis*, 8.5 cm long at first, the others smaller; five at most)",
+        label: "Lyretail anthias",
+        tip: "Pseudanthias squamipinnis, a group that hangs in the current over the reef and hides between the rocks at\nnight. The largest is the male, purple with a long spine on its back; the females are orange. Eats what\ndrifts by, some 0.15 g a day each: it needs feeding several times a day.",
+        most: FishSpecies::Anthias.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::Cardinalfish),
+        arg: "cardinalfish",
+        help: "Banggai cardinalfish (*Pterapogon kauderni*, 5.5 cm long at first; four at most)",
+        label: "Banggai cardinalfish",
+        tip: "Pterapogon kauderni, put in 5.5 cm long. Hangs nearly still in a small group before its shelter among the\nrocks, and eats what drifts by, some 0.05 g a day each.",
+        most: FishSpecies::Cardinalfish.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::Wrasse),
+        arg: "six-line-wrasse",
+        help: "Six-line wrasse (*Pseudocheilinus hexataenia*, 5.5 cm long at first; one at most)",
+        label: "Six-line wrasse",
+        tip: "Pseudocheilinus hexataenia, put in 5.5 cm long. Slips in and out of the rocks all day and picks at them;\nlives alone. Eats what drifts by, some 0.05 g a day.",
+        most: FishSpecies::Wrasse.traits().most,
     },
 ];
 

@@ -9,14 +9,18 @@ extends Node3D
 ##   --near <m>           distance of the camera
 ##   --species <n>        number of reef_procgen::fish_rig::Shape (0 = firefish)
 ##   --night              in the colours it sleeps in
+##   --leads              the largest of its group
+##   --seed <0..1>        another individual
 ##   --swim, --folded, --gape   what it does (the camera follows a swimmer)
 
-const LENGTHS: Array[float] = [0.062, 0.11, 0.11]
+const LENGTHS: Array[float] = [0.062, 0.11, 0.11, 0.07, 0.085, 0.06, 0.06]
 const AT := Vector3(0, 0.05, 0)
 
 var _species := 0
 var _length := 0.062
 var _night := 0.0
+var _leads := 0.0
+var _seed := 0.37
 var _shot := ""
 var _shots := ""
 var _film := ""
@@ -55,6 +59,10 @@ func _ready() -> void:
 				_species = int(args[i + 1])
 			"--night":
 				_night = 1.0
+			"--leads":
+				_leads = 1.0
+			"--seed":
+				_seed = float(args[i + 1])
 			"--swim":
 				_swim = true
 			"--folded":
@@ -102,7 +110,8 @@ func _ready() -> void:
 		mat.set_shader_parameter("species", _species)
 		mat.set_shader_parameter("night", _night)
 		mat.set_shader_parameter("body_length", _length)
-		mat.set_shader_parameter("seed", 0.37)
+		mat.set_shader_parameter("seed", _seed)
+		mat.set_shader_parameter("leads", _leads)
 		_body.set_surface_override_material(k, mat)
 	_body.custom_aabb = AABB(Vector3(-0.5, -0.1, -0.5), Vector3(1, 0.5, 4))
 	add_child(_body)

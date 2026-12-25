@@ -4,14 +4,73 @@
 
 #include "res://shaders/fish_common.gdshaderinc"
 
-// 1 yellow tang, 2 purple tang (reef_procgen::fish_rig::Shape)
+// 1 yellow tang, 2 purple tang, 3 clownfish, 4 anthias, 5 cardinalfish, 6 wrasse (reef_procgen::fish_rig::Shape)
 uniform int species = 1;
+// 1 for the largest of a group
+uniform float leads = 0.0;
 // 1 in the colours it sleeps in
 uniform float night = 0.0;
-// Where the gill cover ends (body lengths from the snout), and between which heights it opens
-uniform vec3 gill = vec3(0.335, -0.10, 0.17);
 
 #include "res://shaders/tang_colours.gdshaderinc"
+#include "res://shaders/clownfish_colours.gdshaderinc"
+#include "res://shaders/anthias_colours.gdshaderinc"
+#include "res://shaders/cardinalfish_colours.gdshaderinc"
+#include "res://shaders/wrasse_colours.gdshaderinc"
+
+vec3 skin(float s, float y) {
+	switch (species) {
+		case 1: return yellow_tang_skin(s, y);
+		case 2: return purple_tang_skin(s, y);
+		case 3: return clown_skin(s, y);
+		case 4: return anthias_skin(s, y);
+		case 5: return cardinal_skin(s, y);
+	}
+	return wrasse_skin(s, y);
+}
+
+vec3 eye(vec2 at) {
+	switch (species) {
+		case 3: return clown_eye(at);
+		case 4: return anthias_eye(at);
+		case 5: return cardinal_eye(at);
+		case 6: return wrasse_eye(at);
+	}
+	return tang_eye(at);
+}
+
+// Colour and cover of a fin; `ray` is 1 on a ray.
+vec4 fin_colour(int part, float u, float h, float s, float y, float ray) {
+	switch (species) {
+		case 3: return clown_fin(part, u, h, s, y, ray);
+		case 4: return anthias_fin(part, u, h, s, y, ray);
+		case 5: return cardinal_fin(part, u, h, s, y, ray);
+		case 6: return wrasse_fin(part, u, h, s, y, ray);
+	}
+	return tang_fin(part, u, h, s, ray);
+}
+
+// Spines and rays of the dorsal, anal, tail and pectoral fins
+vec4 ray_counts() {
+	switch (species) {
+		case 3: return vec4(25.0, 14.0, 15.0, 17.0);
+		case 4: return vec4(26.0, 10.0, 17.0, 17.0);
+		case 5: return vec4(15.0, 15.0, 17.0, 14.0);
+		case 6: return vec4(21.0, 12.0, 13.0, 14.0);
+	}
+	return vec4(29.0, 23.0, 16.0, 15.0);
+}
+
+// Where the gill cover ends (body lengths from the snout), and between which heights it opens
+// (`reef_procgen::fish_plan::Plan::gill`)
+vec3 gill_cover() {
+	switch (species) {
+		case 3: return vec3(0.262, -0.12, 0.10);
+		case 4: return vec3(0.235, -0.10, 0.09);
+		case 5: return vec3(0.195, -0.10, 0.09);
+		case 6: return vec3(0.270, -0.09, 0.08);
+	}
+	return vec3(0.335, -0.10, 0.17);
+}
 
 void vertex() {
 	int part = int(UV2.x + 0.5);
@@ -24,6 +83,7 @@ void vertex() {
 		// The lower jaw swings down, the gill covers lift
 		p += COLOR.a * gape * vec3(0.0, -0.012, 0.004);
 		float s = 0.40 - VERTEX.z;
+		vec3 gill = gill_cover();
 		float cover = smoothstep(gill.x - 0.10, gill.x - 0.01, s) * (1.0 - smoothstep(gill.x, gill.x + 0.008, s))
 			* smoothstep(gill.y, gill.y + 0.04, VERTEX.y) * (1.0 - smoothstep(gill.z - 0.05, gill.z, VERTEX.y));
 		p.x += sign(VERTEX.x) * cover * 0.0040 * breath;
@@ -32,6 +92,11 @@ void vertex() {
 		float shut = (1.0 - fins) * UV.y * UV2.y;
 		p.y -= up * 0.62 * shut;
 		p.z -= 0.45 * shut;
+		if (species == 4 && part == 3) {
+			// The long third spine of the male anthias
+			float spine = leads * smoothstep(0.55, 1.0, UV.y) * exp(-pow((UV.x - 0.135) / 0.014, 2.0));
+			p += spine * mix(0.4, 1.0, fins) * vec3(0.0, 0.14, -0.060);
+		}
 		p.x += UV.y * UV.y * UV2.y * ripple.y * 0.9 * sin(ripple.x - 9.0 * UV.x + (part == 4 ? 1.3 : 0.0));
 	} else if (part == 5) {
 		p.y *= mix(1.0, mix(0.62, 1.0, fins), UV.y);
@@ -51,12 +116,15 @@ void fragment() {
 	float y = v_local.y;
 	vec3 col;
 	float rough = 0.46;
+	vec3 gill = gill_cover();
 	if (part == 1) {
-		col = tang_eye(UV);
+		col = eye(UV);
 		rough = 0.06;
 	} else {
-		col = species == 1 ? yellow_tang_skin(s, y) : purple_tang_skin(s, y);
-		tang_blade(s, y, col, rough);
+		col = skin(s, y);
+		if (species < 3) {
+			tang_blade(s, y, col, rough);
+		}
 		// Tiny rough scales give a velvety skin
 		vec3 at = v_local * vec3(420.0, 330.0, 560.0);
 		float fade = 1.0 - smoothstep(0.3, 1.2, length(fwidth(v_local)) * 420.0);
@@ -66,7 +134,7 @@ void fragment() {
 		// Seams of the gill cover
 		float edge = s - (gill.x - 4.0 * pow(y - 0.03, 2.0));
 		float seam = line(edge - 0.003, 0.004) * smoothstep(gill.y, gill.y + 0.04, y) * (1.0 - smoothstep(gill.z - 0.05, gill.z, y));
-		col *= 1.0 - 0.45 * seam;
+		col *= 1.0 - (species == 3 ? 0.18 : species < 3 ? 0.45 : 0.25) * seam;
 	}
 	col = mix(col, vec3(0.62, 0.58, 0.54) * mix(0.6, 1.0, dot(col, vec3(0.33))), 0.75 * dead);
 	ALBEDO = col;
@@ -79,15 +147,16 @@ void fragment() {
 	int part = int(UV2.x + 0.5);
 	float u = UV.x;
 	float h = UV.y;
-	// Dorsal 5 + 24 rays, anal 3 + 20, tail 16, pectoral 15, pelvic 1 + 5
-	float count = part == 3 ? 29.0 : part == 4 ? 23.0 : part == 5 ? 16.0 : part == 6 ? 15.0 : 6.0;
+	vec4 rays = ray_counts();
+	float count = part == 3 ? rays.x : part == 4 ? rays.y : part == 5 ? rays.z : part == 6 ? rays.w : 6.0;
 	float beam = abs(fract(u * count) - 0.5) * 2.0;
 	// Rays fork towards the edge
 	float forked = abs(fract(u * count * 2.0) - 0.5) * 2.0;
 	float fine = fwidth(u * count);
 	float ray = mix(1.0 - smoothstep(0.16, 0.44, beam), 1.0 - smoothstep(0.14, 0.50, 1.0 - forked), smoothstep(0.45, 0.8, h));
 	ray = mix(ray, 0.35, smoothstep(0.3, 0.9, fine));
-	vec4 fin = tang_fin(part, u, h, 0.40 - v_local.z, ray);
+	float s = 0.40 - v_local.z;
+	vec4 fin = fin_colour(part, u, h, s, v_local.y, ray);
 	ALBEDO = mix(fin.rgb, vec3(0.50, 0.42, 0.38), 0.6 * dead);
 	ALPHA = fin.a;
 	ROUGHNESS = 0.48;

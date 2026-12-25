@@ -1,9 +1,12 @@
-//! Fishes: the firefish, a dartfish of up to 9 cm that is often kept in small tanks, and two tangs.
+//! Fishes: the firefish, a dartfish of up to 9 cm that is often kept in small tanks, two tangs, the
+//! clownfish, the lyretail anthias, the Banggai cardinalfish and the six-line wrasse.
 //!
 //! By day a firefish hovers over its hole and eats what drifts by; at night it lies in the hole.
-//! Tangs roam the reef and graze the films on rock and glass, nori and seaweed. Food passes through the gut; the fish absorbs what it needs, breathes out carbon, excretes the
-//! nitrogen and phosphorus it does not build in, and drops the rest over the ground below. It grows
-//! all its life, ever more slowly, and one that finds too little gets thin and dies.
+//! Tangs roam the reef and graze the films on rock and glass, nori and seaweed. Clownfish stay by a
+//! coral that stands in for their anemone; anthias hang together in the current; cardinalfish
+//! hover before their shelter; the wrasse searches the rocks. These eat what drifts by. Food passes through the gut; the fish absorbs what it needs, breathes out carbon,
+//! excretes the nitrogen and phosphorus it does not build in, and drops the rest over the ground
+//! below. It grows all its life, ever more slowly, and one that finds too little gets thin and dies.
 //!
 //! Skin parasites and slime build up on it, which bothers it but does no harm here; a cleaner shrimp
 //! picks them off and gets a little food from it.
@@ -78,6 +81,14 @@ pub enum FishSpecies {
     YellowTang,
     /// Purple tang, *Zebrasoma xanthurum*.
     PurpleTang,
+    /// Clownfish, *Amphiprion ocellaris*.
+    Clownfish,
+    /// Lyretail anthias, *Pseudanthias squamipinnis*.
+    Anthias,
+    /// Banggai cardinalfish, *Pterapogon kauderni*.
+    Cardinalfish,
+    /// Six-line wrasse, *Pseudocheilinus hexataenia*.
+    Wrasse,
 }
 
 /// Everything that tells one species from another.
@@ -87,6 +98,8 @@ pub struct FishTraits {
     /// Length (m) from the snout to the end of the tail: when bought, and at most.
     pub stock_m: f32,
     pub max_m: f32,
+    /// Length of the others when bought, relative to the first (which leads the group).
+    follower: f32,
     /// Most of them that the tank takes in. Firefish live in pairs and fight others of their kind,
     /// and so do tangs.
     pub most: usize,
@@ -111,6 +124,7 @@ const FIREFISH: FishTraits = FishTraits {
     name: "Firefish",
     stock_m: 0.060,
     max_m: 0.090,
+    follower: 1.0,
     most: 2,
     mass: [0.00389, 3.12],
     growth_per_year: 1.2,
@@ -126,6 +140,7 @@ const YELLOW_TANG: FishTraits = FishTraits {
     name: "Yellow tang",
     stock_m: 0.100,
     max_m: 0.200,
+    follower: 1.0,
     most: 1,
     mass: [0.0195, 2.98],
     growth_per_year: 0.5,
@@ -139,19 +154,97 @@ const YELLOW_TANG: FishTraits = FishTraits {
 
 const PURPLE_TANG: FishTraits = FishTraits {
     name: "Purple tang",
-    max_m: 0.220,
+    max_m: 0.250,
+    mass: [0.02291, 2.97],
     shape: Shape::PurpleTang,
     ..YELLOW_TANG
 };
 
+const CLOWNFISH: FishTraits = FishTraits {
+    name: "Clownfish",
+    stock_m: 0.065,
+    max_m: 0.110,
+    follower: 0.78,
+    most: 3,
+    mass: [0.01445, 3.00],
+    growth_per_year: 0.8,
+    ration: 0.045,
+    digest: 0.80,
+    catch_per_day: 24.0,
+    grazes: false,
+    shape: Shape::Clownfish,
+    habit: Habit::CLOWNFISH,
+};
+
+const ANTHIAS: FishTraits = FishTraits {
+    name: "Lyretail anthias",
+    stock_m: 0.085,
+    max_m: 0.150,
+    follower: 0.80,
+    most: 5,
+    mass: [0.01862, 2.96],
+    growth_per_year: 0.5,
+    ration: 0.060,
+    digest: 0.80,
+    catch_per_day: 30.0,
+    grazes: false,
+    shape: Shape::Anthias,
+    habit: Habit::ANTHIAS,
+};
+
+const CARDINALFISH: FishTraits = FishTraits {
+    name: "Banggai cardinalfish",
+    stock_m: 0.055,
+    max_m: 0.086,
+    follower: 0.92,
+    most: 4,
+    mass: [0.02399, 2.91],
+    growth_per_year: 0.8,
+    ration: 0.045,
+    digest: 0.80,
+    catch_per_day: 24.0,
+    grazes: false,
+    shape: Shape::Cardinalfish,
+    habit: Habit::CARDINALFISH,
+};
+
+/// Its mass is that of a fish of its build; no measurement was found.
+const WRASSE: FishTraits = FishTraits {
+    name: "Six-line wrasse",
+    stock_m: 0.055,
+    max_m: 0.100,
+    follower: 1.0,
+    most: 1,
+    mass: [0.0120, 3.00],
+    growth_per_year: 0.6,
+    ration: 0.050,
+    digest: 0.80,
+    catch_per_day: 24.0,
+    grazes: false,
+    shape: Shape::Wrasse,
+    habit: Habit::WRASSE,
+};
+
 impl FishSpecies {
-    pub const ALL: [Self; 3] = [Self::Firefish, Self::YellowTang, Self::PurpleTang];
+    pub const ALL: [Self; 7] = [
+        Self::Firefish,
+        Self::YellowTang,
+        Self::PurpleTang,
+        Self::Clownfish,
+        Self::Anthias,
+        Self::Cardinalfish,
+        Self::Wrasse,
+    ];
 
     pub const fn traits(self) -> &'static FishTraits {
         match self {
             Self::Firefish => &FIREFISH,
             Self::YellowTang => &YELLOW_TANG,
             Self::PurpleTang => &PURPLE_TANG,
+            Self::Clownfish => &CLOWNFISH,
+            Self::Anthias => &ANTHIAS,
+            Self::Cardinalfish => &CARDINALFISH,
+            Self::Wrasse => &WRASSE,
         }
     }
 
@@ -209,7 +302,8 @@ impl Fish {
     fn room_g(&self, mol_c_per_g: f32) -> f32 {
         let held = (self.gut.c + self.waste.c) as f32 / mol_c_per_g;
         let wants = ((FULL - self.condition()) / 0.1).clamp(0.1, 1.0);
-        let ration = self.species.traits().ration * self.species.fresh_mass_g(self.length_m).powf(RESP_EXP);
+        let ration =
+            self.species.traits().ration * self.species.fresh_mass_g(self.length_m).powf(RESP_EXP);
         (ration * GUT_DAYS * wants - held).max(0.0)
     }
 
@@ -372,7 +466,7 @@ impl FishState {
         // A hole has to do for the grown fish
         let room = match t.habit.shelter {
             Shelter::Hole => t.max_m,
-            Shelter::Crevice => length_m,
+            Shelter::Crevice | Shelter::Host => length_m,
         };
         let others = self.fishes.iter().filter(|o| o.id != id);
         let taken: Vec<V3> = others.map(|o| o.home.hole).collect();
@@ -412,8 +506,14 @@ impl FishState {
             self.next_id += 1;
             let rng = hash_u32(seed as u32 ^ self.next_id.wrapping_mul(0x4f1b_bcdd));
             let spread = (rng >> 8) as f32 / (1u32 << 24) as f32;
-            let length_m = species.traits().stock_m * (0.95 + 0.10 * spread);
-            let Some(home) = self.home_for(species, length_m, self.next_id, rng, baked, flow) else {
+            let rank = if self.count(species) == 0 {
+                1.0
+            } else {
+                species.traits().follower
+            };
+            let length_m = species.traits().stock_m * (0.95 + 0.10 * spread) * rank;
+            let Some(home) = self.home_for(species, length_m, self.next_id, rng, baked, flow)
+            else {
                 break;
             };
             let soft = MAKEUP.tissue(species.soft_c_mol(length_m) as f64);
@@ -469,18 +569,36 @@ impl FishState {
         self.chart = Chart::default();
     }
 
-    /// Map the open water, unless that is known. `balls` are the corals. A fish whose hole has
-    /// been overgrown looks for another.
+    /// Whether the open water is known ([`Self::prepare`]).
+    pub(crate) fn is_prepared(&self) -> bool {
+        self.chart.is_drawn()
+    }
+
+    /// Whether `f` is the largest of several of its species: the female of a group of clownfish, the
+    /// male of a group of anthias.
+    pub fn leads(&self, f: &Fish) -> bool {
+        let mut kin = self
+            .fishes
+            .iter()
+            .filter(|o| o.species == f.species && o.id != f.id)
+            .peekable();
+        kin.peek().is_some() && kin.all(|o| (f.length_m, o.id) > (o.length_m, f.id))
+    }
+
+    /// Map the open water, unless that is known. `corals` gives the corals as balls, and the crowns
+    /// that clownfish may live in, the best first. A fish whose shelter has been overgrown looks for
+    /// another.
     pub(crate) fn prepare(
         &mut self,
         baked: &BakedAquascape,
         flow: &FlowFieldCache,
-        balls: impl FnOnce() -> Vec<(V3, f32)>,
+        corals: impl FnOnce() -> (Vec<(V3, f32)>, Vec<(V3, f32)>),
     ) {
         if self.chart.is_drawn() {
             return;
         }
-        self.chart = Chart::draw(baked, balls());
+        let (balls, hosts) = corals();
+        self.chart = Chart::draw(baked, balls, hosts);
         for i in 0..self.fishes.len() {
             let f = &self.fishes[i];
             let habit = &f.species.traits().habit;
@@ -521,8 +639,14 @@ impl FishState {
             if !alive {
                 self.tally(f.species).starved += 1;
                 let below = ground_below(tank.baked, f.pos, 0.5);
-                tank.shrimps
-                    .lay_out_fish(f.species, f.matter(), f.length_m, below, f.nose, tank.baked);
+                tank.shrimps.lay_out_fish(
+                    f.species,
+                    f.matter(),
+                    f.length_m,
+                    below,
+                    f.nose,
+                    tank.baked,
+                );
                 self.returned.add(f.matter());
             }
             alive
@@ -584,9 +708,8 @@ impl FishState {
         let offered: f32 = pasture
             .iter()
             .map(|&i| {
-                let film = |a: usize| {
-                    e.algae_cover[films[a] * n + i] * BITTEN[a] * FILM_G_M2[films[a]]
-                };
+                let film =
+                    |a: usize| e.algae_cover[films[a] * n + i] * BITTEN[a] * FILM_G_M2[films[a]];
                 part * p.area_m2[i] * (film(0) + film(1))
             })
             .sum();
@@ -649,12 +772,13 @@ impl FishState {
         // A well-filled fish gets longer
         let filled = ((f.condition() - 1.0) / 0.05).clamp(0.0, 1.0);
         let left = (f.species.traits().max_m - f.length_m).max(0.0);
-        f.length_m += left * (1.0 - (-f.species.traits().growth_per_year / 365.0 * days * filled).exp());
+        f.length_m +=
+            left * (1.0 - (-f.species.traits().growth_per_year / 365.0 * days * filled).exp());
 
         // A roaming fish leaves them anywhere
         let spot = match f.species.traits().habit.shelter {
             Shelter::Hole => f.home.places[0],
-            Shelter::Crevice => {
+            Shelter::Crevice | Shelter::Host => {
                 let (n, any) = (f.home.places.len(), f.random());
                 f.home.places[((any * n as f32) as usize).min(n - 1)]
             }

@@ -7,7 +7,7 @@ use crate::fish::{
     self, pectoral_joints, pelvic_joints, pennant, spine_joint, BONES, FRONT, PECTORAL_BONES,
     PELVIC_BONES, PENNANT, PENNANT_BONES, SPINE,
 };
-use crate::fish_plan::{Plan, PURPLE_TANG, YELLOW_TANG};
+use crate::fish_plan::{Plan, ANTHIAS, CARDINALFISH, CLOWNFISH, PURPLE_TANG, WRASSE, YELLOW_TANG};
 use crate::proc_mesh::{
     add, cross, dot, length, lerp, mat_mul, mat_vec, normalize, rot_x, rot_y, rot_z, scale3,
     smoothstep, sub,
@@ -29,6 +29,10 @@ pub enum Shape {
     Firefish,
     YellowTang,
     PurpleTang,
+    Clownfish,
+    Anthias,
+    Cardinalfish,
+    Wrasse,
 }
 
 /// How a species swims.
@@ -80,8 +84,71 @@ const TANG_GAIT: Gait = Gait {
     hang: 0.0,
 };
 
+/// Clownfish waddle: the whole body swings, and large pectoral fins row by turns.
+const CLOWNFISH_GAIT: Gait = Gait {
+    stride: 0.50,
+    tail_from: [0.1, 1.8],
+    wave: [0.050, 0.27],
+    behind: 2,
+    sculls_per_s: 2.6,
+    hurry: 0.6,
+    row: 1.5,
+    turns: 0.5,
+    wag: [0.050, 0.130],
+    hang: 0.0,
+};
+
+const ANTHIAS_GAIT: Gait = Gait {
+    stride: 0.65,
+    tail_from: [0.3, 1.9],
+    wave: [0.012, 0.28],
+    behind: 3,
+    sculls_per_s: 2.2,
+    hurry: 0.4,
+    row: 1.2,
+    turns: 0.5,
+    wag: [0.012, 0.070],
+    hang: 0.0,
+};
+
+/// It hangs nearly still and sculls.
+const CARDINALFISH_GAIT: Gait = Gait {
+    stride: 0.50,
+    tail_from: [0.5, 2.2],
+    wave: [0.010, 0.20],
+    behind: 3,
+    sculls_per_s: 2.4,
+    hurry: 0.4,
+    row: 1.0,
+    turns: 0.5,
+    wag: [0.008, 0.050],
+    hang: 0.0,
+};
+
+/// It rows with its pectoral fins and uses its tail only in a hurry.
+const WRASSE_GAIT: Gait = Gait {
+    stride: 0.60,
+    tail_from: [1.4, 3.2],
+    wave: [0.015, 0.24],
+    behind: 2,
+    sculls_per_s: 3.0,
+    hurry: 0.8,
+    row: 1.8,
+    turns: 0.5,
+    wag: [0.015, 0.080],
+    hang: 0.0,
+};
+
 impl Shape {
-    pub const ALL: [Self; 3] = [Self::Firefish, Self::YellowTang, Self::PurpleTang];
+    pub const ALL: [Self; 7] = [
+        Self::Firefish,
+        Self::YellowTang,
+        Self::PurpleTang,
+        Self::Clownfish,
+        Self::Anthias,
+        Self::Cardinalfish,
+        Self::Wrasse,
+    ];
 
     /// Its outlines; the firefish has functions of its own.
     pub fn plan(self) -> Option<&'static Plan> {
@@ -89,6 +156,10 @@ impl Shape {
             Self::Firefish => None,
             Self::YellowTang => Some(&YELLOW_TANG),
             Self::PurpleTang => Some(&PURPLE_TANG),
+            Self::Clownfish => Some(&CLOWNFISH),
+            Self::Anthias => Some(&ANTHIAS),
+            Self::Cardinalfish => Some(&CARDINALFISH),
+            Self::Wrasse => Some(&WRASSE),
         }
     }
 
@@ -96,6 +167,10 @@ impl Shape {
         match self {
             Self::Firefish => &FIREFISH_GAIT,
             Self::YellowTang | Self::PurpleTang => &TANG_GAIT,
+            Self::Clownfish => &CLOWNFISH_GAIT,
+            Self::Anthias => &ANTHIAS_GAIT,
+            Self::Cardinalfish => &CARDINALFISH_GAIT,
+            Self::Wrasse => &WRASSE_GAIT,
         }
     }
 
@@ -258,7 +333,8 @@ impl Rig {
             let beats = (self.speed / gait.stride).clamp(0.9, 11.0);
             self.row = (self.row + TAU * gait.hurry * self.speed.min(3.0) * dt) % (8.0 * TAU);
             self.beat = (self.beat + TAU * beats * dt) % (4.0 * TAU);
-            self.ripple = (self.ripple + TAU * lerp(1.5, 3.0, self.cruise(gait)) * dt) % (8.0 * TAU);
+            self.ripple =
+                (self.ripple + TAU * lerp(1.5, 3.0, self.cruise(gait)) * dt) % (8.0 * TAU);
             self.fins = lerp(
                 self.fins,
                 d.fins * (1.0 - 0.85 * smoothstep(2.0, 5.0, self.speed)),
@@ -270,8 +346,8 @@ impl Rig {
                 self.flick_s = 0.0;
             }
             for k in 0..PENNANT {
-                let push =
-                    -0.10 * self.yaw - 0.05 * (self.beat - 0.5 * k as f32).sin() * self.cruise(gait);
+                let push = -0.10 * self.yaw
+                    - 0.05 * (self.beat - 0.5 * k as f32).sin() * self.cruise(gait);
                 let idle = 0.05 * (self.time * 0.9 - 0.7 * k as f32).sin();
                 self.sway[k] = lerp(
                     self.sway[k],
@@ -348,9 +424,8 @@ impl Rig {
             let right = i == 0;
             let side = if right { 1.0 } else { -1.0 };
             // They scull by turns; pressed to the body at speed
-            let phase = TAU * gait.sculls_per_s * t
-                + self.row
-                + if right { 0.0 } else { gait.turns * TAU };
+            let phase =
+                TAU * gait.sculls_per_s * t + self.row + if right { 0.0 } else { gait.turns * TAU };
             let work = live * gait.row * (0.35 + 0.65 * hover);
             let open = lerp(-0.22, 0.50, self.fins) + work * 0.42 * phase.sin();
             let twist = work * 0.40 * (phase + 1.4).sin();
