@@ -56,7 +56,27 @@ pub struct ThermalState {
     initial_water_volume_l: f64,
 }
 
+/// Cells that hold water only now get the mean of those that had some.
+pub(crate) fn fill_opened(values: &mut [f32], was_open: &[f32], open: &[f32]) {
+    const SOME: f32 = 1e-3;
+    let had = || (0..values.len()).filter(|&i| was_open[i] > SOME);
+    let water: f64 = had().map(|i| was_open[i] as f64).sum();
+    let held: f64 = had().map(|i| (was_open[i] * values[i]) as f64).sum();
+    let mean = (held / water.max(1e-9)) as f32;
+    for i in 0..values.len() {
+        if was_open[i] <= SOME && open[i] > SOME {
+            values[i] = mean;
+        }
+    }
+}
+
 impl ThermalState {
+    /// The rocks were moved: water that fills the place of one is as warm as the rest. `was_open`: water
+    /// in each cell before (0..1).
+    pub(crate) fn fill_opened(&mut self, was_open: &[f32], flow: &FlowFieldCache) {
+        fill_opened(&mut self.temp_c, was_open, &flow.bulk_fluid_frac);
+    }
+
     pub fn new(baked: &BakedAquascape, cfg: &TankConfig, flow: &FlowFieldCache) -> Self {
         let bdims = baked.bulk_dims;
         let sand_dims = SandDims25D {

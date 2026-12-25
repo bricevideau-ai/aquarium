@@ -1,5 +1,7 @@
 //! Phase 2B: 11-species bulk water chemistry, air-sea gas exchange, and 4-shell live-rock pores.
 
+use std::collections::HashMap;
+
 use rayon::prelude::*;
 use reef_kernels::chem::{
     co2_equilibrium_mol_m3, co2_per_dic, h2s_gas_fraction, h2s_open_water_oxidation,
@@ -21,6 +23,8 @@ use reef_procgen::{BakedAquascape, JaubertBedConfig};
 use crate::config::TankConfig;
 use crate::flow::FlowFieldCache;
 use crate::percolation::{DarcyFlowCache, SandBedChemState};
+use crate::rockwork::Moves;
+use crate::thermal::fill_opened;
 
 pub const N_ROCK_SHELLS: usize = 4;
 
@@ -167,6 +171,44 @@ pub struct BulkChemState {
 }
 
 impl BulkChemState {
+    /// The rocks were moved: their pores keep what is in them, and water that fills the place of one is
+    /// like the rest. `fresh`: the state of a new tank with this rock; `was_open`: water in each cell
+    /// before (0..1).
+    pub(crate) fn rearranged(
+        &mut self,
+        fresh: Self,
+        moves: &Moves,
+        was_open: &[f32],
+        flow: &FlowFieldCache,
+    ) {
+        let n = self.bulk_dims.len();
+        for sp in self.conc.chunks_mut(n) {
+            fill_opened(sp, was_open, &flow.bulk_fluid_frac);
+        }
+        for values in [&mut self.ph, &mut self.omega_arag, &mut self.co2_aq] {
+            fill_opened(values, was_open, &flow.bulk_fluid_frac);
+        }
+        let before: HashMap<usize, usize> = (self.rock_patch_indices.iter().copied())
+            .enumerate()
+            .map(|(k, i)| (i, k))
+            .collect();
+        let (mut conc, mut guilds) = (fresh.rock_conc, fresh.rock_guilds);
+        let (c, g) = (N_ROCK_SHELLS * N_SPECIES, N_ROCK_SHELLS * N_GUILDS);
+        for (k, &i) in fresh.rock_patch_indices.iter().enumerate() {
+            let Some(&was) = moves.from[i].and_then(|i| before.get(&i)) else {
+                continue;
+            };
+            conc[k * c..(k + 1) * c].copy_from_slice(&self.rock_conc[was * c..(was + 1) * c]);
+            guilds[k * g..(k + 1) * g].copy_from_slice(&self.rock_guilds[was * g..(was + 1) * g]);
+        }
+        self.rock_patch_indices = fresh.rock_patch_indices;
+        self.rock_bulk_indices = fresh.rock_bulk_indices;
+        self.rock_areas = fresh.rock_areas;
+        self.rock_depths = fresh.rock_depths;
+        self.rock_conc = conc;
+        self.rock_guilds = guilds;
+    }
+
     pub fn new(baked: &BakedAquascape, cfg: &TankConfig) -> Self {
         let dims = baked.bulk_dims;
         let n_bulk = dims.len();

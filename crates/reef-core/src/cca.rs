@@ -15,6 +15,7 @@ use crate::config::{GlassAlgaePolicy, LightFixtureConfig, PanePolicy};
 use crate::flow::FlowFieldCache;
 use crate::light::{LightFieldCache, N_BANDS};
 use crate::matter::Cnp;
+use crate::rockwork::Moves;
 
 pub const N_CCA_MORPHS: usize = 3;
 pub const CCA_PINK: usize = 0;
@@ -122,6 +123,16 @@ pub struct CcaState {
 }
 
 impl CcaState {
+    /// The rocks were moved: take the crusts along. `fresh`: those of a new tank with this rock.
+    pub(crate) fn rearranged(&mut self, fresh: Self, moves: &Moves) {
+        self.cover = moves.carry(&self.cover, &fresh.cover);
+        self.thickness_mm = moves.carry(&self.thickness_mm, &fresh.thickness_mm);
+        self.health = moves.carry(&self.health, &fresh.health);
+        self.total_cover = moves.carry(&self.total_cover, &fresh.total_cover);
+        self.reserve_mol = moves.carry(&self.reserve_mol, &fresh.reserve_mol);
+        self.n_patches = fresh.n_patches;
+    }
+
     /// Initialize with realistic tiny dormant live-rock CCA inocula matched to local PAR niches.
     pub fn new(baked: &BakedAquascape, light: &LightFieldCache, seed: u64) -> Self {
         let n = baked.patches.len();

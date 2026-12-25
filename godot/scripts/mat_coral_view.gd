@@ -3,8 +3,8 @@ extends Node3D
 ## The corals that spread as mats, and the mushrooms.
 
 # Corals that grow as mats, in the order of reef_core::mat_coral::MatSpecies. Per head a stalk and
-# its polyps, finer the nearer they are (m from the camera). `tones`: colour of the flesh by the
-# fragment a head descends from (for Xenia cream, pinkish, blue-grey, tan)
+# its polyps, finer the nearer they are (m from the camera). `tones`: colour of the flesh by the colour
+# form of a head (for Xenia cream, pinkish, blue-grey, tan)
 const LOOKS: Array = [
 	{
 		"shader": "res://shaders/xenia.gdshader",
@@ -97,7 +97,7 @@ func refresh() -> void:
 			node.custom_aabb = d["bounds"]
 			node.set_instance_shader_parameter("anchor", d["anchor"])
 			node.set_instance_shader_parameter("stem", d["stem"])
-			var tone: Variant = tones[int(d["founder"]) % tones.size()]
+			var tone: Variant = tones[int(d["form"]) % 8 % tones.size()]
 			if tone is Array:
 				MushroomLook.dress(node, tone, d["disc"])
 			else:

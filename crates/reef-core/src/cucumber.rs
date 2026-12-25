@@ -283,34 +283,8 @@ impl CucumberState {
             self.ground.refresh(baked, sand, BODY_RADIUS * length_m);
             self.next_id += 1;
             let mut rng = hash_u32(seed as u32 ^ self.next_id.wrapping_mul(0x2c1b_3c6d));
-            let mut body = None;
-            for _ in 0..4000 {
-                rng = hash_u32(rng.wrapping_add(0x9e37_79b9));
-                let cell = rng as usize % sand.len();
-                let heading =
-                    (hash_u32(rng) >> 8) as f32 / (1u32 << 24) as f32 * std::f32::consts::TAU;
-                let head = sand.cell_xz(cell % sand.nx, cell / sand.nx);
-                let n = (length_m / PATH_STEP_M).ceil() as usize + 1;
-                let path: Vec<[f32; 2]> = (0..n)
-                    .map(|i| {
-                        let s = i as f32 * PATH_STEP_M;
-                        [head[0] - s * heading.cos(), head[1] - s * heading.sin()]
-                    })
-                    .collect();
-                let free = |q: [f32; 2]| {
-                    self.ground.fits(sand, q)
-                        && self.cucumbers.iter().all(|c| {
-                            c.path
-                                .iter()
-                                .all(|&o| dist(o, q) > 3.0 * self.ground.radius_m)
-                        })
-                };
-                if path.iter().all(|&q| free(q)) {
-                    body = Some((path, heading));
-                    break;
-                }
-            }
-            let Some((path, heading)) = body else {
+            let n = (length_m / PATH_STEP_M).ceil() as usize + 1;
+            let Some((path, heading)) = self.find_bed(n, sand, &mut rng) else {
                 break;
             };
             let soft = MAKEUP.tissue(soft_c_mol(length_m * 100.0));
@@ -331,6 +305,58 @@ impl CucumberState {
                 peak_g: soft.c as f32 / SOFT_C,
                 rng,
             });
+        }
+    }
+
+    /// Room for a body of `n` points on the open sand, clear of the others, and its heading.
+    fn find_bed(
+        &self,
+        n: usize,
+        sand: &SandSurface,
+        rng: &mut u32,
+    ) -> Option<(Vec<[f32; 2]>, f32)> {
+        (0..4000).find_map(|_| {
+            *rng = hash_u32(rng.wrapping_add(0x9e37_79b9));
+            let cell = *rng as usize % sand.len();
+            let heading =
+                (hash_u32(*rng) >> 8) as f32 / (1u32 << 24) as f32 * std::f32::consts::TAU;
+            let head = sand.cell_xz(cell % sand.nx, cell / sand.nx);
+            let path: Vec<[f32; 2]> = (0..n)
+                .map(|i| {
+                    let s = i as f32 * PATH_STEP_M;
+                    [head[0] - s * heading.cos(), head[1] - s * heading.sin()]
+                })
+                .collect();
+            let free = |q: [f32; 2]| {
+                self.ground.fits(sand, q)
+                    && self.cucumbers.iter().all(|c| {
+                        c.path
+                            .iter()
+                            .all(|&o| dist(o, q) > 3.0 * self.ground.radius_m)
+                    })
+            };
+            path.iter().all(|&q| free(q)).then_some((path, heading))
+        })
+    }
+
+    /// The rocks were moved: one that lies where a rock is now is put on open sand, or taken out if there
+    /// is none long enough.
+    pub(crate) fn rearranged(&mut self, baked: &BakedAquascape, sand: &mut SandSurface) {
+        self.ground = Ground::default();
+        for mut c in std::mem::take(&mut self.cucumbers) {
+            self.ground.refresh(baked, sand, BODY_RADIUS * c.length_m());
+            if !c.path.iter().all(|&q| self.ground.fits(sand, q)) {
+                let Some((path, heading)) = self.find_bed(c.path.len(), sand, &mut c.rng) else {
+                    for m in [c.soft, c.gut, c.rectum] {
+                        self.exported.add(m);
+                    }
+                    empty_gut(&c, sand);
+                    continue;
+                };
+                c.path = path;
+                (c.heading, c.target_heading) = (heading, heading);
+            }
+            self.cucumbers.push(c);
         }
     }
 

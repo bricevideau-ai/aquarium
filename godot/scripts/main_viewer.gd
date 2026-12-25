@@ -19,32 +19,12 @@ extends Node3D
 @onready var flow_vectors_instance: MeshInstance3D = $TankRoot/FlowVectors
 @onready var streamlines_instance: MeshInstance3D = $TankRoot/Streamlines
 @onready var hud_root: CanvasLayer = $HUD
-@onready var status_label: Label = $HUD/Panel/VBox/StatusLabel
-@onready var telem_label: Label = $HUD/Panel/VBox/TelemLabel
-@onready var preset_opt: OptionButton = $HUD/Panel/VBox/Controls/PresetOpt
-@onready var overlay_opt: OptionButton = $HUD/Panel/VBox/Controls/OverlayOpt
-@onready var bed_opt: OptionButton = $HUD/Panel/VBox/Controls/BedOpt
-@onready var flow_slider: HSlider = $HUD/Panel/VBox/Controls/FlowRow/FlowSlider
-@onready var flow_val_label: Label = $HUD/Panel/VBox/Controls/FlowRow/FlowVal
-@onready var feed_slider: HSlider = $HUD/Panel/VBox/Controls/FeedRow/FeedSlider
-@onready var feed_val_label: Label = $HUD/Panel/VBox/Controls/FeedRow/FeedVal
-@onready var trochus_spin: SpinBox = $HUD/Panel/VBox/Controls/CrewRow/TrochusSpin
-@onready var cerith_spin: SpinBox = $HUD/Panel/VBox/Controls/CrewRow/CerithSpin
-@onready var particles_toggle: CheckBox = $HUD/Panel/VBox/Controls/ParticlesToggle
-@onready var flow_toggle: CheckBox = $HUD/Panel/VBox/Controls/FlowVecToggle
-@onready var streamlines_toggle: CheckBox = $HUD/Panel/VBox/Controls/StreamlinesToggle
-@onready var back_glass_toggle: CheckBox = $HUD/Panel/VBox/Controls/BackGlassToggle
-@onready var clean_glass_toggle: CheckBox = $HUD/Panel/VBox/Controls/CleanGlassToggle
-@onready var speed_opt: OptionButton = $HUD/Panel/VBox/Controls/SpeedRow/SpeedOpt
-@onready var hold_midday_toggle: CheckBox = $HUD/Panel/VBox/Controls/HoldMiddayToggle
-@onready var legend_panel: PanelContainer = $HUD/LegendPanel
-@onready var legend_title: Label = $HUD/LegendPanel/VBox/LegendTitle
-@onready var legend_min: Label = $HUD/LegendPanel/VBox/Ticks/MinLbl
-@onready var legend_mid: Label = $HUD/LegendPanel/VBox/Ticks/MidLbl
-@onready var legend_max: Label = $HUD/LegendPanel/VBox/Ticks/MaxLbl
-
 # What lives in the tank
-var _stock: StockPanel
+var _stock: TankStock
+var _ui: ViewerUi
+var _coral_page: CoralPage
+var _coral_tool: CoralTool
+var _rock_tool: RockTool
 var _snails: SnailView
 var _animals: AnimalView
 var _corals: StonyCoralView
@@ -53,7 +33,6 @@ var _seed: int = 42
 # Thin-neck rock cutoffs in mm (simulated neck, drawn neck, full pit depth), as in
 # reef_procgen::RockAttachment. Used by the next build.
 var _rock_attachment_mm := Vector3(8.0, 1.6, 5.0)
-var _rock_neck_spin: SpinBox
 var _running_time: bool = true
 var _screenshot_path: String = ""
 var _frames_until_shot: int = -1
@@ -65,6 +44,15 @@ var _current_light_m: float = 1.0
 var _tank_ready: bool = false
 var _inflight_sim_s: float = 0.0
 var _long_job_label: String = ""
+var _noted := ""
+var _noted_until_ms := 0
+# The left button turns the camera, and picks if the mouse stays where it was pressed
+const CLICK_PX := 5.0
+var _pressed_at := Vector2.ZERO
+# The mouse has moved over the tank since the last frame
+var _hovering := false
+# Where a rock is being dragged to, done once a frame
+var _dragged_to := Vector2.INF
 const MAX_STEPS_PER_JOB: int = 24
 const CHECKPOINT_PATH := "user://tank.reef"
 
@@ -77,10 +65,8 @@ var _reef_shader_mat: ShaderMaterial
 var _pebble_shader_mat: ShaderMaterial
 ## Whether nori was given on the command line
 var _nori_asked := false
-## Days between two scrapings of the back glass, and whether the command line gave them
-var _scrape_spin: SpinBox
+## Whether days between two scrapings of the back glass were given there
 var _scrape_asked := false
-var _nori_spin: SpinBox
 var _bed_shader_mat: ShaderMaterial
 var _water_shader_mat: ShaderMaterial
 var _godray_shader_mat: ShaderMaterial
@@ -95,25 +81,20 @@ var _film := TankFilm.new(self)
 # Wave box amplitude at the end walls (mm); 0 = none
 var _wavebox_mm: float = 0.0
 const WAVEBOX_DEFAULT_MM: float = 4.0
-var _wavebox_toggle: CheckBox
-var _day_label: Label
 var _cut: SectionCut
-var _mixed_toggle: CheckBox
-# Night: held by hand or by the tank's clock; the UV lamp then takes over from the moonlight
-var _night_toggle: CheckBox
-var _uv_toggle: CheckBox
 # The Sargassum: one mesh, bent on the GPU by the live water
 var _plant_instance := MeshInstance3D.new()
 var _plant_mat: ShaderMaterial
 var _plant_sway := PlantSway.new()
 var _plant_revision: int = 0
-var _plant_toggle: CheckBox
 var _light: ReefLight
 var _fog: FogVolume
-var _clock_label: Label
 
 func _ready() -> void:
-	_stock = StockPanel.new(controller, [trochus_spin, cerith_spin] as Array[SpinBox], _on_stock_changed)
+	_stock = TankStock.new(controller)
+	_stock.changed.connect(_on_stock_changed)
+	_ui = ViewerUi.new()
+	hud_root.add_child(_ui)
 	_light = ReefLight.new(sun_light, reef_spot_light, $FillLight,
 		led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D, $WorldEnvironment.environment)
 	_fog = ReefLight.make_haze(water_surface_instance.position.y)
@@ -149,9 +130,9 @@ func live_water() -> WaterMotion:
 	return _water
 
 func _on_stock_changed(group: String, telemetry: String) -> void:
-	telem_label.text = telemetry
+	_ui.telemetry.text = telemetry
 	match group:
-		"snail": _snails.place(_nori_spin.value)
+		"snail": _snails.place(_ui.nori_spin.value)
 		"urchin": _animals.place_urchins()
 		"cucumber": _animals.place_cucumbers()
 		"shrimp": _animals.place_shrimps(0.0, _current_light_m)
@@ -167,6 +148,49 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_H:
 			hud_root.visible = not hud_root.visible
+		elif event.keycode == KEY_ESCAPE:
+			_coral_tool.stop()
+	if not _tank_ready:
+		return
+	if _ui.tab == "Landscape":
+		_lay_rocks(event)
+		return
+	if _ui.tab != "Corals" or _rock_tool.waiting:
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.shift_pressed:
+		if event.pressed:
+			_pressed_at = event.position
+		elif event.position.distance_to(_pressed_at) < CLICK_PX:
+			var ray := _ray(event.position)
+			_coral_tool.click(ray[0], ray[1])
+	elif event is InputEventMouseMotion and event.button_mask == 0:
+		_hovering = true
+
+func _lay_rocks(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if not event.pressed:
+			_rock_tool.let_go()
+		elif not event.shift_pressed:
+			_pressed_at = event.position
+			var ray := _ray(event.position)
+			if _rock_tool.press(ray[0], ray[1]):
+				orbit_camera.let_go()
+	elif event is InputEventMouseMotion and _rock_tool.holding():
+		if _rock_tool.dragging or event.position.distance_to(_pressed_at) > CLICK_PX:
+			_dragged_to = event.position
+
+## Ray into the tank under a point of the screen: from where, and which way. Of a reef that is cut
+## open it starts at the cut.
+func _ray(at: Vector2) -> Array[Vector3]:
+	var from := orbit_camera.project_ray_origin(at)
+	var dir := orbit_camera.project_ray_normal(at)
+	if _cut.active():
+		var p := _cut.plane()
+		var axis := 2 if p["along_x"] else 0
+		var beyond: float = (from[axis] - float(p["pos"])) * float(p["sign"])
+		if beyond > 0.0 and dir[axis] * float(p["sign"]) < 0.0:
+			from += dir * (beyond / absf(dir[axis]))
+	return [from, dir]
 
 func _parse_cmdline_args() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -182,16 +206,15 @@ func _parse_cmdline_args() -> void:
 			"--flow":
 				if i + 1 < args.size():
 					var v := float(args[i + 1])
-					flow_slider.value = v
-					flow_val_label.text = "%d L/h" % int(v)
+					_ui.flow_slider.value = v
 					i += 1
 			"--overlay":
 				if i + 1 < args.size():
-					overlay_opt.select(int(args[i + 1]))
+					_ui.overlay_opt.select(int(args[i + 1]))
 					i += 1
 			"--bed":
 				if i + 1 < args.size():
-					bed_opt.select(int(args[i + 1]))
+					_ui.bed_opt.select(int(args[i + 1]))
 					i += 1
 			"--cut":
 				# --cut side,depth: cut the reef open from front/back/left/right, depth 0-1
@@ -201,21 +224,28 @@ func _parse_cmdline_args() -> void:
 					i += 1
 			"--preset":
 				if i + 1 < args.size():
-					preset_opt.select(int(args[i + 1]))
+					_ui.preset_opt.select(int(args[i + 1]))
 					i += 1
 			"--days":
 				if i + 1 < args.size():
 					_init_fast_forward_days = float(args[i + 1])
 					i += 1
 			"--hide-flow":
-				flow_toggle.button_pressed = false
-				streamlines_toggle.button_pressed = false
+				_ui.flow_toggle.button_pressed = false
+				_ui.streamlines_toggle.button_pressed = false
 			"--show-flow":
-				flow_toggle.button_pressed = true
-				streamlines_toggle.button_pressed = true
+				_ui.flow_toggle.button_pressed = true
+				_ui.streamlines_toggle.button_pressed = true
 			"--load":
 				if i + 1 < args.size():
 					_init_load_path = args[i + 1]
+					i += 1
+			"--tab":
+				# Panel to open: landscape, corals, animals, care or measure
+				if i + 1 < args.size():
+					var tab := args[i + 1].capitalize()
+					if tab in ViewerUi.TABS:
+						_ui.show_tab(tab)
 					i += 1
 			"--hide-hud":
 				hud_root.visible = false
@@ -239,7 +269,7 @@ func _parse_cmdline_args() -> void:
 				# Wave box amplitude at the end walls in mm (single wave along the length)
 				if i + 1 < args.size():
 					_wavebox_mm = float(args[i + 1])
-					_wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
+					_ui.wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
 					i += 1
 			"--water-warmup":
 				# Seconds of live water to run before a screenshot
@@ -249,13 +279,12 @@ func _parse_cmdline_args() -> void:
 			"--feed":
 				if i + 1 < args.size():
 					var f := float(args[i + 1])
-					feed_slider.value = f
-					feed_val_label.text = "%.2f g/d" % f
+					_ui.feed_slider.value = f
 					i += 1
 			"--rock-neck":
 				# Cut rock lobes held by necks thinner than this (mm, 2-20)
 				if i + 1 < args.size():
-					_rock_neck_spin.value = float(args[i + 1])
+					_ui.rock_neck_spin.value = float(args[i + 1])
 					i += 1
 			"--rock-visual-neck":
 				# The same cut on the drawn, eroded rock (mm, 1.6-20)
@@ -268,22 +297,22 @@ func _parse_cmdline_args() -> void:
 					_rock_attachment_mm.z = float(args[i + 1])
 					i += 1
 			"--no-sargassum":
-				_plant_toggle.set_pressed_no_signal(false)
+				_ui.plant_toggle.set_pressed_no_signal(false)
 			"--night":
-				_night_toggle.set_pressed_no_signal(true)
+				_ui.night_toggle.set_pressed_no_signal(true)
 			"--uv":
 				# The UV lamp instead of moonlight at night
-				_uv_toggle.set_pressed_no_signal(true)
+				_ui.uv_toggle.set_pressed_no_signal(true)
 			"--zoanthus-mixed":
-				_mixed_toggle.set_pressed_no_signal(true)
+				_ui.mixed_toggle.set_pressed_no_signal(true)
 			"--nori":
 				if i + 1 < args.size():
-					_nori_spin.set_value_no_signal(float(args[i + 1]))
+					_ui.nori_spin.set_value_no_signal(float(args[i + 1]))
 					_nori_asked = true
 					i += 1
 			"--scrape-glass":
 				if i + 1 < args.size():
-					_scrape_spin.set_value_no_signal(float(args[i + 1]))
+					_ui.scrape_spin.set_value_no_signal(float(args[i + 1]))
 					_scrape_asked = true
 					i += 1
 			_:
@@ -358,225 +387,182 @@ func _setup_particles_multimesh() -> void:
 	particles_multimesh.multimesh = mm
 
 func _setup_ui() -> void:
-	_wavebox_toggle = CheckBox.new()
-	_wavebox_toggle.text = "Wave Box (standing wave, %.0f mm)" % WAVEBOX_DEFAULT_MM
-	_wavebox_toggle.tooltip_text = "A pump rocking the water at the tank's sloshing period (~1 s)"
-	clean_glass_toggle.add_sibling(_wavebox_toggle)
-	_wavebox_toggle.toggled.connect(func(b):
+	_ui.wavebox_toggle.text = "Wave box (standing wave, %.0f mm)" % WAVEBOX_DEFAULT_MM
+	_ui.wavebox_toggle.toggled.connect(func(b):
 		_wavebox_mm = WAVEBOX_DEFAULT_MM if b else 0.0
 		_apply_wavebox()
 		if _tank_ready:
 			_refresh_meshes())
-	_plant_toggle = CheckBox.new()
-	_plant_toggle.text = "Sargassum (macroalga)"
-	_plant_toggle.tooltip_text = "A brown reef seaweed growing to the surface on the tank's nutrients.\nUnticking takes the plant out with all it has stored; ticking puts in a young one."
-	_plant_toggle.button_pressed = true
-	clean_glass_toggle.add_sibling(_plant_toggle)
-	_plant_toggle.toggled.connect(func(b):
-		telem_label.text = controller.set_sargassum(b)
+	_ui.plant_toggle.toggled.connect(func(b):
+		_ui.telemetry.text = controller.set_sargassum(b)
 		if _tank_ready:
 			_refresh_plant())
-	_setup_nori_field()
-	_setup_scraping()
-	_setup_mixed_toggle()
-	_setup_night_toggles()
-	_setup_rock_neck_row()
-	_setup_day_counter()
-	_cut = SectionCut.new(controller, bed_opt, _reef_shader_mat, _bed_shader_mat, _fog)
+	_ui.nori_spin.value_changed.connect(func(v): controller.set_daily_nori_grams(v))
+	_ui.scrape_spin.value_changed.connect(func(v): controller.set_scrape_back_glass_days(v))
+	_ui.mixed_toggle.toggled.connect(func(on): controller.set_zoanthus_mixed(on))
+	_ui.rock_neck_spin.value = _rock_attachment_mm.x
+	_ui.rock_neck_spin.value_changed.connect(func(v): _rock_attachment_mm.x = v)
+	_cut = SectionCut.new(controller, _ui.bed_opt, _reef_shader_mat, _bed_shader_mat, _fog)
 	$TankRoot.add_child(_cut)
-	preset_opt.add_item("Central Bommie", 0)
-	preset_opt.add_item("Twin Island Canyon", 1)
-	preset_opt.add_item("Reef Slope Ledge", 2)
+	_setup_corals()
+	_setup_rocks()
+	_ui.pages["Animals"].add_child(AnimalPage.new(_stock))
+	_ui.tab_changed.connect(func(tab):
+		if tab != "Corals":
+			_coral_page.pick(-1)
+			_coral_tool.leave()
+		if tab == "Landscape":
+			_rock_tool.open()
+		else:
+			_rock_tool.close())
 
-	for view: Array in OverlayLegend.SURFACE:
-		overlay_opt.add_item(view[0])
-	for view: Array in OverlayLegend.SAND:
-		bed_opt.add_item(view[0])
-
-	speed_opt.add_item("Paused (0x)", 0)
-	speed_opt.add_item("1x Real Time (Default)", 1)
-	speed_opt.add_item("1 min / sec (60x)", 2)
-	speed_opt.add_item("1 hr / sec (Diurnal)", 3)
-	speed_opt.add_item("1 day / sec (Time-Lapse)", 4)
-	speed_opt.select(1)
-
-	flow_slider.value = 800.0
-	flow_val_label.text = "800 L/h"
-	flow_slider.value_changed.connect(func(v): flow_val_label.text = "%d L/h" % int(v))
-	flow_slider.drag_ended.connect(func(changed):
+	_ui.flow_slider.drag_ended.connect(func(changed):
 		if changed:
-			_update_pump_flow()
-	)
-	feed_slider.value = 0.04
-	feed_val_label.text = "0.04 g/d"
-	feed_slider.value_changed.connect(func(v):
-		feed_val_label.text = "%.2f g/d" % v
-		telem_label.text = controller.set_daily_feed_grams(float(v))
-	)
-	preset_opt.item_selected.connect(func(_i): _rebuild_tank())
-	overlay_opt.item_selected.connect(func(_i): _refresh_meshes())
-	bed_opt.item_selected.connect(func(_i): _refresh_meshes())
-	back_glass_toggle.toggled.connect(func(_b): _refresh_meshes())
-	clean_glass_toggle.toggled.connect(func(b):
+			_update_pump_flow())
+	_ui.feed_slider.value_changed.connect(func(v):
+		_ui.telemetry.text = controller.set_daily_feed_grams(float(v)))
+	_ui.feed_pinch_btn.pressed.connect(func(): _ui.telemetry.text = controller.feed_pinch(0.10))
+	_ui.rebuild_btn.pressed.connect(_new_tank)
+	_ui.reseed_btn.pressed.connect(func():
+		_seed += 1
+		_new_tank())
+	_ui.days_asked.connect(func(days): _long_job_label = controller.request_days(days))
+	_ui.save_asked.connect(_save)
+	_ui.load_asked.connect(_load)
+	_ui.export_btn.pressed.connect(func(): _note(controller.export_vtk("outputs/godot_export")))
+	_ui.overlay_opt.item_selected.connect(func(_i): _refresh_meshes())
+	_ui.bed_opt.item_selected.connect(func(_i): _refresh_meshes())
+	_ui.back_glass_toggle.toggled.connect(func(_b): _refresh_meshes())
+	_ui.clean_glass_toggle.toggled.connect(func(b):
 		controller.set_clean_all_glass(b)
-		_refresh_meshes()
-	)
-	speed_opt.item_selected.connect(func(idx):
+		_refresh_meshes())
+	_ui.speed_opt.item_selected.connect(func(idx):
 		_sim_accum_s = 0.0
-		# Auto-enable steady midday light on 1 day/sec time-lapse to avoid flashing strobe
+		# Steady midday light when a day passes in a second, or it flashes
 		if idx == 4:
-			hold_midday_toggle.button_pressed = true
-	)
-	hold_midday_toggle.toggled.connect(func(b):
+			_ui.hold_midday_toggle.button_pressed = true)
+	_ui.hold_midday_toggle.toggled.connect(func(b):
 		if b:
-			_night_toggle.set_pressed_no_signal(false)
+			_ui.night_toggle.set_pressed_no_signal(false)
 		_apply_lighting(1.0))
-	particles_toggle.toggled.connect(func(b): particles_multimesh.visible = b and _snow == null)
-	flow_toggle.toggled.connect(func(b): flow_vectors_instance.visible = b)
-	streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
+	_ui.night_toggle.toggled.connect(func(b):
+		if b:
+			_ui.hold_midday_toggle.set_pressed_no_signal(false)
+		_apply_lighting(1.0))
+	_ui.uv_toggle.toggled.connect(func(_b): _apply_lighting(1.0))
+	_ui.particles_toggle.toggled.connect(func(b): particles_multimesh.visible = b and _snow == null)
+	_ui.flow_toggle.toggled.connect(func(b): flow_vectors_instance.visible = b)
+	_ui.streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
 
-## Age of the tank on screen, in the top right corner: days since it was started and its clock.
-func _setup_day_counter() -> void:
-	var panel := PanelContainer.new()
-	panel.name = "DayCounter"
-	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 10)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	panel.custom_minimum_size.x = 130.0
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", -4)
-	panel.add_child(box)
-	_day_label = Label.new()
-	_day_label.add_theme_font_size_override("font_size", 30)
-	_clock_label = Label.new()
-	_clock_label.add_theme_font_size_override("font_size", 16)
-	for l: Label in [_day_label, _clock_label]:
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		box.add_child(l)
-	hud_root.add_child(panel)
-	_update_day_counter()
+func _setup_corals() -> void:
+	_coral_page = CoralPage.new(_stock, _ui.mixed_toggle)
+	var page: VBoxContainer = _ui.pages["Corals"]
+	page.add_child(_coral_page)
+	page.add_child(HSeparator.new())
+	page.add_child(_ui.plant_toggle)
+	_coral_tool = CoralTool.new(controller, _stock)
+	$TankRoot.add_child(_coral_tool)
+	_ui.add_card(_coral_tool.card())
+	_coral_page.picked.connect(func(entry, form): _coral_tool.pick(entry, form))
+	_coral_tool.dropped.connect(func(): _coral_page.pick(-1))
+	_coral_tool.like_asked.connect(func(entry, form): _coral_page.pick(entry, form))
+	_coral_tool.rearranged.connect(func():
+		_corals.refresh()
+		_mats.refresh()
+		_stock.count_again())
 
-func _update_day_counter() -> void:
-	if not _tank_ready:
-		_day_label.text = "Day –"
-		_clock_label.text = "--:--"
-		return
-	var clock: Vector2 = controller.get_tank_clock()
-	_day_label.text = "Day %d" % int(clock.x + 1e-4)
-	var minutes := int(clock.y * 60.0 + 0.01) % 1440
-	_clock_label.text = "%02d:%02d" % [minutes / 60, minutes % 60]
+func _setup_rocks() -> void:
+	_rock_tool = RockTool.new(controller, _stock, _coral_page, orbit_camera, _reef_shader_mat)
+	$TankRoot.add_child(_rock_tool)
+	_rock_tool.new_tank_box = _ui.new_tank_box
+	_ui.rocks_box.add_child(_rock_tool.page())
+	_ui.add_card(_rock_tool.card())
+	_ui.add_bar(_rock_tool.bar())
+	_rock_tool.shown.connect(func(on):
+		for view: Node3D in [_snails, trochus_multimesh, cerith_multimesh, _animals, _corals, _mats, _plant_instance]:
+			view.visible = not on
+		if _tank_ready:
+			if on and _ui.overlay_opt.selected != 0:
+				# The draft holds no measurements
+				_ui.overlay_opt.select(0)
+				_refresh_meshes()
+			else:
+				_build_surface())
+	_rock_tool.asked.connect(func(new_tank):
+		if new_tank:
+			_stock.leave_corals_out()
+			_rebuild_tank(true)
+		else:
+			_long_job_label = controller.draft_put_in()
+		_rock_tool.wait())
 
-func _setup_rock_neck_row() -> void:
-	var tip := "Rock lobes held by necks thinner than this are cut away.\nRaise it if a lobe seems to float, then press Rebuild (starts a new tank)."
-	var row := HBoxContainer.new()
-	row.tooltip_text = tip
-	var lbl := Label.new()
-	lbl.text = "Cut rock necks under:"
-	row.add_child(lbl)
-	_rock_neck_spin = SpinBox.new()
-	_rock_neck_spin.min_value = 2.0
-	_rock_neck_spin.max_value = 20.0
-	_rock_neck_spin.step = 0.1
-	_rock_neck_spin.custom_arrow_step = 0.5
-	_rock_neck_spin.suffix = "mm"
-	_rock_neck_spin.custom_minimum_size.x = 120.0
-	_rock_neck_spin.value = _rock_attachment_mm.x
-	_rock_neck_spin.tooltip_text = tip
-	_rock_neck_spin.value_changed.connect(func(v): _rock_attachment_mm.x = v)
-	row.add_child(_rock_neck_spin)
-	var hint := Label.new()
-	hint.text = "(on Rebuild)"
-	row.add_child(hint)
-	preset_opt.add_sibling(row)
+## Show what is going on, or else what the mouse does, and the time in the tank.
+func _show_status() -> void:
+	if _long_job_label != "" and controller.is_busy():
+		var done := int(controller.get_progress() * 100.0)
+		_ui.say(_long_job_label if done == 0 else "%s %d%%" % [_long_job_label, done])
+	elif Time.get_ticks_msec() < _noted_until_ms:
+		_ui.say(_noted)
+	else:
+		var hints := {"Corals": _coral_tool, "Landscape": _rock_tool}
+		_ui.say(hints[_ui.tab].hint() if _tank_ready and hints.has(_ui.tab) else "")
+	var clock: Vector2 = controller.get_tank_clock() if _tank_ready else Vector2(-1.0, 0.0)
+	_ui.show_clock(clock.x, clock.y)
+
+## Say something for a few seconds.
+func _note(text: String) -> void:
+	_noted = text
+	_noted_until_ms = Time.get_ticks_msec() + 6000
 
 func _update_pump_flow() -> void:
 	# Re-solves LBM+Darcy flow on the simulation thread, preserving biology & chemistry
-	_long_job_label = controller.update_pump_flow(float(flow_slider.value))
-	status_label.text = _long_job_label
+	_long_job_label = controller.update_pump_flow(float(_ui.flow_slider.value))
 
-## Night on demand, and the lamp that lights it.
-func _setup_night_toggles() -> void:
-	_uv_toggle = CheckBox.new()
-	_uv_toggle.text = "UV light at night (fluorescence)"
-	_uv_toggle.tooltip_text = "A dim violet lamp after dark: corals glow green and cyan, coralline algae orange-red.\nOnly for looking: it does not feed or harm anything."
-	_uv_toggle.toggled.connect(func(_b): _apply_lighting(1.0))
-	_night_toggle = CheckBox.new()
-	_night_toggle.text = "Hold night"
-	_night_toggle.tooltip_text = "Show the tank as at night whatever its clock says. The simulation keeps its own day."
-	var row := HBoxContainer.new()
-	row.add_child(_night_toggle)
-	row.add_child(_uv_toggle)
-	hold_midday_toggle.add_sibling(row)
-	_night_toggle.toggled.connect(func(b):
-		if b:
-			hold_midday_toggle.set_pressed_no_signal(false)
-		_apply_lighting(1.0))
+func _new_tank() -> void:
+	if _rock_tool.active:
+		_rock_tool.drop()
+	_stock.leave_corals_out()
+	_rebuild_tank()
 
-## How often the back glass is scraped.
-func _setup_scraping() -> void:
-	var row := HBoxContainer.new()
-	row.add_child(StockPanel.hint_label("Scrape back glass, days", "Takes coralline and algae off the back glass every so many days, 0 for never.\nWhat comes off falls on the sand."))
-	_scrape_spin = SpinBox.new()
-	_scrape_spin.max_value = 365.0
-	_scrape_spin.step = 1.0
-	_scrape_spin.value_changed.connect(func(v): controller.set_scrape_back_glass_days(v))
-	row.add_child(_scrape_spin)
-	clean_glass_toggle.add_sibling(row)
-
-func _setup_nori_field() -> void:
-	var nori_row := HBoxContainer.new()
-	nori_row.add_child(StockPanel.hint_label("Nori g/day", "Dried seaweed held on top of the rock for the grazing snails.\nWhat they leave is taken out the next day."))
-	_nori_spin = SpinBox.new()
-	_nori_spin.max_value = 1.0
-	_nori_spin.step = 0.01
-	_nori_spin.value_changed.connect(func(v): controller.set_daily_nori_grams(v))
-	nori_row.add_child(_nori_spin)
-	_stock.rows["snail"].add_sibling(nori_row)
-
-func _setup_mixed_toggle() -> void:
-	_mixed_toggle = CheckBox.new()
-	_mixed_toggle.text = "mixed"
-	_mixed_toggle.tooltip_text = "Zoanthus put in from now on as single polyps of different colours, sprinkled over one place,\nthat grow into each other. Otherwise each piece is of one colour form."
-	_mixed_toggle.toggled.connect(func(on): controller.set_zoanthus_mixed(on))
-	_stock.rows["mat"].add_child(_mixed_toggle)
-
-func _rebuild_tank() -> void:
+## `with_draft`: with the rocks that were laid by hand.
+func _rebuild_tank(with_draft := false) -> void:
 	# Baking aquascape, LBM+Darcy flow and 5-band PAR run on the simulation thread;
 	# _on_tank_ready() finishes the scene when poll_sim() reports "built".
 	_tank_ready = false
 	_sim_accum_s = 0.0
 	_long_job_label = controller.build_tank(
-		preset_opt.selected,
+		_ui.preset_opt.selected,
 		_seed,
-		float(flow_slider.value),
-		clean_glass_toggle.button_pressed,
-		_rock_attachment_mm
+		float(_ui.flow_slider.value),
+		_ui.clean_glass_toggle.button_pressed,
+		_rock_attachment_mm,
+		with_draft
 	)
-	status_label.text = _long_job_label
 	# Queued behind the build, so they apply to the new tank
-	controller.set_daily_feed_grams(float(feed_slider.value))
-	controller.set_daily_nori_grams(_nori_spin.value)
-	controller.set_scrape_back_glass_days(_scrape_spin.value)
-	controller.set_zoanthus_mixed(_mixed_toggle.button_pressed)
+	controller.set_daily_feed_grams(float(_ui.feed_slider.value))
+	controller.set_daily_nori_grams(_ui.nori_spin.value)
+	controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
+	controller.set_zoanthus_mixed(_ui.mixed_toggle.button_pressed)
 	_stock.stock_all()
-	if not _plant_toggle.button_pressed:
+	if not _ui.plant_toggle.button_pressed:
 		controller.set_sargassum(false)
 
 func _on_tank_ready() -> void:
 	_tank_ready = true
 	_plant_sway.set_rock(controller.rock_distance_grid())
 	_plant_revision = -1
-	status_label.text = controller.get_summary()
-	telem_label.text = controller.get_telemetry()
-	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_opt.selected != 0)
+	_ui.summary.text = controller.get_summary()
+	_ui.telemetry.text = controller.get_telemetry()
+	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, _ui.bed_opt.selected != 0)
 	if _stock.asked("mat"):
-		controller.set_zoanthus_mixed(_mixed_toggle.button_pressed)
+		controller.set_zoanthus_mixed(_ui.mixed_toggle.button_pressed)
 	_stock.stock_asked()
 	if _nori_asked:
 		_nori_asked = false
-		controller.set_daily_nori_grams(_nori_spin.value)
+		controller.set_daily_nori_grams(_ui.nori_spin.value)
 	if _scrape_asked:
 		_scrape_asked = false
-		controller.set_scrape_back_glass_days(_scrape_spin.value)
+		controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
 	_snails.build()
 	_animals.build()
 	_corals.forget()
@@ -605,8 +591,8 @@ func _apply_wavebox() -> void:
 	if _water != null:
 		_water.set_wave(wave)
 	if not wave.is_empty():
-		status_label.text = "Wave box: %.1f mm standing wave, period %.2f s" % [
-			float(wave["amplitude_m"]) * 1000.0, float(wave["period_s"])]
+		_note("Wave box: %.1f mm standing wave, period %.2f s" % [
+			float(wave["amplitude_m"]) * 1000.0, float(wave["period_s"])])
 
 func _setup_water_motion() -> void:
 	WaterMotion.set_placeholder_globals()
@@ -662,8 +648,8 @@ func _setup_marine_snow() -> void:
 		_snow.process_material = pm
 		_snow.draw_pass_1 = particles_multimesh.multimesh.mesh
 		$TankRoot.add_child(_snow)
-		particles_toggle.toggled.connect(func(b): _snow.visible = b)
-	_snow.visible = particles_toggle.button_pressed
+		_ui.particles_toggle.toggled.connect(func(b): _snow.visible = b)
+	_snow.visible = _ui.particles_toggle.button_pressed
 	_snow.restart()
 	particles_multimesh.visible = false
 
@@ -679,25 +665,23 @@ func _sync_controls_to_tank() -> void:
 	var s: Dictionary = controller.get_tank_settings()
 	if s.is_empty():
 		return
-	feed_slider.set_value_no_signal(float(s["feed_g_per_day"]))
-	feed_val_label.text = "%.2f g/d" % float(s["feed_g_per_day"])
-	flow_slider.set_value_no_signal(float(s["flow_lph"]))
-	flow_val_label.text = "%d L/h" % int(s["flow_lph"])
-	_stock.show_counts()
+	_ui.feed_slider.set_value_no_signal(float(s["feed_g_per_day"]))
+	_ui.flow_slider.set_value_no_signal(float(s["flow_lph"]))
+	_stock.count_again()
 	if not _nori_asked:
-		_nori_spin.set_value_no_signal(float(s.get("nori_g_per_day", 0.0)))
+		_ui.nori_spin.set_value_no_signal(float(s.get("nori_g_per_day", 0.0)))
 	if not _scrape_asked:
-		_scrape_spin.set_value_no_signal(float(s.get("scrape_back_glass_days", 0.0)))
+		_ui.scrape_spin.set_value_no_signal(float(s.get("scrape_back_glass_days", 0.0)))
 	if not _stock.asked("mat"):
-		_mixed_toggle.set_pressed_no_signal(bool(s.get("zoanthus_mixed", false)))
-	clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
-	_plant_toggle.set_pressed_no_signal(bool(s.get("sargassum", false)))
+		_ui.mixed_toggle.set_pressed_no_signal(bool(s.get("zoanthus_mixed", false)))
+	_ui.clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
+	_ui.plant_toggle.set_pressed_no_signal(bool(s.get("sargassum", false)))
 	_wavebox_mm = float(s.get("wavebox_mm", 0.0))
-	_wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
-	preset_opt.select(int(s["preset"]))
+	_ui.wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
+	_ui.preset_opt.select(int(s["preset"]))
 	_seed = int(s["seed"])
 	_rock_attachment_mm = s["rock_attachment_mm"]
-	_rock_neck_spin.set_value_no_signal(_rock_attachment_mm.x)
+	_ui.rock_neck_spin.set_value_no_signal(_rock_attachment_mm.x)
 
 ## Pick up finished simulation-thread jobs (called every frame).
 func _poll_sim() -> void:
@@ -707,14 +691,21 @@ func _poll_sim() -> void:
 			break
 		if ev.begins_with("error"):
 			_long_job_label = ""
-			status_label.text = ev
+			_note(ev)
+			_rock_tool.finish()
 			continue
 		match ev:
 			"built":
 				_long_job_label = ""
+				_rock_tool.finish()
+				_on_tank_ready()
+			"rearranged":
+				_long_job_label = ""
+				_rock_tool.finish()
 				_on_tank_ready()
 			"loaded":
 				_long_job_label = ""
+				_rock_tool.finish()
 				_sync_controls_to_tank()
 				_on_tank_ready()
 				if _init_fast_forward_days > 0.0:
@@ -722,23 +713,23 @@ func _poll_sim() -> void:
 					_init_fast_forward_days = 0.0
 			"flow":
 				_long_job_label = ""
-				status_label.text = controller.get_summary()
-				telem_label.text = controller.get_telemetry()
+				_ui.summary.text = controller.get_summary()
+				_ui.telemetry.text = controller.get_telemetry()
 				_refresh_meshes()
 				_start_water_motion()
 			"days":
 				_long_job_label = ""
-				status_label.text = controller.get_summary()
-				telem_label.text = controller.get_telemetry()
+				_ui.summary.text = controller.get_summary()
+				_ui.telemetry.text = controller.get_telemetry()
 				_refresh_meshes()
 			"visual":
 				# Fine eroded rock surface finished meshing on its helper thread
 				_refresh_meshes()
 			"saved":
 				_long_job_label = ""
-				status_label.text = "Saved checkpoint to %s" % ProjectSettings.globalize_path(CHECKPOINT_PATH)
+				_note("Saved to %s" % ProjectSettings.globalize_path(CHECKPOINT_PATH))
 			"advanced":
-				telem_label.text = controller.get_telemetry()
+				_ui.telemetry.text = controller.get_telemetry()
 				_animals.place_cucumbers()
 				_sim_since_mesh_refresh_s += _inflight_sim_s
 				_inflight_sim_s = 0.0
@@ -746,13 +737,11 @@ func _poll_sim() -> void:
 				if _sim_since_mesh_refresh_s >= 900.0:
 					_sim_since_mesh_refresh_s = 0.0
 					_refresh_meshes()
-	if _long_job_label != "" and controller.is_busy():
-		status_label.text = "%s %d%%" % [_long_job_label, int(controller.get_progress() * 100.0)]
 
 func _apply_lighting(blend: float) -> void:
 	var target := _target_light_multiplier()
 	_current_light_m = lerpf(_current_light_m, target, clampf(blend, 0.0, 1.0))
-	var surf_is_overlay := overlay_opt.selected != 0
+	var surf_is_overlay := _ui.overlay_opt.selected != 0
 	var lm := _current_light_m
 	_reef_shader_mat.set_shader_parameter("light_intensity", lm)
 	_pebble_shader_mat.set_shader_parameter("light_intensity", lm)
@@ -763,19 +752,19 @@ func _apply_lighting(blend: float) -> void:
 	_animals.light(lm)
 	_corals.light(lm)
 	_mats.light(lm)
-	_light.shine(lm, _uv_toggle.button_pressed)
+	_light.shine(lm, _ui.uv_toggle.button_pressed)
 
 func _target_light_multiplier() -> float:
-	if _night_toggle.button_pressed:
+	if _ui.night_toggle.button_pressed:
 		return ReefLight.NIGHT
-	if _screenshot_path != "" or hold_midday_toggle.button_pressed:
+	if _screenshot_path != "" or _ui.hold_midday_toggle.button_pressed:
 		return 1.0
 	# Map photoperiod (0.003 night .. 1.0 midday) with gentle moonlight floor so reef stays legible
 	return clampf(controller.get_light_multiplier(), ReefLight.NIGHT, 1.0)
 
 func _refresh_meshes() -> void:
-	var surf_is_overlay := overlay_opt.selected != 0
-	var bed_is_overlay := bed_opt.selected != 0
+	var surf_is_overlay := _ui.overlay_opt.selected != 0
+	var bed_is_overlay := _ui.bed_opt.selected != 0
 	_reef_shader_mat.set_shader_parameter("overlay_mode", surf_is_overlay)
 	_bed_shader_mat.set_shader_parameter("overlay_mode", bed_is_overlay)
 
@@ -789,8 +778,8 @@ func _refresh_meshes() -> void:
 	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films); the
 	# grains against the glass are left out when the cutaway shows data
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_is_overlay)
-	_snails.place(_nori_spin.value)
-	_stock.show_snails()
+	_snails.place(_ui.nori_spin.value)
+	_stock.count_again()
 
 	_animals.place_urchins()
 	_animals.place_cucumbers()
@@ -798,33 +787,28 @@ func _refresh_meshes() -> void:
 	_reef_shader_mat.set_shader_parameter(
 		"grazed_glass", ImageTexture.create_from_image(trail) if trail != null else null)
 
-	surface_mesh_instance.mesh = controller.build_surface_mesh(
-		overlay_opt.selected,
-		back_glass_toggle.button_pressed,
-		bed_is_overlay
-	)
-	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(bed_opt.selected)
-	_cut.refresh(bed_opt.selected)
+	_build_surface()
+	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(_ui.bed_opt.selected)
+	_cut.refresh(_ui.bed_opt.selected)
 	_refresh_plant()
 	_corals.refresh()
 	_mats.refresh()
+	_coral_tool.refresh()
 	flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(4)
-	flow_vectors_instance.visible = flow_toggle.button_pressed
+	flow_vectors_instance.visible = _ui.flow_toggle.button_pressed
 	streamlines_instance.mesh = controller.build_streamlines_mesh()
-	streamlines_instance.visible = streamlines_toggle.button_pressed
-	particles_multimesh.visible = particles_toggle.button_pressed and _snow == null
+	streamlines_instance.visible = _ui.streamlines_toggle.button_pressed
+	particles_multimesh.visible = _ui.particles_toggle.button_pressed and _snow == null
 	_update_legend()
 
+func _build_surface() -> void:
+	surface_mesh_instance.mesh = controller.build_surface_mesh(
+		_ui.overlay_opt.selected, _ui.back_glass_toggle.button_pressed, _ui.bed_opt.selected != 0)
+
 func _update_legend() -> void:
-	var legend := OverlayLegend.pick(overlay_opt.selected, bed_opt.selected,
-		streamlines_toggle.button_pressed or flow_toggle.button_pressed, _cut.active())
-	legend_panel.visible = not legend.is_empty()
-	if legend.is_empty():
-		return
-	legend_title.text = legend[1]
-	legend_min.text = legend[2]
-	legend_mid.text = legend[3]
-	legend_max.text = legend[4]
+	var legend := OverlayLegend.pick(_ui.overlay_opt.selected, _ui.bed_opt.selected,
+		_ui.streamlines_toggle.button_pressed or _ui.flow_toggle.button_pressed, _cut.active())
+	_ui.show_legend(legend)
 
 func _update_particles(delta: float) -> void:
 	if not particles_multimesh.visible or particles_multimesh.multimesh == null:
@@ -842,11 +826,21 @@ func _update_particles(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_poll_sim()
-	_update_day_counter()
+	_show_status()
 	if not _tank_ready:
 		return
+	if _ui.tab == "Landscape":
+		if _dragged_to != Vector2.INF:
+			var to := _ray(_dragged_to)
+			_dragged_to = Vector2.INF
+			_rock_tool.drag(to[0], to[1])
+		_rock_tool.work()
+	if _hovering and _ui.tab == "Corals":
+		_hovering = false
+		var ray := _ray(get_viewport().get_mouse_position())
+		_coral_tool.hover(ray[0], ray[1])
 	if _cut.dirty:
-		_cut.refresh(bed_opt.selected)
+		_cut.refresh(_ui.bed_opt.selected)
 		_update_legend()
 	_animals.place_shrimps(delta, _current_light_m)
 	_animals.place_fishes(delta)
@@ -854,9 +848,9 @@ func _process(delta: float) -> void:
 	if _water != null and _frames_until_shot < 0:
 		_water.advance(delta)
 	_update_particles(delta)
-	if _running_time and speed_opt.selected != 0:
+	if _running_time and _ui.speed_opt.selected != 0:
 		controller.advance_snails(delta)
-		_snails.place(_nori_spin.value)
+		_snails.place(_ui.nori_spin.value)
 		_animals.place_urchins()
 	if _frames_until_shot > 0:
 		# Wait for queued fast-forwarding and the fine rock mesh before counting down
@@ -869,7 +863,7 @@ func _process(delta: float) -> void:
 			get_tree().quit()
 		return
 	if _running_time:
-		var idx := clampi(speed_opt.selected, 0, SPEED_RATES.size() - 1)
+		var idx := clampi(_ui.speed_opt.selected, 0, SPEED_RATES.size() - 1)
 		var rate := SPEED_RATES[idx]
 		var quantum := SPEED_QUANTA[idx]
 		if rate > 0.0 and quantum > 0.0:
@@ -883,35 +877,13 @@ func _process(delta: float) -> void:
 		# Smoothly update LED, directional light, water, caustics & god-rays every frame (no jerky jumps!)
 		_apply_lighting(minf(delta * 8.0, 1.0))
 
-func _on_feed_pinch_pressed() -> void:
-	telem_label.text = controller.feed_pinch(0.10)
-
-func _on_step7d_pressed() -> void:
-	_long_job_label = controller.request_days(7.0)
-
-func _on_step30d_pressed() -> void:
-	_long_job_label = controller.request_days(30.0)
-
-func _on_step90d_pressed() -> void:
-	_long_job_label = controller.request_days(90.0)
-
-func _on_save_pressed() -> void:
+func _save() -> void:
 	_long_job_label = controller.save_checkpoint(ProjectSettings.globalize_path(CHECKPOINT_PATH))
 
-func _on_load_pressed() -> void:
+func _load() -> void:
 	if not FileAccess.file_exists(CHECKPOINT_PATH):
-		status_label.text = "No saved checkpoint yet (%s)" % ProjectSettings.globalize_path(CHECKPOINT_PATH)
+		_note("Nothing saved yet (%s)" % ProjectSettings.globalize_path(CHECKPOINT_PATH))
 		return
 	_tank_ready = false
 	_sim_accum_s = 0.0
 	_long_job_label = controller.load_checkpoint(ProjectSettings.globalize_path(CHECKPOINT_PATH))
-
-func _on_rebuild_pressed() -> void:
-	_rebuild_tank()
-
-func _on_reseed_pressed() -> void:
-	_seed += 1
-	_rebuild_tank()
-
-func _on_export_vtk_pressed() -> void:
-	status_label.text = controller.export_vtk("outputs/godot_export")

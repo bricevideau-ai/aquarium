@@ -20,6 +20,7 @@ use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
 use crate::matter::Cnp;
 use crate::percolation::SandBedChemState;
+use crate::rockwork::Moves;
 use crate::snail_life::{
     meal_at, Day, SnailLife, Water, ALGAE_G_M2, FEEDING_HOUR, N_SNAILS, STARVED, WEAK,
 };
@@ -198,6 +199,44 @@ pub struct EcologyState {
 }
 
 impl EcologyState {
+    /// The rocks were moved: what grows on them goes along, snails keep their footing. `fresh`: the
+    /// state of a new tank with this rock.
+    pub(crate) fn rearranged(&mut self, fresh: Self, moves: &Moves) {
+        for (now, new) in [
+            (&mut self.detritus_g_m2, &fresh.detritus_g_m2),
+            (&mut self.algae_cover, &fresh.algae_cover),
+            (&mut self.algae_total, &fresh.algae_total),
+            (&mut self.cca_shade_index, &fresh.cca_shade_index),
+            (&mut self.pods_density, &fresh.pods_density),
+            (&mut self.life.film_g_m2, &fresh.life.film_g_m2),
+        ] {
+            *now = moves.carry(now, new);
+        }
+        self.n_patches = fresh.n_patches;
+        self.trochus_walkable = fresh.trochus_walkable;
+        self.cerith_walkable = fresh.cerith_walkable;
+        self.trochus_scent = fresh.trochus_scent;
+        self.cerith_scent = fresh.cerith_scent;
+        self.stomatella_scent = fresh.stomatella_scent;
+        self.nassarius_scent = fresh.nassarius_scent;
+        let p = &moves.new.patches;
+        for s in &mut self.snails {
+            let was = s.patch_idx;
+            let i = moves.footing(was);
+            s.heading = moves.direction(was, s.heading);
+            s.pos = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+            s.normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+            (s.patch_idx, s.target_patch_idx, s.last_patch_idx) = (i, i, i);
+            s.edge_progress = 0.0;
+        }
+        for b in &mut self.life.broods {
+            b.patch = moves.footing(b.patch);
+        }
+        for m in &mut self.life.morsels {
+            m.patch = moves.footing(m.patch);
+        }
+    }
+
     pub fn new(
         baked: &BakedAquascape,
         light: &LightFieldCache,
