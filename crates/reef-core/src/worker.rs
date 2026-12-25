@@ -29,6 +29,7 @@ use crate::ecology::SnailAgent;
 use crate::fish::Fish;
 use crate::flow::FlowSolveOptions;
 use crate::light::LightSolveOptions;
+use crate::mat_coral::MatCoralConfig;
 use crate::planting::CoralId;
 use crate::rockwork::Rider;
 use crate::shrimp::Shrimp;
@@ -58,6 +59,8 @@ pub enum Tweak {
     WaveBox(Option<crate::wavebox::WaveBoxConfig>),
     /// Whether pieces of *Zoanthus* put in from now on mix colour forms.
     ZoanthusMixed(bool),
+    /// How wide leather corals are that are put in from now on (cm).
+    LeatherCm(f32),
     /// Plant or take out the *Sargassum*.
     Sargassum(bool),
     /// Peak light of the lamp per band (µmol/s).
@@ -79,6 +82,10 @@ impl Tweak {
             }
             Tweak::TakeOutCoral(id, all) => world.take_out_coral(id, all),
             Tweak::ZoanthusMixed(on) => world.config.mat_corals.zoanthus_mixed = on,
+            Tweak::LeatherCm(cm) => {
+                let [least, most] = MatCoralConfig::LEATHER_M;
+                world.config.mat_corals.leather_m = (0.01 * cm).clamp(least, most);
+            }
             Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::LampSpectrum(flux) => world.set_lamp_spectrum(flux),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),

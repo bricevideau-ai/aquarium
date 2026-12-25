@@ -26,10 +26,22 @@ fn main() {
         w.config.set_total_flow_lph(lph.parse().expect("L/h"));
     }
     let dims = w.baked.lbm_dims;
-    let shape = WaterShape::now(&WaterShape::default(), &w.corals.colonies, &w.sand, dims);
+    let shape = WaterShape::now(
+        &WaterShape::default(),
+        &w.corals.colonies,
+        &w.mat_corals.heads,
+        &w.sand,
+        dims,
+    );
     let none = WaterShape::default();
     let t = std::time::Instant::now();
-    WaterShape::now(&WaterShape::default(), &w.corals.colonies, &w.sand, dims);
+    WaterShape::now(
+        &WaterShape::default(),
+        &w.corals.colonies,
+        &w.mat_corals.heads,
+        &w.sand,
+        dims,
+    );
     println!("shape worked out in {:?}", t.elapsed());
     println!("in the way: {:.0} cm2", shape.compare(&none, dims.dx).0);
     let solve = |what: &str, s: &WaterShape, from: Option<&FlowFieldCache>, coarse: usize| {
@@ -64,7 +76,7 @@ fn main() {
         println!("{what}: {:.2} cm/s apart", apart(a, b));
     }
     for c in &w.corals.colonies {
-        let one = WaterShape::now(&none, std::slice::from_ref(c), &w.sand, dims);
+        let one = WaterShape::now(&none, std::slice::from_ref(c), &[], &w.sand, dims);
         let n = one.canopy.len() as f32;
         let mean = |k: usize| one.canopy.iter().map(|d| d.1.b[k]).sum::<f32>() / n;
         let cells: Vec<usize> = one.canopy.iter().map(|d| d.0 as usize).collect();

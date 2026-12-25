@@ -22,8 +22,11 @@ Still water leaves a stagnant layer on the tissue, which slows the exchange of o
 | *Discosoma* | 100% | 1 to 6 | 15 | opens largest in slow water ([Advanced Aquarist 2002][adva]); lifts off the rock when it is too strong ([Fragbox][frag]) | hobby; speeds assumed |
 | *Rhodactis* | 80% | 4 to 15 | 30 | wants much stronger water motion than most *Discosoma* (Advanced Aquarist 2002) | hobby; speeds assumed |
 | *Ricordea* | 80% | 3 to 10 | 25 | "moderate currents" (same) | hobby; speeds assumed |
+| *Sarcophyton* | 65% | 4 to 15 | 35 | young ones grew a little faster at 5 than at 15 cm/s ([Sci. Rep. 2020][sarc]); "moderate" in tanks | this species; both ends assumed |
+| *Lobophytum* | 60% | 6 to 20 | 40 | keepers give it more than *Sarcophyton* | hobby; speeds assumed |
+| *Sinularia* | 60% | 7 to 18 | 35 | grows best at 11 and draws in above ([Khalesi et al.][khal]) | this species; the width assumed |
 
-No growth against measured speed was found for any of the 13 species themselves.
+Growth against measured speed was found only for *Sarcophyton glaucum* and *Sinularia flexibilis*. Leather corals stand clear of the rock: theirs is the speed above the crown.
 
 ## How growth follows the current
 
@@ -46,11 +49,11 @@ A coral put in without choosing a spot, a new head and a loose piece all go wher
 
 - Every speed marked assumed. A measured range for any of the soft corals or mushrooms would help most.
 - Stony corals slow the water for themselves and for each other ([how](water-light-heat.md#corals-in-the-way)). The published growth was measured on small colonies, so a large one, calm inside, grows more slowly than they did.
-- Not modelled: soft corals slowing the water, branches growing thicker or denser in strong water, waste settling on them in calm water, a mushroom drifting off, faster recovery from bleaching in a current.
+- Not modelled: thin soft corals slowing the water, branches growing thicker or denser in strong water, waste settling on them in calm water, a mushroom drifting off, faster recovery from bleaching in a current.
 
 ## References
 
-- Read in December 2026: [Lentz et al. 2024][lent], Discov. Oceans 1, 31; [Li et al. 2025][li], Front. Mar. Sci. 12, 1548482; [Hill et al. 2023][hill], Ecol. Evol.; [Rabelo et al. 2015][rabe]; [Schutter et al. 2010][schu], Coral Reefs; the aquarium pages
+- Read in December 2026: [Sci. Rep. 10 (2020)][sarc]; [Lentz et al. 2024][lent], Discov. Oceans 1, 31; [Li et al. 2025][li], Front. Mar. Sci. 12, 1548482; [Hill et al. 2023][hill], Ecol. Evol.; [Rabelo et al. 2015][rabe]; [Schutter et al. 2010][schu], Coral Reefs; the aquarium pages
 - Abstract: [Nakamura et al. 2003][naka], Mar. Ecol. Prog. Ser. 256, 287–291; [Dennison & Barnes 1988][denn], J. Exp. Mar. Biol. Ecol. 115, 67–77; [Khalesi et al.][khal]
 
 [naka]: https://int-res.com/abstracts/meps/v256/p287-291
@@ -69,6 +72,7 @@ A coral put in without choosing a spot, a new head and a loose piece all go wher
 [lent]: https://link.springer.com/article/10.1007/s44289-024-00034-5
 [schu]: https://link.springer.com/article/10.1007/s00338-010-0617-2
 [denn]: https://ian.umces.edu/publications/effect-of-water-motion-on-coral-photosynthesis-and-calcification/
+[sarc]: https://link.springer.com/article/10.1038/s41598-020-77071-5
 [gens]: https://gensou.sg/?p=32629
 [fish]: https://www.fishlaboratory.com/?p=3142
 [rb24]: https://reefbuilders.com/2024/04/10/the-past-present-and-future-of-torch-corals-euphyllia-glabrescens

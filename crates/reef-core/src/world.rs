@@ -212,13 +212,22 @@ impl ReefWorld {
     fn shape_now(&self) -> WaterShape {
         let solved = &self.upkeep.shape;
         let dims = self.baked.lbm_dims;
-        WaterShape::now(solved, &self.corals.colonies, &self.sand, dims)
+        WaterShape::now(
+            solved,
+            &self.corals.colonies,
+            &self.mat_corals.heads,
+            &self.sand,
+            dims,
+        )
     }
 
     /// Look whether corals or sand have changed enough since the flow was solved, and if so start to
     /// solve it anew in the background. Looks once a day and whenever the corals were changed.
     pub(crate) fn watch_shape(&mut self) {
-        let seen = Some((self.corals.revision, self.sim_days() as u32));
+        let big = (self.mat_corals.heads.iter()).filter(|h| h.leather().is_some());
+        let big = big.fold(0, |a: u32, h| a.wrapping_add(h.seed ^ h.patch as u32));
+        let corals = self.corals.revision.wrapping_add(big);
+        let seen = Some((corals, self.sim_days() as u32));
         if self.upkeep.job.is_some() || self.upkeep.seen == seen {
             return;
         }

@@ -2,10 +2,11 @@
 //! corals put in, moved and taken out one by one.
 
 use reef_kernels::PatchMaterial;
+use reef_procgen::leather;
 
 use crate::coral::{StonySpecies, MAX_COLONIES};
 use crate::current::{speed_at, CurrentTaste};
-use crate::mat_coral::MatSpecies;
+use crate::mat_coral::{speed_over, Form, MatSpecies};
 use crate::stock::Kind;
 use crate::vec3::{dist, dot, normalize, sub, V3};
 use crate::world::ReefWorld;
@@ -136,10 +137,15 @@ impl ReefWorld {
             let id = CoralId::Stony(c.seed);
             c.nodes().map(move |n| (id, n.pos, n.radius))
         });
-        let mats = self.mat_corals.heads.iter().map(|h| {
+        let mats = self.mat_corals.heads.iter().flat_map(|h| {
+            let id = CoralId::Mat(h.seed);
+            if let Some(shape) = h.leather() {
+                let balls = leather::body(&shape).balls();
+                return balls.into_iter().map(|(q, r)| (id, q, r)).collect();
+            }
             let (a, l) = (h.axis(), h.stalk_m());
             let at = std::array::from_fn(|k| h.anchor[k] + l * a[k]);
-            (CoralId::Mat(h.seed), at, 0.7 * h.crown_m())
+            vec![(id, at, 0.7 * h.crown_m())]
         });
         stony.chain(mats)
     }
@@ -203,9 +209,8 @@ impl ReefWorld {
                         let mut heads = self.mat_corals.heads.iter();
                         gap(true) < 0.018
                             || heads.any(|h| {
-                                let apart = s.traits().spacing_m[0] + h.traits().spacing_m[0];
-                                Some(CoralId::Mat(h.seed)) != moving
-                                    && dist(h.anchor, at) < 0.5 * apart
+                                let apart = 0.5 * s.traits().spacing_m[0] + h.foot_m();
+                                Some(CoralId::Mat(h.seed)) != moving && dist(h.anchor, at) < apart
                             })
                     }
                     _ => false,
@@ -219,7 +224,10 @@ impl ReefWorld {
             refusal,
             par: self.light.bulk_peak_par[cell] * canopy,
             par_range,
-            speed: speed_at(&self.flow, at, normal),
+            speed: match kind {
+                Kind::Mat(s) => speed_over(&self.flow, s.traits(), at, normal),
+                _ => speed_at(&self.flow, at, normal),
+            },
             current,
             room_m: gap(false),
         })
@@ -233,6 +241,8 @@ impl ReefWorld {
         // A colony grows wide, a mat keeps to the rock
         let (wall, headroom, tall) = match kind {
             Kind::Stony(_) => (0.040, 0.070, 0.040),
+            // It stands clear of the rock, under a wide crown
+            Kind::Mat(s) if matches!(s.traits().form, Form::Leather(_)) => (0.040, 0.080, 0.040),
             _ => (0.022, 0.060, 0.022),
         };
         let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];

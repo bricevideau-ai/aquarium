@@ -60,6 +60,14 @@ impl ReefController {
         }
     }
 
+    /// How wide (cm) leather corals are that are put in from now on.
+    #[func]
+    fn set_leather_cm(&mut self, cm: f32) {
+        if self.sim.view.is_some() {
+            self.sim.tweak(Tweak::LeatherCm(cm));
+        }
+    }
+
     /// `MultiMesh` of the collector urchins.
     #[func]
     fn build_urchin_multimesh(&self) -> Gd<MultiMesh> {
@@ -220,6 +228,12 @@ impl ReefController {
         seed: i64,
     ) -> VarDictionary {
         matvis::sample(species, at, width_m, mouths, seed)
+    }
+
+    /// A leather coral on a flat rock, without a tank (see `matvis::leather_sample`).
+    #[func]
+    fn build_leather_sample(species: i64, at: Vector3, width_m: f32, seed: i64) -> VarDictionary {
+        matvis::leather_sample(species, at, width_m, seed)
     }
 
     /// Mean beats per minute of the polyps of each species.

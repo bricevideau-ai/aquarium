@@ -324,6 +324,11 @@ func _parse_cmdline_args() -> void:
 					i += 1
 			"--zoanthus-mixed":
 				_ui.mixed_toggle.set_pressed_no_signal(true)
+			"--leather-cm":
+				# How wide the leather corals put in are (Sarcophyton, Lobophytum, Sinularia)
+				if i + 1 < args.size():
+					_ui.leather_spin.set_value_no_signal(float(args[i + 1]))
+					i += 1
 			"--nori":
 				if i + 1 < args.size():
 					_ui.nori_spin.set_value_no_signal(float(args[i + 1]))
@@ -419,6 +424,7 @@ func _setup_ui() -> void:
 	_ui.nori_spin.value_changed.connect(func(v): controller.set_daily_nori_grams(v))
 	_ui.scrape_spin.value_changed.connect(func(v): controller.set_scrape_back_glass_days(v))
 	_ui.mixed_toggle.toggled.connect(func(on): controller.set_zoanthus_mixed(on))
+	_ui.leather_spin.value_changed.connect(func(v): controller.set_leather_cm(v))
 	_ui.rock_neck_spin.value = _rock_attachment_mm.x
 	_ui.rock_neck_spin.value_changed.connect(func(v): _rock_attachment_mm.x = v)
 	_cut = SectionCut.new(controller, _ui.bed_opt, _reef_shader_mat, _bed_shader_mat, _fog)
@@ -479,7 +485,7 @@ func _setup_ui() -> void:
 	_ui.streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
 
 func _setup_corals() -> void:
-	_coral_page = CoralPage.new(_stock, _ui.mixed_toggle)
+	_coral_page = CoralPage.new(_stock, _ui.mixed_toggle, _ui.leather_row)
 	var page: VBoxContainer = _ui.pages["Corals"]
 	page.add_child(_coral_page)
 	page.add_child(HSeparator.new())
@@ -568,6 +574,7 @@ func _rebuild_tank(with_draft := false) -> void:
 	controller.set_daily_nori_grams(_ui.nori_spin.value)
 	controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
 	controller.set_zoanthus_mixed(_ui.mixed_toggle.button_pressed)
+	controller.set_leather_cm(_ui.leather_spin.value)
 	_lamps.send_to_new_tank()
 	_stock.stock_all()
 	if not _ui.plant_toggle.button_pressed:
@@ -582,6 +589,7 @@ func _on_tank_ready() -> void:
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, _ui.bed_opt.selected != 0)
 	if _stock.asked("mat"):
 		controller.set_zoanthus_mixed(_ui.mixed_toggle.button_pressed)
+		controller.set_leather_cm(_ui.leather_spin.value)
 	_stock.stock_asked()
 	if _nori_asked:
 		_nori_asked = false
@@ -702,6 +710,7 @@ func _sync_controls_to_tank() -> void:
 		_ui.scrape_spin.set_value_no_signal(float(s.get("scrape_back_glass_days", 0.0)))
 	if not _stock.asked("mat"):
 		_ui.mixed_toggle.set_pressed_no_signal(bool(s.get("zoanthus_mixed", false)))
+		_ui.leather_spin.set_value_no_signal(float(s.get("leather_cm", 7.0)))
 	_ui.clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
 	_ui.plant_toggle.set_pressed_no_signal(bool(s.get("sargassum", false)))
 	_wavebox_mm = float(s.get("wavebox_mm", 0.0))

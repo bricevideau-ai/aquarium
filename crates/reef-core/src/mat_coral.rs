@@ -2,14 +2,18 @@
 //! coral whose polyps open and close all day long ("pulsing Xenia"), *Briareum violaceum*, a
 //! purple crust under a lawn of long polyps, and *Zoanthus sansibaricus*, a mat of button polyps
 //! (not a soft coral but a zoantharian, which grows the same way). Mushroom corals (corallimorphs) too:
-//! *Discosoma nummiforme*, *Rhodactis indosinensis* and *Ricordea florida*.
+//! *Discosoma nummiforme*, *Rhodactis indosinensis* and *Ricordea florida*; and leather corals, which
+//! hardly spread but grow large: *Sarcophyton glaucum*, *Lobophytum pauciflorum* and *Sinularia
+//! flexibilis*.
 //!
 //! A head ([`Head`]) is a fleshy stalk with a crown of polyps; one that has grown large divides,
 //! and the new head settles next to it, so that a fragment becomes a mat that creeps over the rock
 //! and up the back glass. A "head" of a crust ([`Form::Crust`]) is a pad of it as wide as a coin,
 //! and the pads close up into one skin. A "head" of *Zoanthus* is a single large polyp on its own
 //! piece of that skin, which buds a small one next to it. A "head" of a mushroom is one broad disc on
-//! a short column ([`Form::Disc`]), whose `polyps` are square centimetres of disc. Heads of all species share the room and the light. What sets
+//! a short column ([`Form::Disc`]), whose `polyps` are square centimetres of disc. A "head" of a leather
+//! coral ([`Form::Leather`]) is a whole colony, whose `polyps` are square centimetres of ground under its
+//! crown. Heads of all species share the room and the light. What sets
 //! a species apart is in its [`Traits`]. Every step a head
 //! - photosynthesizes (its symbiotic algae) and breathes, in the light its neighbours leave it,
 //! - takes up dissolved organic carbon, ammonium, nitrate and phosphate, and a few particles,
@@ -60,6 +64,20 @@
 //!   Hartog 1980); does best at 40 to 60 umol/m^2/s and holds out from 22 to 31 C (Auburn
 //!   University thesis 10415/7063); splits every one to two months in a good tank (aquarists).
 //!
+//! Sources for the leather corals (details in `docs/sources/leather-corals.md`):
+//! - *Sarcophyton*, aquarium-grown, at 29 C and 192 umol/m^2/s: gross photosynthesis 21.9 and
+//!   respiration 6.8 umol O2/g chlorophyll a/s, with 0.45 g of it on each m^2 of cap; photosynthesis
+//!   is best at 299 (tank) to 353 umol/m^2/s (reef) and half of that at 82 (ScienceAsia 49, 2023);
+//! - caps of young *S. glaucum* widen by 1.13 cm a year in tanks, 1.0 on the Great Barrier Reef; 26 to
+//!   33% of the dry mass is organic, the rest needles (Sci. Rep. 10, 2020, s41598-020-77071-5); the
+//!   radius of *Sarcophyton* and *Sinularia* grows ~0.5 cm a year, and *Sinularia* splits 0.035 times
+//!   a year (Fabricius 1995, MEPS 126);
+//! - octocorals hold 15 to 30 mg C per g of living colony, and breathe 0.6 to 3.0% of it a day (Mar.
+//!   Freshw. Res. 42, 1991);
+//! - *Sinularia flexibilis*: photosynthesis full between 100 and 200 umol/m^2/s, 111 to 127% of what the
+//!   animal breathes, 6 to 12% of it goes into growth (Khalesi et al. 2011); grows best at 11 cm/s;
+//! - *S. ehrenbergi*: its algae begin to die at 32 C within 12 h, not at 30 C (PLoS ONE 8, 2013).
+//!
 //! Constants marked "assumed" have no measurement behind them.
 
 use reef_kernels::chem::{
@@ -67,6 +85,7 @@ use reef_kernels::chem::{
 };
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
+use reef_procgen::leather::{self, Leather, LeatherShape};
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
@@ -97,6 +116,9 @@ pub enum Form {
     /// One disc with a mouth in the middle on a short column. `polyps` is its area in cm^2, and
     /// `crown` the radius of the disc relative to the column's.
     Disc,
+    /// A stalk under a crown of this build. `polyps` is the ground under the crown in cm^2, and
+    /// `crown` its radius relative to the stalk's. It grows at its rim.
+    Leather(Leather),
 }
 
 /// Needles of calcite (sclerites) in the flesh.
@@ -106,6 +128,9 @@ pub struct Lime {
     pub mol_per_polyp: f32,
     /// How fast new polyps come at an alkalinity (`mol/m^3`), relative to their best.
     pub by_alkalinity: &'static [(f32, f32)],
+    /// Needles of flesh that is drawn in or rots fall to the sand, and are not followed there;
+    /// otherwise they dissolve at once.
+    pub falls: bool,
 }
 
 /// What sets one species apart. A new one needs an entry in [`MatSpecies`], its numbers here and a
@@ -126,7 +151,8 @@ pub struct Traits {
     pub ik_range: [f32; 2],
     /// Healthy tissue per polyp surface, the share of the stalk included (`mol/m^2`).
     pub tissue: Cnp,
-    /// Most new polyps (`1/day`).
+    /// Most new polyps (`1/day`); of a leather coral with `sized_at` polyps, whose radius then grows
+    /// at the same speed whatever its size.
     pub budding_per_day: f32,
     /// Fastest uptake (`mol/m^2/s`) and half-saturation (`mol/m^3`) of ammonium, nitrate, phosphate
     /// and dissolved organic carbon.
@@ -330,6 +356,7 @@ const BRIAREUM: Traits = Traits {
         mol_per_polyp: 6.7e-5,
         // Said to slow down below 3 meq/l; how much is assumed
         by_alkalinity: &[(0.5, 0.0), (1.5, 0.5), (3.0, 1.0)],
+        falls: false,
     }),
     // It closes at night, when touched and while it sheds, for days, and comes out less the worse
     // it feels (kept in tanks; the numbers are assumed)
@@ -457,7 +484,7 @@ const MUSHROOM: Traits = Traits {
     resp: 24.0 * MG_O2_H,
     ik_ref: 80.0,
     ik_range: [25.0, 160.0],
-    // 10 mg C/cm^2 of disc, the column included, C:N 7, C:P 160
+    // 1 mg C/cm^2 of disc, the column included, C:N 7, C:P 160
     tissue: Cnp {
         c: 0.85,
         n: 0.85 / 7.0,
@@ -573,6 +600,192 @@ const RICORDEA: Traits = Traits {
     ..MUSHROOM
 };
 
+const fn mg_c_g(per_g: f32, g_per_cm2: f32) -> f32 {
+    per_g * g_per_cm2 * 1.0e-3 / 12.0 * 1.0e4
+}
+
+/// *Sarcophyton glaucum*, the toadstool; sources at the top of this file.
+const SARCOPHYTON: Traits = Traits {
+    name: "Sarcophyton",
+    form: Form::Leather(Leather::Cap),
+    // A square centimetre of ground under the cap
+    polyp_area_m2: 1.0e-4,
+    // 9.9 and 3.1 umol O2/m^2/s at 29 C and 192 umol/m^2/s
+    pmax: 12.7e-6,
+    resp: 2.3e-6,
+    ik_ref: 150.0,
+    // Up to there it follows the light, so that its algae make about 2.5 times what it breathes in
+    // a day; 1.4 to 2.7 in octocorals. The lower limit is assumed
+    ik_range: [50.0, 155.0],
+    // 0.9 g of cap and stalk under each cm^2 (a cap 5 mm thick), with 22 mg C in each. C:N 8 and
+    // C:P 160 are assumed
+    tissue: Cnp {
+        c: mg_c_g(22.0, 0.9) as f64,
+        n: mg_c_g(22.0, 0.9) as f64 / 8.0,
+        p: mg_c_g(22.0, 0.9) as f64 / 160.0,
+    },
+    // It widens by 1.2 cm a year at best
+    budding_per_day: 0.0009,
+    // Assumed: four times those of the thin mat corals, for the thick flesh under each cm^2
+    uptake: [
+        (0.048 * UMOL_CM2_H, 4.0e-3),
+        (0.040 * UMOL_CM2_H, 3.0e-3),
+        (0.0032 * UMOL_CM2_H, 0.8e-3),
+        (2.4e-7, 0.10),
+    ],
+    // Assumed; soft corals on the reef live to a good part on particles (Fabricius & Klumpp 1995)
+    clearance: 3.0e-6,
+    hot_c: 31.0,
+    // Assumed
+    cold_c: 20.0,
+    pulse: None,
+    lime: Some(Lime {
+        // 70% of the dry mass, the rest being organic and 45% carbon
+        mol_per_polyp: 1.0e-3,
+        // Assumed, near *Briareum*
+        by_alkalinity: &[(0.5, 0.0), (1.5, 0.7), (2.5, 1.0)],
+        falls: true,
+    }),
+    // It closes at night, when touched and when it feels bad, and for several days while it sheds
+    // a waxy film (keepers; the numbers are assumed)
+    hides: Some(Hides {
+        by_condition: &[(0.35, 0.0), (0.60, 0.40), (0.85, 1.0)],
+        sheds: Some(Sheds {
+            every: 50.0,
+            shut: 5.0,
+            reopens_in: 2.0,
+        }),
+        by_night: 0.10,
+        shy_m: 0.004,
+    }),
+    // A cap 7.1 cm wide
+    sized_at: 40.0,
+    stalk_radius_m: 0.0120,
+    stalk_m: 0.030,
+    crown: 0.03568 / 0.0120,
+    reach_m: 0.0,
+    // It drops a small piece, or buds one at its foot, now and then: about once in two years,
+    // from a cap of 8 cm on (keepers; the numbers are assumed)
+    divides_at: [50.0, 90.0],
+    most_polyps: 700.0,
+    daughter: 0.04,
+    fewest: 0.5,
+    piece: 2.0,
+    most_fragments: 3,
+    fragment: 1,
+    spacing_m: [0.024, 0.060],
+    packs: false,
+    lift_m: 0.0,
+    loose_per_day: 0.0,
+    divides_per_day: 0.5 / 365.0,
+    // Assumed, above what its photosynthesis likes best on the reef
+    glare_par: 450.0,
+    dim_par: 40.0,
+    // "Moderate": it keeps the polyps moving and does not fold the cap. Young ones grew a little
+    // faster at 5 than at 15 cm/s
+    current: CurrentTaste {
+        still: 0.65,
+        best: [0.04, 0.15],
+        harsh: 0.35,
+    },
+};
+
+/// *Lobophytum pauciflorum*, a devil's hand; no rates have been found for it, so that it shares those of
+/// its close relative.
+const LOBOPHYTUM: Traits = Traits {
+    name: "Lobophytum",
+    form: Form::Leather(Leather::Lobes),
+    // Thicker flesh, which breathes more, and a little less made in the light: of its relative
+    // *L. roxasi* the algae make less than it breathes (assumed)
+    pmax: 10.5e-6,
+    resp: 2.9e-6,
+    tissue: Cnp {
+        c: mg_c_g(22.0, 1.4) as f64,
+        n: mg_c_g(22.0, 1.4) as f64 / 8.0,
+        p: mg_c_g(22.0, 1.4) as f64 / 160.0,
+    },
+    lime: Some(Lime {
+        mol_per_polyp: 1.6e-3,
+        by_alkalinity: &[(0.5, 0.0), (1.5, 0.7), (2.5, 1.0)],
+        falls: true,
+    }),
+    stalk_radius_m: 0.0190,
+    stalk_m: 0.012,
+    crown: 0.03568 / 0.0190,
+    most_polyps: 500.0,
+    daughter: 0.06,
+    divides_per_day: 0.10 / 365.0,
+    // Stronger light and a stronger current than *Sarcophyton* (keepers)
+    dim_par: 60.0,
+    current: CurrentTaste {
+        still: 0.60,
+        best: [0.06, 0.20],
+        harsh: 0.40,
+    },
+    ..SARCOPHYTON
+};
+
+/// *Sinularia flexibilis*, a finger leather; sources at the top of this file.
+const SINULARIA: Traits = Traits {
+    name: "Sinularia",
+    form: Form::Leather(Leather::Fingers),
+    // Full between 100 and 200 umol/m^2/s
+    ik_ref: 110.0,
+    ik_range: [50.0, 110.0],
+    // So that its algae make 1.1 to 1.3 times what it breathes in a day
+    pmax: 7.4e-6,
+    // Assumed
+    resp: 2.9e-6,
+    tissue: Cnp {
+        c: mg_c_g(22.0, 1.1) as f64,
+        n: mg_c_g(22.0, 1.1) as f64 / 8.0,
+        p: mg_c_g(22.0, 1.1) as f64 / 160.0,
+    },
+    // "Rapid" for a leather coral (keepers). Bounded by the 6 to 12% of its photosynthesis that go
+    // into growth: 0.15 to 0.3% a day
+    budding_per_day: 0.0024,
+    lime: Some(Lime {
+        mol_per_polyp: 1.2e-3,
+        by_alkalinity: &[(0.5, 0.0), (1.5, 0.7), (2.5, 1.0)],
+        falls: true,
+    }),
+    hides: Some(Hides {
+        by_condition: &[(0.35, 0.0), (0.60, 0.40), (0.85, 1.0)],
+        sheds: Some(Sheds {
+            every: 60.0,
+            shut: 3.0,
+            reopens_in: 2.0,
+        }),
+        by_night: 0.30,
+        shy_m: 0.004,
+    }),
+    stalk_radius_m: 0.0115,
+    stalk_m: 0.018,
+    crown: 0.03568 / 0.0115,
+    most_polyps: 500.0,
+    // It splits
+    daughter: 0.40,
+    divides_per_day: 0.035 / 365.0,
+    glare_par: 500.0,
+    current: CurrentTaste {
+        still: 0.60,
+        best: [0.07, 0.18],
+        harsh: 0.35,
+    },
+    ..SARCOPHYTON
+};
+
+/// A *Sinularia* that grows as a small tree, as sold without the name of its species. Nothing was found
+/// for it: it shares the rates of its relative.
+const TREE_SINULARIA: Traits = Traits {
+    name: "Tree Sinularia",
+    form: Form::Leather(Leather::Tree),
+    stalk_radius_m: 0.0100,
+    stalk_m: 0.014,
+    crown: 0.03568 / 0.0100,
+    ..SINULARIA
+};
+
 /// The corals that grow this way. Append new ones: saves hold the number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MatSpecies {
@@ -582,16 +795,24 @@ pub enum MatSpecies {
     Discosoma,
     Rhodactis,
     Ricordea,
+    Sarcophyton,
+    Lobophytum,
+    Sinularia,
+    TreeSinularia,
 }
 
 impl MatSpecies {
-    pub const ALL: [MatSpecies; 6] = [
+    pub const ALL: [MatSpecies; 10] = [
         MatSpecies::Xenia,
         MatSpecies::Briareum,
         MatSpecies::Zoanthus,
         MatSpecies::Discosoma,
         MatSpecies::Rhodactis,
         MatSpecies::Ricordea,
+        MatSpecies::Sarcophyton,
+        MatSpecies::Lobophytum,
+        MatSpecies::Sinularia,
+        MatSpecies::TreeSinularia,
     ];
 
     pub const fn traits(self) -> &'static Traits {
@@ -602,6 +823,10 @@ impl MatSpecies {
             MatSpecies::Discosoma => &DISCOSOMA,
             MatSpecies::Rhodactis => &RHODACTIS,
             MatSpecies::Ricordea => &RICORDEA,
+            MatSpecies::Sarcophyton => &SARCOPHYTON,
+            MatSpecies::Lobophytum => &LOBOPHYTUM,
+            MatSpecies::Sinularia => &SINULARIA,
+            MatSpecies::TreeSinularia => &TREE_SINULARIA,
         }
     }
 }
@@ -650,11 +875,33 @@ pub struct MatCoralConfig {
     pub discosoma: usize,
     pub rhodactis: usize,
     pub ricordea: usize,
+    /// Leather corals put in at the start: *Sarcophyton glaucum*, *Lobophytum pauciflorum* and
+    /// *Sinularia flexibilis*.
+    pub sarcophyton: usize,
+    pub lobophytum: usize,
+    pub sinularia: usize,
+    /// *Sinularia* that grow as small trees.
+    pub tree_sinularia: usize,
+    /// How wide the crown of a leather coral is that is put in from now on (m).
+    pub leather_m: f32,
     /// Polyps on each fragment of the others.
     pub polyps: f32,
 }
 
 impl MatCoralConfig {
+    /// Widths that a leather coral can be put in with (m).
+    pub const LEATHER_M: [f32; 2] = [0.03, 0.20];
+
+    /// Size of a new fragment of a species.
+    fn start(&self, t: &Traits) -> f32 {
+        if let Form::Leather(_) = t.form {
+            let [least, most] = Self::LEATHER_M;
+            return std::f32::consts::FRAC_PI_4
+                * (100.0 * self.leather_m.clamp(least, most)).powi(2);
+        }
+        self.polyps.max(5.0).min(t.divides_at[0])
+    }
+
     pub fn fragments(&mut self, species: MatSpecies) -> &mut usize {
         match species {
             MatSpecies::Xenia => &mut self.xenia,
@@ -663,6 +910,10 @@ impl MatCoralConfig {
             MatSpecies::Discosoma => &mut self.discosoma,
             MatSpecies::Rhodactis => &mut self.rhodactis,
             MatSpecies::Ricordea => &mut self.ricordea,
+            MatSpecies::Sarcophyton => &mut self.sarcophyton,
+            MatSpecies::Lobophytum => &mut self.lobophytum,
+            MatSpecies::Sinularia => &mut self.sinularia,
+            MatSpecies::TreeSinularia => &mut self.tree_sinularia,
         }
     }
 }
@@ -677,6 +928,11 @@ impl Default for MatCoralConfig {
             discosoma: 0,
             rhodactis: 0,
             ricordea: 0,
+            sarcophyton: 0,
+            lobophytum: 0,
+            sinularia: 0,
+            tree_sinularia: 0,
+            leather_m: 0.07,
             polyps: 25.0,
         }
     }
@@ -728,7 +984,10 @@ impl Head {
     pub fn stalk_radius_m(&self) -> f32 {
         let t = self.traits();
         // Discs grow in area, crowns get more crowded too
-        let by = if t.form == Form::Disc { 0.5 } else { 0.4 };
+        let by = match t.form {
+            Form::Disc | Form::Leather(_) => 0.5,
+            _ => 0.4,
+        };
         t.stalk_radius_m * (self.polyps / t.sized_at).powf(by)
     }
 
@@ -739,6 +998,7 @@ impl Head {
             Form::Stalk => t.stalk_m * (self.polyps / t.sized_at).powf(0.33),
             Form::Crust => t.stalk_m,
             Form::Disc => t.stalk_m * (self.polyps / t.sized_at).sqrt(),
+            Form::Leather(_) => t.stalk_m * (self.polyps / t.sized_at).powf(0.4),
         }
     }
 
@@ -757,18 +1017,59 @@ impl Head {
         disc_over(self.anchor, self.normal, self.traits())
     }
 
+    /// How far the crown of a leather coral reaches above its stalk (m), 0 for the others.
+    pub fn rise_m(&self) -> f32 {
+        match self.traits().form {
+            Form::Leather(kind) => kind.rise_m(self.crown_m()),
+            _ => 0.0,
+        }
+    }
+
+    /// The build of a leather coral, to draw it and to let the water and animals go around it.
+    pub fn leather(&self) -> Option<LeatherShape> {
+        let Form::Leather(kind) = self.traits().form else {
+            return None;
+        };
+        Some(LeatherShape {
+            kind,
+            seed: self.seed,
+            anchor: self.anchor,
+            normal: self.normal,
+            axis: self.axis(),
+            radius: self.stalk_radius_m(),
+            length: self.stalk_m(),
+            crown: self.crown_m(),
+        })
+    }
+
+    /// Room it takes on the rock, half the way to a neighbour of the same kind (m).
+    pub fn foot_m(&self) -> f32 {
+        let half = 0.5 * self.traits().spacing_m[0];
+        match self.traits().form {
+            Form::Leather(_) => half.max(1.4 * self.stalk_radius_m() + 0.004),
+            _ => half,
+        }
+    }
+
     /// Middle of the crown.
     pub fn top(&self) -> [f32; 3] {
         let (a, l) = (
             self.axis(),
-            self.traits().lift_m.max(self.stalk_m() + 0.004),
+            self.traits()
+                .lift_m
+                .max(self.stalk_m() + 0.004 + 0.5 * self.rise_m()),
         );
         std::array::from_fn(|k| self.anchor[k] + l * a[k])
     }
 
     /// Speed of the water that passes it (m/s).
     pub fn speed(&self, flow: &FlowFieldCache) -> f32 {
-        speed_at(flow, self.anchor, self.normal)
+        let Form::Leather(_) = self.traits().form else {
+            return speed_at(flow, self.anchor, self.normal);
+        };
+        // It stands clear of the rock: the water above its crown
+        let (a, l) = (self.axis(), self.stalk_m() + self.rise_m());
+        speed_at(flow, std::array::from_fn(|k| self.anchor[k] + l * a[k]), a)
     }
 
     /// Scarcest of carbon, nitrogen and phosphorus relative to healthy tissue.
@@ -875,6 +1176,13 @@ pub struct MatCoralTelemetry {
     pub lime_g: f32,
 }
 
+impl MatCoralTelemetry {
+    /// How wide discs and crowns are on average, for species whose `polyps` are square centimetres (cm).
+    pub fn mean_width_cm(&self) -> f32 {
+        2.0 * (self.polyps / self.heads.max(1) as f32 / std::f32::consts::PI).sqrt()
+    }
+}
+
 /// What a new head has to keep clear of.
 struct Ground<'a> {
     baked: &'a BakedAquascape,
@@ -974,7 +1282,8 @@ impl MatCoralState {
                         ground.likes(i, traits, 180.0_f32.min(traits.glare_par))
                             + ground.current(i, traits)
                             + 6.0 * near
-                            + 0.4 * front,
+                            + 0.4 * front
+                            + self.space(i, traits, config, baked),
                         i,
                     )
                 })
@@ -988,6 +1297,47 @@ impl MatCoralState {
         }
         self.set_founders(species, founders);
         self.refresh(baked);
+    }
+
+    /// How much of the room that the crown of a new leather coral needs on patch `i` is free of rock,
+    /// glass and the crowns of others, weighed against light and current; 0 for the other corals.
+    fn space(
+        &self,
+        i: usize,
+        t: &'static Traits,
+        config: &MatCoralConfig,
+        baked: &BakedAquascape,
+    ) -> f32 {
+        let Form::Leather(kind) = t.form else {
+            return 0.0;
+        };
+        let size = config.start(t) / t.sized_at;
+        let crown = t.crown * t.stalk_radius_m * size.sqrt();
+        let (p, q) = (&baked.patches, place(baked, i));
+        let axis = axis_on([p.norm_x[i], p.norm_y[i], p.norm_z[i]], t);
+        let stalk = t.stalk_m * size.powf(0.4);
+        let tank = &baked.field.tank;
+        let free = (0..24).filter(|k| {
+            let (sin, cos) = (*k as f32 * std::f32::consts::TAU / 8.0).sin_cos();
+            let (r, up) = match k / 8 {
+                0 => (0.6 * crown, stalk),
+                1 => (crown, stalk),
+                _ => (0.8 * crown, stalk + kind.rise_m(crown)),
+            };
+            let c: [f32; 3] = std::array::from_fn(|a| q[a] + up * axis[a] + r * [cos, 0.0, sin][a]);
+            let wall = c[0]
+                .min(tank.length_x - c[0])
+                .min(c[2])
+                .min(tank.depth_z - c[2]);
+            baked.field.eval_rock_sdf(c) > 0.006
+                && wall > 0.006
+                && c[1] < tank.water_surface_y - 0.03
+                && self
+                    .heads
+                    .iter()
+                    .all(|h| dist(h.top(), c) > h.crown_m() + 0.005)
+        });
+        3.0 * free.count() as f32 / 24.0
     }
 
     /// A new fragment, the `k`th of its species, around patch `i`, in colour form `form` or its own.
@@ -1004,7 +1354,7 @@ impl MatCoralState {
     ) {
         let (traits, baked) = (species.traits(), ground.baked);
         let mixed = config.zoanthus_mixed && species == MatSpecies::Zoanthus && form.is_none();
-        let polyps = config.polyps.max(5.0).min(traits.divides_at[0]);
+        let polyps = config.start(traits);
         let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
         self.imported.add(tissue);
         // Each fragment of each species has its own; those past the fourth were added later
@@ -1271,16 +1621,21 @@ impl MatCoralState {
         Some(light.dimmed(|i| self.patch_light[i]))
     }
 
-    /// Spheres that fill the stalks, for animals to walk around.
+    /// Spheres that fill the stalks, and all of a leather coral, for animals to keep clear of.
     pub fn obstacles(&self) -> Vec<([f32; 3], f32)> {
         self.heads
             .iter()
             .flat_map(|h| {
+                if let Some(shape) = h.leather() {
+                    return leather::body(&shape).balls();
+                }
                 let (a, r) = (h.axis(), h.stalk_radius_m());
-                [0.5, 1.0].map(|t| {
-                    let l = t * h.stalk_m();
-                    (std::array::from_fn(|k| h.anchor[k] + l * a[k]), r)
-                })
+                [0.5, 1.0]
+                    .map(|t| {
+                        let l = t * h.stalk_m();
+                        (std::array::from_fn(|k| h.anchor[k] + l * a[k]), r)
+                    })
+                    .to_vec()
             })
             .collect()
     }
@@ -1446,12 +1801,19 @@ impl MatCoralState {
             let lime = t.lime.as_ref();
             let hard = lime.map_or(1.0, |l| curve(conc(SP_TA), l.by_alkalinity));
             let before = h.polyps;
-            h.polyps *= ((t.budding_per_day * t.current.growth(speed) * thriving * crowded * hard
-                - RESORB_PER_DAY * hunger)
-                * days)
-                .exp();
+            let rim = match t.form {
+                Form::Leather(_) => (t.sized_at / h.polyps).sqrt(),
+                _ => 1.0,
+            };
+            h.polyps *=
+                ((t.budding_per_day * rim * t.current.growth(speed) * thriving * crowded * hard
+                    - RESORB_PER_DAY * hunger)
+                    * days)
+                    .exp();
             // The needles of polyps drawn in dissolve again
             let laid = lime.map_or(0.0, |l| l.mol_per_polyp) * (h.polyps - before);
+            let falls = lime.is_some_and(|l| l.falls);
+            let laid = if falls { laid.max(0.0) } else { laid };
             flux[SP_CA * nb + i] -= laid;
             flux[SP_DIC * nb + i] -= laid;
             flux[SP_TA * nb + i] -= 2.0 * laid;
@@ -1468,7 +1830,8 @@ impl MatCoralState {
             let home = tank.baked.patches.bulk_cell_idx[h.patch];
             tank.macroalga.add_litter(h.tissue, home);
             // Its needles, of the most soluble kind of lime, dissolve
-            let left = h.lime_mol() as f32;
+            let falls = h.traits().lime.is_some_and(|l| l.falls);
+            let left = if falls { 0.0 } else { h.lime_mol() as f32 };
             flux[SP_CA * nb + home as usize] += left;
             flux[SP_DIC * nb + home as usize] += left;
             flux[SP_TA * nb + home as usize] += 2.0 * left;
@@ -1548,7 +1911,7 @@ impl MatCoralState {
     fn has_room(&self, q: [f32; 3], t: &Traits) -> bool {
         self.heads
             .iter()
-            .all(|h| dist(h.anchor, q) >= 0.5 * (t.spacing_m[0] + h.traits().spacing_m[0]))
+            .all(|h| dist(h.anchor, q) >= 0.5 * t.spacing_m[0] + h.foot_m())
     }
 
     /// Room for a polyp that packs, at `q` on ground that faces `n`: none, or how loosely it would
@@ -1559,7 +1922,7 @@ impl MatCoralState {
         for h in &self.heads {
             let other = h.traits();
             if !other.packs {
-                if dist(h.anchor, q) < 0.5 * (t.spacing_m[0] + other.spacing_m[0]) {
+                if dist(h.anchor, q) < 0.5 * t.spacing_m[0] + h.foot_m() {
                     return None;
                 }
                 continue;
@@ -1598,6 +1961,11 @@ impl MatCoralState {
                 continue;
             }
             let (from, seed) = (h.anchor, h.rng);
+            // A piece of a leather coral comes to stand at the edge of its shade
+            let next_to = match t.form {
+                Form::Leather(_) => (0.8 * h.crown_m()).max(h.foot_m())..1.5 * h.crown_m() + 0.02,
+                _ => t.spacing_m[0]..t.spacing_m[1],
+            };
             let chance = |i: usize| (hash_u32(seed ^ i as u32) >> 8) as f32 / (1u32 << 24) as f32;
             let good = |i: usize| ground.likes(i, t, 150.0) + ground.current(i, t);
             let site = if t.packs {
@@ -1625,7 +1993,7 @@ impl MatCoralState {
                 (0..baked.patches.len())
                     .map(|i| (i, place(baked, i)))
                     .filter(|&(i, q)| {
-                        let near = (t.spacing_m[0]..t.spacing_m[1]).contains(&dist(q, from));
+                        let near = next_to.contains(&dist(q, from));
                         (near || loose) && ground.suits(i, t) && self.has_room(q, t)
                     })
                     // Close by, towards the light and a good current
@@ -1697,7 +2065,11 @@ impl MatCoralState {
                 let mut hit = false;
                 for (h, (top, r)) in self.heads.iter().zip(&crowns) {
                     let d = dist(h.anchor, q);
-                    if d > 0.08 {
+                    let far = match h.traits().form {
+                        Form::Leather(_) => 0.04 + r + h.stalk_m(),
+                        _ => 0.08,
+                    };
+                    if d > far {
                         continue;
                     }
                     hit |= d < h.stalk_radius_m() + 0.003;
@@ -1738,8 +2110,8 @@ impl Ground<'_> {
     fn current(&self, i: usize, t: &Traits) -> f32 {
         let p = &self.baked.patches;
         let out = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
-        let speed = speed_at(self.flow, place(self.baked, i), out);
-        t.current.growth(speed)
+        t.current
+            .growth(speed_over(self.flow, t, place(self.baked, i), out))
     }
 
     /// Rock or back glass with light and room for a head (other heads apart).
@@ -1789,7 +2161,20 @@ fn axis_on(n: [f32; 3], t: &Traits) -> [f32; 3] {
         Form::Crust if t.packs => normalize([n[0], n[1] + 0.35, n[2]]),
         Form::Crust => n,
         Form::Disc => normalize([0.75 * n[0], 0.75 * n[1] + 0.45, 0.75 * n[2]]),
+        Form::Leather(_) => normalize([0.35 * n[0], 0.35 * n[1] + 0.75, 0.35 * n[2]]),
     }
+}
+
+/// Speed of the water that a new head on ground at `q` that faces `n` would feel (m/s).
+pub(crate) fn speed_over(flow: &FlowFieldCache, t: &Traits, q: [f32; 3], n: [f32; 3]) -> f32 {
+    let Form::Leather(kind) = t.form else {
+        return speed_at(flow, q, n);
+    };
+    let (a, l) = (
+        axis_on(n, t),
+        t.stalk_m + kind.rise_m(t.crown * t.stalk_radius_m),
+    );
+    speed_at(flow, std::array::from_fn(|k| q[k] + l * a[k]), a)
 }
 
 fn disc_over(q: [f32; 3], n: [f32; 3], t: &Traits) -> [f32; 3] {

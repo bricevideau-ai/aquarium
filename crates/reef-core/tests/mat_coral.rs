@@ -1,7 +1,8 @@
 //! Mat corals: atoms and charge kept; *Xenia*, a mat that spreads over the rock without touching the
 //! calcium, and what slows its beat and starves it; *Briareum*, a crust that creeps outwards and needs
 //! alkalinity for the lime in it; *Zoanthus*, single polyps that bud next to each other;
-//! the mushrooms *Discosoma*, *Rhodactis* and *Ricordea*, which split or leave pieces of their foot.
+//! the mushrooms *Discosoma*, *Rhodactis* and *Ricordea*, which split or leave pieces of their foot;
+//! the leather corals *Sarcophyton*, *Lobophytum* and *Sinularia*, single colonies that grow wide.
 
 use reef_core::coral::ReefSite;
 use reef_core::mat_coral::MatSpecies;
@@ -107,7 +108,7 @@ fn keeps_atoms_and_charge(species: MatSpecies) {
     assert!(eaten > 0.0 && w.mat_corals.doc_mol > 0.0);
 
     let laid = lime(&w) - hard;
-    assert_eq!(laid > 0.0, species == MatSpecies::Briareum);
+    assert_eq!(laid > 0.0, species.traits().lime.is_some());
     let c = eaten * p.mol_c_per_g as f64 - water[SP_DIC] - water[SP_DOC] - laid;
     assert!((now.c - held.c - c).abs() < 0.01 * held.c, "C {c:.3e}");
     let n = eaten * p.mol_n_per_g as f64 - water[SP_TAN] - water[SP_NO3];
@@ -509,4 +510,90 @@ fn every_head_in_a_full_tank_can_be_told_from_the_others() {
     seeds.sort();
     seeds.dedup();
     assert_eq!(seeds.len(), all);
+}
+
+/// A leather coral put in `cm` wide, after `days` in water that passes at `speed`: the tank, and how
+/// much the crown has widened (cm a year).
+fn leather(species: MatSpecies, cm: f32, days: usize, speed: f32) -> (ReefWorld, f32) {
+    let mut w = fast_world();
+    w.config.mat_corals.leather_m = 0.01 * cm;
+    w.set_mat_coral(species, 1);
+    let wide = |w: &ReefWorld| 200.0 * w.mat_corals.heads[0].crown_m();
+    let before = wide(&w);
+    assert!((before - cm).abs() < 0.01, "{before}");
+    set(&mut w, SP_NO3, 0.05);
+    set(&mut w, SP_PO4, 0.001);
+    set(&mut w, SP_DOC, 0.1);
+    stream(&mut w, speed);
+    live(&mut w, days, 0.02);
+    let wider = (wide(&w) - before) * 365.0 / days as f32;
+    (w, wider)
+}
+
+#[test]
+fn leather_corals_widen_by_about_a_centimetre_a_year_whatever_their_size() {
+    for (species, a_year) in [
+        // Reefs and tanks: 1.0 to 1.13 cm
+        (MatSpecies::Sarcophyton, 0.9..1.3),
+        (MatSpecies::Lobophytum, 0.9..1.3),
+        (MatSpecies::Sinularia, 2.0..3.6),
+        (MatSpecies::TreeSinularia, 2.0..3.6),
+    ] {
+        let (w, small) = leather(species, 6.0, 60, 0.08);
+        let (_, large) = leather(species, 12.0, 60, 0.08);
+        let t = w.mat_corals.telemetry(species, &w.baked);
+        println!("{species:?}: {small:.2} and {large:.2} cm a year, {t:?}");
+        assert!(a_year.contains(&small), "{species:?} {small}");
+        assert!((large / small - 1.0).abs() < 0.15, "{species:?} {large}");
+        assert!(t.condition > 0.85 && t.symbionts > 0.8, "{t:?}");
+    }
+}
+
+#[test]
+fn a_toadstool_folds_in_a_gale_hides_by_night_and_leaves_its_needles_behind() {
+    let (w, fair) = leather(MatSpecies::Sarcophyton, 7.0, 30, 0.08);
+    let (_, harsh) = leather(MatSpecies::Sarcophyton, 7.0, 30, 0.60);
+    assert!(harsh < 0.6 * fair, "{harsh} {fair}");
+    let h = &w.mat_corals.heads[0];
+    let days = |light: f32| (0..200).map(move |d| h.reaching(d as f64, light, 0.08));
+    // Out by day but for the days it sheds, a tenth of them, and in at night
+    let shut = days(1.0).filter(|r| *r < 0.3).count();
+    assert!((10..40).contains(&shut), "{shut} of 200 days");
+    assert!(days(0.0).all(|r| r < 0.3));
+
+    // In the dark it dwindles, and its needles do not go back into the water
+    let mut w = w;
+    w.light.bulk_peak_par.fill(0.0);
+    set(&mut w, SP_DOC, 0.0);
+    let hard = w.mat_corals.heads[0].lime_mol();
+    let given = live(&mut w, 150, 0.0);
+    let left: f64 = w.mat_corals.heads.iter().map(|h| h.lime_mol()).sum();
+    assert!(left < 0.9 * hard, "{left} {hard}");
+    assert!(given[SP_CA] < 1e-6 * hard, "{}", given[SP_CA]);
+}
+
+#[test]
+fn a_leather_coral_stands_clear_shades_the_rock_and_is_saved() {
+    for species in [
+        MatSpecies::Sarcophyton,
+        MatSpecies::Lobophytum,
+        MatSpecies::Sinularia,
+        MatSpecies::TreeSinularia,
+    ] {
+        let mut w = fast_world();
+        w.config.mat_corals.leather_m = 0.12;
+        w.set_mat_coral(species, 2);
+        assert_eq!(w.mat_corals.heads.len(), 2);
+        let [a, b] = [0, 1].map(|k| w.mat_corals.heads[k].clone());
+        assert!(dist(a.top(), b.top()) > 0.8 * (a.crown_m() + b.crown_m()));
+        let shade = |w: &ReefWorld| w.mat_corals.telemetry(species, &w.baked).cover_cm2;
+        // Two crowns of 113 cm2 over rough rock with steep sides
+        assert!((60.0..700.0).contains(&shade(&w)), "{}", shade(&w));
+        // Snails keep out of the crown, or are gone from there
+        assert!(w.mat_corals.obstacles().len() > 40);
+        let back = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
+        assert_eq!(back.mat_corals.heads.len(), 2);
+        assert_eq!(back.config.mat_corals.leather_m, 0.12);
+        assert_eq!(shade(&back), shade(&w));
+    }
 }
