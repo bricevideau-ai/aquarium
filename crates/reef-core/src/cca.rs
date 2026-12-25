@@ -14,7 +14,7 @@ use crate::chemistry::BulkChemState;
 use crate::config::{GlassAlgaePolicy, LightFixtureConfig, PanePolicy};
 use crate::flow::FlowFieldCache;
 use crate::light::{LightFieldCache, N_BANDS};
-use crate::macroalga::Cnp;
+use crate::matter::Cnp;
 
 pub const N_CCA_MORPHS: usize = 3;
 pub const CCA_PINK: usize = 0;
