@@ -6,23 +6,25 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 // them in: shorter arms bare the light mouth and the purple they stand on, then only a star with
 // green tips is left, and at last blunt bumps on the crust. How far it leans is set by eye.
 #define RETRACTS
-#define POLYP_LEAN vec2(0.45, 0.040)
-// Length over which the root of an extended arm turns into a current of 5 cm/s: that of soft
-// flesh (1 kPa, assumed) 0.6 mm thick
-#define STRING_MM 1.6
-#define ARM_SPREAD vec2(1.05, 1.0)
-#define BODY_MM 2.6
+#define POLYP_LEAN vec2(0.30, 0.050)
+// Length over which an extended arm turns into a current of 5 cm/s, and the current (m/s) that
+// pulls at it as much as its weight. Both are set by eye after a film of a living colony, in
+// which arms bend over about a third of their length: flesh of some 10 kPa, 0.5 mm thick
+#define STRING_MM 3.0
+#define SINKS 0.008
+#define ARM_SPREAD vec2(0.85, 1.45)
+#define BODY_MM 3.4
 #define TENTACLE_MM 15.0
 #define DISC_MM 0.70
 #include "res://shaders/mat_coral.gdshaderinc"
 
 const vec3 PURPLE = vec3(0.175, 0.040, 0.135);
 const vec3 LILAC = vec3(0.36, 0.13, 0.30);
+const vec3 RED_BROWN = vec3(0.19, 0.055, 0.030);
 
 void fragment() {
 	int part = int(UV.x + 0.5);
 	float algae = clamp(health.x, 0.0, 1.1);
-	vec3 brown = vec3(0.17, 0.125, 0.055);
 	vec3 col;
 	float thin = 0.0;
 	float bump = 0.0;
@@ -40,13 +42,15 @@ void fragment() {
 		// The growing rim is paler
 		col = mix(col, vec3(0.34, 0.15, 0.29), 0.5 * (1.0 - smoothstep(0.0, 0.22, UV.y)));
 		// It lies under the lawn
-		ao = mix(0.85, 0.50, ease);
+		ao = mix(0.85, 0.42, ease);
 		rough = 0.62;
 	} else if (part == 0) {
 		// The cup in the colour of the crust, the short body lilac
 		col = mix(PURPLE * 1.2, LILAC, smoothstep(0.35, 0.95, UV.y) * smoothstep(0.1, 0.4, v_open));
 		// Closed, a paler dimple is left at the top
 		col = mix(col, PURPLE * 1.3, (1.0 - smoothstep(0.1, 0.4, v_open)) * smoothstep(0.6, 1.0, UV.y));
+		// Stretched, the algae in it show
+		col = mix(col, RED_BROWN * 1.2, 0.65 * algae * smoothstep(0.4, 1.0, v_open) * smoothstep(0.2, 0.7, UV.y));
 		col *= 0.80 + 0.35 * noise3(v_world_pos * 2600.0);
 		ao = mix(0.62, 0.9, UV.y);
 		thin = 0.3;
@@ -54,26 +58,29 @@ void fragment() {
 		// A light star around the mouth
 		float a = atan(v_disc.y, v_disc.x + 1e-6);
 		float star = smoothstep(0.42, 0.62, length(v_disc) / (0.75 + 0.25 * cos(a * 8.0)) / DISC_MM);
-		col = mix(vec3(0.74, 0.62, 0.72), LILAC, star);
+		col = mix(vec3(0.86, 0.76, 0.88), mix(LILAC, RED_BROWN, 0.5 * algae * v_open), star);
 		col = mix(PURPLE * 1.3, col, smoothstep(0.1, 0.35, v_open));
 		green = 0.10;
 		thin = 0.35;
 	} else {
-		// Lilac at the root, the more so the shorter the arm, then green to the tip. Fine bands
-		// stand for the pinnules
-		float turn_green = mix(0.95, 0.10, smoothstep(0.25, 1.0, v_open));
-		float g = smoothstep(turn_green * 0.55, turn_green * 0.55 + 0.35, UV.y);
-		vec3 root = mix(LILAC, brown, 0.35 * algae * smoothstep(0.3, 0.9, v_open));
-		col = mix(root, tone, g);
-		col = mix(col, tone * vec3(1.25, 1.25, 1.1), smoothstep(0.85, 1.0, UV.y));
-		col *= 0.93 + 0.07 * sin(UV.y * TENTACLE_MM * 22.0);
+		// Lilac at the root when short, red-brown with algae when long, then olive, and green only
+		// towards the tip, where there is most of the protein. Fine bands stand for the pinnules
+		float long = smoothstep(0.25, 1.0, v_open);
+		float g = smoothstep(mix(0.45, 0.35, long), mix(0.85, 1.0, long), UV.y);
+		vec3 root = mix(LILAC, RED_BROWN, algae * smoothstep(0.3, 0.9, v_open));
+		vec3 olive = mix(root, tone * vec3(1.0, 0.42, 1.0), 0.60);
+		col = mix(mix(root, olive, smoothstep(0.05, 0.50, UV.y)), tone, g);
+		col = mix(col, tone * vec3(1.35, 1.2, 1.3), smoothstep(0.88, 1.0, UV.y));
+		col *= 0.92 + 0.08 * sin(UV.y * TENTACLE_MM * 22.0);
 		// Deep in the lawn it is dark
-		ao = mix(mix(0.75, 0.38, smoothstep(0.3, 1.0, v_open)), 1.0, smoothstep(0.0, 0.7, UV.y));
-		green = 0.55 * g;
+		ao = mix(mix(0.75, 0.30, long), 1.0, smoothstep(0.0, 0.65, UV.y));
+		// and the more so for an arm that lies low, under the others
+		ao *= mix(1.0, mix(0.30, 1.0, smoothstep(1.0, 9.0, v_height)), long);
+		green = 0.30 * g;
 		thin = 0.6;
 	}
 	if (part != 4) {
-		col *= 0.78 + 0.34 * v_seat.w;
+		col *= 0.58 + 0.28 * v_seat.w;
 	}
 	float bleached = 1.0 - smoothstep(0.10, 0.75, health.x);
 	col = mix(col, vec3(0.78, 0.78, 0.74), (part == 4 ? 0.2 : 0.85) * bleached);

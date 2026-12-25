@@ -19,7 +19,8 @@ The best documented of the three.
 | Tissue | C:N 9, 0.32 mol C/m² | C:N 9.0 (Tilstra et al. 2023) | C:N this species; amount and C:P assumed |
 | Polyp surface | 1.15 cm² | derived from rates per polyp in [Kim et al. 2022][kim] and per area above | derived |
 | Head | stalk 12 mm wide, 22 mm long; crown about 5 cm | stalks 1 to 2 cm, crowns of about 5 cm ([Nadir et al. 2023][nadi]) | this species |
-| Polyp | body 11 mm, arms 6 mm | 4.5 to 5 mm and 3 to 4 mm in *X. konohana* ([Koido et al. 2022][koid]) | **longer than published**, drawn after living colonies |
+| Polyp | body 11 mm, arms 6.5 mm | 4.5 to 5 mm and 3 to 4 mm in *X. konohana* ([Koido et al. 2022][koid]) | **longer than published**, drawn after living colonies |
+| Shape of an open polyp | a cup: the arms leave the body almost flat and curve up; shut, a round ribbed bud | – | film of a living colony, sent by the owner of this project |
 | Movement | closes in 28% of a beat, opens in 43%, then rests | Samson et al. 2019, J. Exp. Biol. 222 ([doi][sams]; we could not confirm the two percentages) | relative or same genus |
 | Budding | 3.5% per day at best | healthy stands double in about a month ([Capman][capm]) | hobby |
 | Too warm, too cold | above 30.5 °C, below 19 °C | held out to about 31 °C (Vollstedt et al. 2020) | cold limit assumed |
@@ -35,6 +36,8 @@ It takes no lime: the tiny needles in its flesh are left out.
 | --- | --- | --- | --- |
 | Crust | purple throughout, packed with needles | magenta needles to 1 mm ([Samimi-Namin & van Ofwegen 2016][sami]) | this species |
 | Side branches of the arms | too small to draw | "very small" (same) | this species |
+| Arms, fully out | 15 mm long, 0.5 mm thick to the tip; red-brown at the root, green only towards the tip | – | film of a living colony, sent by the owner of this project: 20 to 30 times as long as wide; the length itself is assumed |
+| Arms in the current | bend over within 3 mm in 5 cm/s; all their movement comes from the water, they have none of their own | – | set by eye after that film, where they turn by some 10 degrees within a few seconds and neighbours go together; its current is not known. Eddies finer than the live flow are drawn as half the current, not solved |
 | Growth | 8% per day at best, a patch about 2.5 cm wider a month | about an inch a month ([Goemans][goem]) | hobby, read as the width of a patch |
 | Low alkalinity | full speed at 3 meq/L, half at 1.5, none at 0.5 | slows below 3 meq/L (Goemans) | hobby; numbers below 3 assumed |
 | Lime | 6.7e-5 mol per polyp, about 0.05 g/cm² of crust | – | assumed |
