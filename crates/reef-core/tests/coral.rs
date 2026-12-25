@@ -1,7 +1,8 @@
 //! *Stylophora*: atoms and charge kept, growth from what it calcifies, a colony that keeps clear of
 //! itself, and what slows it down.
 
-use reef_core::coral::{carbonate_response, ReefSite, StonySpecies};
+use reef_core::coral::{carbonate_response, Colony, ReefSite, StonySpecies};
+use reef_core::coral_tubes::{heads, with_polyp};
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_PO4, SP_TA, SP_TAN};
@@ -324,20 +325,158 @@ fn montipora_grows_a_scroll_of_thin_plates() {
 
 #[test]
 fn stony_corals_of_all_kinds_are_saved_and_taken_out() {
-    let mut w = fast_world();
-    for s in StonySpecies::ALL {
-        w.set_stony_coral(s, 1);
+    // This small tank has no room for all at once
+    for some in StonySpecies::ALL.chunks(4) {
+        let mut w = fast_world();
+        for s in some {
+            w.set_stony_coral(*s, 1);
+        }
+        let mut back = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
+        let kinds =
+            |w: &ReefWorld| -> Vec<_> { w.corals.colonies.iter().map(|c| c.species).collect() };
+        assert_eq!(kinds(&w), some);
+        assert_eq!(kinds(&back), some);
+        w.step_days(1.0);
+        back.step_days(1.0);
+        assert_eq!(back.corals.calcified_mol, w.corals.calcified_mol);
+        w.set_stony_coral(some[1], 0);
+        let mut left = some.to_vec();
+        left.remove(1);
+        assert_eq!(kinds(&w), left);
     }
-    assert_eq!(w.corals.colonies.len(), 3);
-    let mut back = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
-    let kinds = |w: &ReefWorld| -> Vec<_> { w.corals.colonies.iter().map(|c| c.species).collect() };
-    assert_eq!(kinds(&back), StonySpecies::ALL);
-    w.step_days(1.0);
-    back.step_days(1.0);
-    assert_eq!(back.corals.calcified_mol, w.corals.calcified_mol);
-    w.set_stony_coral(StonySpecies::Seriatopora, 0);
-    assert_eq!(
-        kinds(&w),
-        [StonySpecies::Stylophora, StonySpecies::Montipora]
-    );
+}
+
+/// Mean way along the tubes from the rock to each polyp (m).
+fn reach(c: &Colony) -> f32 {
+    let on = with_polyp(c);
+    let mut way: Vec<f32> = Vec::new();
+    for b in &c.branches {
+        // Tubes come after the one they grow out of
+        let mut parent = c.branches[..way.len()].iter();
+        let parent = parent.position(|p| p.tip().pos == b.nodes[0].pos);
+        way.push(b.length_m() + parent.map_or(0.0, |p| way[p]));
+    }
+    let ends: Vec<f32> = way
+        .into_iter()
+        .zip(on)
+        .filter(|(_, on)| *on)
+        .map(|(l, _)| l)
+        .collect();
+    ends.iter().sum::<f32>() / ends.len() as f32
+}
+
+#[test]
+fn corals_on_tubes_lengthen_and_their_polyps_divide() {
+    // Published: Euphyllia paradivisa 10.8 mm a year in bright light, Caulastrea furcata 14.6
+    for (species, mm_year, calice_mm) in [
+        (StonySpecies::Caulastrea, 9.0..20.0, 7.0..11.0),
+        (StonySpecies::Torch, 7.0..14.0, 19.0..30.0),
+        (StonySpecies::Hammer, 7.0..14.0, 20.0..40.0),
+        (StonySpecies::Frogspawn, 7.0..14.0, 19.0..30.0),
+    ] {
+        let mut w = fast_world();
+        w.set_stony_coral(species, 1);
+        set(&mut w, SP_NO3, 0.02);
+        set(&mut w, SP_PO4, 0.0005);
+        stream(&mut w, 0.10);
+        let polyps = |w: &ReefWorld| {
+            let on = with_polyp(&w.corals.colonies[0]);
+            on.iter().filter(|p| **p).count()
+        };
+        let (young, had) = (w.corals.telemetry(species), polyps(&w));
+        let was = reach(&w.corals.colonies[0]);
+        let base = w.corals.colonies[0].anchor;
+        live(&mut w, 365, 0.02);
+        let (t, has) = (w.corals.telemetry(species), polyps(&w));
+        println!("{species:?}: {had} polyps, {young:?}\n  {has} polyps, {t:?}");
+        assert_eq!(t.alive, 1);
+        assert!(t.condition > 0.7 && t.symbionts > 0.7);
+        let longer = 1000.0 * (reach(&w.corals.colonies[0]) - was);
+        println!("  {longer} mm");
+        assert!(mm_year.contains(&longer), "{longer} mm in a year");
+        assert!(has > had && has <= 4 * had, "{had} polyps, then {has}");
+
+        let c = &w.corals.colonies[0];
+        let grams = c.volume_m3() * c.traits().skeleton_g_m3;
+        assert!(
+            (grams / t.skeleton_g - 1.0).abs() < 0.15,
+            "{grams} g drawn, {t:?}"
+        );
+        let on = with_polyp(c);
+        let tips: Vec<_> = c
+            .branches
+            .iter()
+            .zip(&on)
+            .filter(|(_, on)| **on)
+            .map(|(b, _)| b)
+            .collect();
+        for (i, a) in tips.iter().enumerate() {
+            assert!(
+                calice_mm.contains(&(2000.0 * a.tip().radius)),
+                "{}",
+                a.tip().radius
+            );
+            assert!(a.tip().pos[1] > base[1]);
+            // Halves of one polyp share a calice for a while, all others stand clear of each other
+            for b in &tips[..i] {
+                let twins = a.nodes[0].pos == b.nodes[0].pos;
+                let apart = dist(a.tip().pos, b.tip().pos) - a.tip().radius - b.tip().radius;
+                assert!(
+                    twins || apart > -0.002,
+                    "{species:?}: {apart} m between polyps"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_polyp_that_divides_keeps_its_flesh() {
+    let mut w = fast_world();
+    w.set_stony_coral(StonySpecies::Torch, 1);
+    set(&mut w, SP_NO3, 0.02);
+    set(&mut w, SP_PO4, 0.0005);
+    stream(&mut w, 0.10);
+    let mut before = w.corals.colonies[0].area_m2();
+    let mut divided = 0;
+    for _ in 0..500 {
+        let tubes = w.corals.colonies[0].branches.len();
+        live(&mut w, 1, 0.02);
+        let c = &w.corals.colonies[0];
+        divided += (c.branches.len() > tubes) as usize;
+        let area = c.area_m2();
+        assert!((area / before - 1.0).abs() < 0.03, "{before} to {area} m2");
+        before = area;
+    }
+    assert!(divided > 0);
+}
+
+#[test]
+fn a_candy_cane_polyp_pulls_apart_within_weeks() {
+    // "This takes days/weeks" (the owner of the project, of a polyp in a tank)
+    let mut w = fast_world();
+    w.set_stony_coral(StonySpecies::Caulastrea, 1);
+    set(&mut w, SP_NO3, 0.02);
+    set(&mut w, SP_PO4, 0.0005);
+    stream(&mut w, 0.10);
+    let tubes = |w: &ReefWorld| w.corals.colonies[0].branches.len();
+    let (before, mut oval) = (tubes(&w), 0);
+    for _ in 0..365 {
+        live(&mut w, 1, 0.02);
+        let polyps = heads(&w.corals.colonies[0]);
+        oval += polyps
+            .iter()
+            .filter(|h| dist(h.half, [0.0; 3]) > 0.0)
+            .count();
+        // However far apart, polyps are never drawn beside their tubes
+        for b in &w.corals.colonies[0].branches {
+            let near = polyps
+                .iter()
+                .map(|h| dist(h.at, b.tip().pos) - dist(h.half, [0.0; 3]));
+            assert!(!b.growing || near.fold(f32::MAX, f32::min) < b.tip().radius);
+        }
+    }
+    let days = oval as f32 / ((tubes(&w) - before) / 2) as f32;
+    println!("{days} days");
+    assert!((14.0..70.0).contains(&days), "{days} days to divide");
 }

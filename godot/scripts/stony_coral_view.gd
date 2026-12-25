@@ -35,8 +35,16 @@ const LOOKS: Array = [
 			[Color(0.60, 0.42, 0.26), Color(0.40, 0.28, 0.16), Color(0.88, 0.80, 0.66), Vector2(0.4, 0.2)],
 		],
 	},
+	LargePolypLook.CAULASTREA,
+	LargePolypLook.TORCH,
+	LargePolypLook.HAMMER,
+	LargePolypLook.FROGSPAWN,
 ]
 var _light_now := 1.0
+# Large polyps of the corals on tubes: their nodes, species and how far they are out by day
+var _large: Array = []
+var _large_mats: Array[ShaderMaterial] = []
+var _sway_clock := 0.0
 var _mats: Array[ShaderMaterial] = []
 var _revision: int = 0
 var _controller: ReefController
@@ -58,19 +66,26 @@ func refresh() -> void:
 	for c in get_children():
 		c.queue_free()
 	_mats.clear()
+	_large.clear()
+	_large_mats.clear()
 	for d: Dictionary in _controller.build_corals():
 		var kind: Dictionary = LOOKS[d["species"]]
 		var form: Array = kind["forms"][int(d["form"]) % kind["forms"].size()]
+		if kind.has("large"):
+			_add_large(d, kind, int(d["form"]))
 		for polyp: bool in [false, true]:
 			var mat := ShaderMaterial.new()
 			mat.shader = load("res://shaders/coral.gdshader")
 			mat.set_shader_parameter("is_polyp", polyp)
 			mat.set_shader_parameter("anchor", d["anchor"])
-			mat.set_shader_parameter("skin_color", form[0])
-			mat.set_shader_parameter("polyp_color", form[1])
-			mat.set_shader_parameter("point_color", form[2])
-			mat.set_shader_parameter("proteins", form[3])
-			mat.set_shader_parameter("skin_glow", kind["glow"])
+			if kind.has("large"):
+				mat.set_shader_parameter("bare", true)
+			else:
+				mat.set_shader_parameter("skin_color", form[0])
+				mat.set_shader_parameter("polyp_color", form[1])
+				mat.set_shader_parameter("point_color", form[2])
+				mat.set_shader_parameter("proteins", form[3])
+				mat.set_shader_parameter("skin_glow", kind["glow"])
 			mat.set_shader_parameter("symbionts", d["symbionts"])
 			mat.set_shader_parameter("alive", d["alive"])
 			_mats.append(mat)
@@ -92,6 +107,31 @@ func refresh() -> void:
 					add_child(heads)
 	light(_light_now)
 
+func _add_large(d: Dictionary, kind: Dictionary, form: int) -> void:
+	var heads: Array = d.get("heads", [])
+	if heads.is_empty():
+		return
+	var mat := LargePolypLook.material(kind, form)
+	mat.set_shader_parameter("sway_clock", _sway_clock)
+	_large_mats.append(mat)
+	for head: Dictionary in heads:
+		var nodes := LargePolypLook.nodes(d["species"], kind, mat, head["at"], head["seat"])
+		var walls: Array = head["walls"]
+		for node in nodes:
+			node.set_instance_shader_parameter("anchor", d["anchor"])
+			node.set_instance_shader_parameter("tube", head["foot"])
+			for k in 8:
+				node.set_instance_shader_parameter("wall%d" % k, walls[k])
+			node.set_instance_shader_parameter("health", Vector2(d["symbionts"], 1.0))
+			add_child(node)
+		_large.append([nodes, kind, d["expansion"]])
+
+## Let the long tentacles follow the water.
+func move(delta: float) -> void:
+	_sway_clock += delta
+	for mat in _large_mats:
+		mat.set_shader_parameter("sway_clock", _sway_clock)
+
 ## Polyps open wide at night and draw in by day.
 func light(lm: float) -> void:
 	_light_now = lm
@@ -99,3 +139,7 @@ func light(lm: float) -> void:
 		mat.set_shader_parameter("light_intensity", lm)
 		mat.set_shader_parameter(
 			"extended", lerpf(1.0, 0.40, clampf((lm - ReefLight.NIGHT) / 0.4, 0.0, 1.0)))
+	for mat in _large_mats:
+		mat.set_shader_parameter("light_intensity", lm)
+	for head: Array in _large:
+		LargePolypLook.open(head[0], head[1], head[2], lm)

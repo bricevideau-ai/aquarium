@@ -1,5 +1,8 @@
 //! Stony corals of shallow Indo-Pacific reefs: *Stylophora pistillata* with its blunt branches, the
-//! needle coral *Seriatopora hystrix*, and *Montipora capricornis*, a rising whorl of thin plates.
+//! needle coral *Seriatopora hystrix*, and *Montipora capricornis*, a rising whorl of thin plates. Of
+//! calmer places, with large fleshy polyps on tubes of their own ([`crate::coral_tubes`]): the candy
+//! cane *Caulastrea furcata*, and what aquarists call *Euphyllia*, the torch *E. glabrescens*, the
+//! hammer *E. paraancora* and the frogspawn *E. paradivisa* (the last two now in *Fimbriaphyllia*).
 //!
 //! A colony is a tree of branches ([`Branch`]) covered by a thin film of living tissue. In a plating
 //! coral the branches are the spokes of one spiral sheet ([`crate::coral_sheet`]). What sets a
@@ -41,6 +44,20 @@
 //!   Magazine 2018); wild ones up to 8 to 10 mm thick (Reef Builders 2019), in tanks thinner;
 //! - plates of the genus are one-faced: the polyps are on top (AIMS, Corals of the World).
 //!
+//! Sources for *Euphyllia*. One year of *E. paradivisa* in bright light (Eyal et al. 2019) stands for all
+//! three:
+//! - it lengthens by 10.8 mm a year and lays down 1.56 g/cm^2 of calice, at a bulk density of 1.44;
+//! - net photosynthesis per polyp 12.9 at most, saturating at 115 and balancing respiration at 25
+//!   umol photons/m^2/s, so that respiration is 2.9 (the unit is not given, umol O2/h assumed);
+//! - calices 20 to 30 mm wide in *E. glabrescens* (Corals of the World), 20 to 40 in *E.
+//!   paraancora* (Luzon et al. 2017); a wide polyp divides in two.
+//!
+//! Sources for *Caulastrea furcata* (its metabolism is assumed, near that of *Galaxea* and
+//! *Stylophora*):
+//! - calices of just under 10 mm (Corals of the World); polyps divide in the middle (Reef Builders
+//!   2018);
+//! - fragments gain 6.4 mm in height in 160 days (fragmentation study, ResearchGate 329066373).
+//!
 //! Constants marked "assumed" have no measurement behind them.
 
 use reef_kernels::chem::{
@@ -56,6 +73,7 @@ use std::f32::consts::{PI, TAU};
 use crate::chemistry::BulkChemState;
 use crate::config::PumpConfig;
 use crate::coral_sheet::{self, Sheet};
+use crate::coral_tubes::{self, Calice};
 use crate::current::{speed_at, CurrentTaste};
 use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
@@ -109,7 +127,7 @@ const RECOVERY_DAYS: f32 = 20.0;
 
 /// Colonies of each species.
 pub const MAX_COLONIES: usize = 4;
-const MAX_NODES: usize = 6000;
+pub(crate) const MAX_NODES: usize = 6000;
 /// Shade, reach and resting places are worked out again this often (s).
 const REFRESH_S: f32 = 86_400.0;
 /// Colonies are put in at least this far from each other and from a Sargassum (m).
@@ -121,6 +139,8 @@ pub enum Form {
     Branching,
     /// One thin sheet that winds up a short column, see [`crate::coral_sheet`].
     Plating,
+    /// Separate tubes with one large polyp on each, see [`crate::coral_tubes`].
+    Tubes,
 }
 
 /// What sets one species apart. A new one needs an entry in [`StonySpecies`], its numbers here and
@@ -170,6 +190,8 @@ pub struct Traits {
     pub base_max_m: f32,
     /// The current it likes, see [`crate::current`].
     pub current: CurrentTaste,
+    /// The calices and polyps on its tubes, if it has any.
+    pub calice: Option<Calice>,
 }
 
 const M_YEAR: f32 = 1.0 / 365.0 / 86_400.0;
@@ -215,6 +237,7 @@ const STYLOPHORA: Traits = Traits {
         best: [0.10, 0.30],
         harsh: 0.50,
     },
+    calice: None,
 };
 
 /// *Seriatopora hystrix*; sources at the top of this file.
@@ -257,6 +280,7 @@ const SERIATOPORA: Traits = Traits {
         best: [0.08, 0.25],
         harsh: 0.45,
     },
+    calice: None,
 };
 
 /// *Montipora capricornis*; sources at the top of this file.
@@ -297,6 +321,147 @@ const MONTIPORA: Traits = Traits {
         best: [0.15, 0.35],
         harsh: 0.50,
     },
+    calice: None,
+};
+
+/// *Caulastrea furcata*; sources at the top of this file.
+const CAULASTREA: Traits = Traits {
+    name: "Caulastrea",
+    form: Form::Tubes,
+    // Gives the measured growth, day against night as in *Stylophora*
+    calc_dark: 0.38 * UMOL_CM2_H,
+    calc_light: 1.00 * UMOL_CM2_H,
+    par_ref: 150.0,
+    // Assumed: large polyps breathe a little more per surface than small ones (Re et al. 2026)
+    pmax: 1.45 * UMOL_CM2_H,
+    resp: 0.48 * UMOL_CM2_H,
+    // Kept in anything from 50 to 180 umol/m^2/s
+    ik_range: [40.0, 160.0],
+    // Thick flesh (assumed how much)
+    tissue: Cnp {
+        c: 2.0,
+        n: 2.0 / 8.5,
+        p: 2.0 / 200.0,
+    },
+    hot_c: 30.0,
+    cold_c: 20.0,
+    // Assumed, like *Euphyllia*
+    skeleton_g_m3: 1.44e6,
+    tip_share: 0.97,
+    tip_max: 0.030 * M_YEAR,
+    tip_r: 0.0037,
+    full_r: None,
+    step_m: 0.0015,
+    gap_m: 0.0050,
+    fork: 0.95,
+    // Assumed: a polyp divides once in half a year to a year
+    fork_every_m: [0.008, 0.014],
+    side_branches: 0.0,
+    base_spread: 0.004 * M_YEAR,
+    base_max_m: 0.012,
+    // Low to moderate, it draws in when it is strong (kept in tanks; speeds assumed)
+    current: CurrentTaste {
+        still: 0.65,
+        best: [0.04, 0.15],
+        harsh: 0.30,
+    },
+    calice: Some(Calice {
+        widest_r: 0.0052,
+        skirt_r: 1.35,
+        skirt_m: 0.008,
+        crown_r: 0.0085,
+        crown_m: 0.006,
+        opaque: 1.0,
+    }),
+};
+
+/// What the three *Euphyllia* share; sources at the top of this file. Per polyp measured on *E.
+/// paradivisa*, here on its calice and skirt, 12 cm^2 together.
+const EUPHYLLIA: Traits = Traits {
+    name: "",
+    form: Form::Tubes,
+    // 1.56 g a year on each cm^2 of calice; day against night as in *Stylophora*
+    calc_dark: 0.37 * UMOL_CM2_H,
+    calc_light: 0.97 * UMOL_CM2_H,
+    par_ref: 144.0,
+    pmax: 1.32 * UMOL_CM2_H,
+    resp: 0.25 * UMOL_CM2_H,
+    // Saturated at 115 after a year in bright light, at 64 after one at 50 umol/m^2/s
+    ik_range: [50.0, 115.0],
+    // Assumed
+    tissue: Cnp {
+        c: 2.5,
+        n: 2.5 / 8.5,
+        p: 2.5 / 200.0,
+    },
+    hot_c: 30.0,
+    cold_c: 20.0,
+    skeleton_g_m3: 1.44e6,
+    tip_share: 0.98,
+    tip_max: 0.025 * M_YEAR,
+    tip_r: 0.0099,
+    full_r: None,
+    step_m: 0.0025,
+    // Calices stand 15 to 30 mm apart
+    gap_m: 0.0150,
+    fork: 1.00,
+    // Assumed: a polyp divides once in one to two years
+    fork_every_m: [0.012, 0.022],
+    side_branches: 0.0,
+    base_spread: 0.005 * M_YEAR,
+    base_max_m: 0.018,
+    // Growth of *Galaxea*, of the same family: 0.0094 a day at 1.2 cm/s, 0.0119 to 0.0128 at 9 to
+    // 25. Its long flesh tears in a jet (kept in tanks; where that starts is assumed)
+    current: CurrentTaste {
+        still: 0.58,
+        best: [0.06, 0.25],
+        harsh: 0.40,
+    },
+    calice: None,
+};
+
+/// The torch, *Euphyllia glabrescens*: long tentacles that end in a round knob.
+const TORCH: Traits = Traits {
+    name: "Torch",
+    calice: Some(Calice {
+        widest_r: 0.0140,
+        skirt_r: 0.80,
+        skirt_m: 0.010,
+        crown_r: 0.040,
+        crown_m: 0.042,
+        opaque: 0.7,
+    }),
+    ..EUPHYLLIA
+};
+
+/// The branching hammer, *Euphyllia* (*Fimbriaphyllia*) *paraancora*: shorter tentacles, each with
+/// a cross-piece at its end.
+const HAMMER: Traits = Traits {
+    name: "Hammer",
+    calice: Some(Calice {
+        widest_r: 0.0150,
+        skirt_r: 0.80,
+        skirt_m: 0.010,
+        crown_r: 0.031,
+        crown_m: 0.026,
+        opaque: 0.8,
+    }),
+    ..EUPHYLLIA
+};
+
+/// The branching frogspawn, *Euphyllia* (*Fimbriaphyllia*) *paradivisa*: tentacles that branch, a
+/// knob on every end.
+const FROGSPAWN: Traits = Traits {
+    name: "Frogspawn",
+    calice: Some(Calice {
+        widest_r: 0.0140,
+        skirt_r: 0.80,
+        skirt_m: 0.010,
+        crown_r: 0.030,
+        crown_m: 0.026,
+        opaque: 0.8,
+    }),
+    ..EUPHYLLIA
 };
 
 /// The stony corals. Append new ones: saves hold the number.
@@ -306,13 +471,21 @@ pub enum StonySpecies {
     Stylophora,
     Seriatopora,
     Montipora,
+    Caulastrea,
+    Torch,
+    Hammer,
+    Frogspawn,
 }
 
 impl StonySpecies {
-    pub const ALL: [StonySpecies; 3] = [
+    pub const ALL: [StonySpecies; 7] = [
         StonySpecies::Stylophora,
         StonySpecies::Seriatopora,
         StonySpecies::Montipora,
+        StonySpecies::Caulastrea,
+        StonySpecies::Torch,
+        StonySpecies::Hammer,
+        StonySpecies::Frogspawn,
     ];
 
     pub const fn traits(self) -> &'static Traits {
@@ -320,6 +493,10 @@ impl StonySpecies {
             StonySpecies::Stylophora => &STYLOPHORA,
             StonySpecies::Seriatopora => &SERIATOPORA,
             StonySpecies::Montipora => &MONTIPORA,
+            StonySpecies::Caulastrea => &CAULASTREA,
+            StonySpecies::Torch => &TORCH,
+            StonySpecies::Hammer => &HAMMER,
+            StonySpecies::Frogspawn => &FROGSPAWN,
         }
     }
 }
@@ -331,6 +508,10 @@ pub struct CoralConfig {
     pub stylophora: usize,
     pub seriatopora: usize,
     pub montipora: usize,
+    pub caulastrea: usize,
+    pub torch: usize,
+    pub hammer: usize,
+    pub frogspawn: usize,
     /// Height of the branching fragments that are put in; plates are half as wide again (m).
     pub fragment_m: f32,
 }
@@ -341,6 +522,10 @@ impl CoralConfig {
             StonySpecies::Stylophora => &mut self.stylophora,
             StonySpecies::Seriatopora => &mut self.seriatopora,
             StonySpecies::Montipora => &mut self.montipora,
+            StonySpecies::Caulastrea => &mut self.caulastrea,
+            StonySpecies::Torch => &mut self.torch,
+            StonySpecies::Hammer => &mut self.hammer,
+            StonySpecies::Frogspawn => &mut self.frogspawn,
         }
     }
 }
@@ -351,6 +536,10 @@ impl Default for CoralConfig {
             stylophora: 0,
             seriatopora: 0,
             montipora: 0,
+            caulastrea: 0,
+            torch: 0,
+            hammer: 0,
+            frogspawn: 0,
             fragment_m: 0.035,
         }
     }
@@ -428,8 +617,17 @@ impl Colony {
         let branches: f32 = match self.traits().form {
             Form::Branching => self.branches.iter().map(branch_area).sum(),
             Form::Plating => coral_sheet::area(self),
+            Form::Tubes => coral_tubes::area(self),
         };
-        branches + PI * self.base_m * self.base_m
+        branches + self.living_base_m2()
+    }
+
+    /// Living surface of the crust on the rock (m^2). Below tubes it is bare.
+    fn living_base_m2(&self) -> f32 {
+        match self.traits().form {
+            Form::Tubes => 0.0,
+            _ => PI * self.base_m * self.base_m,
+        }
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = &Node> {
@@ -441,6 +639,7 @@ impl Colony {
         match self.traits().form {
             Form::Branching => self.branches.iter().map(node_areas).collect(),
             Form::Plating => coral_sheet::node_areas(self),
+            Form::Tubes => coral_tubes::node_areas(self),
         }
     }
 
@@ -451,7 +650,7 @@ impl Colony {
     /// Volume of the skeleton as drawn, what lies inside the forks counted twice (m^3).
     pub fn volume_m3(&self) -> f32 {
         let body: f32 = match self.traits().form {
-            Form::Branching => self
+            Form::Branching | Form::Tubes => self
                 .branches
                 .iter()
                 .flat_map(|b| b.nodes.windows(2))
@@ -486,6 +685,18 @@ impl Colony {
         let a = self.area_m2() as f64;
         let (t, full) = (&self.tissue, self.traits().tissue);
         (t.c / full.c).min(t.n / full.n).min(t.p / full.p).max(0.0) as f32 / a as f32
+    }
+
+    /// How far its polyps are out by day, 0 (drawn in) to 1: less when it feels bad and in a harsh
+    /// current. Only for looks, and assumed.
+    pub fn expansion(&self, flow: &FlowFieldCache) -> f32 {
+        let feels = ((self.condition().min(self.symbionts) - 0.35) / 0.45).clamp(0.0, 1.0);
+        let speeds = self
+            .branches
+            .iter()
+            .map(|b| speed_at(flow, b.tip().pos, [0.0, 1.0, 0.0]));
+        let speed = speeds.sum::<f32>() / self.branches.len() as f32;
+        feels * self.traits().current.open(speed)
     }
 
     pub(crate) fn random(&mut self) -> f32 {
@@ -808,10 +1019,14 @@ impl CoralState {
             .flat_map(|c| {
                 // The points of a plate lie further apart
                 let least = match c.traits().form {
-                    Form::Branching => 0.0,
+                    Form::Branching | Form::Tubes => 0.0,
                     Form::Plating => 0.0025,
                 };
-                c.nodes().map(move |n| (n.pos, n.radius.max(least)))
+                let skeleton = c.nodes().map(move |n| (n.pos, n.radius.max(least)));
+                // Nothing settles or walks among stinging tentacles
+                let crowns = (c.traits().form == Form::Tubes && c.alive)
+                    .then(|| coral_tubes::crowns(c).map(|(at, r, _)| (at, 0.6 * r)));
+                skeleton.chain(crowns.into_iter().flatten())
             })
             .collect()
     }
@@ -879,7 +1094,10 @@ impl CoralState {
                 for (ni, (n, &a)) in b.nodes.iter().zip(&areas[bi]).enumerate() {
                     let mut a = a;
                     if bi == 0 && ni == 0 {
-                        a += PI * c.base_m * c.base_m;
+                        a += c.living_base_m2();
+                    }
+                    if a == 0.0 {
+                        continue;
                     }
                     let i = fluid_cell(tank.flow, tank.chem, n.pos).unwrap_or(home);
                     let conc = |sp: usize| tank.chem.conc[sp * nb + i].max(0.0);
@@ -1001,6 +1219,7 @@ impl CoralState {
             match t.form {
                 Form::Branching => grow(&mut colonies, k, laid, dt_s, tank.baked),
                 Form::Plating => coral_sheet::grow(&mut colonies, k, laid, dt_s, tank.baked),
+                Form::Tubes => coral_tubes::grow(&mut colonies, k, laid, dt_s, tank.baked),
             }
         }
         self.colonies = colonies;
@@ -1081,6 +1300,15 @@ impl CoralState {
                     normal: Some(normal),
                 }));
                 continue;
+            }
+            if c.traits().form == Form::Tubes && c.alive {
+                let opaque = c.traits().calice.map_or(1.0, |t| t.opaque);
+                bodies.extend(coral_tubes::crowns(c).map(|(at, r, _)| Body {
+                    at,
+                    r,
+                    face: opaque * PI * r * r,
+                    normal: None,
+                }));
             }
             for w in c.branches.iter().flat_map(|b| b.nodes.windows(2)) {
                 let r = 0.5 * (w[0].radius + w[1].radius);
@@ -1258,9 +1486,12 @@ impl CoralState {
         if t.form == Form::Plating {
             coral_sheet::plant(&mut all, last, 1.5 * height_m, baked);
         }
+        if t.form == Form::Tubes {
+            coral_tubes::plant(&mut all, last, height_m, baked);
+        }
         for _ in 0..2000 {
             let b = &all[last].branches;
-            if t.form == Form::Plating
+            if t.form != Form::Branching
                 || all[last].size_m()[0] >= height_m
                 || !b.iter().any(|b| b.growing)
             {

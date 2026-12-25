@@ -18,6 +18,7 @@ cp "$target/base/release/reef-cli" "$work/old"
 stock=(--trochus 4 --cerith 4 --stomatella 3 --columbella 3 --nassarius 2 --nori 0.05
     --urchins 1 --cucumbers 1 --cleaner-shrimps 2 --fire-shrimps 1 --peppermint-shrimps 1 --firefish 1
     --corals 1 --hystrix 1 --montipora 1 --xenia 1 --briareum 1 --zoanthus 1
+    --caulastrea 1 --torch 1 --hammer 1 --frogspawn 1
     --discosoma 1 --rhodactis 1 --ricordea 1)
 for which in old new; do
     "$work/$which" run --days "$days" "${stock[@]}" --out "$work/out-$which" > "$work/$which.log" &

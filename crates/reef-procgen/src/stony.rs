@@ -81,6 +81,19 @@ pub const MONTIPORA: Look = Look {
     tip_zone: 0.004,
 };
 
+/// Bare tubes; their polyps are those of [`crate::large_polyp`].
+pub const TUBES: Look = Look {
+    cell: 0.0009,
+    melt: 0.0008,
+    lumps: 0.0009,
+    polyp_gap: 0.0,
+    rows: false,
+    calice: 0.0,
+    hood: 0.0,
+    tentacles: 0.0,
+    tip_zone: 0.018,
+};
+
 /// Cells of the largest grid.
 const MOST_CELLS: f32 = 1.6e7;
 
@@ -97,6 +110,10 @@ pub struct ColonyShape {
     /// Plates: points with half the thickness there. The stems after the first are then only
     /// their spokes, and not drawn.
     pub sheet: Vec<[([f32; 3], f32); 3]>,
+    /// Ends of tubes that are hollowed out into a cup: middle of the rim, way out and radius.
+    pub cups: Vec<([f32; 3], [f32; 3], f32)>,
+    /// Whether flesh covers these ends: they stop below it, without a bowl.
+    pub covered: bool,
     pub anchor: [f32; 3],
     /// Radius and thickness of the crust (m).
     pub base: [f32; 2],
@@ -335,11 +352,32 @@ fn distance_grid(shape: &ColonyShape, rock: &(dyn Fn([f32; 3]) -> f32 + Sync)) -
                         let crust = (rock(p) - thick).max(out - edge);
                         e += (-crust / melt).exp();
                     }
-                    let d = if e > (-far / melt).exp() {
+                    let mut d = if e > (-far / melt).exp() {
                         -melt * e.ln()
                     } else {
                         far
                     };
+                    // Each point belongs to the tube whose axis is nearest, so that the ends of two
+                    // tubes side by side meet without a step
+                    let mut cup: Option<(f32, f32, f32)> = None;
+                    for (rim, way, r) in &shape.cups {
+                        let q = sub(p, *rim);
+                        if dot(q, q) < (1.9 * r).powi(2) {
+                            let h = dot(q, *way);
+                            let aside = length(sub(q, scale3(*way, h)));
+                            if cup.is_none_or(|c| aside < c.1) {
+                                cup = Some((h, aside, *r));
+                            }
+                        }
+                    }
+                    if let Some((h, aside, r)) = cup {
+                        if shape.covered {
+                            d = d.max(h + 0.36 * r);
+                        } else {
+                            let bowl = 0.70 * r - (aside.powi(2) + (1.2 * h).powi(2)).sqrt();
+                            d = d.max(h).max(bowl);
+                        }
+                    }
                     // Living skeleton is never quite round
                     let lumps = fbm_3d(
                         p[0] * 170.0,
@@ -400,7 +438,9 @@ pub fn colony_mesh(
 
     // Which way is up the branch, and how far the nearest growing tip is
     let mut near: HashMap<[i32; 3], Vec<(usize, usize)>> = HashMap::new();
-    let bin = |p: [f32; 3]| p.map(|v| (v / 0.012).floor() as i32);
+    let widest = shape.stems.iter().flat_map(|s| &s.nodes).map(|n| n.1);
+    let reach = widest.fold(0.012, |a, r| f32::max(a, 1.15 * r));
+    let bin = |p: [f32; 3]| p.map(|v| (v / reach).floor() as i32);
     for (s, stem) in shape.stems.iter().enumerate() {
         for (i, (q, _)) in stem.nodes.iter().enumerate() {
             near.entry(bin(*q)).or_default().push((s, i));
@@ -490,6 +530,9 @@ pub fn colony_mesh(
                 }
             }
         }
+    }
+    if shape.look.polyp_gap <= 0.0 {
+        return (mesh, vec![]);
     }
     let mut seats = Seats::new(shape.look.polyp_gap);
     if shape.look.rows {
@@ -770,6 +813,8 @@ mod tests {
         ColonyShape {
             look: STYLOPHORA,
             sheet: vec![],
+            cups: vec![],
+            covered: false,
             seed: 5,
             stems: vec![
                 stem([0.1, 0.099, 0.1], [0.1, 0.115, 0.1], false),
