@@ -7,6 +7,8 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 // divides has two mouths and is drawn out along X. Nothing here moves by itself: the tentacles hang
 // in the live water and are swept by it, and the flesh swells and shrinks with `ease` and `plump`.
 #define OWN_VERTEX
+// Light scatters inside thick flesh, so that its edge glows as well
+#define GLOW_FACING(ndl) (0.35 + 0.65 * abs(ndl))
 #include "res://shaders/mat_coral.gdshaderinc"
 
 // Random number, half the way between two mouths (mm), radius of the tube (mm), light left

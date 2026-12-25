@@ -37,12 +37,25 @@ The current each of them likes has [its own page](current-and-corals.md).
 | *Caulastrea* after dark | about 28 short pointed tentacles between rim and disc, 5 mm long | counted on one of these photos; to 2 cm when it feeds (Gensou) | this genus |
 | Torch | 84 tentacles to 42 mm, round knobs | "large tubular tentacles with knob-like tips" (Corals of the World); in rings (Reef Builders 2024) | shape: this species; number and length by eye |
 | Hammer | 108 tentacles of 25 mm, plump pads on the ends, oval or bent like an anchor, that nearly touch | anchor or T (Luzon et al. 2017); ovals in a film sent by the owner | same |
-| Frogspawn | 48 stout tentacles of 25 mm with 4 to 6 twigs, a small flat cap on each | branching tentacles (same); shape after the same film | same |
+| Frogspawn | 64 stout tentacles of 25 mm with 4 to 6 twigs, a small flat cap on each | branching tentacles (same); shape after the same film | same |
 | At night | *Caulastrea* puts its tentacles out; the others draw in to half | tentacles out after dark (Gensou) | hobby; the others assumed |
 | Colours | four forms each, *Caulastrea* green throughout, brown with a green middle, teal, and mauve with cream bars | photos; torch grey-blue to grey-green, tips cream, green, pink or white (Corals of the World) | this species, by eye |
 | Glow under blue light | mostly green, some cyan or yellow | peaks at 480 and 505 nm in green, 545 in yellow *E. paradivisa* ([study of its colour forms][colo]) | this species; brightness by eye |
 
 The tentacles have no movement of their own. Each is a soft string held at its root, turned into the simulated water flow over a length that its stiffness sets (assumed: 9 to 15 mm at 5 cm/s, shorter in a faster current). Flesh and tentacles swell and shrink with the light and with how well the coral feels.
+
+## What they do to a tank
+
+The default tank after 180 days, without algae, urchins or dosing, with two *Caulastrea* and one each of the torch, hammer and frogspawn (4 to 5 cm wide, 140 cm² of flesh together) and without them:
+
+| | With them | Without |
+| --- | --- | --- |
+| Alkalinity (dKH) | 5.6 | 6.4 |
+| Nitrate (mg/L) | 0.6 | 9.3 |
+| Rock under coralline crusts | 28% | 77% |
+| Sulfide in the sand, at most (mg/L) | 0.42 | 0.001 |
+
+The flesh they add holds only about an eighth of the missing nitrate. The rest is probably turned into nitrogen gas in the sand, which gets more organic waste from them and runs short of oxygen, as the sulfide shows; we did not trace it.
 
 ## Open doubts
 

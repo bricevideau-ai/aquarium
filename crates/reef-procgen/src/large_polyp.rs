@@ -74,7 +74,7 @@ pub const HAMMER: LargePolyp = LargePolyp {
 
 /// Branching tentacles (Luzon et al. 2017): stout, with short twigs that end in small flat caps.
 pub const FROGSPAWN: LargePolyp = LargePolyp {
-    tentacles: 48,
+    tentacles: 64,
     rings: 4,
     length: 25.0,
     thick: [2.2, 1.0],
@@ -270,7 +270,11 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
             tube(m, &bar, around, root, |_| (KNOB, 1.0));
         }
         Ending::Branches => {
-            let n = 4 + (own(3) * 2.99) as u32;
+            let n = if detail == 0 {
+                3
+            } else {
+                4 + (own(3) * 2.99) as u32
+            };
             for k in 0..n {
                 // More of them near the end, to every side
                 let s = 0.42 + 0.54 * ((k as f32 + 0.8 * own(4 + k)) / n as f32).sqrt();
@@ -306,7 +310,7 @@ mod tests {
     #[test]
     fn large_polyps_are_sound_and_the_far_ones_light() {
         for shape in [CAULASTREA, TORCH, HAMMER, FROGSPAWN] {
-            for (detail, most) in [(0, 7_000), (1, 25_000), (2, 90_000)] {
+            for (detail, most) in [(0, 9_000), (1, 33_000), (2, 110_000)] {
                 let m = large_polyp_mesh(&shape, detail);
                 m.validate().unwrap();
                 let tris = m.indices.len() / 3;
