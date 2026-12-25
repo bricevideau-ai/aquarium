@@ -11,18 +11,35 @@ const FILL_ENERGY: float = 0.11
 const DAY_TINT := Color(0.88, 0.95, 1.0)
 const SUN_ENERGY: float = 1.05
 const SPOT_ENERGY: float = 0.78
+## What red, green and blue see of each band (violet, royal blue, cyan, green-yellow, red), roughly
+## as a camera does. Only changes against the usual lamp count, so that one looks as it always did.
+const BAND_SEEN: Array[Vector3] = [
+	Vector3(0.10, 0.02, 0.65), Vector3(0.08, 0.10, 1.00), Vector3(0.10, 0.55, 0.50),
+	Vector3(0.45, 1.00, 0.05), Vector3(0.90, 0.12, 0.01)]
+## How well each band makes proteins and chlorophyll glow; they are excited at 405-488 nm.
+const BAND_EXCITES: Array[float] = [1.0, 1.0, 0.5, 0.0, 0.0]
+const FLUOR_DAY: float = 0.12
+const FLUOR_UV: float = 6.0
 var _sun: DirectionalLight3D
 var _spot: SpotLight3D
 var _fill: Light3D
 var _panel: StandardMaterial3D
+var _fill_color: Color
+var _panel_color: Color
+var _usual_flux: PackedFloat32Array
 var _env: Environment
 
-func _init(sun: DirectionalLight3D, spot: SpotLight3D, fill: Light3D, panel: StandardMaterial3D, env: Environment) -> void:
+func _init(sun: DirectionalLight3D, spot: SpotLight3D, fill: Light3D, panel: StandardMaterial3D, env: Environment,
+		usual_flux: PackedFloat32Array) -> void:
 	_sun = sun
 	_spot = spot
 	_fill = fill
 	_panel = panel
 	_env = env
+	_usual_flux = usual_flux
+	_fill_color = _fill.light_color
+	if _panel != null:
+		_panel_color = _panel.emission
 	_sun.global_transform.basis = Basis.looking_at(Vector3(0.18, -1.0, -0.28).normalized(), Vector3(0, 0, -1))
 	_sun.light_color = Color(0.86, 0.93, 1.0)
 	# The whole scene is ~1 m across: keep the shadow cascades on it, or millimetre rock
@@ -62,35 +79,67 @@ static func make_haze(water_y: float) -> FogVolume:
 	fog.material = fmat
 	return fog
 
-## `lm`: light relative to midday; `uv_lamp`: the UV lamp comes on as it gets dark.
-func shine(lm: float, uv_lamp: bool) -> void:
-	_spot.light_energy = SPOT_ENERGY * lm
-	_sun.light_energy = SUN_ENERGY * lm
+## `lm`: light relative to midday; `uv_share`: how much of the light after dark is the UV lamp's, 0 to
+## 1; `spectrum`: strength of each band of the daytime lamp against the usual one.
+func shine(lm: float, uv_share: float, spectrum: PackedFloat32Array) -> void:
 	# Smooth dusk/night tint transition on overhead LED panel & directional light
+	var day := clampf((lm - NIGHT) / (1.0 - NIGHT), 0.0, 1.0)
 	var moon_tint := Color(0.24, 0.44, 0.85)
-	_sun.light_color = moon_tint.lerp(DAY_TINT, clampf((lm - NIGHT) / (1.0 - NIGHT), 0.0, 1.0))
-	_spot.light_color = SPOT_COLOR
 	# As it gets dark the UV lamp comes on: little to see of it, much that makes things glow
-	var uv := 0.0
-	if uv_lamp:
-		uv = 1.0 - smoothstep(NIGHT, 0.35, lm)
+	var uv := uv_share * (1.0 - smoothstep(NIGHT, 0.35, lm))
 	var violet := Color(0.17, 0.05, 1.0)
-	_sun.light_color = _sun.light_color.lerp(violet, uv)
-	_spot.light_color = _spot.light_color.lerp(violet, uv)
+	# The moonlight keeps its colour whatever the daytime lamp is set to
+	var tint := Vector3.ONE.lerp(_tint(spectrum), day)
+	var sun := _linear(moon_tint.lerp(DAY_TINT, day).lerp(violet, uv)) * tint * SUN_ENERGY * lm
+	var spot := _linear(SPOT_COLOR.lerp(violet, uv)) * tint * SPOT_ENERGY * lm
+	_set_lamp(_sun, sun)
+	_set_lamp(_spot, spot)
 	_env.ambient_light_energy = lerpf(AMBIENT_ENERGY, 0.02, uv)
-	_env.ambient_light_color = AMBIENT_COLOR.lerp(Color(0.25, 0.22, 1.0), uv)
-	_fill.light_energy = FILL_ENERGY * (1.0 - uv)
-	RenderingServer.global_shader_parameter_set("lamp_light", _lamp_light())
-	RenderingServer.global_shader_parameter_set("fluor_excitation", lerpf(0.12, 6.0, uv))
+	_env.ambient_light_color = _tinted(AMBIENT_COLOR.lerp(Color(0.25, 0.22, 1.0), uv), tint)
+	_set_lamp(_fill, _linear(_fill_color) * tint * FILL_ENERGY * (1.0 - uv))
+	# Glows that stand for light guided to a surface follow both lamps, in each colour
+	var midday := _linear(DAY_TINT) * SUN_ENERGY + _linear(SPOT_COLOR) * SPOT_ENERGY
+	RenderingServer.global_shader_parameter_set("lamp_light", (sun + spot) / midday)
+	# Shaders take the brightest colour of the light times this for what excites the glow
+	var seen := maxf(_brightest(tint), 1e-3)
+	var fluor := FLUOR_DAY * lerpf(1.0, _excitation(spectrum), day) / seen
+	RenderingServer.global_shader_parameter_set("fluor_excitation", lerpf(fluor, FLUOR_UV, uv))
 	if _panel != null:
+		_panel.emission = _tinted(_panel_color, tint)
 		_panel.emission_energy_multiplier = 0.45 + 2.15 * lm
 
-## Light of both lamps relative to midday, for each colour. Surfaces that glow with light guided to
-## them (sand against the glass) multiply by it, so they dim and turn blue or violet with the lamps.
-func _lamp_light() -> Vector3:
-	var now := _linear(_sun.light_color) * _sun.light_energy + _linear(_spot.light_color) * _spot.light_energy
-	var midday := _linear(DAY_TINT) * SUN_ENERGY + _linear(SPOT_COLOR) * SPOT_ENERGY
-	return now / midday
+## Colour of the daytime lamp against the usual one, linear.
+func _tint(spectrum: PackedFloat32Array) -> Vector3:
+	var now := Vector3.ZERO
+	var usual := Vector3.ZERO
+	for b in BAND_SEEN.size():
+		usual += BAND_SEEN[b] * _usual_flux[b]
+		now += BAND_SEEN[b] * _usual_flux[b] * spectrum[b]
+	return now / usual
+
+func _excitation(spectrum: PackedFloat32Array) -> float:
+	var now := 0.0
+	var usual := 0.0
+	for b in BAND_EXCITES.size():
+		usual += BAND_EXCITES[b] * _usual_flux[b]
+		now += BAND_EXCITES[b] * _usual_flux[b] * spectrum[b]
+	return now / usual
+
+## Give a lamp the linear colour and strength `light`.
+static func _set_lamp(lamp: Light3D, light: Vector3) -> void:
+	var most := _brightest(light)
+	lamp.light_energy = most
+	if most > 0.0:
+		lamp.light_color = _color(light / most)
+
+static func _tinted(c: Color, tint: Vector3) -> Color:
+	return _color(_linear(c) * tint)
+
+static func _brightest(v: Vector3) -> float:
+	return maxf(v.x, maxf(v.y, v.z))
+
+static func _color(v: Vector3) -> Color:
+	return Color(v.x, v.y, v.z).linear_to_srgb()
 
 static func _linear(c: Color) -> Vector3:
 	var l := c.srgb_to_linear()

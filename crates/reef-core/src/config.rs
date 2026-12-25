@@ -200,6 +200,23 @@ pub struct LightFixtureConfig {
     pub photoperiod: PhotoperiodConfig,
 }
 
+impl LightFixtureConfig {
+    /// Least light a band can be turned down to (`µmol/s`): nothing one would notice, but the light
+    /// that has been traced can still be scaled back up from it.
+    pub const MIN_BAND_FLUX_UMOL_S: f32 = 0.01;
+
+    /// Give the lamp another spectrum (`µmol/s` per band). Its heat follows the energy of the light,
+    /// which for one photon goes with the inverse of the wavelength.
+    pub fn set_peak_flux(&mut self, flux: [f32; 5]) {
+        const MID_WAVELENGTH_NM: [f32; 5] = [415.0, 452.5, 497.5, 552.5, 642.5];
+        let energy =
+            |f: &[f32; 5]| -> f32 { f.iter().zip(MID_WAVELENGTH_NM).map(|(f, nm)| f / nm).sum() };
+        let before = energy(&self.peak_flux_umol_s);
+        self.peak_flux_umol_s = flux.map(|f| f.max(Self::MIN_BAND_FLUX_UMOL_S));
+        self.radiant_heat_w_at_peak *= energy(&self.peak_flux_umol_s) / before;
+    }
+}
+
 impl Default for LightFixtureConfig {
     fn default() -> Self {
         Self {

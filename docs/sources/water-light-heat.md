@@ -31,6 +31,7 @@ Everything here is a **choice or an assumption without a recorded source**. Sugg
 | Refractive index | 1.338 |
 | Light sent back by sand and rock | 70% and 35% |
 | Lamp | 61 µmol photons/s, mostly blue, 55 cm above the tank floor |
+| Changing its colours | each of the five bands from 0 to 150% of that lamp in the viewer; its heat follows the energy of the light. Coralline algae and hair algae respond to the colours, corals and all others only to the sum |
 | Day | lights rise from 7 to 9 h, full until 17 h, off at 19 h |
 
 In 37 cm of water the weakening hardly matters: the red band loses about 12%, the others at most 2%. The shape of the light field comes from shadows and reflections, which are traced.

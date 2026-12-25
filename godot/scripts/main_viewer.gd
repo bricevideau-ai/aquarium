@@ -99,7 +99,7 @@ var _cut: SectionCut
 var _mixed_toggle: CheckBox
 # Night: held by hand or by the tank's clock; the UV lamp then takes over from the moonlight
 var _night_toggle: CheckBox
-var _uv_toggle: CheckBox
+var _lamps: LampPanel
 # The Sargassum: one mesh, bent on the GPU by the live water
 var _plant_instance := MeshInstance3D.new()
 var _plant_mat: ShaderMaterial
@@ -113,7 +113,8 @@ var _clock_label: Label
 func _ready() -> void:
 	_stock = StockPanel.new(controller, [trochus_spin, cerith_spin] as Array[SpinBox], _on_stock_changed)
 	_light = ReefLight.new(sun_light, reef_spot_light, $FillLight,
-		led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D, $WorldEnvironment.environment)
+		led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D, $WorldEnvironment.environment,
+		controller.usual_lamp_spectrum())
 	_fog = ReefLight.make_haze(water_surface_instance.position.y)
 	$TankRoot.add_child(_fog)
 	_setup_materials()
@@ -255,7 +256,17 @@ func _parse_cmdline_args() -> void:
 				_night_toggle.set_pressed_no_signal(true)
 			"--uv":
 				# The UV lamp instead of moonlight at night
-				_uv_toggle.set_pressed_no_signal(true)
+				# How much of it, in percent; all if no number follows
+				var share := 1.0
+				if i + 1 < args.size() and args[i + 1].is_valid_float():
+					share = clampf(float(args[i + 1]) / 100.0, 0.0, 1.0)
+					i += 1
+				_lamps.set_uv_share(share)
+			"--lamp":
+				# Strength of violet, royal blue, cyan, green-yellow and red, percent of the usual lamp
+				if i + 1 < args.size():
+					_lamps.ask(args[i + 1])
+					i += 1
 			"--zoanthus-mixed":
 				_mixed_toggle.set_pressed_no_signal(true)
 			"--nori":
@@ -476,17 +487,24 @@ func _update_pump_flow() -> void:
 
 ## Night on demand, and the lamp that lights it.
 func _setup_night_toggles() -> void:
-	_uv_toggle = CheckBox.new()
-	_uv_toggle.text = "UV light at night (fluorescence)"
-	_uv_toggle.tooltip_text = "A dim violet lamp after dark: corals glow green and cyan, coralline algae orange-red.\nOnly for looking: it does not feed or harm anything."
-	_uv_toggle.toggled.connect(func(_b): _apply_lighting(1.0))
+	_lamps = LampPanel.new(controller)
+	_lamps.changed.connect(func(): _apply_lighting(1.0))
+	_lamps.settled.connect(func():
+		# The view of the light on the rock follows
+		if _tank_ready and overlay_opt.selected != 0:
+			_refresh_meshes())
 	_night_toggle = CheckBox.new()
 	_night_toggle.text = "Hold night"
 	_night_toggle.tooltip_text = "Show the tank as at night whatever its clock says. The simulation keeps its own day."
-	var row := HBoxContainer.new()
-	row.add_child(_night_toggle)
-	row.add_child(_uv_toggle)
-	hold_midday_toggle.add_sibling(row)
+	hold_midday_toggle.add_sibling(_night_toggle)
+	# Under the day counter: the list on the left is already as tall as the window
+	var panel := PanelContainer.new()
+	panel.name = "Lamps"
+	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 10)
+	panel.offset_top = 90.0
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.add_child(_lamps)
+	hud_root.add_child(panel)
 	_night_toggle.toggled.connect(func(b):
 		if b:
 			hold_midday_toggle.set_pressed_no_signal(false)
@@ -538,6 +556,7 @@ func _rebuild_tank() -> void:
 	controller.set_daily_nori_grams(_nori_spin.value)
 	controller.set_scrape_back_glass_days(_scrape_spin.value)
 	controller.set_zoanthus_mixed(_mixed_toggle.button_pressed)
+	_lamps.send_to_new_tank()
 	_stock.stock_all()
 	if not _plant_toggle.button_pressed:
 		controller.set_sargassum(false)
@@ -665,6 +684,7 @@ func _sync_controls_to_tank() -> void:
 	flow_slider.set_value_no_signal(float(s["flow_lph"]))
 	flow_val_label.text = "%d L/h" % int(s["flow_lph"])
 	_stock.show_counts()
+	_lamps.meet_loaded_tank()
 	if not _nori_asked:
 		_nori_spin.set_value_no_signal(float(s.get("nori_g_per_day", 0.0)))
 	if not _scrape_asked:
@@ -734,14 +754,13 @@ func _apply_lighting(blend: float) -> void:
 	var lm := _current_light_m
 	_reef_shader_mat.set_shader_parameter("light_intensity", lm)
 	_pebble_shader_mat.set_shader_parameter("light_intensity", lm)
-	_water_shader_mat.set_shader_parameter("light_intensity", lm)
 	_plant_mat.set_shader_parameter("light_intensity", lm)
-	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * lm if not surf_is_overlay else 0.0)
+	_godray_shader_mat.set_shader_parameter("intensity", 0.065 if not surf_is_overlay else 0.0)
 	_snails.light(lm)
 	_animals.light(lm)
 	_corals.light(lm)
 	_mats.light(lm)
-	_light.shine(lm, _uv_toggle.button_pressed)
+	_light.shine(lm, _lamps.uv_share(), _lamps.spectrum())
 
 func _target_light_multiplier() -> float:
 	if _night_toggle.button_pressed:
