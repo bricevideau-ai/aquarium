@@ -38,7 +38,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 23] = [
+pub const STOCK: [Entry; 24] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -179,9 +179,17 @@ pub const STOCK: [Entry; 23] = [
         kind: Kind::Mat(MatSpecies::Sinularia),
         arg: "sinularia",
         help: "Finger leather corals *Sinularia flexibilis* on the rock",
-        label: "Sinularia",
+        label: "Finger Sinularia",
         tip: "Sinularia flexibilis, a finger leather: a bush of long soft fingers that sway in the current, and the\nfastest grower of the leather corals. Once in many years it splits in two.",
         most: MatSpecies::Sinularia.traits().most_fragments,
+    },
+    Entry {
+        kind: Kind::Mat(MatSpecies::TreeSinularia),
+        arg: "tree-sinularia",
+        help: "Tree-like leather corals (*Sinularia*, species unknown) on the rock",
+        label: "Tree Sinularia",
+        tip: "A Sinularia that grows as a small tree: smooth pale limbs that fork into knobbly branchlets, with\nsmall brown polyps that curl like tiny hands. Its rates are taken from Sinularia flexibilis.",
+        most: MatSpecies::TreeSinularia.traits().most_fragments,
     },
     Entry {
         kind: Kind::Cucumber,

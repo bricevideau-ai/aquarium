@@ -146,7 +146,7 @@ fn fine_points(
 
 /// Polyps on the cap of a *Sarcophyton*: number per m^2, width and length (m), and the share that
 /// counts, as they bend.
-const LAWN: (f32, f32, f32, f32) = (1.8e5, 0.0011, 0.010, 0.5);
+const LAWN: (f32, f32, f32, f32) = (1.8e5, 0.0008, 0.013, 0.5);
 
 /// Drag of these corals in each cell of `dims` they reach into. Of the `heads`, only leather corals
 /// count.

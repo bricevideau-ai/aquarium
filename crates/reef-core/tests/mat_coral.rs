@@ -537,6 +537,7 @@ fn leather_corals_widen_by_about_a_centimetre_a_year_whatever_their_size() {
         (MatSpecies::Sarcophyton, 0.9..1.3),
         (MatSpecies::Lobophytum, 0.9..1.3),
         (MatSpecies::Sinularia, 2.0..3.6),
+        (MatSpecies::TreeSinularia, 2.0..3.6),
     ] {
         let (w, small) = leather(species, 6.0, 60, 0.08);
         let (_, large) = leather(species, 12.0, 60, 0.08);
@@ -577,6 +578,7 @@ fn a_leather_coral_stands_clear_shades_the_rock_and_is_saved() {
         MatSpecies::Sarcophyton,
         MatSpecies::Lobophytum,
         MatSpecies::Sinularia,
+        MatSpecies::TreeSinularia,
     ] {
         let mut w = fast_world();
         w.config.mat_corals.leather_m = 0.12;

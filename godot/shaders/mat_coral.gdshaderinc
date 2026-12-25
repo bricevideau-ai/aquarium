@@ -12,6 +12,12 @@
 // polyp (mm) as far open as `open`; of the above only BODY_MM and POLYP_LEAN are then needed.
 // With PRESSED as well, own_polyp takes `walls` before `at`: planes between it and the polyps it
 // touches, as (way out, distance from the foot in mm), that it must stay within.
+// With OPENS_AT(p) polyps come out one after the other: it gives for the foot `p` of one how far (0..1) `ease`
+// has to rise first; with ONE_BY_ONE as well, a half open colony has open polyps among shut ones. With DRAWN_IN(p, n) the skin itself moves as `ease` falls: how far, at `p` facing `n` (m).
+// With LIMBS_GIVE(p, u) the limbs of a head move on their own: how far the point `p` of the skin is
+// carried (m) where the water is `u` faster than above the head.
+// UPRIGHT (m/s) turns polyps up, as a current as fast as that from below would. EDDIES and the three
+// after it, further down, can be set too.
 // With OWN_VERTEX it brings its own vertex() too and needs none of these (mushroom.gdshaderinc).
 //
 #include "res://shaders/water_common.gdshaderinc"
@@ -91,10 +97,18 @@ float opened(float p) {
 // the current, a little wider than a head, and carried along by it, so that waves run through the
 // stand, though never faster than `EDDY_SPEED`: water is slowed among the heads, and soft flesh
 // follows it lazily. They are drawn, not solved.
-const float EDDIES = 0.55;
-const float EDDY_WAVE = 0.07;
-const float EDDY_LIFE = 6.0;
-const float EDDY_SPEED = 0.035;
+#ifndef EDDIES
+#define EDDIES 0.55
+#endif
+#ifndef EDDY_WAVE
+#define EDDY_WAVE 0.07
+#endif
+#ifndef EDDY_LIFE
+#define EDDY_LIFE 6.0
+#endif
+#ifndef EDDY_SPEED
+#define EDDY_SPEED 0.035
+#endif
 
 vec3 current_at(vec3 at, float gusts) {
 	if (water_motion_on < 0.5) {
@@ -232,6 +246,13 @@ void vertex() {
 #ifdef OWN_POLYP
 		// No two are open equally far, and between open and shut they differ most
 		v_open = clamp(ease + 1.6 * ease * (1.0 - ease) * (v_seat.x - 0.5) - 0.12 * v_seat.w * ease, 0.0, 1.0);
+#if defined(OPENS_AT) && defined(ONE_BY_ONE)
+		// Each goes from shut to open while others wait
+		v_open = (1.0 - 0.12 * v_seat.w) * smoothstep(0.0, 0.25, ease * 1.02 - 0.77 * OPENS_AT(MODEL_MATRIX[3].xyz));
+#elif defined(OPENS_AT)
+		// Not all at a time
+		v_open *= smoothstep(0.0, 0.35, ease * 1.35 - OPENS_AT(MODEL_MATRIX[3].xyz));
+#endif
 #ifdef PRESSED
 		vec4 walls[8] = {wall0, wall1, wall2, wall3, wall4, wall5, wall6, wall7};
 		float unit = length(MODEL_MATRIX[1].xyz);
@@ -343,9 +364,22 @@ void vertex() {
 #endif
 	vec3 w = (MODEL_MATRIX * vec4(at, 1.0)).xyz;
 	n = normalize((MODEL_MATRIX * vec4(n, 0.0)).xyz);
+#ifdef DRAWN_IN
+	// The flesh draws together as well, and takes its polyps along
+	w = part < 3.5 ? w + DRAWN_IN(MODEL_MATRIX[3].xyz, normalize(MODEL_MATRIX[1].xyz)) : w + DRAWN_IN(w, n);
+#endif
 	float len = max(length(stem), 1e-4);
 	vec3 axis = stem / len;
 	vec3 seat = MODEL_MATRIX[3].xyz;
+#ifdef DRAWN_IN
+	seat += DRAWN_IN(seat, normalize(MODEL_MATRIX[1].xyz));
+#endif
+#ifdef LIMBS_GIVE
+	vec3 limb = part < 3.5 ? seat : w;
+	vec3 swing = LIMBS_GIVE(limb, current_at(limb, 1.0) - current_at(anchor + stem * 1.3, 0.0));
+	w += swing;
+	seat += swing;
+#endif
 	vec3 from;
 	vec3 to;
 	vec3 u;
@@ -376,6 +410,10 @@ void vertex() {
 		u = 0.83 * current_at(off_rock, 0.5);
 #else
 		u = current_at(seat + up * body_mm, 1.0);
+#endif
+#ifdef UPRIGHT
+		// In calm water they turn up to the light
+		u.y += UPRIGHT;
 #endif
 		seat = to + turned * (seat - from);
 		up = turned * up / mm;

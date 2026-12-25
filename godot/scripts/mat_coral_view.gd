@@ -52,7 +52,14 @@ const LOOKS: Array = [
 		"ranges": [[0.36, 0.0], [0.14, 0.36], [0.0, 0.14]],
 		"tones": LeatherLook.SINULARIA,
 	},
+	{
+		"shader": "res://shaders/tree_sinularia.gdshader",
+		"ranges": [[0.38, 0.0], [0.15, 0.38], [0.0, 0.15]],
+		"tones": LeatherLook.TREE_SINULARIA,
+	},
 ]
+# A toadstool takes about half an hour to come out all the way; here it does so 15 times as fast (s)
+const LEATHER_OUT_S := 40.0
 var _materials: Array[ShaderMaterial] = []
 var _polyps: Array = []
 # Nodes of the heads by seed, so that only those that have grown are built again
@@ -114,7 +121,7 @@ func refresh() -> void:
 			node.set_instance_shader_parameter("stem", d["stem"])
 			var tone: Variant = tones[int(d["form"]) % 8 % tones.size()]
 			if int(d["species"]) >= CoralPage.LEATHERS:
-				LeatherLook.dress(node, tone)
+				LeatherLook.dress(node, tone, d["disc"])
 			elif tone is Array:
 				MushroomLook.dress(node, tone, d["disc"])
 			else:
@@ -122,7 +129,7 @@ func refresh() -> void:
 			node.set_instance_shader_parameter("morph", float(int(d["form"]) % 8))
 			node.set_instance_shader_parameter("health", d["health"])
 			node.set_instance_shader_parameter("ease", _reach.get(seed, 1.0))
-		_drawn[seed] = [now[seed], nodes]
+		_drawn[seed] = [now[seed], nodes, int(d["species"])]
 		_walls.erase(seed)
 	# Polyps of a mat keep to their side of the planes between them
 	var walls: Dictionary = _controller.mat_coral_walls()
@@ -163,7 +170,8 @@ func _move_polyps(delta: float, light_now: float) -> void:
 			continue
 		var goal: float = now[seed]
 		var was: float = _reach.get(seed, goal)
-		var is_at := lerpf(was, goal, 1.0 - exp(-_reach_wait / (1.5 if goal < was else 6.0)))
+		var out_s := LEATHER_OUT_S if _drawn[seed][2] >= CoralPage.LEATHERS else 6.0
+		var is_at := lerpf(was, goal, 1.0 - exp(-_reach_wait / (1.5 if goal < was else out_s)))
 		_reach[seed] = is_at
 		for node: GeometryInstance3D in _drawn[seed][1]:
 			node.set_instance_shader_parameter("ease", is_at)

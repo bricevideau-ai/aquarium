@@ -83,9 +83,10 @@ pub fn polyp_meshes(species: MatSpecies) -> VarArray {
         MatSpecies::Discosoma | MatSpecies::Rhodactis | MatSpecies::Ricordea => {
             tentacle_mesh(disc_style(species).tentacle, detail)
         }
-        MatSpecies::Sarcophyton | MatSpecies::Lobophytum | MatSpecies::Sinularia => {
-            leather::polyp_mesh(detail)
-        }
+        MatSpecies::Sarcophyton
+        | MatSpecies::Lobophytum
+        | MatSpecies::Sinularia
+        | MatSpecies::TreeSinularia => leather::polyp_mesh(detail),
     };
     (0..3).map(|k| array_mesh(&build(k)).to_variant()).collect()
 }

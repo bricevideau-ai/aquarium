@@ -1,53 +1,100 @@
 // Leather corals (reef_procgen::leather): one thick skin, bare on the stalk, elsewhere set with polyps
-// that rise on slender bodies and draw in as `ease` falls, until only their pits are left.
+// that rise on slender bodies and draw in as `ease` falls, until only low warts are left.
 // Skin: UV = (4, height 0..1), UV2 = (whether polyps stand there, light between the lobes).
 // Polyp: UV = (0 body, 1 disc, 2 arm; place along it), UV2 = (angle / turn, place across the arm
 // -1..1). INSTANCE_CUSTOM = (random, light, size, random).
 //
 // A species defines the size of an open polyp in mm: BODY_MM, BODY_R, DISC_R, ARM_MM, ARM_HALF (half
-// the width of an arm with its side branches), ARM_SPREAD (angle from the axis at root and tip), and
-// PIT_MM, the way between the pits on the bare skin; POLYP_LEAN and STALK_LEAN as in mat_coral.gdshaderinc.
+// the width of an arm with its side branches), ARM_SPREAD (angle from the axis at root and tip), ARM_LIGHT (how much paler arms are than the body), and
+// WART_MM (radius and height of a polyp drawn in), WART_TINT (how much of its colour shows then),
+// SHUT_PALE (how much paler the skin gets then); POLYP_LEAN and STALK_LEAN as in mat_coral.gdshaderinc.
 #define OWN_POLYP
+// How dark the smallest polyps are, that stay shut, on the skin between the others
+#ifndef SMALL_POLYPS
+#define SMALL_POLYPS 0.08
+#endif
+
+instance uniform vec3 polyp_tone : source_color = vec3(0.7, 0.6, 0.35);
+instance uniform vec3 proteins = vec3(0.0, 0.05, 0.01);
+// Radius of the crown (m)
+instance uniform float disc = 0.035;
+
+// How far out from the middle of the crown a point is, 0..1, and the way there (m)
+float from_middle(vec3 p, vec3 root, vec3 axis, out vec3 aside) {
+	vec3 up = normalize(axis);
+	aside = p - root - up * dot(p - root, up);
+	return length(aside) / disc;
+}
+
+// A cap opens from the rim inwards
+float opens_at(vec3 p, vec3 root, vec3 axis) {
+	vec3 aside;
+	return 0.55 * (1.0 - smoothstep(0.15, 0.80, from_middle(p, root, axis, aside)));
+}
+
+// Shut, it is narrower, with the rim rolled under, and thicker for it
+vec3 drawn_in(vec3 p, vec3 n, vec3 root, vec3 axis, float out_by) {
+	float shut = 1.0 - smoothstep(0.0, 0.7, out_by);
+	vec3 aside;
+	float f = from_middle(p, root, axis, aside);
+	float far = smoothstep(0.35, 1.0, f);
+	return shut * (-aside * 0.17 * far - normalize(axis) * disc * 0.10 * far * far + n * 0.0016 * smoothstep(0.2, 0.5, f));
+}
 
 void own_polyp(vec2 uv, vec2 uv2, vec4 seat, float open, float clock, inout vec3 at, inout vec3 n) {
-	float out_by = smoothstep(0.02, 0.95, open);
-	// Drawn in, it is a low wart over its pit
-	float body = BODY_MM * mix(0.03, 1.0, out_by);
-	float arms = smoothstep(0.15, 0.75, open);
+	float out_by = smoothstep(0.02, 0.85, open);
+	// Drawn in, a low wart is left. It comes out as a blunt tube, and only then unfolds its arms
+	float wart = 1.0 - smoothstep(0.0, 0.22, open);
+	float body = mix(BODY_MM * out_by, WART_MM.y, wart);
+	float arms = smoothstep(0.70, 0.98, open);
 	float a = uv2.x * TAU;
 	vec3 radial = vec3(cos(a), 0.0, sin(a));
 	if (uv.x < 0.5) {
 		float s = uv.y;
-		// A little wider at the foot and below the arms
-		float r = BODY_R * (1.0 + 0.35 * (1.0 - s) * (1.0 - s)) + (DISC_R - BODY_R) * smoothstep(0.72, 1.0, s);
+		float r = BODY_R * (1.0 + 0.35 * (1.0 - s) * (1.0 - s)) + (DISC_R - BODY_R) * arms * smoothstep(0.72, 1.0, s);
+		r = mix(r, WART_MM.x * sqrt(1.0 - 0.92 * s * s), wart);
+		n = normalize(vec3(n.x, 0.15 + 1.6 * wart * s, n.z));
 		at = vec3(at.x * r, s * body, at.z * r);
-		n = normalize(vec3(n.x, 0.0, n.z));
 	} else if (uv.x < 1.5) {
-		at = vec3(at.x * DISC_R, body + 0.10 * uv.y, at.z * DISC_R);
+		float r = mix(mix(BODY_R, DISC_R, arms), 0.30 * WART_MM.x, wart);
+		at = vec3(at.x * r, body + 0.25 * uv.y * r, at.z * r);
 	} else {
 		float s = uv.y;
 		float own = fract(sin(dot(vec2(uv2.x * 8.0, seat.x * 53.0), vec2(12.9898, 78.233))) * 43758.5);
-		float t0 = mix(0.10, ARM_SPREAD.x + 0.25 * (own - 0.5), arms);
-		float t1 = mix(-0.30, ARM_SPREAD.y + 0.50 * (own - 0.5), arms);
+		float t0 = mix(0.0, ARM_SPREAD.x + 0.25 * (own - 0.5), arms);
+		float t1 = mix(-0.5, ARM_SPREAD.y + 0.50 * (own - 0.5), arms);
 		float k = t1 - t0;
 		k = abs(k) < 0.02 ? 0.02 : k;
 		float ts = t0 + k * s;
-		float len = ARM_MM * mix(0.05, 1.0, arms) * (0.88 + 0.24 * own);
+		float len = ARM_MM * mix(0.22 * (1.0 - wart), 1.0, arms) * (0.88 + 0.24 * own);
 		vec2 arc = vec2(cos(t0) - cos(ts), sin(ts) - sin(t0)) / k;
 		vec3 side = vec3(-radial.z, 0.0, radial.x);
 		vec3 up = vec3(0.0, sin(ts), 0.0) - radial * cos(ts);
 		// Widest in the middle; shut, it folds
-		float half_w = ARM_HALF * (0.36 + 0.64 * sin(PI * min(0.16 + 0.80 * s, 1.0))) * mix(0.25, 1.0, arms);
-		at = vec3(0.0, body, 0.0) + radial * (0.80 * DISC_R + len * arc.x) + vec3(0.0, len * arc.y, 0.0)
+		float half_w = ARM_HALF * (0.36 + 0.64 * sin(PI * min(0.16 + 0.80 * s, 1.0))) * mix(0.45 * (1.0 - wart), 1.0, arms);
+		at = vec3(0.0, body, 0.0) + radial * (0.80 * mix(BODY_R, DISC_R, arms) + len * arc.x) + vec3(0.0, len * arc.y, 0.0)
 			+ side * uv2.y * half_w + up * 0.18 * half_w * uv2.y * uv2.y;
 		n = normalize(up + 0.35 * uv2.y * side);
 	}
 }
 
-#include "res://shaders/mat_coral.gdshaderinc"
+// Fingers and limbs bend each in the water around it, besides leaning together with the stalk: by up to
+// `give.x` radians, 63% of it when that water is `u` = `give.y` m/s faster than at the crown. The end of the
+// stalk, which stays, is `rise` radii of the crown below the top.
+vec3 limbs_swing(vec3 p, vec3 u, vec3 root, vec3 up_to_top, float rise, vec2 give) {
+	float high = max(length(up_to_top), 1e-4);
+	vec3 axis = up_to_top / high;
+	vec3 out_from = p - root - axis * max(high - rise * disc, 0.0);
+	float far = max(length(out_from) - 0.25 * disc, 0.0);
+	// Bent across its length, it gets no longer
+	vec3 along = out_from / max(length(out_from), 1e-4);
+	u -= along * dot(u, along);
+	float speed = max(length(u), 1e-5);
+	float a = give.x * (1.0 - exp(-speed / give.y)) * smoothstep(0.0, 1.0 * disc, far);
+	return u / speed * far * sin(a) - along * far * (1.0 - cos(a));
+}
 
-instance uniform vec3 polyp_tone : source_color = vec3(0.7, 0.6, 0.35);
-instance uniform vec3 proteins = vec3(0.0, 0.05, 0.01);
+#include "res://shaders/mat_coral.gdshaderinc"
 
 // Distance to the nearest point strewn one to a cell
 float strewn(vec3 p) {
@@ -74,8 +121,7 @@ void fragment() {
 	float bump = 0.0;
 	vec3 lp = v_world_pos * 1000.0;
 	float near = 1.0 - smoothstep(0.12, 0.45, fwidth(lp.x) + fwidth(lp.y) + fwidth(lp.z));
-	// Pulled in for days, it wears a waxy film
-	float waxy = 1.0 - smoothstep(0.02, 0.10, ease);
+	float shut = 1.0 - smoothstep(0.0, 0.7, ease);
 	if (part == 4) {
 		float bears = smoothstep(0.35, 0.65, UV2.x);
 		float mottled = noise3(lp * 0.22);
@@ -90,32 +136,38 @@ void fragment() {
 		float crease = noise3(vec3(along * 1.1, 0.0, 0.0) + 0.16 * lp) + 0.5 * noise3(vec3(along * 2.7) + 0.35 * lp);
 		bump = mix(0.9 * crease, 0.0, bears) + 0.35 * noise3(lp * 2.2) + 0.15 * noise3(lp * 5.0);
 		if (near > 0.0) {
-			// Between the large polyps small ones without arms, as dots; the pits of the large ones show
-			// when they are in
+			// Between the large polyps small ones that never unfold arms, as dots
 			float dots = 1.0 - smoothstep(0.10, 0.26, strewn(lp / 0.75));
-			float pit = 1.0 - smoothstep(0.12, 0.30, strewn(lp / PIT_MM + 7.7));
-			float hidden = 1.0 - smoothstep(0.15, 0.6, ease);
-			bump += bears * near * (0.30 * dots - 0.9 * pit * hidden);
-			col *= 1.0 - bears * near * (0.10 * dots + 0.30 * pit * hidden);
+			bump += bears * near * 0.30 * dots;
+			col *= 1.0 - bears * near * SMALL_POLYPS * dots;
 		}
 		ao = mix(0.30, 1.0, UV2.y);
 		// Under the lawn
 		ao *= mix(1.0, UNDER_LAWN, bears * smoothstep(0.2, 0.9, ease));
 		glow = 0.25 * bears;
-		rough = mix(0.58, 0.24, waxy * bears);
-		col = mix(col, col * 0.8 + 0.16, 0.5 * waxy * bears);
+		// Drawn together, the needles in it lie closer: it is paler, with a dull waxy sheen
+		rough = mix(0.58, 0.46, shut * bears);
+		col = mix(col, vec3(0.80, 0.72, 0.56), SHUT_PALE * shut * bears);
 	} else {
 		float lit = mix(0.45, 1.0, clamp(v_seat.y, 0.0, 1.0));
 		vec3 own = polyp_tone * (0.86 + 0.28 * v_seat.w);
 		if (part == 0) {
 			// Clear flesh, coloured by the skin below and the disc above
-			col = mix(tone, mix(own, vec3(0.62, 0.54, 0.40), 0.30), smoothstep(0.0, 0.5, UV.y));
-			ao = lit * mix(0.45, 0.95, UV.y);
+			float wart = 1.0 - smoothstep(0.0, 0.25, v_open);
+			vec3 flesh = mix(tone, vec3(0.80, 0.72, 0.56), SHUT_PALE * shut);
+			col = mix(flesh, own, smoothstep(0.0, 0.35, UV.y));
+			// The tip is light while the arms are folded
+			col = mix(col, vec3(0.86, 0.80, 0.62), 0.75 * smoothstep(0.86, 0.97, UV.y) * (1.0 - smoothstep(0.75, 0.95, v_open)));
+			col = mix(col, mix(flesh, own * 0.6, WART_TINT * smoothstep(0.2, 0.9, UV.y)), wart);
+			ao = lit * mix(mix(0.40, 0.95, smoothstep(0.0, 0.8, UV.y)), 0.95, wart);
 			thin = 0.55;
 			glow = 0.35 * UV.y;
 		} else if (part == 1) {
 			float mouth = smoothstep(0.55, 0.85, UV.y);
 			col = mix(own * 0.92, own * 0.45, mouth);
+			// While the arms are folded over it, it is their light tips
+			vec3 flesh = mix(mix(tone, vec3(0.80, 0.72, 0.56), SHUT_PALE * shut), own * 0.5, WART_TINT);
+			col = mix(mix(flesh, vec3(0.86, 0.80, 0.62), smoothstep(0.05, 0.4, v_open)), col, smoothstep(0.75, 0.95, v_open));
 			ao = lit;
 			thin = 0.4;
 			glow = 0.8;
@@ -131,7 +183,9 @@ void fragment() {
 				discard;
 			}
 			col = mix(own * 0.86, mix(own, vec3(0.84, 0.76, 0.56), 0.14), smoothstep(0.1, 1.0, UV.y));
+			col = mix(col, vec3(0.86, 0.82, 0.68), ARM_LIGHT * smoothstep(-0.1, 0.4, UV.y));
 			col *= mix(1.0, 0.86, smoothstep(0.30, 0.18, abs(UV2.y)));
+			col = mix(vec3(0.86, 0.80, 0.62), col, smoothstep(0.72, 0.95, v_open));
 			ao = lit;
 			thin = 0.65;
 			glow = 1.0;

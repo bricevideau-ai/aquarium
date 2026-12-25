@@ -614,8 +614,9 @@ const SARCOPHYTON: Traits = Traits {
     pmax: 12.7e-6,
     resp: 2.3e-6,
     ik_ref: 150.0,
-    // The lower limit is assumed
-    ik_range: [50.0, 210.0],
+    // Up to there it follows the light, so that its algae make about 2.5 times what it breathes in
+    // a day; 1.4 to 2.7 in octocorals. The lower limit is assumed
+    ik_range: [50.0, 155.0],
     // 0.9 g of cap and stalk under each cm^2 (a cap 5 mm thick), with 22 mg C in each. C:N 8 and
     // C:P 160 are assumed
     tissue: Cnp {
@@ -694,8 +695,9 @@ const SARCOPHYTON: Traits = Traits {
 const LOBOPHYTUM: Traits = Traits {
     name: "Lobophytum",
     form: Form::Leather(Leather::Lobes),
-    // Thicker flesh, which breathes more, and a little more of it in the light (assumed)
-    pmax: 14.0e-6,
+    // Thicker flesh, which breathes more, and a little less made in the light: of its relative
+    // *L. roxasi* the algae make less than it breathes (assumed)
+    pmax: 10.5e-6,
     resp: 2.9e-6,
     tissue: Cnp {
         c: mg_c_g(22.0, 1.4) as f64,
@@ -727,11 +729,12 @@ const LOBOPHYTUM: Traits = Traits {
 const SINULARIA: Traits = Traits {
     name: "Sinularia",
     form: Form::Leather(Leather::Fingers),
-    // Photosynthesis per ground assumed as in *Sarcophyton*; it is full between 100 and 200
+    // Full between 100 and 200 umol/m^2/s
     ik_ref: 110.0,
-    ik_range: [50.0, 130.0],
-    pmax: 11.5e-6,
-    // Its algae then give 1.1 to 1.3 times what it breathes
+    ik_range: [50.0, 110.0],
+    // So that its algae make 1.1 to 1.3 times what it breathes in a day
+    pmax: 7.4e-6,
+    // Assumed
     resp: 2.9e-6,
     tissue: Cnp {
         c: mg_c_g(22.0, 1.1) as f64,
@@ -772,6 +775,17 @@ const SINULARIA: Traits = Traits {
     ..SARCOPHYTON
 };
 
+/// A *Sinularia* that grows as a small tree, as sold without the name of its species. Nothing was found
+/// for it: it shares the rates of its relative.
+const TREE_SINULARIA: Traits = Traits {
+    name: "Tree Sinularia",
+    form: Form::Leather(Leather::Tree),
+    stalk_radius_m: 0.0100,
+    stalk_m: 0.014,
+    crown: 0.03568 / 0.0100,
+    ..SINULARIA
+};
+
 /// The corals that grow this way. Append new ones: saves hold the number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MatSpecies {
@@ -784,10 +798,11 @@ pub enum MatSpecies {
     Sarcophyton,
     Lobophytum,
     Sinularia,
+    TreeSinularia,
 }
 
 impl MatSpecies {
-    pub const ALL: [MatSpecies; 9] = [
+    pub const ALL: [MatSpecies; 10] = [
         MatSpecies::Xenia,
         MatSpecies::Briareum,
         MatSpecies::Zoanthus,
@@ -797,6 +812,7 @@ impl MatSpecies {
         MatSpecies::Sarcophyton,
         MatSpecies::Lobophytum,
         MatSpecies::Sinularia,
+        MatSpecies::TreeSinularia,
     ];
 
     pub const fn traits(self) -> &'static Traits {
@@ -810,6 +826,7 @@ impl MatSpecies {
             MatSpecies::Sarcophyton => &SARCOPHYTON,
             MatSpecies::Lobophytum => &LOBOPHYTUM,
             MatSpecies::Sinularia => &SINULARIA,
+            MatSpecies::TreeSinularia => &TREE_SINULARIA,
         }
     }
 }
@@ -863,6 +880,8 @@ pub struct MatCoralConfig {
     pub sarcophyton: usize,
     pub lobophytum: usize,
     pub sinularia: usize,
+    /// *Sinularia* that grow as small trees.
+    pub tree_sinularia: usize,
     /// How wide the crown of a leather coral is that is put in from now on (m).
     pub leather_m: f32,
     /// Polyps on each fragment of the others.
@@ -894,6 +913,7 @@ impl MatCoralConfig {
             MatSpecies::Sarcophyton => &mut self.sarcophyton,
             MatSpecies::Lobophytum => &mut self.lobophytum,
             MatSpecies::Sinularia => &mut self.sinularia,
+            MatSpecies::TreeSinularia => &mut self.tree_sinularia,
         }
     }
 }
@@ -911,6 +931,7 @@ impl Default for MatCoralConfig {
             sarcophyton: 0,
             lobophytum: 0,
             sinularia: 0,
+            tree_sinularia: 0,
             leather_m: 0.07,
             polyps: 25.0,
         }

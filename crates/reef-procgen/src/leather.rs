@@ -1,5 +1,6 @@
 //! Leather corals: a fleshy stalk under a folded cap (*Sarcophyton*), under upright lobes and ridges
-//! (*Lobophytum*), or under a bush of long fingers (*Sinularia flexibilis*).
+//! (*Lobophytum*), under a bush of long fingers (*Sinularia flexibilis*), or under the limbs of a
+//! small tree (other *Sinularia*).
 //!
 //! [`body`] gives the shape as thick lines and plates. The simulation takes the drag on the water
 //! and what stands in the way of animals from it, and [`leather_mesh`] melts it into one skin (as
@@ -40,6 +41,8 @@ pub enum Leather {
     Lobes,
     /// Long, limp, forked fingers.
     Fingers,
+    /// Smooth limbs that fan out of a short trunk and fork into knobbly branchlets.
+    Tree,
 }
 
 impl Leather {
@@ -47,26 +50,29 @@ impl Leather {
     pub fn rise_m(self, crown: f32) -> f32 {
         match self {
             Leather::Cap => 0.0,
-            Leather::Lobes => 0.014 + 0.22 * crown,
+            Leather::Lobes => 0.015 + 0.32 * crown,
             Leather::Fingers => 1.5 * crown,
+            Leather::Tree => crown,
         }
     }
 
     /// Length of an open polyp (mm), its body with the arms, as `*_polyp` in the shaders has it.
     pub fn polyp_mm(self) -> f32 {
         match self {
-            Leather::Cap => 11.0,
-            Leather::Lobes => 3.2,
+            Leather::Cap => 14.0,
+            Leather::Lobes => 3.8,
             Leather::Fingers => 2.2,
+            Leather::Tree => 2.4,
         }
     }
 
     /// Least way between polyps (m).
     fn gap_m(self) -> f32 {
         match self {
-            Leather::Cap => 0.0020,
-            Leather::Lobes => 0.0017,
-            Leather::Fingers => 0.0015,
+            Leather::Cap => 0.0016,
+            Leather::Lobes => 0.0019,
+            Leather::Fingers => 0.00095,
+            Leather::Tree => 0.00105,
         }
     }
 }
@@ -120,7 +126,7 @@ impl Body {
 
 /// Rings and spokes of a cap.
 const RINGS: usize = 14;
-const SPOKES: usize = 72;
+const SPOKES: usize = 108;
 
 /// The shape of a colony that nothing stands in the way of.
 pub fn body(s: &LeatherShape) -> Body {
@@ -137,7 +143,7 @@ pub fn body(s: &LeatherShape) -> Body {
     let flare = match s.kind {
         Leather::Cap => 0.30,
         Leather::Lobes => 0.25,
-        Leather::Fingers => 0.10,
+        Leather::Fingers | Leather::Tree => 0.10,
     };
     let stalk = (0..=8).map(|i| {
         let t = i as f32 / 8.0;
@@ -157,21 +163,31 @@ pub fn body(s: &LeatherShape) -> Body {
     };
 
     // The cap; that of the lobed kind is a low cushion
-    if s.kind != Leather::Fingers {
+    if s.kind == Leather::Tree {
+        limbs(s, &mut body, top);
+    } else if s.kind != Leather::Fingers {
         let lobed = s.kind == Leather::Lobes;
         // A small cap is nearly flat, a large one has more rim than fits in a circle
         let folded = if lobed {
             0.05
         } else {
-            0.07 + 0.20 * smoothstep(0.018, 0.075, big)
+            0.05 + 0.13 * smoothstep(0.015, 0.060, big)
         };
-        let folds = 4.0 + (3.0 * rand(1)).floor();
+        let folds = if lobed {
+            5.0
+        } else {
+            (5.0 + 4.0 * smoothstep(0.015, 0.060, big) + 2.0 * rand(1)).floor()
+        };
+        // The middle is even, all but in the lobed kind
+        let rise = |f: f32| smoothstep(0.22, 1.05, f);
         let point = |i: usize, j: usize| -> Node {
             let f = i as f32 / RINGS as f32;
             let a = (j % SPOKES) as f32 / SPOKES as f32 * TAU;
-            let wave = 0.62 * (folds * a + TAU * rand(2)).sin()
+            // Broad round lobes with narrow valleys between them
+            let lobe = |x: f32| 2.0 * (0.5 * x).cos().abs().powf(0.65) - 1.3;
+            let wave = 0.62 * lobe(folds * a + TAU * rand(2) - 0.5 * PI)
                 + 0.33 * ((folds + 3.0) * a + TAU * rand(3) + 1.5 * f).sin()
-                + 0.35 * (2.0 * a + TAU * rand(4)).sin();
+                + 0.30 * (2.0 * a + TAU * rand(4)).sin();
             // The folds lean over to one side, more so the deeper they are
             let lean = 3.2 * folded / folds * f * f * (folds * a + TAU * rand(2) + 0.6).cos();
             let a = a + lean * 1.6;
@@ -184,9 +200,10 @@ pub fn body(s: &LeatherShape) -> Body {
             let dish = if lobed {
                 -0.30 * f * f
             } else {
-                0.10 * f * f - 0.16 * f.powi(5)
+                // Its rim hangs over
+                0.04 * f * f - 0.26 * f.powi(4)
             };
-            let z = big * (dish + folded * 1.25 * f.powf(2.2) * wave);
+            let z = big * (dish + folded * 1.25 * rise(f) * wave);
             let thick = if lobed {
                 lerp(0.0065, 0.0050, f)
             } else {
@@ -218,73 +235,170 @@ pub fn body(s: &LeatherShape) -> Body {
             });
         }
     } else {
-        // Fingers that fan out of the stalk and turn up to the light, each forked once or twice. As
-        // the colony grows new ones come at the rim
-        let high = s.kind.rise_m(big);
-        let count = (big * big * PI * 1e4 / 1.9).round().clamp(5.0, 110.0) as usize;
-        for i in 0..count {
-            let r = |k: i32| hash_f32(hash3(i as i32, k, 31, s.seed));
-            let f = ((i as f32 + 0.5) / count as f32).sqrt();
-            let turn = i as f32 * 2.399_963 + 0.5 * (r(1) - 0.5);
-            let (sin, cos) = turn.sin_cos();
-            let reach = big * f * (0.84 + 0.32 * r(2));
-            let tall = high * (1.0 - 0.45 * f * f) * (0.62 + 0.42 * r(3));
-            let from = [0.55 * s.radius * f * cos, 0.55 * s.radius * f * sin, -0.004];
-            let mid = [0.80 * reach * cos, 0.80 * reach * sin, 0.26 * tall];
-            let twist = 0.25 * (r(4) - 0.5);
-            let end = [
-                reach * (turn + twist).cos(),
-                reach * (turn + twist).sin(),
-                tall,
-            ];
-            let thick = 0.0024 * (0.85 + 0.3 * r(5));
-            let on = |t: f32| -> [f32; 3] {
-                let w = 1.0 - t;
-                std::array::from_fn(|k| w * w * from[k] + 2.0 * w * t * mid[k] + t * t * end[k])
-            };
-            // Limp, they wind a little on the way
-            let place = |q: [f32; 3]| {
-                let z = q[2] / high;
-                let wind = |k: i32| 0.045 * high * z * (7.0 * z + TAU * r(k)).sin();
-                at(q[0] + wind(13), q[1] + wind(14), q[2])
-            };
-            body.stems.push(
-                (0..=8)
-                    .map(|k| {
-                        let t = k as f32 / 8.0;
-                        (place(on(t)), thick * lerp(1.25, 0.42, t))
-                    })
-                    .collect(),
-            );
-            for fork in 0..1 + (r(6) > 0.45) as i32 {
-                let t = 0.38 + 0.24 * fork as f32 + 0.10 * r(7 + fork);
-                let q = on(t);
-                let way = turn + if fork == 0 { 1.0 } else { -1.1 } + 0.6 * (r(9 + fork) - 0.5);
-                let long = high * (0.40 + 0.18 * r(11 + fork)) * (1.0 - 0.25 * fork as f32);
-                body.stems.push(
-                    (0..=5)
-                        .map(|k| {
-                            let x = k as f32 / 5.0;
-                            let out = 0.42 * long * (x - 0.35 * x * x);
-                            let q = [
-                                q[0] + out * way.cos(),
-                                q[1] + out * way.sin(),
-                                q[2] + long * (0.45 * x + 0.45 * x * x),
-                            ];
-                            (place(q), thick * lerp(0.85, 0.42, x))
-                        })
-                        .collect(),
+        fingers(s, &mut body, top);
+    }
+    body
+}
+
+/// Broad limbs that turn up to the light, each with a bundle of long blunt fingers, some of them forked.
+fn fingers(s: &LeatherShape, body: &mut Body, top: [f32; 3]) {
+    let big = s.crown;
+    let high = s.kind.rise_m(big);
+    let (u, v) = frame(s.axis);
+    let count = (3.0 + 90.0 * big).round().clamp(4.0, 12.0) as i32;
+    let thick = (0.055 * big).clamp(0.0017, 0.0029);
+    // A finger from `q` that sets off along `way` and turns up
+    let finger = |q: [f32; 3], way: [f32; 3], long: f32, thick: f32, k: i32| -> Vec<Node> {
+        let r = |j: i32| hash_f32(hash3(k, j, 67, s.seed));
+        let aside: [f32; 3] = std::array::from_fn(|a| r(a as i32) - 0.5);
+        let turn = 0.15 + 0.45 * r(4);
+        (0..=7)
+            .map(|i| {
+                let t = i as f32 / 7.0;
+                let bent = add(
+                    scale3(s.axis, turn * long * t * t),
+                    scale3(aside, 0.34 * long * (3.6 * t).sin()),
                 );
+                let q = add(add(q, scale3(way, long * (t - 0.25 * turn * t * t))), bent);
+                (q, thick * lerp(1.42, 0.56, t.powf(0.8)))
+            })
+            .collect()
+    };
+    let mut k = 0;
+    for i in 0..count {
+        let r = |j: i32| hash_f32(hash3(i, j, 31, s.seed));
+        let f = ((i as f32 + 0.5) / count as f32).sqrt();
+        let turn = i as f32 * 2.399_963 + 0.5 * (r(1) - 0.5);
+        let out = add(scale3(u, turn.cos()), scale3(v, turn.sin()));
+        let reach = 0.62 * big * f * (0.85 + 0.3 * r(2));
+        let tall = high * (0.40 - 0.28 * f * f) * (0.85 + 0.3 * r(3));
+        let from = add(top, scale3(out, 0.45 * s.radius * f));
+        let limb = |t: f32| {
+            let side = scale3(out, reach * (1.5 * t - 0.5 * t * t));
+            add(
+                from,
+                add(
+                    side,
+                    scale3(s.axis, tall * (0.45 * t + 0.55 * t * t) - 0.004),
+                ),
+            )
+        };
+        let wide = 0.50 * s.radius;
+        let nodes = (0..=6).map(|j| {
+            let t = j as f32 / 6.0;
+            (limb(t), lerp(wide, 1.35 * thick, t.powf(0.8)))
+        });
+        body.stems.push(nodes.collect());
+        let many = 6 + (big * 40.0) as i32;
+        for j in 0..=many {
+            k += 1;
+            let r = |n: i32| hash_f32(hash3(k, n, 71, s.seed));
+            let t = 0.38 + 0.62 * j as f32 / many as f32;
+            let round = j as f32 * 2.399_963 + 2.0 * PI * f;
+            let side = add(scale3(u, round.cos()), scale3(v, round.sin()));
+            let open = if j == many { 0.15 } else { 0.75 };
+            let way = normalize(add(
+                add(scale3(s.axis, 1.0 - 0.55 * f), scale3(out, 0.70 * f)),
+                scale3(side, open),
+            ));
+            let long = high * (0.38 + 0.30 * r(5)) * (1.05 - 0.18 * f);
+            let thick = thick * (0.85 + 0.3 * r(6));
+            let main = finger(limb(t), way, long, thick, k);
+            if r(7) < 0.55 {
+                let at = main[2 + (2.0 * r(8)) as usize].0;
+                let turn = TAU * r(9);
+                let side = add(scale3(u, turn.cos()), scale3(v, turn.sin()));
+                let way = normalize(add(way, scale3(side, 0.8)));
+                body.stems
+                    .push(finger(at, way, 0.55 * long, 0.92 * thick, k + 5000));
+            }
+            body.stems.push(main);
+        }
+    }
+}
+
+/// Limbs all round the end of the stalk, with branches along their outer part and branchlets on these.
+fn limbs(s: &LeatherShape, body: &mut Body, top: [f32; 3]) {
+    let big = s.crown;
+    let (u, v) = frame(s.axis);
+    let count = (5.0 + 100.0 * big).round().clamp(5.0, 15.0) as i32;
+    // Way between side branches; branchlets are of one size on small and large colonies
+    let every = (0.08 * big).max(0.0044);
+    let mut twig = |from: [f32; 3], way: [f32; 3], long: f32, thick: f32, k: i32| {
+        let r = |j: i32| hash_f32(hash3(k, j, 53, s.seed));
+        // It winds, and turns up to the light
+        let aside: [f32; 3] = std::array::from_fn(|a| r(a as i32) - 0.5);
+        let nodes: Vec<Node> = (0..=6)
+            .map(|i| {
+                let t = i as f32 / 6.0;
+                let bent = add(
+                    scale3(s.axis, 0.22 * long * t * t),
+                    scale3(aside, 0.22 * long * (3.0 * t).sin()),
+                );
+                let q = add(add(from, scale3(way, long * t)), bent);
+                // With round tips
+                (q, thick * lerp(1.0, 0.76, t))
+            })
+            .collect();
+        body.stems.push(nodes.clone());
+        nodes
+    };
+    let at = |nodes: &[Node], t: f32| -> (Node, [f32; 3]) {
+        let x = (t * (nodes.len() - 1) as f32).min(nodes.len() as f32 - 1.001);
+        let (a, b) = (nodes[x as usize], nodes[x as usize + 1]);
+        let q = add(a.0, scale3(sub(b.0, a.0), x.fract()));
+        ((q, lerp(a.1, b.1, x.fract())), normalize(sub(b.0, a.0)))
+    };
+    // Off the way of a branch, round it by the golden angle
+    let off = |way: [f32; 3], k: f32, open: f32| -> [f32; 3] {
+        let (a, b) = frame(way);
+        let (sin, cos) = (2.399_963 * k).sin_cos();
+        let side = add(scale3(a, cos), scale3(b, sin));
+        normalize(add(way, scale3(side, open)))
+    };
+    let mut k = 0;
+    for i in 0..count {
+        let r = |j: i32| hash_f32(hash3(i, j, 59, s.seed));
+        // From nearly upright in the middle to a little below level
+        let up = 1.0 - 1.12 * (i as f32 + 0.5) / count as f32;
+        let turn = i as f32 * 2.399_963 + 0.6 * (r(1) - 0.5);
+        let flat = (1.0 - up * up).sqrt();
+        let side = add(scale3(u, turn.cos()), scale3(v, turn.sin()));
+        let way = normalize(add(scale3(s.axis, up), scale3(side, flat)));
+        let long = 0.90 * big * (0.80 + 0.30 * r(2));
+        let thick = (0.20 * s.radius).clamp(0.0017, 0.0036) * (0.85 + 0.3 * r(3));
+        k += 1;
+        let limb = twig(
+            sub(top, scale3(s.axis, 0.5 * s.radius)),
+            way,
+            long,
+            thick,
+            k,
+        );
+        let branches = (0.72 * long / every).round().max(2.0) as i32;
+        for j in 0..=branches {
+            let t = 0.30 + 0.70 * j as f32 / branches as f32;
+            let ((q, thick), way) = at(&limb, t);
+            let last = j == branches;
+            let way = off(way, (j + 7 * i) as f32, if last { 0.25 } else { 1.1 });
+            let long = (0.34 * big * (1.15 - 0.55 * t)).max(0.007) * (0.7 + 0.5 * r(20 + j));
+            k += 1;
+            let branch = twig(q, way, long, (0.66 * thick).max(0.0012), k);
+            let knobs = (long / every).round().max(2.0) as i32;
+            for n in 1..=knobs {
+                let ((q, _), way) = at(&branch, n as f32 / knobs as f32);
+                k += 1;
+                let long = 0.0034 + 0.0026 * hash_f32(hash3(k, 3, 61, s.seed));
+                twig(q, off(way, k as f32, 1.0), long, 0.00115, k);
             }
         }
     }
-    body
 }
 
 /// Upright fingers on the cushion `on` (by place 0..1 and angle), and ridges between some of them.
 fn lobes(s: &LeatherShape, body: &mut Body, on: &dyn Fn(f32, f32) -> [f32; 3]) {
     let big = s.crown;
-    let count = (big * big * PI * 1e4 / 2.3).round().clamp(4.0, 140.0) as usize;
+    let count = (big * big * PI * 1e4 / 3.0).round().clamp(4.0, 90.0) as usize;
     let rise = s.kind.rise_m(big);
     let mut tips: Vec<(Node, Node)> = Vec::new();
     for i in 0..count {
@@ -299,7 +413,7 @@ fn lobes(s: &LeatherShape, body: &mut Body, on: &dyn Fn(f32, f32) -> [f32; 3]) {
         ));
         let long = rise * (0.62 + 0.55 * r(2)) * (1.0 - 0.35 * f * f);
         let lean = 0.10 + 0.75 * f * f;
-        let thick = 0.0050 * (0.85 + 0.35 * r(3));
+        let thick = (0.0034 + 0.045 * big) * (0.85 + 0.35 * r(3));
         let way = normalize(add(s.axis, scale3(out, lean)));
         let nodes: Vec<Node> = (0..=5)
             .map(|k| {
@@ -309,8 +423,8 @@ fn lobes(s: &LeatherShape, body: &mut Body, on: &dyn Fn(f32, f32) -> [f32; 3]) {
                     scale3(way, long * t),
                     scale3(s.axis, 0.25 * long * lean * t * t),
                 );
-                // A blunt end, a little thicker than the middle
-                (add(root, w), thick * (1.12 - 0.45 * t + 0.22 * t * t))
+                // Broad at the root, with a blunt end
+                (add(root, w), thick * (1.55 - 1.15 * t + 0.42 * t * t))
             })
             .collect();
         tips.push((nodes[0], nodes[3]));
@@ -329,7 +443,7 @@ fn lobes(s: &LeatherShape, body: &mut Body, on: &dyn Fn(f32, f32) -> [f32; 3]) {
         for t in [0.35_f32, 1.0] {
             let side = |c: (Node, Node)| {
                 let q = add(scale3(c.0 .0, 1.0 - t), scale3(c.1 .0, t));
-                (q, 0.0036)
+                (q, 0.0040)
             };
             body.stems.push(vec![side(a), side(b)]);
         }
@@ -367,7 +481,7 @@ fn make_way(body: &mut Body, room: &dyn Fn([f32; 3]) -> f32, up: [f32; 3]) {
 }
 
 /// Most polyps drawn on one colony; larger ones stand farther apart.
-const MOST_POLYPS: f32 = 7000.0;
+const MOST_POLYPS: f32 = 9000.0;
 
 /// Skin of a colony and the polyps on it. `rock` is the distance to the rock, `room` that to rock and
 /// glass (m).
@@ -382,6 +496,7 @@ pub fn leather_mesh(
         Leather::Cap => Look::flesh(0.00085, 0.0012, 0.0004),
         Leather::Lobes => Look::flesh(0.00085, 0.0011, 0.0006),
         Leather::Fingers => Look::flesh(0.00070, 0.0007, 0.0004),
+        Leather::Tree => Look::flesh(0.00065, 0.0006, 0.0004),
     };
     let shape = ColonyShape {
         look,
@@ -399,25 +514,52 @@ pub fn leather_mesh(
     let grid = distance_grid(&shape, rock);
     let (vertex, points) = crossings(&grid);
     let high = s.length + s.kind.rise_m(s.crown);
+    // Middles and ways up of the plates of the cap, by place
+    const NEAR_M: f32 = 0.006;
+    let cell = |p: [f32; 3]| p.map(|v| (v / NEAR_M).floor() as i32);
+    let mut plates: std::collections::HashMap<[i32; 3], Vec<([f32; 3], [f32; 3])>> =
+        Default::default();
+    if s.kind == Leather::Cap {
+        for t in &shape.sheet {
+            let middle = scale3(add(add(t[0].0, t[1].0), t[2].0), 1.0 / 3.0);
+            // All are wound the same way round
+            let n = normalize(cross(sub(t[2].0, t[0].0), sub(t[1].0, t[0].0)));
+            plates.entry(cell(middle)).or_default().push((middle, n));
+        }
+    }
+    let on_top = |p: [f32; 3], n: [f32; 3]| -> f32 {
+        let c = cell(p);
+        let around = (0..27).filter_map(|k| {
+            plates.get(&[c[0] + k % 3 - 1, c[1] + k / 3 % 3 - 1, c[2] + k / 9 - 1])
+        });
+        let near = around
+            .flatten()
+            .min_by(|a, b| length(sub(a.0, p)).total_cmp(&length(sub(b.0, p))));
+        near.map_or(0.0, |(_, up)| smoothstep(-0.10, 0.25, dot(n, *up)))
+    };
     // Polyps stand on the upper face of the cap, on lobes and fingers all round, none on the stalk
     let bears = |p: [f32; 3], n: [f32; 3]| -> f32 {
         let d = sub(p, s.anchor);
         let h = dot(d, s.axis);
         let face = dot(n, s.axis);
+        // Off the foot, that spreads over the rock
+        let clear = smoothstep(0.25, 0.60, h / s.length);
         match s.kind {
-            Leather::Cap => {
-                // Folds stand upright: the way in along the cap tells the upper face there
-                let out = sub(d, scale3(s.axis, h));
-                let far = length(out);
-                let inward = -dot(n, out) / far.max(1e-5);
-                let over = face + 0.55 * inward * smoothstep(0.4 * s.crown, 0.9 * s.crown, far);
-                smoothstep(0.02, 0.22, over) * smoothstep(0.55, 0.75, h / s.length)
-            }
+            Leather::Cap => on_top(p, n),
             Leather::Lobes => {
                 let y = h - 0.75 * s.length + 0.20 * s.crown;
                 smoothstep(-0.80, -0.45, face) * smoothstep(-0.002, 0.004, y)
             }
-            Leather::Fingers => smoothstep(0.002, 0.012, h - s.length),
+            // So are the limbs under the fingers
+            Leather::Fingers => {
+                let far = length(sub(d, scale3(s.axis, s.length))) / s.crown;
+                clear * smoothstep(0.35, 0.65, far)
+            }
+            // The trunk and the roots of the limbs are bare
+            Leather::Tree => {
+                let far = length(sub(d, scale3(s.axis, s.length))) / s.crown;
+                clear * smoothstep(0.30, 0.52, far)
+            }
         }
     };
     let mut m = ProcMesh::default();
@@ -456,7 +598,7 @@ pub fn leather_mesh(
     let mut seats = Seats::new(gap);
     let mut rng = SplitMix64::new(s.seed as u64 ^ 0x1ea7);
     let tries = if sum > 0.0 {
-        (9.0 * sum / (gap * gap)) as usize
+        (14.0 * sum / (gap * gap)) as usize
     } else {
         0
     };
@@ -475,6 +617,14 @@ pub fn leather_mesh(
         let pos = mix(&m.positions);
         if !seats.free(pos) || room(pos) < 0.002 {
             continue;
+        }
+        if s.kind == Leather::Cap {
+            // Fewer in the middle
+            let d = sub(pos, s.anchor);
+            let aside = length(sub(d, scale3(s.axis, dot(d, s.axis))));
+            if rng.next_f32() > 0.10 + 0.90 * smoothstep(0.1, 0.65, aside / s.crown) {
+                continue;
+            }
         }
         let normal = normalize(mix(&m.normals));
         seats.take(stony::Polyp {
@@ -508,7 +658,7 @@ pub fn polyp_mesh(detail: usize) -> ProcMesh {
     let mut m = ProcMesh::default();
     let up = [0.0, 1.0, 0.0];
     let sides = [3, 5, 8][detail] as u32;
-    let rows = [1, 3, 5][detail];
+    let rows = [2, 5, 8][detail];
     for i in 0..=rows {
         let s = i as f32 / rows as f32;
         for k in 0..sides {
@@ -585,7 +735,12 @@ mod tests {
     #[test]
     fn each_kind_is_as_large_as_it_says_and_bears_polyps_on_top() {
         let flat = |p: [f32; 3]| p[1] - 0.1;
-        for kind in [Leather::Cap, Leather::Lobes, Leather::Fingers] {
+        for kind in [
+            Leather::Cap,
+            Leather::Lobes,
+            Leather::Fingers,
+            Leather::Tree,
+        ] {
             let s = shape(kind, 0.035);
             let (m, polyps) = leather_mesh(&s, &flat, &flat);
             m.validate().unwrap();
@@ -599,7 +754,7 @@ mod tests {
                 "{kind:?} {high}"
             );
             assert!(
-                (400..7300).contains(&polyps.len()),
+                (400..9400).contains(&polyps.len()),
                 "{kind:?} {}",
                 polyps.len()
             );
@@ -621,7 +776,7 @@ mod tests {
 
     #[test]
     fn far_polyps_are_light() {
-        for (detail, most) in [(0, 24), (1, 90), (2, 220)] {
+        for (detail, most) in [(0, 32), (1, 110), (2, 270)] {
             let n = polyp_mesh(detail).indices.len() / 3;
             assert!(n < most, "{n}");
         }

@@ -163,7 +163,7 @@ struct StockArgs {
     /// Mix colour forms on each fragment of *Zoanthus* put in.
     #[arg(long)]
     zoanthus_mixed: bool,
-    /// Width (cm, 3 to 20) of the leather corals put in (*Sarcophyton*, *Lobophytum*, *Sinularia*).
+    /// Width (cm, 3 to 20) of the leather corals put in (*Sarcophyton*, *Lobophytum*, both *Sinularia*).
     #[arg(long, value_parser = clap::value_parser!(f32), value_name = "CM")]
     leather_cm: Option<f32>,
 }
@@ -511,7 +511,7 @@ fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     let mut columns = Vec::new();
     let mut add = |name: &str, value: String| columns.push((name.to_string(), value));
     let [stylophora, hystrix, montipora] = &w.corals;
-    let [xenia, briareum, zoanthus, mushrooms @ .., sarcophyton, lobophytum, sinularia] =
+    let [xenia, briareum, zoanthus, mushrooms @ .., sarcophyton, lobophytum, sinularia, tree_sinularia] =
         &w.mat_corals;
     add("sim_day", format!("{:.3}", w.thermal.sim_time_s / 86_400.0));
     add("hour_of_day", format!("{:.2}", w.thermal.hour_of_day));
@@ -708,6 +708,7 @@ fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         (sarcophyton, "sarcophyton"),
         (lobophytum, "lobophytum"),
         (sinularia, "sinularia"),
+        (tree_sinularia, "tree_sinularia"),
     ] {
         add(&format!("{name}_n"), q.heads.to_string());
         add(
