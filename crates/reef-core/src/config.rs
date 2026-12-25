@@ -511,10 +511,10 @@ pub struct TankConfig {
     #[serde(default)]
     pub mat_corals: crate::mat_coral::MatCoralConfig,
     /// Keep the water at given values instead of letting it drift.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_water: Option<HeldWater>,
     /// Name of the tank in [`crate::showcase::SHOWCASES`] this one was laid out as.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub showcase: Option<String>,
 }
 

@@ -235,27 +235,22 @@ fn euphyllia_garden() -> TankConfig {
         ..Default::default()
     };
     // Two pumps of 10 000 L/h at 90 %, taking turns: when one runs the other rests
-    let pump = |name: &str, x: f32, way: f32, phase_s: f32| PumpConfig {
+    let pump = |name: &str, x: f32, way: f32| PumpConfig {
         name: name.to_string(),
         position: [x, 0.37, 0.09],
         aim_dir: [way, -0.02, 0.30],
-        flow_rate_lph: 9000.0,
+        flow_rate_lph: 4500.0,
         nozzle_radius_m: 0.030,
         cone_half_angle_deg: 30.0,
         power_w: 18.0,
-        schedule: PumpSchedule::Pulse {
-            min_frac: 0.0,
-            max_frac: 1.0,
-            period_s: 10.0,
-            phase_s,
-        },
+        schedule: PumpSchedule::Steady,
     };
     let clean = PanePolicy::Cleaned;
-    TankConfig {
+    let mut config = TankConfig {
         dimensions,
         bed,
         aquascape,
-        pumps: vec![pump("left", 0.06, 1.0, 0.0), pump("right", 1.14, -1.0, 5.0)],
+        pumps: vec![pump("left", 0.06, 1.0), pump("right", 1.14, -1.0)],
         light: LightFixtureConfig {
             center_xz: [0.60, 0.25],
             mount_y_m: 0.72,
@@ -303,7 +298,9 @@ fn euphyllia_garden() -> TankConfig {
         }),
         showcase: Some("euphyllia-garden".to_string()),
         ..Default::default()
-    }
+    };
+    config.set_pump_turn_s(Some(5.0));
+    config
 }
 
 /// How much a slope counts as distance, when a place for a coral is looked for (m).
