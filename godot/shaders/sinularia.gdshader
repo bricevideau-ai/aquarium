@@ -20,4 +20,5 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 // Eddies much smaller than a finger would only stretch it
 #define EDDY_WAVE 0.22
 #define LIMBS_GIVE(p, u) limbs_swing(p, u, anchor, stem, 1.5, vec2(0.24, 0.040))
+#define DRAWN_IN(p, n) deflated(p, n, anchor, stem, ease, vec2(0.62, 0.0005))
 #include "res://shaders/leather.gdshaderinc"

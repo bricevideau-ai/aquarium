@@ -32,13 +32,23 @@ float opens_at(vec3 p, vec3 root, vec3 axis) {
 	return 0.55 * (1.0 - smoothstep(0.15, 0.80, from_middle(p, root, axis, aside)));
 }
 
-// Shut, it is narrower, with the rim rolled under, and thicker for it
-vec3 drawn_in(vec3 p, vec3 n, vec3 root, vec3 axis, float out_by) {
+// Open, a colony is pumped full of water; as it shuts, it lets it out. How far the skin at `p`, that faces `n`,
+// has drawn in (m) when it is `out_by` open. Shut, all lengths are `shut.x` of those when open. Lobes and fingers
+// get shorter more than thinner: the skin keeps `shut.y` m of what their radius would lose. The foot stays.
+vec3 deflated(vec3 p, vec3 n, vec3 root, vec3 axis, float out_by, vec2 shut) {
+	float by = 1.0 - out_by * (1.6 - 0.6 * out_by);
+	float high = max(length(axis), 1e-4);
+	float h = dot(p - root, axis) / high;
+	float held = smoothstep(0.0, 0.25, h / high);
+	return by * held * (n * shut.y - (1.0 - shut.x) * (p - root));
+}
+
+// The rim of a cap rolls under as well
+vec3 rolled_in(vec3 p, vec3 root, vec3 axis, float out_by) {
 	float shut = 1.0 - smoothstep(0.0, 0.7, out_by);
 	vec3 aside;
-	float f = from_middle(p, root, axis, aside);
-	float far = smoothstep(0.35, 1.0, f);
-	return shut * (-aside * 0.17 * far - normalize(axis) * disc * 0.10 * far * far + n * 0.0016 * smoothstep(0.2, 0.5, f));
+	float far = smoothstep(0.35, 1.0, from_middle(p, root, axis, aside));
+	return shut * far * (-aside * 0.10 - normalize(axis) * disc * 0.10 * far);
 }
 
 void own_polyp(vec2 uv, vec2 uv2, vec4 seat, float open, float clock, inout vec3 at, inout vec3 n) {
