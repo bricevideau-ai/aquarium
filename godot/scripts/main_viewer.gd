@@ -24,6 +24,7 @@ var _stock: TankStock
 var _ui: ViewerUi
 var _coral_page: CoralPage
 var _coral_tool: CoralTool
+var _rock_tool: RockTool
 var _snails: SnailView
 var _animals: AnimalView
 var _corals: StonyCoralView
@@ -50,6 +51,8 @@ const CLICK_PX := 5.0
 var _pressed_at := Vector2.ZERO
 # The mouse has moved over the tank since the last frame
 var _hovering := false
+# Where a rock is being dragged to, done once a frame
+var _dragged_to := Vector2.INF
 const MAX_STEPS_PER_JOB: int = 24
 const CHECKPOINT_PATH := "user://tank.reef"
 
@@ -129,7 +132,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			hud_root.visible = not hud_root.visible
 		elif event.keycode == KEY_ESCAPE:
 			_coral_tool.stop()
-	if not _tank_ready or _ui.tab != "Corals":
+	if not _tank_ready:
+		return
+	if _ui.tab == "Landscape":
+		_lay_rocks(event)
+		return
+	if _ui.tab != "Corals" or _rock_tool.waiting:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.shift_pressed:
 		if event.pressed:
@@ -139,6 +147,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			_coral_tool.click(ray[0], ray[1])
 	elif event is InputEventMouseMotion and event.button_mask == 0:
 		_hovering = true
+
+func _lay_rocks(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if not event.pressed:
+			_rock_tool.let_go()
+		elif not event.shift_pressed:
+			_pressed_at = event.position
+			var ray := _ray(event.position)
+			if _rock_tool.press(ray[0], ray[1]):
+				orbit_camera.let_go()
+	elif event is InputEventMouseMotion and _rock_tool.holding():
+		if _rock_tool.dragging or event.position.distance_to(_pressed_at) > CLICK_PX:
+			_dragged_to = event.position
 
 ## Ray into the tank under a point of the screen: from where, and which way. Of a reef that is cut
 ## open it starts at the cut.
@@ -365,11 +386,16 @@ func _setup_ui() -> void:
 	_cut = SectionCut.new(controller, _ui.bed_opt, _reef_shader_mat, _bed_shader_mat, _fog)
 	$TankRoot.add_child(_cut)
 	_setup_corals()
+	_setup_rocks()
 	_ui.pages["Animals"].add_child(AnimalPage.new(_stock))
 	_ui.tab_changed.connect(func(tab):
 		if tab != "Corals":
 			_coral_page.pick(-1)
-			_coral_tool.leave())
+			_coral_tool.leave()
+		if tab == "Landscape":
+			_rock_tool.open()
+		else:
+			_rock_tool.close())
 
 	_ui.flow_slider.drag_ended.connect(func(changed):
 		if changed:
@@ -417,12 +443,7 @@ func _setup_corals() -> void:
 	page.add_child(_ui.plant_toggle)
 	_coral_tool = CoralTool.new(controller, _stock)
 	$TankRoot.add_child(_coral_tool)
-	var card := _coral_tool.card()
-	_ui.add_child(card)
-	card.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	card.offset_top = 74.0
-	card.offset_right = -14.0
-	card.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_ui.add_card(_coral_tool.card())
 	_coral_page.picked.connect(func(entry, form): _coral_tool.pick(entry, form))
 	_coral_tool.dropped.connect(func(): _coral_page.pick(-1))
 	_coral_tool.like_asked.connect(func(entry, form): _coral_page.pick(entry, form))
@@ -431,14 +452,36 @@ func _setup_corals() -> void:
 		_mats.refresh()
 		_stock.count_again())
 
+func _setup_rocks() -> void:
+	_rock_tool = RockTool.new(controller, _stock, _coral_page, orbit_camera, _reef_shader_mat)
+	$TankRoot.add_child(_rock_tool)
+	_rock_tool.new_tank_box = _ui.new_tank_box
+	_ui.rocks_box.add_child(_rock_tool.page())
+	_ui.add_card(_rock_tool.card())
+	_ui.add_bar(_rock_tool.bar())
+	_rock_tool.shown.connect(func(on):
+		for view: Node3D in [_snails, _animals, _corals, _mats, _plant_instance]:
+			view.visible = not on
+		if _tank_ready:
+			_build_surface())
+	_rock_tool.asked.connect(func(new_tank):
+		if new_tank:
+			_stock.leave_corals_out()
+			_rebuild_tank(true)
+		else:
+			_long_job_label = controller.draft_put_in()
+		_rock_tool.wait())
+
 ## Show what is going on, or else what the mouse does, and the time in the tank.
 func _show_status() -> void:
 	if _long_job_label != "" and controller.is_busy():
-		_ui.say("%s %d%%" % [_long_job_label, int(controller.get_progress() * 100.0)])
+		var done := int(controller.get_progress() * 100.0)
+		_ui.say(_long_job_label if done == 0 else "%s %d%%" % [_long_job_label, done])
 	elif Time.get_ticks_msec() < _noted_until_ms:
 		_ui.say(_noted)
 	else:
-		_ui.say(_coral_tool.hint() if _tank_ready and _ui.tab == "Corals" else "")
+		var hints := {"Corals": _coral_tool, "Landscape": _rock_tool}
+		_ui.say(hints[_ui.tab].hint() if _tank_ready and hints.has(_ui.tab) else "")
 	var clock: Vector2 = controller.get_tank_clock() if _tank_ready else Vector2(-1.0, 0.0)
 	_ui.show_clock(clock.x, clock.y)
 
@@ -452,10 +495,13 @@ func _update_pump_flow() -> void:
 	_long_job_label = controller.update_pump_flow(float(_ui.flow_slider.value))
 
 func _new_tank() -> void:
+	if _rock_tool.active:
+		_rock_tool.drop()
 	_stock.leave_corals_out()
 	_rebuild_tank()
 
-func _rebuild_tank() -> void:
+## `with_draft`: with the rocks that were laid by hand.
+func _rebuild_tank(with_draft := false) -> void:
 	# Baking aquascape, LBM+Darcy flow and 5-band PAR run on the simulation thread;
 	# _on_tank_ready() finishes the scene when poll_sim() reports "built".
 	_tank_ready = false
@@ -465,7 +511,8 @@ func _rebuild_tank() -> void:
 		_seed,
 		float(_ui.flow_slider.value),
 		_ui.clean_glass_toggle.button_pressed,
-		_rock_attachment_mm
+		_rock_attachment_mm,
+		with_draft
 	)
 	# Queued behind the build, so they apply to the new tank
 	controller.set_daily_feed_grams(float(_ui.feed_slider.value))
@@ -621,13 +668,20 @@ func _poll_sim() -> void:
 		if ev.begins_with("error"):
 			_long_job_label = ""
 			_note(ev)
+			_rock_tool.finish()
 			continue
 		match ev:
 			"built":
 				_long_job_label = ""
+				_rock_tool.finish()
+				_on_tank_ready()
+			"rearranged":
+				_long_job_label = ""
+				_rock_tool.finish()
 				_on_tank_ready()
 			"loaded":
 				_long_job_label = ""
+				_rock_tool.finish()
 				_sync_controls_to_tank()
 				_on_tank_ready()
 			"flow":
@@ -707,11 +761,7 @@ func _refresh_meshes() -> void:
 	_reef_shader_mat.set_shader_parameter(
 		"grazed_glass", ImageTexture.create_from_image(trail) if trail != null else null)
 
-	surface_mesh_instance.mesh = controller.build_surface_mesh(
-		_ui.overlay_opt.selected,
-		_ui.back_glass_toggle.button_pressed,
-		bed_is_overlay
-	)
+	_build_surface()
 	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(_ui.bed_opt.selected)
 	_cut.refresh(_ui.bed_opt.selected)
 	_refresh_plant()
@@ -724,6 +774,10 @@ func _refresh_meshes() -> void:
 	streamlines_instance.visible = _ui.streamlines_toggle.button_pressed
 	particles_multimesh.visible = _ui.particles_toggle.button_pressed and _snow == null
 	_update_legend()
+
+func _build_surface() -> void:
+	surface_mesh_instance.mesh = controller.build_surface_mesh(
+		_ui.overlay_opt.selected, _ui.back_glass_toggle.button_pressed, _ui.bed_opt.selected != 0)
 
 func _update_legend() -> void:
 	var legend := OverlayLegend.pick(_ui.overlay_opt.selected, _ui.bed_opt.selected,
@@ -749,6 +803,12 @@ func _process(delta: float) -> void:
 	_show_status()
 	if not _tank_ready:
 		return
+	if _ui.tab == "Landscape":
+		if _dragged_to != Vector2.INF:
+			var to := _ray(_dragged_to)
+			_dragged_to = Vector2.INF
+			_rock_tool.drag(to[0], to[1])
+		_rock_tool.work()
 	if _hovering and _ui.tab == "Corals":
 		_hovering = false
 		var ray := _ray(get_viewport().get_mouse_position())

@@ -27,6 +27,12 @@ const COVER_M: f32 = 0.015;
 /// Most a rock is pushed into its bed until it is held firmly, and in what steps (m).
 const PRESS_M: f32 = 0.004;
 const PRESSES: usize = 5;
+/// The middle of a rock may be this far beside what it lies on (m): rough rock wedges.
+const BALANCE_M: f32 = 0.008;
+/// Deeper than this in other rock, a rock is fixed to it (m).
+const FIXED_M: f32 = 0.012;
+/// Seeds of 63 bits can be written as TOML.
+const SEED_BITS: u64 = 0x7fff_ffff_ffff_ffff;
 
 /// What is wrong with the way a rock lies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,8 +49,8 @@ pub struct Arrangement {
     bed: JaubertBedConfig,
     config: AquascapeConfig,
     pub pieces: Vec<RockPiece>,
-    /// Points on the surface of each rock in its own frame, for the size it had then.
-    points: HashMap<u32, (V3, Vec<V3>)>,
+    /// Points on the surface of each rock in its own frame, with the rock they were taken from.
+    points: HashMap<u32, (RockPiece, Vec<V3>)>,
     /// Without any support worked out: for the height of the sand.
     sand: AquascapeField,
     next_id: u32,
@@ -172,10 +178,37 @@ pub fn rock_mesh(piece: &RockPiece, cell_m: f32, inset: f32) -> ProcMesh {
     mesh
 }
 
+/// A rock of the usual size of its kind, turned any way about the vertical.
+fn shaped(archetype: RockArchetype, rng: &mut SplitMix64) -> RockPiece {
+    let (scale, cavity_strength, strata_bias) = match archetype {
+        RockArchetype::Boulder => ([0.062, 0.046, 0.054], 0.90, 0.5),
+        RockArchetype::Shelf => ([0.085, 0.020, 0.058], 0.55, 0.8),
+        RockArchetype::Arch => ([0.080, 0.056, 0.046], 0.50, 0.4),
+        RockArchetype::Branch => ([0.056, 0.062, 0.046], 0.40, 0.2),
+        RockArchetype::Rubble => ([0.022, 0.016, 0.019], 0.35, 0.2),
+    };
+    let (s, c) = (0.5 * rng.range(0.0, std::f32::consts::TAU)).sin_cos();
+    RockPiece {
+        id: 1,
+        seed: rng.next_u64() & SEED_BITS,
+        archetype,
+        position: [0.0; 3],
+        rotation: [0.0, s, 0.0, c],
+        scale: scale.map(|v| v * rng.range(0.9, 1.1)),
+        cavity_strength,
+        strata_bias,
+        cluster_id: 1,
+    }
+}
+
 impl Arrangement {
     /// A draft that starts as the rocks of `config` (or those of its preset).
     pub fn new(tank: TankDimensions, bed: JaubertBedConfig, config: &AquascapeConfig) -> Self {
-        let field = AquascapeField::from_config(tank, bed.clone(), config);
+        Self::of(&AquascapeField::from_config(tank, bed, config), config)
+    }
+
+    /// The same for rockwork that is built already.
+    pub fn of(field: &AquascapeField, config: &AquascapeConfig) -> Self {
         let config = AquascapeConfig {
             pieces: field.pieces.clone(),
             // Rocks laid by hand stay as they are, whatever they cover
@@ -184,25 +217,51 @@ impl Arrangement {
         };
         let next_id = field.pieces.iter().map(|p| p.id).max().unwrap_or(0) + 1;
         let mut all = Self {
-            tank,
-            bed,
+            tank: field.tank,
+            bed: field.bed.clone(),
             pieces: field.pieces.clone(),
             config,
             points: HashMap::new(),
-            sand: field,
+            sand: field.clone(),
             next_id,
         };
         all.sample();
         all
     }
 
+    /// One rock in the middle of the sand, by the seed of `config`, to start a tank from.
+    pub fn single(tank: TankDimensions, bed: JaubertBedConfig, config: &AquascapeConfig) -> Self {
+        let mut rng = SplitMix64::new(config.seed);
+        let middle = [0.5 * tank.length_x, 0.5 * tank.depth_z];
+        let mut piece = shaped(RockArchetype::Boulder, &mut rng);
+        piece.position = [middle[0], tank.water_surface_y, middle[1]];
+        piece.scale = piece.scale.map(|s| 1.2 * s);
+        let one = AquascapeConfig {
+            pieces: vec![piece],
+            max_sand_coverage: 1.0,
+            ..config.clone()
+        };
+        let mut all = Self::new(tank, bed, &one);
+        all.slide(all.pieces[0].id, middle[0], middle[1]);
+        // Firmly into the sand
+        all.pieces[0].position[1] -= 0.012;
+        all
+    }
+
+    /// Go back to `pieces`, an earlier state of this draft.
+    pub fn restore(&mut self, pieces: Vec<RockPiece>) {
+        self.pieces = pieces;
+        self.sample();
+    }
+
     fn sample(&mut self) {
         for p in &self.pieces {
-            if self.points.get(&p.id).is_some_and(|(s, _)| *s == p.scale) {
+            let same = |q: &RockPiece| q.scale == p.scale && q.seed == p.seed;
+            if self.points.get(&p.id).is_some_and(|(q, _)| same(q)) {
                 continue;
             }
             let points = rock_mesh(p, POINT_M, 0.0).positions;
-            self.points.insert(p.id, (p.scale, points));
+            self.points.insert(p.id, (p.clone(), points));
         }
     }
 
@@ -312,6 +371,77 @@ impl Arrangement {
         }
     }
 
+    /// Bring a group to rest near its height: up until nothing stands in it deeper than `deep`, or down
+    /// until it lies on something.
+    fn rest(&mut self, group: &[usize], deep: f32) {
+        let others = self.others(group);
+        for _ in 0..120 {
+            if self.clearance(group, &others) >= -deep {
+                break;
+            }
+            self.shift(group, [0.0, 0.004, 0.0]);
+        }
+        self.fall(group, &others);
+    }
+
+    /// Which way a group tips over, if its middle is not above what it lies on.
+    fn tips(&self, group: &[usize]) -> Option<[f32; 2]> {
+        let others = self.others(group);
+        let points: Vec<V3> = group.iter().flat_map(|&k| self.surface(k)).collect();
+        let held: Vec<V3> = points
+            .into_par_iter()
+            .filter(|&q| {
+                q[1] - self.sand.sand_height(q[0], q[2]) < 0.003 || self.gap(&others, q) < 0.003
+            })
+            .collect();
+        let (mut middle, mut mass) = ([0.0; 2], 0.0);
+        for &k in group {
+            let p = &self.pieces[k];
+            let m: f32 = p.scale.iter().product();
+            middle[0] += m * p.position[0];
+            middle[1] += m * p.position[2];
+            mass += m;
+        }
+        let middle = middle.map(|x| x / mass);
+        (0..24)
+            .map(|k| (k as f32 / 24.0 * std::f32::consts::TAU).sin_cos())
+            .map(|(s, c)| {
+                let ahead = held
+                    .iter()
+                    .map(|q| (q[0] - middle[0]) * c + (q[2] - middle[1]) * s)
+                    .fold(-1.0, f32::max);
+                (ahead, [c, s])
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .filter(|(ahead, _)| *ahead < -BALANCE_M)
+            .map(|(_, way)| way)
+    }
+
+    /// Let a group that is only laid down slide off what does not carry it, until it lies in balance.
+    /// One that is pressed deeper into other rock is taken to be fixed there.
+    fn slide_off(&mut self, group: &[usize]) {
+        for _ in 0..80 {
+            if self.depth(group) > FIXED_M {
+                return;
+            }
+            let Some(way) = self.tips(group) else { return };
+            let before = self.pieces[group[0]].position;
+            self.shift(group, [0.006 * way[0], 0.0, 0.006 * way[1]]);
+            self.keep_in(group);
+            self.rest(group, BED_IN_M);
+            let now = self.pieces[group[0]].position;
+            if (0..3).all(|a| (now[a] - before[a]).abs() < 1e-3) {
+                // Leans against the glass
+                return;
+            }
+        }
+    }
+
+    /// How deep a group stands in the sand or in other rock (m), at least as deep as one that fell.
+    fn depth(&self, group: &[usize]) -> f32 {
+        BED_IN_M.max(-self.clearance(group, &self.others(group)))
+    }
+
     /// Keep a group within the glass.
     fn keep_in(&mut self, group: &[usize]) {
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -329,7 +459,7 @@ impl Arrangement {
         self.shift(group, by);
     }
 
-    /// Put the rock `id`, with those that lie on it, over `(x, z)`, where it falls onto what is there.
+    /// Put the rock `id`, with those that lie on it, at `(x, z)`: under or on top of what is there.
     pub fn slide(&mut self, id: u32, x: f32, z: f32) {
         let group = self.group(id);
         self.slide_group(&group, x, z);
@@ -339,25 +469,16 @@ impl Arrangement {
     pub fn slide_group(&mut self, group: &[usize], x: f32, z: f32) {
         let Some(&me) = group.first() else { return };
         let at = self.pieces[me].position;
-        let lowest = group
-            .iter()
-            .map(|&k| self.bounds(k).0[1])
-            .fold(f32::MAX, f32::min);
-        let others = self.others(group);
-        let top = others.iter().map(|&k| self.bounds(k).1[1]).fold(
-            self.bed.plenum_height_m + self.bed.sand_mean_depth_m,
-            f32::max,
-        );
-        self.shift(group, [x - at[0], top + 0.02 - lowest, z - at[2]]);
+        self.shift(group, [x - at[0], 0.0, z - at[2]]);
         self.keep_in(group);
-        self.fall(group, &others);
+        self.rest(group, BED_IN_M);
     }
 
-    /// Turn the rock by `angle` (rad) about an `axis` through its middle, with those that lie on it. It
-    /// stays at its height.
+    /// Turn the rock by `angle` (rad) about an `axis` through its middle, with those that lie on it.
     pub fn turn(&mut self, id: u32, axis: V3, angle: f32) {
         let group = self.group(id);
         let Some(&me) = group.first() else { return };
+        let deep = self.depth(&group);
         let l = axis.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
         let (s, c) = (0.5 * angle).sin_cos();
         let by = [axis[0] / l * s, axis[1] / l * s, axis[2] / l * s, c];
@@ -369,6 +490,7 @@ impl Arrangement {
             p.rotation = turned(by, p.rotation);
         }
         self.keep_in(&group);
+        self.rest(&group, deep);
     }
 
     /// Raise (or lower) the rock with those that lie on it.
@@ -377,9 +499,10 @@ impl Arrangement {
         self.shift(&group, [0.0, by_m, 0.0]);
     }
 
-    /// Make the rock `factor` times as large. Its middle stays where it is.
+    /// Make the rock `factor` times as large.
     pub fn resize(&mut self, id: u32, factor: f32) {
         let Some(k) = self.index(id) else { return };
+        let deep = self.depth(&[k]);
         let p = &mut self.pieces[k];
         let largest = p.scale.iter().fold(0.0_f32, |a, &b| a.max(b));
         let smallest = p.scale.iter().fold(f32::MAX, |a, &b| a.min(b));
@@ -387,33 +510,67 @@ impl Arrangement {
         p.scale = p.scale.map(|s| s * factor);
         self.sample();
         self.keep_in(&[k]);
+        self.rest(&[k], deep);
     }
 
-    /// Put a new rock in over `(x, z)`, its shape by `seed`. Returns its id.
-    pub fn add(&mut self, archetype: RockArchetype, seed: u64, x: f32, z: f32) -> u32 {
-        let mut rng = SplitMix64::new(seed);
-        let (scale, cavity, strata) = match archetype {
-            RockArchetype::Boulder => ([0.062, 0.046, 0.054], 0.90, 0.5),
-            RockArchetype::Shelf => ([0.085, 0.020, 0.058], 0.55, 0.8),
-            RockArchetype::Arch => ([0.080, 0.056, 0.046], 0.50, 0.4),
-            RockArchetype::Branch => ([0.056, 0.062, 0.046], 0.40, 0.2),
-            RockArchetype::Rubble => ([0.022, 0.016, 0.019], 0.35, 0.2),
+    /// Give the rock another shape of the same kind.
+    pub fn reshape(&mut self, id: u32, seed: u64) {
+        let Some(k) = self.index(id) else { return };
+        let deep = self.depth(&[k]);
+        self.pieces[k].seed = seed & SEED_BITS;
+        self.sample();
+        self.keep_in(&[k]);
+        self.rest(&[k], deep);
+    }
+
+    /// Where the sand is most open: farthest from the rocks and the glass.
+    pub fn open_spot(&self) -> [f32; 2] {
+        let room = |x: f32, z: f32| {
+            let glass = x
+                .min(z)
+                .min(self.tank.length_x - x)
+                .min(self.tank.depth_z - z);
+            self.pieces.iter().fold(1.6 * glass, |least, p| {
+                let away = (x - p.position[0]).hypot(z - p.position[2]);
+                least.min(away - p.scale[0].max(p.scale[2]))
+            })
         };
+        let mut best = (f32::MIN, [0.0; 2]);
+        for i in 1..30 {
+            for k in 1..20 {
+                let (x, z) = (
+                    self.tank.length_x * i as f32 / 30.0,
+                    self.tank.depth_z * k as f32 / 20.0,
+                );
+                if room(x, z) > best.0 {
+                    best = (room(x, z), [x, z]);
+                }
+            }
+        }
+        best.1
+    }
+
+    /// Put a new rock in at `(x, z)`, its shape by `seed`. Returns its id.
+    pub fn add(&mut self, archetype: RockArchetype, seed: u64, x: f32, z: f32) -> u32 {
+        self.put(shaped(archetype, &mut SplitMix64::new(seed)), x, z)
+    }
+
+    /// Put a rock in like the one there is, where the sand is most open.
+    pub fn copy(&mut self, id: u32) -> Option<u32> {
+        let piece = self.pieces[self.index(id)?].clone();
+        let [x, z] = self.open_spot();
+        Some(self.put(piece, x, z))
+    }
+
+    fn put(&mut self, piece: RockPiece, x: f32, z: f32) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
-        let (s, c) = (0.5 * rng.range(0.0, std::f32::consts::TAU)).sin_cos();
         self.pieces.push(RockPiece {
             id,
-            // 63 bits, so that it can be written as TOML
-            seed: rng.next_u64() & 0x7fff_ffff_ffff_ffff,
-            archetype,
             position: [x, self.tank.water_surface_y, z],
-            rotation: [0.0, s, 0.0, c],
-            scale: scale.map(|v| v * rng.range(0.9, 1.1)),
-            cavity_strength: cavity,
-            strata_bias: strata,
             // Not fused with the rocks it touches
             cluster_id: (id % 8) as u16,
+            ..piece
         });
         self.sample();
         self.slide(id, x, z);
@@ -452,9 +609,17 @@ impl Arrangement {
         AquascapeField::from_config(self.tank, self.bed.clone(), &config)
     }
 
-    /// Press rocks that are held too weakly into their bed, as long as that helps, then say what is
+    /// Let rocks slide off what does not carry them, press those that are held too weakly into their bed
+    /// as long as that helps, then say what is
     /// still wrong, by id, and which share of the sand stays open.
     pub fn settle(&mut self) -> (Vec<(u32, Fault)>, f32) {
+        let mut order: Vec<(f32, u32)> =
+            self.pieces.iter().map(|p| (p.position[1], p.id)).collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, id) in order {
+            let group = self.group(id);
+            self.slide_off(&group);
+        }
         let mut field = self.field();
         for _ in 0..PRESSES {
             let loose = self.loose(&field);
@@ -553,7 +718,7 @@ mod tests {
     #[test]
     fn rocks_come_to_lie_on_what_is_below() {
         let mut a = draft();
-        assert!(a.settle().0.is_empty(), "{:?}", a.settle().0);
+        assert!(a.settle().0.is_empty());
 
         // On the open sand
         let id = a.add(RockArchetype::Boulder, 5, 0.50, 0.30);
@@ -565,12 +730,7 @@ mod tests {
 
         // On top of the others, and along with the one it lies on
         let top = a.add(RockArchetype::Rubble, 6, 0.50, 0.30);
-        let started = std::time::Instant::now();
         let (faults, open) = a.settle();
-        eprintln!("settle {:?}", started.elapsed());
-        let started = std::time::Instant::now();
-        a.slide(id, 0.50, 0.30);
-        eprintln!("slide {:?}", started.elapsed());
         assert!(faults.is_empty(), "{faults:?}");
         assert!((0.5..0.9).contains(&open), "{open}");
         assert_eq!(a.group(id).len(), 2);
@@ -587,10 +747,60 @@ mod tests {
         assert!(faults.is_empty(), "{faults:?}");
         assert!(a.pieces[a.index(top).unwrap()].position[1] < now[1] - 0.02);
 
-        // Lifted into the water, it is held by nothing
+        // Lifted into the water, it falls again
         a.lift(top, 0.08);
         let (faults, _) = a.settle();
-        assert!(faults.contains(&(top, Fault::Loose)), "{faults:?}");
+        assert!(faults.is_empty(), "{faults:?}");
+
+        // Laid half over the edge of the reef, a shelf ends up in balance
+        let shelf = a.add(RockArchetype::Shelf, 7, 0.44, 0.20);
+        let (faults, _) = a.settle();
+        assert!(faults.is_empty(), "{faults:?}");
+        let group = a.group(shelf);
+        assert!(a.tips(&group).is_none() || a.depth(&group) > FIXED_M);
+    }
+
+    #[test]
+    fn rocks_that_nobody_touched_stay() {
+        use crate::AquascapePreset::*;
+        for preset in [CentralBommie, TwinIslandCanyon, ReefSlopeLedge] {
+            for seed in [42, 43] {
+                let config = AquascapeConfig {
+                    preset,
+                    seed,
+                    ..AquascapeConfig::default()
+                };
+                let mut a = Arrangement::new(
+                    TankDimensions::default(),
+                    JaubertBedConfig::default(),
+                    &config,
+                );
+                let was = a.pieces.clone();
+                let (faults, _) = a.settle();
+                let moved: Vec<u32> = (0..was.len())
+                    .filter(|&k| a.pieces[k] != was[k])
+                    .map(|k| was[k].id)
+                    .collect();
+                assert!(
+                    faults.is_empty() && moved.is_empty(),
+                    "{preset:?} {seed}: {faults:?} {moved:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_tank_can_start_from_one_rock() {
+        let mut a = Arrangement::single(
+            TankDimensions::default(),
+            JaubertBedConfig::default(),
+            &AquascapeConfig::default(),
+        );
+        let at = a.pieces[0].position;
+        let (faults, open) = a.settle();
+        assert!(faults.is_empty(), "{faults:?}");
+        assert!(open > 0.9, "{open}");
+        assert_eq!(a.pieces[0].position, at, "it lies firmly from the start");
     }
 
     #[test]

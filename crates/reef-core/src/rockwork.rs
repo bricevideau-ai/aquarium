@@ -364,9 +364,7 @@ impl ReefWorld {
             .map(|f| hole_moved(f.home.hole))
             .collect();
 
-        for r in riders {
-            self.plant_on_rock(r, &new_rock);
-        }
+        self.plant_riders(riders);
         self.corals_rearranged();
         self.ecology
             .refresh_food_scent(&self.baked, &self.light, self.config.glass_algae_policy);
@@ -377,6 +375,17 @@ impl ReefWorld {
         self.prepare_fishes();
         self.fishes
             .find_new_homes(&homeless, &self.baked, &self.flow);
+    }
+
+    /// Plant corals on the rocks they came with.
+    pub fn plant_riders(&mut self, riders: &[Rider]) {
+        if riders.is_empty() {
+            return;
+        }
+        let rock = rock_of_patches(&self.baked);
+        for r in riders {
+            self.plant_on_rock(r, &rock);
+        }
     }
 
     /// Put a coral on top of the rock it came with, or on the best spot near the top.

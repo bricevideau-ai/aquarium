@@ -94,6 +94,8 @@ pub enum Job {
         flow_opts: FlowSolveOptions,
         light_opts: LightSolveOptions,
         start_hour_of_day: f32,
+        /// Corals that come with the rocks.
+        riders: Vec<Rider>,
     },
     /// Step `steps` times by `step_s` seconds. `snails`, `urchins`, `shrimps` and `fishes` carry the
     /// front-end's visual motion so it continues in the simulated world.
@@ -353,11 +355,13 @@ fn run_job(
             flow_opts,
             light_opts,
             start_hour_of_day,
+            riders,
         } => {
             cancel.store(false, Ordering::SeqCst);
             result.kind = JobKind::Built;
             let mut w = ReefWorld::build(*config, flow_opts, light_opts);
             w.start_hour_of_day = start_hour_of_day;
+            w.plant_riders(&riders);
             *world = Some(w);
         }
         Job::Load(path) => {

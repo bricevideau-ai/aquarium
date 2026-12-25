@@ -21,6 +21,9 @@ var _day := UiKit.label("Day –", UiKit.TEXT, 22)
 var _clock := UiKit.label("--:--", UiKit.DIM)
 
 # Landscape
+## Where the tools to lay rocks go
+var rocks_box := VBoxContainer.new()
+var new_tank_box := VBoxContainer.new()
 var preset_opt := OptionButton.new()
 var rock_neck_spin := UiKit.number(20.0, 0.1, "mm")
 var rebuild_btn: Button
@@ -223,18 +226,21 @@ func fit() -> void:
 		panel.reset_size()
 
 func _add_landscape() -> void:
-	var page := _add_page("Landscape", "Rocks", 330.0)
-	for text: String in ["Central bommie", "Twin islands", "Reef slope with a ledge"]:
+	var page := _add_page("Landscape", "", 330.0)
+	page.add_child(rocks_box)
+	page.add_child(new_tank_box)
+	new_tank_box.add_child(UiKit.heading("Start a new tank"))
+	for text: String in ["Central bommie", "Twin islands", "Reef slope with a ledge", "One live rock"]:
 		preset_opt.add_item(text)
-	page.add_child(UiKit.row(["Layout", preset_opt]))
+	new_tank_box.add_child(UiKit.row(["Layout", preset_opt]))
 	var tip := "Rock lobes held by necks thinner than this are cut away in a new tank.\nRaise it if a lobe seems to float."
 	rock_neck_spin.min_value = 2.0
 	rock_neck_spin.custom_arrow_step = 0.5
-	page.add_child(UiKit.row(["Cut rock necks under", rock_neck_spin], tip))
-	page.add_child(UiKit.note("A new tank starts over: fresh sand, water and snails, no corals."))
+	new_tank_box.add_child(UiKit.row(["Cut rock necks under", rock_neck_spin], tip))
+	new_tank_box.add_child(UiKit.note("It starts over: fresh sand, water and snails, no corals."))
 	rebuild_btn = UiKit.main_button("New tank", func(): pass)
 	reseed_btn = UiKit.button("Other rocks", func(): pass, "A new tank with other rocks in the same layout")
-	page.add_child(UiKit.row([rebuild_btn, reseed_btn]))
+	new_tank_box.add_child(UiKit.row([rebuild_btn, reseed_btn]))
 
 func _add_care() -> void:
 	var page := _add_page("Care", "Food", 350.0)
@@ -309,6 +315,21 @@ func show_clock(day: float, hour: float) -> void:
 	_day.text = "Day %d" % int(day + 1e-4)
 	var minutes := int(hour * 60.0 + 0.01) % 1440
 	_clock.text = "%02d:%02d" % [minutes / 60, minutes % 60]
+
+## Put a panel about what was picked at the right side, or one across the bottom.
+func add_card(card: Control) -> void:
+	add_child(card)
+	card.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	card.offset_top = 74.0
+	card.offset_right = -14.0
+	card.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+
+func add_bar(bar: Control) -> void:
+	add_child(bar)
+	bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	bar.offset_bottom = -64.0
+	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
 ## `legend`: title, then the lowest, middle and highest number, after a name (see `OverlayLegend`).
 func show_legend(legend: Array) -> void:

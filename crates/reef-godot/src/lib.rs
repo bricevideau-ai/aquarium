@@ -7,6 +7,7 @@ use godot::prelude::*;
 
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
 use reef_core::{FlowSolveOptions, GlassAlgaePolicy, LightSolveOptions, PanePolicy, TankConfig};
+use reef_procgen::arrange::Arrangement;
 use reef_procgen::{AquascapePreset, RockAttachment};
 use reef_vis::export_vtk_bundle;
 
@@ -22,6 +23,7 @@ mod paint;
 mod pebbles;
 mod plantvis;
 mod procvis;
+mod rockdraft;
 mod sandvis;
 mod section;
 mod shrimpvis;
@@ -54,6 +56,7 @@ pub struct ReefController {
     troupe: shrimpvis::Troupe,
     school: fishvis::School,
     visual_rock_rx: Option<std::sync::mpsc::Receiver<procvis::VisualRock>>,
+    draft: rockdraft::Draft,
 }
 
 #[godot_api]
@@ -69,6 +72,7 @@ impl INode for ReefController {
             troupe: shrimpvis::Troupe::default(),
             school: fishvis::School::default(),
             visual_rock_rx: None,
+            draft: rockdraft::Draft::default(),
         }
     }
 }
@@ -78,7 +82,8 @@ impl ReefController {
     /// Start baking a procedural Jaubert reef tank and solving Phase 1 flow/Darcy/light + Phase 2
     /// initial state on the simulation thread. `poll_sim` returns `"built"` when it is ready.
     /// `rock_attachment_mm` holds the thin-neck cutoffs of `reef_procgen::RockAttachment`:
-    /// (simulated neck, drawn neck, full pit depth).
+    /// (simulated neck, drawn neck, full pit depth). The last preset is a single live rock;
+    /// `with_draft` takes the rocks of the draft (see `draft_begin`) and the corals that come with them.
     #[func]
     fn build_tank(
         &mut self,
@@ -87,6 +92,7 @@ impl ReefController {
         flow_lph: f32,
         clean_all_glass: bool,
         rock_attachment_mm: Vector3,
+        with_draft: bool,
     ) -> GString {
         let preset = match preset_idx {
             1 => AquascapePreset::TwinIslandCanyon,
@@ -102,6 +108,15 @@ impl ReefController {
             pit_full_depth_mm: rock_attachment_mm.z,
         }
         .clamped();
+        let mut riders = Vec::new();
+        if with_draft {
+            (cfg.aquascape.pieces, riders) = self.draft.take();
+            cfg.aquascape.max_sand_coverage = 1.0;
+        } else if preset_idx == rockdraft::SINGLE_ROCK {
+            cfg.aquascape.pieces =
+                Arrangement::single(cfg.dimensions, cfg.bed.clone(), &cfg.aquascape).pieces;
+            cfg.aquascape.max_sand_coverage = 1.0;
+        }
         cfg.set_total_flow_lph(flow_lph.clamp(0.0, 3000.0));
         if clean_all_glass {
             cfg.glass_algae_policy = GlassAlgaePolicy {
@@ -112,25 +127,13 @@ impl ReefController {
             };
         }
 
-        let flow_opts = FlowSolveOptions {
-            coarse_steps: 9000,
-            warmup_steps: 380,
-            average_steps: 200,
-            ..Default::default()
-        };
-        let light_opts = LightSolveOptions {
-            direct_samples: 16,
-            bounce_samples: 20,
-            volume_samples: 6,
-            ..Default::default()
-        };
-
         self.sim.submit(Job::Build {
             config: Box::new(cfg),
-            flow_opts,
-            light_opts,
+            flow_opts: rockdraft::flow_quality(),
+            light_opts: rockdraft::light_quality(),
             // Start interactive viewer at midday (12:00) so 1x Real Time opens in bright steady daylight
             start_hour_of_day: 12.0,
+            riders,
         });
         GString::from("Building tank (baking rock, solving flow and light)...")
     }
@@ -143,15 +146,9 @@ impl ReefController {
         if self.sim.view.is_none() {
             return GString::from("No tank initialized");
         }
-        let flow_opts = FlowSolveOptions {
-            coarse_steps: 9000,
-            warmup_steps: 380,
-            average_steps: 200,
-            ..Default::default()
-        };
         self.sim.submit(Job::SetPumpFlow {
             flow_lph,
-            flow_opts,
+            flow_opts: rockdraft::flow_quality(),
         });
         GString::from(&format!("Re-solving flow for {:.0} L/h...", flow_lph))
     }
@@ -238,7 +235,7 @@ impl ReefController {
     }
 
     /// Pick up a finished simulation job, if any. Returns `""` when nothing finished, else one of
-    /// `"built"`, `"loaded"`, `"flow"`, `"advanced"`, `"days"`, `"saved"`, `"visual"` (the fine
+    /// `"built"`, `"loaded"`, `"rearranged"`, `"flow"`, `"advanced"`, `"days"`, `"saved"`, `"visual"` (the fine
     /// render-only rock surface is ready: rebuild the surface mesh), or `"error: ..."`.
     #[func]
     fn poll_sim(&mut self) -> GString {
@@ -269,7 +266,10 @@ impl ReefController {
             JobKind::AdvancedDays => "days",
             JobKind::Saved => "saved",
         };
-        if matches!(ev.kind, JobKind::Built | JobKind::Loaded) {
+        if matches!(
+            ev.kind,
+            JobKind::Built | JobKind::Loaded | JobKind::Rearranged
+        ) {
             self.seed_flow_particles();
             self.start_visual_rock();
         }
@@ -319,6 +319,7 @@ impl ReefController {
         d.set("stock", &self.stock_counts());
         d.set("flow_lph", cfg.total_flow_lph());
         let preset = match cfg.aquascape.preset {
+            _ if cfg.aquascape.pieces.len() == 1 => rockdraft::SINGLE_ROCK,
             AquascapePreset::TwinIslandCanyon => 1,
             AquascapePreset::ReefSlopeLedge => 2,
             _ => 0,

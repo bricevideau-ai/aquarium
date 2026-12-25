@@ -42,6 +42,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			target += up * event.relative.y * 0.0008 * distance
 			_update_transform()
 
+## Stop following the mouse: something else has taken hold of it.
+func let_go() -> void:
+	_dragging_orbit = false
+	_dragging_pan = false
+
 func set_view(new_target: Vector3, new_distance: float, new_yaw: float, new_pitch: float) -> void:
 	target = new_target
 	distance = new_distance
