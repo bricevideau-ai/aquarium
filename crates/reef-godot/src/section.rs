@@ -271,7 +271,7 @@ pub fn sand_face(
         let depth = (top - y).max(0.0);
         let fines = fines_at(c, depth);
         let col = match bed_mode {
-            6 => crate::colormap_viridis((fines / 0.08).clamp(0.0, 1.0)),
+            6 => crate::paint::colormap_viridis((fines / 0.08).clamp(0.0, 1.0)),
             7 => Color::from_rgb(0.22, 0.22, 0.22),
             _ => sand_color(p[0], y, p[2]),
         };

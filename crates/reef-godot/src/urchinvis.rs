@@ -7,7 +7,7 @@ use reef_core::ReefWorld;
 use reef_kernels::sdf_math::hash_u32;
 use reef_procgen::proc_mesh::smoothstep;
 
-use crate::{cross3, normalize3};
+use crate::paint::{cross3, normalize3};
 
 /// Pixel of the trail image (m), and how long the glass takes to grow over again (days).
 const PIXEL_M: f32 = 0.002;

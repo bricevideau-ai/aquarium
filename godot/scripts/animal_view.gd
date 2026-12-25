@@ -1,0 +1,137 @@
+class_name AnimalView
+extends Node3D
+## The urchins, sea cucumbers, shrimps and fishes in the tank.
+
+var _urchins := MultiMeshInstance3D.new()
+var _urchin_mat: ShaderMaterial
+# Black sea cucumbers: one mesh each, bent along its path by its own material, and their pellets
+var _cucumbers: Array[MeshInstance3D] = []
+var _pellets := MultiMeshInstance3D.new()
+# Lysmata shrimps, their shed shells and their dead: one mesh each, moved by its own bones.
+var _shrimps: Array[MeshInstance3D] = []
+var _shrimp_mesh: Mesh
+var _shrimp_shaders: Array[Shader] = []
+# Fishes, dead ones too: one mesh each (body, fins), moved by its own bones
+var _fishes: Array[MeshInstance3D] = []
+var _fish_mesh: Mesh
+var _controller: ReefController
+
+func _init(controller: ReefController, most_cucumbers: int) -> void:
+	_controller = controller
+	_urchin_mat = ShaderMaterial.new()
+	_urchin_mat.shader = load("res://shaders/urchin.gdshader")
+	_urchins.name = "CollectorUrchins"
+	_urchins.material_override = _urchin_mat
+	add_child(_urchins)
+
+	var cucumber_mesh: Mesh = ReefController.build_cucumber_mesh()
+	for i in most_cucumbers + 1:
+		var mat := ShaderMaterial.new()
+		mat.shader = load("res://shaders/cucumber.gdshader")
+		mat.set_shader_parameter("bent", i < most_cucumbers)
+		if i == most_cucumbers:
+			_pellets.name = "CucumberPellets"
+			_pellets.material_override = mat
+			add_child(_pellets)
+			break
+		var body := MeshInstance3D.new()
+		body.name = "Cucumber%d" % i
+		body.mesh = cucumber_mesh
+		body.material_override = mat
+		body.visible = false
+		# It lies where its path is, not where the mesh is
+		body.custom_aabb = AABB(Vector3.ZERO, SectionCut.TANK_SIZE)
+		add_child(body)
+		_cucumbers.append(body)
+
+	_fish_mesh = ReefController.build_fish_mesh()
+	_shrimp_mesh = ReefController.build_shrimp_mesh()
+	_shrimp_shaders = [load("res://shaders/shrimp.gdshader"), load("res://shaders/shrimp_shed.gdshader")]
+
+## Draw the urchins and pellets of a new tank.
+func build() -> void:
+	_urchins.multimesh = _controller.build_urchin_multimesh()
+	_pellets.multimesh = _controller.build_pellet_multimesh()
+
+func place_urchins() -> void:
+	_controller.update_urchin_multimesh(_urchins.multimesh)
+
+## Lay the sea cucumbers and their pellets where they are now.
+func place_cucumbers() -> void:
+	var poses: Array = _controller.cucumber_poses()
+	for i in _cucumbers.size():
+		var body := _cucumbers[i]
+		body.visible = i < poses.size()
+		if body.visible:
+			var pose: Dictionary = poses[i]
+			var mat := body.material_override as ShaderMaterial
+			mat.set_shader_parameter("spine", pose["spine"])
+			mat.set_shader_parameter("body_length", pose["length"])
+			mat.set_shader_parameter("walked", pose["walked"])
+	if _pellets.multimesh != null:
+		_controller.update_pellet_multimesh(_pellets.multimesh)
+
+## Move the shrimps on by `delta` seconds and lay out what they left behind.
+func place_shrimps(delta: float, light_now: float) -> void:
+	var poses: Array = _controller.shrimp_poses(delta)
+	while _shrimps.size() < poses.size():
+		var fresh := MeshInstance3D.new()
+		fresh.name = "Shrimp%d" % _shrimps.size()
+		fresh.mesh = _shrimp_mesh
+		fresh.material_override = ShaderMaterial.new()
+		# Its bones place it, not the node
+		fresh.custom_aabb = AABB(Vector3.ZERO, SectionCut.TANK_SIZE)
+		add_child(fresh)
+		_shrimps.append(fresh)
+	for i in _shrimps.size():
+		var body := _shrimps[i]
+		body.visible = i < poses.size()
+		if not body.visible:
+			continue
+		var pose: Dictionary = poses[i]
+		var shed: bool = pose["state"] == 1
+		var mat := body.material_override as ShaderMaterial
+		mat.shader = _shrimp_shaders[1 if shed else 0]
+		body.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if shed
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+		mat.set_shader_parameter("bones", pose["bones"])
+		mat.set_shader_parameter("body_length", pose["length"])
+		mat.set_shader_parameter("species", pose["species"])
+		mat.set_shader_parameter("eggs", pose["eggs"])
+		mat.set_shader_parameter("ripe", pose["ripe"])
+		mat.set_shader_parameter("seed", pose["seed"])
+		mat.set_shader_parameter("dead", minf(0.4 + pose["age"], 1.0) if pose["state"] == 2 else 0.0)
+		mat.set_shader_parameter("light_intensity", light_now)
+
+## Move the fishes on by `delta` seconds.
+func place_fishes(delta: float) -> void:
+	var poses: Array = _controller.fish_poses(delta)
+	while _fishes.size() < poses.size():
+		var fresh := MeshInstance3D.new()
+		fresh.name = "Fish%d" % _fishes.size()
+		fresh.mesh = _fish_mesh
+		for k in 2:
+			var mat := ShaderMaterial.new()
+			mat.shader = load("res://shaders/fish.gdshader" if k == 0 else "res://shaders/fish_fins.gdshader")
+			fresh.set_surface_override_material(k, mat)
+		add_child(fresh)
+		_fishes.append(fresh)
+	for i in _fishes.size():
+		var body := _fishes[i]
+		body.visible = i < poses.size()
+		if not body.visible:
+			continue
+		var pose: Dictionary = poses[i]
+		# Its bones place it, not the node; the box also sorts its clear fins among the water and glass
+		var at: Vector4 = pose["bones"][1]
+		var reach: float = pose["body_length"]
+		body.custom_aabb = AABB(Vector3(at.x, at.y, at.z) - Vector3.ONE * reach, Vector3.ONE * 2.0 * reach)
+		for k in 2:
+			var mat := body.get_surface_override_material(k) as ShaderMaterial
+			for key: String in pose:
+				mat.set_shader_parameter(key, pose[key])
+
+func light(lm: float) -> void:
+	_urchin_mat.set_shader_parameter("light_intensity", lm)
+	for body: GeometryInstance3D in _cucumbers + [_pellets]:
+		(body.material_override as ShaderMaterial).set_shader_parameter("light_intensity", lm)

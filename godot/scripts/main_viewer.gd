@@ -45,6 +45,10 @@ extends Node3D
 
 # What lives in the tank
 var _stock: StockPanel
+var _snails: SnailView
+var _animals: AnimalView
+var _corals: StonyCoralView
+var _mats: MatCoralView
 var _seed: int = 42
 # Thin-neck rock cutoffs in mm (simulated neck, drawn neck, full pit depth), as in
 # reef_procgen::RockAttachment. Used by the next build.
@@ -71,19 +75,9 @@ const SPEED_QUANTA: Array[float] = [0.0, 1.0, 5.0, 120.0, 3600.0]
 
 var _reef_shader_mat: ShaderMaterial
 var _pebble_shader_mat: ShaderMaterial
-## Snails, their shells and their skin, in the order of the simulation's species
-var _snail_nodes: Array[MultiMeshInstance3D] = []
-var _shell_mats: Array[ShaderMaterial] = []
-var _body_mats: Array[ShaderMaterial] = []
 ## Whether nori was given on the command line
 var _nori_asked := false
 var _nori_spin: SpinBox
-var _nori_instance: MeshInstance3D
-## Eggs of the ceriths and dove snails, food on the sand, and what they were last built for
-var _egg_instance: MeshInstance3D
-var _egg_masses := PackedInt32Array()
-var _morsel_instance: MeshInstance3D
-var _morsels := PackedInt32Array()
 var _bed_shader_mat: ShaderMaterial
 var _water_shader_mat: ShaderMaterial
 var _godray_shader_mat: ShaderMaterial
@@ -92,143 +86,33 @@ var _water: WaterMotion
 var _snow: GPUParticles3D
 var _flow_refine: int = 0
 var _water_warmup_s: float = 3.0
-# Wave box amplitude at the end walls (mm); 0 = none
 var _init_load_path: String = ""
+# Wave box amplitude at the end walls (mm); 0 = none
 var _wavebox_mm: float = 0.0
 const WAVEBOX_DEFAULT_MM: float = 4.0
 var _wavebox_toggle: CheckBox
 var _day_label: Label
-# Cut through the reef: which side is taken away (index in SECTION_SIDES) and how deep (0..1)
-const SECTION_SIDES: Array[String] = ["off", "front", "back", "left", "right"]
-const TANK_SIZE := Vector3(0.6, 0.4, 0.4)
-var _section_opt: OptionButton
-var _section_slider: HSlider
-var _section_val: Label
-var _section_dirty: bool = false
-var _section_sand := MeshInstance3D.new()
-var _section_rock := MeshInstance3D.new()
-var _section_rock_mat: ShaderMaterial
-var _reef_shader: Shader
-# The Sargassum: one mesh, bent on the GPU by the live water
-var _urchin_instance := MultiMeshInstance3D.new()
-var _urchin_mat: ShaderMaterial
-# Black sea cucumbers: one mesh each, bent along its path by its own material, and their pellets
-var _cucumbers: Array[MeshInstance3D] = []
-var _pellet_instance := MultiMeshInstance3D.new()
-# Lysmata shrimps, their shed shells and their dead: one mesh each, moved by its own bones.
-var _shrimps: Array[MeshInstance3D] = []
-var _shrimp_mesh: Mesh
-var _shrimp_shaders: Array[Shader] = []
-# Fishes, dead ones too: one mesh each (body, fins), moved by its own bones
-var _fishes: Array[MeshInstance3D] = []
-var _fish_mesh: Mesh
-# Stony corals: per colony a skin and its polyps, finer the nearer they are (m from the camera)
-const POLYP_RANGES: Array = [[0.30, 0.0], [0.13, 0.30], [0.0, 0.13]]
-# In the order of reef_core::coral::StonySpecies. `forms`, one for each colony: skin, polyp and
-# tentacle tip in white light, then green and cyan fluorescent protein; `glow`: fluorescence of the
-# skin between the polyps
-const STONY_CORALS: Array = [
-	{
-		"glow": Vector3.ZERO,
-		"forms": [
-			[Color(0.79, 0.36, 0.58), Color(0.44, 0.66, 0.36), Color(0.80, 0.95, 0.76), Vector2(1.0, 0.9)],
-			[Color(0.56, 0.38, 0.76), Color(0.60, 0.52, 0.74), Color(0.86, 0.90, 0.98), Vector2(0.45, 1.3)],
-			[Color(0.76, 0.60, 0.42), Color(0.50, 0.38, 0.22), Color(0.92, 0.88, 0.76), Vector2(0.35, 0.5)],
-			[Color(0.52, 0.68, 0.34), Color(0.38, 0.62, 0.30), Color(0.84, 0.95, 0.72), Vector2(1.5, 0.6)],
-		],
-	},
-	{
-		"glow": Vector3(0.0, 0.10, 0.14),
-		"forms": [
-			[Color(0.84, 0.44, 0.60), Color(0.62, 0.36, 0.38), Color(0.96, 0.86, 0.86), Vector2(0.0, 1.0)],
-			[Color(0.72, 0.76, 0.42), Color(0.46, 0.46, 0.20), Color(0.94, 0.95, 0.76), Vector2(0.0, 1.0)],
-			[Color(0.80, 0.68, 0.52), Color(0.48, 0.34, 0.20), Color(0.95, 0.90, 0.80), Vector2(0.0, 0.8)],
-			[Color(0.50, 0.55, 0.78), Color(0.42, 0.36, 0.40), Color(0.86, 0.90, 0.98), Vector2(0.0, 1.3)],
-		],
-	},
-	{
-		"glow": Vector3.ZERO,
-		"forms": [
-			[Color(0.80, 0.28, 0.12), Color(0.58, 0.22, 0.12), Color(0.94, 0.74, 0.56), Vector2(0.15, 0.2)],
-			[Color(0.34, 0.58, 0.28), Color(0.24, 0.42, 0.20), Color(0.72, 0.90, 0.60), Vector2(1.2, 0.2)],
-			[Color(0.52, 0.34, 0.60), Color(0.36, 0.42, 0.52), Color(0.80, 0.82, 0.96), Vector2(0.2, 0.7)],
-			[Color(0.60, 0.42, 0.26), Color(0.40, 0.28, 0.16), Color(0.88, 0.80, 0.66), Vector2(0.4, 0.2)],
-		],
-	},
-]
-var _corals := Node3D.new()
-var _coral_mats: Array[ShaderMaterial] = []
-var _coral_revision: int = 0
-# Corals that grow as mats, in the order of reef_core::mat_coral::MatSpecies. Per head a stalk and
-# its polyps, finer the nearer they are (m from the camera). `tones`: colour of the flesh by the
-# fragment a head descends from (for Xenia cream, pinkish, blue-grey, tan)
-const MAT_CORALS: Array = [
-	{
-		"shader": "res://shaders/xenia.gdshader",
-		"ranges": [[0.55, 0.0], [0.17, 0.55], [0.0, 0.17]],
-		"tones": [Color(0.76, 0.65, 0.50), Color(0.76, 0.54, 0.48), Color(0.62, 0.64, 0.64), Color(0.66, 0.50, 0.32)],
-	},
-	{
-		"shader": "res://shaders/briareum.gdshader",
-		"ranges": [[0.50, 0.0], [0.15, 0.50], [0.0, 0.15]],
-		"tones": [Color(0.40, 0.74, 0.04), Color(0.31, 0.72, 0.10), Color(0.51, 0.74, 0.05), Color(0.35, 0.68, 0.17)],
-	},
-	{
-		"shader": "res://shaders/zoanthus.gdshader",
-		"ranges": [[0.60, 0.0], [0.20, 0.60], [0.0, 0.20]],
-		# The shader has the colours of each piece
-		"tones": [Color.WHITE],
-	},
-	{
-		"shader": "res://shaders/discosoma.gdshader",
-		"ranges": [[0.60, 0.0], [0.22, 0.60], [0.0, 0.22]],
-		"tones": MushroomLook.DISCOSOMA,
-	},
-	{
-		"shader": "res://shaders/rhodactis.gdshader",
-		"ranges": [[0.60, 0.0], [0.22, 0.60], [0.0, 0.22]],
-		"tones": MushroomLook.RHODACTIS,
-	},
-	{
-		"shader": "res://shaders/ricordea.gdshader",
-		"ranges": [[0.60, 0.0], [0.22, 0.60], [0.0, 0.22]],
-		"tones": MushroomLook.RICORDEA,
-	},
-]
-var _mats := Node3D.new()
-var _mat_materials: Array[ShaderMaterial] = []
-var _mat_polyps: Array = []
-# Nodes of the heads by seed, so that only those that have grown are built again
-var _mat_drawn: Dictionary = {}
-# Planes between polyps that touch, by seed
-var _mat_walls: Dictionary = {}
-# How far the polyps of a head are out, for those that hide, and when to ask again
-var _mat_reach: Dictionary = {}
-var _mat_reach_wait := 0.0
-var _mat_clocks := PackedFloat32Array()
-var _sway_clock := 0.0
+var _cut: SectionCut
 var _mixed_toggle: CheckBox
 # Night: held by hand or by the tank's clock; the UV lamp then takes over from the moonlight
 var _night_toggle: CheckBox
 var _uv_toggle: CheckBox
-const NIGHT_LIGHT: float = 0.14
-# Lamps as set in main.tscn
-const SPOT_COLOR := Color(0.76, 0.92, 1.0)
-const AMBIENT_COLOR := Color(0.62, 0.76, 0.90)
-const AMBIENT_ENERGY: float = 0.26
-const FILL_ENERGY: float = 0.11
+# The Sargassum: one mesh, bent on the GPU by the live water
 var _plant_instance := MeshInstance3D.new()
 var _plant_mat: ShaderMaterial
 var _plant_sway := PlantSway.new()
 var _plant_revision: int = 0
 var _plant_toggle: CheckBox
-var _reef_shader_cut: Shader
+var _light: ReefLight
 var _fog: FogVolume
 var _clock_label: Label
 
 func _ready() -> void:
 	_stock = StockPanel.new(controller, [trochus_spin, cerith_spin] as Array[SpinBox], _on_stock_changed)
-	_setup_lighting_and_water()
+	_light = ReefLight.new(sun_light, reef_spot_light, $FillLight,
+		led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D, $WorldEnvironment.environment)
+	_fog = ReefLight.make_haze(water_surface_instance.position.y)
+	$TankRoot.add_child(_fog)
 	_setup_materials()
 	_setup_particles_multimesh()
 	_setup_ui()
@@ -246,17 +130,17 @@ func _ready() -> void:
 func _on_stock_changed(group: String, telemetry: String) -> void:
 	telem_label.text = telemetry
 	match group:
-		"snail": _place_snails()
-		"urchin": controller.update_urchin_multimesh(_urchin_instance.multimesh)
-		"cucumber": _place_cucumbers()
-		"shrimp": _place_shrimps(0.0)
-		"fish": _place_fishes(0.0)
+		"snail": _snails.place(_nori_spin.value)
+		"urchin": _animals.place_urchins()
+		"cucumber": _animals.place_cucumbers()
+		"shrimp": _animals.place_shrimps(0.0, _current_light_m)
+		"fish": _animals.place_fishes(0.0)
 		"stony":
 			if _tank_ready:
-				_refresh_corals()
+				_corals.refresh()
 		"mat":
 			if _tank_ready:
-				_refresh_mat_corals()
+				_mats.refresh()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -292,12 +176,7 @@ func _parse_cmdline_args() -> void:
 				# --cut side,depth: cut the reef open from front/back/left/right, depth 0-1
 				if i + 1 < args.size():
 					var c := args[i + 1].split(",")
-					var side := SECTION_SIDES.find(c[0])
-					if side >= 0:
-						if c.size() > 1:
-							_section_slider.set_value_no_signal(float(c[1]) * 100.0)
-						_section_opt.select(side)
-						_apply_section_plane()
+					_cut.set_cut(c[0], float(c[1]) if c.size() > 1 else -1.0)
 					i += 1
 			"--preset":
 				if i + 1 < args.size():
@@ -387,77 +266,14 @@ func _parse_cmdline_args() -> void:
 					i += 1
 		i += 1
 
-## Reef LEDs light from overhead, and the water itself scatters and absorbs: a fog volume
-## filling the tank gives the blue-green depth haze and soft light shafts of a real tank.
-func _setup_lighting_and_water() -> void:
-	sun_light.global_transform.basis = Basis.looking_at(Vector3(0.18, -1.0, -0.28).normalized(), Vector3(0, 0, -1))
-	sun_light.light_color = Color(0.86, 0.93, 1.0)
-	# The whole scene is ~1 m across: keep the shadow cascades on it, or millimetre rock
-	# detail gets blocky shadow-map facets.
-	sun_light.directional_shadow_max_distance = 1.6
-	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun_light.shadow_normal_bias = 0.6
-	sun_light.shadow_bias = 0.02
-	sun_light.shadow_blur = 1.0
-	reef_spot_light.shadow_enabled = true
-	reef_spot_light.shadow_bias = 0.005
-	reef_spot_light.shadow_normal_bias = 0.5
-	var env: Environment = $WorldEnvironment.environment
-	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.0
-	env.ssao_radius = 0.02
-	env.ssao_intensity = 2.2
-	env.ssao_detail = 1.0
-	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.0
-	env.volumetric_fog_albedo = Color(0.70, 0.88, 1.0)
-	env.volumetric_fog_length = 2.5
-	env.volumetric_fog_detail_spread = 1.5
-	env.volumetric_fog_gi_inject = 0.0
-	var water_y := water_surface_instance.position.y
-	var fog := FogVolume.new()
-	fog.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
-	fog.size = Vector3(0.596, water_y, 0.396)
-	fog.position = Vector3(0.3, water_y * 0.5, 0.2)
-	var fmat := FogMaterial.new()
-	# Clear reef water: ~12% loss over the 40 cm tank depth, scattering tinted blue-green
-	fmat.density = 0.35
-	fmat.albedo = Color(0.55, 0.80, 0.95)
-	fmat.height_falloff = 0.0
-	fmat.edge_fade = 0.02
-	fog.material = fmat
-	$TankRoot.add_child(fog)
-	_fog = fog
-
 func _setup_materials() -> void:
 	_reef_shader_mat = ShaderMaterial.new()
-	_reef_shader = load("res://shaders/reef_surface.gdshader")
-	_reef_shader_cut = Shader.new()
-	_reef_shader_cut.code = _reef_shader.code.replace(
-		"shader_type spatial;", "shader_type spatial;\n#define SECTION_CUT")
-	_reef_shader_mat.shader = _reef_shader
+	_reef_shader_mat.shader = load("res://shaders/reef_surface.gdshader")
 	surface_mesh_instance.material_override = _reef_shader_mat
 
 	_pebble_shader_mat = ShaderMaterial.new()
 	_pebble_shader_mat.shader = load("res://shaders/coral_pebble.gdshader")
 	sand_pebbles_multimesh.material_override = _pebble_shader_mat
-
-	# Procedural snails: surface 0 = grown shell (per-species pigment atlas), 1 = soft body
-	for k in SnailLook.SHELL.size():
-		var shell := ShaderMaterial.new()
-		shell.shader = load("res://shaders/snail_shell.gdshader")
-		shell.set_shader_parameter("pigment_atlas", ReefController.build_shell_texture(k))
-		shell.set_shader_parameter("variants", ReefController.shell_variant_count())
-		var body := ShaderMaterial.new()
-		body.shader = load("res://shaders/snail_body.gdshader")
-		SnailLook.dress(k, shell, body)
-		_shell_mats.append(shell)
-		_body_mats.append(body)
-	_snail_nodes = [trochus_multimesh, cerith_multimesh]
-	while _snail_nodes.size() < _body_mats.size():
-		var node := MultiMeshInstance3D.new()
-		trochus_multimesh.get_parent().add_child(node)
-		_snail_nodes.append(node)
 
 	_bed_shader_mat = ShaderMaterial.new()
 	_bed_shader_mat.shader = load("res://shaders/sand_cutaway.gdshader")
@@ -477,47 +293,13 @@ func _setup_materials() -> void:
 	flow_vectors_instance.material_override = lines_mat
 	streamlines_instance.material_override = lines_mat
 
-	_urchin_mat = ShaderMaterial.new()
-	_urchin_mat.shader = load("res://shaders/urchin.gdshader")
-	_urchin_instance.name = "CollectorUrchins"
-	_urchin_instance.material_override = _urchin_mat
-	$TankRoot.add_child(_urchin_instance)
-
-	var cucumber_mesh: Mesh = ReefController.build_cucumber_mesh()
-	var most_cucumbers := _stock.most("cucumber")
-	for i in most_cucumbers + 1:
-		var mat := ShaderMaterial.new()
-		mat.shader = load("res://shaders/cucumber.gdshader")
-		mat.set_shader_parameter("bent", i < most_cucumbers)
-		if i == most_cucumbers:
-			_pellet_instance.name = "CucumberPellets"
-			_pellet_instance.material_override = mat
-			$TankRoot.add_child(_pellet_instance)
-			break
-		var body := MeshInstance3D.new()
-		body.name = "Cucumber%d" % i
-		body.mesh = cucumber_mesh
-		body.material_override = mat
-		body.visible = false
-		# It lies where its path is, not where the mesh is
-		body.custom_aabb = AABB(Vector3.ZERO, TANK_SIZE)
-		$TankRoot.add_child(body)
-		_cucumbers.append(body)
-
-	_fish_mesh = ReefController.build_fish_mesh()
-	_shrimp_mesh = ReefController.build_shrimp_mesh()
-	_shrimp_shaders = [load("res://shaders/shrimp.gdshader"), load("res://shaders/shrimp_shed.gdshader")]
-
-	_corals.name = "Corals"
-	$TankRoot.add_child(_corals)
-	_mats.name = "MatCorals"
-	$TankRoot.add_child(_mats)
-	for kind: Dictionary in MAT_CORALS:
-		var mat := ShaderMaterial.new()
-		mat.shader = load(kind["shader"])
-		_mat_materials.append(mat)
-	_mat_clocks.resize(MAT_CORALS.size())
-	_mat_polyps = controller.build_mat_coral_polyps()
+	_snails = SnailView.new(
+		controller, [trochus_multimesh, cerith_multimesh] as Array[MultiMeshInstance3D])
+	_animals = AnimalView.new(controller, _stock.most("cucumber"))
+	_corals = StonyCoralView.new(controller)
+	_mats = MatCoralView.new(controller)
+	for view: Node3D in [_snails, _animals, _corals, _mats]:
+		$TankRoot.add_child(view)
 
 	_plant_mat = ShaderMaterial.new()
 	_plant_mat.shader = load("res://shaders/sargassum.gdshader")
@@ -525,18 +307,8 @@ func _setup_materials() -> void:
 	_plant_instance.name = "Sargassum"
 	_plant_instance.material_override = _plant_mat
 	# It bends away from the mesh's own bounds
-	_plant_instance.custom_aabb = AABB(Vector3.ZERO, TANK_SIZE)
+	_plant_instance.custom_aabb = AABB(Vector3.ZERO, SectionCut.TANK_SIZE)
 	$TankRoot.add_child(_plant_instance)
-
-	_section_rock_mat = ShaderMaterial.new()
-	_section_rock_mat.shader = load("res://shaders/section_rock.gdshader")
-	_section_sand.name = "SectionSand"
-	_section_sand.material_override = _bed_shader_mat
-	_section_rock.name = "SectionRock"
-	_section_rock.material_override = _section_rock_mat
-	for m: MeshInstance3D in [_section_sand, _section_rock]:
-		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		$TankRoot.add_child(m)
 
 func _setup_particles_multimesh() -> void:
 	var mm := MultiMesh.new()
@@ -577,38 +349,21 @@ func _setup_ui() -> void:
 		telem_label.text = controller.set_sargassum(b)
 		if _tank_ready:
 			_refresh_plant())
-	_setup_nori()
+	_setup_nori_field()
 	_setup_mixed_toggle()
 	_setup_night_toggles()
 	_setup_rock_neck_row()
 	_setup_day_counter()
-	_setup_section_row()
+	_cut = SectionCut.new(controller, bed_opt, _reef_shader_mat, _bed_shader_mat, _fog)
+	$TankRoot.add_child(_cut)
 	preset_opt.add_item("Central Bommie", 0)
 	preset_opt.add_item("Twin Island Canyon", 1)
 	preset_opt.add_item("Reef Slope Ledge", 2)
 
-	overlay_opt.add_item("Surface: Natural + Live CCA & Algae", 0)
-	overlay_opt.add_item("Surface: Peak PAR (umol/m^2/s)", 1)
-	overlay_opt.add_item("Surface: Blue:Red Spectral Ratio", 2)
-	overlay_opt.add_item("Surface: Near-Wall Flow Speed", 3)
-	overlay_opt.add_item("Surface: Wall Shear Stress (log)", 4)
-	overlay_opt.add_item("Surface: Boundary Layer DBL (mm)", 5)
-	overlay_opt.add_item("Surface: Total CCA Cover (0-100%)", 6)
-	overlay_opt.add_item("Surface: Total Lower Algae (0-100%)", 7)
-	overlay_opt.add_item("Surface: Diatoms Cover (0-100%)", 8)
-	overlay_opt.add_item("Surface: Green Turf Cover (0-100%)", 9)
-	overlay_opt.add_item("Surface: Red Cyano Cover (0-100%)", 10)
-	overlay_opt.add_item("Surface: Settled Detritus (g/m^2)", 11)
-	overlay_opt.add_item("Surface: Microfauna Pods Density", 12)
-
-	bed_opt.add_item("Sand Cutaway: Natural + H2S Stain", 0)
-	bed_opt.add_item("Sand Cutaway: Porewater O2 (mg/L)", 1)
-	bed_opt.add_item("Sand Cutaway: Porewater pH", 2)
-	bed_opt.add_item("Sand Cutaway: Porewater NO3 (mg/L)", 3)
-	bed_opt.add_item("Sand Cutaway: Porewater H2S (mg/L, log)", 4)
-	bed_opt.add_item("Sand Cutaway: Meiofauna Bioturbation", 5)
-	bed_opt.add_item("Sand Cutaway: Fines Fraction (layers)", 6)
-	bed_opt.add_item("Sand Cutaway: Time Since Surfaced", 7)
+	for view: Array in OverlayLegend.SURFACE:
+		overlay_opt.add_item(view[0])
+	for view: Array in OverlayLegend.SAND:
+		bed_opt.add_item(view[0])
 
 	speed_opt.add_item("Paused (0x)", 0)
 	speed_opt.add_item("1x Real Time (Default)", 1)
@@ -682,93 +437,6 @@ func _update_day_counter() -> void:
 	var minutes := int(clock.y * 60.0 + 0.01) % 1440
 	_clock_label.text = "%02d:%02d" % [minutes / 60, minutes % 60]
 
-## Cut-through controls under the sand view: which side to take away, and how deep.
-func _setup_section_row() -> void:
-	var tip := "Takes away one side of the reef to show the sand and rock inside.\nPick a sand view above to see its concentrations on the cut."
-	_section_opt = OptionButton.new()
-	_section_opt.tooltip_text = tip
-	for t: String in ["Off", "From the Front", "From the Back", "From the Left", "From the Right"]:
-		_section_opt.add_item("Cut Through Reef: " + t)
-	var row := HBoxContainer.new()
-	row.tooltip_text = tip
-	var lbl := Label.new()
-	lbl.text = "Cut depth:"
-	row.add_child(lbl)
-	_section_slider = HSlider.new()
-	_section_slider.min_value = 2.0
-	_section_slider.max_value = 98.0
-	_section_slider.step = 0.5
-	_section_slider.value = 50.0
-	_section_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_section_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(_section_slider)
-	_section_val = Label.new()
-	_section_val.custom_minimum_size.x = 64.0
-	_section_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	row.add_child(_section_val)
-	bed_opt.add_sibling(_section_opt)
-	_section_opt.add_sibling(row)
-	_section_opt.item_selected.connect(func(_i): _update_section())
-	_section_slider.value_changed.connect(func(_v): _update_section())
-	_apply_section_plane()
-
-## Where the cut is: along_x (constant z) or not (constant x), position (m), side taken away.
-func _section_plane() -> Dictionary:
-	var side := _section_opt.selected
-	var along_x := side <= 2
-	var length := TANK_SIZE.z if along_x else TANK_SIZE.x
-	var depth := length * _section_slider.value / 100.0
-	# Front is +z, right is +x
-	var from_far := side == 1 or side == 4
-	return {
-		"along_x": along_x,
-		"depth": depth,
-		"pos": length - depth if from_far else depth,
-		"sign": 1.0 if from_far else -1.0,
-	}
-
-func _update_section() -> void:
-	_apply_section_plane()
-	# Rebuilt at most once a frame while the slider is dragged
-	_section_dirty = true
-
-## Tell the shaders which part of the tank to leave out.
-func _apply_section_plane() -> void:
-	var on := _section_opt.selected > 0
-	var p := _section_plane()
-	var n := Vector3.ZERO
-	if on:
-		n = (Vector3.BACK if p["along_x"] else Vector3.RIGHT) * float(p["sign"])
-	RenderingServer.global_shader_parameter_set(
-		"section_plane", Vector4(n.x, n.y, n.z, float(p["pos"]) * float(p["sign"]) if on else 1.0))
-	_reef_shader_mat.shader = _reef_shader_cut if on else _reef_shader
-	_section_sand.visible = on
-	_section_rock.visible = on
-	_section_slider.editable = on
-	_section_val.text = "%.1f cm" % (float(p["depth"]) * 100.0) if on else "-"
-	# The water haze stops at the cut too
-	var lo := Vector3(0.002, 0.0, 0.002)
-	var hi := Vector3(TANK_SIZE.x - 0.002, water_surface_instance.position.y, TANK_SIZE.z - 0.002)
-	if on:
-		var axis := 2 if p["along_x"] else 0
-		if float(p["sign"]) > 0.0:
-			hi[axis] = p["pos"]
-		else:
-			lo[axis] = p["pos"]
-	_fog.size = hi - lo
-	_fog.position = (lo + hi) * 0.5
-
-func _refresh_section_meshes() -> void:
-	_section_dirty = false
-	if _section_opt.selected == 0:
-		_section_sand.mesh = null
-		_section_rock.mesh = null
-		return
-	var p := _section_plane()
-	_section_sand.mesh = controller.build_section_sand_mesh(
-		bed_opt.selected, p["along_x"], p["pos"], p["sign"])
-	_section_rock.mesh = controller.build_section_rock_mesh(p["along_x"], p["pos"], p["sign"])
-
 func _setup_rock_neck_row() -> void:
 	var tip := "Rock lobes held by necks thinner than this are cut away.\nRaise it if a lobe seems to float, then press Rebuild (starts a new tank)."
 	var row := HBoxContainer.new()
@@ -815,219 +483,7 @@ func _setup_night_toggles() -> void:
 			hold_midday_toggle.set_pressed_no_signal(false)
 		_apply_lighting(1.0))
 
-func _setup_mixed_toggle() -> void:
-	_mixed_toggle = CheckBox.new()
-	_mixed_toggle.text = "mixed"
-	_mixed_toggle.tooltip_text = "Zoanthus put in from now on as single polyps of different colours, sprinkled over one place,\nthat grow into each other. Otherwise each piece is of one colour form."
-	_mixed_toggle.toggled.connect(func(on): controller.set_zoanthus_mixed(on))
-	_stock.rows["mat"].add_child(_mixed_toggle)
-
-## Draw the heads that have grown, appeared or gone.
-func _refresh_mat_corals() -> void:
-	var now: Dictionary = controller.mat_coral_heads()
-	for seed: int in _mat_drawn.keys():
-		if now.get(seed, -1) != _mat_drawn[seed][0]:
-			for node: Node in _mat_drawn[seed][1]:
-				node.queue_free()
-			_mat_drawn.erase(seed)
-	for seed: int in now:
-		if _mat_drawn.has(seed):
-			continue
-		var d: Dictionary = controller.build_mat_coral_head(seed, _mat_polyps)
-		if d.is_empty():
-			continue
-		var kind: Dictionary = MAT_CORALS[d["species"]]
-		var nodes: Array = []
-		var stalk := MeshInstance3D.new()
-		stalk.mesh = d["mesh"]
-		nodes.append(stalk)
-		var details: Array = d["polyps"]
-		for detail in details.size():
-			var polyps := MultiMeshInstance3D.new()
-			polyps.multimesh = details[detail]
-			polyps.visibility_range_begin = kind["ranges"][detail][0]
-			polyps.visibility_range_end = kind["ranges"][detail][1]
-			# The stalk and its crown cast the shadow
-			polyps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			nodes.append(polyps)
-		var tones: Array = kind["tones"]
-		for node: GeometryInstance3D in nodes:
-			node.material_override = _mat_materials[d["species"]]
-			_mats.add_child(node)
-			# The current bends it in the shader
-			node.custom_aabb = d["bounds"]
-			node.set_instance_shader_parameter("anchor", d["anchor"])
-			node.set_instance_shader_parameter("stem", d["stem"])
-			var tone: Variant = tones[int(d["founder"]) % tones.size()]
-			if tone is Array:
-				MushroomLook.dress(node, tone, d["disc"])
-			else:
-				node.set_instance_shader_parameter("tone", tone)
-			node.set_instance_shader_parameter("morph", float(int(d["form"]) % 8))
-			node.set_instance_shader_parameter("health", d["health"])
-			node.set_instance_shader_parameter("ease", _mat_reach.get(seed, 1.0))
-		_mat_drawn[seed] = [now[seed], nodes]
-		_mat_walls.erase(seed)
-	# Polyps of a mat keep to their side of the planes between them
-	var walls: Dictionary = controller.mat_coral_walls()
-	for seed: int in _mat_walls.keys():
-		if not walls.has(seed):
-			_mat_walls.erase(seed)
-	for seed: int in walls:
-		if _mat_walls.get(seed) == walls[seed] or not _mat_drawn.has(seed):
-			continue
-		_mat_walls[seed] = walls[seed]
-		for node: GeometryInstance3D in _mat_drawn[seed][1]:
-			for k in 8:
-				node.set_instance_shader_parameter("wall%d" % k, walls[seed][k])
-
-## Polyps that hide do so within seconds and come out again more slowly.
-func _move_mat_polyps(delta: float) -> void:
-	_mat_reach_wait += delta
-	if _mat_reach_wait < 0.1:
-		return
-	var now: Dictionary = controller.mat_coral_reach(_current_light_m)
-	for seed: int in _mat_reach.keys():
-		if not now.has(seed):
-			_mat_reach.erase(seed)
-	for seed: int in now:
-		if not _mat_drawn.has(seed):
-			continue
-		var goal: float = now[seed]
-		var was: float = _mat_reach.get(seed, goal)
-		var is_at := lerpf(was, goal, 1.0 - exp(-_mat_reach_wait / (1.5 if goal < was else 6.0)))
-		_mat_reach[seed] = is_at
-		for node: GeometryInstance3D in _mat_drawn[seed][1]:
-			node.set_instance_shader_parameter("ease", is_at)
-	_mat_reach_wait = 0.0
-
-## Draw the corals again if they have grown, appeared or gone.
-func _refresh_corals() -> void:
-	var rev := controller.coral_revision()
-	if rev == _coral_revision:
-		return
-	_coral_revision = rev
-	for c in _corals.get_children():
-		c.queue_free()
-	_coral_mats.clear()
-	for d: Dictionary in controller.build_corals():
-		var kind: Dictionary = STONY_CORALS[d["species"]]
-		var form: Array = kind["forms"][int(d["form"]) % kind["forms"].size()]
-		for polyp: bool in [false, true]:
-			var mat := ShaderMaterial.new()
-			mat.shader = load("res://shaders/coral.gdshader")
-			mat.set_shader_parameter("is_polyp", polyp)
-			mat.set_shader_parameter("anchor", d["anchor"])
-			mat.set_shader_parameter("skin_color", form[0])
-			mat.set_shader_parameter("polyp_color", form[1])
-			mat.set_shader_parameter("point_color", form[2])
-			mat.set_shader_parameter("proteins", form[3])
-			mat.set_shader_parameter("skin_glow", kind["glow"])
-			mat.set_shader_parameter("symbionts", d["symbionts"])
-			mat.set_shader_parameter("alive", d["alive"])
-			_coral_mats.append(mat)
-			if not polyp:
-				var skin := MeshInstance3D.new()
-				skin.mesh = d["mesh"]
-				skin.material_override = mat
-				_corals.add_child(skin)
-				continue
-			for block: Array in d.get("polyps", []):
-				for detail in block.size():
-					var heads := MultiMeshInstance3D.new()
-					heads.multimesh = block[detail]
-					heads.material_override = mat
-					heads.visibility_range_begin = POLYP_RANGES[detail][0]
-					heads.visibility_range_end = POLYP_RANGES[detail][1]
-					# The skin casts the shadow
-					heads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					_corals.add_child(heads)
-	_light_corals()
-
-## Polyps open wide at night and draw in by day.
-func _light_corals() -> void:
-	for mat in _coral_mats:
-		mat.set_shader_parameter("light_intensity", _current_light_m)
-		mat.set_shader_parameter(
-			"extended", lerpf(1.0, 0.40, clampf((_current_light_m - NIGHT_LIGHT) / 0.4, 0.0, 1.0)))
-
-## Move the shrimps on by `delta` seconds and lay out what they left behind.
-func _place_shrimps(delta: float) -> void:
-	var poses: Array = controller.shrimp_poses(delta)
-	while _shrimps.size() < poses.size():
-		var fresh := MeshInstance3D.new()
-		fresh.name = "Shrimp%d" % _shrimps.size()
-		fresh.mesh = _shrimp_mesh
-		fresh.material_override = ShaderMaterial.new()
-		# Its bones place it, not the node
-		fresh.custom_aabb = AABB(Vector3.ZERO, TANK_SIZE)
-		$TankRoot.add_child(fresh)
-		_shrimps.append(fresh)
-	for i in _shrimps.size():
-		var body := _shrimps[i]
-		body.visible = i < poses.size()
-		if not body.visible:
-			continue
-		var pose: Dictionary = poses[i]
-		var shed: bool = pose["state"] == 1
-		var mat := body.material_override as ShaderMaterial
-		mat.shader = _shrimp_shaders[1 if shed else 0]
-		body.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if shed
-			else GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
-		mat.set_shader_parameter("bones", pose["bones"])
-		mat.set_shader_parameter("body_length", pose["length"])
-		mat.set_shader_parameter("species", pose["species"])
-		mat.set_shader_parameter("eggs", pose["eggs"])
-		mat.set_shader_parameter("ripe", pose["ripe"])
-		mat.set_shader_parameter("seed", pose["seed"])
-		mat.set_shader_parameter("dead", minf(0.4 + pose["age"], 1.0) if pose["state"] == 2 else 0.0)
-		mat.set_shader_parameter("light_intensity", _current_light_m)
-
-## Move the fishes on by `delta` seconds.
-func _place_fishes(delta: float) -> void:
-	var poses: Array = controller.fish_poses(delta)
-	while _fishes.size() < poses.size():
-		var fresh := MeshInstance3D.new()
-		fresh.name = "Fish%d" % _fishes.size()
-		fresh.mesh = _fish_mesh
-		for k in 2:
-			var mat := ShaderMaterial.new()
-			mat.shader = load("res://shaders/fish.gdshader" if k == 0 else "res://shaders/fish_fins.gdshader")
-			fresh.set_surface_override_material(k, mat)
-		$TankRoot.add_child(fresh)
-		_fishes.append(fresh)
-	for i in _fishes.size():
-		var body := _fishes[i]
-		body.visible = i < poses.size()
-		if not body.visible:
-			continue
-		var pose: Dictionary = poses[i]
-		# Its bones place it, not the node; the box also sorts its clear fins among the water and glass
-		var at: Vector4 = pose["bones"][1]
-		var reach: float = pose["body_length"]
-		body.custom_aabb = AABB(Vector3(at.x, at.y, at.z) - Vector3.ONE * reach, Vector3.ONE * 2.0 * reach)
-		for k in 2:
-			var mat := body.get_surface_override_material(k) as ShaderMaterial
-			for key: String in pose:
-				mat.set_shader_parameter(key, pose[key])
-
-## Lay the sea cucumbers and their pellets where they are now.
-func _place_cucumbers() -> void:
-	var poses: Array = controller.cucumber_poses()
-	for i in _cucumbers.size():
-		var body := _cucumbers[i]
-		body.visible = i < poses.size()
-		if body.visible:
-			var pose: Dictionary = poses[i]
-			var mat := body.material_override as ShaderMaterial
-			mat.set_shader_parameter("spine", pose["spine"])
-			mat.set_shader_parameter("body_length", pose["length"])
-			mat.set_shader_parameter("walked", pose["walked"])
-	if _pellet_instance.multimesh != null:
-		controller.update_pellet_multimesh(_pellet_instance.multimesh)
-
-## The nori in the panel, and what the snails eat and lay in the tank.
-func _setup_nori() -> void:
+func _setup_nori_field() -> void:
 	var nori_row := HBoxContainer.new()
 	nori_row.add_child(StockPanel.hint_label("Nori g/day", "Dried seaweed held on top of the rock for the grazing snails.\nWhat they leave is taken out the next day."))
 	_nori_spin = SpinBox.new()
@@ -1037,53 +493,12 @@ func _setup_nori() -> void:
 	nori_row.add_child(_nori_spin)
 	_stock.rows["snail"].add_sibling(nori_row)
 
-	_nori_instance = _snail_prop("res://shaders/nori.gdshader")
-	_nori_instance.visible = false
-	_egg_instance = _snail_prop("res://shaders/snail_eggs.gdshader")
-	_morsel_instance = MeshInstance3D.new()
-	var meat := StandardMaterial3D.new()
-	meat.vertex_color_use_as_albedo = true
-	meat.roughness = 0.45
-	_morsel_instance.material_override = meat
-	trochus_multimesh.get_parent().add_child(_morsel_instance)
-
-func _snail_prop(shader: String) -> MeshInstance3D:
-	var node := MeshInstance3D.new()
-	var mat := ShaderMaterial.new()
-	mat.shader = load(shader)
-	node.material_override = mat
-	trochus_multimesh.get_parent().add_child(node)
-	return node
-
-## Let the body materials know how the snails lie on the ground.
-func _mould_snail_bodies() -> void:
-	for k in _body_mats.size():
-		var lie: ImageTexture = controller.snail_drape_texture(k)
-		_body_mats[k].set_shader_parameter("draped", lie != null)
-		_body_mats[k].set_shader_parameter("drape", lie)
-
-## Move the snails, and the nori they eat, to where they are now.
-func _place_snails() -> void:
-	for k in _snail_nodes.size():
-		if _snail_nodes[k].multimesh != null:
-			controller.update_snail_multimesh(k, _snail_nodes[k].multimesh)
-	_mould_snail_bodies()
-	var eggs: PackedInt32Array = controller.egg_masses()
-	if eggs != _egg_masses:
-		_egg_masses = eggs
-		_egg_instance.mesh = controller.build_egg_mesh()
-	var food: PackedInt32Array = controller.morsels()
-	if food != _morsels:
-		_morsels = food
-		_morsel_instance.mesh = controller.build_morsel_mesh()
-	var nori: Vector4 = controller.nori_sheet()
-	var put_in := maxf(_nori_spin.value, 0.001)
-	_nori_instance.visible = nori.w > 0.0005
-	var at := Vector3(nori.x, nori.y, nori.z)
-	if _nori_instance.visible and (_nori_instance.mesh == null or _nori_instance.position != at):
-		_nori_instance.position = at
-		_nori_instance.mesh = controller.build_nori_mesh()
-	(_nori_instance.material_override as ShaderMaterial).set_shader_parameter("left", clampf(nori.w / put_in, 0.0, 1.0))
+func _setup_mixed_toggle() -> void:
+	_mixed_toggle = CheckBox.new()
+	_mixed_toggle.text = "mixed"
+	_mixed_toggle.tooltip_text = "Zoanthus put in from now on as single polyps of different colours, sprinkled over one place,\nthat grow into each other. Otherwise each piece is of one colour form."
+	_mixed_toggle.toggled.connect(func(on): controller.set_zoanthus_mixed(on))
+	_stock.rows["mat"].add_child(_mixed_toggle)
 
 func _rebuild_tank() -> void:
 	# Baking aquascape, LBM+Darcy flow and 5-band PAR run on the simulation thread;
@@ -1119,16 +534,9 @@ func _on_tank_ready() -> void:
 	if _nori_asked:
 		_nori_asked = false
 		controller.set_daily_nori_grams(_nori_spin.value)
-	for k in _snail_nodes.size():
-		var snails: MultiMesh = controller.build_snail_multimesh(k)
-		snails.mesh.surface_set_material(0, _shell_mats[k])
-		if snails.mesh.get_surface_count() > 1:
-			snails.mesh.surface_set_material(1, _body_mats[k])
-		_snail_nodes[k].multimesh = snails
-	_urchin_instance.multimesh = controller.build_urchin_multimesh()
-	_coral_revision = -1
-	_pellet_instance.multimesh = controller.build_pellet_multimesh()
-	_mould_snail_bodies()
+	_snails.build()
+	_animals.build()
+	_corals.forget()
 	_refresh_meshes()
 	if _wavebox_mm > 0.0:
 		_apply_wavebox()
@@ -1283,7 +691,7 @@ func _poll_sim() -> void:
 				status_label.text = "Saved checkpoint to %s" % ProjectSettings.globalize_path(CHECKPOINT_PATH)
 			"advanced":
 				telem_label.text = controller.get_telemetry()
-				_place_cucumbers()
+				_animals.place_cucumbers()
 				_sim_since_mesh_refresh_s += _inflight_sim_s
 				_inflight_sim_s = 0.0
 				# Refresh biology & sand cutaway meshes only when meaningful sim time has passed (>= 15 min)
@@ -1293,14 +701,6 @@ func _poll_sim() -> void:
 	if _long_job_label != "" and controller.is_busy():
 		status_label.text = "%s %d%%" % [_long_job_label, int(controller.get_progress() * 100.0)]
 
-func _target_light_multiplier() -> float:
-	if _night_toggle.button_pressed:
-		return NIGHT_LIGHT
-	if _screenshot_path != "" or hold_midday_toggle.button_pressed:
-		return 1.0
-	# Map photoperiod (0.003 night .. 1.0 midday) with gentle moonlight floor so reef stays legible
-	return clampf(controller.get_light_multiplier(), NIGHT_LIGHT, 1.0)
-
 func _apply_lighting(blend: float) -> void:
 	var target := _target_light_multiplier()
 	_current_light_m = lerpf(_current_light_m, target, clampf(blend, 0.0, 1.0))
@@ -1308,40 +708,23 @@ func _apply_lighting(blend: float) -> void:
 	var lm := _current_light_m
 	_reef_shader_mat.set_shader_parameter("light_intensity", lm)
 	_pebble_shader_mat.set_shader_parameter("light_intensity", lm)
-	for mat in _shell_mats + _body_mats:
-		mat.set_shader_parameter("light_intensity", lm)
 	_water_shader_mat.set_shader_parameter("light_intensity", lm)
-	_section_rock_mat.set_shader_parameter("light_intensity", lm)
+	_cut.light(lm)
 	_plant_mat.set_shader_parameter("light_intensity", lm)
-	_urchin_mat.set_shader_parameter("light_intensity", lm)
-	for mat in _mat_materials:
-		mat.set_shader_parameter("light_intensity", lm)
-	for body: GeometryInstance3D in _cucumbers + [_pellet_instance]:
-		(body.material_override as ShaderMaterial).set_shader_parameter("light_intensity", lm)
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 * lm if not surf_is_overlay else 0.0)
-	reef_spot_light.light_energy = 0.78 * lm
-	sun_light.light_energy = 1.05 * lm
-	_light_corals()
-	# Smooth dusk/night tint transition on overhead LED panel & directional light
-	var day_tint := Color(0.88, 0.95, 1.0)
-	var moon_tint := Color(0.24, 0.44, 0.85)
-	sun_light.light_color = moon_tint.lerp(day_tint, clampf((lm - NIGHT_LIGHT) / (1.0 - NIGHT_LIGHT), 0.0, 1.0))
-	reef_spot_light.light_color = SPOT_COLOR
-	# As it gets dark the UV lamp comes on: little to see of it, much that makes things glow
-	var uv := 0.0
-	if _uv_toggle.button_pressed:
-		uv = 1.0 - smoothstep(NIGHT_LIGHT, 0.35, lm)
-	var violet := Color(0.17, 0.05, 1.0)
-	sun_light.light_color = sun_light.light_color.lerp(violet, uv)
-	reef_spot_light.light_color = reef_spot_light.light_color.lerp(violet, uv)
-	var env: Environment = $WorldEnvironment.environment
-	env.ambient_light_energy = lerpf(AMBIENT_ENERGY, 0.02, uv)
-	env.ambient_light_color = AMBIENT_COLOR.lerp(Color(0.25, 0.22, 1.0), uv)
-	$FillLight.light_energy = FILL_ENERGY * (1.0 - uv)
-	RenderingServer.global_shader_parameter_set("fluor_excitation", lerpf(0.12, 6.0, uv))
-	var emitter_mat := led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D
-	if emitter_mat != null:
-		emitter_mat.emission_energy_multiplier = 0.45 + 2.15 * lm
+	_snails.light(lm)
+	_animals.light(lm)
+	_corals.light(lm)
+	_mats.light(lm)
+	_light.shine(lm, _uv_toggle.button_pressed)
+
+func _target_light_multiplier() -> float:
+	if _night_toggle.button_pressed:
+		return ReefLight.NIGHT
+	if _screenshot_path != "" or hold_midday_toggle.button_pressed:
+		return 1.0
+	# Map photoperiod (0.003 night .. 1.0 midday) with gentle moonlight floor so reef stays legible
+	return clampf(controller.get_light_multiplier(), ReefLight.NIGHT, 1.0)
 
 func _refresh_meshes() -> void:
 	var surf_is_overlay := overlay_opt.selected != 0
@@ -1359,11 +742,11 @@ func _refresh_meshes() -> void:
 	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films); the
 	# grains against the glass are left out when the cutaway shows data
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_is_overlay)
-	_place_snails()
+	_snails.place(_nori_spin.value)
 	_stock.show_snails()
 
-	controller.update_urchin_multimesh(_urchin_instance.multimesh)
-	_place_cucumbers()
+	_animals.place_urchins()
+	_animals.place_cucumbers()
 	var trail: Image = controller.grazing_trail_image()
 	_reef_shader_mat.set_shader_parameter(
 		"grazed_glass", ImageTexture.create_from_image(trail) if trail != null else null)
@@ -1374,10 +757,10 @@ func _refresh_meshes() -> void:
 		bed_is_overlay
 	)
 	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(bed_opt.selected)
-	_refresh_section_meshes()
+	_cut.refresh(bed_opt.selected)
 	_refresh_plant()
-	_refresh_corals()
-	_refresh_mat_corals()
+	_corals.refresh()
+	_mats.refresh()
 	flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(4)
 	flow_vectors_instance.visible = flow_toggle.button_pressed
 	streamlines_instance.mesh = controller.build_streamlines_mesh()
@@ -1386,117 +769,15 @@ func _refresh_meshes() -> void:
 	_update_legend()
 
 func _update_legend() -> void:
-	if overlay_opt.selected != 0:
-		legend_panel.visible = true
-		match overlay_opt.selected:
-			1:
-				legend_title.text = "Peak PAR (umol/m^2/s)"
-				legend_min.text = "0"
-				legend_mid.text = "125"
-				legend_max.text = "250+"
-			2:
-				legend_title.text = "Blue : Red Spectral Ratio"
-				legend_min.text = "0"
-				legend_mid.text = "12.5"
-				legend_max.text = "25+"
-			3:
-				legend_title.text = "Near-Wall Flow Speed (m/s)"
-				legend_min.text = "0.00"
-				legend_mid.text = "0.10"
-				legend_max.text = "0.20+"
-			4:
-				legend_title.text = "Wall Shear Stress (Pa, log)"
-				legend_min.text = "1e-4"
-				legend_mid.text = "5e-3"
-				legend_max.text = "0.25"
-			5:
-				legend_title.text = "Boundary Layer DBL (mm)"
-				legend_min.text = "0.05"
-				legend_mid.text = "1.50"
-				legend_max.text = "3.00"
-			6:
-				legend_title.text = "Total CCA Cover (%)"
-				legend_min.text = "0%"
-				legend_mid.text = "50%"
-				legend_max.text = "100%"
-			7:
-				legend_title.text = "Total Lower Algae Cover (%)"
-				legend_min.text = "0%"
-				legend_mid.text = "50%"
-				legend_max.text = "100%"
-			8:
-				legend_title.text = "Golden Diatoms Cover (%)"
-				legend_min.text = "0%"
-				legend_mid.text = "50%"
-				legend_max.text = "100%"
-			9:
-				legend_title.text = "Green Film/Turf Cover (%)"
-				legend_min.text = "0%"
-				legend_mid.text = "50%"
-				legend_max.text = "100%"
-			10:
-				legend_title.text = "Red Cyanobacteria Mat (%)"
-				legend_min.text = "0%"
-				legend_mid.text = "50%"
-				legend_max.text = "100%"
-			11:
-				legend_title.text = "Settled Benthic Detritus (g/m^2)"
-				legend_min.text = "0.0"
-				legend_mid.text = "2.0"
-				legend_max.text = "4.0+"
-			12:
-				legend_title.text = "Microfauna Pods Density"
-				legend_min.text = "0.0"
-				legend_mid.text = "0.5"
-				legend_max.text = "1.0"
-	elif bed_opt.selected != 0:
-		legend_panel.visible = true
-		match bed_opt.selected:
-			1:
-				legend_title.text = "Sand Porewater O2 (mg/L)"
-				legend_min.text = "0.0 (Hypoxic)"
-				legend_mid.text = "3.5"
-				legend_max.text = "7.0 (Oxic)"
-			2:
-				legend_title.text = "Sand Porewater pH"
-				legend_min.text = "7.1 (Dissolv)"
-				legend_mid.text = "7.7"
-				legend_max.text = "8.3 (Reef)"
-			3:
-				legend_title.text = "Sand Porewater NO3 (mg/L)"
-				legend_min.text = "0.0"
-				legend_mid.text = "7.5"
-				legend_max.text = "15.0"
-			4:
-				legend_title.text = "Sand Porewater H2S (mg/L, log scale)"
-				legend_min.text = "<0.01 (Clean)"
-				legend_mid.text = "0.3"
-				legend_max.text = "10+ (Sulfidic)"
-			5:
-				legend_title.text = "Sand Bioturbation (1e-9 m^2/s)"
-				legend_min.text = "0.0"
-				legend_mid.text = "2.5"
-				legend_max.text = "5.0+"
-			6:
-				legend_title.text = "Sand Fines Fraction (0.4 mm grains)"
-				legend_min.text = "0 %"
-				legend_mid.text = "4 %"
-				legend_max.text = "8 %+"
-			7:
-				legend_title.text = "Time Since Sand Was At The Surface"
-				if _section_opt.selected > 0:
-					legend_title.text += "\n(recorded at the glass only: grey on the cut)"
-				legend_min.text = "Fresh"
-				legend_mid.text = "4 weeks"
-				legend_max.text = "Months"
-	elif streamlines_toggle.button_pressed or flow_toggle.button_pressed:
-		legend_panel.visible = true
-		legend_title.text = "3D Flow Speed (m/s, fixed scale)"
-		legend_min.text = "0.00"
-		legend_mid.text = "0.04"
-		legend_max.text = "0.16+"
-	else:
-		legend_panel.visible = false
+	var legend := OverlayLegend.pick(overlay_opt.selected, bed_opt.selected,
+		streamlines_toggle.button_pressed or flow_toggle.button_pressed, _cut.active())
+	legend_panel.visible = not legend.is_empty()
+	if legend.is_empty():
+		return
+	legend_title.text = legend[1]
+	legend_min.text = legend[2]
+	legend_mid.text = legend[3]
+	legend_max.text = legend[4]
 
 func _update_particles(delta: float) -> void:
 	if not particles_multimesh.visible or particles_multimesh.multimesh == null:
@@ -1504,8 +785,8 @@ func _update_particles(delta: float) -> void:
 	var positions := controller.advance_flow_particles(delta)
 	var mm := particles_multimesh.multimesh
 	var count := mini(positions.size(), mm.instance_count)
-	var cut := _section_opt.selected > 0
-	var p := _section_plane()
+	var cut := _cut.active()
+	var p := _cut.plane()
 	var axis := 2 if p["along_x"] else 0
 	var hidden := Basis.from_scale(Vector3.ZERO)
 	for i in count:
@@ -1517,26 +798,19 @@ func _process(delta: float) -> void:
 	_update_day_counter()
 	if not _tank_ready:
 		return
-	if _section_dirty:
-		_refresh_section_meshes()
+	if _cut.dirty:
+		_cut.refresh(bed_opt.selected)
 		_update_legend()
-	_place_shrimps(delta)
-	_place_fishes(delta)
-	if not _mat_drawn.is_empty():
-		var beats: PackedFloat32Array = controller.mat_coral_beats()
-		_sway_clock += delta
-		for k in mini(beats.size(), _mat_clocks.size()):
-			_mat_clocks[k] += delta * beats[k] / 60.0
-			_mat_materials[k].set_shader_parameter("beat_clock", _mat_clocks[k])
-			_mat_materials[k].set_shader_parameter("sway_clock", _sway_clock)
-		_move_mat_polyps(delta)
+	_animals.place_shrimps(delta, _current_light_m)
+	_animals.place_fishes(delta)
+	_mats.move(delta, _current_light_m)
 	if _water != null and _frames_until_shot < 0:
 		_water.advance(delta)
 	_update_particles(delta)
 	if _running_time and speed_opt.selected != 0:
 		controller.advance_snails(delta)
-		_place_snails()
-		controller.update_urchin_multimesh(_urchin_instance.multimesh)
+		_snails.place(_nori_spin.value)
+		_animals.place_urchins()
 	if _frames_until_shot > 0:
 		# Wait for queued fast-forwarding and the fine rock mesh before counting down
 		if controller.is_busy() or controller.is_visual_pending():
