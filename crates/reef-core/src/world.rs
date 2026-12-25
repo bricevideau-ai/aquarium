@@ -342,7 +342,14 @@ impl ReefWorld {
         );
     }
 
-    fn prepare_fishes(&mut self) {
+    pub(crate) fn prepare_shrimps(&mut self) {
+        self.shrimps.prepare(
+            &self.baked,
+            &[&self.corals.blocked, &self.mat_corals.blocked],
+        );
+    }
+
+    pub(crate) fn prepare_fishes(&mut self) {
         let (corals, mats) = (&self.corals, &self.mat_corals);
         self.fishes.prepare(&self.baked, &self.flow, || {
             let mut all = corals.obstacles();
@@ -1019,7 +1026,10 @@ mod tests {
 
 /// The standing wave a tank's wave box makes over its sand bed (mean bed height from the baked
 /// sand surface).
-fn wave_for(config: &TankConfig, baked: &BakedAquascape) -> Option<crate::wavebox::StandingWave> {
+pub(crate) fn wave_for(
+    config: &TankConfig,
+    baked: &BakedAquascape,
+) -> Option<crate::wavebox::StandingWave> {
     let cfg = config.wavebox.as_ref()?;
     let n = baked.sand_height_2d.len().max(1) as f32;
     let mean_bed_y = baked.sand_height_2d.iter().sum::<f32>() / n;

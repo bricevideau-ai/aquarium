@@ -62,6 +62,7 @@ use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, water_speed, MacroalgaState};
 use crate::matter::{uptake_dues, Cnp, Shortfall};
 use crate::random::roll;
+use crate::rockwork::Moves;
 use crate::vec3::{cross, dist, dot, normalize, sub};
 
 /// `umol/cm^2/h` in `mol/m^2/s`.
@@ -678,6 +679,30 @@ impl CoralState {
             c.patch = site;
         }
         self.refresh(baked);
+    }
+
+    /// The rocks were moved: each colony goes with the one it stands on. Those whose rock was taken out,
+    /// or whose foot is buried now, are gone.
+    pub(crate) fn rearranged(&mut self, moves: &Moves) {
+        let exported = &mut self.exported;
+        self.colonies.retain_mut(|c| {
+            let was = c.patch;
+            let Some(i) = moves.spot(was) else {
+                exported.add(c.tissue);
+                return false;
+            };
+            c.patch = i;
+            for b in &mut c.branches {
+                b.dir = moves.direction(was, b.dir);
+                for n in &mut b.nodes {
+                    n.pos = moves.point(was, n.pos);
+                }
+            }
+            c.anchor = moves.point(was, c.anchor);
+            c.normal = moves.direction(was, c.normal);
+            true
+        });
+        self.refresh(moves.new);
     }
 
     /// Take the colony with this seed out.

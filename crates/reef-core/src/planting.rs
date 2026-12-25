@@ -307,7 +307,7 @@ impl ReefWorld {
     }
 
     /// Keep the numbers in the tank's configuration right, and let mats and animals make way.
-    fn corals_rearranged(&mut self) {
+    pub(crate) fn corals_rearranged(&mut self) {
         for s in StonySpecies::ALL {
             *self.config.corals.colonies(s) = self.corals.count(s);
         }

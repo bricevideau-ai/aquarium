@@ -44,6 +44,7 @@ use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
 use crate::matter::{Body, Cnp, Makeup, Surroundings};
 use crate::random::roll;
+use crate::rockwork::Moves;
 use crate::shrimp_swim::{Swim, Water};
 use crate::urchin::Urchin;
 use crate::vec3::{cross, dist, normalize, tangent};
@@ -432,6 +433,43 @@ pub struct Haunt<'a> {
 }
 
 impl ShrimpState {
+    /// The rocks were moved, the shrimps on them too. [`Self::find_new_homes`] follows once it is known
+    /// where they can walk.
+    pub(crate) fn rearranged(&mut self, moves: &Moves) {
+        for s in &mut self.shrimps {
+            s.heading = moves.direction(s.patch_idx, s.heading);
+            s.home = moves.footing(s.home);
+            s.patch_idx = moves.footing(s.patch_idx);
+            s.route.clear();
+            s.swim = None;
+            s.client = None;
+        }
+        for r in &mut self.remains {
+            r.normal = moves.direction(r.patch, r.normal);
+            r.patch = moves.footing(r.patch);
+        }
+        self.walkable.clear();
+    }
+
+    /// Those whose home is buried or open to all sides now look for another; all stand on the ground.
+    pub(crate) fn find_new_homes(&mut self, baked: &BakedAquascape, light: &LightFieldCache) {
+        for k in 0..self.shrimps.len() {
+            if !self.walkable[self.shrimps[k].home] {
+                let (species, rng) = (self.shrimps[k].species, self.shrimps[k].rng);
+                if let Some(home) = self.find_home(species, baked, light, rng) {
+                    self.shrimps[k].home = home;
+                }
+            }
+            let s = &mut self.shrimps[k];
+            let at = if self.walkable[s.patch_idx] {
+                s.patch_idx
+            } else {
+                s.home
+            };
+            s.stand_on(at, baked);
+        }
+    }
+
     pub fn count(&self, species: ShrimpSpecies) -> usize {
         self.shrimps.iter().filter(|s| s.species == species).count()
     }

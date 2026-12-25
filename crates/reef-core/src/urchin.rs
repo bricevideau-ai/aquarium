@@ -27,6 +27,7 @@ use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
 use crate::matter::{Cnp, Makeup, Surroundings};
 use crate::random::roll;
+use crate::rockwork::Moves;
 use crate::vec3::{cross, dist, normalize, tangent};
 
 /// Largest test diameter (m; Toha et al. 2017) and growth of a small, well-fed urchin (m/day), which
@@ -213,6 +214,23 @@ pub struct Pasture<'a> {
 }
 
 impl UrchinState {
+    /// The rocks were moved, the urchins with them.
+    pub(crate) fn rearranged(&mut self, moves: &Moves) {
+        let p = &moves.new.patches;
+        for u in &mut self.urchins {
+            let was = u.patch_idx;
+            let i = moves.footing(was);
+            u.heading = moves.direction(was, u.heading);
+            u.pos = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+            u.normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+            (u.patch_idx, u.target_patch_idx, u.last_patch_idx) = (i, i, i);
+            u.edge_progress = 0.0;
+            u.scraped_to = u.pos;
+        }
+        self.walkable.clear();
+        self.scent.clear();
+    }
+
     /// Add young urchins of `diameter_m`, or take the largest out, until there are `count`.
     pub fn set_count(
         &mut self,

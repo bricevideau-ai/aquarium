@@ -264,6 +264,7 @@ impl ReefController {
             JobKind::Built => "built",
             JobKind::Loaded => "loaded",
             JobKind::FlowUpdated => "flow",
+            JobKind::Rearranged => "rearranged",
             JobKind::Advanced => "advanced",
             JobKind::AdvancedDays => "days",
             JobKind::Saved => "saved",

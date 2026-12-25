@@ -17,12 +17,15 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+use reef_procgen::RockPiece;
+
 use crate::config::{PanePolicy, TankConfig};
 use crate::ecology::SnailAgent;
 use crate::fish::Fish;
 use crate::flow::FlowSolveOptions;
 use crate::light::LightSolveOptions;
 use crate::planting::CoralId;
+use crate::rockwork::Rider;
 use crate::shrimp::Shrimp;
 use crate::snapshot::{load_checkpoint, save_checkpoint};
 use crate::stock::Kind;
@@ -108,6 +111,13 @@ pub enum Job {
         flow_lph: f32,
         flow_opts: FlowSolveOptions,
     },
+    /// See [`ReefWorld::rearrange_rocks`]. Tweaks that name a surface patch must wait until it is done.
+    RearrangeRocks {
+        pieces: Vec<RockPiece>,
+        riders: Vec<Rider>,
+        flow_opts: FlowSolveOptions,
+        light_opts: LightSolveOptions,
+    },
     Save(PathBuf),
     Load(PathBuf),
 }
@@ -119,6 +129,7 @@ pub enum JobKind {
     Advanced,
     AdvancedDays,
     FlowUpdated,
+    Rearranged,
     Saved,
     Loaded,
 }
@@ -406,6 +417,18 @@ fn run_job(
             result.kind = JobKind::FlowUpdated;
             match world.as_mut() {
                 Some(w) => w.set_pump_flow_lph(flow_lph, flow_opts),
+                None => result.error = no_tank(),
+            }
+        }
+        Job::RearrangeRocks {
+            pieces,
+            riders,
+            flow_opts,
+            light_opts,
+        } => {
+            result.kind = JobKind::Rearranged;
+            match world.as_mut() {
+                Some(w) => w.rearrange_rocks(pieces, &riders, flow_opts, light_opts),
                 None => result.error = no_tank(),
             }
         }

@@ -38,6 +38,7 @@ use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::matter::Cnp;
 use crate::random::roll;
+use crate::rockwork::Moves;
 use crate::vec3::dist;
 
 /// Structural carbon (`mol/g` dry): 28% of dry mass.
@@ -408,6 +409,33 @@ impl MacroalgaState {
         self.imported.add(plant.content());
         self.litter_cell = p.bulk_cell_idx[site];
         self.plants.push(plant);
+        self.refresh_canopy(light);
+    }
+
+    /// The rocks were moved: each plant goes with the one it holds on to, or is gone if that was taken
+    /// out or its holdfast is buried now.
+    pub(crate) fn rearranged(&mut self, moves: &Moves, light: &LightFieldCache) {
+        let exported = &mut self.exported;
+        let mut litter_cell = None;
+        self.plants.retain_mut(|plant| {
+            let was = moves.holding(plant.anchor);
+            let Some(i) = moves.spot(was) else {
+                exported.add(plant.content());
+                return false;
+            };
+            litter_cell.get_or_insert(moves.new.patches.bulk_cell_idx[i]);
+            plant.anchor = moves.point(was, plant.anchor);
+            plant.normal = moves.direction(was, plant.normal);
+            // They find their way up around the rocks as these lie now
+            for b in &mut plant.branches {
+                b.path.clear();
+            }
+            plant.refresh_shape(moves.new);
+            true
+        });
+        if let Some(cell) = litter_cell {
+            self.litter_cell = cell;
+        }
         self.refresh_canopy(light);
     }
 

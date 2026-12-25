@@ -76,6 +76,7 @@ use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
 use crate::matter::{uptake_dues, Cnp, Shortfall};
 use crate::random::roll;
+use crate::rockwork::Moves;
 use crate::vec3::{dist, normalize};
 
 /// `mg O2/m^2/h` in `mol/m^2/s`.
@@ -1091,6 +1092,27 @@ impl MatCoralState {
             h.patch = i;
         }
         self.refresh(baked);
+    }
+
+    /// The rocks were moved: each head goes with the one it stands on, or is gone if that was taken out
+    /// or it is buried now.
+    pub(crate) fn rearranged(&mut self, moves: &Moves) {
+        let exported = &mut self.exported;
+        self.heads.retain_mut(|h| {
+            let was = h.patch;
+            let Some(i) = moves.spot(was) else {
+                exported.add(h.tissue);
+                return false;
+            };
+            h.patch = i;
+            h.anchor = moves.point(was, h.anchor);
+            h.normal = moves.direction(was, h.normal);
+            true
+        });
+        for species in MatSpecies::ALL {
+            self.close_ranks(species);
+        }
+        self.refresh(moves.new);
     }
 
     /// Take out the head with this seed, or `all` that has grown from the same fragment.

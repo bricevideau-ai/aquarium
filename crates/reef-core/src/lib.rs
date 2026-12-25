@@ -18,6 +18,7 @@ pub mod matter;
 pub mod percolation;
 pub mod planting;
 mod random;
+pub mod rockwork;
 pub mod sandbed;
 pub mod shrimp;
 pub mod shrimp_swim;

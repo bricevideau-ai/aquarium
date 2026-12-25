@@ -161,6 +161,22 @@ fn bilinear(field: &[f32], nx: usize, nz: usize, dx: f32, x: f32, z: f32) -> f32
 }
 
 impl SandSurface {
+    /// The rocks were moved: `fresh` is the surface of a new tank with this rock, which gets the relief
+    /// and the grains that are there.
+    pub(crate) fn rearranged(&mut self, fresh: Self) {
+        let was = std::mem::replace(self, fresh);
+        for c in 0..self.len() {
+            // Sand under an overhang or a footing lies below the rock
+            self.h[c] = was.h[c].min(self.ceiling[c].max(self.h0[c]));
+        }
+        self.fines_active = was.fines_active;
+        self.fines_sub = was.fines_sub;
+        self.db_surface = was.db_surface;
+        self.fresh = was.fresh;
+        self.wall = was.wall;
+        self.counters = was.counters;
+    }
+
     /// Build the live surface from the baked aquascape and its flow.
     pub fn new(baked: &BakedAquascape, flow: &FlowFieldCache) -> Self {
         let field = &baked.field;
