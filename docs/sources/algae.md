@@ -5,12 +5,12 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 
 ## Coralline crusts
 
-Three forms, named after the light they like: pink (like *Porolithon*), purple (like *Lithophyllum*) and burgundy (like *Mesophyllum*). They are types, not species. Nearly all numbers are **assumed**, and this is one of the weakest parts of the model.
+Three forms, named after the light they like: pink (like *Porolithon*), purple (like *Lithophyllum*) and burgundy (like *Mesophyllum*). They are types, not species. Apart from photosynthesis and respiration the numbers are **assumed**.
 
 | What | In the model | Published | Basis |
 | --- | --- | --- | --- |
-| Fastest photosynthesis | 0.16 mol O2/m²/day at full cover | About 0.31 to 0.55 (12.8 to 22.8 mmol/m²/h, gross, on the Great Barrier Reef, [Chisholm 2003][chis03]) | **2 to 3 times below the measurements** |
-| Respiration | 0.035 mol O2/m²/day | About 0.065 to 0.108 (2.7 to 4.5 mmol/m²/h, same) | **2 to 3 times below** |
+| Fastest photosynthesis | 0.43 mol O2/m²/day at full cover | about 0.31 to 0.55 (12.8 to 22.8 mmol/m²/h, gross, on the Great Barrier Reef, [Chisholm 2003][chis03]) | measured, middle of the range |
+| Respiration | 0.086 mol O2/m²/day | about 0.065 to 0.108 (2.7 to 4.5 mmol/m²/h, same) | measured, middle of the range |
 | Calcification | 0.38 mol CaCO3 per m² of new crust, none afterwards | Living crusts lay down 0.8 to 9.1 g/m²/day for as long as they live ([Chisholm 2000][chis00]) | **mature crust wrongly takes no lime** |
 | Growth of cover | 0.16, 0.18, 0.15 per day at most | – | assumed |
 | Best light (weighted by colour) | 135, 65, 24 µmol/m²/s; bleaches above 340, 190, 85 | – | assumed |
@@ -63,7 +63,7 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 
 ## Open doubts
 
-- Coralline photosynthesis and respiration should probably be 2 to 3 times higher, and mature crust should keep calcifying. The second would lower alkalinity noticeably: at 1.7 g/m²/day, 0.11 m² of crust uses about 1.9 mmol a day.
+- Mature crust should keep calcifying. This would lower alkalinity noticeably: at 1.7 g/m²/day, 0.11 m² of crust uses about 1.9 mmol a day.
 - Film algae rest on observation only. Measured growth and nutrient constants would be welcome.
 - Not modelled: the plant slowing the water, seasons, trimming, coralline on snail shells.
 

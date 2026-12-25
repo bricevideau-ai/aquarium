@@ -24,17 +24,18 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 | What | Discosoma | Rhodactis | Ricordea |
 | --- | --- | --- | --- |
 | Growth at best (per day) | 0.020 | 0.025 | 0.018 |
-| Bleaches in light above (µmol/m²/s) | 170 | 350 | 250 |
+| Bleaches in light above (µmol/m²/s) | 170 | 350 | 100 |
 | Bleaches above (°C) | 30.5 | 30.5 | 31 |
 | Suffers from cold below (°C) | 20 | 20 | 22 |
+| Light at which photosynthesis is full (µmol/m²/s, follows the light it lives in) | 25 to 160 | 25 to 160 | 20 to 60 |
 | Open at night | 60% | 90% | 60% |
 | Divides, once large enough and with room | after about 18 days | 7 days | 7 days |
 
-For all three: photosynthesis at most 105 and respiration 24 mg O2/m²/h, tissue 0.85 mol C/m² of disc with C:N 7 and C:P 160, nutrient uptake like the other mat corals. Growth was tuned to double the disc area in one and a half to two months in good water. Recovery from bleaching leans on Kuguru et al. 2007 ([doi](https://doi.org/10.1007/s00227-006-0589-5), not reread). Colours are matched by eye to photographs from the trade, taken under blue light.
+For all three: photosynthesis at most 105 and respiration 24 mg O2/m²/h, tissue 0.85 mol C/m² of disc with C:N 7 and C:P 160, nutrient uptake like the other mat corals. *Ricordea* reaches its full photosynthesis at the 40 to 60 µmol/m²/s where Parr 2019 found it does best. Growth was tuned to double the disc area in one and a half to two months in good water. Recovery from bleaching leans on Kuguru et al. 2007 ([doi](https://doi.org/10.1007/s00227-006-0589-5), not reread). Colours are matched by eye to photographs from the trade, taken under blue light.
 
 ## Open doubts
 
-- **Light for *Ricordea florida*.** Parr 2019 found it does best at 40 to 60 µmol/m²/s and is stressed in the light of open shallow reefs. The model lets it grow unharmed up to 250. That is probably too tolerant.
+- **Light for *Ricordea florida*.** Parr 2019 found it does best at 40 to 60 µmol/m²/s and is stressed in the light of open shallow reefs. The model now harms it above 100. That number is assumed, since the summary gives none.
 - Any measured respiration, photosynthesis or growth, per area or per weight.
 - Not modelled: closing over prey, stinging and overgrowing neighbours (a relative went from 42.5 to 53% of a reef in six months, [Lakshadweep study](https://www.researchsquare.com/article/rs-244068/v1), not reread), creeping towards the shade as *D. unguja* does ([Kuguru et al. 2008](https://int-res.com/abstracts/meps/v369/p115-129), not reread), and spreading onto sand, which the owner of this project has seen on coarse sand.
 

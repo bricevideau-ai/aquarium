@@ -320,11 +320,11 @@ impl CcaState {
                     patch_calc_mol += dc * area * 0.38;
                 }
                 if c_m > 0.005 {
-                    // Diurnal photosynthesis vs dark respiration (both rates assumed;
-                    // Chisholm 2003 measured 2 to 3 times more on the Great Barrier Reef, see docs/sources/algae.md)
+                    // Diurnal photosynthesis vs dark respiration at full cover and best light
+                    // (mol O2/m^2/day; middle of 12.8-22.8 and 2.7-4.5 mmol/m^2/h, Chisholm 2003)
                     let inst_x = ((pur_peak * light_mult) / spec.opt_pur.max(1.0)).clamp(0.0, 4.0);
                     let f_inst = (inst_x * (1.0 - inst_x).exp()).clamp(0.0, 1.0);
-                    let net_p = (0.16 * f_inst - 0.035) * f_flow * f_temp * self.health[i];
+                    let net_p = (0.43 * f_inst - 0.086) * f_flow * f_temp * self.health[i];
                     patch_photo_mol += c_m * area * net_p * dt_days;
                 }
             }

@@ -335,16 +335,17 @@ pub fn step_pore_reactions_cell(
     let doc = conc[SP_DOC].max(0.0);
     let h2s = conc[SP_H2S].max(0.0);
 
-    // Half-saturation & inhibition constants (mol/m^3)
-    const K_O2_AERO: f32 = 0.015;
+    // Half-saturation & inhibition constants (mol/m^3). Oxygen and nitrate: Krumins et al. 2013,
+    // table 5 (after Thullner et al. 2005 and Wang & Van Cappellen 1996); the others are assumed
+    const K_O2_AERO: f32 = 0.020;
     const K_O2_NIT: f32 = 0.025;
-    const K_I_O2_DENIT: f32 = 0.015; // ~0.48 mg/L O2 inhibits denitrification!
-    const K_I_O2_SRB: f32 = 0.004;
+    const K_I_O2_DENIT: f32 = 0.007;
+    const K_I_O2_SRB: f32 = 0.0007;
     const K_I_NO3_SRB: f32 = 0.004;
     const K_DOC: f32 = 0.030;
     const K_TAN: f32 = 0.006;
     const K_NO2: f32 = 0.005;
-    const K_NO3: f32 = 0.008;
+    const K_NO3: f32 = 0.005;
 
     let g_aero = guilds[GUILD_AERO].clamp(0.02, 1.0);
     let g_aob = guilds[GUILD_AOB].clamp(0.01, 1.0);
