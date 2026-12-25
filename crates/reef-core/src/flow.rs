@@ -1046,7 +1046,9 @@ pub fn solve_flow(
         None => (opts.warmup_steps, opts.average_steps),
         Some(cycle) => {
             let patience = opts.coarse_steps as f32 * 2.0 * dt_lbm;
-            let whole = |s: f32| ((s / cycle).ceil().max(1.0) * cycle / dt_lbm).round() as usize;
+            // A tenth of a cycle short will do
+            let whole =
+                |s: f32| ((s / cycle - 0.1).ceil().max(1.0) * cycle / dt_lbm).round() as usize;
             let run_up = if last_time.is_some() {
                 0.5 * RUN_UP
             } else {

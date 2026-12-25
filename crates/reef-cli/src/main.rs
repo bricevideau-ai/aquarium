@@ -96,7 +96,7 @@ enum Commands {
         #[arg(long, default_value_t = 800.0)]
         flow_lph: f32,
         /// Let the two pumps take turns, each running for so many seconds (1 to 30) at the combined flow; without it both
-        /// run all the time.
+        /// run all the time (0 makes them do so in a tank that has them take turns).
         #[arg(long, value_name = "SECONDS")]
         pump_turns: Option<f32>,
         /// Simulated duration in days (default 30 days for Phase 2 cycling & CCA growth).
@@ -247,6 +247,9 @@ fn run_simulation(
     cfg.set_pump_turn_s(pump_turns);
     if let Some(showcase) = tank.and_then(Showcase::named) {
         cfg = (showcase.config)();
+        if pump_turns.is_some() {
+            cfg.set_pump_turn_s(pump_turns);
+        }
     }
     if open_evaporation {
         cfg.thermal.water_level_mode = WaterLevelMode::OpenEvaporation;
