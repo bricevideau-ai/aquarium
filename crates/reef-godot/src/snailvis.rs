@@ -1,0 +1,234 @@
+//! Bridge for the snails, their eggs, and what they eat.
+
+use godot::classes::multi_mesh::TransformFormat;
+use godot::classes::{ArrayMesh, MultiMesh};
+use godot::prelude::*;
+
+use reef_core::worker::Tweak;
+use reef_core::{ReefWorld, SnailSpecies};
+use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::PatchMaterial;
+
+use crate::{procvis, ReefController};
+#[godot_api(secondary)]
+impl ReefController {
+    /// Put this much nori (`g/day`) on the rock for the snails.
+    #[func]
+    fn set_daily_nori_grams(&mut self, grams: f32) {
+        self.sim.tweak(Tweak::DailyNoriGrams(grams));
+    }
+
+    /// Advance 60 FPS smooth snail crawling along the 2D `SurfacePatchGraph` edges.
+    #[func]
+    fn advance_snails(&mut self, dt_real_s: f32) {
+        if let Some(world) = self.sim.view.as_mut() {
+            world.advance_snails_visual(dt_real_s);
+        }
+    }
+
+    /// `MultiMesh` of the snails of a species (index into `SnailSpecies::ALL`: Trochus, Cerith,
+    /// Stomatella, Columbella, Nassarius).
+    #[func]
+    fn build_snail_multimesh(&mut self, species: i32) -> Gd<MultiMesh> {
+        let mut mm = MultiMesh::new_gd();
+        mm.set_transform_format(TransformFormat::TRANSFORM_3D);
+        mm.set_use_custom_data(true);
+        mm.set_mesh(&procvis::snail_array_mesh(species));
+        self.snail_drapes.clear();
+        self.update_snail_multimesh(species, mm.clone());
+        mm
+    }
+
+    /// Procedural snail (`0` = Trochus, `1` = Cerith): surface 0 is the grown shell, surface 1
+    /// the soft body. Shell `UV` indexes the pigment atlas from `build_shell_texture`.
+    #[func]
+    fn build_snail_mesh(species: i32) -> Gd<ArrayMesh> {
+        procvis::snail_array_mesh(species)
+    }
+
+    /// Reaction-diffusion pigment atlas for a species (`SHELL_VARIANTS` individuals stacked).
+    #[func]
+    fn build_shell_texture(species: i32) -> Gd<godot::classes::ImageTexture> {
+        procvis::shell_texture(species)
+    }
+
+    /// Number of individuals in each shell pigment atlas.
+    #[func]
+    fn shell_variant_count() -> i32 {
+        procvis::SHELL_VARIANTS as i32
+    }
+
+    /// Fast per-frame transform refresh without rebuilding geometry.
+    #[func]
+    fn update_snail_multimesh(&mut self, species: i32, mut mm: Gd<MultiMesh>) {
+        if let Some(&species) = SnailSpecies::ALL.get(species as usize) {
+            self.populate_snail_multimesh(&mut mm, species);
+        }
+    }
+
+    /// How the bodies of a species lie on the ground, for `snail_body.gdshader`: a row per
+    /// instance of its multimesh.
+    #[func]
+    fn snail_drape_texture(&self, species: i32) -> Option<Gd<godot::classes::ImageTexture>> {
+        let species = SnailSpecies::ALL.get(species as usize)?;
+        self.snail_drapes.texture(*species)
+    }
+
+    /// Half the length of the foot of a species (m).
+    #[func]
+    fn snail_half_length(species: i32) -> f32 {
+        0.5 * procvis::snail_model(species).foot_length
+    }
+
+    /// Where the snails' nori is and how much of it is left (g): `(x, y, z, g)`.
+    #[func]
+    fn nori_sheet(&self) -> Vector4 {
+        let left = |w: &ReefWorld| {
+            let i = w.ecology.nori_patch(&w.baked)?;
+            let p = &w.baked.patches;
+            let g = w.ecology.life.nori_g;
+            Some(Vector4::new(p.pos_x[i], p.pos_y[i], p.pos_z[i], g))
+        };
+        self.sim.view.as_ref().and_then(left).unwrap_or_default()
+    }
+
+    /// The sheet of nori as it lies on the rock where `nori_sheet` says.
+    #[func]
+    fn build_nori_mesh(&self) -> Gd<ArrayMesh> {
+        let at = self.nori_sheet();
+        match &self.sim.view {
+            Some(w) => {
+                let field = &w.baked.field;
+                procvis::nori_mesh(|p| field.eval_rock_sdf(p), [at.x, at.y, at.z])
+            }
+            None => ArrayMesh::new_gd(),
+        }
+    }
+
+    /// Where the egg masses that can be seen now are: one patch index each.
+    #[func]
+    fn egg_masses(&self) -> PackedInt32Array {
+        let Some(w) = &self.sim.view else {
+            return PackedInt32Array::new();
+        };
+        let broods = w.ecology.life.broods.iter();
+        let seen = broods.filter(|b| b.eggs_visible());
+        seen.map(|b| b.patch as i32).collect()
+    }
+
+    /// All of `egg_masses` as one mesh.
+    #[func]
+    fn build_egg_mesh(&self) -> Gd<ArrayMesh> {
+        let Some(w) = &self.sim.view else {
+            return ArrayMesh::new_gd();
+        };
+        let (field, p) = (&w.baked.field, &w.baked.patches);
+        let broods = w.ecology.life.broods.iter();
+        let at: Vec<_> = broods
+            .filter(|b| b.eggs_visible())
+            .map(|b| {
+                let i = b.patch;
+                let pos = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+                let normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+                let on_rock = PatchMaterial::from_u8(p.material[i]) == PatchMaterial::LiveRock;
+                let site = procvis::EggSite {
+                    pos,
+                    normal,
+                    on_rock,
+                    seed: i as u32,
+                };
+                (b.species, site)
+            })
+            .collect();
+        let of = |kind: SnailSpecies| -> Vec<_> {
+            let mine = at.iter().filter(|(s, _)| *s == kind);
+            mine.map(|(_, site)| *site).collect()
+        };
+        let rock = |p| field.eval_rock_sdf(p);
+        let mut eggs = procvis::egg_strings(rock, &of(SnailSpecies::Cerith));
+        procvis::push_capsules(&mut eggs, rock, &of(SnailSpecies::Columbella));
+        procvis::array_mesh(&eggs)
+    }
+
+    /// The pieces of food on the sand: patch index and size of each, to tell when they change.
+    #[func]
+    fn morsels(&self) -> PackedInt32Array {
+        let Some(w) = &self.sim.view else {
+            return PackedInt32Array::new();
+        };
+        let pieces = w.ecology.life.morsels.iter();
+        pieces
+            .flat_map(|m| [m.patch as i32, (40.0 * m.grams.cbrt()) as i32])
+            .collect()
+    }
+
+    /// All of `morsels` as one mesh.
+    #[func]
+    fn build_morsel_mesh(&self) -> Gd<ArrayMesh> {
+        let Some(w) = &self.sim.view else {
+            return ArrayMesh::new_gd();
+        };
+        let p = &w.baked.patches;
+        let pieces = w.ecology.life.morsels.iter();
+        let at: Vec<_> = pieces
+            .map(|m| {
+                let i = m.patch;
+                ([p.pos_x[i], p.pos_y[i], p.pos_z[i]], m.grams, i as u32)
+            })
+            .collect();
+        procvis::array_mesh(&procvis::morsels(&at))
+    }
+}
+
+impl ReefController {
+    pub(crate) fn populate_snail_multimesh(
+        &mut self,
+        mm: &mut Gd<MultiMesh>,
+        species: SnailSpecies,
+    ) {
+        let Some(world) = self.sim.view.as_ref() else {
+            mm.set_instance_count(0);
+            return;
+        };
+        let matching: Vec<_> = world
+            .ecology
+            .snails
+            .iter()
+            .filter(|s| s.alive && s.species == species)
+            .collect();
+        mm.set_instance_count(matching.len() as i32);
+        let seats = self.snail_drapes.place(world, species, &matching);
+        for (i, (s, [foot, right, up, fwd_orth])) in matching.iter().zip(seats).enumerate() {
+            let sc = s.shell_scale;
+            let basis = Basis::from_cols(
+                Vector3::new(right[0] * sc, right[1] * sc, right[2] * sc),
+                Vector3::new(up[0] * sc, up[1] * sc, up[2] * sc),
+                Vector3::new(fwd_orth[0] * sc, fwd_orth[1] * sc, fwd_orth[2] * sc),
+            );
+            // Lift slightly above rock bulb displacement / 3D sand pebbles so snails sit cleanly on top
+            let lift = match species {
+                SnailSpecies::Trochus => 0.0022,
+                SnailSpecies::Cerith => 0.0036,
+                SnailSpecies::Stomatella => 0.0014,
+                SnailSpecies::Columbella => 0.0014,
+                SnailSpecies::Nassarius => 0.0030,
+            };
+            let lift = lift * sc.min(1.0);
+            let origin = Vector3::new(
+                foot[0] + up[0] * lift,
+                foot[1] + up[1] * lift,
+                foot[2] + up[2] * lift,
+            );
+            mm.set_instance_transform(i as i32, Transform3D::new(basis, origin));
+            // Per-individual look: pigment variant, colour jitter, algal fouling of the shell
+            let h = hash_u32(s.id.wrapping_mul(0x2c1b_3c6d) ^ 0x51ed_270b);
+            let variant = (h % procvis::SHELL_VARIANTS as u32) as f32;
+            let jitter = ((h >> 8) & 0xff) as f32 / 255.0;
+            let fouling = ((h >> 16) & 0xff) as f32 / 255.0;
+            mm.set_instance_custom_data(
+                i as i32,
+                Color::from_rgba(variant, jitter, fouling, s.health),
+            );
+        }
+    }
+}
