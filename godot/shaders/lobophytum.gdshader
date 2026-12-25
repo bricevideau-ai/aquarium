@@ -21,4 +21,5 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 // Half open, some are out and others still shut, those high on the lobes first
 #define ONE_BY_ONE
 #define OPENS_AT(p) clamp(0.65 * v_seat.x + 0.35 * (1.0 - v_seat.y), 0.0, 1.0)
+#define DRAWN_IN(p, n) deflated(p, n, anchor, stem, ease, vec2(0.76, 0.0008))
 #include "res://shaders/leather.gdshaderinc"

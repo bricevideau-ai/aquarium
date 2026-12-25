@@ -28,5 +28,5 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 #define EDDY_SPEED 0.050
 #define STALK_LEAN vec2(0.16, 0.120)
 #define OPENS_AT(p) opens_at(p, anchor, stem)
-#define DRAWN_IN(p, n) drawn_in(p, n, anchor, stem, ease)
+#define DRAWN_IN(p, n) (deflated(p, n, anchor, stem, ease, vec2(0.80, 0.0010)) + rolled_in(p, anchor, stem, ease))
 #include "res://shaders/leather.gdshaderinc"
