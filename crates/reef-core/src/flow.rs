@@ -13,8 +13,8 @@ use reef_kernels::scalar::{FaceFluxes, MIN_FLUID_FRAC};
 use reef_kernels::{idx_2d, idx_3d, CellKind, GridDims2D, GridDims3D};
 use reef_procgen::BakedAquascape;
 
-use crate::config::PumpConfig;
 use crate::obstruction::WaterShape;
+use crate::pumps::{common_cycle_s, PumpConfig};
 
 const SEAWATER_RHO: f32 = 1023.3; // kg/m^3 at 25.5 C, 35 ppt
 pub(crate) const SEAWATER_NU: f32 = 9.2e-7; // m^2/s kinematic viscosity
@@ -267,21 +267,9 @@ impl PumpClock<'_> {
         let t = (step as f64 - self.steps as f64) * self.dt_s as f64;
         self.pumps
             .iter()
-            .map(|p| {
-                let period = p.schedule.period_s().unwrap_or(1.0) as f64;
-                p.schedule.flow_at(t.rem_euclid(period)).powi(2)
-            })
+            .map(|p| p.schedule.flow_at(t).powi(2))
             .collect()
     }
-}
-
-/// Longest cycle of the pumps (s), if any is not steady.
-fn pump_cycle_s(pumps: &[PumpConfig]) -> Option<f32> {
-    pumps
-        .iter()
-        .filter(|p| p.flow_rate_lph > 0.0)
-        .filter_map(|p| p.schedule.period_s())
-        .reduce(f32::max)
 }
 
 /// Run LBM iterations on an arbitrary 3D grid with optional initial velocity/density seed.
@@ -1038,7 +1026,7 @@ pub fn solve_flow(
 
     // Pumps that pulse: average over whole cycles, and end at the start of one. The large eddies that
     // each turn throws off are only resolved on the fine grid, so it needs a run-up as well.
-    let cycle_s = pump_cycle_s(pumps);
+    let cycle_s = common_cycle_s(pumps);
     let last_time = start
         .and_then(|s| s.swing.as_ref())
         .filter(|_| cycle_s.is_some());
@@ -1052,7 +1040,8 @@ pub fn solve_flow(
             } else {
                 RUN_UP
             };
-            (whole(run_up * patience), whole(AVERAGED * patience))
+            let run_up = (run_up * patience / dt_lbm).round() as usize;
+            (run_up, whole(AVERAGED * patience))
         }
     };
     let fine_steps = warmup_steps + average_steps;

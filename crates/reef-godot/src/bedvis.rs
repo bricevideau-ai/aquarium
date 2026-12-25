@@ -234,19 +234,25 @@ impl ReefController {
                 Color::from_rgb(0.18, 0.72, 0.88),
                 hw_uv,
             );
-            // Magnetic mount stem to the nearer end wall
-            let wall_x = if p[0] < 0.5 * tank.length_x {
+            // Magnetic mount stem to the nearest pane
+            let far = [tank.length_x, 0.0, tank.depth_z];
+            let gap = |k: usize| p[k].min(far[k] - p[k]);
+            let k = if gap(0) <= gap(2) { 0 } else { 2 };
+            let mut body = p;
+            body[k] -= d[k] * 0.015;
+            let mut wall = p;
+            wall[k] = if p[k] < 0.5 * far[k] {
                 0.002
             } else {
-                tank.length_x - 0.002
+                far[k] - 0.002
             };
             push_cylinder_uv(
                 &mut verts,
                 &mut norms,
                 &mut colors,
                 &mut uvs,
-                [wall_x, p[1], p[2]],
-                [p[0] - d[0] * 0.015, p[1], p[2]],
+                wall,
+                body,
                 0.006,
                 Color::from_rgb(0.08, 0.09, 0.11),
                 hw_uv,
