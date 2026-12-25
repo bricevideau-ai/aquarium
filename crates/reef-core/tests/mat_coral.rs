@@ -69,6 +69,12 @@ fn set(w: &mut ReefWorld, sp: usize, mol_m3: f32) {
     w.bulk_chem.conc[sp * nb..(sp + 1) * nb].fill(mol_m3);
 }
 
+/// Water that passes everything at `speed` (m/s).
+fn stream(w: &mut ReefWorld, speed: f32) {
+    w.flow.vel_mag.fill(speed);
+    w.flow.tke_m2s2.fill(0.0);
+}
+
 fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
@@ -169,6 +175,7 @@ fn briareum_creeps_over_the_rock_unless_alkalinity_runs_out() {
         set(&mut w, SP_PO4, 0.001);
         set(&mut w, SP_DOC, 0.1);
         set(&mut w, SP_TA, alkalinity);
+        stream(&mut w, 0.10);
         live(&mut w, 60, 0.02);
         let t = w.mat_corals.telemetry(MatSpecies::Briareum, &w.baked);
         assert!(t.beats == 0.0 && t.divisions as usize == t.heads - 1);
@@ -194,6 +201,7 @@ fn zoanthus_buds_polyp_by_polyp_into_a_mat() {
     set(&mut w, SP_NO3, 0.05);
     set(&mut w, SP_PO4, 0.001);
     set(&mut w, SP_DOC, 0.1);
+    stream(&mut w, 0.10);
     live(&mut w, 120, 0.02);
     let heads = &w.mat_corals.heads;
     let doubling = 120.0 * 2.0_f32.ln() / (heads.len() as f32 / first as f32).ln();
@@ -229,6 +237,69 @@ fn zoanthus_buds_polyp_by_polyp_into_a_mat() {
     // Taken out as a whole
     w.set_mat_coral(MatSpecies::Zoanthus, 0);
     assert!(w.mat_corals.heads.is_empty());
+}
+
+#[test]
+fn some_like_it_calm_and_some_in_a_current() {
+    // Growth over a month, and how far the polyps are out, at 1, 8 and 40 cm/s
+    let grown = |species: MatSpecies| {
+        [0.01, 0.08, 0.40].map(|speed| {
+            let mut w = fast_world();
+            w.set_mat_coral(species, 1);
+            set(&mut w, SP_NO3, 0.05);
+            set(&mut w, SP_PO4, 0.001);
+            set(&mut w, SP_DOC, 0.1);
+            stream(&mut w, speed);
+            let polyps = |w: &ReefWorld| w.mat_corals.telemetry(species, &w.baked).polyps;
+            let young = polyps(&w);
+            live(&mut w, 30, 0.02);
+            w.ecology.snails.clear();
+            (
+                (polyps(&w) / young).ln(),
+                w.polyps_reach(&w.mat_corals.heads[0], 1.0),
+                w.mat_corals.beats(species),
+            )
+        })
+    };
+    let [calm, fair, harsh] = grown(MatSpecies::Briareum);
+    println!("Briareum {calm:?} {fair:?} {harsh:?}");
+    assert!(calm.0 < 0.85 * fair.0 && harsh.0 < 0.5 * fair.0);
+    assert!(calm.1 > 0.9 * fair.1 && harsh.1 < 0.5 * fair.1);
+
+    // A mushroom shuns what the others like
+    let [calm, fair, harsh] = grown(MatSpecies::Discosoma);
+    println!("Discosoma {calm:?} {fair:?} {harsh:?}");
+    assert!(calm.0 > fair.0 && harsh.0 < 0.8 * calm.0);
+    assert!(harsh.1 < 0.2);
+
+    // Xenia stirs the water itself; only a strong current stills it
+    let [calm, fair, harsh] = grown(MatSpecies::Xenia);
+    println!("Xenia {calm:?} {fair:?} {harsh:?}");
+    assert!((calm.0 / fair.0 - 1.0).abs() < 0.03);
+    assert!(harsh.0 < fair.0 && harsh.2 < 0.5 * fair.2);
+}
+
+#[test]
+fn each_is_put_where_the_current_suits_it() {
+    let mut w = fast_world();
+    // A tank with a strong current on the left and a calm right half
+    let d = w.flow.lbm_dims;
+    stream(&mut w, 0.0);
+    for z in 0..d.nz as usize {
+        for y in 0..d.ny as usize {
+            for x in 0..d.nx as usize {
+                w.flow.vel_mag[d.idx(x, y, z)] = if x < d.nx as usize / 2 { 0.12 } else { 0.02 };
+            }
+        }
+    }
+    let middle = 0.5 * w.baked.field.tank.length_x;
+    w.set_mat_coral(MatSpecies::Briareum, 1);
+    w.set_mat_coral(MatSpecies::Discosoma, 1);
+    let at = |s: MatSpecies| {
+        let h = w.mat_corals.heads.iter().find(|h| h.species == s);
+        h.unwrap().anchor[0]
+    };
+    assert!(at(MatSpecies::Briareum) < middle && at(MatSpecies::Discosoma) > middle);
 }
 
 /// Area of the discs (cm^2) and number of mushrooms after `days` in good water, from one.

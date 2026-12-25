@@ -61,6 +61,7 @@ It takes no lime: the tiny needles in its flesh are left out.
 
 ## Shared assumptions
 
+- The current each of them likes has [its own page](current-and-corals.md).
 - Nutrient uptake (half-saturation 4, 3 and 0.8 µmol/L for ammonium, nitrate and phosphate) is copied from the stony corals, where it is assumed as well.
 - Dissolved organic carbon is half saturated at 0.1 mmol/L.
 - At most 600 heads for all mat corals together. *Zoanthus* reaches this limit after about 160 days, for a technical and not a biological reason.
@@ -69,7 +70,7 @@ It takes no lime: the tiny needles in its flesh are left out.
 
 - Any measured rate for *Briareum violaceum* or *Zoanthus sansibaricus*.
 - *Xenia* keeps the simulated sand free of sulfide because it takes up organic carbon. This follows from one uptake measurement and an assumed half-saturation.
-- Not modelled: the effect of current on growth, harm from too much light, stinging and overgrowing neighbours, animals that eat them, the poison of *Zoanthus*, longer stalks in shade.
+- Not modelled: harm from too much light, stinging and overgrowing neighbours, animals that eat them, the poison of *Zoanthus*, longer stalks in shade.
 
 ## References
 

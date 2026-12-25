@@ -72,6 +72,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::PumpConfig;
 use crate::coral::{CoralState, ReefSite};
+use crate::current::{speed_at, CurrentTaste};
+use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
 use crate::matter::{uptake_dues, Cnp, Shortfall};
@@ -170,6 +172,8 @@ pub struct Traits {
     pub glare_par: f32,
     /// It does not settle where less light than this arrives at midday (`umol/m^2/s`).
     pub dim_par: f32,
+    /// The current it likes, see [`crate::current`].
+    pub current: CurrentTaste,
 }
 
 /// Polyps that disappear into the crust. How far they are out is one number, from 0 (closed, only
@@ -279,6 +283,13 @@ const XENIA: Traits = Traits {
     divides_per_day: f32::INFINITY,
     glare_par: f32::INFINITY,
     dim_par: 45.0,
+    // The current made no difference to it (Hill et al. 2023), as it stirs the water itself. In a
+    // strong one it pulses less (Capman); how strong is assumed
+    current: CurrentTaste {
+        still: 1.0,
+        best: [0.02, 0.15],
+        harsh: 0.30,
+    },
 };
 
 /// *Briareum violaceum*; sources at the top of this file. No rates have been published for it.
@@ -351,6 +362,13 @@ const BRIAREUM: Traits = Traits {
     divides_per_day: f32::INFINITY,
     glare_par: f32::INFINITY,
     dim_par: 30.0,
+    // Kept in moderate to strong currents, it draws in when these are too strong (kept in tanks);
+    // numbers near those of the soft coral *Sinularia*, assumed
+    current: CurrentTaste {
+        still: 0.65,
+        best: [0.06, 0.20],
+        harsh: 0.35,
+    },
 };
 
 /// *Zoanthus sansibaricus*; sources at the top of this file. A head is one polyp, and `polyps` its
@@ -419,6 +437,13 @@ const ZOANTHUS: Traits = Traits {
     divides_per_day: f32::INFINITY,
     glare_par: f32::INFINITY,
     dim_par: 35.0,
+    // "Moderate, steady" in tanks, where it shuts in a strong one; relatives live in the surf
+    // (numbers assumed)
+    current: CurrentTaste {
+        still: 0.75,
+        best: [0.05, 0.20],
+        harsh: 0.40,
+    },
 };
 
 /// Shared by the mushrooms, all assumed: shade plants among the corals, thick flesh that grows slowly.
@@ -476,6 +501,11 @@ const MUSHROOM: Traits = Traits {
     divides_per_day: 1.0 / 7.0,
     glare_par: 250.0,
     dim_par: 20.0,
+    current: CurrentTaste {
+        still: 0.80,
+        best: [0.03, 0.10],
+        harsh: 0.25,
+    },
 };
 
 /// *Discosoma nummiforme*; sources at the top of this file. It leaves bits of its foot behind that
@@ -487,6 +517,12 @@ const DISCOSOMA: Traits = Traits {
     spacing_m: [0.021, 0.040],
     glare_par: 170.0,
     dim_par: 15.0,
+    // Opens widest in calm water, and comes off the rock in a strong current
+    current: CurrentTaste {
+        still: 1.0,
+        best: [0.01, 0.06],
+        harsh: 0.15,
+    },
     // It hardly eats
     clearance: 4.0e-7,
     ..MUSHROOM
@@ -510,6 +546,12 @@ const RHODACTIS: Traits = Traits {
     spacing_m: [0.030, 0.055],
     glare_par: 350.0,
     dim_par: 25.0,
+    // Likes much more of it than *Discosoma*
+    current: CurrentTaste {
+        still: 0.80,
+        best: [0.04, 0.15],
+        harsh: 0.30,
+    },
     ..MUSHROOM
 };
 
@@ -723,6 +765,11 @@ impl Head {
         std::array::from_fn(|k| self.anchor[k] + l * a[k])
     }
 
+    /// Speed of the water that passes it (m/s).
+    pub fn speed(&self, flow: &FlowFieldCache) -> f32 {
+        speed_at(flow, self.anchor, self.normal)
+    }
+
     /// Scarcest of carbon, nitrogen and phosphorus relative to healthy tissue.
     pub fn condition(&self) -> f32 {
         let (a, t) = (self.area_m2().max(1e-9) as f64, &self.tissue);
@@ -831,6 +878,7 @@ pub struct MatCoralTelemetry {
 struct Ground<'a> {
     baked: &'a BakedAquascape,
     light: &'a LightFieldCache,
+    flow: &'a FlowFieldCache,
     pumps: &'a [PumpConfig],
     macroalga: &'a MacroalgaState,
     corals: &'a [([f32; 3], f32)],
@@ -875,6 +923,7 @@ impl MatCoralState {
         config: &MatCoralConfig,
         baked: &BakedAquascape,
         light: &LightFieldCache,
+        flow: &FlowFieldCache,
         pumps: &[PumpConfig],
         macroalga: &MacroalgaState,
         corals: &CoralState,
@@ -900,6 +949,7 @@ impl MatCoralState {
         let ground = Ground {
             baked,
             light,
+            flow,
             pumps,
             macroalga,
             corals: &stony,
@@ -908,7 +958,7 @@ impl MatCoralState {
         let traits = species.traits();
         while founders < count {
             let k = founders;
-            // On the bright, open top of the rock, away from the others
+            // On the bright, open top of the rock, in the current it likes, away from the others
             let site = (0..baked.patches.len())
                 .filter(|&i| baked.patches.norm_y[i] > 0.6 && ground.suits(i, traits))
                 .filter(|&i| baked.patches.material[i] == PatchMaterial::LiveRock as u8)
@@ -922,6 +972,7 @@ impl MatCoralState {
                     let front = q[2] / baked.field.tank.depth_z;
                     (
                         ground.likes(i, traits, 180.0_f32.min(traits.glare_par))
+                            + ground.current(i, traits)
                             + 6.0 * near
                             + 0.4 * front,
                         i,
@@ -1128,10 +1179,12 @@ impl MatCoralState {
             let area = h.area_m2();
             let a_s = area * dt_s;
             let mut gain = Cnp::default();
+            let speed = h.speed(tank.flow);
+            let (exchange, open) = (t.current.exchange(speed), t.current.open(speed));
 
             // Particles that stick to it
-            let caught =
-                tank.ecology.suspended_detritus_g * (1.0 - (-t.clearance * a_s / water_m3).exp());
+            let caught = tank.ecology.suspended_detritus_g
+                * (1.0 - (-t.clearance * exchange * open * a_s / water_m3).exp());
             tank.ecology.suspended_detritus_g -= caught;
             self.eaten_g += caught as f64;
             gain.add(Cnp::per_gram(&food).scaled(caught as f64 * ABSORBED));
@@ -1147,7 +1200,8 @@ impl MatCoralState {
             );
             let [more_light, more_breath] = t.pulse.map_or([1.0; 2], |p| {
                 let rate = p.rate(temp, water.ph, h.condition());
-                h.beats = p.beats_per_min * rate;
+                // A strong current stills the beat, but does its work
+                h.beats = p.beats_per_min * rate * open;
                 p.benefit(rate)
             });
 
@@ -1166,6 +1220,8 @@ impl MatCoralState {
                 * pigment
                 * f_t
                 * more_light
+                * exchange
+                * t.current.lit(speed)
                 * a_s;
             // Shaded and thin tissue lives slower (assumed)
             let cover = (h.tissue.c / (t.tissue.c * area as f64)).clamp(0.0, 1.0) as f32;
@@ -1174,6 +1230,7 @@ impl MatCoralState {
                 * (0.3 + 0.7 * cover)
                 * 2.0_f32.powf((temp - 25.0) / 10.0)
                 * more_breath
+                * exchange
                 * a_s;
             let net = gross - resp;
             gain.c += net as f64;
@@ -1193,7 +1250,7 @@ impl MatCoralState {
             let want: [f32; 4] = std::array::from_fn(|s| {
                 let (v, ks) = t.uptake[s];
                 let c = conc(ASKED[s]);
-                v * c / (c + ks) * rooms[s] * f_t * more_breath * a_s
+                v * c / (c + ks) * rooms[s] * f_t * more_breath * exchange * open * a_s
             });
             for (sp, w) in ASKED.into_iter().zip(want) {
                 flux[sp * nb + i] -= w;
@@ -1238,7 +1295,8 @@ impl MatCoralState {
             let lime = t.lime.as_ref();
             let hard = lime.map_or(1.0, |l| curve(conc(SP_TA), l.by_alkalinity));
             let before = h.polyps;
-            h.polyps *= ((t.budding_per_day * thriving * crowded * hard - RESORB_PER_DAY * hunger)
+            h.polyps *= ((t.budding_per_day * t.current.growth(speed) * thriving * crowded * hard
+                - RESORB_PER_DAY * hunger)
                 * days)
                 .exp();
             // The needles of polyps drawn in dissolve again
@@ -1287,6 +1345,7 @@ impl MatCoralState {
             let ground = Ground {
                 baked: tank.baked,
                 light: tank.light,
+                flow: tank.flow,
                 pumps,
                 macroalga: tank.macroalga,
                 corals: &stony,
@@ -1389,7 +1448,7 @@ impl MatCoralState {
             }
             let (from, seed) = (h.anchor, h.rng);
             let chance = |i: usize| (hash_u32(seed ^ i as u32) >> 8) as f32 / (1u32 << 24) as f32;
-            let light = |i: usize| ground.likes(i, t, 150.0);
+            let good = |i: usize| ground.likes(i, t, 150.0) + ground.current(i, t);
             let site = if t.packs {
                 let disc = h.disc();
                 (0..baked.patches.len())
@@ -1401,12 +1460,12 @@ impl MatCoralState {
                     })
                     .filter(|&(_, q, n)| loose || dist(disc_over(q, n, t), disc) < t.spacing_m[1])
                     .filter_map(|(i, q, n)| Some((self.fit(q, n, t)?, i, q, n)))
-                    // Snug against its neighbours, a little towards the light
+                    // Snug against its neighbours, a little towards light and a good current
                     .map(|(gap, i, q, n)| {
                         let score = if loose {
                             chance(i)
                         } else {
-                            0.15 * light(i) + 0.05 * chance(i) - 150.0 * gap
+                            0.15 * good(i) + 0.05 * chance(i) - 150.0 * gap
                         };
                         (score, i, q, n)
                     })
@@ -1418,12 +1477,12 @@ impl MatCoralState {
                         let near = (t.spacing_m[0]..t.spacing_m[1]).contains(&dist(q, from));
                         (near || loose) && ground.suits(i, t) && self.has_room(q, t)
                     })
-                    // Close by and towards the light
+                    // Close by, towards the light and a good current
                     .map(|(i, q)| {
                         let score = if loose {
                             chance(i)
                         } else {
-                            light(i) + 0.5 * chance(i) - 12.0 * dist(q, from)
+                            good(i) + 0.5 * chance(i) - 12.0 * dist(q, from)
                         };
                         let p = &baked.patches;
                         (score, i, q, [p.norm_x[i], p.norm_y[i], p.norm_z[i]])
@@ -1522,6 +1581,14 @@ impl Ground<'_> {
     fn likes(&self, i: usize, t: &Traits, enough: f32) -> f32 {
         let par = self.par(i);
         (par / enough).tanh() / (1.0 + (par / (0.8 * t.glare_par)).powi(4))
+    }
+
+    /// How fast a species grows in the current over patch `i`, relative to its best.
+    fn current(&self, i: usize, t: &Traits) -> f32 {
+        let p = &self.baked.patches;
+        let out = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+        let speed = speed_at(self.flow, place(self.baked, i), out);
+        t.current.growth(speed)
     }
 
     /// Rock or back glass with light and room for a head (other heads apart).

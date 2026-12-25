@@ -7,6 +7,7 @@ pub mod config;
 pub mod coral;
 pub mod coral_sheet;
 pub mod cucumber;
+pub mod current;
 pub mod ecology;
 pub mod fish;
 pub mod fish_swim;
