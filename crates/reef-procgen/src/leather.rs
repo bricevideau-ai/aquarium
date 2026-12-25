@@ -124,6 +124,9 @@ impl Body {
     }
 }
 
+/// Middle of a plate and its way up.
+type Plate = ([f32; 3], [f32; 3]);
+
 /// Rings and spokes of a cap.
 const RINGS: usize = 14;
 const SPOKES: usize = 108;
@@ -517,8 +520,7 @@ pub fn leather_mesh(
     // Middles and ways up of the plates of the cap, by place
     const NEAR_M: f32 = 0.006;
     let cell = |p: [f32; 3]| p.map(|v| (v / NEAR_M).floor() as i32);
-    let mut plates: std::collections::HashMap<[i32; 3], Vec<([f32; 3], [f32; 3])>> =
-        Default::default();
+    let mut plates: std::collections::HashMap<[i32; 3], Vec<Plate>> = Default::default();
     if s.kind == Leather::Cap {
         for t in &shape.sheet {
             let middle = scale3(add(add(t[0].0, t[1].0), t[2].0), 1.0 / 3.0);
