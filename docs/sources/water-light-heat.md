@@ -39,14 +39,16 @@ Damping (5% of critical) and the size of the wave are **assumed**. Slow currents
 
 ## Light
 
-Everything here is a **choice or an assumption without a recorded source**. Suggestions are welcome.
+Where no source is named, this is a **choice or an assumption**. Suggestions are welcome.
 
 | What | In the model |
 | --- | --- |
-| Weakening in water, five bands from violet to red | 0.020, 0.017, 0.025, 0.065, 0.350 per m (meant as clear tropical ocean) |
+| Weakening in water, five bands from violet to red | 0.020, 0.017, 0.025, 0.065, 0.350 per m. Close to the clearest ocean water of [Smith & Baker 1981][smba], Table I: 0.0209, 0.0168, 0.0271, 0.0648 and 0.350 at 400, 450, 500, 550 and 650 nm |
 | Refractive index | 1.338 |
 | Light sent back by sand and rock | 70% and 35% |
 | Lamp | 61 µmol photons/s, mostly blue, 55 cm above the tank floor |
+| Changing its colours | each of the five bands from 0 to 40 µmol/s in the viewer; its heat follows the energy of the light. Coralline algae and hair algae respond to the colours, corals and all others only to the sum |
+| Lamps "Sun at the surface", "Sun at 10 m" | 6, 13, 15, 23, 44% and 13, 26, 27, 28, 5% of the photons from violet to red, scaled to the 61 µmol/s of the usual lamp (12, 43, 20, 16, 9%). From the ASTM G173-03 global spectrum (sun 42° high; table as shipped with pvlib), weakened nanometre by nanometre with Table I of Smith & Baker |
 | Day | lights rise from 7 to 9 h, full until 17 h, off at 19 h |
 
 In 37 cm of water the weakening hardly matters: the red band loses about 12%, the others at most 2%. The shape of the light field comes from shadows and reflections, which are traced.
@@ -70,7 +72,7 @@ In 37 cm of water the weakening hardly matters: the red band loses about 12%, th
 
 ## References
 
-- Read in December 2026: [Shah 2011][shah], HPAC Engineering; [Sonnenwald et al. 2019][sonn], J. Hydraul. Res.; [Rosman & Hench 2011][rosm], J. Geophys. Res. 116; Hossain & Staples 2020, [PLoS ONE (preprint)][hoss1] and [Fluids 5, 153][hoss2]. All through an automatic summary of the text
+- Read in December 2026: [Shah 2011][shah], HPAC Engineering; [Sonnenwald et al. 2019][sonn], J. Hydraul. Res.; [Rosman & Hench 2011][rosm], J. Geophys. Res. 116; Hossain & Staples 2020, [PLoS ONE (preprint)][hoss1] and [Fluids 5, 153][hoss2] (all these through an automatic summary of the text); [Smith & Baker 1981][smba], Appl. Opt. 20 (Table I only)
 - Used when this part was written, not reread: [Falter et al. 2004][falt], Limnol. Oceanogr. 49; [Reidenbach et al. 2006][reid], Limnol. Oceanogr. 51; [Tunze manual][tunz]; [Monismith 2007](https://data-ww3.ifremer.fr/BIB/Monismith_ARFM2007.pdf), Annu. Rev. Fluid Mech. 39
 - Software: GSW 3
 
@@ -82,4 +84,5 @@ In 37 cm of water the weakening hardly matters: the red band loses about 12%, th
 [falt]: https://data-ww3.ifremer.fr/BIB/Falter_etal_LO2004.pdf
 [reid]: https://reidenbach.evsc.virginia.edu/files/reidenbach/files/reidenbach_et_al_2006_wave_morphology.pdf
 [tunz]: https://cdn.shopify.com/s/files/1/0486/6372/4197/files/gebrauchsanleitung-und-ersatzteilliste-tunze-wavebox-6208.pdf
+[smba]: https://frouingroup.ucsd.edu/Aw_Chl/REFRENCES/Smith-Baker-1981.pdf
 [shah]: https://www.hpac.com/humidity-control/article/20927124/simplified-method-of-calculating-evaporation-from-swimming-pools

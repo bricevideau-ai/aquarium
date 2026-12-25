@@ -10,7 +10,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
 use reef_core::stock::STOCK;
 use reef_core::{
-    FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig, WaterLevelMode, WorldTelemetry,
+    lamp_from_text, FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig, WaterLevelMode,
+    WorldTelemetry,
 };
 use reef_procgen::{AquascapeConfig, AquascapePreset, RockAttachment};
 use reef_vis::export_vtk_bundle;
@@ -155,6 +156,9 @@ struct StockArgs {
     /// Scrape the back glass clean every so many days (0 = never); with `--resume`, left as it is unless given.
     #[arg(long)]
     scrape_glass: Option<f32>,
+    /// Lamp: reef-led (the usual one), sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red light in µmol/s; with `--resume`, left as it is unless given.
+    #[arg(long, value_parser = lamp_from_text, value_name = "LAMP")]
+    lamp: Option<[f32; 5]>,
     /// Mix colour forms on each fragment of *Zoanthus* put in.
     #[arg(long)]
     zoanthus_mixed: bool,
@@ -239,6 +243,9 @@ fn run_simulation(
     }
     if let Some(days) = stock.scrape_glass {
         world.config.scrape_back_glass_days = days.max(0.0);
+    }
+    if let Some(flux) = stock.lamp {
+        world.set_lamp_spectrum(flux);
     }
     world.config.mat_corals.zoanthus_mixed |= stock.zoanthus_mixed;
     for (entry, n) in STOCK.iter().zip(stock.counts.0) {

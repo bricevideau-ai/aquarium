@@ -15,7 +15,7 @@ use crate::cucumber::{CucumberState, CucumberTelemetry, SandFlat};
 use crate::ecology::{leave_waste, EcologyState, EcologyTelemetry, SnailSpecies};
 use crate::fish::{FishSpecies, FishState, FishTelemetry, Waters};
 use crate::flow::{solve_flow, solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
-use crate::light::{solve_spectral_light, LightFieldCache, LightSolveOptions};
+use crate::light::{solve_spectral_light, LightFieldCache, LightSolveOptions, N_BANDS};
 use crate::macroalga::{MacroalgaState, MacroalgaTelemetry};
 use crate::mat_coral::{MatCoralState, MatCoralTelemetry, MatSpecies};
 use crate::obstruction::{water_cells, FlowJob, FlowUpkeep, WaterShape, TAKES_OVER_AFTER_S};
@@ -336,6 +336,15 @@ impl ReefWorld {
             );
         }
         lime
+    }
+
+    /// Give the lamp another spectrum: peak light per band (`µmol/s`, see
+    /// [`LightFixtureConfig::peak_flux_umol_s`](crate::config::LightFixtureConfig)).
+    pub fn set_lamp_spectrum(&mut self, flux_umol_s: [f32; N_BANDS]) {
+        let old = self.config.light.peak_flux_umol_s;
+        self.config.light.set_peak_flux(flux_umol_s);
+        self.light
+            .change_spectrum(&self.baked, &old, &self.config.light.peak_flux_umol_s);
     }
 
     /// Put this much nori (`g/day`) on the rock for the snails.
