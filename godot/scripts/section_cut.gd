@@ -139,6 +139,3 @@ func refresh(bed_mode: int) -> void:
 	_sand.mesh = _controller.build_section_sand_mesh(
 		bed_mode, p["along_x"], p["pos"], p["sign"])
 	_rock.mesh = _controller.build_section_rock_mesh(p["along_x"], p["pos"], p["sign"])
-
-func light(lm: float) -> void:
-	_rock_mat.set_shader_parameter("light_intensity", lm)

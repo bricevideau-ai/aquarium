@@ -2,6 +2,8 @@ shader_type spatial;
 render_mode cull_disabled, depth_draw_opaque;
 
 uniform bool overlay_mode = false;
+// Light of the lamps now, relative to midday, per colour (ReefLight.shine)
+global uniform vec3 lamp_light;
 
 #include "res://shaders/section_cut.gdshaderinc"
 
@@ -272,7 +274,8 @@ void fragment() {
 		final_col *= mix(0.25, 1.0, smoothstep(0.0, 0.012, corner_dist));
 
 		ALBEDO = final_col;
-		EMISSION = final_col * mix(0.05, 0.34, top_lip_lit);
+		// Lamp light guided down the glass: it dims and changes colour with the lamps
+		EMISSION = final_col * mix(0.05, 0.34, top_lip_lit) * lamp_light;
 		ROUGHNESS = mix(0.92, 0.48, smoothstep(0.25, 0.85, h)); // slightly smooth wet carbonate sheen on crowns!
 		SPECULAR = 0.45;
 		METALLIC = 0.0;
@@ -298,7 +301,7 @@ void fragment() {
 		col = mix(col, vec3(0.11, 0.115, 0.105) * weave, mesh_band * 0.80);
 
 		ALBEDO = col;
-		EMISSION = col * 0.04;
+		EMISSION = col * 0.04 * lamp_light;
 		ROUGHNESS = mix(0.45, 0.78, mesh_band);
 		METALLIC = 0.0;
 	} else {

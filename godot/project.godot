@@ -29,6 +29,10 @@ fluor_excitation={
 "type": "float",
 "value": 0.0
 }
+lamp_light={
+"type": "vec3",
+"value": Vector3(1, 1, 1)
+}
 water_motion_on={
 "type": "float",
 "value": 0.0
