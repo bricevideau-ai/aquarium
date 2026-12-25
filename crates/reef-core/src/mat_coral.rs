@@ -519,7 +519,11 @@ const RICORDEA: Traits = Traits {
     cold_c: 22.0,
     divides_at: [11.0, 24.0],
     most_polyps: 36.0,
-    glare_par: 250.0,
+    // Does best at 40 to 60, so its photosynthesis is full there (saturation light assumed), and is
+    // stressed in the light of open shallow reefs; where harm starts is assumed
+    ik_ref: 40.0,
+    ik_range: [20.0, 60.0],
+    glare_par: 100.0,
     ..MUSHROOM
 };
 
@@ -914,7 +918,12 @@ impl MatCoralState {
                         .map(|h| dist(h.anchor, q))
                         .fold(0.12, f32::min);
                     let front = q[2] / baked.field.tank.depth_z;
-                    (ground.likes(i, traits, 180.0) + 6.0 * near + 0.4 * front, i)
+                    (
+                        ground.likes(i, traits, 180.0_f32.min(traits.glare_par))
+                            + 6.0 * near
+                            + 0.4 * front,
+                        i,
+                    )
                 })
                 .filter(|&(_, i)| self.has_room(place(baked, i), traits))
                 .max_by(|a, b| a.0.total_cmp(&b.0));
@@ -1160,8 +1169,12 @@ impl MatCoralState {
                 p.benefit(rate)
             });
 
-            let canopy = tank.macroalga.canopy_light.get(i).unwrap_or(&1.0);
-            let peak = tank.light.bulk_peak_par[i] * canopy * h.open;
+            // A cell with its middle inside the rock holds no light value: look in the one above
+            let above = i + tank.chem.bulk_dims.nx as usize;
+            let dark = tank.light.bulk_peak_par[i] <= 0.0 && above < tank.light.bulk_peak_par.len();
+            let lit = if dark { above } else { i };
+            let canopy = tank.macroalga.canopy_light.get(lit).unwrap_or(&1.0);
+            let peak = tank.light.bulk_peak_par[lit] * canopy * h.open;
             let ik = (IK_RATIO * peak).clamp(t.ik_range[0], t.ik_range[1]);
             let pigment = (1.0 - (-2.5 * h.symbionts).exp()) / (1.0 - (-2.5_f32).exp());
             let f_t = (-((temp - 27.0) / 6.5).powi(2)).exp();

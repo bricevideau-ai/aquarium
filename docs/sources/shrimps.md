@@ -13,7 +13,7 @@ Species: *Lysmata amboinensis* (cleaner), *L. debelius* (fire), *L. wurdemanni* 
 | Size at which it breeds | 37 mm | becomes male and female at once at 37.1 mm (same) | *L. amboinensis*; other two assumed |
 | Eggs hatch | after 13 days at 28 °C | 12 to 13 days (same, full text) | *L. amboinensis* |
 | Most it eats | 3.5% of its fresh mass a day (dry food) | same thesis, full text | *L. amboinensis* |
-| Molts | every 15 days at 28 °C for 45 mm, slower when cooler | 0.049 to 0.065 a day, about every 15 days, **at 24 to 25 °C** ([Wong & Michiels 2011][wong]) | *L. amboinensis*. See the doubts below |
+| Molts | every 15 days at 28 °C for 45 mm, slower when cooler | 0.049 to 0.065 a day, about every 15 days, **at 24 to 25 °C** ([Wong & Michiels 2011][wong]); the eggs of others hatched after 13 days at 28 °C and the molt followed within a day, so about every 14 days there ([embryonic development study][embr]); 18.3 to 20.8 days in Fiedler's animals (quoted by Wong & Michiels) | *L. amboinensis*. At this tank's 25.5 °C the model gives about 18 days, within the published 15 to 21 |
 | Crowds | in a group of more than two, a freshly molted one is killed, one time in two | all 30 deaths followed a molt; trios and quartets shrank to pairs (same) | *L. amboinensis*; the chance and the same rule for *L. debelius* are assumed |
 | Mating | right after a molt, any two grown ones | seen in 20 of 23 molts, both sexes in one animal ([Bauer & Holt 1998][baue]) | *L. wurdemanni* |
 | Breathing | rises with mass^0.832, 3 times per 10 °C | mass^0.832; Q10 from 2.98 at 30 °C to 4.70 at 15 °C ([Emmerson 1985][emme]) | **another shrimp**, *Palaemon pacificus* |
@@ -44,19 +44,19 @@ None of these was measured on *Lysmata*.
 
 ## Open doubts
 
-- **Molting.** The model needs 28 °C for a molt every 15 days and slows down below; the study found 15 days at 24 to 25 °C. At this tank's 25.5 °C a simulated 45 mm shrimp takes about 18 days.
 - Whether cleaner shrimps can wipe out *Stomatella* rests on the assumed 30% limit.
 - Respiration of any *Lysmata*.
 - Not modelled: eating *Aiptasia*, regrowing legs.
 
 ## References
 
-- Read in December 2026: [Wong & Michiels 2011][wong], Front. Zool. 8, 30; [Bauer & Holt 1998][baue], Mar. Biol. 132, 223–235; [Becker, Curtis & Grutter 2005][beck], Curr. Biol. 15, 760–764; [Caves, Chen & Johnsen 2019][cav19], Biol. Lett. 15, 20190534; [Caves, Green & Johnsen 2018][cav18], Proc. R. Soc. B 285, 20180800; [Herrera-Amaya et al. 2025][herr], arXiv 2504.04236; [Lou, Tack, Wilhelmus & Li 2024][lou], ASME IMECE2024
+- Read in December 2026: [Wong & Michiels 2011][wong], Front. Zool. 8, 30; [Bauer & Holt 1998][baue], Mar. Biol. 132, 223–235; [Becker, Curtis & Grutter 2005][beck], Curr. Biol. 15, 760–764; [Caves, Chen & Johnsen 2019][cav19], Biol. Lett. 15, 20190534; [Caves, Green & Johnsen 2018][cav18], Proc. R. Soc. B 285, 20180800; [Herrera-Amaya et al. 2025][herr], arXiv 2504.04236; [Lou, Tack, Wilhelmus & Li 2024][lou], ASME IMECE2024; [Embryonic development of *Lysmata amboinensis*][embr]
 - Abstract: [Tziouveli 2011][tzio], thesis, James Cook University, doi 10.25903/31gp-e807; [Emmerson 1985][emme], Comp. Biochem. Physiol. A 81, 71–78, doi 10.1016/0300-9629(85)90269-5; [Arnott, Neil & Ansell 1998][arno], J. Exp. Biol. 201, 1771–1784
 
 [tzio]: https://researchonline.jcu.edu.au/40038
 [wong]: https://doi.org/10.1186/1742-9994-8-30
 [baue]: https://research.nhm.org/pdfs/31515/31515.pdf
+[embr]: https://www.researchgate.net/publication/346219283_Embryonic_development_of_marine_ornamental_shrimp_Lysmata_amboinensis_De_Man_1888
 [emme]: https://www.sciencedirect.com/science/article/pii/0300962985902695
 [beck]: https://doi.org/10.1016/j.cub.2005.02.067
 [cav19]: https://pmc.ncbi.nlm.nih.gov/articles/PMC6769148

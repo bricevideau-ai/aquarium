@@ -26,8 +26,9 @@ use crate::ecology::{leave_waste, EcologyState};
 use crate::light::LightFieldCache;
 use crate::macroalga::{Cnp, MacroalgaState};
 
-/// Largest test diameter (m) and growth of a small, well-fed urchin (m/day).
-const MAX_DIAMETER_M: f32 = 0.10;
+/// Largest test diameter (m; Toha et al. 2017) and growth of a small, well-fed urchin (m/day), which
+/// together take it from 5 to 57 mm in 147 days (56 measured, Dworjanyn & Byrne 2018).
+const MAX_DIAMETER_M: f32 = 0.16;
 const GROWTH_M_PER_DAY: f32 = 0.45e-3;
 /// Fresh mass (`g`) = `MASS_A * D^MASS_B`, D in mm (assumed; 25-89 g adults are reported).
 const MASS_A: f32 = 0.00075;

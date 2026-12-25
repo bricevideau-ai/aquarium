@@ -7,8 +7,8 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 
 | What | In the model | Published | Basis |
 | --- | --- | --- | --- |
-| Growth | 0.45 mm a day when small, slowing to zero at 100 mm | 5.17 to about 56 mm in 147 days in culture ([Dworjanyn & Byrne 2018][dwor]); 60 mm in 5 to 10 months elsewhere ([Toha et al. 2017][toha]) | this species |
-| Largest size | 100 mm | up to 160 mm (Toha et al. 2017) | **smaller than published** |
+| Growth | 0.45 mm a day when small, slowing to zero at 160 mm: 5 to 57 mm in 147 days | 5.17 to about 56 mm in 147 days in culture ([Dworjanyn & Byrne 2018][dwor]); 60 mm in 5 to 10 months elsewhere ([Toha et al. 2017][toha]) | this species |
+| Largest size | 160 mm | up to 160 mm (Toha et al. 2017) | this species |
 | Walking | 1.3 m a day at 60 mm | 1.3 m a day (Nojima & Mukai 1985, quoted by Toha et al.), in seagrass | this species; three times more by night than by day is assumed |
 | Food | 0.08 g dry × mass^0.6 a day | 2.3 to 6.1 g a day in small, 9.4 to 12.6 in medium, 12.4 to 15.2 in large animals ([Westbrook et al. 2015][west], fresh algae) | assumed, checked against it |
 | Favourite food | Sargassum, then turf, diatoms, coralline, cyanobacteria | Sargassum among its favourites of 29 algae ([Seymour et al. 2013][seym]) | first place published, the rest assumed |
@@ -27,7 +27,7 @@ Not modelled: spawning, covering itself with algae and rubble.
 | Sand eaten | 3.0 g × mass^0.65 a day: 21 g at 21 g | about 80 g a day for a larger animal ([Webb et al. 1977][webb]); 52 g ([One Tree Reef study][otr]); 38 to 68 g (Uthicke 1999, not opened) | this species; scaling with size assumed |
 | Pellets | 204 a day | 8.5 an hour of 0.4 g (Webb et al.) | this species |
 | Aragonite dissolved in the gut | 0.06% of the sand | 0.05 to 0.07% (One Tree Reef study; the page we could open does not show the numbers) | this species |
-| Food absorbed | 30% C, 40% N, 36% P | 30% C and 40% N ([Moriarty 1982][mori]); 36% P (Webb et al.). Webb et al. found only 9.5% for carbon | this species, **sources disagree on carbon** |
+| Food absorbed | 30% C, 40% N, 36% P | 30% C and 40% N ([Moriarty 1982][mori]); 36% P (Webb et al.). Webb et al. found only 9.5% for carbon | this species. **Sources disagree on carbon**; Moriarty's value is kept because the nitrogen comes from the same study |
 | Composition | 27% C, 6.95% N, 0.156% P of dry weight | the same (Webb et al.) | this species |
 | Respiration | 0.09 mg O2/h × mass^0.42 | the same at 27 °C ([Kodama et al. 2015][koda]) | relative, *H. scabra* |
 | Crawling | 2.5 m a day at 8 cm | *H. atra* 0 to 52 m a day (Yamanouchi 1939, quoted by [Pierrat et al. 2022][pier]); 8 m in *H. arguinensis* ([Purcell et al. 2023][purc]) | assumed within that range |
