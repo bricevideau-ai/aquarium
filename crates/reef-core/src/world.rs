@@ -31,6 +31,9 @@ use crate::thermal::{ThermalState, ThermalTelemetry};
 use crate::urchin::{Pasture, UrchinState, UrchinTelemetry};
 use crate::vec3::dist;
 
+/// Middle and radius (m).
+type Ball = ([f32; 3], f32);
+
 #[derive(Clone, Debug)]
 pub struct WorldTelemetry {
     pub thermal: ThermalTelemetry,
@@ -463,17 +466,17 @@ impl ReefWorld {
 
     /// Crowns that a clownfish takes for an anemone, as balls: torch, hammer and frogspawn corals,
     /// then toadstools and Xenia, the larger ones first.
-    fn clownfish_hosts(&self) -> Vec<([f32; 3], f32)> {
+    fn clownfish_hosts(&self) -> Vec<Ball> {
         /// Smaller ones do not hide a fish (m).
         const LEAST_M: f32 = 0.015;
-        let around = |all: Vec<([f32; 3], f32)>| {
+        let around = |all: Vec<Ball>| {
             let n = all.len().max(1) as f32;
             let mid: [f32; 3] =
                 std::array::from_fn(|k| all.iter().map(|b| b.0[k]).sum::<f32>() / n);
             let r = all.iter().map(|b| dist(b.0, mid) + b.1).fold(0.0, f32::max);
             (mid, r)
         };
-        let largest_first = |mut hosts: Vec<([f32; 3], f32)>| {
+        let largest_first = |mut hosts: Vec<Ball>| {
             hosts.retain(|h| h.1 > LEAST_M);
             hosts.sort_by(|a, b| b.1.total_cmp(&a.1));
             hosts
@@ -483,7 +486,7 @@ impl ReefWorld {
             c.alive && matches!(c.species, Torch | Hammer | Frogspawn)
         });
         let tubes = tubes.map(|c| around(crowns(c).map(|(at, r, _)| (at, r)).collect()));
-        let mut soft: BTreeMap<(usize, usize), Vec<([f32; 3], f32)>> = BTreeMap::new();
+        let mut soft: BTreeMap<(usize, usize), Vec<Ball>> = BTreeMap::new();
         for h in &self.mat_corals.heads {
             if matches!(h.species, MatSpecies::Sarcophyton | MatSpecies::Xenia) {
                 let (a, up) = (h.axis(), h.stalk_m() + h.rise_m());

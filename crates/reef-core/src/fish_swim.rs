@@ -413,6 +413,7 @@ fn all_ways() -> impl Iterator<Item = V3> {
 impl Territory {
     /// A shelter and places to be for a fish `length_m` long. `kin` is where another of its species
     /// hides, `taken` where all other fishes do.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn settle(
         habit: &Habit,
         baked: &BakedAquascape,
@@ -723,11 +724,14 @@ impl Territory {
         if habit.shelter != Shelter::Hole {
             let near = |h: &(V3, f32)| dist(h.0, self.hole) < h.1 + length_m;
             // The coral it lived in is gone, or there is one at last
-            if habit.shelter == Shelter::Host
-                && !chart.hosts.is_empty()
-                && !chart.hosts.iter().any(near)
-            {
-                return false;
+            if habit.shelter == Shelter::Host {
+                let covered = match chart.hosts.is_empty() {
+                    true => baked.field.eval_rock_sdf(self.hole) < 0.65 * length_m,
+                    false => chart.hosts.iter().any(near),
+                };
+                if !covered {
+                    return false;
+                }
             }
             let wide = habit.room_m(length_m);
             let mut all = self.places.iter().chain([&self.mouth]);
@@ -1108,16 +1112,16 @@ impl Motion {
         let mut going = normalize(self.vel);
         if me.habit.shelter != Shelter::Hole {
             // Up and down it swims at a slant, not on its head
-            going[1] = going[1].clamp(-0.6, 0.6);
-            going = normalize(going);
+            going = slanted(going, *me.nose);
         }
         let w = ((speed / l - 0.35) / 0.5).clamp(0.0, 1.0);
         let want = normalize(std::array::from_fn(|k| w * going[k] + (1.0 - w) * into[k]));
-        turn(
-            me.nose,
-            want,
-            if lengths > 2.0 { 11.0 } else { me.habit.turn } * dt,
-        );
+        let most = if lengths > 2.0 { 11.0 } else { me.habit.turn } * dt;
+        if me.habit.shelter == Shelter::Hole {
+            turn(me.nose, want, most);
+        } else {
+            turn_level(me.nose, slanted(want, *me.nose), most);
+        }
         left
     }
 
@@ -1443,6 +1447,28 @@ fn into_current(flow: &FlowFieldCache, p: V3, nose: V3, up: f32) -> V3 {
         w * against[k] + (1.0 - w) * level[k]
     }));
     normalize([dir[0], up, dir[2]])
+}
+
+/// `v` at a slant of 30 degrees at most; one that points straight up or down gets the heading of `to`.
+fn slanted(v: V3, to: V3) -> V3 {
+    let far = |v: V3| v[0].hypot(v[2]);
+    let slant = v[1].clamp(-0.5, 0.5);
+    let level = if far(v) > 0.3 { v } else { to };
+    let k = (1.0 - slant * slant).sqrt() / far(level).max(1e-3);
+    normalize([k * level[0], slant, k * level[2]])
+}
+
+/// Like [`turn`], but round sideways and never over its head.
+fn turn_level(nose: &mut V3, want: V3, most: f32) {
+    use std::f32::consts::{PI, TAU};
+    let yaw = nose[0].atan2(nose[2]);
+    let left = (want[0].atan2(want[2]) - yaw + PI).rem_euclid(TAU) - PI;
+    // The last of it slowly
+    let ease = 1.0 - (-most * 3.0 / left.abs().max(0.15)).exp();
+    let yaw = yaw + left.signum() * most.min(left.abs() * ease);
+    let slant = nose[1] + (want[1] - nose[1]).clamp(-most, most) * ease.max(0.02);
+    let level = (1.0 - slant * slant).max(0.0).sqrt();
+    *nose = [level * yaw.sin(), slant, level * yaw.cos()];
 }
 
 /// Turn `nose` towards `want` by at most `most` (rad).

@@ -292,7 +292,7 @@ pub const STOCK: [Entry; 34] = [
         arg: "anthias",
         help: "Lyretail anthias (*Pseudanthias squamipinnis*, 8.5 cm long at first, the others smaller; five at most)",
         label: "Lyretail anthias",
-        tip: "Pseudanthias squamipinnis, a group that hangs in the current over the reef and hides between the rocks at\nnight. The largest is the male, purple with a long spine on its back; the females are orange. Eats what\ndrifts by, some 0.15 g a day each: it needs feeding several times a day.",
+        tip: "Pseudanthias squamipinnis, a group that hangs in the current over the reef and hides between the rocks at\nnight. The largest is the male, purple with a long spine on its back; the females are orange. Eats what\ndrifts by, some 0.12 g a day each: it needs feeding several times a day.",
         most: FishSpecies::Anthias.traits().most,
     },
     Entry {

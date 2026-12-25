@@ -133,7 +133,7 @@ impl Plan {
     }
 
     /// Distance from the cleft of the mouth and which side of it (positive below).
-    fn from_mouth(&self, s: f32, y: f32) -> (f32, f32) {
+    fn behind_mouth(&self, s: f32, y: f32) -> (f32, f32) {
         let a = [0.0, self.snout];
         let d = [self.mouth[0], self.mouth[1] - self.snout];
         let q = [s - a[0], y - a[1]];
@@ -162,7 +162,7 @@ impl Plan {
                 let x = w * sin.signum() * sin.abs().powf(self.keel);
                 let y = mid + half * cos;
                 // Pinched in at the lips, behind the gill cover and around the eye
-                let (off, below) = self.from_mouth(s, y);
+                let (off, below) = self.behind_mouth(s, y);
                 let lips = 0.0040 * (-(off / 0.0022).powi(2)).exp()
                     - 0.0014 * (-((off - 0.0056) / 0.0032).powi(2)).exp();
                 let back = s - (gill_s - 4.0 * (y - gill_y).powi(2));
@@ -478,7 +478,7 @@ pub static YELLOW_TANG: Plan = Plan {
         },
     ],
     pectoral: Paired {
-        root: [0.318, -0.028],
+        root: [0.320, -0.028],
         foot: 0.020,
         long: 0.150,
         down: 0.35,

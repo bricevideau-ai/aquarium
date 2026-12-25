@@ -28,10 +28,10 @@ vec3 anthias_skin(float s, float y) {
 	c = mix(c, vec3(0.70, 0.46, 0.035), 0.8 * low);
 
 	// The male: magenta to purple, a yellow spot on each scale
-	vec3 m = mix(vec3(0.42, 0.070, 0.240), vec3(0.38, 0.012, 0.170), smoothstep(-0.06, 0.06, y));
-	m = mix(m, vec3(0.66, 0.24, 0.10), 0.55 * spot * scaled);
-	m = mix(m, vec3(0.46, 0.060, 0.150), 0.7 * (1.0 - smoothstep(0.14, 0.30, s)));
-	m = mix(m, vec3(0.62, 0.34, 0.22), 0.7 * low);
+	vec3 m = mix(vec3(0.250, 0.030, 0.135), vec3(0.200, 0.006, 0.090), smoothstep(-0.06, 0.06, y));
+	m = mix(m, vec3(0.52, 0.150, 0.060), 0.5 * spot * scaled);
+	m = mix(m, vec3(0.30, 0.030, 0.085), 0.7 * (1.0 - smoothstep(0.14, 0.30, s)));
+	m = mix(m, vec3(0.42, 0.170, 0.120), 0.7 * low);
 	c = mix(c, m, leads);
 
 	return mix(c, mix(vec3(0.34, 0.055, 0.66), vec3(0.72, 0.18, 0.04), leads), 0.92 * anthias_line(s, y));
@@ -48,7 +48,7 @@ vec3 anthias_eye(vec2 at) {
 }
 
 vec4 anthias_fin(int part, float u, float h, float s, float y, float ray) {
-	vec3 gold = mix(vec3(0.82, 0.40, 0.020), vec3(0.50, 0.040, 0.150), 0.85 * leads);
+	vec3 gold = mix(vec3(0.82, 0.40, 0.020), vec3(0.34, 0.018, 0.080), 0.9 * leads);
 	vec3 pale = mix(vec3(0.30, 0.58, 0.62), vec3(0.52, 0.22, 0.42), 0.7 * leads);
 	// Orange dots on the clear part
 	vec2 g = vec2(s * 70.0, y * 70.0);

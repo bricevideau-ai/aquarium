@@ -378,6 +378,7 @@ fn clownfish_live_in_a_torch_and_anthias_in_the_open() {
         for (i, f) in w.fishes.fishes.iter().enumerate() {
             far[i] += to_torch(f.pos).max(0.0);
             tight += (w.baked.field.eval_rock_sdf(f.pos) < 0.004) as usize;
+            assert!(f.nose[1].abs() < 0.6, "stands on its head: {:?}", f.nose);
         }
     });
     let far = far.map(|d| d / steps as f32);
@@ -424,17 +425,27 @@ fn the_largest_leads_its_group() {
 }
 
 #[test]
-fn groups_live_on_what_they_are_said_to_need() {
-    // The food in the water is what is left over after they and the snails have eaten
+fn a_mixed_tank_lives_on_what_it_is_said_to_need() {
     let mut w = groups(0);
-    keep(&mut w, 30, 0.05);
-    assert_eq!(w.fishes.fishes.len(), 6);
-    for s in [FishSpecies::Clownfish, FishSpecies::Anthias] {
+    w.set_fishes(FishSpecies::Cardinalfish, 2);
+    w.set_fishes(FishSpecies::Wrasse, 1);
+    assert_eq!(w.fishes.fishes.len(), 9);
+    // Plenty: enough for the last one after all others have eaten
+    keep(&mut w, 30, 0.2);
+    assert_eq!(w.fishes.fishes.len(), 9);
+    for (s, about) in [
+        (FishSpecies::Clownfish, 0.05),
+        (FishSpecies::Anthias, 0.12),
+        (FishSpecies::Cardinalfish, 0.05),
+        (FishSpecies::Wrasse, 0.05),
+    ] {
         let t = w.fishes.telemetry(s);
         assert!(t.condition > 0.9, "{s:?} {t:?}");
-        let each = t.eaten_g / 30.0 / 3.0;
-        println!("{s:?}: {each:.3} g a day each");
-        assert!((0.02..0.35).contains(&each), "{s:?} eats {each} g a day");
+        let each = t.eaten_g / 30.0 / t.alive as f64;
+        assert!(
+            (0.6 * about..1.5 * about).contains(&each),
+            "{s:?} eats {each:.3} g a day"
+        );
     }
     assert_balanced(&w);
 }
