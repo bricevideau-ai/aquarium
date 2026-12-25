@@ -63,6 +63,7 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 
 ## Open doubts
 
+- **Where the carbon of the coralline crusts goes.** Their photosynthesis takes carbon out of the water, but it does not feed their growth and none of it comes back as organic carbon. At the published rates this pulls the water's carbon dioxide down more than it should, raises the pH, and so probably speeds up new crust and the fall of alkalinity.
 - Mature crust should keep calcifying. This would lower alkalinity noticeably: at 1.7 g/m²/day, 0.11 m² of crust uses about 1.9 mmol a day.
 - Film algae rest on observation only. Measured growth and nutrient constants would be welcome.
 - Not modelled: the plant slowing the water, seasons, trimming, coralline on snail shells.
