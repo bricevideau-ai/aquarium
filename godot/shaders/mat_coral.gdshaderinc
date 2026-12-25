@@ -180,8 +180,8 @@ vec3 string_at(vec3 root, vec3 out_way, vec3 up_way, vec2 rest, float len, float
 		float t = rest.x + rest.y * s;
 		vec3 lies = out_way * sin(t) + up_way * cos(t);
 		float over = x / give;
-		float turned = 0.90 * (1.0 - (1.0 + over) * exp(-over));
-		float curl = (0.40 * (r1 - 0.5) + 0.22 * sin(4.4 * s + TAU * r2)) * min(1.6 * s, 1.0)
+		float turned = 0.94 * (1.0 - (1.0 + over) * exp(-over));
+		float curl = (0.26 * (r1 - 0.5) + 0.17 * sin(4.4 * s + TAU * r2)) * min(1.6 * s, 1.0)
 				+ 1.3 * (fract(own * 97.3) - 0.5) * smoothstep(0.75, 1.0, s);
 		float rise = 0.20 * sin(3.6 * s + TAU * r1) * s;
 		vec3 with_it = normalize(mix(stream, stream_tip, s) + 1e-5 * rock_up);

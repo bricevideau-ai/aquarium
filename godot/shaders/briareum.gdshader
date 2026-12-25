@@ -80,7 +80,7 @@ void fragment() {
 		thin = 0.6;
 	}
 	if (part != 4) {
-		col *= 0.66 + 0.30 * v_seat.w;
+		col *= 0.58 + 0.28 * v_seat.w;
 	}
 	float bleached = 1.0 - smoothstep(0.10, 0.75, health.x);
 	col = mix(col, vec3(0.78, 0.78, 0.74), (part == 4 ? 0.2 : 0.85) * bleached);
