@@ -4,12 +4,12 @@ extends Node3D
 
 # Corals that grow as mats, in the order of reef_core::mat_coral::MatSpecies. Per head a stalk and
 # its polyps, finer the nearer they are (m from the camera). `tones`: colour of the flesh by the colour
-# form of a head (for Xenia cream, pinkish, blue-grey, tan)
+# form of a head (for Xenia cream-pink, pink, lilac, tan)
 const LOOKS: Array = [
 	{
 		"shader": "res://shaders/xenia.gdshader",
 		"ranges": [[0.55, 0.0], [0.17, 0.55], [0.0, 0.17]],
-		"tones": [Color(0.76, 0.65, 0.50), Color(0.76, 0.54, 0.48), Color(0.62, 0.64, 0.64), Color(0.66, 0.50, 0.32)],
+		"tones": [Color(0.84, 0.68, 0.64), Color(0.82, 0.62, 0.62), Color(0.76, 0.68, 0.74), Color(0.78, 0.62, 0.52)],
 	},
 	{
 		"shader": "res://shaders/briareum.gdshader",

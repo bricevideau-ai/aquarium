@@ -41,11 +41,13 @@ pub struct PolypShape {
 /// with three or four rows of pinnules a side, 20 to 33 in the outermost, up to 0.8 mm long and
 /// 0.25 mm wide) and the 4 to 5 mm tentacles filmed by Samson et al. 2019. Bodies are drawn at the
 /// long end of that, so that what shows of them below the open crown is as long as the arms, as on
-/// living colonies. Two rows of pinnules a side are drawn, the outer one of 17.
+/// living colonies. A film of a living colony
+/// shows bodies about a sixth as wide as the open cup. Two rows of pinnules a side are drawn, the
+/// outer one of 17.
 pub const XENIA: PolypShape = PolypShape {
     body: 11.0,
-    tentacle: 6.0,
-    disc: 1.12,
+    tentacle: 6.5,
+    disc: 0.90,
     stem: 1.0,
     pinnule: 0.95,
     pinnule_r: 0.13,
@@ -55,12 +57,13 @@ pub const XENIA: PolypShape = PolypShape {
 
 /// *Briareum violaceum* wide open: hardly a stalk, and tentacles like long strings, whose pinnules
 /// are too small to draw (Samimi-Namin & van Ofwegen 2016: "very small"). No sizes are published;
-/// these are read from photographs of living colonies. The shader draws them in when it closes.
+/// these are read from photographs and a film of living colonies, in which an arm is 20 to 30 times
+/// as long as it is wide and the mouth about twice as wide as an arm. The shader draws them in when it closes.
 pub const BRIAREUM: PolypShape = PolypShape {
-    body: 2.6,
+    body: 3.4,
     tentacle: 15.0,
     disc: 0.70,
-    stem: 0.80,
+    stem: 0.62,
     pinnule: 0.0,
     pinnule_r: 0.0,
     strings: true,
@@ -126,7 +129,7 @@ fn stem(shape: &PolypShape, s: f32) -> f32 {
     shape.stem
         * if shape.strings {
             // Blunt at the end
-            0.40 * (1.0 - 0.22 * s) * (1.0 - s.powi(24)).sqrt() + 0.02
+            0.40 * (1.0 - 0.08 * s) * (1.0 - s.powi(24)).sqrt() + 0.02
         } else {
             0.36 * (1.0 - s).powf(0.55) + 0.05
         }

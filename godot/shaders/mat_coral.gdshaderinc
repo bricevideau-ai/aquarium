@@ -5,8 +5,8 @@
 // INSTANCE_CUSTOM = (random, height on the stalk, size, random).
 //
 // A species defines BODY_MM, TENTACLE_MM, DISC_MM (as its PolypShape), ARM_SPREAD (angle of an open
-// arm from the axis of the polyp, at root and tip), POLYP_LEAN, ARM_LEAN (STRING_MM if it RETRACTS), STALK_LEAN if it has
-// stalks, PULSES if it beats, and RETRACTS if it draws its polyps in, and then writes its own fragment(), which sets v_glow.
+// arm from the axis of the polyp, at root and tip), POLYP_LEAN, ARM_LEAN (STRING_MM and SINKS if it RETRACTS), STALK_LEAN if it has
+// stalks, PULSES if it beats (with ARM_SHUT, the angles of an arm of the closed bud), and RETRACTS if it draws its polyps in, and then writes its own fragment(), which sets v_glow.
 // With OWN_POLYP it has polyps of another build: before including this it defines
 // own_polyp(uv, uv2, seat, open, clock, at, n), which turns a vertex of the mesh (at, n) into one of the
 // polyp (mm) as far open as `open`; of the above only BODY_MM and POLYP_LEAN are then needed.
@@ -48,6 +48,10 @@ varying vec4 v_seat;
 varying float v_open;
 varying vec2 v_disc;
 varying float v_caustic;
+#ifdef RETRACTS
+// Height over the crust in the lawn of arms (mm)
+varying float v_height;
+#endif
 // What the flesh gives off per unit of light that excites it; fragment() sets it
 varying vec3 v_glow;
 
@@ -143,6 +147,61 @@ mat3 bend(vec3 root, vec3 axis, float len, float y, vec3 u, vec2 lean, out vec3 
 	return mat3(c * axis + s * way, c * way - s * axis, third) * transpose(mat3(axis, way, third));
 }
 
+#ifdef RETRACTS
+// A point on the skin of an arm that is a limp string, `len` long, at `along` from its `root`.
+// At rest it leaves the polyp at the angle `rest.x` from its axis `up_way` towards `out_way` and
+// turns by `rest.y` more to its tip. Drag turns it into the current `u` over the length at which
+// its stiffness holds the drag, (E I / drag)^(1/3): `give` at 5 cm/s, less in a faster one. The
+// curve is followed from the root, so that it is as long as ever and bends smoothly.
+vec3 string_at(vec3 root, vec3 out_way, vec3 up_way, vec2 rest, float len, float along, vec3 rock_up,
+		vec3 u, float give, vec3 seat, float own, vec2 skin, vec3 skin_n, out vec3 n) {
+	// Flesh is a little heavier than water: where the current is weak it hangs down the slope
+	vec3 pull = u + vec3(0.0, -SINKS, 0.0);
+	float speed = length(pull);
+	// Strings lie on one another: none goes through the crust, some float higher
+	vec3 stream = pull - rock_up * dot(pull, rock_up)
+			+ rock_up * (max(dot(pull, rock_up), 0.0) + (0.08 + 0.42 * own) * speed);
+	stream = normalize(stream + 1e-5 * rock_up);
+	give *= pow(0.05 / max(speed, 0.004), 0.667);
+	vec3 aside = normalize(cross(rock_up, stream) + 1e-4 * out_way);
+	// Each has curls of its own, which turn slowly; neighbours swing together, the tip after the root
+	float r1 = fract(own * 17.31);
+	float r2 = fract(own * 41.77);
+	float swell = 6.0 * noise3(seat * 28.0);
+	float moves = smoothstep(0.0, 0.02, length(u));
+	vec3 at = root;
+	vec3 way = up_way;
+	const int STEPS = 6;
+	float ds = along / float(STEPS);
+	// The last round is the way at the point itself
+	for (int i = 0; i <= STEPS; i++) {
+		float x = i < STEPS ? (float(i) + 0.5) * ds : along;
+		float s = x / len;
+		float t = rest.x + rest.y * s;
+		vec3 lies = out_way * sin(t) + up_way * cos(t);
+		float over = x / give;
+		float turned = 0.90 * (1.0 - (1.0 + over) * exp(-over));
+		float curl = (0.40 * (r1 - 0.5) + 0.22 * sin(4.4 * s + TAU * r2)) * min(1.6 * s, 1.0)
+				+ 1.3 * (fract(own * 97.3) - 0.5) * smoothstep(0.75, 1.0, s);
+		float sway = moves * s * (0.26 * sin(1.35 * sway_clock + swell - 2.2 * s)
+				+ 0.14 * sin(0.83 * sway_clock + TAU * r1 - 3.0 * s));
+		float heave = 0.20 * sin(3.6 * s + TAU * r1) * s
+				+ moves * 0.12 * s * sin(1.05 * sway_clock + 1.7 * swell - 2.5 * s);
+		way = normalize(mix(lies, stream, turned) + aside * (curl + sway) + rock_up * heave);
+		if (i < STEPS) {
+			at += way * ds;
+		}
+	}
+	// The skin around it, turned the shortest way from the axis of the polyp
+	vec3 side = normalize(cross(up_way, out_way));
+	vec3 half_way = (up_way + way) / max(1.0 + dot(up_way, way), 0.05);
+	side = normalize(side - dot(way, side) * half_way);
+	vec3 face = cross(side, way);
+	n = normalize(side * skin_n.x + way * skin_n.y + face * skin_n.z);
+	return at + side * skin.x + face * skin.y;
+}
+#endif
+
 #ifndef OWN_VERTEX
 void vertex() {
 	float part = UV.x;
@@ -153,6 +212,13 @@ void vertex() {
 	vec3 arm = vec3(0.0);
 	vec3 arm_way = vec3(0.0, 1.0, 0.0);
 	float arm_at = 0.0;
+#ifdef RETRACTS
+	// Way out from the mouth, angles of the arm at rest, and the place and normal on its skin
+	vec3 string_out = vec3(1.0, 0.0, 0.0);
+	vec2 string_rest = vec2(0.0);
+	vec2 string_skin = vec2(0.0);
+	vec3 string_n = vec3(0.0, 0.0, 1.0);
+#endif
 	float body_mm = BODY_MM;
 #ifndef OWN_POLYP
 	float arm_mm = TENTACLE_MM;
@@ -211,13 +277,21 @@ void vertex() {
 			vec3 radial = vec3(cos(a), 0.0, sin(a));
 			vec3 side = vec3(-sin(a), 0.0, cos(a));
 			// Angle from the axis at the root and at the tip: the tentacle is an arc between them
+#ifdef PULSES
+			// Shut, the arms stand side by side as a round bud, a little shorter; open, some polyps
+			// spread flatter than others
+			float t0 = mix(ARM_SHUT.x, ARM_SPREAD.x + 0.12 * (own - 0.5), base);
+			float t1 = mix(ARM_SHUT.y, ARM_SPREAD.y + 0.30 * (own - 0.5) + 0.8 * pow(v_seat.x, 3.0), tip);
+			arm_mm *= mix(0.80, 1.0, base);
+#else
 			float t0 = mix(0.20, ARM_SPREAD.x + 0.16 * (own - 0.5), base);
 			float t1 = mix(-0.12, ARM_SPREAD.y + 0.45 * (own - 0.5), tip);
+#endif
 			float s = UV.y;
 #ifdef RETRACTS
-			// A short arm spreads into a star, a long one stands up and floats
-			t0 = mix(1.30, 0.75, smoothstep(0.3, 1.0, out_by)) + 0.35 * (own - 0.5);
-			t1 = mix(1.05, 1.35, smoothstep(0.3, 1.0, out_by)) + 0.8 * (own - 0.5);
+			// A short arm spreads into a star, a long one rises from the mouth and arches over
+			t0 = mix(1.30, ARM_SPREAD.x, smoothstep(0.3, 1.0, out_by)) + 0.40 * (own - 0.5);
+			t1 = mix(1.05, ARM_SPREAD.y, smoothstep(0.3, 1.0, out_by)) + 0.70 * (own - 0.5);
 			arm_mm *= base * out_by * (0.78 + 0.40 * hash21(vec2(own * 71.0, v_seat.w * 13.0)));
 #endif
 			float k = t1 - t0;
@@ -236,10 +310,12 @@ void vertex() {
 				q.x *= 1.0 - 0.5 * fold;
 			}
 #ifdef RETRACTS
-			// Thicker when short; each string has its own curl and flutters a little
-			q.xz *= mix(1.10, 1.0, smoothstep(0.2, 0.9, out_by)) * base;
-			float idle = sway_clock * (0.9 + 0.6 * own) + TAU * own;
-			q.x += arm_mm * s * s * (0.30 * (fract(own * 9.7) - 0.5) + 0.05 * sin(idle - 3.0 * s));
+			// Thicker when short
+			q.xz *= mix(1.35, 1.0, smoothstep(0.2, 0.9, out_by)) * base;
+			string_out = radial;
+			string_rest = vec2(t0, k);
+			string_skin = q.xz;
+			string_n = NORMAL;
 #endif
 			at = vec3(0.0, body_mm - 0.15, 0.0) + radial * (0.94 * DISC_MM + arm_mm * arc.x)
 				+ vec3(0.0, arm_mm * arc.y, 0.0) + side * q.x + along * q.y + up * q.z;
@@ -296,9 +372,9 @@ void vertex() {
 		// The live water has cells of 1 cm, and the one at the rock hardly moves: ask two cells out,
 		// where the current is resolved, and slow it down to the height of the strings as in the
 		// boundary layer over rough ground. Strings lie along the current whatever its speed and
-		// show every turn of it, but a whole one swings round no faster than the water passes it,
-		// which evens out the eddies
-		u = 0.83 * current_at(seat + up * (0.020 / mm), 0.8);
+		// follow its slow turns, but a whole one swings round no faster than the water passes it,
+		// which evens out most of the eddies
+		u = 0.83 * current_at(seat + up * (0.020 / mm), 0.3);
 #else
 		u = current_at(seat + up * body_mm, 1.0);
 #endif
@@ -328,32 +404,23 @@ void vertex() {
 			way = again * way;
 			float reach = max(mm * arm_mm, 1e-6);
 #ifdef RETRACTS
-			// A string in a current turns with it over the length at which its stiffness holds the
-			// drag, (E I / drag)^(1/3), and streams along it beyond. That is shorter in a faster
-			// current, and the stretched string is thinner, so that it is as limp as it is long
-			float speed = length(u);
-			float give = STRING_MM * mm * pow(0.05 / max(speed, 0.002), 0.667) / sqrt(max(v_open, 0.1));
-			// Strings lie on one another: none goes through the crust, some float higher
-			float own_lift = hash21(vec2(UV2.x * 57.0, v_seat.x * 91.0));
-			vec3 along_rock = u - up * dot(u, up);
-			vec3 stream = along_rock + up * (max(dot(u, up), 0.0) + (0.10 + 0.45 * own_lift) * speed);
-			again = bend(root, way, 2.0 * give, mm * arm_at, stream, vec2(100.0, 0.0001), from, to);
-			// Waves run down its free end, much alike among neighbours
-			float free = clamp(reach / (2.0 * give), 0.0, 1.0);
-			float place = mm * arm_at / reach;
-			vec3 down = again * way;
-			vec3 aside = normalize(cross(down, up + 0.01 * axis.yzx));
-			float beat = sway_clock * 4.0 + 9.0 * noise3(seat * 22.0) + 1.6 * v_seat.x + 0.8 * own_lift;
-			vec3 wave = aside * sin(beat - 5.5 * place) + 0.6 * cross(aside, down) * sin(0.73 * beat - 4.7 * place + 2.0);
-			to += wave * reach * 0.11 * free * free * place * smoothstep(0.0, 0.02, speed);
+			vec3 out_way = turned * normalize(mat3(MODEL_MATRIX) * string_out);
+			out_way = again * out_way;
+			vec3 axis_way = again * up;
+			w = string_at(root, out_way, axis_way, string_rest, reach, arm_at * mm, up, u,
+					STRING_MM * mm / sqrt(max(v_open, 0.1)), seat,
+					hash21(vec2(UV2.x * 57.0, v_seat.x * 91.0)), string_skin * mm, string_n, n);
 #else
 			again = bend(root, way, reach, mm * arm_at, u, ARM_LEAN * mix(0.5, 1.0, v_open), from, to);
-#endif
 			w = to + again * (w - from);
 			n = again * n;
+#endif
 		}
 #endif
 	}
+#ifdef RETRACTS
+	v_height = part < 3.5 ? 1000.0 * dot(w - seat, normalize(MODEL_MATRIX[1].xyz)) : 0.0;
+#endif
 	v_world_pos = w;
 	if (section_removed(anchor)) {
 		w = vec3(0.0);

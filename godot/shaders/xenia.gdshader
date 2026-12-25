@@ -3,23 +3,25 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 
 // Pulsing Xenia: a stalk under a crown of polyps that open and close. The beat follows Samson et al.
 // 2019 (J. Exp. Biol. 222): the tentacles close in 28% of a beat with the tips trailing, open again
-// in 43% and then rest wide open. Each polyp keeps its own time. How far it leans is set by eye.
+// in 43% and then rest wide open. Each polyp keeps its own time. How far it leans is set by eye. Its shape is that of a film of a living colony: open, a
+// cup of arms that curve up, shut, a round ribbed bud; the current bends the bodies, not the cups.
 #define PULSES
 #define STALK_LEAN vec2(0.90, 0.055)
 #define POLYP_LEAN vec2(1.15, 0.045)
-#define ARM_LEAN vec2(1.00, 0.040)
-#define ARM_SPREAD vec2(1.22, 1.75)
+#define ARM_LEAN vec2(0.30, 0.060)
+#define ARM_SPREAD vec2(1.28, 0.05)
+#define ARM_SHUT vec2(0.80, -1.00)
 #define BODY_MM 11.0
-#define TENTACLE_MM 6.0
-#define DISC_MM 1.12
+#define TENTACLE_MM 6.5
+#define DISC_MM 0.90
 #include "res://shaders/mat_coral.gdshaderinc"
 
 void fragment() {
 	int part = int(UV.x + 0.5);
 	float algae = clamp(health.x, 0.0, 1.1);
-	vec3 pale = vec3(0.62, 0.55, 0.45);
+	vec3 pale = vec3(0.72, 0.56, 0.54);
 	// Its algae colour the flesh brown, most where the light is
-	vec3 brown = tone * vec3(0.36, 0.27, 0.17);
+	vec3 brown = tone * vec3(0.62, 0.42, 0.34);
 	vec3 col;
 	float thin = 0.0;
 	float bump = 0.0;
@@ -42,11 +44,12 @@ void fragment() {
 		// The disc, with the eight partitions behind it, and the mouth
 		float lines = 0.5 + 0.5 * cos(atan(v_disc.y, v_disc.x + 1e-6) * 8.0);
 		col = mix(brown * 1.15, mix(tone, pale, 0.5), 0.35 * lines);
-		col = mix(col, vec3(0.20, 0.14, 0.10), smoothstep(0.80, 1.0, UV.y) * 0.7);
-		ao = mix(0.45, 0.9, v_open);
+		// The middle is the palest
+		col = mix(col, vec3(0.80, 0.70, 0.78), 0.8 * smoothstep(0.2, 0.9, UV.y));
+		ao = mix(0.45, 0.95, v_open);
 		thin = 0.3;
 	} else if (part == 2) {
-		col = mix(mix(tone, pale, 0.35), brown * 1.25, 0.55 * algae);
+		col = mix(mix(tone, pale, 0.35), brown * 1.25, 0.35 * algae);
 		if (UV2.y > 0.3) {
 			// Seen from afar the ribbon stands for the stem and its pinnules
 			col = mix(col, brown, 0.25 * algae);
@@ -55,12 +58,12 @@ void fragment() {
 		thin = 0.6;
 	} else {
 		// Pinnules: brown with algae, pale blunt ends
-		col = mix(mix(tone, pale, 0.2), brown, 0.70 * algae);
-		col = mix(col, mix(tone, pale, 0.6), 0.55 * UV2.y * UV2.y);
+		col = mix(mix(tone, pale, 0.4), brown, 0.45 * algae);
+		col = mix(col, vec3(0.80, 0.70, 0.76), 0.60 * UV2.y * UV2.y);
 		ao = mix(0.70, 1.0, UV2.y);
 		thin = 0.8;
 	}
-	col *= 0.70 + 0.20 * v_seat.w;
+	col *= 0.80 + 0.20 * v_seat.w;
 	// Bleached flesh is white and glassy
 	col = mix(col, vec3(0.80, 0.80, 0.78), 0.85 * (1.0 - smoothstep(0.10, 0.75, health.x)));
 	ao *= mix(0.6, 1.0, health.y);
@@ -83,7 +86,7 @@ void fragment() {
 	ALBEDO = mix(col * ao, vec3(0.010, 0.055, 0.12), tint);
 	ROUGHNESS = 0.48;
 	SPECULAR = 0.35;
-	BACKLIGHT = thin * mix(vec3(1.0), vec3(1.05, 0.88, 0.62), algae);
+	BACKLIGHT = thin * mix(vec3(1.0), vec3(1.10, 0.86, 0.78), algae);
 	// No green or cyan protein is known: only the chlorophyll of its algae glows, deep red
 	v_glow = vec3(0.022, 0.0, 0.0005);
 	EMISSION = col * ao * 0.02 * light_intensity;
