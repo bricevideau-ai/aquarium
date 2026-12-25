@@ -111,6 +111,8 @@ fn main() {
         let t = w.step_days(print);
         day += print;
         let (m, c) = (t.macroalga, &t.chem);
+        let [stylophora, seriatopora, montipora] = t.corals;
+        let [xenia, briareum, zoanthus, mushrooms @ ..] = t.mat_corals;
         let nb = w.baked.bulk_dims.len();
         let doc = &w.bulk_chem.conc[reef_kernels::chem::SP_DOC * nb..][..nb];
         let shade = w
@@ -141,11 +143,11 @@ fn main() {
             w.sand_chem.buried_detritus_g.iter().sum::<f32>(),
             100.0 * on_sand(&w, w.ecology.algae_slice(reef_kernels::ecology::ALGAE_DIATOM)),
             100.0 * on_sand(&w, w.ecology.algae_slice(reef_kernels::ecology::ALGAE_CYANO)),
-            t.stylophora.alive, t.stylophora.height_cm, t.stylophora.width_cm, t.stylophora.branches, t.stylophora.area_cm2,
-            t.stylophora.skeleton_g, t.stylophora.calcification, t.stylophora.condition, t.stylophora.symbionts, t.stylophora.eaten_g,
-            t.xenia.heads, t.xenia.polyps, t.xenia.cover_cm2, t.xenia.beats, t.xenia.condition, t.xenia.symbionts,
-            t.xenia.divisions, t.xenia.died, t.xenia.doc_mmol,
-            t.briareum.heads, t.briareum.polyps, t.briareum.cover_cm2, t.briareum.lime_g, t.briareum.condition, t.briareum.symbionts,
+            stylophora.alive, stylophora.height_cm, stylophora.width_cm, stylophora.branches, stylophora.area_cm2,
+            stylophora.skeleton_g, stylophora.calcification, stylophora.condition, stylophora.symbionts, stylophora.eaten_g,
+            xenia.heads, xenia.polyps, xenia.cover_cm2, xenia.beats, xenia.condition, xenia.symbionts,
+            xenia.divisions, xenia.died, xenia.doc_mmol,
+            briareum.heads, briareum.polyps, briareum.cover_cm2, briareum.lime_g, briareum.condition, briareum.symbionts,
         );
         for species in SnailSpecies::ALL {
             let sizes = || {
@@ -175,14 +177,14 @@ fn main() {
                 );
             }
         }
-        let z = &t.zoanthus;
+        let z = &zoanthus;
         if z.heads > 0 {
             println!(
                 "      zoanthus: {} polyps, mean size {:.2}, {:.0} cm2, condition {:.2}, symbionts {:.2}",
                 z.heads, z.polyps / z.heads as f32, z.cover_cm2, z.condition, z.symbionts,
             );
         }
-        for (q, species) in t.mushrooms.iter().zip(&MatSpecies::ALL[3..]) {
+        for (q, species) in mushrooms.iter().zip(&MatSpecies::ALL[3..]) {
             if q.heads > 0 {
                 println!(
                     "      {}: {} mushrooms, {:.0} cm2 of discs over {:.0} cm2, condition {:.2}, symbionts {:.2}, all mat corals: {} divided, {} died",
@@ -199,7 +201,7 @@ fn main() {
                 );
             }
         }
-        for (name, c) in [("hystrix", t.seriatopora), ("montipora", t.montipora)] {
+        for (name, c) in [("hystrix", seriatopora), ("montipora", montipora)] {
             if c.height_cm > 0.0 {
                 println!(
                     "      {name}: {} alive, {:.1} x {:.1} cm, {} branches, {:.0} cm2, {:.1} g, {:.2} mg/cm2/d, condition {:.2}, symbionts {:.2}",

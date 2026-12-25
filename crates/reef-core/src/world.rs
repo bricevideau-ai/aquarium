@@ -34,18 +34,14 @@ pub struct WorldTelemetry {
     pub urchins: UrchinTelemetry,
     pub cucumbers: CucumberTelemetry,
     /// In the order of [`ShrimpSpecies::ALL`].
-    pub shrimps: [ShrimpTelemetry; 3],
+    pub shrimps: [ShrimpTelemetry; ShrimpSpecies::ALL.len()],
     /// In the order of [`FishSpecies::ALL`].
-    pub fishes: [FishTelemetry; 1],
-    pub stylophora: CoralTelemetry,
-    pub seriatopora: CoralTelemetry,
-    pub montipora: CoralTelemetry,
-    pub xenia: MatCoralTelemetry,
-    pub briareum: MatCoralTelemetry,
-    /// Its heads are single polyps.
-    pub zoanthus: MatCoralTelemetry,
-    /// *Discosoma*, *Rhodactis* and *Ricordea*; heads are mushrooms, `polyps` the cm^2 of their discs.
-    pub mushrooms: [MatCoralTelemetry; 3],
+    pub fishes: [FishTelemetry; FishSpecies::ALL.len()],
+    /// In the order of `StonySpecies::ALL`.
+    pub corals: [CoralTelemetry; StonySpecies::ALL.len()],
+    /// In the order of `MatSpecies::ALL`. The heads of *Zoanthus* are single polyps; those of the
+    /// mushrooms are discs, and `polyps` their area (cm^2).
+    pub mat_corals: [MatCoralTelemetry; MatSpecies::ALL.len()],
 }
 
 #[derive(Clone, Debug)]
@@ -777,18 +773,8 @@ impl ReefWorld {
             cucumbers: self.cucumbers.telemetry(self.sand.porosity),
             shrimps: ShrimpSpecies::ALL.map(|s| self.shrimps.telemetry(s)),
             fishes: FishSpecies::ALL.map(|s| self.fishes.telemetry(s)),
-            stylophora: self.corals.telemetry(StonySpecies::Stylophora),
-            seriatopora: self.corals.telemetry(StonySpecies::Seriatopora),
-            montipora: self.corals.telemetry(StonySpecies::Montipora),
-            xenia: self.mat_corals.telemetry(MatSpecies::Xenia, &self.baked),
-            briareum: self.mat_corals.telemetry(MatSpecies::Briareum, &self.baked),
-            zoanthus: self.mat_corals.telemetry(MatSpecies::Zoanthus, &self.baked),
-            mushrooms: [
-                MatSpecies::Discosoma,
-                MatSpecies::Rhodactis,
-                MatSpecies::Ricordea,
-            ]
-            .map(|s| self.mat_corals.telemetry(s, &self.baked)),
+            corals: StonySpecies::ALL.map(|s| self.corals.telemetry(s)),
+            mat_corals: MatSpecies::ALL.map(|s| self.mat_corals.telemetry(s, &self.baked)),
         }
     }
 }

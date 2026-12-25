@@ -1,0 +1,269 @@
+//! Everything that can be stocked, in one list: the command line, the viewer's panel and live
+//! changes all go by [`STOCK`]. A new species of a group that exists needs an entry here, besides
+//! its traits; a new group also needs a [`Kind`].
+
+use crate::coral::{StonySpecies, MAX_COLONIES};
+use crate::ecology::SnailSpecies;
+use crate::fish::FishSpecies;
+use crate::mat_coral::MatSpecies;
+use crate::shrimp::ShrimpSpecies;
+use crate::snail_life::MAX_SNAILS;
+use crate::world::ReefWorld;
+
+/// An animal or coral, and the part of the model that runs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Snail(SnailSpecies),
+    Urchin,
+    Stony(StonySpecies),
+    Mat(MatSpecies),
+    Cucumber,
+    Shrimp(ShrimpSpecies),
+    Fish(FishSpecies),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Entry {
+    pub kind: Kind,
+    /// Option of `reef-cli run` and of the viewer, without its dashes.
+    pub arg: &'static str,
+    /// What the command line says about it.
+    pub help: &'static str,
+    /// Name in the viewer's panel, and the hint that comes up over it.
+    pub label: &'static str,
+    pub tip: &'static str,
+    /// The viewer puts no more than this in.
+    pub most: usize,
+}
+
+/// In the order in which they are put in: corals before the shrimps that look for a home among them.
+/// Snails, stony corals, mat corals, shrimps and fishes are each in the order of their species' `ALL`.
+pub const STOCK: [Entry; 20] = [
+    Entry {
+        kind: Kind::Snail(SnailSpecies::Trochus),
+        arg: "trochus",
+        help: "*Trochus* snails on the rock and glass (4 in a new tank)",
+        label: "Trochus",
+        tip: "",
+        most: MAX_SNAILS,
+    },
+    Entry {
+        kind: Kind::Snail(SnailSpecies::Cerith),
+        arg: "cerith",
+        help: "Cerith snails on the sand (4 in a new tank); they lay eggs",
+        label: "Cerith",
+        tip: "",
+        most: MAX_SNAILS,
+    },
+    Entry {
+        kind: Kind::Snail(SnailSpecies::Stomatella),
+        arg: "stomatella",
+        help: "*Stomatella* snails, which breed around the full moon",
+        label: "Stomatella",
+        tip: "Flat trochid snails with a small ear-shaped shell. They hide under the rock by day,\ngraze rock and glass at night, and spawn around the full moon.",
+        most: MAX_SNAILS,
+    },
+    Entry {
+        kind: Kind::Snail(SnailSpecies::Columbella),
+        arg: "columbella",
+        help: "Dove snails (*Columbella*) on rock and glass, small and fast breeding",
+        label: "Dove",
+        tip: "Dove snails (Columbella): small grazers of rock and glass. They glue clear egg capsules\nto both and multiply fast.",
+        most: MAX_SNAILS,
+    },
+    Entry {
+        kind: Kind::Snail(SnailSpecies::Nassarius),
+        arg: "nassarius",
+        help: "*Nassarius* snails, scavengers buried in the sand",
+        label: "Nassarius",
+        tip: "Scavengers that lie buried with only the siphon out of the sand,\nand come out when they smell food.",
+        most: MAX_SNAILS,
+    },
+    Entry {
+        kind: Kind::Urchin,
+        arg: "urchins",
+        help: "Collector urchins (2 cm across at first) in the tank",
+        label: "Collector urchins",
+        tip: "Tripneustes gratilla, put in 2 cm across. It eats Sargassum and turf and scrapes\ncoralline off rock and glass, leaving a bare trail. Give the Sargassum a few weeks\nto root first: a young one is eaten down to the rock.",
+        most: 5,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Stylophora),
+        arg: "corals",
+        help: "Colonies of the stony coral *Stylophora pistillata* on the rock",
+        label: "Stylophora",
+        tip: "Stylophora pistillata, put in as fragments 3.5 cm high. It builds its skeleton from the\ncalcium and alkalinity of the water, feeds on light and drifting particles, and grows\none to three centimetres a year. Each one has its own colour.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Seriatopora),
+        arg: "hystrix",
+        help: "Colonies of the needle coral *Seriatopora hystrix*",
+        label: "Hystrix",
+        tip: "Seriatopora hystrix, the bird's nest or needle coral, put in as fragments 3.5 cm high: a thicket of\nthin branches with sharp tips and polyps in rows. It calcifies like the Stylophora.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Montipora),
+        arg: "montipora",
+        help: "Colonies of the plating coral *Montipora capricornis*",
+        label: "Montipora",
+        tip: "Montipora capricornis, put in as fragments 5 cm across: thin plates that wind up in a scroll, with\ntiny polyps on top. Its rim moves one to three centimetres a year, and shades what is below.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Mat(MatSpecies::Xenia),
+        arg: "xenia",
+        help: "Fragments of the pulsing soft coral *Xenia umbellata* on the rock",
+        label: "Xenia",
+        tip: "Pulsing Xenia, a soft coral put in as fragments of 25 polyps. It needs light and nutrients but\nno calcium or alkalinity, divides every few weeks and can take over the rock.\nTaking a fragment out also takes out all that has grown from it.",
+        most: MatSpecies::Xenia.traits().most_fragments,
+    },
+    Entry {
+        kind: Kind::Mat(MatSpecies::Briareum),
+        arg: "briareum",
+        help: "Fragments of the crust-forming soft coral *Briareum violaceum* on the rock",
+        label: "Briareum",
+        tip: "Briareum, a soft coral that covers the rock with a purple crust under a lawn of long polyps.\nThey hide at night, when touched, when it feels bad and while it sheds, a few days every two months.\nPut in as fragments of 20 polyps. It needs light, nutrients and, for the needles of lime in its\ncrust, calcium and alkalinity. Taking a fragment out also takes out all that has grown from it.",
+        most: MatSpecies::Briareum.traits().most_fragments,
+    },
+    Entry {
+        kind: Kind::Mat(MatSpecies::Zoanthus),
+        arg: "zoanthus",
+        help: "Fragments (seven polyps each) of the button polyp *Zoanthus sansibaricus* on the rock",
+        label: "Zoanthus",
+        tip: "Zoanthus, button polyps that spread as a mat, put in as pieces of seven polyps. Each piece has\ncolours of its own. They close when touched and when they feel bad. They need light and\nnutrients, but no calcium or alkalinity. Taking a piece out also takes out all that has grown from it.",
+        most: MatSpecies::Zoanthus.traits().most_fragments,
+    },
+    Entry {
+        kind: Kind::Mat(MatSpecies::Discosoma),
+        arg: "discosoma",
+        help: "Mushrooms *Discosoma nummiforme* on the rock",
+        label: "Discosoma",
+        tip: "Discosoma, a mushroom coral with a nearly smooth disc up to 5 cm wide. It wants half shade and\nlittle else, bleaches in glare, and leaves pieces of its foot behind that grow into new ones. Each has colours of its own.\nTaking one out also takes out all that has grown from it.",
+        most: MatSpecies::Discosoma.traits().most_fragments,
+    },
+    Entry {
+        kind: Kind::Mat(MatSpecies::Rhodactis),
+        arg: "rhodactis",
+        help: "Mushrooms *Rhodactis indosinensis* on the rock",
+        label: "Rhodactis",
+        tip: "Rhodactis, the hairy mushroom: a disc of 5 to 8 cm shaggy with short fingers. It splits in two,\nand spreads the fastest of the three mushrooms. Each has colours of its own.\nTaking one out also takes out all that has grown from it.",
+        most: MatSpecies::Rhodactis.traits().most_fragments,
+    },
+    Entry {
+        kind: Kind::Mat(MatSpecies::Ricordea),
+        arg: "ricordea",
+        help: "Mushrooms *Ricordea florida* on the rock",
+        label: "Ricordea",
+        tip: "Ricordea florida, a mushroom coral packed with round beads, 3 to 6 cm wide. It splits in two every\nmonth or two and needs water of 22 to 31 C. Each has colours of its own.\nTaking one out also takes out all that has grown from it.",
+        most: MatSpecies::Ricordea.traits().most_fragments,
+    },
+    Entry {
+        kind: Kind::Cucumber,
+        arg: "cucumbers",
+        help: "Black sea cucumbers (8 cm long at first) on the sand",
+        label: "Sea cucumbers",
+        tip: "Holothuria atra, put in 8 cm long. It crawls over the sand day and night, mops up\ndetritus and films with the sand they lie on, and leaves clean tracks and pellets.\nWith too little food it shrinks.",
+        most: 3,
+    },
+    Entry {
+        kind: Kind::Shrimp(ShrimpSpecies::Amboinensis),
+        arg: "cleaner-shrimps",
+        help: "Scarlet cleaner shrimps (*Lysmata amboinensis*, 42 mm long at first)",
+        label: "Cleaner shrimps",
+        tip: "Lysmata amboinensis, put in 42 mm long. Picks up leftovers and detritus, and now and then\ncatches a Stomatella. Rocks from side to side at its station to attract fish, more when hungry.\nLives in pairs: of three, one is killed after a molt.",
+        most: 6,
+    },
+    Entry {
+        kind: Kind::Shrimp(ShrimpSpecies::Debelius),
+        arg: "fire-shrimps",
+        help: "Fire shrimps (*Lysmata debelius*, 38 mm long at first)",
+        label: "Fire shrimps",
+        tip: "Lysmata debelius, put in 38 mm long. Shy, comes out at night. Lives in pairs.",
+        most: 6,
+    },
+    Entry {
+        kind: Kind::Shrimp(ShrimpSpecies::Wurdemanni),
+        arg: "peppermint-shrimps",
+        help: "Peppermint shrimps (*Lysmata wurdemanni*, 34 mm long at first)",
+        label: "Peppermint shrimps",
+        tip: "Lysmata wurdemanni, put in 34 mm long. Comes out at night and lives in groups.",
+        most: 6,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::Firefish),
+        arg: "firefish",
+        help: "Firefish (*Nemateleotris magnifica*, 6 cm long at first; two at most)",
+        label: "Firefish",
+        tip: "Nemateleotris magnifica, put in 6 cm long. Hovers over its hole by day, facing the current, and snaps at\ndrifting food; sleeps in the hole. Lives in pairs: two at most. Needs food every day: 0.04 g keeps one,\na pair needs 0.1 g. Visits a cleaner shrimp, if there is one.",
+        most: FishSpecies::Firefish.traits().most,
+    },
+];
+
+impl Kind {
+    /// The group it belongs to, for the viewer.
+    pub fn group(self) -> &'static str {
+        match self {
+            Kind::Snail(_) => "snail",
+            Kind::Urchin => "urchin",
+            Kind::Stony(_) => "stony",
+            Kind::Mat(_) => "mat",
+            Kind::Cucumber => "cucumber",
+            Kind::Shrimp(_) => "shrimp",
+            Kind::Fish(_) => "fish",
+        }
+    }
+
+    /// Put some in or take some out of `world`, until there are `n`.
+    pub fn set(self, world: &mut ReefWorld, n: usize) {
+        match self {
+            Kind::Snail(species) => world.set_snails(species, n),
+            Kind::Urchin => world.set_urchins(n),
+            Kind::Stony(species) => world.set_stony_coral(species, n),
+            Kind::Mat(species) => world.set_mat_coral(species, n),
+            Kind::Cucumber => world.set_cucumbers(n),
+            Kind::Shrimp(species) => world.set_shrimps(species, n),
+            Kind::Fish(species) => world.set_fishes(species, n),
+        }
+    }
+
+    /// How many there are: living snails, shrimps and fishes, colonies, the fragments that mats
+    /// have grown from, and urchins and cucumbers as last put in.
+    pub fn count(self, world: &ReefWorld) -> usize {
+        match self {
+            Kind::Snail(species) => world.ecology.snail_count(species),
+            Kind::Urchin => world.config.cleanup_crew.urchin_count,
+            Kind::Stony(species) => world.corals.count(species),
+            Kind::Mat(species) => world.mat_corals.founders(species),
+            Kind::Cucumber => world.config.cleanup_crew.cucumber_count,
+            Kind::Shrimp(species) => world.shrimps.count(species),
+            Kind::Fish(species) => world.fishes.count(species),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_species_is_listed_once_and_in_order() {
+        let snails = SnailSpecies::ALL.map(Kind::Snail);
+        let stony = StonySpecies::ALL.map(Kind::Stony);
+        let mats = MatSpecies::ALL.map(Kind::Mat);
+        let shrimps = ShrimpSpecies::ALL.map(Kind::Shrimp);
+        let fishes = FishSpecies::ALL.map(Kind::Fish);
+        let mut all = snails.to_vec();
+        all.push(Kind::Urchin);
+        all.extend(stony);
+        all.extend(mats);
+        all.push(Kind::Cucumber);
+        all.extend(shrimps);
+        all.extend(fishes);
+        assert_eq!(STOCK.map(|e| e.kind).to_vec(), all);
+        for (k, e) in STOCK.iter().enumerate() {
+            assert!(STOCK[..k].iter().all(|o| o.arg != e.arg), "{} twice", e.arg);
+        }
+    }
+}

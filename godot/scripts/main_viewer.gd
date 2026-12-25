@@ -43,6 +43,8 @@ extends Node3D
 @onready var legend_mid: Label = $HUD/LegendPanel/VBox/Ticks/MidLbl
 @onready var legend_max: Label = $HUD/LegendPanel/VBox/Ticks/MaxLbl
 
+# What lives in the tank
+var _stock: StockPanel
 var _seed: int = 42
 # Thin-neck rock cutoffs in mm (simulated neck, drawn neck, full pit depth), as in
 # reef_procgen::RockAttachment. Used by the next build.
@@ -73,10 +75,7 @@ var _pebble_shader_mat: ShaderMaterial
 var _snail_nodes: Array[MultiMeshInstance3D] = []
 var _shell_mats: Array[ShaderMaterial] = []
 var _body_mats: Array[ShaderMaterial] = []
-## Fields of the snails, in the same order
-var _snail_spins: Array[SpinBox] = []
-## Species whose number was given on the command line, and whether nori was
-var _snails_asked := {}
+## Whether nori was given on the command line
 var _nori_asked := false
 var _nori_spin: SpinBox
 var _nori_instance: MeshInstance3D
@@ -113,39 +112,16 @@ var _reef_shader: Shader
 # The Sargassum: one mesh, bent on the GPU by the live water
 var _urchin_instance := MultiMeshInstance3D.new()
 var _urchin_mat: ShaderMaterial
-var _urchin_spin: SpinBox
-# --urchins given: applies to a loaded tank as well
-var _urchins_asked: bool = false
 # Black sea cucumbers: one mesh each, bent along its path by its own material, and their pellets
-const MAX_CUCUMBERS: int = 3
 var _cucumbers: Array[MeshInstance3D] = []
 var _pellet_instance := MultiMeshInstance3D.new()
-var _cucumber_spin: SpinBox
-# --cucumbers given: applies to a loaded tank as well
-var _cucumbers_asked: bool = false
 # Lysmata shrimps, their shed shells and their dead: one mesh each, moved by its own bones.
-# In the order of reef_core::shrimp::ShrimpSpecies
-const SHRIMPS: Array[Dictionary] = [
-	{"label": "Cleaner shrimps", "arg": "--cleaner-shrimps",
-		"tip": "Lysmata amboinensis, put in 42 mm long. Picks up leftovers and detritus, and now and then\ncatches a Stomatella. Rocks from side to side at its station to attract fish, more when hungry.\nLives in pairs: of three, one is killed after a molt."},
-	{"label": "Fire shrimps", "arg": "--fire-shrimps",
-		"tip": "Lysmata debelius, put in 38 mm long. Shy, comes out at night. Lives in pairs."},
-	{"label": "Peppermint shrimps", "arg": "--peppermint-shrimps",
-		"tip": "Lysmata wurdemanni, put in 34 mm long. Comes out at night and lives in groups."},
-]
 var _shrimps: Array[MeshInstance3D] = []
 var _shrimp_mesh: Mesh
 var _shrimp_shaders: Array[Shader] = []
-var _shrimp_spins: Array[SpinBox] = []
-# Species given on the command line: apply to a loaded tank as well
-var _shrimps_asked: Dictionary = {}
 # Fishes, dead ones too: one mesh each (body, fins), moved by its own bones
-const FIREFISH_TIP: String = "Nemateleotris magnifica, put in 6 cm long. Hovers over its hole by day, facing the current, and snaps at\ndrifting food; sleeps in the hole. Lives in pairs: two at most. Needs food every day: 0.04 g keeps one,\na pair needs 0.1 g. Visits a cleaner shrimp, if there is one."
 var _fishes: Array[MeshInstance3D] = []
 var _fish_mesh: Mesh
-var _firefish_spin: SpinBox
-# --firefish given: applies to a loaded tank as well
-var _firefish_asked: bool = false
 # Stony corals: per colony a skin and its polyps, finer the nearer they are (m from the camera)
 const POLYP_RANGES: Array = [[0.30, 0.0], [0.13, 0.30], [0.0, 0.13]]
 # In the order of reef_core::coral::StonySpecies. `forms`, one for each colony: skin, polyp and
@@ -153,8 +129,7 @@ const POLYP_RANGES: Array = [[0.30, 0.0], [0.13, 0.30], [0.0, 0.13]]
 # skin between the polyps
 const STONY_CORALS: Array = [
 	{
-		"label": "Stylophora", "arg": "--corals", "glow": Vector3.ZERO,
-		"tooltip": "Stylophora pistillata, put in as fragments 3.5 cm high. It builds its skeleton from the\ncalcium and alkalinity of the water, feeds on light and drifting particles, and grows\none to three centimetres a year. Each one has its own colour.",
+		"glow": Vector3.ZERO,
 		"forms": [
 			[Color(0.79, 0.36, 0.58), Color(0.44, 0.66, 0.36), Color(0.80, 0.95, 0.76), Vector2(1.0, 0.9)],
 			[Color(0.56, 0.38, 0.76), Color(0.60, 0.52, 0.74), Color(0.86, 0.90, 0.98), Vector2(0.45, 1.3)],
@@ -163,8 +138,7 @@ const STONY_CORALS: Array = [
 		],
 	},
 	{
-		"label": "Hystrix", "arg": "--hystrix", "glow": Vector3(0.0, 0.10, 0.14),
-		"tooltip": "Seriatopora hystrix, the bird's nest or needle coral, put in as fragments 3.5 cm high: a thicket of\nthin branches with sharp tips and polyps in rows. It calcifies like the Stylophora.",
+		"glow": Vector3(0.0, 0.10, 0.14),
 		"forms": [
 			[Color(0.84, 0.44, 0.60), Color(0.62, 0.36, 0.38), Color(0.96, 0.86, 0.86), Vector2(0.0, 1.0)],
 			[Color(0.72, 0.76, 0.42), Color(0.46, 0.46, 0.20), Color(0.94, 0.95, 0.76), Vector2(0.0, 1.0)],
@@ -173,8 +147,7 @@ const STONY_CORALS: Array = [
 		],
 	},
 	{
-		"label": "Montipora", "arg": "--montipora", "glow": Vector3.ZERO,
-		"tooltip": "Montipora capricornis, put in as fragments 5 cm across: thin plates that wind up in a scroll, with\ntiny polyps on top. Its rim moves one to three centimetres a year, and shades what is below.",
+		"glow": Vector3.ZERO,
 		"forms": [
 			[Color(0.80, 0.28, 0.12), Color(0.58, 0.22, 0.12), Color(0.94, 0.74, 0.56), Vector2(0.15, 0.2)],
 			[Color(0.34, 0.58, 0.28), Color(0.24, 0.42, 0.20), Color(0.72, 0.90, 0.60), Vector2(1.2, 0.2)],
@@ -186,53 +159,40 @@ const STONY_CORALS: Array = [
 var _corals := Node3D.new()
 var _coral_mats: Array[ShaderMaterial] = []
 var _coral_revision: int = 0
-var _coral_spins: Array[SpinBox] = []
-# Given on the command line: applies to a loaded tank as well
-var _corals_asked: Dictionary = {}
 # Corals that grow as mats, in the order of reef_core::mat_coral::MatSpecies. Per head a stalk and
 # its polyps, finer the nearer they are (m from the camera). `tones`: colour of the flesh by the
 # fragment a head descends from (for Xenia cream, pinkish, blue-grey, tan)
 const MAT_CORALS: Array = [
 	{
-		"label": "Xenia", "arg": "--xenia", "shader": "res://shaders/xenia.gdshader",
-		"tooltip": "Pulsing Xenia, a soft coral put in as fragments of 25 polyps. It needs light and nutrients but\nno calcium or alkalinity, divides every few weeks and can take over the rock.\nTaking a fragment out also takes out all that has grown from it.",
+		"shader": "res://shaders/xenia.gdshader",
 		"ranges": [[0.55, 0.0], [0.17, 0.55], [0.0, 0.17]],
 		"tones": [Color(0.76, 0.65, 0.50), Color(0.76, 0.54, 0.48), Color(0.62, 0.64, 0.64), Color(0.66, 0.50, 0.32)],
 	},
 	{
-		"label": "Briareum", "arg": "--briareum", "shader": "res://shaders/briareum.gdshader",
-		"tooltip": "Briareum, a soft coral that covers the rock with a purple crust under a lawn of long polyps.\nThey hide at night, when touched, when it feels bad and while it sheds, a few days every two months.\nPut in as fragments of 20 polyps. It needs light, nutrients and, for the needles of lime in its\ncrust, calcium and alkalinity. Taking a fragment out also takes out all that has grown from it.",
+		"shader": "res://shaders/briareum.gdshader",
 		"ranges": [[0.50, 0.0], [0.15, 0.50], [0.0, 0.15]],
 		"tones": [Color(0.40, 0.74, 0.04), Color(0.31, 0.72, 0.10), Color(0.51, 0.74, 0.05), Color(0.35, 0.68, 0.17)],
 	},
 	{
-		"label": "Zoanthus", "arg": "--zoanthus", "shader": "res://shaders/zoanthus.gdshader",
-		"tooltip": "Zoanthus, button polyps that spread as a mat, put in as pieces of seven polyps. Each piece has\ncolours of its own. They close when touched and when they feel bad. They need light and\nnutrients, but no calcium or alkalinity. Taking a piece out also takes out all that has grown from it.",
+		"shader": "res://shaders/zoanthus.gdshader",
 		"ranges": [[0.60, 0.0], [0.20, 0.60], [0.0, 0.20]],
-		"most": 8,
 		# The shader has the colours of each piece
 		"tones": [Color.WHITE],
 	},
 	{
-		"label": "Discosoma", "arg": "--discosoma", "shader": "res://shaders/discosoma.gdshader",
-		"tooltip": "Discosoma, a mushroom coral with a nearly smooth disc up to 5 cm wide. It wants half shade and\nlittle else, bleaches in glare, and leaves pieces of its foot behind that grow into new ones. Each has colours of its own.\nTaking one out also takes out all that has grown from it.",
+		"shader": "res://shaders/discosoma.gdshader",
 		"ranges": [[0.60, 0.0], [0.22, 0.60], [0.0, 0.22]],
 		"tones": MushroomLook.DISCOSOMA,
-		"most": 8,
 	},
 	{
-		"label": "Rhodactis", "arg": "--rhodactis", "shader": "res://shaders/rhodactis.gdshader",
-		"tooltip": "Rhodactis, the hairy mushroom: a disc of 5 to 8 cm shaggy with short fingers. It splits in two,\nand spreads the fastest of the three mushrooms. Each has colours of its own.\nTaking one out also takes out all that has grown from it.",
+		"shader": "res://shaders/rhodactis.gdshader",
 		"ranges": [[0.60, 0.0], [0.22, 0.60], [0.0, 0.22]],
 		"tones": MushroomLook.RHODACTIS,
-		"most": 8,
 	},
 	{
-		"label": "Ricordea", "arg": "--ricordea", "shader": "res://shaders/ricordea.gdshader",
-		"tooltip": "Ricordea florida, a mushroom coral packed with round beads, 3 to 6 cm wide. It splits in two every\nmonth or two and needs water of 22 to 31 C. Each has colours of its own.\nTaking one out also takes out all that has grown from it.",
+		"shader": "res://shaders/ricordea.gdshader",
 		"ranges": [[0.60, 0.0], [0.22, 0.60], [0.0, 0.22]],
 		"tones": MushroomLook.RICORDEA,
-		"most": 8,
 	},
 ]
 var _mats := Node3D.new()
@@ -247,10 +207,7 @@ var _mat_reach: Dictionary = {}
 var _mat_reach_wait := 0.0
 var _mat_clocks := PackedFloat32Array()
 var _sway_clock := 0.0
-var _mat_spins: Array[SpinBox] = []
 var _mixed_toggle: CheckBox
-# Given on the command line: apply to a loaded tank as well
-var _mats_asked: Dictionary = {}
 # Night: held by hand or by the tank's clock; the UV lamp then takes over from the moonlight
 var _night_toggle: CheckBox
 var _uv_toggle: CheckBox
@@ -270,6 +227,7 @@ var _fog: FogVolume
 var _clock_label: Label
 
 func _ready() -> void:
+	_stock = StockPanel.new(controller, [trochus_spin, cerith_spin] as Array[SpinBox], _on_stock_changed)
 	_setup_lighting_and_water()
 	_setup_materials()
 	_setup_particles_multimesh()
@@ -284,6 +242,21 @@ func _ready() -> void:
 	if _init_fast_forward_days > 0.0:
 		# Queued after the build on the simulation thread
 		_long_job_label = controller.request_days(_init_fast_forward_days)
+
+func _on_stock_changed(group: String, telemetry: String) -> void:
+	telem_label.text = telemetry
+	match group:
+		"snail": _place_snails()
+		"urchin": controller.update_urchin_multimesh(_urchin_instance.multimesh)
+		"cucumber": _place_cucumbers()
+		"shrimp": _place_shrimps(0.0)
+		"fish": _place_fishes(0.0)
+		"stony":
+			if _tank_ready:
+				_refresh_corals()
+		"mat":
+			if _tank_ready:
+				_refresh_mat_corals()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -396,28 +369,6 @@ func _parse_cmdline_args() -> void:
 					i += 1
 			"--no-sargassum":
 				_plant_toggle.set_pressed_no_signal(false)
-			"--urchins":
-				if i + 1 < args.size():
-					_urchin_spin.set_value_no_signal(float(args[i + 1]))
-					_urchins_asked = true
-					i += 1
-			"--cucumbers":
-				if i + 1 < args.size():
-					_cucumber_spin.set_value_no_signal(float(args[i + 1]))
-					_cucumbers_asked = true
-					i += 1
-			"--cleaner-shrimps", "--fire-shrimps", "--peppermint-shrimps":
-				if i + 1 < args.size():
-					for k in SHRIMPS.size():
-						if SHRIMPS[k]["arg"] == args[i]:
-							_shrimp_spins[k].set_value_no_signal(float(args[i + 1]))
-							_shrimps_asked[k] = true
-					i += 1
-			"--firefish":
-				if i + 1 < args.size():
-					_firefish_spin.set_value_no_signal(float(args[i + 1]))
-					_firefish_asked = true
-					i += 1
 			"--night":
 				_night_toggle.set_pressed_no_signal(true)
 			"--uv":
@@ -431,22 +382,9 @@ func _parse_cmdline_args() -> void:
 					_nori_asked = true
 					i += 1
 			_:
-				var kind := SnailLook.ARGS.find(args[i])
-				if kind >= 0 and i + 1 < args.size():
-					_snail_spins[kind].set_value_no_signal(float(args[i + 1]))
-					_snails_asked[kind] = true
-				for k in STONY_CORALS.size():
-					if args[i] == STONY_CORALS[k]["arg"] and i + 1 < args.size():
-						_coral_spins[k].set_value_no_signal(float(args[i + 1]))
-						_corals_asked[k] = true
-						i += 1
-						break
-				for k in MAT_CORALS.size():
-					if args[i] == MAT_CORALS[k]["arg"] and i + 1 < args.size():
-						_mat_spins[k].set_value_no_signal(float(args[i + 1]))
-						_mats_asked[k] = true
-						i += 1
-						break
+				# How many of an animal or coral
+				if i + 1 < args.size() and _stock.take_arg(args[i], args[i + 1]):
+					i += 1
 		i += 1
 
 ## Reef LEDs light from overhead, and the water itself scatters and absorbs: a fog volume
@@ -505,7 +443,7 @@ func _setup_materials() -> void:
 	sand_pebbles_multimesh.material_override = _pebble_shader_mat
 
 	# Procedural snails: surface 0 = grown shell (per-species pigment atlas), 1 = soft body
-	for k in SnailLook.ARGS.size():
+	for k in SnailLook.SHELL.size():
 		var shell := ShaderMaterial.new()
 		shell.shader = load("res://shaders/snail_shell.gdshader")
 		shell.set_shader_parameter("pigment_atlas", ReefController.build_shell_texture(k))
@@ -515,6 +453,11 @@ func _setup_materials() -> void:
 		SnailLook.dress(k, shell, body)
 		_shell_mats.append(shell)
 		_body_mats.append(body)
+	_snail_nodes = [trochus_multimesh, cerith_multimesh]
+	while _snail_nodes.size() < _body_mats.size():
+		var node := MultiMeshInstance3D.new()
+		trochus_multimesh.get_parent().add_child(node)
+		_snail_nodes.append(node)
 
 	_bed_shader_mat = ShaderMaterial.new()
 	_bed_shader_mat.shader = load("res://shaders/sand_cutaway.gdshader")
@@ -541,11 +484,12 @@ func _setup_materials() -> void:
 	$TankRoot.add_child(_urchin_instance)
 
 	var cucumber_mesh: Mesh = ReefController.build_cucumber_mesh()
-	for i in MAX_CUCUMBERS + 1:
+	var most_cucumbers := _stock.most("cucumber")
+	for i in most_cucumbers + 1:
 		var mat := ShaderMaterial.new()
 		mat.shader = load("res://shaders/cucumber.gdshader")
-		mat.set_shader_parameter("bent", i < MAX_CUCUMBERS)
-		if i == MAX_CUCUMBERS:
+		mat.set_shader_parameter("bent", i < most_cucumbers)
+		if i == most_cucumbers:
 			_pellet_instance.name = "CucumberPellets"
 			_pellet_instance.material_override = mat
 			$TankRoot.add_child(_pellet_instance)
@@ -633,13 +577,8 @@ func _setup_ui() -> void:
 		telem_label.text = controller.set_sargassum(b)
 		if _tank_ready:
 			_refresh_plant())
-	_setup_coral_row()
-	_setup_mat_coral_fields()
-	_setup_urchin_row()
-	_setup_snail_rows()
-	_setup_cucumber_row()
-	_setup_shrimp_rows()
-	_setup_fish_row()
+	_setup_nori()
+	_setup_mixed_toggle()
 	_setup_night_toggles()
 	_setup_rock_neck_row()
 	_setup_day_counter()
@@ -876,43 +815,12 @@ func _setup_night_toggles() -> void:
 			hold_midday_toggle.set_pressed_no_signal(false)
 		_apply_lighting(1.0))
 
-func _setup_coral_row() -> void:
-	var row := HBoxContainer.new()
-	for k in STONY_CORALS.size():
-		var spin := _add_coral_field(row, STONY_CORALS[k])
-		spin.value_changed.connect(func(v):
-			telem_label.text = controller.set_corals(k, int(v))
-			if _tank_ready:
-				_refresh_corals())
-		_coral_spins.append(spin)
-	cerith_spin.get_parent().add_sibling(row)
-
-func _setup_mat_coral_fields() -> void:
-	var row := HBoxContainer.new()
-	for k in MAT_CORALS.size():
-		var spin := _add_coral_field(row, MAT_CORALS[k])
-		spin.value_changed.connect(func(v):
-			telem_label.text = controller.set_mat_coral(k, int(v))
-			if _tank_ready:
-				_refresh_mat_corals())
-		_mat_spins.append(spin)
+func _setup_mixed_toggle() -> void:
 	_mixed_toggle = CheckBox.new()
 	_mixed_toggle.text = "mixed"
 	_mixed_toggle.tooltip_text = "Zoanthus put in from now on as single polyps of different colours, sprinkled over one place,\nthat grow into each other. Otherwise each piece is of one colour form."
 	_mixed_toggle.toggled.connect(func(on): controller.set_zoanthus_mixed(on))
-	row.add_child(_mixed_toggle)
-	_coral_spins[0].get_parent().add_sibling(row)
-
-func _add_coral_field(row: HBoxContainer, kind: Dictionary) -> SpinBox:
-	var label := Label.new()
-	label.text = kind["label"]
-	label.tooltip_text = kind["tooltip"]
-	label.mouse_filter = Control.MOUSE_FILTER_STOP
-	var spin := SpinBox.new()
-	spin.max_value = kind.get("most", 4)
-	row.add_child(label)
-	row.add_child(spin)
-	return spin
+	_stock.rows["mat"].add_child(_mixed_toggle)
 
 ## Draw the heads that have grown, appeared or gone.
 func _refresh_mat_corals() -> void:
@@ -1043,38 +951,6 @@ func _light_corals() -> void:
 		mat.set_shader_parameter(
 			"extended", lerpf(1.0, 0.40, clampf((_current_light_m - NIGHT_LIGHT) / 0.4, 0.0, 1.0)))
 
-func _setup_cucumber_row() -> void:
-	var row := HBoxContainer.new()
-	var label := Label.new()
-	label.text = "Sea cucumbers"
-	label.tooltip_text = "Holothuria atra, put in 8 cm long. It crawls over the sand day and night, mops up\ndetritus and films with the sand they lie on, and leaves clean tracks and pellets.\nWith too little food it shrinks."
-	label.mouse_filter = Control.MOUSE_FILTER_STOP
-	row.add_child(label)
-	_cucumber_spin = SpinBox.new()
-	_cucumber_spin.max_value = MAX_CUCUMBERS
-	_cucumber_spin.value_changed.connect(func(v):
-		telem_label.text = controller.set_cucumbers(int(v))
-		_place_cucumbers())
-	row.add_child(_cucumber_spin)
-	_urchin_spin.get_parent().add_child(row)
-
-func _setup_shrimp_rows() -> void:
-	for k in SHRIMPS.size():
-		var row := HBoxContainer.new()
-		var label := Label.new()
-		label.text = SHRIMPS[k]["label"]
-		label.tooltip_text = SHRIMPS[k]["tip"]
-		label.mouse_filter = Control.MOUSE_FILTER_STOP
-		row.add_child(label)
-		var spin := SpinBox.new()
-		spin.max_value = 6
-		spin.value_changed.connect(func(v):
-			telem_label.text = controller.set_shrimps(k, int(v))
-			_place_shrimps(0.0))
-		row.add_child(spin)
-		_shrimp_spins.append(spin)
-		_urchin_spin.get_parent().add_child(row)
-
 ## Move the shrimps on by `delta` seconds and lay out what they left behind.
 func _place_shrimps(delta: float) -> void:
 	var poses: Array = controller.shrimp_poses(delta)
@@ -1106,21 +982,6 @@ func _place_shrimps(delta: float) -> void:
 		mat.set_shader_parameter("seed", pose["seed"])
 		mat.set_shader_parameter("dead", minf(0.4 + pose["age"], 1.0) if pose["state"] == 2 else 0.0)
 		mat.set_shader_parameter("light_intensity", _current_light_m)
-
-func _setup_fish_row() -> void:
-	var row := HBoxContainer.new()
-	var label := Label.new()
-	label.text = "Firefish"
-	label.tooltip_text = FIREFISH_TIP
-	label.mouse_filter = Control.MOUSE_FILTER_STOP
-	row.add_child(label)
-	_firefish_spin = SpinBox.new()
-	_firefish_spin.max_value = 2
-	_firefish_spin.value_changed.connect(func(v):
-		telem_label.text = controller.set_fishes(0, int(v))
-		_place_fishes(0.0))
-	row.add_child(_firefish_spin)
-	_urchin_spin.get_parent().add_child(row)
 
 ## Move the fishes on by `delta` seconds.
 func _place_fishes(delta: float) -> void:
@@ -1165,50 +1026,16 @@ func _place_cucumbers() -> void:
 	if _pellet_instance.multimesh != null:
 		controller.update_pellet_multimesh(_pellet_instance.multimesh)
 
-func _setup_urchin_row() -> void:
-	var row := HBoxContainer.new()
-	var label := Label.new()
-	label.text = "Collector urchins"
-	label.tooltip_text = "Tripneustes gratilla, put in 2 cm across. It eats Sargassum and turf and scrapes\ncoralline off rock and glass, leaving a bare trail. Give the Sargassum a few weeks\nto root first: a young one is eaten down to the rock."
-	label.mouse_filter = Control.MOUSE_FILTER_STOP
-	row.add_child(label)
-	_urchin_spin = SpinBox.new()
-	_urchin_spin.max_value = 5
-	_urchin_spin.value_changed.connect(func(v):
-		telem_label.text = controller.set_urchins(int(v))
-		controller.update_urchin_multimesh(_urchin_instance.multimesh))
-	row.add_child(_urchin_spin)
-	cerith_spin.get_parent().add_sibling(row)
-
-## A row of the panel for the snails that are not in a new tank, one for them and one for nori.
-func _setup_snail_rows() -> void:
-	_snail_spins = [trochus_spin, cerith_spin]
-	_snail_nodes = [trochus_multimesh, cerith_multimesh]
-	var row := HBoxContainer.new()
-	for k in range(2, SnailLook.ARGS.size()):
-		var field: Array = SnailLook.FIELDS[k - 2]
-		row.add_child(_hint_label(field[0], field[1]))
-		var spin := SpinBox.new()
-		row.add_child(spin)
-		_snail_spins.append(spin)
-		var node := MultiMeshInstance3D.new()
-		trochus_multimesh.get_parent().add_child(node)
-		_snail_nodes.append(node)
-	cerith_spin.get_parent().add_sibling(row)
-	for k in _snail_spins.size():
-		_snail_spins[k].max_value = 60
-		_snail_spins[k].value_changed.connect(func(v):
-			telem_label.text = controller.set_snails(k, int(v))
-			_place_snails())
-
+## The nori in the panel, and what the snails eat and lay in the tank.
+func _setup_nori() -> void:
 	var nori_row := HBoxContainer.new()
-	nori_row.add_child(_hint_label("Nori g/day", "Dried seaweed held on top of the rock for the grazing snails.\nWhat they leave is taken out the next day."))
+	nori_row.add_child(StockPanel.hint_label("Nori g/day", "Dried seaweed held on top of the rock for the grazing snails.\nWhat they leave is taken out the next day."))
 	_nori_spin = SpinBox.new()
 	_nori_spin.max_value = 1.0
 	_nori_spin.step = 0.01
 	_nori_spin.value_changed.connect(func(v): controller.set_daily_nori_grams(v))
 	nori_row.add_child(_nori_spin)
-	row.add_sibling(nori_row)
+	_stock.rows["snail"].add_sibling(nori_row)
 
 	_nori_instance = _snail_prop("res://shaders/nori.gdshader")
 	_nori_instance.visible = false
@@ -1219,13 +1046,6 @@ func _setup_snail_rows() -> void:
 	meat.roughness = 0.45
 	_morsel_instance.material_override = meat
 	trochus_multimesh.get_parent().add_child(_morsel_instance)
-
-func _hint_label(text: String, hint: String) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.tooltip_text = hint
-	label.mouse_filter = Control.MOUSE_FILTER_STOP
-	return label
 
 func _snail_prop(shader: String) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
@@ -1265,13 +1085,6 @@ func _place_snails() -> void:
 		_nori_instance.mesh = controller.build_nori_mesh()
 	(_nori_instance.material_override as ShaderMaterial).set_shader_parameter("left", clampf(nori.w / put_in, 0.0, 1.0))
 
-## Snails breed and die: show how many there are now, unless a number is being typed.
-func _sync_snail_fields() -> void:
-	var now: PackedInt32Array = controller.snail_counts()
-	for k in mini(now.size(), _snail_spins.size()):
-		if not _snails_asked.has(k) and not _snail_spins[k].get_line_edit().has_focus():
-			_snail_spins[k].set_value_no_signal(now[k])
-
 func _rebuild_tank() -> void:
 	# Baking aquascape, LBM+Darcy flow and 5-band PAR run on the simulation thread;
 	# _on_tank_ready() finishes the scene when poll_sim() reports "built".
@@ -1288,21 +1101,8 @@ func _rebuild_tank() -> void:
 	# Queued behind the build, so they apply to the new tank
 	controller.set_daily_feed_grams(float(feed_slider.value))
 	controller.set_daily_nori_grams(_nori_spin.value)
-	for k in _snail_spins.size():
-		controller.set_snails(k, int(_snail_spins[k].value))
-	_snails_asked.clear()
-	controller.set_urchins(int(_urchin_spin.value))
-	controller.set_cucumbers(int(_cucumber_spin.value))
-	for k in SHRIMPS.size():
-		controller.set_shrimps(k, int(_shrimp_spins[k].value))
-	_shrimps_asked.clear()
-	controller.set_fishes(0, int(_firefish_spin.value))
-	_firefish_asked = false
-	for k in STONY_CORALS.size():
-		controller.set_corals(k, int(_coral_spins[k].value))
 	controller.set_zoanthus_mixed(_mixed_toggle.button_pressed)
-	for k in MAT_CORALS.size():
-		controller.set_mat_coral(k, int(_mat_spins[k].value))
+	_stock.stock_all()
 	if not _plant_toggle.button_pressed:
 		controller.set_sargassum(false)
 
@@ -1313,9 +1113,9 @@ func _on_tank_ready() -> void:
 	status_label.text = controller.get_summary()
 	telem_label.text = controller.get_telemetry()
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_opt.selected != 0)
-	for k: int in _snails_asked:
-		controller.set_snails(k, int(_snail_spins[k].value))
-	_snails_asked.clear()
+	if _stock.asked("mat"):
+		controller.set_zoanthus_mixed(_mixed_toggle.button_pressed)
+	_stock.stock_asked()
 	if _nori_asked:
 		_nori_asked = false
 		controller.set_daily_nori_grams(_nori_spin.value)
@@ -1325,27 +1125,7 @@ func _on_tank_ready() -> void:
 		if snails.mesh.get_surface_count() > 1:
 			snails.mesh.surface_set_material(1, _body_mats[k])
 		_snail_nodes[k].multimesh = snails
-	if _urchins_asked:
-		_urchins_asked = false
-		controller.set_urchins(int(_urchin_spin.value))
 	_urchin_instance.multimesh = controller.build_urchin_multimesh()
-	if _cucumbers_asked:
-		_cucumbers_asked = false
-		controller.set_cucumbers(int(_cucumber_spin.value))
-	for k: int in _shrimps_asked:
-		controller.set_shrimps(k, int(_shrimp_spins[k].value))
-	_shrimps_asked.clear()
-	if _firefish_asked:
-		_firefish_asked = false
-		controller.set_fishes(0, int(_firefish_spin.value))
-	for k: int in _corals_asked:
-		controller.set_corals(k, int(_coral_spins[k].value))
-	_corals_asked.clear()
-	if not _mats_asked.is_empty():
-		controller.set_zoanthus_mixed(_mixed_toggle.button_pressed)
-	for k: int in _mats_asked:
-		controller.set_mat_coral(k, int(_mat_spins[k].value))
-	_mats_asked.clear()
 	_coral_revision = -1
 	_pellet_instance.multimesh = controller.build_pellet_multimesh()
 	_mould_snail_bodies()
@@ -1452,27 +1232,11 @@ func _sync_controls_to_tank() -> void:
 	feed_val_label.text = "%.2f g/d" % float(s["feed_g_per_day"])
 	flow_slider.set_value_no_signal(float(s["flow_lph"]))
 	flow_val_label.text = "%d L/h" % int(s["flow_lph"])
-	_sync_snail_fields()
+	_stock.show_counts()
 	if not _nori_asked:
 		_nori_spin.set_value_no_signal(float(s.get("nori_g_per_day", 0.0)))
-	if not _urchins_asked:
-		_urchin_spin.set_value_no_signal(float(s.get("urchins", 0)))
-	if not _cucumbers_asked:
-		_cucumber_spin.set_value_no_signal(float(s.get("cucumbers", 0)))
-	_sync_shrimp_fields(s)
-	var fishes: PackedInt32Array = s.get("fishes", PackedInt32Array())
-	if not fishes.is_empty() and not _firefish_asked:
-		_firefish_spin.set_value_no_signal(float(fishes[0]))
-	var colonies: PackedInt32Array = s.get("corals", PackedInt32Array())
-	for k in mini(colonies.size(), STONY_CORALS.size()):
-		if not _corals_asked.has(k):
-			_coral_spins[k].set_value_no_signal(float(colonies[k]))
-	var fragments: PackedInt32Array = s.get("mat_corals", PackedInt32Array())
-	if _mats_asked.is_empty():
+	if not _stock.asked("mat"):
 		_mixed_toggle.set_pressed_no_signal(bool(s.get("zoanthus_mixed", false)))
-	for k in mini(fragments.size(), MAT_CORALS.size()):
-		if not _mats_asked.has(k):
-			_mat_spins[k].set_value_no_signal(float(fragments[k]))
 	clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
 	_plant_toggle.set_pressed_no_signal(bool(s.get("sargassum", false)))
 	_wavebox_mm = float(s.get("wavebox_mm", 0.0))
@@ -1528,12 +1292,6 @@ func _poll_sim() -> void:
 					_refresh_meshes()
 	if _long_job_label != "" and controller.is_busy():
 		status_label.text = "%s %d%%" % [_long_job_label, int(controller.get_progress() * 100.0)]
-
-func _sync_shrimp_fields(s: Dictionary) -> void:
-	var shrimps: PackedInt32Array = s.get("shrimps", PackedInt32Array())
-	for k in mini(shrimps.size(), SHRIMPS.size()):
-		if not _shrimps_asked.has(k):
-			_shrimp_spins[k].set_value_no_signal(float(shrimps[k]))
 
 func _target_light_multiplier() -> float:
 	if _night_toggle.button_pressed:
@@ -1602,7 +1360,7 @@ func _refresh_meshes() -> void:
 	# grains against the glass are left out when the cutaway shows data
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_is_overlay)
 	_place_snails()
-	_sync_snail_fields()
+	_stock.show_snails()
 
 	controller.update_urchin_multimesh(_urchin_instance.multimesh)
 	_place_cucumbers()

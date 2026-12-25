@@ -8,7 +8,10 @@ use std::time::Instant;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig, WaterLevelMode};
+use reef_core::stock::STOCK;
+use reef_core::{
+    FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig, WaterLevelMode, WorldTelemetry,
+};
 use reef_procgen::{AquascapeConfig, AquascapePreset, RockAttachment};
 use reef_vis::export_vtk_bundle;
 
@@ -91,72 +94,8 @@ enum Commands {
         /// Enable physical water removal & salinity concentration from evaporation (otherwise ideal ATO).
         #[arg(long, default_value_t = false)]
         open_evaporation: bool,
-        /// *Trochus* snails on the rock and glass (4 in a new tank); with `--resume`, left as they are unless given.
-        #[arg(long)]
-        trochus: Option<usize>,
-        /// Cerith snails on the sand (4 in a new tank); they lay eggs. With `--resume`, left as they are unless given.
-        #[arg(long)]
-        cerith: Option<usize>,
-        /// *Stomatella* snails, which breed around the full moon; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        stomatella: Option<usize>,
-        /// Dove snails (*Columbella*) on rock and glass, small and fast breeding; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        columbella: Option<usize>,
-        /// *Nassarius* snails, scavengers buried in the sand; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        nassarius: Option<usize>,
-        /// Dried seaweed (nori) hung in the tank for the snails (g/day); with `--resume`, left as it is unless given.
-        #[arg(long)]
-        nori: Option<f32>,
-        /// Collector urchins (2 cm across at first) in the tank; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        urchins: Option<usize>,
-        /// Black sea cucumbers (8 cm long at first) on the sand; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        cucumbers: Option<usize>,
-        /// Scarlet cleaner shrimps (*Lysmata amboinensis*, 42 mm long at first); with `--resume`, left as they are unless given.
-        #[arg(long)]
-        cleaner_shrimps: Option<usize>,
-        /// Fire shrimps (*Lysmata debelius*, 38 mm long at first); with `--resume`, left as they are unless given.
-        #[arg(long)]
-        fire_shrimps: Option<usize>,
-        /// Peppermint shrimps (*Lysmata wurdemanni*, 34 mm long at first); with `--resume`, left as they are unless given.
-        #[arg(long)]
-        peppermint_shrimps: Option<usize>,
-        /// Firefish (*Nemateleotris magnifica*, 6 cm long at first; two at most); with `--resume`, left as they are unless given.
-        #[arg(long)]
-        firefish: Option<usize>,
-        /// Colonies of the stony coral *Stylophora pistillata* on the rock; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        corals: Option<usize>,
-        /// Colonies of the needle coral *Seriatopora hystrix*; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        hystrix: Option<usize>,
-        /// Colonies of the plating coral *Montipora capricornis*; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        montipora: Option<usize>,
-        /// Fragments of the pulsing soft coral *Xenia umbellata* on the rock; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        xenia: Option<usize>,
-        /// Fragments of the crust-forming soft coral *Briareum violaceum* on the rock; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        briareum: Option<usize>,
-        /// Fragments (seven polyps each) of the button polyp *Zoanthus sansibaricus* on the rock; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        zoanthus: Option<usize>,
-        /// Mix colour forms on each fragment of *Zoanthus* put in.
-        #[arg(long)]
-        zoanthus_mixed: bool,
-        /// Mushrooms *Discosoma nummiforme* on the rock; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        discosoma: Option<usize>,
-        /// Mushrooms *Rhodactis indosinensis* on the rock; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        rhodactis: Option<usize>,
-        /// Mushrooms *Ricordea florida* on the rock; with `--resume`, left as they are unless given.
-        #[arg(long)]
-        ricordea: Option<usize>,
+        #[command(flatten)]
+        stock: StockArgs,
         #[command(flatten)]
         rock: RockArgs,
         /// Output directory for `tank.toml`, `state.reef`, `telemetry.csv`, and VTK XML files.
@@ -184,28 +123,7 @@ fn main() {
             flow_lph,
             days,
             open_evaporation,
-            trochus,
-            cerith,
-            stomatella,
-            columbella,
-            nassarius,
-            nori,
-            urchins,
-            cucumbers,
-            cleaner_shrimps,
-            fire_shrimps,
-            peppermint_shrimps,
-            firefish,
-            corals,
-            hystrix,
-            montipora,
-            xenia,
-            briareum,
-            zoanthus,
-            zoanthus_mixed,
-            discosoma,
-            rhodactis,
-            ricordea,
+            stock,
             rock,
             out,
             resume,
@@ -219,17 +137,7 @@ fn main() {
             flow_lph,
             days,
             open_evaporation,
-            Stock {
-                snails: [trochus, cerith, stomatella, columbella, nassarius],
-                nori_g_per_day: nori,
-                urchins,
-                cucumbers,
-                shrimps: [cleaner_shrimps, fire_shrimps, peppermint_shrimps],
-                fishes: [firefish],
-                corals: [corals, hystrix, montipora],
-                mats: [xenia, briareum, zoanthus, discosoma, rhodactis, ricordea],
-                zoanthus_mixed,
-            },
+            stock,
             out,
             resume,
         ),
@@ -237,17 +145,54 @@ fn main() {
     }
 }
 
-/// Animals asked for on the command line; what is not given stays as it is.
-struct Stock {
-    snails: [Option<usize>; 5],
-    nori_g_per_day: Option<f32>,
-    urchins: Option<usize>,
-    cucumbers: Option<usize>,
-    shrimps: [Option<usize>; 3],
-    fishes: [Option<usize>; 1],
-    corals: [Option<usize>; 3],
-    mats: [Option<usize>; 6],
+#[derive(clap::Args)]
+struct StockArgs {
+    #[command(flatten)]
+    counts: Counts,
+    /// Dried seaweed (nori) hung in the tank for the snails (g/day); with `--resume`, left as it is unless given.
+    #[arg(long)]
+    nori: Option<f32>,
+    /// Mix colour forms on each fragment of *Zoanthus* put in.
+    #[arg(long)]
     zoanthus_mixed: bool,
+}
+
+/// How many of each entry of [`STOCK`] the command line asked for; what is not given stays as it is.
+#[derive(Clone, Debug)]
+struct Counts(Vec<Option<usize>>);
+
+impl clap::FromArgMatches for Counts {
+    fn from_arg_matches(m: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        Ok(Self(
+            STOCK.iter().map(|e| m.get_one(e.arg).copied()).collect(),
+        ))
+    }
+
+    fn update_from_arg_matches(&mut self, m: &clap::ArgMatches) -> Result<(), clap::Error> {
+        for (n, e) in self.0.iter_mut().zip(&STOCK) {
+            *n = m.get_one(e.arg).copied().or(*n);
+        }
+        Ok(())
+    }
+}
+
+impl clap::Args for Counts {
+    fn augment_args(cmd: clap::Command) -> clap::Command {
+        cmd.args(STOCK.map(|e| {
+            clap::Arg::new(e.arg)
+                .long(e.arg)
+                .value_name("N")
+                .value_parser(clap::value_parser!(usize))
+                .help(format!(
+                    "{}; with `--resume`, left as they are unless given",
+                    e.help
+                ))
+        }))
+    }
+
+    fn augment_args_for_update(cmd: clap::Command) -> clap::Command {
+        Self::augment_args(cmd)
+    }
 }
 
 fn run_simulation(
@@ -255,7 +200,7 @@ fn run_simulation(
     flow_lph: f32,
     days: f32,
     open_evaporation: bool,
-    stock: Stock,
+    stock: StockArgs,
     out: PathBuf,
     resume: Option<PathBuf>,
 ) {
@@ -286,45 +231,13 @@ fn run_simulation(
             LightSolveOptions::default(),
         )
     };
-    for (species, n) in reef_core::SnailSpecies::ALL.into_iter().zip(stock.snails) {
-        if let Some(n) = n {
-            world.set_snails(species, n);
-        }
-    }
-    if let Some(g) = stock.nori_g_per_day {
+    if let Some(g) = stock.nori {
         world.set_daily_nori_grams(g);
     }
-    if let Some(n) = stock.urchins {
-        world.set_urchins(n);
-    }
-    for (species, n) in reef_core::coral::StonySpecies::ALL
-        .into_iter()
-        .zip(stock.corals)
-    {
-        if let Some(n) = n {
-            world.set_stony_coral(species, n);
-        }
-    }
     world.config.mat_corals.zoanthus_mixed |= stock.zoanthus_mixed;
-    for (species, n) in reef_core::mat_coral::MatSpecies::ALL
-        .into_iter()
-        .zip(stock.mats)
-    {
+    for (entry, n) in STOCK.iter().zip(stock.counts.0) {
         if let Some(n) = n {
-            world.set_mat_coral(species, n);
-        }
-    }
-    if let Some(n) = stock.cucumbers {
-        world.set_cucumbers(n);
-    }
-    for (species, n) in reef_core::ShrimpSpecies::ALL.into_iter().zip(stock.shrimps) {
-        if let Some(n) = n {
-            world.set_shrimps(species, n);
-        }
-    }
-    for (species, n) in reef_core::FishSpecies::ALL.into_iter().zip(stock.fishes) {
-        if let Some(n) = n {
-            world.set_fishes(species, n);
+            entry.kind.set(&mut world, n);
         }
     }
     println!(
@@ -355,142 +268,17 @@ fn run_simulation(
     };
     let n_steps = ((days * 86_400.0) / step_s).round().max(1.0) as usize;
     let mut csv = BufWriter::new(File::create(out.join("telemetry.csv")).expect("create csv"));
-    writeln!(
-        csv,
-        "sim_day,hour_of_day,temp_c,o2_mg_l,ph,omega_arag,ta_dkh,ca_mg_l,tan_mg_l,no2_mg_l,no3_mg_l,po4_mg_l,plenum_o2_mg_l,plenum_ph,sand_max_h2s_mg_l,cca_rock_pct,cca_pink_pct,cca_purple_pct,cca_burgundy_pct,cca_back_glass_pct,detritus_g_m2,silicate_umol_l,diatom_pct,turf_pct,cyano_pct,pods_density,infauna_density,bioturb_e9,trochus_n,cerith_n,sand_change_rms_mm,sand_change_max_mm,sand_surface_fines_pct,sand_substrate_fines_pct,sand_max_slope_deg,sargassum_dry_g,sargassum_length_cm,sargassum_n_pct,sargassum_p_pct,sargassum_plants,urchins,urchin_diameter_mm,urchin_condition,cucumbers,cucumber_length_cm,cucumber_condition,cucumber_sand_kg,corals,coral_height_cm,coral_area_cm2,coral_skeleton_g,coral_calcification_mg_cm2_d,coral_condition,coral_symbionts,xenia_heads,xenia_polyps,xenia_cover_cm2,xenia_beats_per_min,xenia_condition,briareum_pads,briareum_polyps,briareum_cover_cm2,briareum_lime_g,briareum_condition,zoanthus_polyps,zoanthus_cover_cm2,zoanthus_condition,discosoma_n,discosoma_disc_cm2,discosoma_condition,rhodactis_n,rhodactis_disc_cm2,rhodactis_condition,ricordea_n,ricordea_disc_cm2,ricordea_condition,hystrix,hystrix_height_cm,hystrix_area_cm2,hystrix_skeleton_g,hystrix_calcification_mg_cm2_d,hystrix_condition,montipora,montipora_width_cm,montipora_area_cm2,montipora_skeleton_g,montipora_calcification_mg_cm2_d,montipora_condition,stomatella_n,trochus_condition,trochus_born,trochus_died,cerith_condition,cerith_born,cerith_died,stomatella_condition,stomatella_born,stomatella_died,columbella_n,columbella_condition,columbella_born,columbella_died,nassarius_n,nassarius_condition,nassarius_died,cleaner_shrimp_n,cleaner_shrimp_length_mm,cleaner_shrimp_condition,cleaner_shrimp_snails_eaten,fire_shrimp_n,fire_shrimp_length_mm,fire_shrimp_condition,fire_shrimp_snails_eaten,peppermint_shrimp_n,peppermint_shrimp_length_mm,peppermint_shrimp_condition,peppermint_shrimp_snails_eaten,firefish_n,firefish_length_mm,firefish_condition,firefish_eaten_g"
-    )
-    .unwrap();
 
     let mut last_t = None;
     for _ in 0..n_steps {
         let w = world.step_seconds(step_s);
-        write!(
-            csv,
-            "{:.3},{:.2},{:.2},{:.3},{:.3},{:.3},{:.2},{:.1},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.4},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2},{:.2},{:.2},{:.3},{:.3},{:.2},{},{},{:.3},{:.2},{:.2},{:.2},{:.1},{:.3},{:.1},{:.2},{:.3},{},{},{:.1},{:.3},{},{:.2},{:.3},{:.4},{},{:.2},{:.1},{:.2},{:.3},{:.3},{:.3},{},{:.0},{:.0},{:.1},{:.3},{},{:.0},{:.0},{:.2},{:.3},{},{:.0},{:.3},{},{:.1},{:.3},{},{:.1},{:.3},{},{:.1},{:.3},{},{:.2},{:.1},{:.2},{:.3},{:.3},{},{:.2},{:.1},{:.2},{:.3},{:.3},{},{:.3},{},{},{:.3},{},{},{:.3},{},{},{},{:.3},{},{},{},{:.3},{}",
-            w.thermal.sim_time_s / 86_400.0,
-            w.thermal.hour_of_day,
-            w.thermal.mean_water_temp_c,
-            w.chem.o2_mg_l,
-            w.chem.ph,
-            w.chem.omega_arag,
-            w.chem.ta_dkh,
-            w.chem.ca_mg_l,
-            w.chem.tan_mg_l,
-            w.chem.no2_mg_l,
-            w.chem.no3_mg_l,
-            w.chem.po4_mg_l,
-            w.chem.plenum_o2_mg_l,
-            w.chem.plenum_ph,
-            w.chem.sand_max_h2s_mg_l,
-            w.cca.rock_total_cover_pct,
-            w.cca.rock_pink_pct,
-            w.cca.rock_purple_pct,
-            w.cca.rock_burgundy_pct,
-            w.cca.back_glass_cover_pct,
-            w.ecology.mean_detritus_g_m2,
-            w.ecology.silicate_umol_l,
-            w.ecology.diatom_cover_pct,
-            w.ecology.turf_cover_pct,
-            w.ecology.cyano_cover_pct,
-            w.ecology.mean_pods_density,
-            w.ecology.mean_infauna_density,
-            w.ecology.mean_bioturbation_e9,
-            w.ecology.trochus_alive,
-            w.ecology.cerith_alive,
-            w.sand.change_rms_mm,
-            w.sand.change_max_mm,
-            w.sand.surface_fines_pct,
-            w.sand.substrate_fines_pct,
-            w.sand.max_slope_deg,
-            w.macroalga.dry_g,
-            w.macroalga.length_cm,
-            w.macroalga.n_pct,
-            w.macroalga.p_pct,
-            w.macroalga.plants,
-            w.urchins.alive,
-            w.urchins.diameter_mm,
-            w.urchins.condition,
-            w.cucumbers.alive,
-            w.cucumbers.length_cm,
-            w.cucumbers.condition,
-            w.cucumbers.sand_kg,
-            w.stylophora.alive,
-            w.stylophora.height_cm,
-            w.stylophora.area_cm2,
-            w.stylophora.skeleton_g,
-            w.stylophora.calcification,
-            w.stylophora.condition,
-            w.stylophora.symbionts,
-            w.xenia.heads,
-            w.xenia.polyps,
-            w.xenia.cover_cm2,
-            w.xenia.beats,
-            w.xenia.condition,
-            w.briareum.heads,
-            w.briareum.polyps,
-            w.briareum.cover_cm2,
-            w.briareum.lime_g,
-            w.briareum.condition,
-            w.zoanthus.heads,
-            w.zoanthus.cover_cm2,
-            w.zoanthus.condition,
-            w.mushrooms[0].heads,
-            w.mushrooms[0].polyps,
-            w.mushrooms[0].condition,
-            w.mushrooms[1].heads,
-            w.mushrooms[1].polyps,
-            w.mushrooms[1].condition,
-            w.mushrooms[2].heads,
-            w.mushrooms[2].polyps,
-            w.mushrooms[2].condition,
-            w.seriatopora.alive,
-            w.seriatopora.height_cm,
-            w.seriatopora.area_cm2,
-            w.seriatopora.skeleton_g,
-            w.seriatopora.calcification,
-            w.seriatopora.condition,
-            w.montipora.alive,
-            w.montipora.width_cm,
-            w.montipora.area_cm2,
-            w.montipora.skeleton_g,
-            w.montipora.calcification,
-            w.montipora.condition,
-            w.ecology.stomatella_alive,
-            w.ecology.snail_condition[0],
-            w.ecology.snails_born[0],
-            w.ecology.snails_died[0],
-            w.ecology.snail_condition[1],
-            w.ecology.snails_born[1],
-            w.ecology.snails_died[1],
-            w.ecology.snail_condition[2],
-            w.ecology.snails_born[2],
-            w.ecology.snails_died[2],
-            w.ecology.columbella_alive,
-            w.ecology.snail_condition[3],
-            w.ecology.snails_born[3],
-            w.ecology.snails_died[3],
-            w.ecology.nassarius_alive,
-            w.ecology.snail_condition[4],
-            w.ecology.snails_died[4],
-        )
-        .unwrap();
-        for q in &w.shrimps {
-            write!(
-                csv,
-                ",{},{:.1},{:.2},{}",
-                q.alive, q.length_mm, q.condition, q.snails_eaten
-            )
-            .unwrap();
+        let row = telemetry_columns(&w);
+        if last_t.is_none() {
+            let names: Vec<_> = row.iter().map(|c| c.0.as_str()).collect();
+            writeln!(csv, "{}", names.join(",")).unwrap();
         }
-        for q in &w.fishes {
-            write!(
-                csv,
-                ",{},{:.1},{:.2},{:.3}",
-                q.alive, q.length_mm, q.condition, q.eaten_g
-            )
-            .unwrap();
-        }
-        writeln!(csv).unwrap();
+        let values: Vec<_> = row.into_iter().map(|c| c.1).collect();
+        writeln!(csv, "{}", values.join(",")).unwrap();
         last_t = Some(w);
     }
     csv.flush().unwrap();
@@ -582,37 +370,38 @@ fn run_simulation(
                 w.urchins.browsed_g,
             );
         }
-        if w.xenia.heads > 0 {
+        let [xenia, briareum, zoanthus, mushrooms @ ..] = &w.mat_corals;
+        if xenia.heads > 0 {
             println!(
                 "  Xenia: {} heads, {:.0} polyps over {:.0} cm2 | {:.0} beats/min | condition {:.2}, symbionts {:.2}",
-                w.xenia.heads,
-                w.xenia.polyps,
-                w.xenia.cover_cm2,
-                w.xenia.beats,
-                w.xenia.condition,
-                w.xenia.symbionts,
+                xenia.heads,
+                xenia.polyps,
+                xenia.cover_cm2,
+                xenia.beats,
+                xenia.condition,
+                xenia.symbionts,
             );
         }
-        if w.briareum.heads > 0 {
+        if briareum.heads > 0 {
             println!(
                 "  Briareum: {} pads, {:.0} polyps over {:.0} cm2 | {:.1} g of lime | condition {:.2}, symbionts {:.2}",
-                w.briareum.heads,
-                w.briareum.polyps,
-                w.briareum.cover_cm2,
-                w.briareum.lime_g,
-                w.briareum.condition,
-                w.briareum.symbionts,
+                briareum.heads,
+                briareum.polyps,
+                briareum.cover_cm2,
+                briareum.lime_g,
+                briareum.condition,
+                briareum.symbionts,
             );
         }
-        if w.zoanthus.heads > 0 {
+        if zoanthus.heads > 0 {
             println!(
                 "  Zoanthus: {} polyps over {:.0} cm2 | condition {:.2}, symbionts {:.2}",
-                w.zoanthus.heads, w.zoanthus.cover_cm2, w.zoanthus.condition, w.zoanthus.symbionts,
+                zoanthus.heads, zoanthus.cover_cm2, zoanthus.condition, zoanthus.symbionts,
             );
         }
         for (species, q) in reef_core::mat_coral::MatSpecies::ALL[3..]
             .iter()
-            .zip(&w.mushrooms)
+            .zip(mushrooms)
         {
             if q.heads > 0 {
                 println!(
@@ -626,11 +415,7 @@ fn run_simulation(
                 );
             }
         }
-        for (name, c) in [
-            ("Stylophora", &w.stylophora),
-            ("Hystrix", &w.seriatopora),
-            ("Montipora", &w.montipora),
-        ] {
+        for (name, c) in ["Stylophora", "Hystrix", "Montipora"].iter().zip(&w.corals) {
             if c.alive == 0 {
                 continue;
             }
@@ -688,6 +473,207 @@ fn run_simulation(
         out,
         t0.elapsed().as_secs_f32()
     );
+}
+
+/// Name and value of every column of `telemetry.csv`. Append new ones, so that older files still
+/// line up.
+fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
+    let mut columns = Vec::new();
+    let mut add = |name: &str, value: String| columns.push((name.to_string(), value));
+    let [stylophora, hystrix, montipora] = &w.corals;
+    let [xenia, briareum, zoanthus, mushrooms @ ..] = &w.mat_corals;
+    add("sim_day", format!("{:.3}", w.thermal.sim_time_s / 86_400.0));
+    add("hour_of_day", format!("{:.2}", w.thermal.hour_of_day));
+    add("temp_c", format!("{:.2}", w.thermal.mean_water_temp_c));
+    add("o2_mg_l", format!("{:.3}", w.chem.o2_mg_l));
+    add("ph", format!("{:.3}", w.chem.ph));
+    add("omega_arag", format!("{:.3}", w.chem.omega_arag));
+    add("ta_dkh", format!("{:.2}", w.chem.ta_dkh));
+    add("ca_mg_l", format!("{:.1}", w.chem.ca_mg_l));
+    add("tan_mg_l", format!("{:.4}", w.chem.tan_mg_l));
+    add("no2_mg_l", format!("{:.4}", w.chem.no2_mg_l));
+    add("no3_mg_l", format!("{:.3}", w.chem.no3_mg_l));
+    add("po4_mg_l", format!("{:.4}", w.chem.po4_mg_l));
+    add("plenum_o2_mg_l", format!("{:.3}", w.chem.plenum_o2_mg_l));
+    add("plenum_ph", format!("{:.3}", w.chem.plenum_ph));
+    add(
+        "sand_max_h2s_mg_l",
+        format!("{:.4}", w.chem.sand_max_h2s_mg_l),
+    );
+    add("cca_rock_pct", format!("{:.2}", w.cca.rock_total_cover_pct));
+    add("cca_pink_pct", format!("{:.2}", w.cca.rock_pink_pct));
+    add("cca_purple_pct", format!("{:.2}", w.cca.rock_purple_pct));
+    add(
+        "cca_burgundy_pct",
+        format!("{:.2}", w.cca.rock_burgundy_pct),
+    );
+    add(
+        "cca_back_glass_pct",
+        format!("{:.2}", w.cca.back_glass_cover_pct),
+    );
+    add(
+        "detritus_g_m2",
+        format!("{:.3}", w.ecology.mean_detritus_g_m2),
+    );
+    add(
+        "silicate_umol_l",
+        format!("{:.2}", w.ecology.silicate_umol_l),
+    );
+    add("diatom_pct", format!("{:.2}", w.ecology.diatom_cover_pct));
+    add("turf_pct", format!("{:.2}", w.ecology.turf_cover_pct));
+    add("cyano_pct", format!("{:.2}", w.ecology.cyano_cover_pct));
+    add(
+        "pods_density",
+        format!("{:.3}", w.ecology.mean_pods_density),
+    );
+    add(
+        "infauna_density",
+        format!("{:.3}", w.ecology.mean_infauna_density),
+    );
+    add(
+        "bioturb_e9",
+        format!("{:.2}", w.ecology.mean_bioturbation_e9),
+    );
+    add("trochus_n", w.ecology.trochus_alive.to_string());
+    add("cerith_n", w.ecology.cerith_alive.to_string());
+    add("sand_change_rms_mm", format!("{:.3}", w.sand.change_rms_mm));
+    add("sand_change_max_mm", format!("{:.2}", w.sand.change_max_mm));
+    add(
+        "sand_surface_fines_pct",
+        format!("{:.2}", w.sand.surface_fines_pct),
+    );
+    add(
+        "sand_substrate_fines_pct",
+        format!("{:.2}", w.sand.substrate_fines_pct),
+    );
+    add("sand_max_slope_deg", format!("{:.1}", w.sand.max_slope_deg));
+    add("sargassum_dry_g", format!("{:.3}", w.macroalga.dry_g));
+    add(
+        "sargassum_length_cm",
+        format!("{:.1}", w.macroalga.length_cm),
+    );
+    add("sargassum_n_pct", format!("{:.2}", w.macroalga.n_pct));
+    add("sargassum_p_pct", format!("{:.3}", w.macroalga.p_pct));
+    add("sargassum_plants", w.macroalga.plants.to_string());
+    add("urchins", w.urchins.alive.to_string());
+    add(
+        "urchin_diameter_mm",
+        format!("{:.1}", w.urchins.diameter_mm),
+    );
+    add("urchin_condition", format!("{:.3}", w.urchins.condition));
+    add("cucumbers", w.cucumbers.alive.to_string());
+    add(
+        "cucumber_length_cm",
+        format!("{:.2}", w.cucumbers.length_cm),
+    );
+    add(
+        "cucumber_condition",
+        format!("{:.3}", w.cucumbers.condition),
+    );
+    add("cucumber_sand_kg", format!("{:.4}", w.cucumbers.sand_kg));
+    add("corals", stylophora.alive.to_string());
+    add("coral_height_cm", format!("{:.2}", stylophora.height_cm));
+    add("coral_area_cm2", format!("{:.1}", stylophora.area_cm2));
+    add("coral_skeleton_g", format!("{:.2}", stylophora.skeleton_g));
+    add(
+        "coral_calcification_mg_cm2_d",
+        format!("{:.3}", stylophora.calcification),
+    );
+    add("coral_condition", format!("{:.3}", stylophora.condition));
+    add("coral_symbionts", format!("{:.3}", stylophora.symbionts));
+    add("xenia_heads", xenia.heads.to_string());
+    add("xenia_polyps", format!("{:.0}", xenia.polyps));
+    add("xenia_cover_cm2", format!("{:.0}", xenia.cover_cm2));
+    add("xenia_beats_per_min", format!("{:.1}", xenia.beats));
+    add("xenia_condition", format!("{:.3}", xenia.condition));
+    add("briareum_pads", briareum.heads.to_string());
+    add("briareum_polyps", format!("{:.0}", briareum.polyps));
+    add("briareum_cover_cm2", format!("{:.0}", briareum.cover_cm2));
+    add("briareum_lime_g", format!("{:.2}", briareum.lime_g));
+    add("briareum_condition", format!("{:.3}", briareum.condition));
+    add("zoanthus_polyps", zoanthus.heads.to_string());
+    add("zoanthus_cover_cm2", format!("{:.0}", zoanthus.cover_cm2));
+    add("zoanthus_condition", format!("{:.3}", zoanthus.condition));
+    for (q, name) in mushrooms.iter().zip(["discosoma", "rhodactis", "ricordea"]) {
+        add(&format!("{name}_n"), q.heads.to_string());
+        add(&format!("{name}_disc_cm2"), format!("{:.1}", q.polyps));
+        add(&format!("{name}_condition"), format!("{:.3}", q.condition));
+    }
+    add("hystrix", hystrix.alive.to_string());
+    add("hystrix_height_cm", format!("{:.2}", hystrix.height_cm));
+    add("hystrix_area_cm2", format!("{:.1}", hystrix.area_cm2));
+    add("hystrix_skeleton_g", format!("{:.2}", hystrix.skeleton_g));
+    add(
+        "hystrix_calcification_mg_cm2_d",
+        format!("{:.3}", hystrix.calcification),
+    );
+    add("hystrix_condition", format!("{:.3}", hystrix.condition));
+    add("montipora", montipora.alive.to_string());
+    add("montipora_width_cm", format!("{:.2}", montipora.width_cm));
+    add("montipora_area_cm2", format!("{:.1}", montipora.area_cm2));
+    add(
+        "montipora_skeleton_g",
+        format!("{:.2}", montipora.skeleton_g),
+    );
+    add(
+        "montipora_calcification_mg_cm2_d",
+        format!("{:.3}", montipora.calcification),
+    );
+    add("montipora_condition", format!("{:.3}", montipora.condition));
+    add("stomatella_n", w.ecology.stomatella_alive.to_string());
+    add(
+        "trochus_condition",
+        format!("{:.3}", w.ecology.snail_condition[0]),
+    );
+    add("trochus_born", w.ecology.snails_born[0].to_string());
+    add("trochus_died", w.ecology.snails_died[0].to_string());
+    add(
+        "cerith_condition",
+        format!("{:.3}", w.ecology.snail_condition[1]),
+    );
+    add("cerith_born", w.ecology.snails_born[1].to_string());
+    add("cerith_died", w.ecology.snails_died[1].to_string());
+    add(
+        "stomatella_condition",
+        format!("{:.3}", w.ecology.snail_condition[2]),
+    );
+    add("stomatella_born", w.ecology.snails_born[2].to_string());
+    add("stomatella_died", w.ecology.snails_died[2].to_string());
+    add("columbella_n", w.ecology.columbella_alive.to_string());
+    add(
+        "columbella_condition",
+        format!("{:.3}", w.ecology.snail_condition[3]),
+    );
+    add("columbella_born", w.ecology.snails_born[3].to_string());
+    add("columbella_died", w.ecology.snails_died[3].to_string());
+    add("nassarius_n", w.ecology.nassarius_alive.to_string());
+    add(
+        "nassarius_condition",
+        format!("{:.3}", w.ecology.snail_condition[4]),
+    );
+    add("nassarius_died", w.ecology.snails_died[4].to_string());
+    for (q, name) in w.shrimps.iter().zip(["cleaner", "fire", "peppermint"]) {
+        add(&format!("{name}_shrimp_n"), q.alive.to_string());
+        add(
+            &format!("{name}_shrimp_length_mm"),
+            format!("{:.1}", q.length_mm),
+        );
+        add(
+            &format!("{name}_shrimp_condition"),
+            format!("{:.2}", q.condition),
+        );
+        add(
+            &format!("{name}_shrimp_snails_eaten"),
+            q.snails_eaten.to_string(),
+        );
+    }
+    for (q, name) in w.fishes.iter().zip(["firefish"]) {
+        add(&format!("{name}_n"), q.alive.to_string());
+        add(&format!("{name}_length_mm"), format!("{:.1}", q.length_mm));
+        add(&format!("{name}_condition"), format!("{:.2}", q.condition));
+        add(&format!("{name}_eaten_g"), format!("{:.3}", q.eaten_g));
+    }
+    columns
 }
 
 /// Independent parts of `reef-cli verify`, so CI can run them as parallel jobs.
