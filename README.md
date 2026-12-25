@@ -41,6 +41,8 @@ cargo run --release -p reef-cli -- run --preset central-bommie --seed 42 --flow-
 
 Each run writes `tank.toml`, `state.reef`, `telemetry.csv`, and standard VTK XML files (`flow_lbm.vti`, `bulk_water.vti`, `jaubert_sand.vtu`, `surfaces.vtp`) ready for **ParaView** (including ParaView's ANARI renderer), **VisIt**, or **PyVista**.
 
+`--tank euphyllia-garden` runs a tank laid out after a real one instead: the 120 cm reef of Andrea Minnella, with its corals full-grown at their places and its water held at the values it is kept at (`reef_core::showcase`, [what is known and what is guessed](docs/sources/showcase-tanks.md)). The viewer has it too, in the list of layouts under Landscape or with `--tank euphyllia-garden`.
+
 `state.reef` is a full checkpoint: flow, light, temperature, all chemistry, CCA, algae, the macroalga, detritus, microfauna and snails. Continue a run from it with `--resume`:
 
 ```bash
@@ -68,7 +70,7 @@ The tabs at the top left open one panel each; **Look** closes them all, and `H` 
 - **Care**: food, pumps, wave box, glass and light.
 - **Measure**: overlays, cuts through the reef, flow lines and readings.
 
-Time and its speed are at the top right. Drag to turn the camera, shift-drag or right-drag to pan, scroll to zoom. `--tab corals` opens a panel from the start. The pictures of the animals and corals are in `godot/thumbs/`, named after their command line options.
+Time and its speed are at the top right. Drag to turn the camera, shift-drag or right-drag to pan, scroll to zoom. `--tab corals` opens a panel from the start, `--view x,y,z,distance,turn,tilt` and `--fov degrees` set the camera. The pictures of the animals and corals are in `godot/thumbs/`, named after their command line options.
 
 #### Procedural visuals
 

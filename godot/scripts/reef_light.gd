@@ -66,15 +66,21 @@ func _init(sun: DirectionalLight3D, spot: SpotLight3D, fill: Light3D, panel: Sta
 	_env.volumetric_fog_detail_spread = 1.5
 	_env.volumetric_fog_gi_inject = 0.0
 
-## Water that dims and scatters the light up to the height `water_y`.
-static func make_haze(water_y: float) -> FogVolume:
+## Let shadows and haze reach across a tank `wider` than the usual one.
+func reach(wider: float) -> void:
+	_sun.directional_shadow_max_distance = 1.6 * maxf(wider, 1.0)
+	_env.volumetric_fog_length = 2.5 * maxf(0.75 * wider, 1.0)
+
+## Haze of the usual tank (1/m).
+const HAZE: float = 0.35
+
+## Water that dims and scatters the light; SectionCut keeps it as large as the tank.
+static func make_haze() -> FogVolume:
 	var fog := FogVolume.new()
 	fog.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
-	fog.size = Vector3(0.596, water_y, 0.396)
-	fog.position = Vector3(0.3, water_y * 0.5, 0.2)
 	var fmat := FogMaterial.new()
 	# Clear reef water: ~12% loss over the 40 cm tank depth, scattering tinted blue-green
-	fmat.density = 0.35
+	fmat.density = HAZE
 	fmat.albedo = Color(0.55, 0.80, 0.95)
 	fmat.height_falloff = 0.0
 	fmat.edge_fade = 0.02

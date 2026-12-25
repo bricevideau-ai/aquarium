@@ -46,6 +46,13 @@ pub struct JaubertBedConfig {
     pub mid_screen_depth_m: Option<f32>,
 }
 
+impl JaubertBedConfig {
+    /// Height above the plenum from which rock is meshed: what lies deeper is well under the sand (m).
+    pub fn buried_m(&self) -> f32 {
+        0.05_f32.min(0.6 * self.sand_mean_depth_m)
+    }
+}
+
 impl Default for JaubertBedConfig {
     fn default() -> Self {
         Self {

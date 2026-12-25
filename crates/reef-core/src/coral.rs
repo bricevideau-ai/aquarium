@@ -60,6 +60,7 @@
 //!
 //! Constants marked "assumed" have no measurement behind them.
 
+use rayon::prelude::*;
 use reef_kernels::chem::{
     solve_carbonate_system, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
 };
@@ -73,7 +74,7 @@ use std::f32::consts::{PI, TAU};
 use crate::chemistry::BulkChemState;
 use crate::config::PumpConfig;
 use crate::coral_sheet::{self, Sheet};
-use crate::coral_tubes::{self, Calice};
+use crate::coral_tubes::{self, Calice, Crowd};
 use crate::current::{speed_at, CurrentTaste};
 use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
@@ -127,7 +128,10 @@ const RECOVERY_DAYS: f32 = 20.0;
 
 /// Colonies of each species.
 pub const MAX_COLONIES: usize = 4;
+/// Points a colony may grow to, and one that is put in full-grown (it then only gets stouter, as if
+/// its keeper trimmed it).
 pub(crate) const MAX_NODES: usize = 6000;
+pub(crate) const MAX_NODES_GROWN: usize = 40_000;
 /// Shade, reach and resting places are worked out again this often (s).
 const REFRESH_S: f32 = 86_400.0;
 /// Colonies are put in at least this far from each other and from a Sargassum (m).
@@ -587,7 +591,7 @@ pub struct Colony {
     #[serde(skip)]
     pub sheet: Sheet,
     pub seed: u32,
-    /// Colour form, `0..4` (see `reef-godot`'s `coralvis`).
+    /// Colour form (see `LOOKS` in the viewer's `stony_coral_view.gd`).
     pub form: u8,
     pub anchor: [f32; 3],
     pub normal: [f32; 3],
@@ -640,6 +644,18 @@ impl Colony {
             Form::Branching => self.branches.iter().map(node_areas).collect(),
             Form::Plating => coral_sheet::node_areas(self),
             Form::Tubes => coral_tubes::node_areas(self),
+        }
+    }
+
+    /// How much thicker its tips are than those of a usual colony ([`Size::grown`]).
+    pub fn stout(&self) -> f32 {
+        let tips = self.branches.iter().map(|b| b.tip().radius);
+        let by = tips.fold(f32::INFINITY, f32::min) / self.traits().tip_r;
+        // Tips that have stopped thicken a little with age
+        if self.traits().form == Form::Branching && by > 1.28 {
+            by
+        } else {
+            1.0
         }
     }
 
@@ -728,6 +744,46 @@ fn node_areas(b: &Branch) -> Vec<f32> {
     a
 }
 
+/// How far a colony is grown before it is put in: until it is this high or this wide (m).
+#[derive(Clone, Copy, Debug)]
+pub struct Size {
+    pub height_m: f32,
+    pub width_m: f32,
+    most_nodes: usize,
+    /// Length of the stem it starts from.
+    stem_m: f32,
+    stout: f32,
+    /// See [`Crowd`].
+    near: f32,
+}
+
+impl Size {
+    /// A young piece, as one buys them.
+    pub fn fragment(height_m: f32) -> Self {
+        Self {
+            height_m: height_m.clamp(0.015, 0.08),
+            width_m: f32::INFINITY,
+            most_nodes: MAX_NODES,
+            stem_m: 0.0,
+            stout: 1.0,
+            near: 1.0,
+        }
+    }
+
+    /// A colony that has grown for years, its branches `stout` times as thick as usual and as far apart:
+    /// species of a genus, and colonies of one species, differ that much.
+    pub fn grown(height_m: f32, width_m: f32, stout: f32) -> Self {
+        Self {
+            stout,
+            near: 0.4,
+            height_m,
+            width_m,
+            most_nodes: MAX_NODES_GROWN,
+            stem_m: 0.010,
+        }
+    }
+}
+
 /// What a colony asked of one water cell: ammonium, nitrate, phosphate (`mol`).
 #[derive(Clone, Copy, Debug)]
 struct Request {
@@ -793,6 +849,83 @@ pub struct ReefSite<'a> {
     pub macroalga: &'a mut MacroalgaState,
 }
 
+/// A branch segment, a piece of plate or a crown of tentacles, as a small opaque body.
+#[derive(Clone, Copy)]
+struct Body {
+    at: [f32; 3],
+    r: f32,
+    face: f32,
+    /// A plate hides nothing when seen edge-on.
+    normal: Option<[f32; 3]>,
+}
+
+/// What stands in the light. With many bodies, those far off are taken together by blocks.
+struct Shade {
+    bodies: Vec<Body>,
+    /// All that is in a block as one body, and which bodies these are.
+    blocks: Vec<(Body, std::ops::Range<usize>)>,
+}
+
+impl Shade {
+    /// More bodies than this are put in blocks.
+    const MANY: usize = 20_000;
+    const BLOCK_M: f32 = 0.02;
+    /// From here on a block counts as one body (m).
+    const FAR_M: f32 = 0.06;
+
+    fn new(mut bodies: Vec<Body>) -> Self {
+        let mut blocks: Vec<(Body, std::ops::Range<usize>)> = Vec::new();
+        if bodies.len() > Self::MANY {
+            let block = |b: &Body| b.at.map(|x| (x / Self::BLOCK_M).floor() as i32);
+            bodies.sort_by_key(block);
+            let mut from = 0;
+            for of_one in bodies.chunk_by(|a, b| block(a) == block(b)) {
+                let sum = |f: &dyn Fn(&Body) -> f32| of_one.iter().map(f).sum::<f32>();
+                // A plate is seen from any side: half its face on average
+                let seen = |b: &Body| b.face * if b.normal.is_some() { 0.5 } else { 1.0 };
+                let face = sum(&seen);
+                let whole = Body {
+                    at: std::array::from_fn(|k| sum(&|b| b.at[k] * seen(b)) / face.max(1e-12)),
+                    r: 0.0,
+                    face,
+                    normal: None,
+                };
+                blocks.push((whole, from..from + of_one.len()));
+                from += of_one.len();
+            }
+        }
+        Self { bodies, blocks }
+    }
+
+    /// Share of the light that reaches `q`, on something of radius `own`.
+    fn open_at(&self, q: [f32; 3], own: f32) -> f32 {
+        let mut depth = 0.0;
+        let mut pass = |b: &Body| {
+            let d = sub(b.at, q);
+            let d2 = dot(d, d);
+            if d[1] <= 0.0 || d2 < (own + 0.5 * b.r).powi(2) {
+                return;
+            }
+            let l = d2.sqrt();
+            let turned = b.normal.map_or(1.0, |n| dot(n, d).abs() / l);
+            // Share of a sky that is brightest overhead
+            depth += b.face * turned * d[1] / (d2 * l) / PI;
+        };
+        if self.blocks.is_empty() {
+            self.bodies.iter().for_each(pass);
+        } else {
+            for (whole, range) in &self.blocks {
+                if dist(whole.at, q) > Self::FAR_M {
+                    pass(whole);
+                } else {
+                    self.bodies[range.clone()].iter().for_each(&mut pass);
+                }
+            }
+        }
+        (-depth).exp()
+    }
+}
+
 /// Calcification relative to reef water: the measured response to aragonite saturation times that
 /// to bicarbonate.
 pub fn carbonate_response(omega: f32, hco3: f32) -> f32 {
@@ -852,7 +985,7 @@ impl CoralState {
             let Some(site) = self.choose_site(species, baked, light, flow, pumps, macroalga) else {
                 break;
             };
-            self.add(species, site, None, fragment_m, baked, seed);
+            self.add(species, site, None, Size::fragment(fragment_m), baked, seed);
         }
         if self.count(species) != before {
             self.refresh(baked);
@@ -865,7 +998,7 @@ impl CoralState {
         species: StonySpecies,
         site: usize,
         form: Option<u8>,
-        fragment_m: f32,
+        size: Size,
         baked: &BakedAquascape,
         seed: u64,
     ) {
@@ -877,24 +1010,23 @@ impl CoralState {
                 self.colonies.iter().all(|c| c.seed != seed)
             })
             .expect("a free seed");
-        let mut c = self.fragment(species, site, k, fragment_m, baked, seed);
-        c.form = form.unwrap_or(c.form) % 4;
+        let mut c = self.fragment(species, site, k, size, baked, seed);
+        c.form = form.unwrap_or(c.form);
         self.imported.add(c.tissue);
         self.colonies.push(c);
     }
 
-    /// Put a young colony on patch `site`, wherever that is.
+    /// Put a colony on patch `site`, wherever that is. [`Self::refresh`] must follow.
     pub(crate) fn plant(
         &mut self,
         species: StonySpecies,
         site: usize,
         form: Option<u8>,
-        fragment_m: f32,
+        size: Size,
         baked: &BakedAquascape,
         seed: u64,
     ) {
-        self.add(species, site, form, fragment_m, baked, seed);
-        self.refresh(baked);
+        self.add(species, site, form, size, baked, seed);
     }
 
     /// Break the colony with this seed off and glue it on patch `site`, standing as it did.
@@ -1217,9 +1349,15 @@ impl CoralState {
             }
             let laid = laid * CACO3_G / t.skeleton_g_m3;
             match t.form {
-                Form::Branching => grow(&mut colonies, k, laid, dt_s, tank.baked),
+                Form::Branching => grow(&mut colonies, k, laid, dt_s, MAX_NODES, tank.baked),
                 Form::Plating => coral_sheet::grow(&mut colonies, k, laid, dt_s, tank.baked),
-                Form::Tubes => coral_tubes::grow(&mut colonies, k, laid, dt_s, tank.baked),
+                Form::Tubes => {
+                    let crowd = Crowd {
+                        most_nodes: MAX_NODES,
+                        near: 1.0,
+                    };
+                    coral_tubes::grow(&mut colonies, k, laid, dt_s, crowd, tank.baked)
+                }
             }
         }
         self.colonies = colonies;
@@ -1273,7 +1411,7 @@ impl CoralState {
     }
 
     /// Work out the shade the colonies cast, on themselves and below, and what they stand on.
-    fn refresh(&mut self, baked: &BakedAquascape) {
+    pub(crate) fn refresh(&mut self, baked: &BakedAquascape) {
         self.since_refresh_s = 0.0;
         self.revision = self.revision.wrapping_add(1);
         let p = &baked.patches;
@@ -1281,14 +1419,6 @@ impl CoralState {
             self.patch_light.clear();
             self.blocked.clear();
             return;
-        }
-        // Branch segments and pieces of plate as small opaque bodies
-        struct Body {
-            at: [f32; 3],
-            r: f32,
-            face: f32,
-            /// A plate hides nothing when seen edge-on.
-            normal: Option<[f32; 3]>,
         }
         let mut bodies: Vec<Body> = Vec::new();
         for c in &self.colonies {
@@ -1320,29 +1450,12 @@ impl CoralState {
                 });
             }
         }
-        let open_at = |q: [f32; 3], own: f32| {
-            let mut depth = 0.0;
-            for b in &bodies {
-                let d = sub(b.at, q);
-                let d2 = dot(d, d);
-                if d[1] <= 0.0 || d2 < (own + 0.5 * b.r).powi(2) {
-                    continue;
-                }
-                let l = d2.sqrt();
-                let turned = b.normal.map_or(1.0, |n| dot(n, d).abs() / l);
-                // Share of a sky that is brightest overhead
-                depth += b.face * turned * d[1] / (d2 * l) / PI;
-            }
-            (-depth).exp()
-        };
-        for n in self
-            .colonies
-            .iter_mut()
+        let shade = Shade::new(bodies);
+        self.colonies
+            .par_iter_mut()
             .flat_map(|c| &mut c.branches)
-            .flat_map(|b| &mut b.nodes)
-        {
-            n.open = open_at(n.pos, 1.5 * n.radius);
-        }
+            .flat_map_iter(|b| &mut b.nodes)
+            .for_each(|n| n.open = shade.open_at(n.pos, 1.5 * n.radius));
         let reach: Vec<([f32; 3], f32)> = self
             .colonies
             .iter()
@@ -1352,6 +1465,7 @@ impl CoralState {
             })
             .collect();
         (self.patch_light, self.blocked) = (0..p.len())
+            .into_par_iter()
             .map(|i| {
                 let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
                 if !reach.iter().any(|(a, r)| dist(*a, q) < 1.5 * r) {
@@ -1366,7 +1480,7 @@ impl CoralState {
                     dist(q, c.anchor) < c.base_m
                         || c.nodes().any(|n| dist(n.pos, above) < n.radius + 0.006)
                 });
-                (open_at(q, 0.0), hit)
+                (shade.open_at(q, 0.0), hit)
             })
             .unzip();
     }
@@ -1441,7 +1555,7 @@ impl CoralState {
         species: StonySpecies,
         site: usize,
         k: usize,
-        height_m: f32,
+        size: Size,
         baked: &BakedAquascape,
         seed: u64,
     ) -> Colony {
@@ -1464,7 +1578,7 @@ impl CoralState {
             normal,
             patch: site,
             branches: vec![Branch {
-                nodes: vec![node(-0.001), node(t.step_m)],
+                nodes: vec![node(-0.001), node(size.stem_m.max(t.step_m))],
                 dir: normalize([normal[0], normal[1] + 1.0, normal[2]]),
                 growing: true,
                 fork_at: 0.012,
@@ -1479,30 +1593,51 @@ impl CoralState {
             calcification: 0.0,
             rng: hash_u32(seed ^ 0x6d2b_79f5),
         };
-        let height_m = height_m.clamp(0.015, 0.08);
         let mut all: Vec<Colony> = self.colonies.clone();
         all.push(young);
         let last = all.len() - 1;
-        if t.form == Form::Plating {
-            coral_sheet::plant(&mut all, last, 1.5 * height_m, baked);
-        }
-        if t.form == Form::Tubes {
-            coral_tubes::plant(&mut all, last, height_m, baked);
-        }
-        for _ in 0..2000 {
-            let b = &all[last].branches;
-            if t.form != Form::Branching
-                || all[last].size_m()[0] >= height_m
-                || !b.iter().any(|b| b.growing)
-            {
-                break;
+        let done = |c: &Colony| {
+            let [high, wide] = c.size_m();
+            size.stout * high >= size.height_m || size.stout * wide >= size.width_m
+        };
+        match t.form {
+            Form::Plating => {
+                let wide = size.width_m.min(1.5 * size.height_m);
+                coral_sheet::plant(&mut all, last, wide, baked)
             }
-            // A fifth of a millimetre at a time on every tip, thickening the rest in proportion
-            let tips = b.iter().filter(|b| b.growing).count() as f32;
-            let volume = tips * 0.0002 * PI * t.tip_r * t.tip_r / t.tip_share;
-            grow(&mut all, last, volume, 0.0002 / t.tip_max, baked);
+            Form::Tubes => {
+                let crowd = Crowd {
+                    most_nodes: size.most_nodes,
+                    near: if coral_tubes::kin(species) {
+                        size.near
+                    } else {
+                        size.near.max(0.65)
+                    },
+                };
+                coral_tubes::plant(&mut all, last, done, crowd, baked)
+            }
+            Form::Branching => {
+                for _ in 0..2000 {
+                    let b = &all[last].branches;
+                    if done(&all[last]) || !b.iter().any(|b| b.growing) {
+                        break;
+                    }
+                    // A fifth of a millimetre at a time on every tip, thickening the rest in proportion
+                    let tips = b.iter().filter(|b| b.growing).count() as f32;
+                    let volume = tips * 0.0002 * PI * t.tip_r * t.tip_r / t.tip_share;
+                    let (dt, most) = (0.0002 / t.tip_max, size.most_nodes);
+                    grow(&mut all, last, volume, dt, most, baked);
+                }
+            }
         }
         let mut c = all.pop().expect("just added");
+        if size.stout != 1.0 {
+            for n in c.branches.iter_mut().flat_map(|b| &mut b.nodes) {
+                n.pos =
+                    std::array::from_fn(|a| c.anchor[a] + size.stout * (n.pos[a] - c.anchor[a]));
+                n.radius *= size.stout;
+            }
+        }
         c.tissue = t.tissue.scaled(c.area_m2() as f64);
         let volume = c.volume_m3();
         c.imported_mol = (volume * t.skeleton_g_m3 / CACO3_G) as f64;
@@ -1542,7 +1677,14 @@ fn beyond(branches: &[Branch]) -> Vec<f32> {
 
 /// Turn the aragonite that a branching colony `k` laid down (`volume`, m^3) into length and girth.
 /// Tissue shares its means across the colony.
-fn grow(colonies: &mut [Colony], k: usize, volume: f32, dt_s: f32, baked: &BakedAquascape) {
+fn grow(
+    colonies: &mut [Colony],
+    k: usize,
+    volume: f32,
+    dt_s: f32,
+    most_nodes: usize,
+    baked: &BakedAquascape,
+) {
     let c = &mut colonies[k];
     if volume <= 0.0 {
         return;
@@ -1628,12 +1770,77 @@ fn grow(colonies: &mut [Colony], k: usize, volume: f32, dt_s: f32, baked: &Baked
         q.radius += dr * g;
     }
 
+    let passed = |c: &Colony, i: usize| {
+        let end = c.branches[i].nodes.last_chunk::<2>().expect("two nodes");
+        dist(end[0].pos, end[1].pos) >= t.step_m
+    };
+    moved.retain(|&i| passed(&colonies[k], i));
+    if moved.is_empty() {
+        return;
+    }
+    // Of the others only: this one grows meanwhile
+    let everywhere = || Bounds([f32::MIN; 3], [f32::MAX; 3]);
+    let boxes: Vec<Bounds> = (colonies.iter().enumerate())
+        .map(|(j, c)| if j == k { everywhere() } else { Bounds::of(c) })
+        .collect();
     for i in moved {
-        let b = &colonies[k].branches[i];
-        let n = b.nodes.len();
-        if dist(b.nodes[n - 2].pos, b.nodes[n - 1].pos) >= t.step_m {
-            advance_tip(colonies, k, i, baked);
+        advance_tip(colonies, k, i, most_nodes, &boxes, baked);
+    }
+}
+
+/// What a tip may run into: place and radius, with the room it leaves around another colony (m).
+type Thing = ([f32; 3], f32);
+
+/// How far ahead a tip looks (m).
+const LOOK_M: f32 = 0.03;
+
+/// Points of the colonies that a tip of colony `k` at `at` may run into. Nodes
+/// that `skip` (by branch) names are not in the way.
+fn things_near(
+    colonies: &[Colony],
+    k: usize,
+    skip: impl Fn(usize) -> bool,
+    at: [f32; 3],
+    boxes: &[Bounds],
+) -> Vec<Thing> {
+    let mut out = Vec::new();
+    for (j, c) in colonies.iter().enumerate() {
+        if boxes.get(j).is_some_and(|b| b.away(at) > LOOK_M) {
+            continue;
         }
+        let extra = if j == k { 0.0 } else { COLONY_GAP_M };
+        let ahead = c.branches.iter().enumerate();
+        let ahead = ahead.filter(|(b, _)| j != k || !skip(*b));
+        for n in ahead.flat_map(|(_, b)| &b.nodes) {
+            let d = sub(n.pos, at);
+            if dot(d, d) < 1.01 * LOOK_M * LOOK_M {
+                out.push((n.pos, n.radius + extra));
+            }
+        }
+    }
+    out
+}
+
+/// Box around the points of a colony.
+struct Bounds([f32; 3], [f32; 3]);
+
+impl Bounds {
+    fn of(c: &Colony) -> Self {
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for n in c.nodes() {
+            for k in 0..3 {
+                lo[k] = lo[k].min(n.pos[k]);
+                hi[k] = hi[k].max(n.pos[k]);
+            }
+        }
+        Self(lo, hi)
+    }
+
+    /// The furthest any side is from `p` (m): no point inside is nearer than this.
+    fn away(&self, p: [f32; 3]) -> f32 {
+        (0..3)
+            .map(|k| (self.0[k] - p[k]).max(p[k] - self.1[k]))
+            .fold(0.0, f32::max)
     }
 }
 
@@ -1649,17 +1856,18 @@ pub(crate) fn free_way(
     r: f32,
     baked: &BakedAquascape,
 ) -> f32 {
+    let near = things_near(colonies, k, skip, at, &[]);
+    free_among(&near, at, dir, r, baked)
+}
+
+/// [`free_way`] among the things that are `near`.
+fn free_among(near: &[Thing], at: [f32; 3], dir: [f32; 3], r: f32, baked: &BakedAquascape) -> f32 {
     let mut gap = f32::MAX;
-    for (j, c) in colonies.iter().enumerate() {
-        let extra = if j == k { 0.0 } else { COLONY_GAP_M };
-        let ahead = c.branches.iter().enumerate();
-        let ahead = ahead.filter(|(b, _)| j != k || !skip(*b));
-        for n in ahead.flat_map(|(_, b)| &b.nodes) {
-            let d = [n.pos[0] - at[0], n.pos[1] - at[1], n.pos[2] - at[2]];
-            let l = dot(d, d).sqrt();
-            if l < 0.03 && dot(d, dir) > 0.35 * l && l > 1e-4 {
-                gap = gap.min(l - r - n.radius - extra);
-            }
+    for (pos, thick) in near {
+        let d = [pos[0] - at[0], pos[1] - at[1], pos[2] - at[2]];
+        let l = dot(d, d).sqrt();
+        if l < LOOK_M && dot(d, dir) > 0.35 * l && l > 1e-4 {
+            gap = gap.min(l - r - thick);
         }
     }
     let t = &baked.field.tank;
@@ -1673,8 +1881,15 @@ pub(crate) fn free_way(
 }
 
 /// The tip of branch `i` has moved on by one node: turn it, let it fork, or stop it.
-fn advance_tip(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquascape) {
-    let full = colonies[k].node_count() >= MAX_NODES;
+fn advance_tip(
+    colonies: &mut [Colony],
+    k: usize,
+    i: usize,
+    most_nodes: usize,
+    boxes: &[Bounds],
+    baked: &BakedAquascape,
+) {
+    let full = colonies[k].node_count() >= most_nodes;
     let noise: [f32; 3] = std::array::from_fn(|_| colonies[k].random() - 0.5);
     let chance = colonies[k].random();
     let length = colonies[k].branches[i].length_m();
@@ -1719,7 +1934,8 @@ fn advance_tip(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquasca
         b.dir[a] + 0.14 * out[a] + up + 0.25 * push[a] / pl + off * nr[a] + 0.16 * noise[a]
     }));
 
-    if full || free_way(colonies, k, |_| false, tip.pos, dir, r, baked) < t.gap_m {
+    let near = things_near(colonies, k, |_| false, tip.pos, boxes);
+    if full || free_among(&near, tip.pos, dir, r, baked) < t.gap_m {
         colonies[k].branches[i].growing = false;
         return;
     }
@@ -1748,7 +1964,7 @@ fn advance_tip(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquasca
             .map(|n| {
                 let ways = split(dir, t.fork, start + n as f32 * PI / 6.0);
                 let room = ways
-                    .map(|w| free_way(colonies, k, |_| false, tip.pos, w, r, baked))
+                    .map(|w| free_among(&near, tip.pos, w, r, baked))
                     .into_iter()
                     .fold(f32::MAX, f32::min);
                 (room, ways)
@@ -1771,12 +1987,12 @@ fn advance_tip(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquasca
     let n = colonies[k].branches[i].nodes.len();
     if chance < t.side_branches && n > 5 {
         let from = colonies[k].branches[i].nodes[n - 4];
+        let near = things_near(colonies, k, |_| false, from.pos, boxes);
         let way = (0..8)
             .flat_map(|n| split(dir, 1.25, n as f32 * PI / 8.0))
             .map(|w| {
                 (
-                    free_way(colonies, k, |_| false, from.pos, w, t.tip_r, baked)
-                        + 0.004 * dot(w, out),
+                    free_among(&near, from.pos, w, t.tip_r, baked) + 0.004 * dot(w, out),
                     w,
                 )
             })

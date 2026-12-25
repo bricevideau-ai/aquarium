@@ -9,6 +9,7 @@ use std::time::Instant;
 use clap::{Parser, Subcommand, ValueEnum};
 use reef_core::coral::StonySpecies;
 use reef_core::mat_coral::{Form, MatSpecies};
+use reef_core::showcase::{Showcase, SHOWCASES};
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
 use reef_core::stock::STOCK;
 use reef_core::{
@@ -84,6 +85,9 @@ struct Cli {
 enum Commands {
     /// Bake procedural aquascape, solve flow/Darcy/light, simulate days, and export VTK/.reef/CSV.
     Run {
+        /// Build a tank laid out by hand after a real one: euphyllia-garden. It brings its own rocks, pumps, lamps, water and corals.
+        #[arg(long, value_parser = showcase_named, value_name = "NAME", conflicts_with = "resume")]
+        tank: Option<&'static str>,
         #[arg(long, value_enum, default_value = "central-bommie")]
         preset: CliPreset,
         #[arg(long, default_value_t = 42)]
@@ -121,6 +125,7 @@ fn main() {
     let cli = Cli::parse();
     match cli.command {
         Commands::Run {
+            tank,
             preset,
             seed,
             flow_lph,
@@ -131,6 +136,7 @@ fn main() {
             out,
             resume,
         } => run_simulation(
+            tank,
             AquascapeConfig {
                 seed,
                 preset: preset.into(),
@@ -207,7 +213,15 @@ impl clap::Args for Counts {
     }
 }
 
+fn showcase_named(name: &str) -> Result<&'static str, String> {
+    Showcase::named(name).map(|s| s.arg).ok_or_else(|| {
+        let names: Vec<&str> = SHOWCASES.iter().map(|s| s.arg).collect();
+        format!("needs {}", names.join(", "))
+    })
+}
+
 fn run_simulation(
+    tank: Option<&'static str>,
     aquascape: AquascapeConfig,
     flow_lph: f32,
     days: f32,
@@ -223,6 +237,9 @@ fn run_simulation(
         ..Default::default()
     };
     cfg.set_total_flow_lph(flow_lph);
+    if let Some(showcase) = tank.and_then(Showcase::named) {
+        cfg = (showcase.config)();
+    }
     if open_evaporation {
         cfg.thermal.water_level_mode = WaterLevelMode::OpenEvaporation;
     }
@@ -233,10 +250,13 @@ fn run_simulation(
         println!("  Resumed at day {:.2}", w.sim_time_s / 86_400.0);
         w
     } else {
-        println!(
-            "Building 96L Indo-Pacific Jaubert tank (preset={:?}, seed={}, flow={:.0} L/h)...",
-            preset, seed, flow_lph
-        );
+        match tank {
+            Some(name) => println!("Building the tank {name}..."),
+            None => println!(
+                "Building 96L Indo-Pacific Jaubert tank (preset={:?}, seed={}, flow={:.0} L/h)...",
+                preset, seed, flow_lph
+            ),
+        }
         ReefWorld::build(
             cfg,
             FlowSolveOptions::default(),

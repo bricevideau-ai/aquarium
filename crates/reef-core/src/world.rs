@@ -23,6 +23,7 @@ use crate::percolation::{
     solve_darcy_flow, solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState,
 };
 use crate::sandbed::{SandSurface, SandSurfaceStats};
+use crate::showcase::Showcase;
 use crate::shrimp::{Haunt, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
 use crate::thermal::{ThermalState, ThermalTelemetry};
 use crate::urchin::{Pasture, UrchinState, UrchinTelemetry};
@@ -79,6 +80,9 @@ pub struct ReefWorld {
     pub sand: SandSurface,
     pub sim_time_s: f64,
     pub start_hour_of_day: f32,
+    /// What went into the water to hold it at [`TankConfig::held_water`] since the tank was built or
+    /// loaded, less what was taken out (`mol`). Not saved.
+    pub dosed_mol: [f64; N_SPECIES],
 }
 
 impl ReefWorld {
@@ -165,7 +169,11 @@ impl ReefWorld {
             sand,
             sim_time_s: 0.0,
             start_hour_of_day: 8.0,
+            dosed_mol: [0.0; N_SPECIES],
         };
+        if let Some(held) = &world.config.held_water {
+            world.bulk_chem.hold(held, &world.flow);
+        }
         for species in StonySpecies::ALL {
             let n = *world.config.corals.colonies(species);
             world.set_stony_coral(species, n);
@@ -173,6 +181,12 @@ impl ReefWorld {
         for species in MatSpecies::ALL {
             let n = *world.config.mat_corals.fragments(species);
             world.set_mat_coral(species, n);
+        }
+        let showcase = world.config.showcase.as_deref();
+        if let Some(showcase) = showcase.and_then(Showcase::named) {
+            let seed = world.config.aquascape.seed;
+            world.cca.overgrow(&world.baked, &world.light, seed);
+            world.plant_showcase(showcase.corals);
         }
         for species in ShrimpSpecies::ALL {
             let n = world.config.cleanup_crew.shrimps[species as usize];
@@ -517,11 +531,12 @@ impl ReefWorld {
         self.make_room_for_corals();
     }
 
-    pub(crate) fn plant_mat(&mut self, species: MatSpecies, i: usize, form: u8) {
+    pub(crate) fn plant_mat(&mut self, species: MatSpecies, i: usize, form: u8, pieces: usize) {
         self.mat_corals.plant(
             species,
             i,
             Some(form),
+            pieces,
             &self.config.mat_corals,
             &self.baked,
             &self.light,
@@ -846,6 +861,14 @@ impl ReefWorld {
                 .settle(&shortfall, n_bulk, &ground, &self.baked, &self.light, dt_s);
         for (sp, mol) in missed {
             self.bulk_chem.exchange_defect_mol[sp] -= mol;
+        }
+
+        // 2f. What the reef has used up is dosed, what has built up is taken out
+        if let Some(held) = &self.config.held_water {
+            let put_in = self.bulk_chem.hold(held, &self.flow);
+            for (sum, mol) in self.dosed_mol.iter_mut().zip(put_in) {
+                *sum += mol;
+            }
         }
 
         let every = self.config.scrape_back_glass_days as f64 * 86_400.0;

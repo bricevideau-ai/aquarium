@@ -162,7 +162,7 @@ fn card(w: &ReefWorld, id: CoralId) -> Option<VarDictionary> {
             let h = w.mat_corals.heads.iter().find(|h| h.seed == seed)?;
             let same =
                 |o: &&reef_core::mat_coral::Head| o.species == h.species && o.founder == h.founder;
-            d.set("form", (h.form() % 8) as i64);
+            d.set("form", (h.look()) as i64);
             d.set("at", vector(h.anchor));
             d.set("normal", vector(h.normal));
             d.set("radius", h.crown_m());

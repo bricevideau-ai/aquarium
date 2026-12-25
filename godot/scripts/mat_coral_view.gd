@@ -119,7 +119,7 @@ func refresh() -> void:
 			node.custom_aabb = d["bounds"]
 			node.set_instance_shader_parameter("anchor", d["anchor"])
 			node.set_instance_shader_parameter("stem", d["stem"])
-			var tone: Variant = tones[int(d["form"]) % 8 % tones.size()]
+			var tone: Variant = tones[int(d["form"]) % tones.size()]
 			if int(d["species"]) >= CoralPage.LEATHERS:
 				LeatherLook.dress(node, tone, d["disc"])
 			elif tone is Array:

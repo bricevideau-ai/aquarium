@@ -3,7 +3,7 @@ extends Node3D
 ## The stony corals in the tank.
 
 # Stony corals: per colony a skin and its polyps, finer the nearer they are (m from the camera)
-const POLYP_RANGES: Array = [[0.30, 0.0], [0.13, 0.30], [0.0, 0.13]]
+const POLYP_RANGES: Array = [[0.30, 1.7], [0.13, 0.30], [0.0, 0.13]]
 # In the order of reef_core::coral::StonySpecies. `forms`, one for each colony: skin, polyp and
 # tentacle tip in white light, then green and cyan fluorescent protein; `glow`: fluorescence of the
 # skin between the polyps
@@ -15,6 +15,13 @@ const LOOKS: Array = [
 			[Color(0.56, 0.38, 0.76), Color(0.60, 0.52, 0.74), Color(0.86, 0.90, 0.98), Vector2(0.45, 1.3)],
 			[Color(0.76, 0.60, 0.42), Color(0.50, 0.38, 0.22), Color(0.92, 0.88, 0.76), Vector2(0.35, 0.5)],
 			[Color(0.52, 0.68, 0.34), Color(0.38, 0.62, 0.30), Color(0.84, 0.95, 0.72), Vector2(1.5, 0.6)],
+			# From here on after branching corals of A. Minnella's reef: slate blue, green, deep purple,
+			# cream and mint, yellow-green
+			[Color(0.40, 0.49, 0.62), Color(0.34, 0.42, 0.50), Color(0.78, 0.86, 0.94), Vector2(0.1, 1.0)],
+			[Color(0.22, 0.60, 0.32), Color(0.18, 0.50, 0.26), Color(0.66, 0.94, 0.66), Vector2(1.9, 0.5)],
+			[Color(0.33, 0.21, 0.52), Color(0.30, 0.24, 0.46), Color(0.78, 0.70, 0.92), Vector2(0.0, 0.7)],
+			[Color(0.60, 0.64, 0.45), Color(0.42, 0.58, 0.40), Color(0.88, 0.96, 0.82), Vector2(0.9, 0.9)],
+			[Color(0.62, 0.72, 0.14), Color(0.46, 0.62, 0.12), Color(0.90, 0.96, 0.50), Vector2(2.2, 0.1)],
 		],
 	},
 	{
@@ -24,6 +31,9 @@ const LOOKS: Array = [
 			[Color(0.72, 0.76, 0.42), Color(0.46, 0.46, 0.20), Color(0.94, 0.95, 0.76), Vector2(0.0, 1.0)],
 			[Color(0.80, 0.68, 0.52), Color(0.48, 0.34, 0.20), Color(0.95, 0.90, 0.80), Vector2(0.0, 0.8)],
 			[Color(0.50, 0.55, 0.78), Color(0.42, 0.36, 0.40), Color(0.86, 0.90, 0.98), Vector2(0.0, 1.3)],
+			# Magenta, lilac
+			[Color(0.76, 0.22, 0.46), Color(0.50, 0.20, 0.34), Color(0.95, 0.70, 0.84), Vector2(0.0, 0.8)],
+			[Color(0.60, 0.40, 0.64), Color(0.44, 0.32, 0.46), Color(0.90, 0.82, 0.95), Vector2(0.0, 1.0)],
 		],
 	},
 	{
@@ -33,6 +43,8 @@ const LOOKS: Array = [
 			[Color(0.34, 0.58, 0.28), Color(0.24, 0.42, 0.20), Color(0.72, 0.90, 0.60), Vector2(1.2, 0.2)],
 			[Color(0.52, 0.34, 0.60), Color(0.36, 0.42, 0.52), Color(0.80, 0.82, 0.96), Vector2(0.2, 0.7)],
 			[Color(0.60, 0.42, 0.26), Color(0.40, 0.28, 0.16), Color(0.88, 0.80, 0.66), Vector2(0.4, 0.2)],
+			# Pink
+			[Color(0.84, 0.42, 0.54), Color(0.62, 0.30, 0.40), Color(0.96, 0.80, 0.84), Vector2(0.0, 0.3)],
 		],
 	},
 	LargePolypLook.CAULASTREA,

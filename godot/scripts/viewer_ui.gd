@@ -24,6 +24,8 @@ var _clock := UiKit.label("--:--", UiKit.DIM)
 ## Where the tools to lay rocks go
 var rocks_box := VBoxContainer.new()
 var new_tank_box := VBoxContainer.new()
+## Entry of the first tank laid out after a real one (reef_core::showcase)
+const SHOWCASE := 4
 var preset_opt := OptionButton.new()
 var rock_neck_spin := UiKit.number(20.0, 0.1, "mm")
 var rebuild_btn: Button
@@ -233,6 +235,9 @@ func _add_landscape() -> void:
 	page.add_child(new_tank_box)
 	new_tank_box.add_child(UiKit.heading("Start a new tank"))
 	for text: String in ["Central bommie", "Twin islands", "Reef slope with a ledge", "One live rock"]:
+		preset_opt.add_item(text)
+	# After real tanks, which bring all that is theirs
+	for text: String in ["Euphyllia garden (120 cm)"]:
 		preset_opt.add_item(text)
 	new_tank_box.add_child(UiKit.row(["Layout", preset_opt]))
 	var tip := "Rock lobes held by necks thinner than this are cut away in a new tank.\nRaise it if a lobe seems to float."

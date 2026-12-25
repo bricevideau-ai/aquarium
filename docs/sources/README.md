@@ -20,6 +20,7 @@ What the simulation takes from published work, what it assumes, and where we hav
 | Collector urchin, sea cucumber | [urchin-and-cucumber.md](urchin-and-cucumber.md) |
 | Cleaner, fire and peppermint shrimp | [shrimps.md](shrimps.md) |
 | Firefish | [firefish.md](firefish.md) |
+| Tanks laid out after real ones | [showcase-tanks.md](showcase-tanks.md) |
 
 ## How to read these pages
 

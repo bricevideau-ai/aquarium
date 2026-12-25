@@ -40,7 +40,7 @@ func _init(controller: ReefController, most_cucumbers: int) -> void:
 		body.material_override = mat
 		body.visible = false
 		# It lies where its path is, not where the mesh is
-		body.custom_aabb = AABB(Vector3.ZERO, SectionCut.TANK_SIZE)
+		body.custom_aabb = TankFrame.ROOM
 		add_child(body)
 		_cucumbers.append(body)
 
@@ -80,7 +80,7 @@ func place_shrimps(delta: float, light_now: float) -> void:
 		fresh.mesh = _shrimp_mesh
 		fresh.material_override = ShaderMaterial.new()
 		# Its bones place it, not the node
-		fresh.custom_aabb = AABB(Vector3.ZERO, SectionCut.TANK_SIZE)
+		fresh.custom_aabb = TankFrame.ROOM
 		add_child(fresh)
 		_shrimps.append(fresh)
 	for i in _shrimps.size():

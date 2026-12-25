@@ -977,6 +977,15 @@ impl Head {
         self.fragment() + self.founder as usize / FRAGMENTS
     }
 
+    /// Number of the colour form. Steps from the fragment's own wrap round the first [`FRAGMENTS`] forms;
+    /// those after them are kept as steps past two rounds.
+    pub fn look(&self) -> usize {
+        match self.form() {
+            f if f >= 2 * FRAGMENTS => f - FRAGMENTS,
+            f => f % FRAGMENTS,
+        }
+    }
+
     pub fn area_m2(&self) -> f32 {
         self.polyps * self.traits().polyp_area_m2
     }
@@ -1292,7 +1301,7 @@ impl MatCoralState {
             let Some((_, i)) = site else {
                 break;
             };
-            self.add(species, i, k, None, config, &ground, seed);
+            self.add(species, i, k, None, traits.fragment, config, &ground, seed);
             founders += 1;
         }
         self.set_founders(species, founders);
@@ -1340,7 +1349,8 @@ impl MatCoralState {
         3.0 * free.count() as f32 / 24.0
     }
 
-    /// A new fragment, the `k`th of its species, around patch `i`, in colour form `form` or its own.
+    /// A new fragment, the `k`th of its species, around patch `i`, in colour form `form` or its own, of
+    /// `pieces` heads.
     #[allow(clippy::too_many_arguments)]
     fn add(
         &mut self,
@@ -1348,6 +1358,7 @@ impl MatCoralState {
         i: usize,
         k: usize,
         form: Option<u8>,
+        pieces: usize,
         config: &MatCoralConfig,
         ground: &Ground,
         seed: u64,
@@ -1366,7 +1377,9 @@ impl MatCoralState {
             .find(|&seed| self.heads.iter().all(|h| h.seed != seed))
             .expect("a free seed");
         let founder = form.map_or(k, |f| {
-            k + FRAGMENTS * ((f as usize + FRAGMENTS - k) % FRAGMENTS)
+            let steps = f as usize + FRAGMENTS - k;
+            let later = f as usize >= FRAGMENTS;
+            k + FRAGMENTS * if later { steps } else { steps % FRAGMENTS }
         });
         let mut h = settle(species, baked, i, founder as u8, polyps, tissue, seed);
         if traits.packs {
@@ -1375,7 +1388,7 @@ impl MatCoralState {
         self.heads.push(h);
         // The other polyps of the piece, close around the first and no two of a size
         let middle = place(baked, i);
-        for j in 1..traits.fragment as u32 {
+        for j in 1..pieces as u32 {
             let site = (0..baked.patches.len())
                 .filter(|&i| dist(place(baked, i), middle) < 3.0 * traits.spacing_m[1])
                 .filter(|&i| ground.suits(i, traits))
@@ -1438,7 +1451,9 @@ impl MatCoralState {
             }
             for h in self.heads.iter_mut().filter(|h| h.species == species) {
                 if h.fragment() > k {
-                    let on = (h.founder as usize / FRAGMENTS + 1) % FRAGMENTS;
+                    let on = h.founder as usize / FRAGMENTS + 1;
+                    let later = h.look() >= FRAGMENTS;
+                    let on = if later { on } else { on % FRAGMENTS };
                     h.founder = (h.fragment() - 1 + FRAGMENTS * on) as u8;
                 }
             }
@@ -1446,13 +1461,14 @@ impl MatCoralState {
         }
     }
 
-    /// Put a fragment on patch `i`, wherever that is.
+    /// Put a fragment of `pieces` heads on patch `i`, wherever that is.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn plant(
         &mut self,
         species: MatSpecies,
         i: usize,
         form: Option<u8>,
+        pieces: usize,
         config: &MatCoralConfig,
         baked: &BakedAquascape,
         light: &LightFieldCache,
@@ -1477,7 +1493,7 @@ impl MatCoralState {
             corals: &corals.obstacles(),
             glass,
         };
-        self.add(species, i, k, form, config, &ground, seed);
+        self.add(species, i, k, form, pieces, config, &ground, seed);
         self.set_founders(species, k + 1);
         self.refresh(baked);
     }

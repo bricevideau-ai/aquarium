@@ -58,6 +58,16 @@ pub fn revision(world: &ReefWorld) -> i64 {
     h
 }
 
+/// The look of this colony: with its thickness, and less fine if it is large.
+fn look_of(c: &Colony) -> Look {
+    let look = look(c.species).coarser(c.stout());
+    if c.traits().form == Form::Branching {
+        look.for_area(c.area_m2())
+    } else {
+        look
+    }
+}
+
 fn shape(c: &Colony) -> ColonyShape {
     let corner = |(b, n): (u32, u32)| {
         let n = &c.branches[b as usize].nodes[n as usize];
@@ -71,7 +81,7 @@ fn shape(c: &Colony) -> ColonyShape {
     };
     let cups = if tubes { coral_tubes::rims(c) } else { vec![] };
     ColonyShape {
-        look: *look(c.species),
+        look: look_of(c),
         cups,
         covered: c.alive,
         sheet: c.sheet.tris.iter().map(|t| t.map(corner)).collect(),
@@ -229,6 +239,7 @@ pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
         .collect();
     for c in &world.corals.colonies {
         let look = look(c.species);
+        let calice = look_of(c).calice;
         let details = details.entry(c.species as usize).or_insert_with(|| {
             [0, 1, 2].map(|detail| {
                 let mut mesh = ArrayMesh::new_gd();
@@ -257,7 +268,7 @@ pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
             for heads in blocks.values() {
                 let each: VarArray = details
                     .iter()
-                    .map(|mesh| polyps(heads, look.calice, mesh).to_variant())
+                    .map(|mesh| polyps(heads, calice, mesh).to_variant())
                     .collect();
                 list.push(&each.to_variant());
             }

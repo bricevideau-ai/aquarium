@@ -116,7 +116,7 @@ fn corals(w: &ReefWorld) -> Vec<Coral> {
         (CoralId::Stony(c.seed), c.anchor, c.normal, r, c.form as i64)
     });
     let mats = w.mat_corals.heads.iter().map(|h| {
-        let form = (h.form() % 8) as i64;
+        let form = (h.look()) as i64;
         (CoralId::Mat(h.seed), h.anchor, h.normal, h.crown_m(), form)
     });
     stony.chain(mats).collect()

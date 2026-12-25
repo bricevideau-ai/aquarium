@@ -1,0 +1,71 @@
+//! Tanks laid out after real ones: every coral takes, as large as asked, and the water stays put.
+
+use reef_core::coral::Colony;
+use reef_core::showcase::{Grown, SHOWCASES};
+use reef_core::{FlowSolveOptions, HeldWater, LightSolveOptions, ReefWorld, TankConfig};
+
+fn build(config: TankConfig) -> ReefWorld {
+    ReefWorld::build(
+        config,
+        FlowSolveOptions {
+            coarse_steps: 200,
+            warmup_steps: 60,
+            average_steps: 20,
+            ..Default::default()
+        },
+        LightSolveOptions {
+            direct_samples: 8,
+            bounce_samples: 8,
+            volume_samples: 4,
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn every_coral_of_a_showcase_grows_to_its_size() {
+    for tank in &SHOWCASES {
+        let world = build((tank.config)());
+        let mut colonies = world.corals.colonies.iter();
+        for coral in tank.corals {
+            let Grown::Colony(high, wide, _) = coral.size else {
+                continue;
+            };
+            let c: &Colony = colonies.next().expect("one colony for each");
+            let [h, w] = c.size_m();
+            let part = (100.0 * h / high).max(100.0 * w / wide);
+            assert!(part > 0.6, "{coral:?} is {h} m high and {w} m wide");
+            let off = ((c.anchor[0] - 0.01 * coral.at_cm[0]).powi(2)
+                + (c.anchor[2] - 0.01 * coral.at_cm[2]).powi(2))
+            .sqrt();
+            assert!(off < 0.05, "{coral:?} stands {off} m from its place");
+        }
+        assert!(colonies.next().is_none());
+        assert!(!world.mat_corals.heads.is_empty());
+    }
+}
+
+#[test]
+fn held_water_stays_at_its_targets() {
+    let held = HeldWater {
+        alk_dkh: 7.5,
+        ca_mg_l: 410.0,
+        mg_mg_l: 1325.0,
+        no3_mg_l: 0.75,
+        po4_mg_l: 0.04,
+    };
+    let mut world = build(TankConfig {
+        held_water: Some(held),
+        ..Default::default()
+    });
+    let t = world.step_days(2.0).chem;
+    for (is, target) in [
+        (t.ta_dkh, held.alk_dkh),
+        (t.ca_mg_l, held.ca_mg_l),
+        (t.no3_mg_l, held.no3_mg_l),
+        (t.po4_mg_l, held.po4_mg_l),
+    ] {
+        assert!((is / target - 1.0).abs() < 0.02, "{is} instead of {target}");
+    }
+    assert!(world.dosed_mol.iter().any(|&mol| mol != 0.0));
+}

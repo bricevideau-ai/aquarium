@@ -4,7 +4,7 @@
 use reef_kernels::PatchMaterial;
 use reef_procgen::leather;
 
-use crate::coral::{StonySpecies, MAX_COLONIES};
+use crate::coral::{Size, StonySpecies, MAX_COLONIES};
 use crate::current::{speed_at, CurrentTaste};
 use crate::mat_coral::{speed_over, Form, MatSpecies};
 use crate::stock::Kind;
@@ -281,11 +281,12 @@ impl ReefWorld {
         let seed = self.config.aquascape.seed;
         match kind {
             Kind::Stony(species) => {
-                let size = self.config.corals.fragment_m;
+                let size = Size::fragment(self.config.corals.fragment_m);
                 self.corals
                     .plant(species, i, Some(form), size, &self.baked, seed);
+                self.corals.refresh(&self.baked);
             }
-            Kind::Mat(species) => self.plant_mat(species, i, form),
+            Kind::Mat(species) => self.plant_mat(species, i, form, species.traits().fragment),
             _ => return false,
         }
         self.corals_rearranged();

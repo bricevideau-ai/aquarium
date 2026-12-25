@@ -269,7 +269,7 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
     d.set("anchor", anchor);
     d.set("stem", vec3(h.axis()) * (h.stalk_m() + h.rise_m()));
     d.set("disc", h.crown_m());
-    d.set("form", h.form() as i64);
+    d.set("form", h.look() as i64);
     d.set("health", Vector2::new(h.symbionts, h.open));
     d
 }

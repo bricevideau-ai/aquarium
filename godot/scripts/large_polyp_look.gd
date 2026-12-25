@@ -45,6 +45,18 @@ const TORCH := {
 		# Grey-blue, white tips
 		[Color(0.28, 0.32, 0.37), Color(0.90, 0.89, 0.86), Color(0.23, 0.23, 0.17),
 			Vector3(0.0, 0.05, 0.08), Vector3(0.0, 0.04, 0.04), Vector3(0.14, 0.40, 0.50), 0.0, 0.0],
+		# From here on after corals of A. Minnella's reef. Rose, pale green tips
+		[Color(0.54, 0.22, 0.38), Color(0.70, 0.84, 0.56), Color(0.32, 0.16, 0.22),
+			Vector3(0.26, 0.05, 0.18), Vector3(0.05, 0.05, 0.04), Vector3(0.20, 0.55, 0.20), 0.0, 0.0],
+		# Violet-grey, white tips
+		[Color(0.36, 0.27, 0.48), Color(0.86, 0.82, 0.95), Color(0.24, 0.20, 0.28),
+			Vector3(0.06, 0.03, 0.16), Vector3(0.02, 0.02, 0.06), Vector3(0.30, 0.30, 0.50), 0.0, 0.0],
+		# Red
+		[Color(0.58, 0.07, 0.09), Color(0.80, 0.18, 0.20), Color(0.36, 0.06, 0.08),
+			Vector3(0.40, 0.02, 0.03), Vector3(0.12, 0.01, 0.01), Vector3(0.55, 0.06, 0.08), 0.0, 0.0],
+		# Green to the tips
+		[Color(0.18, 0.54, 0.20), Color(0.46, 0.92, 0.38), Color(0.22, 0.36, 0.14),
+			Vector3(0.03, 0.62, 0.12), Vector3(0.02, 0.22, 0.04), Vector3(0.10, 0.90, 0.20), 0.0, 0.0],
 	],
 }
 const HAMMER := {
@@ -58,6 +70,12 @@ const HAMMER := {
 			Vector3(0.12, 0.16, 0.02), Vector3(0.03, 0.08, 0.01), Vector3(0.55, 0.60, 0.05), 0.0, 0.0],
 		[Color(0.32, 0.23, 0.32), Color(0.43, 0.78, 0.45), Color(0.23, 0.17, 0.17),
 			Vector3(0.03, 0.03, 0.07), Vector3(0.0, 0.05, 0.02), Vector3(0.02, 0.75, 0.30), 0.0, 0.0],
+		# Yellow-green, violet tips
+		[Color(0.50, 0.62, 0.16), Color(0.66, 0.50, 0.78), Color(0.32, 0.36, 0.10),
+			Vector3(0.22, 0.55, 0.04), Vector3(0.06, 0.14, 0.02), Vector3(0.24, 0.20, 0.46), 0.0, 0.0],
+		# Olive, sand-coloured tips
+		[Color(0.26, 0.38, 0.22), Color(0.82, 0.70, 0.50), Color(0.22, 0.28, 0.14),
+			Vector3(0.02, 0.20, 0.08), Vector3(0.01, 0.08, 0.02), Vector3(0.24, 0.26, 0.10), 0.0, 0.0],
 	],
 }
 const FROGSPAWN := {
@@ -71,12 +89,27 @@ const FROGSPAWN := {
 			Vector3(0.02, 0.05, 0.02), Vector3(0.01, 0.05, 0.01), Vector3(0.18, 0.44, 0.30), 0.0, 0.0],
 		[Color(0.30, 0.28, 0.39), Color(0.48, 0.83, 0.70), Color(0.23, 0.21, 0.21),
 			Vector3(0.02, 0.06, 0.12), Vector3(0.0, 0.05, 0.04), Vector3(0.02, 0.60, 0.42), 0.0, 0.0],
+		# From here on after corals of A. Minnella's reef. Green to the tips
+		[Color(0.22, 0.38, 0.22), Color(0.36, 0.90, 0.42), Color(0.20, 0.26, 0.14),
+			Vector3(0.02, 0.30, 0.08), Vector3(0.01, 0.12, 0.03), Vector3(0.04, 1.00, 0.24), 0.0, 0.0],
+		# Rose
+		[Color(0.46, 0.22, 0.33), Color(0.84, 0.58, 0.72), Color(0.28, 0.16, 0.20),
+			Vector3(0.14, 0.03, 0.10), Vector3(0.04, 0.02, 0.03), Vector3(0.44, 0.18, 0.34), 0.0, 0.0],
+		# Rust, cream-pink tips
+		[Color(0.46, 0.16, 0.09), Color(0.93, 0.72, 0.64), Color(0.28, 0.12, 0.08),
+			Vector3(0.16, 0.03, 0.01), Vector3(0.05, 0.02, 0.01), Vector3(0.50, 0.30, 0.22), 0.0, 0.0],
+		# Lilac-grey
+		[Color(0.40, 0.31, 0.42), Color(0.84, 0.76, 0.88), Color(0.26, 0.21, 0.26),
+			Vector3(0.05, 0.03, 0.09), Vector3(0.02, 0.02, 0.04), Vector3(0.36, 0.28, 0.44), 0.0, 0.0],
 	],
 }
 # From coarse to fine (m from the camera)
 const RANGES: Array = [[1.1, 0.0], [0.40, 1.1], [0.0, 0.40]]
 
 static var _meshes: Dictionary = {}
+
+static func forget_meshes() -> void:
+	_meshes.clear()
 
 static func material(kind: Dictionary, form: int) -> ShaderMaterial:
 	var look: Array = kind["forms"][form % kind["forms"].size()]

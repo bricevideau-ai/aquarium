@@ -13,7 +13,7 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
-use reef_kernels::chem::PoreReactionParams;
+use reef_kernels::chem::{PoreReactionParams, N_SPECIES};
 use reef_procgen::{bake_aquascape, AquascapeField};
 use serde::{Deserialize, Serialize};
 
@@ -291,6 +291,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         sand,
         sim_time_s: ck.sim_time_s,
         start_hour_of_day: ck.start_hour_of_day,
+        dosed_mol: [0.0; N_SPECIES],
     })
 }
 

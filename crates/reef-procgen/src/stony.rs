@@ -46,7 +46,35 @@ pub struct Look {
     spokes: bool,
 }
 
+/// Living surface up to which a colony is drawn in full (m^2).
+const FULL_DETAIL_M2: f32 = 0.025;
+
 impl Look {
+    /// The same on branches `by` times as thick: its polyps, too, are larger and further apart.
+    pub fn coarser(self, by: f32) -> Self {
+        Self {
+            cell: self.cell * by,
+            melt: self.melt * by,
+            lumps: self.lumps * by,
+            polyp_gap: self.polyp_gap * by,
+            calice: self.calice * by,
+            tip_zone: self.tip_zone * by,
+            ..self
+        }
+    }
+
+    /// The same with fewer triangles and polyps, for a colony of living surface `area_m2`: one as large as a
+    /// football would have hundreds of thousands. Those up to the size of a fist are drawn in full.
+    pub fn for_area(self, area_m2: f32) -> Self {
+        let by = (area_m2 / FULL_DETAIL_M2).sqrt().clamp(1.0, 1.8);
+        Self {
+            cell: self.cell * by,
+            polyp_gap: self.polyp_gap * by.min(1.5),
+            calice: self.calice * by.min(1.5).sqrt(),
+            ..self
+        }
+    }
+
     /// A soft body without polyps of its own ([`crate::leather`]).
     pub(crate) const fn flesh(cell: f32, melt: f32, lumps: f32) -> Self {
         Self {

@@ -5,6 +5,7 @@
 use godot::classes::{INode, Node};
 use godot::prelude::*;
 
+use reef_core::showcase::SHOWCASES;
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
 use reef_core::{GlassAlgaePolicy, PanePolicy, TankConfig, READY_LAMPS};
 use reef_procgen::arrange::Arrangement;
@@ -84,7 +85,8 @@ impl ReefController {
     /// Start baking a procedural Jaubert reef tank and solving Phase 1 flow/Darcy/light + Phase 2
     /// initial state on the simulation thread. `poll_sim` returns `"built"` when it is ready.
     /// `rock_attachment_mm` holds the thin-neck cutoffs of `reef_procgen::RockAttachment`:
-    /// (simulated neck, drawn neck, full pit depth). The last preset is a single live rock;
+    /// (simulated neck, drawn neck, full pit depth). The fourth preset is a single live rock, and after
+    /// it come the tanks of `showcases`, which bring all that is theirs;
     /// `with_draft` takes the rocks of the draft (see `draft_begin`) and the corals that come with them.
     #[func]
     fn build_tank(
@@ -120,7 +122,13 @@ impl ReefController {
             cfg.aquascape.max_sand_coverage = 1.0;
         }
         cfg.set_total_flow_lph(flow_lph.clamp(0.0, 3000.0));
-        if clean_all_glass {
+        let showcase = usize::try_from(preset_idx - rockdraft::SINGLE_ROCK - 1).ok();
+        if let Some(s) = showcase
+            .and_then(|k| SHOWCASES.get(k))
+            .filter(|_| !with_draft)
+        {
+            cfg = (s.config)();
+        } else if clean_all_glass {
             cfg.glass_algae_policy = GlassAlgaePolicy {
                 front: PanePolicy::Cleaned,
                 back: PanePolicy::Cleaned,
@@ -138,6 +146,32 @@ impl ReefController {
             riders,
         });
         GString::from("Building tank (baking rock, solving flow and light)...")
+    }
+
+    /// Names, as on the command line, of the tanks laid out after real ones.
+    #[func]
+    fn showcases(&self) -> PackedStringArray {
+        SHOWCASES.iter().map(|s| GString::from(s.arg)).collect()
+    }
+
+    /// What the scene around the water has to fit: `size` and `water_y` of the tank (m), `lamp_center`
+    /// and `lamp_size` (x, z) of its lamp, and whether there is a `bright_back` behind it.
+    #[func]
+    fn tank_frame(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let Some(world) = self.sim.view.as_ref() else {
+            return d;
+        };
+        let (t, lamp) = (&world.config.dimensions, &world.config.light);
+        d.set("size", Vector3::new(t.length_x, t.height_y, t.depth_z));
+        d.set("water_y", t.water_surface_y);
+        procvis::SEEN_FROM_AFAR.store(t.length_x > 0.9, std::sync::atomic::Ordering::Relaxed);
+        let [x, z] = lamp.center_xz;
+        d.set("lamp_center", Vector3::new(x, lamp.mount_y_m, z));
+        let [wide, deep] = lamp.panel_size_xz;
+        d.set("lamp_size", Vector2::new(wide, deep));
+        d.set("bright_back", world.config.showcase.is_some());
+        d
     }
 
     /// Re-solve only LBM flow and 3D Darcy sand percolation for a new pump flow rate without
@@ -355,7 +389,10 @@ impl ReefController {
         d.set("scrape_back_glass_days", cfg.scrape_back_glass_days);
         d.set("stock", &self.stock_counts());
         d.set("flow_lph", cfg.total_flow_lph());
+        let named = |s: &reef_core::showcase::Showcase| Some(s.arg) == cfg.showcase.as_deref();
+        let showcase = SHOWCASES.iter().position(named);
         let preset = match cfg.aquascape.preset {
+            _ if showcase.is_some() => rockdraft::SINGLE_ROCK + 1 + showcase.unwrap_or(0) as i32,
             _ if cfg.aquascape.pieces.len() == 1 => rockdraft::SINGLE_ROCK,
             AquascapePreset::TwinIslandCanyon => 1,
             AquascapePreset::ReefSlopeLedge => 2,

@@ -42,6 +42,8 @@ var _sim_since_mesh_refresh_s: float = 0.0
 var _current_light_m: float = 1.0
 # The simulation runs on a background thread (ReefController). These track what was asked of it.
 var _tank_ready: bool = false
+# The panel follows the tank being built, instead of the tank the panel
+var _syncs_after_build := false
 var _inflight_sim_s: float = 0.0
 var _long_job_label: String = ""
 var _noted := ""
@@ -90,8 +92,12 @@ var _plant_sway := PlantSway.new()
 var _plant_revision: int = 0
 var _light: ReefLight
 var _fog: FogVolume
+var _frame: TankFrame
+# The view was given on the command line
+var _view_asked := false
 
 func _ready() -> void:
+	_frame = TankFrame.new($TankRoot)
 	_stock = TankStock.new(controller)
 	_stock.changed.connect(_on_stock_changed)
 	_ui = ViewerUi.new()
@@ -101,7 +107,7 @@ func _ready() -> void:
 	_light = ReefLight.new(sun_light, reef_spot_light, $FillLight,
 		led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D, $WorldEnvironment.environment,
 		controller.ready_lamps()[0]["flux"])
-	_fog = ReefLight.make_haze(water_surface_instance.position.y)
+	_fog = ReefLight.make_haze()
 	$TankRoot.add_child(_fog)
 	_setup_materials()
 	_setup_particles_multimesh()
@@ -226,6 +232,13 @@ func _parse_cmdline_args() -> void:
 					var c := args[i + 1].split(",")
 					_cut.set_cut(c[0], float(c[1]) if c.size() > 1 else -1.0)
 					i += 1
+			"--tank":
+				# One laid out after a real tank: euphyllia-garden
+				if i + 1 < args.size():
+					var k := controller.showcases().find(args[i + 1])
+					if k >= 0:
+						_ui.preset_opt.select(ViewerUi.SHOWCASE + k)
+					i += 1
 			"--preset":
 				if i + 1 < args.size():
 					_ui.preset_opt.select(int(args[i + 1]))
@@ -255,15 +268,23 @@ func _parse_cmdline_args() -> void:
 				hud_root.visible = false
 			"--closeup":
 				orbit_camera.set_view(Vector3(0.28, 0.14, 0.24), 0.34, 0.16, 0.28)
+				_view_asked = true
 			"--view":
 				# --view tx,ty,tz,distance,yaw,pitch (orbit camera, metres / radians)
 				if i + 1 < args.size():
 					var v := args[i + 1].split_floats(",")
 					if v.size() == 6:
 						orbit_camera.set_view(Vector3(v[0], v[1], v[2]), v[3], v[4], v[5])
+						_view_asked = true
+					i += 1
+			"--fov":
+				# Angle of view from top to bottom (degrees); a small one from afar is a tele lens
+				if i + 1 < args.size():
+					orbit_camera.fov = float(args[i + 1])
 					i += 1
 			"--closeup-cutaway":
 				orbit_camera.set_view(Vector3(0.30, 0.08, 0.38), 0.24, 0.08, 0.14)
+				_view_asked = true
 			"--flow-refine":
 				# Live GPU flow lattice: 1 = 1 cm (simulation grid), 2 = 5 mm
 				if i + 1 < args.size():
@@ -382,7 +403,7 @@ func _setup_materials() -> void:
 	_plant_instance.name = "Sargassum"
 	_plant_instance.material_override = _plant_mat
 	# It bends away from the mesh's own bounds
-	_plant_instance.custom_aabb = AABB(Vector3.ZERO, SectionCut.TANK_SIZE)
+	_plant_instance.custom_aabb = TankFrame.ROOM
 	$TankRoot.add_child(_plant_instance)
 
 func _setup_particles_multimesh() -> void:
@@ -562,6 +583,10 @@ func _rebuild_tank(with_draft := false) -> void:
 		_rock_attachment_mm,
 		with_draft
 	)
+	if _ui.preset_opt.selected >= ViewerUi.SHOWCASE and not with_draft:
+		# It comes with its corals, its food and its lamps
+		_syncs_after_build = true
+		return
 	# Queued behind the build, so they apply to the new tank
 	controller.set_daily_feed_grams(float(_ui.feed_slider.value))
 	controller.set_daily_nori_grams(_ui.nori_spin.value)
@@ -575,6 +600,18 @@ func _rebuild_tank(with_draft := false) -> void:
 
 func _on_tank_ready() -> void:
 	_tank_ready = true
+	var frame: Dictionary = controller.tank_frame()
+	_reef_shader_mat.set_shader_parameter("bright_back", 1.0 if frame.get("bright_back", false) else 0.0)
+	if _frame.fit(frame):
+		_cut.apply()
+		_light.reach(TankFrame.wider())
+		# There is more water to look through, and more light on it; the reef should stay as clear
+		(_fog.material as FogMaterial).density = ReefLight.HAZE / pow(maxf(TankFrame.wider(), 1.0), 2.0)
+		if not _view_asked:
+			orbit_camera.show_tank()
+	# In a wide tank the camera stands too far off to see the shadows of single grains
+	sand_pebbles_multimesh.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if TankFrame.wider() <= 1.5
+		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	_plant_sway.set_rock(controller.rock_distance_grid())
 	_plant_revision = -1
 	_ui.summary.text = controller.get_summary()
@@ -639,6 +676,9 @@ func _start_water_motion() -> void:
 	if refine <= 0:
 		var adapter := RenderingServer.get_video_adapter_name().to_lower()
 		refine = 1 if adapter.contains("llvmpipe") or adapter.contains("lavapipe") else 2
+		if TankFrame.wider() > 1.5:
+			# The finer lattice would have too many cells to keep up with the clock
+			refine = 1
 	_water.refine = refine
 	if not _water.start(controller.live_flow_setup(refine)):
 		return
@@ -669,22 +709,22 @@ func _setup_marine_snow() -> void:
 		_snow.preprocess = 30.0
 		_snow.randomness = 1.0
 		_snow.local_coords = false
-		_snow.visibility_aabb = AABB(Vector3(-0.05, -0.05, -0.05), Vector3(0.7, 0.5, 0.5))
 		var pm := ShaderMaterial.new()
 		pm.shader = load("res://shaders/marine_snow.gdshader")
 		_snow.process_material = pm
 		_snow.draw_pass_1 = particles_multimesh.multimesh.mesh
 		$TankRoot.add_child(_snow)
 		_ui.particles_toggle.toggled.connect(func(b): _snow.visible = b)
+	_snow.visibility_aabb = TankFrame.ROOM.grow(0.05)
 	_snow.visible = _ui.particles_toggle.button_pressed
 	_snow.restart()
 	particles_multimesh.visible = false
 
 func _make_water_surface_mesh() -> PlaneMesh:
 	var m := PlaneMesh.new()
-	m.size = Vector2(0.596, 0.396)
-	m.subdivide_width = 298
-	m.subdivide_depth = 198
+	m.size = Vector2(TankFrame.size.x - 0.004, TankFrame.size.z - 0.004)
+	m.subdivide_width = roundi(500.0 * m.size.x)
+	m.subdivide_depth = roundi(500.0 * m.size.y)
 	return m
 
 ## Sync the HUD controls to a tank loaded from a checkpoint without re-triggering their handlers.
@@ -727,6 +767,9 @@ func _poll_sim() -> void:
 			"built":
 				_long_job_label = ""
 				_rock_tool.finish()
+				if _syncs_after_build:
+					_syncs_after_build = false
+					_sync_controls_to_tank()
 				_on_tank_ready()
 			"rearranged":
 				_long_job_label = ""

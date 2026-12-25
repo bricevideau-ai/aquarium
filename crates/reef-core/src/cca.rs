@@ -133,6 +133,27 @@ impl CcaState {
         self.n_patches = fresh.n_patches;
     }
 
+    /// Rock that has been in the tank for years: each stone wears the coralline that likes its light.
+    pub(crate) fn overgrow(&mut self, baked: &BakedAquascape, light: &LightFieldCache, seed: u64) {
+        let n = self.n_patches;
+        for i in 0..n {
+            if PatchMaterial::from_u8(baked.patches.material[i]) != PatchMaterial::LiveRock {
+                continue;
+            }
+            let pur = light.peak_patch_par[i].max(1.0);
+            let suits = |m: usize| (-(pur / MORPH_SPECS[m].opt_pur).ln().powi(2)).exp();
+            let sum: f32 = (0..N_CCA_MORPHS).map(suits).sum();
+            let h = hash_u32((i as u32).wrapping_mul(1_664_525) ^ (seed as u32));
+            let all = 0.70 + 0.20 * (h & 0xff) as f32 / 255.0;
+            for m in 0..N_CCA_MORPHS {
+                self.cover[m * n + i] = all * suits(m) / sum.max(1e-6);
+            }
+            self.total_cover[i] = all;
+            self.thickness_mm[i] = 1.0;
+            self.health[i] = 1.0;
+        }
+    }
+
     /// Initialize with realistic tiny dormant live-rock CCA inocula matched to local PAR niches.
     pub fn new(baked: &BakedAquascape, light: &LightFieldCache, seed: u64) -> Self {
         let n = baked.patches.len();
