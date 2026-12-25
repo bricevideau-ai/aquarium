@@ -10,7 +10,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
 use reef_core::stock::STOCK;
 use reef_core::{
-    FlowSolveOptions, LightFixtureConfig, LightSolveOptions, ReefWorld, TankConfig, WaterLevelMode,
+    lamp_from_text, FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig, WaterLevelMode,
     WorldTelemetry,
 };
 use reef_procgen::{AquascapeConfig, AquascapePreset, RockAttachment};
@@ -156,22 +156,12 @@ struct StockArgs {
     /// Scrape the back glass clean every so many days (0 = never); with `--resume`, left as it is unless given.
     #[arg(long)]
     scrape_glass: Option<f32>,
-    /// Strength of the lamp's violet, royal blue, cyan, green-yellow and red, in percent of the usual lamp; with `--resume`, left as it is unless given.
-    #[arg(long, value_parser = five_numbers, value_name = "V,B,C,G,R")]
+    /// Lamp: reef-led (the usual one), sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red light in µmol/s; with `--resume`, left as it is unless given.
+    #[arg(long, value_parser = lamp_from_text, value_name = "LAMP")]
     lamp: Option<[f32; 5]>,
     /// Mix colour forms on each fragment of *Zoanthus* put in.
     #[arg(long)]
     zoanthus_mixed: bool,
-}
-
-fn five_numbers(text: &str) -> Result<[f32; 5], String> {
-    let numbers: Vec<f32> = text
-        .split(',')
-        .map(|t| t.trim().parse().map_err(|e| format!("{t:?}: {e}")))
-        .collect::<Result<_, _>>()?;
-    numbers
-        .try_into()
-        .map_err(|_| "five numbers, separated by commas, are needed".to_string())
 }
 
 /// How many of each entry of [`STOCK`] the command line asked for; what is not given stays as it is.
@@ -254,11 +244,7 @@ fn run_simulation(
     if let Some(days) = stock.scrape_glass {
         world.config.scrape_back_glass_days = days.max(0.0);
     }
-    if let Some(percent) = stock.lamp {
-        let mut flux = LightFixtureConfig::default().peak_flux_umol_s;
-        for (f, p) in flux.iter_mut().zip(percent) {
-            *f *= p.max(0.0) / 100.0;
-        }
+    if let Some(flux) = stock.lamp {
         world.set_lamp_spectrum(flux);
     }
     world.config.mat_corals.zoanthus_mixed |= stock.zoanthus_mixed;

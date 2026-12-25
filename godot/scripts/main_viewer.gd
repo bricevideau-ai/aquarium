@@ -116,7 +116,7 @@ func _ready() -> void:
 	_stock = StockPanel.new(controller, [trochus_spin, cerith_spin] as Array[SpinBox], _on_stock_changed)
 	_light = ReefLight.new(sun_light, reef_spot_light, $FillLight,
 		led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D, $WorldEnvironment.environment,
-		controller.usual_lamp_spectrum())
+		controller.ready_lamps()[0]["flux"])
 	_fog = ReefLight.make_haze(water_surface_instance.position.y)
 	$TankRoot.add_child(_fog)
 	_setup_materials()
@@ -281,7 +281,7 @@ func _parse_cmdline_args() -> void:
 					i += 1
 				_lamps.set_uv_share(share)
 			"--lamp":
-				# Strength of violet, royal blue, cyan, green-yellow and red, percent of the usual lamp
+				# reef-led, sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red (µmol/s)
 				if i + 1 < args.size():
 					_lamps.ask(args[i + 1])
 					i += 1

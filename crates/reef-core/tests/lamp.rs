@@ -1,6 +1,8 @@
 //! Changing the lamp's spectrum in a running tank gives the light that a tank built with it has.
 
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+use reef_core::{
+    lamp_from_text, FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig, READY_LAMPS,
+};
 
 fn build(flux: Option<[f32; 5]>) -> ReefWorld {
     let mut config = TankConfig::default();
@@ -58,4 +60,19 @@ fn a_new_spectrum_gives_the_light_of_a_tank_built_with_it() {
     assert!(worst_difference(&w.light.peak_patch_band, &before.peak_patch_band) < 1e-3);
     assert!(worst_difference(&w.light.bulk_peak_par, &before.bulk_peak_par) < 1e-3);
     assert!((w.config.light.radiant_heat_w_at_peak - usual.radiant_heat_w_at_peak).abs() < 1e-3);
+}
+
+#[test]
+fn the_ready_lamps_differ_only_in_colour() {
+    let usual = TankConfig::default().light.peak_flux_umol_s;
+    assert_eq!(READY_LAMPS[0].flux_umol_s, usual);
+    for lamp in &READY_LAMPS {
+        let sum: f32 = lamp.flux_umol_s.iter().sum();
+        assert!((sum - 61.0).abs() < 0.11, "{}: {sum}", lamp.name);
+        assert_eq!(lamp_from_text(lamp.arg), Ok(lamp.flux_umol_s));
+    }
+    assert_eq!(lamp_from_text("1, 2,3,4,5"), Ok([1.0, 2.0, 3.0, 4.0, 5.0]));
+    for wrong in ["moon", "1,2,3", "1,2,3,4,-5", "1,2,3,4,5,6"] {
+        assert!(lamp_from_text(wrong).is_err(), "{wrong}");
+    }
 }

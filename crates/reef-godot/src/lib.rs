@@ -7,8 +7,7 @@ use godot::prelude::*;
 
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
 use reef_core::{
-    FlowSolveOptions, GlassAlgaePolicy, LightFixtureConfig, LightSolveOptions, PanePolicy,
-    TankConfig,
+    FlowSolveOptions, GlassAlgaePolicy, LightSolveOptions, PanePolicy, TankConfig, READY_LAMPS,
 };
 use reef_procgen::{AquascapePreset, RockAttachment};
 use reef_vis::export_vtk_bundle;
@@ -169,32 +168,38 @@ impl ReefController {
         self.sim.tweak(Tweak::ScrapeBackGlassDays(days));
     }
 
-    /// Light the usual lamp gives off at midday per band, violet to red (µmol/s).
+    /// Lamps ready to choose, the usual one first: `name`, `arg` and `flux` per band, violet to red
+    /// (µmol/s at midday).
     #[func]
-    fn usual_lamp_spectrum(&self) -> PackedFloat32Array {
-        PackedFloat32Array::from(LightFixtureConfig::default().peak_flux_umol_s)
+    fn ready_lamps(&self) -> VarArray {
+        READY_LAMPS
+            .iter()
+            .map(|l| {
+                let mut d = VarDictionary::new();
+                d.set("name", l.name);
+                d.set("arg", l.arg);
+                d.set("flux", &PackedFloat32Array::from(l.flux_umol_s));
+                d.to_variant()
+            })
+            .collect()
     }
 
-    /// Strength of each band of this tank's lamp against the usual one.
+    /// Light this tank's lamp gives off at midday per band (µmol/s).
     #[func]
     fn lamp_spectrum(&self) -> PackedFloat32Array {
-        let usual = LightFixtureConfig::default().peak_flux_umol_s;
-        let now = self
-            .sim
-            .view
-            .as_ref()
-            .map_or(usual, |w| w.config.light.peak_flux_umol_s);
-        PackedFloat32Array::from(std::array::from_fn::<f32, 5, _>(|b| now[b] / usual[b]))
+        let flux = match self.sim.view.as_ref() {
+            Some(world) => world.config.light.peak_flux_umol_s,
+            None => READY_LAMPS[0].flux_umol_s,
+        };
+        PackedFloat32Array::from(flux)
     }
 
-    /// Set the strength of each band of the daytime lamp against the usual one.
+    /// Set the light the lamp gives off at midday per band (µmol/s).
     #[func]
-    fn set_lamp_spectrum(&mut self, strengths: PackedFloat32Array) {
-        let mut flux = LightFixtureConfig::default().peak_flux_umol_s;
-        for (f, s) in flux.iter_mut().zip(strengths.as_slice()) {
-            *f *= s.max(0.0);
+    fn set_lamp_spectrum(&mut self, flux: PackedFloat32Array) {
+        if let Ok(flux) = <[f32; 5]>::try_from(flux.as_slice()) {
+            self.sim.tweak(Tweak::LampSpectrum(flux));
         }
-        self.sim.tweak(Tweak::LampSpectrum(flux));
     }
 
     /// Live-update daily dry reef feeding rate (`g/day`) without resetting simulation state.

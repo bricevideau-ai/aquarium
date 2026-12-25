@@ -18,6 +18,8 @@ const BAND_SEEN: Array[Vector3] = [
 	Vector3(0.45, 1.00, 0.05), Vector3(0.90, 0.12, 0.01)]
 ## How well each band makes proteins and chlorophyll glow; they are excited at 405-488 nm.
 const BAND_EXCITES: Array[float] = [1.0, 1.0, 0.5, 0.0, 0.0]
+## How much of a change of colour is seen: eyes and cameras get used to part of it.
+const COLOUR_KEPT: float = 0.6
 const FLUOR_DAY: float = 0.12
 const FLUOR_UV: float = 6.0
 var _sun: DirectionalLight3D
@@ -80,7 +82,7 @@ static func make_haze(water_y: float) -> FogVolume:
 	return fog
 
 ## `lm`: light relative to midday; `uv_share`: how much of the light after dark is the UV lamp's, 0 to
-## 1; `spectrum`: strength of each band of the daytime lamp against the usual one.
+## 1; `spectrum`: light of the daytime lamp per band, violet to red (µmol/s).
 func shine(lm: float, uv_share: float, spectrum: PackedFloat32Array) -> void:
 	# Smooth dusk/night tint transition on overhead LED panel & directional light
 	var day := clampf((lm - NIGHT) / (1.0 - NIGHT), 0.0, 1.0)
@@ -114,15 +116,22 @@ func _tint(spectrum: PackedFloat32Array) -> Vector3:
 	var usual := Vector3.ZERO
 	for b in BAND_SEEN.size():
 		usual += BAND_SEEN[b] * _usual_flux[b]
-		now += BAND_SEEN[b] * _usual_flux[b] * spectrum[b]
-	return now / usual
+		now += BAND_SEEN[b] * spectrum[b]
+	var raw := now / usual
+	var bright := raw.dot(Vector3(0.21, 0.72, 0.07))
+	if bright <= 0.0:
+		return raw
+	var kept := Vector3.ZERO
+	for c in 3:
+		kept[c] = pow(raw[c] / bright, COLOUR_KEPT)
+	return kept * bright / kept.dot(Vector3(0.21, 0.72, 0.07))
 
 func _excitation(spectrum: PackedFloat32Array) -> float:
 	var now := 0.0
 	var usual := 0.0
 	for b in BAND_EXCITES.size():
 		usual += BAND_EXCITES[b] * _usual_flux[b]
-		now += BAND_EXCITES[b] * _usual_flux[b] * spectrum[b]
+		now += BAND_EXCITES[b] * spectrum[b]
 	return now / usual
 
 ## Give a lamp the linear colour and strength `light`.
