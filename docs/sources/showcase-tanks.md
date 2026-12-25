@@ -28,6 +28,8 @@ The model has no space for a bed that lies on the glass, so 3 mm of water stay u
 
 `held_water` in the tank's config puts the water back to its target at every step, as a dosing pump, a skimmer and an algae filter do together without a fault. Carbonate goes in as bicarbonate; what bacteria, animals and corals add or take is made up for. pH, oxygen and temperature are free. Sugars and the like (DOC) are kept from rising, as a skimmer does. How much was put in since the tank was built or loaded is counted (`ReefWorld::dosed_mol`).
 
+While the pumps take turns, each new solution of the flow covers whole turns, so setting up this tank takes some minutes.
+
 Such a tank cannot show what the sand or the corals do to the water. For that there are the others.
 
 ### The *Euphyllia* touch
