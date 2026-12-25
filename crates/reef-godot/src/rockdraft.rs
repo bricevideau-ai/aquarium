@@ -13,7 +13,8 @@ use reef_core::planting::CoralId;
 use reef_core::rockwork::Rider;
 use reef_core::stock::STOCK;
 use reef_core::worker::Job;
-use reef_core::ReefWorld;
+use reef_core::{ReefWorld, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE};
+use reef_kernels::PatchMaterial;
 use reef_procgen::arrange::{rock_mesh, Arrangement, Fault};
 use reef_procgen::{AquascapeField, RockArchetype, RockPiece};
 
@@ -222,12 +223,27 @@ impl ReefController {
         let mut set = |k: ArrayType, v: Variant| arrays.set(k.ord() as usize, &v);
         set(ArrayType::VERTEX, verts.to_variant());
         set(ArrayType::NORMAL, norms.to_variant());
-        let bare = vec![Color::from_rgb(0.62, 0.58, 0.52); n];
+        // As much coralline of each kind as the rock of the tank has on the whole
+        let cover = |k: usize| {
+            let Some(w) = self.sim.view.as_ref() else {
+                return 0.0;
+            };
+            let (mut sum, mut rock) = (0.0, 0.0);
+            for (c, &m) in w.cca.morph_slice(k).iter().zip(&w.baked.patches.material) {
+                if m == PatchMaterial::LiveRock as u8 {
+                    sum += c;
+                    rock += 1.0;
+                }
+            }
+            sum / f32::max(rock, 1.0)
+        };
+        let color = Color::from_rgb(cover(CCA_PINK), cover(CCA_PURPLE), cover(CCA_BURGUNDY));
+        let grown = vec![color; n];
         set(
             ArrayType::COLOR,
-            PackedColorArray::from(bare.as_slice()).to_variant(),
+            PackedColorArray::from(grown.as_slice()).to_variant(),
         );
-        // Rock whose relief is in its mesh, no coralline; well lit and healthy
+        // Rock whose relief is in its mesh; well lit and healthy
         let uv = vec![Vector2::new(0.6 / 5.0, 0.0); n];
         set(
             ArrayType::TEX_UV,

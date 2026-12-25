@@ -6,7 +6,7 @@ use godot::classes::{INode, Node};
 use godot::prelude::*;
 
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
-use reef_core::{FlowSolveOptions, GlassAlgaePolicy, LightSolveOptions, PanePolicy, TankConfig};
+use reef_core::{GlassAlgaePolicy, PanePolicy, TankConfig};
 use reef_procgen::arrange::Arrangement;
 use reef_procgen::{AquascapePreset, RockAttachment};
 use reef_vis::export_vtk_bundle;

@@ -463,7 +463,12 @@ func _setup_rocks() -> void:
 		for view: Node3D in [_snails, trochus_multimesh, cerith_multimesh, _animals, _corals, _mats, _plant_instance]:
 			view.visible = not on
 		if _tank_ready:
-			_build_surface())
+			if on and _ui.overlay_opt.selected != 0:
+				# The draft holds no measurements
+				_ui.overlay_opt.select(0)
+				_refresh_meshes()
+			else:
+				_build_surface())
 	_rock_tool.asked.connect(func(new_tank):
 		if new_tank:
 			_stock.leave_corals_out()
