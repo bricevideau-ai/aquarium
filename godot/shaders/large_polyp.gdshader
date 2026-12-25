@@ -1,0 +1,365 @@
+shader_type spatial;
+render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
+
+// One large fleshy polyp (reef_procgen::large_polyp has the meaning of UV and UV2): the plump cushion
+// of Caulastrea, whose short tentacles come out after dark, or the crown of long tentacles of the
+// Euphyllia group. The mouth is towards +Y of its transform, whose unit is a millimetre; a polyp that
+// divides has two mouths and is drawn out along X. Nothing here moves by itself: the tentacles hang
+// in the live water and are swept by it, and the flesh swells and shrinks with `ease` and `plump`.
+#define OWN_VERTEX
+#include "res://shaders/mat_coral.gdshaderinc"
+
+// Random number, half the way between two mouths (mm), radius of the tube (mm), light left
+instance uniform vec4 seat = vec4(0.5, 0.0, 7.0, 1.0);
+// How far the flesh is swollen: 1 = by a happy polyp, 0 = shut down on its skeleton
+instance uniform float plump = 1.0;
+
+// 0 = Caulastrea, 1 = with long tentacles
+uniform int kind = 0;
+// Radius of a full-grown polyp and length of its tentacles, as the mesh has them (mm)
+uniform float full_r = 7.0;
+uniform float reach_mm = 5.5;
+// Length over which a current of 5 cm/s turns a tentacle (mm)
+uniform float give_mm = 14.0;
+// How deep the grooves between the lobes of the rim are, and how strong the pale bars on it
+uniform float lobes = 0.5;
+uniform float bars = 0.5;
+// Rim or tentacles, disc, and bars or tips in white light
+uniform vec3 body_color : source_color = vec3(0.5, 0.35, 0.25);
+uniform vec3 disc_color : source_color = vec3(0.2, 0.7, 0.4);
+uniform vec3 tip_color : source_color = vec3(0.9, 0.9, 0.7);
+// What their proteins give off
+uniform vec3 body_glow = vec3(0.0);
+uniform vec3 disc_glow = vec3(0.0);
+uniform vec3 tip_glow = vec3(0.0);
+// Without live water (a gallery): the current (m/s)
+uniform vec3 drift = vec3(0.0);
+
+// Turn and place from mouth to skirt; along the outline (mm); lobe (1 = middle, 0 = groove)
+varying vec4 v_skin;
+varying vec3 v_mm;
+
+const int POINTS = 13;
+// From the mouth to the skirt: (way out, height), in radii of the tube
+const vec2 DAY[13] = {vec2(0.0, -0.22), vec2(0.10, -0.14), vec2(0.30, 0.02), vec2(0.55, 0.10), vec2(0.74, 0.04),
+	vec2(0.80, 0.14), vec2(0.98, 0.52), vec2(1.28, 0.62), vec2(1.58, 0.36), vec2(1.66, -0.05), vec2(1.50, -0.50),
+	vec2(1.22, -0.92), vec2(1.06, -1.35)};
+const vec2 NIGHT[13] = {vec2(0.0, 0.30), vec2(0.10, 0.40), vec2(0.20, 0.24), vec2(0.55, 0.16), vec2(0.84, 0.26),
+	vec2(0.95, 0.44), vec2(1.12, 0.50), vec2(1.40, 0.28), vec2(1.62, -0.10), vec2(1.62, -0.55), vec2(1.40, -0.95),
+	vec2(1.18, -1.25), vec2(1.06, -1.55)};
+const vec2 SHUT[13] = {vec2(0.0, -0.20), vec2(0.12, -0.16), vec2(0.25, -0.25), vec2(0.60, -0.30), vec2(0.85, -0.10),
+	vec2(0.95, 0.05), vec2(1.03, 0.10), vec2(1.10, 0.0), vec2(1.12, -0.20), vec2(1.12, -0.60), vec2(1.10, -1.0),
+	vec2(1.08, -1.20), vec2(1.05, -1.4)};
+const vec2 CROWN[13] = {vec2(0.0, 0.10), vec2(0.07, 0.20), vec2(0.18, 0.13), vec2(0.40, 0.12), vec2(0.65, 0.16),
+	vec2(0.88, 0.20), vec2(1.06, 0.18), vec2(1.18, 0.08), vec2(1.22, -0.06), vec2(1.17, -0.25), vec2(1.10, -0.45),
+	vec2(1.06, -0.62), vec2(1.02, -0.80)};
+
+vec2 point(int i) {
+	i = clamp(i, 0, POINTS - 1);
+	vec2 open = kind == 0 ? mix(DAY[i], NIGHT[i], ease) : CROWN[i];
+	return mix(SHUT[i], open, plump);
+}
+
+// Smooth curve through the points
+vec2 profile(float v) {
+	float x = clamp(v, 0.0, 1.0) * float(POINTS - 1);
+	int i = min(int(x), POINTS - 2);
+	float f = x - float(i);
+	vec2 a = point(i - 1);
+	vec2 b = point(i);
+	vec2 c = point(i + 1);
+	vec2 d = point(i + 2);
+	if (i == 0) {
+		a = vec2(-c.x, c.y);
+	}
+	return 0.5 * (2.0 * b + (c - a) * f + (2.0 * a - 5.0 * b + 4.0 * c - d) * f * f + (3.0 * b - a - 3.0 * c + d) * f * f * f);
+}
+
+// Round the outline of the polyp: middle it is nearest to (x), way out (yz), distance along (w; mm)
+vec4 outline(float turn) {
+	float a = seat.y;
+	float r = 1.3 * seat.z;
+	float arc = PI * r;
+	float s = fract(turn) * (2.0 * arc + 4.0 * a);
+	float along = s;
+	if (s < 0.5 * arc) {
+		float t = s / r;
+		return vec4(a, cos(t), sin(t), along);
+	}
+	s -= 0.5 * arc;
+	if (s < 2.0 * a) {
+		return vec4(a - s, 0.0, 1.0, along);
+	}
+	s -= 2.0 * a;
+	if (s < arc) {
+		float t = 0.5 * PI + s / r;
+		return vec4(-a, cos(t), sin(t), along);
+	}
+	s -= arc;
+	if (s < 2.0 * a) {
+		return vec4(-a + s, 0.0, -1.0, along);
+	}
+	float t = 1.5 * PI + (s - 2.0 * a) / r;
+	return vec4(a, cos(t), sin(t), along);
+}
+
+// 1 at a mouth, 0 along the furrow between two
+float by_mouth(float x) {
+	float off = (seat.y - abs(x)) / (0.22 * seat.z);
+	return exp(-off * off);
+}
+
+float around() {
+	return 2.6 * PI * seat.z + 4.0 * seat.y;
+}
+
+// 1 in the middle of a lobe of the rim, 0 in the groove beside it; no two equally wide
+float lobe(float turn, out float which) {
+	float n = max(floor(around() / 3.6 + 0.5), 7.0);
+	float t = turn + (0.22 * sin(TAU * turn * 3.0 + 20.0 * seat.x) + 0.16 * sin(TAU * turn * 5.0 + 47.0 * seat.x)) / n * 1.7;
+	float x = t * n;
+	which = mod(floor(x), n);
+	return pow(abs(sin(PI * x)), 0.55);
+}
+
+// A point of the flesh (mm)
+vec3 flesh(float turn, float v) {
+	vec4 o = outline(turn);
+	vec2 p = profile(v) * seat.z;
+	// Between two mouths the disc is a low ridge
+	p.y = mix(max(p.y, 0.10 * seat.z * plump), p.y, max(by_mouth(o.x), smoothstep(0.2, 0.4, v)));
+	// The rim is thicker here than there
+	float uneven = 1.0 + 0.07 * sin(TAU * turn * 2.0 + 30.0 * seat.x) + 0.05 * sin(TAU * turn * 3.0 + 71.0 * seat.x);
+	if (kind == 0) {
+		float which;
+		float l = lobe(turn, which);
+		float rim = smoothstep(0.40, 0.52, v) * (1.0 - smoothstep(0.70, 0.95, v));
+		float size = 0.8 + 0.4 * hash21(vec2(which, seat.x * 91.0));
+		float deep = lobes * plump * rim * (l * size - 0.8);
+		float tilt = smoothstep(0.42, 0.75, v);
+		p += seat.z * deep * mix(vec2(-0.16, 0.26), vec2(0.26, 0.08), tilt);
+	}
+	// The middle of a polyp that divides draws in from both sides
+	float two = smoothstep(0.35, 0.9, seat.y / seat.z);
+	float at_waist = 1.0 - smoothstep(0.0, 0.9 * seat.z + 0.2 * seat.y, abs(o.x + 0.35 * p.x * o.y));
+	float wide = p.x * mix(1.0, uneven, smoothstep(0.3, 0.6, v)) * (1.0 - 0.32 * two * at_waist);
+	vec3 at = vec3(o.x + o.y * wide, p.y, o.z * wide);
+	// and most are bent
+	float bent = (fract(seat.x * 13.7) - 0.5) * 0.9;
+	at.z += two * bent * (at.x * at.x / max(seat.y + seat.z, 1.0) - 0.4 * seat.y);
+	return at;
+}
+
+vec3 current_mm(vec3 at) {
+	return water_motion_on > 0.5 ? current_at(at, 1.0) : drift;
+}
+
+void vertex() {
+	float v = UV.y;
+	vec3 at;
+	vec3 n;
+	v_skin = vec4(UV2.x, UV.y, 0.0, 1.0);
+	v_seat = vec4(seat.x, UV2.y, 1.0, hash21(vec2(UV2.x * 57.0 + UV2.y * 7.0, seat.x * 91.0)));
+	v_open = ease;
+	vec3 to_world = vec3(0.0);
+	if (UV.x < 0.5) {
+		at = flesh(UV2.x, v);
+		const float D = 0.004;
+		vec3 du = flesh(UV2.x + D, v) - flesh(UV2.x - D, v);
+		vec3 dv = flesh(UV2.x, min(v + 0.01, 1.0)) - flesh(UV2.x, max(v - 0.01, 0.0));
+		n = cross(du, dv);
+		n = length(n) > 1e-7 ? normalize(n) : vec3(0.0, 1.0, 0.0);
+		float which;
+		v_skin.w = lobe(UV2.x, which);
+		v_skin.z = outline(UV2.x).w;
+		at = (MODEL_MATRIX * vec4(at, 1.0)).xyz;
+		n = normalize(mat3(MODEL_MATRIX) * n);
+	} else {
+		float own = v_seat.w;
+		float ring = UV2.y;
+		// Where it stands: Caulastrea has them between disc and rim, the others all over the disc
+		float root_v = kind == 0 ? mix(0.34, 0.41, ring) : mix(0.20, 0.52, sqrt(ring));
+		vec3 root = flesh(UV2.x, root_v);
+		vec4 o = outline(UV2.x);
+		vec3 out_way = vec3(o.y, 0.0, o.z);
+		float grown = clamp(seat.z / full_r, 0.25, 1.15);
+		float out_by = clamp(ease * plump * (0.90 + 0.22 * own), 0.0, 1.1);
+		float len = reach_mm * grown * out_by * (kind == 0 ? 0.72 + 0.45 * fract(own * 7.7) : 0.84 + 0.26 * fract(own * 7.7));
+		// Rest: the inner ones stand, the outer ones lie outwards
+		vec2 rest = kind == 0 ? vec2(mix(0.25, 0.55, ring) + 0.35 * (own - 0.5), 0.35)
+				: vec2(mix(0.10, 1.25, ring), mix(0.20, 0.50, ring)) + 0.35 * vec2(own - 0.5, fract(own * 31.3) - 0.5);
+		mat3 turned = mat3(MODEL_MATRIX);
+		float mm = length(MODEL_MATRIX[1].xyz);
+		vec3 axis = MODEL_MATRIX[1].xyz / mm;
+		vec3 way_out = normalize(turned * out_way);
+		vec3 side_way = cross(axis, way_out);
+		// Each has a curl of its own, for good
+		way_out = normalize(way_out + side_way * 0.8 * (fract(own * 17.3) - 0.5));
+		vec3 foot = (MODEL_MATRIX * vec4(root, 1.0)).xyz;
+		vec3 lies = normalize(way_out * sin(rest.x + 0.5 * rest.y) + axis * cos(rest.x + 0.5 * rest.y));
+		vec3 u0 = current_mm(foot + axis * 0.35 * len * mm);
+		vec3 u1 = current_mm(foot + lies * len * mm);
+		// They lie on the flesh and on one another, not in it
+		float under0 = max(-dot(u0, axis), 0.0) + (0.15 + 0.5 * own * (1.0 - ring)) * length(u0);
+		float under1 = max(-dot(u1, axis), 0.0) + (0.10 + 0.6 * own * (1.0 - ring)) * length(u1);
+		u0 += axis * under0;
+		u1 += axis * under1;
+		float speed = 0.5 * (length(u0) + length(u1));
+		// Bending length: stiffness against drag, which goes with the square of the speed
+		float give = give_mm * pow(0.05 / max(speed, 0.002), 0.667) * mix(1.3, 0.8, fract(own * 5.1));
+		float along = v * len;
+		vec3 p = foot;
+		vec3 way = axis;
+		const int STEPS = 8;
+		for (int i = 0; i <= STEPS; i++) {
+			float x = i < STEPS ? along * (float(i) + 0.5) / float(STEPS) : along;
+			float s = x / max(len, 1e-3);
+			float t = rest.x + rest.y * s + 0.25 * sin(4.0 * s + TAU * own) * s;
+			vec3 l = way_out * sin(t) + axis * cos(t);
+			float over = x / give;
+			float swept = 0.85 * (1.0 - (1.0 + over) * exp(-over));
+			vec3 with_it = normalize(mix(u0, u1, s) + 1e-6 * axis);
+			way = normalize(mix(l, with_it, swept) + side_way * 0.30 * sin(3.0 * s + 40.0 * own) * s);
+			if (i < STEPS) {
+				p += way * along * mm / float(STEPS);
+			}
+		}
+		vec3 side = normalize(cross(way, abs(dot(way, side_way)) < 0.95 ? cross(side_way, way) : axis));
+		vec3 face = cross(side, way);
+		// Drawn in, it is short and thicker
+		float thick = grown * sqrt(clamp(out_by, 0.0, 1.0)) * smoothstep(0.02, 0.2, out_by);
+		vec3 q = VERTEX * thick * mm;
+		// Ends turn every way
+		float spin = TAU * fract(own * 23.7);
+		vec2 qxz = mat2(vec2(cos(spin), sin(spin)), vec2(-sin(spin), cos(spin))) * q.xz;
+		vec2 nxz = mat2(vec2(cos(spin), sin(spin)), vec2(-sin(spin), cos(spin))) * NORMAL.xz;
+		at = p + side * qxz.x + way * q.y + face * qxz.y;
+		n = normalize(side * nxz.x + way * NORMAL.y + face * nxz.y + 1e-5 * way);
+		v_skin = vec4(UV2.x, UV.y, along, VERTEX.y);
+	}
+	v_mm = transpose(mat3(MODEL_MATRIX)) * (at - MODEL_MATRIX[3].xyz) * 1e6;
+	if (UV.x > 0.5) {
+		// Specks sit on the skin of the tentacle
+		v_mm = vec3(VERTEX.x, v_skin.z + VERTEX.y, VERTEX.z) + 50.0 * v_seat.w;
+	}
+	v_disc = v_mm.xz;
+	v_world_pos = at;
+	if (section_removed(anchor)) {
+		at = vec3(0.0);
+	}
+	VERTEX = (VIEW_MATRIX * vec4(at, 1.0)).xyz;
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	v_caustic = water_motion_on > 0.5 ? water_caustic_at(v_world_pos) : 1.0;
+}
+
+void fragment() {
+	int part = int(UV.x + 0.5);
+	float algae = clamp(health.x, 0.0, 1.1);
+	vec3 brown = vec3(0.15, 0.085, 0.035);
+	vec3 col;
+	vec3 glow;
+	float thin = 0.25;
+	float ao = 1.0;
+	float bump = 0.0;
+	float bump_mm = 0.0;
+	float rough = 0.40;
+	if (part == 0) {
+		float v = v_skin.y;
+		float s = v_skin.z;
+		float turn = UV2.x;
+		float grain = noise3(v_mm * 3.4);
+		float patchy = noise3(v_mm * 0.35 + 40.0 * seat.x);
+		if (kind == 0) {
+			// Disc: ribs over the septa, set with rows of warts, down to a slit of a mouth
+			float ribs = floor(around() / 1.9);
+			float rib = 0.5 + 0.5 * cos(TAU * ribs * turn + 4.0 * (noise3(v_mm * 0.55 + 9.0) - 0.5) + 2.0 * sin(TAU * turn * 5.0 + 50.0 * seat.x));
+			rib = pow(rib, 0.8);
+			float inside = 1.0 - smoothstep(0.375, 0.415, v);
+			float mouth = (1.0 - smoothstep(0.015, 0.06, v)) * by_mouth(outline(turn).x);
+			float warts = smoothstep(0.35, 0.75, grain) * smoothstep(0.08, 0.22, v);
+			vec3 disc = disc_color * mix(0.42, 1.12, rib * (0.55 + 0.45 * grain) + 0.25 * warts);
+			disc = mix(disc, disc * vec3(0.75, 0.6, 0.4), 0.35 * algae * (1.0 - rib));
+			disc = mix(disc, disc_color * 1.25 + 0.05, 0.7 * smoothstep(0.05, 0.08, v) * (1.0 - smoothstep(0.08, 0.14, v)));
+			disc *= 1.0 - 0.8 * mouth;
+			// Rim: pale bars across it, more or less strong, over fine creases both ways
+			float b = noise3(vec3(s * 0.85, 7.0, 90.0 * seat.x)) * 0.6 + noise3(vec3(s * 2.1, 3.0, 50.0 * seat.x)) * 0.4;
+			float over = smoothstep(0.42, 0.52, v) * (1.0 - smoothstep(0.62, 0.92, v));
+			// They fray into the creases, and fade down both sides
+			float crease = 0.5 + 0.5 * sin(TAU * s / 0.42 + 3.0 * noise3(v_mm * 0.8));
+			float fray = 0.10 * (crease - 0.5) + 0.22 * (noise3(vec3(s * 1.2, v * 26.0, 5.0)) - 0.5);
+			float bar = smoothstep(0.50, 0.74, b + fray - 0.12 * (1.0 - over)) * smoothstep(0.0, 0.8, over) * bars;
+			vec3 rim = body_color * (0.78 + 0.34 * patchy) * mix(1.0, 0.72, 0.6 * algae * smoothstep(0.6, 0.95, v));
+			// More algae low on the side, and blotches of them
+			rim = mix(rim, mix(rim, brown, 0.45) * vec3(0.95, 0.95, 1.15), algae * (0.25 + 0.45 * smoothstep(0.62, 0.85, v)) * smoothstep(0.3, 0.8, noise3(v_mm * 0.7)));
+			rim = mix(rim, mix(tip_color, body_color, 0.18), 0.85 * bar);
+			float ripple = 0.5 + 0.5 * sin(TAU * v * 34.0 + 5.0 * noise3(v_mm * 0.6));
+			rim *= 0.80 + 0.20 * crease * mix(1.0, ripple, 0.6);
+			// Cells in the grooves of the lobes see less light
+			float groove = mix(1.0, smoothstep(0.0, 0.75, v_skin.w), lobes * over);
+			rim *= mix(0.55, 1.0, groove);
+			col = mix(rim, disc, inside);
+			ao = mix(1.0, 0.45, exp(-pow((v - 0.405) / 0.035, 2.0))) * mix(1.0, 0.35, smoothstep(0.70, 1.0, v));
+			ao *= mix(0.80, 1.0, smoothstep(0.0, 0.3, v));
+			float lit = 0.55 + 0.45 * groove;
+			glow = mix(mix(body_glow * lit, tip_glow, bar), disc_glow * (0.35 + 0.8 * rib), inside);
+			bump = mix(crease * 0.5 + ripple * 0.25, 0.9 * rib + 0.9 * warts, inside);
+			bump_mm = mix(0.05, 0.16, inside);
+			thin = mix(0.35, 0.2, inside);
+			rough = 0.55;
+		} else {
+			// Fine lines run from the mouth out and down the skirt
+			float rib = 0.5 + 0.5 * cos(TAU * 48.0 * turn);
+			col = mix(disc_color, body_color, smoothstep(0.5, 0.9, v)) * (0.65 + 0.35 * rib) * (0.8 + 0.4 * patchy);
+			col = mix(col, brown, 0.30 * algae);
+			col *= 1.0 - 0.7 * (1.0 - smoothstep(0.01, 0.05, v));
+			ao = mix(0.45, 0.8, smoothstep(0.4, 0.8, v)) * mix(1.0, 0.55, smoothstep(0.8, 1.0, v));
+			glow = disc_glow * (0.4 + 0.6 * rib);
+			bump = rib;
+			bump_mm = 0.10;
+		}
+	} else {
+		float up = v_skin.y;
+		float own = v_seat.w;
+		// Batteries of stinging cells: pale specks, in rings on the short tentacles of Caulastrea
+		float specks = kind == 0
+			? smoothstep(0.45, 0.8, noise3(v_mm * vec3(3.2, 4.5, 3.2))) * (0.6 + 0.4 * sin(v_mm.y * 9.0))
+			: smoothstep(0.62, 0.85, noise3(v_mm * vec3(2.6, 1.8, 2.6)));
+		float edge = 1.0 - abs(dot(normalize(NORMAL), VIEW));
+		float end = part == 2 ? 1.0 : smoothstep(kind == 0 ? 0.90 : 0.94, 1.0, up);
+		// Those of Caulastrea are clear, with the colour of the disc in them
+		vec3 stem_color = (kind == 0 ? mix(body_color, disc_color, 0.35) * 0.9 + 0.05 : body_color) * (0.72 + 0.4 * own);
+		// Algae live in the wall and show through clear skin; the edge is paler
+		stem_color = mix(stem_color, brown, (kind == 0 ? 0.15 : 0.30) * algae * (1.0 - 0.7 * up));
+		stem_color = mix(stem_color, stem_color * 1.7 + 0.05, 0.75 * edge * edge);
+		stem_color += (kind == 0 ? 0.10 : 0.03) * specks * (tip_color + 0.2);
+		col = mix(stem_color, tip_color * (0.88 + 0.15 * specks), end);
+		glow = mix(body_glow * (0.55 + 0.45 * up + (kind == 0 ? 0.8 : 0.2) * specks), tip_glow, end);
+		ao = kind == 0 ? mix(0.55, 1.0, smoothstep(0.0, 0.5, up)) : mix(0.28, 1.0, smoothstep(0.0, 0.75, up));
+		thin = 0.75;
+		rough = 0.30;
+		bump = specks;
+		bump_mm = kind == 0 ? 0.05 : 0.01;
+	}
+	float bleached = 1.0 - smoothstep(0.10, 0.75, health.x);
+	col = mix(col, vec3(0.74, 0.70, 0.63), 0.75 * bleached);
+	ao *= mix(0.45, 1.0, seat.w);
+
+	vec3 dpdx = dFdx(v_world_pos);
+	vec3 dpdy = dFdy(v_world_pos);
+	vec3 wn = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	vec3 sg = cross(dpdy, wn) * dFdx(bump) + cross(wn, dpdx) * dFdy(bump);
+	float det = dot(dpdx, cross(dpdy, wn));
+	if (abs(det) > 1e-16) {
+		vec3 g = clamp(sg / det * bump_mm * 0.001, vec3(-0.6), vec3(0.6));
+		NORMAL = normalize((VIEW_MATRIX * vec4(normalize(wn - g), 0.0)).xyz);
+	}
+	float depth = max(water_surface_y - v_world_pos.y, 0.0);
+	float cam_dist = length(CAMERA_POSITION_WORLD - v_world_pos);
+	float tint = clamp((cam_dist - 0.40) * 0.13 + depth * 0.12, 0.0, 0.18) * water_motion_on;
+	v_glow = glow * mix(0.4, 1.0, ao);
+	ALBEDO = mix(col * ao, vec3(0.010, 0.055, 0.12), tint);
+	BACKLIGHT = col * thin;
+	ROUGHNESS = rough;
+	SPECULAR = 0.25;
+	EMISSION = col * ao * 0.02 * light_intensity;
+}

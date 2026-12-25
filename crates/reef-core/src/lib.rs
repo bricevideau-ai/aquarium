@@ -6,6 +6,7 @@ pub mod chemistry;
 pub mod config;
 pub mod coral;
 pub mod coral_sheet;
+pub mod coral_tubes;
 pub mod cucumber;
 pub mod current;
 pub mod ecology;

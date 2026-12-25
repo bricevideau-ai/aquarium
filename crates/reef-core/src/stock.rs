@@ -38,7 +38,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 20] = [
+pub const STOCK: [Entry; 24] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -109,6 +109,38 @@ pub const STOCK: [Entry; 20] = [
         help: "Colonies of the plating coral *Montipora capricornis*",
         label: "Montipora",
         tip: "Montipora capricornis, put in as fragments 5 cm across: thin plates that wind up in a scroll, with\ntiny polyps on top. Its rim moves one to three centimetres a year, and shades what is below.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Caulastrea),
+        arg: "caulastrea",
+        help: "Colonies of the candy cane coral *Caulastrea furcata*",
+        label: "Caulastrea",
+        tip: "Caulastrea furcata, the candy cane or trumpet coral, put in 3.5 cm high: plump striped polyps, each on\na tube of its own. A polyp divides in two about once a year. By night it puts out short tentacles.\nIt likes a gentle current and half shade.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Torch),
+        arg: "torch",
+        help: "Colonies of the torch coral *Euphyllia glabrescens*",
+        label: "Torch",
+        tip: "Euphyllia glabrescens, the torch, put in 3.5 cm high: long tentacles with a bright knob at the end,\nwhich sway in the current. Its tubes grow about a centimetre a year. It needs 5 cm of room around it.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Hammer),
+        arg: "hammer",
+        help: "Colonies of the branching hammer coral *Euphyllia paraancora*",
+        label: "Hammer",
+        tip: "Euphyllia (now Fimbriaphyllia) paraancora, the branching hammer, put in 3.5 cm high: tentacles that end\nin a cross-piece like a hammer or an anchor. Its tubes grow about a centimetre a year.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Frogspawn),
+        arg: "frogspawn",
+        help: "Colonies of the branching frogspawn coral *Euphyllia paradivisa*",
+        label: "Frogspawn",
+        tip: "Euphyllia (now Fimbriaphyllia) paradivisa, the branching frogspawn, put in 3.5 cm high: branched tentacles\nwith a knob on every end. Its tubes grow about a centimetre a year.",
         most: MAX_COLONIES,
     },
     Entry {

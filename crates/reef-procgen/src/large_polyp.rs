@@ -1,0 +1,328 @@
+//! One large fleshy polyp of a coral that grows in tubes (`reef_core::coral_tubes`): the plump,
+//! lobed cushion of *Caulastrea* and the crown of long tentacles of *Euphyllia*.
+//!
+//! The shader (`large_polyp.gdshader`) works out where the flesh and the middle lines of the
+//! tentacles lie, since both move, and a polyp that divides is drawn out into an oval. Vertex
+//! channels: `uv` = (part, place along it 0..1), `uv2` = (turn 0..1, ring 0..1). Parts:
+//! - [`FLESH`]: from the mouth over the disc and the rim down to the edge of the skirt; the position
+//!   is that of a round one, 1 in radius;
+//! - [`TENTACLE`]: `uv2` is where it stands on the disc, from the middle (0) to the rim (1). Positions
+//!   and normals are (sideways, along, up) from its middle line at `uv.y` (mm);
+//! - [`KNOB`]: the same for the ends, which have a colour of their own.
+
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+use crate::proc_mesh::{add, cross, dot, normalize, scale3, sub, ProcMesh};
+
+pub const FLESH: f32 = 0.0;
+pub const TENTACLE: f32 = 1.0;
+pub const KNOB: f32 = 2.0;
+
+/// What the tentacles end in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    /// A small white point.
+    Point,
+    /// A round knob, thicker than the tentacle.
+    Knob,
+    /// A cross-piece, bent like an anchor.
+    Anchor,
+    /// Side branches, a knob on every end.
+    Branches,
+}
+
+/// Sizes of a full-grown polyp (mm). The shader has the length of the tentacles too.
+#[derive(Clone, Copy, Debug)]
+pub struct LargePolyp {
+    pub tentacles: usize,
+    /// Rings they stand in.
+    pub rings: usize,
+    pub length: f32,
+    /// Radius at the root and before the end.
+    pub thick: [f32; 2],
+    pub ending: Ending,
+}
+
+/// About 28 short tentacles between the disc and the rim (counted on a photograph by the owner of the
+/// project).
+pub const CAULASTREA: LargePolyp = LargePolyp {
+    tentacles: 28,
+    rings: 2,
+    length: 5.5,
+    thick: [0.62, 0.24],
+    ending: Ending::Point,
+};
+
+/// Long tubular tentacles with knob-like tips (Corals of the World). Numbers and sizes by eye.
+pub const TORCH: LargePolyp = LargePolyp {
+    tentacles: 84,
+    rings: 5,
+    length: 42.0,
+    thick: [1.75, 1.25],
+    ending: Ending::Knob,
+};
+
+/// Tips shaped like an anchor or a T (Luzon et al. 2017): plump pads that nearly touch and hide the
+/// tentacles below (as in a film of a grown one).
+pub const HAMMER: LargePolyp = LargePolyp {
+    tentacles: 108,
+    rings: 5,
+    length: 25.0,
+    thick: [1.6, 1.25],
+    ending: Ending::Anchor,
+};
+
+/// Branching tentacles (Luzon et al. 2017): stout, with short twigs that end in small flat caps.
+pub const FROGSPAWN: LargePolyp = LargePolyp {
+    tentacles: 48,
+    rings: 4,
+    length: 25.0,
+    thick: [2.2, 1.0],
+    ending: Ending::Branches,
+};
+
+/// One polyp. `detail`: 2 = seen close by, 0 = from afar.
+pub fn large_polyp_mesh(shape: &LargePolyp, detail: usize) -> ProcMesh {
+    let mut m = ProcMesh::default();
+    let lobed = shape.ending == Ending::Point;
+    let (sides, down) = match (lobed, detail) {
+        (true, 2) => (192, 44),
+        (true, 1) => (96, 22),
+        (true, _) => (36, 11),
+        (_, 2) => (72, 26),
+        (_, 1) => (32, 13),
+        _ => (16, 8),
+    };
+    for j in 0..=down {
+        let v = j as f32 / down as f32;
+        // The seam has two vertices, for the turn
+        for i in 0..=sides {
+            let turn = i as f32 / sides as f32;
+            let (s, c) = (turn * TAU).sin_cos();
+            m.push_vertex(
+                [v * c, 0.0, v * s],
+                [0.0, 1.0, 0.0],
+                [FLESH, v],
+                [turn, 0.0],
+                [1.0; 4],
+            );
+        }
+    }
+    let row = sides as u32 + 1;
+    for j in 0..down as u32 {
+        for i in 0..sides as u32 {
+            let a = j * row + i;
+            m.indices
+                .extend([a, a + 1, a + row, a + 1, a + row + 1, a + row]);
+        }
+    }
+    // Rings hold tentacles by their girth
+    let girth = |k: usize| 0.4 + k as f32 / (shape.rings.max(2) - 1) as f32;
+    let all: f32 = (0..shape.rings).map(girth).sum();
+    let mut left = shape.tentacles;
+    for k in 0..shape.rings {
+        let n = if k + 1 == shape.rings {
+            left
+        } else if lobed {
+            shape.tentacles / shape.rings
+        } else {
+            (shape.tentacles as f32 * girth(k) / all).round() as usize
+        };
+        left -= n;
+        let ring = k as f32 / (shape.rings - 1) as f32;
+        for i in 0..n {
+            // No two rings in step
+            let turn = (i as f32 + 0.5 * (k % 2) as f32 + 0.13 * k as f32) / n as f32;
+            tentacle(
+                &mut m,
+                shape,
+                detail,
+                [turn.fract(), ring],
+                (i * 7 + k * 3) as u32,
+            );
+        }
+    }
+    m
+}
+
+/// A round tube along `line` (points with a radius), closed at the end; every vertex belongs to the
+/// place `at(i)` along the tentacle, with its part.
+fn tube(
+    m: &mut ProcMesh,
+    line: &[([f32; 3], f32)],
+    around: usize,
+    root: [f32; 2],
+    at: impl Fn(usize) -> (f32, f32),
+) {
+    let base = m.vertex_count() as u32;
+    let last = line.len() - 1;
+    for (i, (p, r)) in line.iter().enumerate() {
+        let way = normalize(sub(line[(i + 1).min(last)].0, line[i.saturating_sub(1)].0));
+        let side = normalize(cross(
+            way,
+            if way[2].abs() < 0.8 {
+                [0.0, 0.0, 1.0]
+            } else {
+                [1.0, 0.0, 0.0]
+            },
+        ));
+        let up = cross(side, way);
+        // How the girth changes tilts the skin
+        let (a, b) = (line[i.saturating_sub(1)], line[(i + 1).min(last)]);
+        let l = dot(sub(b.0, a.0), sub(b.0, a.0)).sqrt().max(1e-4);
+        let slope = ((a.1 - b.1) / l).clamp(-3.0, 3.0);
+        let (part, s) = at(i);
+        for k in 0..around {
+            let (sin, cos) = (TAU * k as f32 / around as f32).sin_cos();
+            let out = add(scale3(side, cos), scale3(up, sin));
+            let n = if *r < 1e-4 {
+                way
+            } else {
+                normalize(add(out, scale3(way, slope)))
+            };
+            m.push_vertex(add(*p, scale3(out, *r)), n, [part, s], root, [1.0; 4]);
+        }
+    }
+    let n = around as u32;
+    for i in 0..last as u32 {
+        for k in 0..n {
+            let k1 = (k + 1) % n;
+            let q = |i: u32, k: u32| base + i * n + k;
+            m.push_tri_oriented(q(i, k), q(i + 1, k), q(i + 1, k1));
+            m.push_tri_oriented(q(i, k), q(i + 1, k1), q(i, k1));
+        }
+    }
+}
+
+/// Rings of a knob of radius `r` along `way` from `from`, on a stem of radius `stem`; `flat` times as
+/// long as it is wide.
+fn knob(
+    from: [f32; 3],
+    way: [f32; 3],
+    stem: f32,
+    r: f32,
+    flat: f32,
+    steps: usize,
+) -> Vec<([f32; 3], f32)> {
+    let start = (stem / r).min(0.95).asin();
+    (0..=steps)
+        .map(|i| {
+            let a = start + (PI - start) * i as f32 / steps as f32;
+            (
+                add(from, scale3(way, flat * r * (start.cos() - a.cos()))),
+                (r * a.sin()).max(0.0),
+            )
+        })
+        .collect()
+}
+
+fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2], seed: u32) {
+    let (around, along, round) = [(3, 4, 2), (5, 8, 4), (9, 16, 7)][detail];
+    let [thick, thin] = shape.thick;
+    let r = |s: f32| thick + (thin - thick) * s;
+    let own = |k: u32| ((seed * 37 + k * 101) as f32 * 0.618_034).fract();
+    let mut line: Vec<([f32; 3], f32)> = (0..=along)
+        .map(|i| ([0.0; 3], r(i as f32 / along as f32)))
+        .collect();
+    let stem = line.len();
+    let place = |i: usize| {
+        if i < stem {
+            (TENTACLE, i as f32 / along as f32)
+        } else {
+            (KNOB, 1.0)
+        }
+    };
+    let ahead = [0.0, 1.0, 0.0];
+    match shape.ending {
+        Ending::Point => line.extend(knob([0.0; 3], ahead, thin, 1.12 * thin, 1.0, round)),
+        Ending::Knob => line.extend(knob([0.0; 3], ahead, thin, 1.6 * thin, 1.0, round)),
+        Ending::Branches => line.extend(knob([0.0; 3], ahead, thin, 1.25 * thin, 0.6, round)),
+        Ending::Anchor => {}
+    }
+    // The way of the middle line is not known here, only that it runs along +Y: spread it for the
+    // frames, then take the spread out again
+    let base = m.vertex_count();
+    let long = shape.length;
+    let spread: Vec<_> = line
+        .iter()
+        .enumerate()
+        .map(|(i, (p, r))| (add(*p, [0.0, place(i).1 * long, 0.0]), *r))
+        .collect();
+    tube(m, &spread, around, root, place);
+    match shape.ending {
+        Ending::Anchor => {
+            // Plump pads, some oval, some long and bent like an anchor
+            let wide = 2.6 + 2.0 * own(1);
+            let bent = 0.04 + 0.10 * own(3) * own(3);
+            let steps = [4, 8, 14][detail];
+            let bar: Vec<_> = (0..=steps)
+                .map(|i| {
+                    let a = -FRAC_PI_2 + PI * i as f32 / steps as f32;
+                    let (x, end) = (a.sin(), a.cos().max(0.0));
+                    let r = thin * (2.1 + 0.4 * own(2)) * end.powf(0.6);
+                    let x = (wide + 0.8 * thin) * x;
+                    (
+                        [x, long + 1.0 - bent * x * x, 0.10 * x * x * (own(2) - 0.5)],
+                        r,
+                    )
+                })
+                .collect();
+            tube(m, &bar, around, root, |_| (KNOB, 1.0));
+        }
+        Ending::Branches => {
+            let n = 4 + (own(3) * 2.99) as u32;
+            for k in 0..n {
+                // More of them near the end, to every side
+                let s = 0.42 + 0.54 * ((k as f32 + 0.8 * own(4 + k)) / n as f32).sqrt();
+                let (sin, cos) = (2.4 * k as f32 + TAU * own(9)).sin_cos();
+                let way = normalize([cos, 0.80, sin]);
+                let at = |l: f32| add([0.0, s * long, 0.0], scale3(way, l));
+                let l = r(s) + 1.6 + 3.0 * own(14 + k);
+                let tip = 0.80 * thin;
+                // They leave the tentacle in a wide foot
+                let mut twig = vec![
+                    (at(0.0), 1.7 * thin),
+                    (at(0.45 * l), 1.05 * thin),
+                    (at(l), tip),
+                ];
+                let foot = twig.len();
+                twig.extend(knob(at(l), way, tip, 1.30 * tip, 0.6, round));
+                tube(m, &twig, around, root, |i| {
+                    (if i < foot { TENTACLE } else { KNOB }, s)
+                });
+            }
+        }
+        _ => {}
+    }
+    for i in base..m.vertex_count() {
+        m.positions[i][1] -= m.uvs[i][1] * long;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_polyps_are_sound_and_the_far_ones_light() {
+        for shape in [CAULASTREA, TORCH, HAMMER, FROGSPAWN] {
+            for (detail, most) in [(0, 7_000), (1, 25_000), (2, 90_000)] {
+                let m = large_polyp_mesh(&shape, detail);
+                m.validate().unwrap();
+                let tris = m.indices.len() / 3;
+                assert!(tris < most, "{shape:?} {detail}: {tris}");
+                let mut roots: Vec<[u32; 2]> = (0..m.vertex_count())
+                    .filter(|&i| m.uvs[i][0] == TENTACLE)
+                    .map(|i| m.uv2s[i].map(f32::to_bits))
+                    .collect();
+                roots.sort();
+                roots.dedup();
+                assert_eq!(roots.len(), shape.tentacles);
+                // What belongs to a tentacle stays near its middle line
+                let far = (0..m.vertex_count()).filter(|&i| m.uvs[i][0] > 0.5);
+                let far = far.map(|i| dot(m.positions[i], m.positions[i]).sqrt());
+                assert!(far.fold(0.0, f32::max) < 10.0);
+            }
+        }
+    }
+}

@@ -24,6 +24,7 @@ pub mod fish;
 #[allow(clippy::needless_range_loop)]
 pub mod fish_rig;
 #[allow(clippy::needless_range_loop)]
+pub mod large_polyp;
 pub mod mat_coral;
 #[allow(clippy::needless_range_loop)]
 pub mod mushroom;
