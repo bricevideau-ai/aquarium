@@ -5,6 +5,7 @@ use reef_core::config::TankConfig;
 use reef_core::ecology::SnailSpecies;
 use reef_core::flow::FlowSolveOptions;
 use reef_core::light::LightSolveOptions;
+use reef_core::stock::Kind;
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
 use reef_core::world::ReefWorld;
 
@@ -62,8 +63,8 @@ fn worker_matches_direct_stepping_and_keeps_tweaks() {
         fishes: Vec::new(),
     });
     // A tweak sent while the job runs must survive the reply.
-    s.tweak(Tweak::Snails(SnailSpecies::Trochus, 2));
-    s.tweak(Tweak::Snails(SnailSpecies::Cerith, 1));
+    s.tweak(Tweak::Stock(Kind::Snail(SnailSpecies::Trochus), 2));
+    s.tweak(Tweak::Stock(Kind::Snail(SnailSpecies::Cerith), 1));
     for _ in 0..6 {
         direct.step_seconds(3600.0);
     }

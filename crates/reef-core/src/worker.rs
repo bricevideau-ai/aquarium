@@ -18,14 +18,13 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use crate::config::{PanePolicy, TankConfig};
-use crate::coral::StonySpecies;
-use crate::ecology::{SnailAgent, SnailSpecies};
-use crate::fish::{Fish, FishSpecies};
+use crate::ecology::SnailAgent;
+use crate::fish::Fish;
 use crate::flow::FlowSolveOptions;
 use crate::light::LightSolveOptions;
-use crate::mat_coral::MatSpecies;
-use crate::shrimp::{Shrimp, ShrimpSpecies};
+use crate::shrimp::Shrimp;
 use crate::snapshot::{load_checkpoint, save_checkpoint};
+use crate::stock::Kind;
 use crate::urchin::Urchin;
 use crate::world::{ReefWorld, WorldTelemetry};
 
@@ -36,22 +35,10 @@ pub enum Tweak {
     FeedPinch(f32),
     /// Nori put in for the snails (g/day).
     DailyNoriGrams(f32),
-    /// Number of snails of a species.
-    Snails(SnailSpecies, usize),
+    /// Number of animals, colonies or fragments of one [`Entry`](crate::stock::Entry) of the stock.
+    Stock(Kind, usize),
     BackGlassCleaned(bool),
     WaveBox(Option<crate::wavebox::WaveBoxConfig>),
-    /// Number of collector urchins.
-    Urchins(usize),
-    /// Number of black sea cucumbers.
-    Cucumbers(usize),
-    /// Number of shrimps of a species.
-    Shrimps(ShrimpSpecies, usize),
-    /// Number of fishes of a species.
-    Fishes(FishSpecies, usize),
-    /// Number of colonies of a stony coral.
-    StonyCoral(StonySpecies, usize),
-    /// Number of fragments of a mat coral, with all that has grown from them.
-    MatCoral(MatSpecies, usize),
     /// Whether pieces of *Zoanthus* put in from now on mix colour forms.
     ZoanthusMixed(bool),
     /// Plant or take out the *Sargassum*.
@@ -64,13 +51,7 @@ impl Tweak {
             Tweak::DailyFeedGrams(g) => world.set_daily_feed_grams(g),
             Tweak::FeedPinch(g) => world.feed_pinch(g),
             Tweak::DailyNoriGrams(g) => world.set_daily_nori_grams(g),
-            Tweak::Snails(species, n) => world.set_snails(species, n),
-            Tweak::Urchins(n) => world.set_urchins(n),
-            Tweak::Cucumbers(n) => world.set_cucumbers(n),
-            Tweak::Shrimps(species, n) => world.set_shrimps(species, n),
-            Tweak::Fishes(species, n) => world.set_fishes(species, n),
-            Tweak::StonyCoral(species, n) => world.set_stony_coral(species, n),
-            Tweak::MatCoral(species, n) => world.set_mat_coral(species, n),
+            Tweak::Stock(kind, n) => kind.set(world, n),
             Tweak::ZoanthusMixed(on) => world.config.mat_corals.zoanthus_mixed = on,
             Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),
