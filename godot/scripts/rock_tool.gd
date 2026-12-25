@@ -42,8 +42,8 @@ var dragging := false
 var waiting := false
 var _grip := Vector3.ZERO
 var _ring := MeshInstance3D.new()
-var _picked_mat := _overlay(UiKit.ACCENT, 0.30)
-var _fault_mat := _overlay(UiKit.BAD, 0.45)
+var _picked_mat := _overlay(UiKit.ACCENT, 0.16)
+var _fault_mat := _overlay(UiKit.BAD, 0.30)
 
 # Panels
 var _start_btn := UiKit.main_button("Move and add rocks", begin)

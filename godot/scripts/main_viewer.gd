@@ -460,7 +460,7 @@ func _setup_rocks() -> void:
 	_ui.add_card(_rock_tool.card())
 	_ui.add_bar(_rock_tool.bar())
 	_rock_tool.shown.connect(func(on):
-		for view: Node3D in [_snails, _animals, _corals, _mats, _plant_instance]:
+		for view: Node3D in [_snails, trochus_multimesh, cerith_multimesh, _animals, _corals, _mats, _plant_instance]:
 			view.visible = not on
 		if _tank_ready:
 			_build_surface())
