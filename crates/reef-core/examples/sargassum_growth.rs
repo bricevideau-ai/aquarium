@@ -6,7 +6,8 @@
 //! `URCHIN_CM` across, 2 by default), `CUCUMBERS` (black sea cucumbers, `CUCUMBER_CM` long, 8 by
 //! default), `CORALS` (colonies of *Stylophora*, `CORAL_CM` high, 3.5 by default), `HYSTRIX` and `MONTIPORA` (colonies of those), `XENIA`
 //! (fragments of pulsing *Xenia*), `BRIAREUM`, `ZOANTHUS`, `DISCOSOMA`, `RHODACTIS`, `RICORDEA` (of those), `TROCHUS`, `CERITH`, `STOMATELLA`,
-//! `COLUMBELLA`, `NASSARIUS` (grown snails), `NORI` (g/day for the snails),
+//! `COLUMBELLA`, `NASSARIUS` (grown snails), `NORI` (g/day for the snails), `SCRAPE` (the back
+//! glass, every so many days),
 //! `AMBOINENSIS`, `DEBELIUS`, `WURDEMANNI` (*Lysmata* shrimps), `FIREFISH`.
 use reef_core::{
     coral::StonySpecies,
@@ -94,6 +95,9 @@ fn main() {
         if let Some(n) = env(&format!("{species:?}").to_uppercase()) {
             w.set_fishes(species, n as usize);
         }
+    }
+    if let Some(d) = env("SCRAPE") {
+        w.config.scrape_back_glass_days = d;
     }
     if let Some(g) = env("NORI") {
         w.set_daily_nori_grams(g);

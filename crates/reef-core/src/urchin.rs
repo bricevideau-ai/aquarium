@@ -20,9 +20,9 @@ use reef_kernels::PatchMaterial;
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
-use crate::cca::{CcaState, N_CCA_MORPHS};
+use crate::cca::{CcaState, FILM_CACO3, N_CCA_MORPHS, TISSUE};
 use crate::chemistry::BulkChemState;
-use crate::ecology::{leave_waste, EcologyState};
+use crate::ecology::{leave_waste, EcologyState, FILM_G_M2};
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
 use crate::matter::{Cnp, Makeup, Surroundings};
@@ -79,17 +79,6 @@ const CRUST_MM: f32 = 0.4;
 /// plant carries higher up is out of reach.
 const REACH: f32 = 0.5;
 
-/// Dry mass (`g/m^2` at full cover) of diatoms, turf and cyanobacteria, as in `ecology`.
-const FILM_G_M2: [f32; 3] = [1.8, 7.5, 4.2];
-/// Living tissue in a coralline film (`mol/m^2` at full cover). N and P are what `cca` takes up to
-/// build it; carbon at C:N 10 (assumed).
-const CCA_TISSUE: Cnp = Cnp {
-    c: 0.152,
-    n: 0.0152,
-    p: 0.00095,
-};
-/// Calcite in that film (`mol/m^2`): swallowed, ground up and dropped as sediment.
-const CCA_CACO3: f32 = 0.38;
 /// Dry organic mass per mole of carbon, to fill the gut (`g`).
 const G_PER_MOL_C: f32 = 32.0;
 
@@ -480,8 +469,8 @@ impl UrchinState {
                 off += o;
             }
             tank.cca.total_cover[i] = (tank.cca.total_cover[i] - off).max(0.0);
-            food.add(CCA_TISSUE.scaled((off * area) as f64));
-            self.ground_caco3_mol += (off * area * CCA_CACO3) as f64;
+            food.add(TISSUE.scaled((off * area) as f64));
+            self.ground_caco3_mol += (off * area * FILM_CACO3) as f64;
         }
         self.eaten.add(food);
         u.gut.add(food);

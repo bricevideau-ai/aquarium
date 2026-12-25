@@ -42,9 +42,9 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// version 10 appended sea cucumbers, version 11 stony corals, version 12 mat
 /// corals (*Xenia*), and version 13 the species of the stony corals (before, all were
 /// *Stylophora*), and version 14 how the snails feed and breed (snails of older saves start out
-/// well fed), version 16 dove snails and *Nassarius*, version 17 shrimps, and version 18 fishes. All of them
-/// still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 18;
+/// well fed), version 16 dove snails and *Nassarius*, version 17 shrimps, version 18 fishes, and version 19 the
+/// sugars that coralline crusts hold. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 19;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -56,6 +56,7 @@ const VERSION_THREE_SNAILS: u32 = 14;
 const VERSION_SHRIMP_DRAFT: u32 = 15;
 const VERSION_WITHOUT_SHRIMPS: u32 = 16;
 const VERSION_WITHOUT_FISHES: u32 = 17;
+const VERSION_WITHOUT_CRUST_RESERVE: u32 = 18;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -128,6 +129,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
             &world.ecology.snail_eggs(),
             &world.shrimps,
             &world.fishes,
+            &world.cca.reserve_mol,
         ),
         &mut out,
     )
@@ -177,6 +179,8 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     let mut snails: Option<(SnailLife, Vec<(f32, f32)>)> = None;
     let mut shrimps = ShrimpState::default();
     let mut fishes = FishState::default();
+    let mut cca = ck.cca;
+    cca.reserve_mol = vec![0.0; baked.patches.len()];
     let (macroalga, urchins, cucumbers, mut corals, mat_corals): Living = match version {
         VERSION_WITHOUT_MACROALGA => {
             config.macroalga.sargassum = false;
@@ -230,7 +234,11 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                     let (s, rest) = postcard::take_from_bytes(rest).map_err(living)?;
                     shrimps = s;
                     if version > VERSION_WITHOUT_FISHES {
-                        fishes = postcard::from_bytes(rest).map_err(living)?;
+                        let (f, rest) = postcard::take_from_bytes(rest).map_err(living)?;
+                        fishes = f;
+                        if version > VERSION_WITHOUT_CRUST_RESERVE {
+                            cca.reserve_mol = postcard::from_bytes(rest).map_err(living)?;
+                        }
                     }
                 }
             }
@@ -256,7 +264,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         thermal: ck.thermal,
         sand_chem: ck.sand_chem,
         bulk_chem,
-        cca: ck.cca,
+        cca,
         ecology,
         macroalga,
         urchins,
