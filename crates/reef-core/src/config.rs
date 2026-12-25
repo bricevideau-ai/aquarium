@@ -525,7 +525,10 @@ impl Default for TankConfig {
 impl TankConfig {
     /// Combined flow of all pumps (`L/h`).
     pub fn total_flow_lph(&self) -> f32 {
-        self.pumps.iter().map(|p| p.flow_rate_lph).sum()
+        self.pumps
+            .iter()
+            .map(|p| p.flow_rate_lph * p.schedule.mean_flow(1))
+            .sum()
     }
 
     /// For how long each pump runs before the next takes over (s); `None` if they run all the time.
@@ -534,8 +537,11 @@ impl TankConfig {
         Some(period / self.pumps.len().max(2) as f32)
     }
 
-    /// Let the pumps take turns of `turn_s` seconds, or run steadily together.
+    /// Let the pumps take turns of `turn_s` seconds, or run steadily together. The tank keeps its flow:
+    /// a pump that runs alone moves as much water as all of them did together.
     pub fn set_pump_turn_s(&mut self, turn_s: Option<f32>) {
+        let total_lph = self.total_flow_lph();
+        let before = self.pump_turn_s();
         let n = self.pumps.len().max(2) as f32;
         for (i, p) in self.pumps.iter_mut().enumerate() {
             p.schedule = match turn_s.filter(|t| *t > 0.0) {
@@ -550,6 +556,9 @@ impl TankConfig {
                     }
                 }
             };
+        }
+        if self.pump_turn_s().is_some() != before.is_some() {
+            self.set_total_flow_lph(total_lph);
         }
     }
 

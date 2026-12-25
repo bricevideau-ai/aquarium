@@ -91,7 +91,7 @@ enum Commands {
         /// Combined flow of the pumps in L/h (default 800 L/h, 8.3 tank volumes per hour; stress-test up to 2500 L/h).
         #[arg(long, default_value_t = 800.0)]
         flow_lph: f32,
-        /// Let the two pumps take turns, each running for so many seconds (1 to 30); without it both
+        /// Let the two pumps take turns, each running for so many seconds (1 to 30) at the combined flow; without it both
         /// run all the time.
         #[arg(long, value_name = "SECONDS")]
         pump_turns: Option<f32>,

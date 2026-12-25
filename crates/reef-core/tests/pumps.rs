@@ -31,8 +31,18 @@ fn schedules_take_turns() {
     let first = &config.pumps[0].schedule;
     assert!((first.mean_flow(1) - 0.5).abs() < 0.01);
     assert!(first.mean_flow(3) < 0.5);
+    // The tank keeps its flow: the one that runs moves it all
+    assert!((config.total_flow_lph() - 800.0).abs() < 0.1);
+    assert!((config.pumps[1].flow_rate_lph - 800.0).abs() < 5.0);
+    config.set_total_flow_lph(400.0);
+    config.set_pump_turn_s(Some(20.0));
+    assert!((config.total_flow_lph() - 400.0).abs() < 0.1);
+    config.set_total_flow_lph(800.0);
     config.set_pump_turn_s(Some(0.0));
-    assert_eq!(config, TankConfig::default());
+    for (p, usual) in config.pumps.iter().zip(&TankConfig::default().pumps) {
+        assert_eq!(p.schedule, usual.schedule);
+        assert!((p.flow_rate_lph - usual.flow_rate_lph).abs() < 0.1);
+    }
 }
 
 #[test]

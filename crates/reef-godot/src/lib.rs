@@ -156,7 +156,12 @@ impl ReefController {
             turn_s: Some(turn_s),
             flow_opts: rockdraft::flow_quality(),
         });
-        GString::from(&format!("Re-solving flow for {:.0} L/h...", flow_lph))
+        let turns = if turn_s > 0.0 {
+            " in turns (some minutes)"
+        } else {
+            ""
+        };
+        GString::from(&format!("Re-solving flow for {flow_lph:.0} L/h{turns}..."))
     }
 
     #[func]

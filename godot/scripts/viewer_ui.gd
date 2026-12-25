@@ -257,7 +257,7 @@ func _add_care() -> void:
 	_flow_value.custom_minimum_size.x = 82.0
 	page.add_child(UiKit.row(["Pumps", flow_slider, _flow_value]))
 	page.add_child(UiKit.row(["Take turns, each for", turns_spin],
-		"The pumps run one after the other instead of together, so that the current\nkeeps changing direction and long tentacles swing. 0: both run all the time."))
+		"The pumps run one after the other instead of together, so that the current\nkeeps changing direction and long tentacles swing. The tank keeps its flow. 0: both run all the time."))
 	page.add_child(wavebox_toggle)
 	page.add_child(UiKit.heading("Glass"))
 	page.add_child(UiKit.row(["Scrape the back every", scrape_spin],

@@ -17,7 +17,7 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 
 ## Pumps that take turns
 
-Off by default: both pumps then run all the time. When they take turns, each runs for the same time, at the flow it had before, while the other rests. So the tank gets half the flow of both pumps together, never more: in a Jaubert tank a stronger flow would carry oxygen into the sand and stop the denitrification.
+Off by default: both pumps then run all the time. When they take turns, each runs for the same time while the other rests, and moves alone what both moved together. So the tank keeps its flow: in a Jaubert tank more of it would carry oxygen into the sand and stop the denitrification, and less would starve the sand.
 
 | What | In the model | Published | Basis |
 | --- | --- | --- | --- |
@@ -29,6 +29,19 @@ Off by default: both pumps then run all the time. When they take turns, each run
 | Extra transfer because the flow reverses | none | 1.6 times at 5 s, 2.9 at 1 s, less for longer periods (Reidenbach et al.) | left out: turns are longer than what was measured. Turns of 1 to 3 s may be underrated |
 
 Left out: the swing does not mix the water further than the mean flow and the small eddies do, and the pressure it puts on the sand moves no water on average, so it carries nothing through the bed.
+
+What it does to the sand of a new default tank with turns of 10 s (`examples/jaubert_bed.rs`, day 30):
+
+| | Both run, 800 L/h | Turns, 800 L/h each | Turns, 400 L/h each |
+| --- | --- | --- | --- |
+| Mean flow in the tank | 2.5 cm/s | 3.7 cm/s | 2.1 cm/s |
+| Pressure differences on the sand | 0.50 Pa | 0.48 Pa | 0.11 Pa |
+| Water through the bed | 15 L/day | 18 L/day | 4 L/day |
+| Oxygen in the plenum | 1.75 mg/L | 1.15 mg/L | 0 |
+| Most H2S in the sand | 0.002 mg/L | 0.11 mg/L | 4.5 mg/L |
+| Nitrate in the water | 3.8 mg/L | 2.7 mg/L | 1.8 mg/L |
+
+Pumps that take turns press on the sand from both sides, and much of that cancels in the mean. This is why the flow is kept and not halved.
 
 ## Corals in the way
 
