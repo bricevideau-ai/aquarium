@@ -1,7 +1,7 @@
 //! Fishes that eat, grow, starve, hide and get cleaned, without losing any matter.
 
 use reef_core::fish::Waters;
-use reef_core::macroalga::Cnp;
+use reef_core::matter::Cnp;
 use reef_core::shrimp::RemainsOf;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::{

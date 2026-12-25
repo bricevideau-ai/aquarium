@@ -1,7 +1,7 @@
 //! The Sargassum: closed carbon, nitrogen and phosphorus budgets, growth in light and decline in
 //! the dark, and saves from before it existed.
 
-use reef_core::macroalga::Cnp;
+use reef_core::matter::Cnp;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes, FORMAT_VERSION};
 use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_NO3, SP_PO4, SP_TA, SP_TAN};

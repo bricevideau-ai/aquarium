@@ -5,7 +5,7 @@ use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_DIC, SP_MG, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::PatchMaterial;
 
-use reef_core::macroalga::Cnp;
+use reef_core::matter::Cnp;
 use reef_core::urchin::Pasture;
 
 fn fast_world() -> ReefWorld {

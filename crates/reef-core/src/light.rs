@@ -74,6 +74,22 @@ impl LightFieldCache {
         let m = cfg.photoperiod.intensity_at_hour(hour);
         self.peak_patch_par.iter().map(|&p| p * m).collect()
     }
+
+    /// The light below something that lets the share `through` (`0..1`) pass to each patch.
+    pub(crate) fn dimmed(&self, through: impl Fn(usize) -> f32) -> Self {
+        let mut out = self.clone();
+        let n = out.n_patches;
+        for i in 0..n {
+            let t = through(i);
+            if t < 1.0 {
+                out.peak_patch_par[i] *= t;
+                for b in 0..N_BANDS {
+                    out.peak_patch_band[b * n + i] *= t;
+                }
+            }
+        }
+        out
+    }
 }
 
 #[inline]

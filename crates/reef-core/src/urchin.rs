@@ -13,7 +13,7 @@
 //! 2017; Sargassum among its preferred foods (Seymour et al. 2013); size-dependent feeding (Westbrook
 //! et al. 2015). Constants marked "assumed" have no measurement of this species behind them.
 
-use reef_kernels::chem::{SP_CA, SP_DIC, SP_MG, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use reef_kernels::chem::{SP_CA, SP_DIC, SP_MG, SP_TA};
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
@@ -24,7 +24,10 @@ use crate::cca::{CcaState, FILM_CACO3, N_CCA_MORPHS, TISSUE};
 use crate::chemistry::BulkChemState;
 use crate::ecology::{leave_waste, EcologyState, FILM_G_M2};
 use crate::light::LightFieldCache;
-use crate::macroalga::{Cnp, MacroalgaState};
+use crate::macroalga::MacroalgaState;
+use crate::matter::{Cnp, Makeup, Surroundings};
+use crate::random::roll;
+use crate::vec3::{cross, dist, normalize, tangent};
 
 /// Largest test diameter (m; Toha et al. 2017) and growth of a small, well-fed urchin (m/day), which
 /// together take it from 5 to 57 mm in 147 days (56 measured, Dworjanyn & Byrne 2018).
@@ -35,8 +38,10 @@ const MASS_A: f32 = 0.00075;
 const MASS_B: f32 = 2.8;
 /// Soft-tissue carbon (`mol/g` fresh), and its molar C:N and C:P (assumed, usual for echinoids).
 const SOFT_C: f32 = 0.030 / 12.011;
-const C_TO_N: f64 = 5.0;
-const C_TO_P: f64 = 120.0;
+const MAKEUP: Makeup = Makeup {
+    c_to_n: 5.0,
+    c_to_p: 120.0,
+};
 /// Test and spines: share of fresh mass that is calcite, and its magnesium.
 const SKELETON: f32 = 0.30;
 const SKELETON_MG: f32 = 0.12;
@@ -139,8 +144,7 @@ impl Urchin {
     }
 
     fn random(&mut self) -> f32 {
-        self.rng = hash_u32(self.rng.wrapping_add(0x9e37_79b9));
-        (self.rng >> 8) as f32 / (1u32 << 24) as f32
+        roll(&mut self.rng)
     }
 
     fn size_factor(&self) -> f32 {
@@ -154,14 +158,6 @@ fn fresh_mass_g(diameter_m: f32) -> f32 {
 
 fn soft_c_mol(diameter_m: f32) -> f32 {
     fresh_mass_g(diameter_m) * SOFT_C
-}
-
-fn soft_tissue(c: f64) -> Cnp {
-    Cnp {
-        c,
-        n: c / C_TO_N,
-        p: c / C_TO_P,
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -262,7 +258,7 @@ impl UrchinState {
             let rng = hash_u32(seed as u32 ^ self.next_id.wrapping_mul(0x2c1b_3c6d));
             let i = sites[rng as usize % sites.len()];
             let normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
-            let soft = soft_tissue(soft_c_mol(diameter_m) as f64);
+            let soft = MAKEUP.tissue(soft_c_mol(diameter_m) as f64);
             self.imported.add(soft);
             self.urchins.push(Urchin {
                 id: self.next_id,
@@ -497,7 +493,7 @@ impl UrchinState {
     /// Digest, breathe, grow, excrete and defecate.
     fn metabolize(&mut self, u: &mut Urchin, tank: &mut Pasture, dt_s: f32, flux: &mut [f32]) {
         let days = dt_s / 86_400.0;
-        let nb = tank.chem.bulk_dims.len();
+        let n_bulk = tank.chem.bulk_dims.len();
         let cell = tank.baked.patches.bulk_cell_idx[u.patch_idx] as usize;
         let q10 = 2.0_f32.powf((tank.temp_c[cell] - 25.0) / 10.0);
         let omega = tank.chem.omega_arag[cell];
@@ -519,43 +515,27 @@ impl UrchinState {
         let longer = GROWTH_M_PER_DAY * (1.0 - u.diameter_m / MAX_DIAMETER_M).max(0.0) * days;
         let wanted = (1.05 * soft_c_mol(u.diameter_m + longer) as f64 - u.soft.c).max(0.0) + resp;
 
-        let c = (ABSORB[0] * digested.c).min(wanted);
-        let n = ABSORB[1] * digested.n;
-        let ph = ABSORB[2] * digested.p;
-        let feces = Cnp {
-            c: digested.c - c,
-            n: digested.n - n,
-            p: digested.p - ph,
+        let used = Cnp {
+            c: (ABSORB[0] * digested.c).min(wanted),
+            n: ABSORB[1] * digested.n,
+            p: ABSORB[2] * digested.p,
         };
-        // Built-in tissue keeps its composition; what does not fit is burnt or excreted
-        let build = if c > resp {
-            (c - resp).min(n * C_TO_N).min(ph * C_TO_P)
-        } else {
-            (c - resp).max(-0.5 * u.soft.c)
-        };
-        let grown = soft_tissue(build);
-        u.soft.add(grown);
-        let out = Cnp {
-            c: c - build,
-            n: n - grown.n,
-            p: ph - grown.p,
-        };
-        let mut add = |sp: usize, v: f64| flux[sp * nb + cell] += v as f32;
-        add(SP_DIC, out.c);
-        add(SP_O2, -out.c);
-        add(SP_TAN, out.n);
-        add(SP_PO4, out.p);
-        add(SP_TA, out.n - out.p);
+        let mut feces = digested;
+        feces.add(used.scaled(-1.0));
+        let spare = 0.5 * u.soft.c;
+        let out = MAKEUP.grow(&mut u.soft, used, resp, spare);
+        let mut water = Surroundings { flux, n_bulk, cell };
+        water.take_up(out, 0.0);
 
         // Test and spines
         let before = fresh_mass_g(u.diameter_m);
         u.diameter_m += longer * ready;
         let calcite = ((fresh_mass_g(u.diameter_m) - before) * SKELETON / 100.0) as f64;
         u.skeleton_mol += calcite;
-        add(SP_CA, -calcite * (1.0 - SKELETON_MG as f64));
-        add(SP_MG, -calcite * SKELETON_MG as f64);
-        add(SP_DIC, -calcite);
-        add(SP_TA, -2.0 * calcite);
+        water.give(SP_CA, -calcite * (1.0 - SKELETON_MG as f64));
+        water.give(SP_MG, -calcite * SKELETON_MG as f64);
+        water.give(SP_DIC, -calcite);
+        water.give(SP_TA, -2.0 * calcite);
 
         leave_waste(tank.ecology, tank.macroalga, tank.baked, u.patch_idx, feces);
         self.returned.add(out);
@@ -832,34 +812,4 @@ fn patches_within(
         k += 1;
     }
     found
-}
-
-pub(crate) fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-}
-
-pub(crate) fn normalize(a: [f32; 3]) -> [f32; 3] {
-    let l = dist(a, [0.0; 3]).max(1e-6);
-    a.map(|x| x / l)
-}
-
-pub(crate) fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-/// `v` laid flat on the surface with normal `n`.
-pub(crate) fn tangent(n: [f32; 3], v: [f32; 3]) -> [f32; 3] {
-    let d = n[0] * v[0] + n[1] * v[1] + n[2] * v[2];
-    let t: [f32; 3] = std::array::from_fn(|k| v[k] - d * n[k]);
-    if dist(t, [0.0; 3]) > 1e-3 {
-        normalize(t)
-    } else if n[0].abs() < 0.8 {
-        tangent(n, [1.0, 0.0, 0.0])
-    } else {
-        tangent(n, [0.0, 0.0, 1.0])
-    }
 }

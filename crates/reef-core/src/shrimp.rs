@@ -31,7 +31,6 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use reef_kernels::chem::{SP_CA, SP_DIC, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
 use reef_procgen::BakedAquascape;
@@ -42,17 +41,22 @@ use crate::ecology::{leave_waste, EcologyState, SnailSpecies};
 use crate::fish::Fish;
 use crate::fish_swim::Station;
 use crate::light::LightFieldCache;
-use crate::macroalga::{Cnp, MacroalgaState};
+use crate::macroalga::MacroalgaState;
+use crate::matter::{Body, Cnp, Makeup, Surroundings};
+use crate::random::roll;
 use crate::shrimp_swim::{Swim, Water};
-use crate::urchin::{cross, dist, normalize, tangent, Urchin};
+use crate::urchin::Urchin;
+use crate::vec3::{cross, dist, normalize, tangent};
 
 /// Fresh mass (g) = `MASS_A * L^3`, L in cm from the eyes to the end of the tail (assumed, usual for
 /// slender shrimps).
 const MASS_A: f32 = 0.0085;
 /// Soft tissue: carbon per fresh mass (`mol/g`), molar C:N and C:P (assumed, usual for shrimps).
 const SOFT_C: f32 = 0.0075;
-const C_TO_N: f64 = 4.4;
-const C_TO_P: f64 = 110.0;
+const MAKEUP: Makeup = Makeup {
+    c_to_n: 4.4,
+    c_to_p: 110.0,
+};
 /// Calcium carbonate in a hard shell (`mol/g` fresh mass; assumed: 2% of it).
 const SHELL_LIME: f32 = 0.0002;
 /// Share of the soft tissue's carbon that leaves with a shed shell (assumed).
@@ -335,8 +339,7 @@ impl Shrimp {
     }
 
     fn random(&mut self) -> f32 {
-        self.rng = hash_u32(self.rng.wrapping_add(0x9e37_79b9));
-        (self.rng >> 8) as f32 / (1u32 << 24) as f32
+        roll(&mut self.rng)
     }
 
     /// Outings per hour now, relative to a wide-awake shrimp.
@@ -371,14 +374,6 @@ fn fresh_mass_g(length_m: f32) -> f32 {
 
 fn soft_c_mol(length_m: f32) -> f32 {
     fresh_mass_g(length_m) * SOFT_C
-}
-
-fn soft_tissue(c: f64) -> Cnp {
-    Cnp {
-        c,
-        n: c / C_TO_N,
-        p: c / C_TO_P,
-    }
 }
 
 /// Numbers of one species.
@@ -470,7 +465,7 @@ impl ShrimpState {
             rng = hash_u32(rng ^ 0x5bd1_e995);
             let spread = (rng >> 8) as f32 / (1u32 << 24) as f32;
             let length_m = species.traits().stock_m * (0.94 + 0.12 * spread);
-            let soft = soft_tissue(soft_c_mol(length_m) as f64);
+            let soft = MAKEUP.tissue(soft_c_mol(length_m) as f64);
             self.imported.add(soft);
             let mut s = Shrimp {
                 id: self.next_id,
@@ -850,7 +845,7 @@ impl ShrimpState {
 
     /// What lies dead falls apart.
     fn rot(&mut self, tank: &mut Haunt, days: f32, flux: &mut [f32]) {
-        let nb = tank.chem.bulk_dims.len();
+        let n_bulk = tank.chem.bulk_dims.len();
         for r in &mut self.remains {
             r.age += days;
             let old = r.age > REMAINS_DAYS || r.food.c < 1e-7;
@@ -868,7 +863,8 @@ impl ShrimpState {
             let lime = r.lime_mol * part(DISSOLVE_PER_DAY);
             r.lime_mol -= lime;
             let cell = tank.baked.patches.bulk_cell_idx[r.patch] as usize;
-            take_lime(flux, nb, cell, -lime);
+            let mut water = Surroundings { flux, n_bulk, cell };
+            water.harden(-lime);
             if old {
                 r.age = f32::MAX;
             }
@@ -921,11 +917,7 @@ impl ShrimpState {
     /// Eat `g` dry grams of ordinary particles.
     fn swallow_grams(&mut self, s: &mut Shrimp, g: f32, digestible: f64, tank: &Haunt) {
         let mol = tank.ecology.detritus_params;
-        let m = Cnp {
-            c: (g * mol.mol_c_per_g) as f64,
-            n: (g * mol.mol_n_per_g) as f64,
-            p: (g * mol.mol_p_per_g) as f64,
-        };
+        let m = Cnp::of_food(g, &mol);
         self.eaten.add(m);
         s.swallow(m, digestible);
     }
@@ -975,11 +967,7 @@ impl ShrimpState {
         }
         let mol = tank.ecology.detritus_params;
         let (g, patch) = (tank.ecology.lose_snail(prey), s.patch_idx);
-        let flesh = Cnp {
-            c: (g * mol.mol_c_per_g) as f64,
-            n: (g * mol.mol_n_per_g) as f64,
-            p: (g * mol.mol_p_per_g) as f64,
-        };
+        let flesh = Cnp::of_food(g, &mol);
         self.eaten.add(flesh);
         self.tally[s.species as usize].snails_eaten += 1;
         self.remains.push(Remains {
@@ -996,14 +984,8 @@ impl ShrimpState {
 
     /// Digest, breathe, grow, harden the shell, excrete and defecate.
     fn metabolize(&mut self, s: &mut Shrimp, tank: &mut Haunt, days: f32, flux: &mut [f32]) {
-        let nb = tank.chem.bulk_dims.len();
         let cell = tank.baked.patches.bulk_cell_idx[s.patch_idx] as usize;
         let passed = 1.0 - (-(days / GUT_DAYS) as f64).exp();
-        let digested = s.gut.scaled(passed);
-        let mut feces = s.waste.scaled(passed);
-        s.gut.add(digested.scaled(-1.0));
-        s.waste.add(feces.scaled(-1.0));
-
         let q10 = RESP_Q10.powf((tank.temp_c[cell] - 25.0) / 10.0);
         let fed = ((s.condition() - STARVED) / (1.0 - STARVED)).clamp(0.0, 1.0);
         let resp = (RESP
@@ -1012,33 +994,24 @@ impl ShrimpState {
             * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
             * days) as f64;
         let normal = soft_c_mol(s.length_m) as f64;
-        let wanted = (FULL as f64 * normal - s.soft.c).max(0.0) + resp;
-        let used = digested.scaled((wanted / digested.c.max(1e-30)).min(1.0));
-        let mut surplus = digested;
-        surplus.add(used.scaled(-1.0));
-        feces.add(surplus);
-
-        // Tissue keeps its composition; what does not fit is burnt or excreted
-        let build = if used.c > resp {
-            (used.c - resp).min(used.n * C_TO_N).min(used.p * C_TO_P)
-        } else {
-            (used.c - resp).max(-0.5 * s.soft.c)
+        let body = Body {
+            soft: &mut s.soft,
+            gut: &mut s.gut,
+            waste: &mut s.waste,
+            makeup: MAKEUP,
         };
-        let grown = soft_tissue(build);
-        s.soft.add(grown);
-        let mut out = used;
-        out.add(grown.scaled(-1.0));
-        let mut add = |sp: usize, v: f64| flux[sp * nb + cell] += v as f32;
-        add(SP_DIC, out.c);
-        add(SP_O2, -out.c);
-        add(SP_TAN, out.n);
-        add(SP_PO4, out.p);
-        add(SP_TA, out.n - out.p);
+        let (out, feces) = body.digest(passed, resp, FULL as f64 * normal);
+        let mut water = Surroundings {
+            flux,
+            n_bulk: tank.chem.bulk_dims.len(),
+            cell,
+        };
+        water.take_up(out, 0.0);
 
         // Eggs ripen on what it has to spare
         if s.mature() && s.soft.c > normal {
             let room = (ROE * normal - s.roe.c).max(0.0);
-            let roe = soft_tissue((0.5 * (s.soft.c - normal)).min(room));
+            let roe = MAKEUP.tissue((0.5 * (s.soft.c - normal)).min(room));
             s.roe.add(roe);
             s.soft.add(roe.scaled(-1.0));
         }
@@ -1047,7 +1020,7 @@ impl ShrimpState {
         let missing = (s.fresh_g() * SHELL_LIME) as f64 - s.shell_mol;
         let lime = missing.max(0.0) * (1.0 - (-days / HARDENING_DAYS).exp() as f64) * omega as f64;
         s.shell_mol += lime;
-        take_lime(flux, nb, cell, lime);
+        water.harden(lime);
 
         leave_waste(tank.ecology, tank.macroalga, tank.baked, s.patch_idx, feces);
         self.returned.add(out);
@@ -1423,13 +1396,6 @@ fn startle(s: &mut Shrimp, water: &Water, from: [f32; 3]) {
     s.swim = Some(water.flick(s.pos, s.normal, s.heading, from, home));
     s.route.clear();
     s.patch_idx = s.home;
-}
-
-/// Take `mol` CaCO3 out of the water of `cell`, or give it back.
-fn take_lime(flux: &mut [f32], n_bulk: usize, cell: usize, mol: f64) {
-    flux[SP_CA * n_bulk + cell] -= mol as f32;
-    flux[SP_DIC * n_bulk + cell] -= mol as f32;
-    flux[SP_TA * n_bulk + cell] -= 2.0 * mol as f32;
 }
 
 fn at(baked: &BakedAquascape, i: usize) -> [f32; 3] {

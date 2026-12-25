@@ -1,7 +1,7 @@
 //! Black sea cucumbers: sand and atoms kept, clean tracks, slow growth, shrinking when hungry.
 
 use reef_core::cucumber::SandFlat;
-use reef_core::macroalga::Cnp;
+use reef_core::matter::Cnp;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_DIC, SP_O2, SP_PO4, SP_TA, SP_TAN};

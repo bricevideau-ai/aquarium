@@ -17,7 +17,8 @@ use crate::config::{
 };
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
-use crate::macroalga::{Cnp, MacroalgaState};
+use crate::macroalga::MacroalgaState;
+use crate::matter::Cnp;
 use crate::percolation::SandBedChemState;
 use crate::snail_life::{
     meal_at, Day, SnailLife, Water, ALGAE_G_M2, FEEDING_HOUR, N_SNAILS, STARVED, WEAK,
@@ -1662,11 +1663,7 @@ pub(crate) fn leave_waste(
     m: Cnp,
 ) {
     let mol = ecology.detritus_params;
-    let per_g = Cnp {
-        c: mol.mol_c_per_g as f64,
-        n: mol.mol_n_per_g as f64,
-        p: mol.mol_p_per_g as f64,
-    };
+    let per_g = Cnp::per_gram(&mol);
     let pellets_g = (m.c / per_g.c)
         .min(m.n / per_g.n)
         .min(m.p / per_g.p)

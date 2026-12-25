@@ -1,0 +1,193 @@
+//! Carbon, nitrogen and phosphorus on their way through what lives in the tank: what it is made of,
+//! how it digests, grows and excretes, and how it shares what the water cannot supply.
+
+use reef_kernels::chem::{SP_CA, SP_DIC, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use reef_kernels::ecology::DetritusParams;
+use serde::{Deserialize, Serialize};
+
+/// Carbon, nitrogen and phosphorus (`mol`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Cnp {
+    pub c: f64,
+    pub n: f64,
+    pub p: f64,
+}
+
+impl Cnp {
+    pub fn add(&mut self, o: Cnp) {
+        self.c += o.c;
+        self.n += o.n;
+        self.p += o.p;
+    }
+
+    pub fn scaled(self, k: f64) -> Cnp {
+        Cnp {
+            c: self.c * k,
+            n: self.n * k,
+            p: self.p * k,
+        }
+    }
+
+    /// What a dry gram of detritus holds.
+    pub(crate) fn per_gram(food: &DetritusParams) -> Cnp {
+        Cnp {
+            c: food.mol_c_per_g as f64,
+            n: food.mol_n_per_g as f64,
+            p: food.mol_p_per_g as f64,
+        }
+    }
+
+    /// `g` dry grams of food as rich as detritus.
+    pub(crate) fn of_food(g: f32, food: &DetritusParams) -> Cnp {
+        Cnp {
+            c: (g * food.mol_c_per_g) as f64,
+            n: (g * food.mol_n_per_g) as f64,
+            p: (g * food.mol_p_per_g) as f64,
+        }
+    }
+}
+
+/// Composition of the soft tissue of an animal, which it keeps whatever it eats: molar ratios.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Makeup {
+    pub c_to_n: f64,
+    pub c_to_p: f64,
+}
+
+impl Makeup {
+    /// Tissue with `c` mol of carbon.
+    pub fn tissue(self, c: f64) -> Cnp {
+        Cnp {
+            c,
+            n: c / self.c_to_n,
+            p: c / self.c_to_p,
+        }
+    }
+
+    /// Build what has been `absorbed` into `soft` tissue after burning `resp` mol of carbon, or burn
+    /// up to `spare` mol of tissue if that is not enough. Returns what does not fit, burnt or
+    /// excreted.
+    pub fn grow(self, soft: &mut Cnp, absorbed: Cnp, resp: f64, spare: f64) -> Cnp {
+        let left = absorbed.c - resp;
+        let grown = self.tissue(if left > 0.0 {
+            left.min(absorbed.n * self.c_to_n)
+                .min(absorbed.p * self.c_to_p)
+        } else {
+            left.max(-spare)
+        });
+        soft.add(grown);
+        let mut out = absorbed;
+        out.add(grown.scaled(-1.0));
+        out
+    }
+}
+
+/// The body of an animal that sorts its food as it swallows it.
+pub(crate) struct Body<'a> {
+    pub soft: &'a mut Cnp,
+    /// Food that it can digest, and the rest.
+    pub gut: &'a mut Cnp,
+    pub waste: &'a mut Cnp,
+    pub makeup: Makeup,
+}
+
+impl Body<'_> {
+    /// Pass on the share `passed` of the gut, burn `resp` mol of carbon and grow towards `full` mol of
+    /// carbon in the soft tissue. Returns what is burnt or excreted, and the feces.
+    pub fn digest(self, passed: f64, resp: f64, full: f64) -> (Cnp, Cnp) {
+        let digested = self.gut.scaled(passed);
+        let mut feces = self.waste.scaled(passed);
+        self.gut.add(digested.scaled(-1.0));
+        self.waste.add(feces.scaled(-1.0));
+
+        // What it has no use for leaves with the feces
+        let wanted = (full - self.soft.c).max(0.0) + resp;
+        let used = digested.scaled((wanted / digested.c.max(1e-30)).min(1.0));
+        let mut surplus = digested;
+        surplus.add(used.scaled(-1.0));
+        feces.add(surplus);
+
+        let spare = 0.5 * self.soft.c;
+        (self.makeup.grow(self.soft, used, resp, spare), feces)
+    }
+}
+
+/// The water cell an animal lives in: moles that it gives to each species there.
+pub(crate) struct Surroundings<'a> {
+    pub flux: &'a mut [f32],
+    pub n_bulk: usize,
+    pub cell: usize,
+}
+
+impl Surroundings<'_> {
+    pub fn give(&mut self, species: usize, mol: f64) {
+        self.flux[species * self.n_bulk + self.cell] += mol as f32;
+    }
+
+    /// Take up what an animal has burnt or excreted, and `lime` mol of CaCO3 dissolved on the way.
+    pub fn take_up(&mut self, out: Cnp, lime: f64) {
+        self.give(SP_DIC, out.c + lime);
+        self.give(SP_O2, -out.c);
+        self.give(SP_TAN, out.n);
+        self.give(SP_PO4, out.p);
+        self.give(SP_TA, out.n - out.p + 2.0 * lime);
+        self.give(SP_CA, lime);
+    }
+
+    /// Give `mol` CaCO3 to a shell, or get it back.
+    pub fn harden(&mut self, mol: f64) {
+        self.give(SP_CA, -mol);
+        self.give(SP_DIC, -mol);
+        self.give(SP_TA, -2.0 * mol);
+    }
+}
+
+/// What the water could not supply of the `N` species that corals asked for.
+pub(crate) struct Shortfall<'a, const N: usize> {
+    species: [usize; N],
+    n_bulk: usize,
+    /// Per species and cell (`sp * n_bulk + cell`, mol): at first, and less what has been borne.
+    first: Vec<f32>,
+    left: &'a mut [f32],
+    missed: [f64; N],
+}
+
+impl<'a, const N: usize> Shortfall<'a, N> {
+    pub fn new(species: [usize; N], n_bulk: usize, shortfall: &'a mut [f32]) -> Self {
+        Self {
+            species,
+            n_bulk,
+            first: shortfall.to_vec(),
+            left: shortfall,
+            missed: [0.0; N],
+        }
+    }
+
+    /// Let one that wanted `want` from `cell` bear its share, where `asked` is what all together asked
+    /// of that cell. Returns what it really got (mol).
+    pub fn bear(&mut self, cell: usize, want: [f32; N], asked: [f32; N]) -> [f64; N] {
+        std::array::from_fn(|s| {
+            let i = self.species[s] * self.n_bulk + cell;
+            let short = self.first.get(i).copied().unwrap_or(0.0);
+            if asked[s] <= 0.0 || short == 0.0 {
+                return want[s] as f64;
+            }
+            let miss = short.min(asked[s]) * want[s] / asked[s];
+            self.left[i] -= miss;
+            self.missed[s] += miss as f64;
+            want[s] as f64 - miss as f64
+        })
+    }
+
+    /// What has been borne, per species (mol).
+    pub fn missed(&self) -> [(usize, f64); N] {
+        std::array::from_fn(|s| (self.species[s], self.missed[s]))
+    }
+}
+
+/// Alkalinity and oxygen (mol) that the uptake of ammonium, nitrate and phosphate gives to the water:
+/// nitrate raises alkalinity by one and frees two oxygen, ammonium lowers it by one, phosphate raises
+/// it by one.
+pub(crate) fn uptake_dues(tan: f64, no3: f64, po4: f64) -> (f64, f64) {
+    (no3 - tan + po4, 2.0 * no3)
+}

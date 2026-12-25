@@ -11,7 +11,7 @@
 
 use reef_procgen::BakedAquascape;
 
-use crate::urchin::{cross, dist, normalize, tangent};
+use crate::vec3::{cross, dist, normalize, tangent};
 
 type V3 = [f32; 3];
 

@@ -72,8 +72,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::PumpConfig;
 use crate::coral::{CoralState, ReefSite};
-use crate::light::{LightFieldCache, N_BANDS};
-use crate::macroalga::{fluid_cell, Cnp, MacroalgaState};
+use crate::light::LightFieldCache;
+use crate::macroalga::{fluid_cell, MacroalgaState};
+use crate::matter::{uptake_dues, Cnp, Shortfall};
+use crate::random::roll;
+use crate::vec3::{dist, normalize};
 
 /// `mg O2/m^2/h` in `mol/m^2/s`.
 const MG_O2_H: f32 = 1.0e-3 / 32.0 / 3600.0;
@@ -766,8 +769,7 @@ impl Head {
     }
 
     fn random(&mut self) -> f32 {
-        self.rng = hash_u32(self.rng.wrapping_add(0x9e37_79b9));
-        (self.rng >> 8) as f32 / (1u32 << 24) as f32
+        roll(&mut self.rng)
     }
 }
 
@@ -1064,20 +1066,7 @@ impl MatCoralState {
         if self.patch_light.len() != light.n_patches {
             return None;
         }
-        let mut out = light.clone();
-        let n = out.n_patches;
-        for (i, &t) in self
-            .patch_light
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| **t < 1.0)
-        {
-            out.peak_patch_par[i] *= t;
-            for b in 0..N_BANDS {
-                out.peak_patch_band[b * n + i] *= t;
-            }
-        }
-        Some(out)
+        Some(light.dimmed(|i| self.patch_light[i]))
     }
 
     /// Spheres that fill the stalks, for animals to walk around.
@@ -1145,14 +1134,7 @@ impl MatCoralState {
                 tank.ecology.suspended_detritus_g * (1.0 - (-t.clearance * a_s / water_m3).exp());
             tank.ecology.suspended_detritus_g -= caught;
             self.eaten_g += caught as f64;
-            gain.add(
-                Cnp {
-                    c: food.mol_c_per_g as f64,
-                    n: food.mol_n_per_g as f64,
-                    p: food.mol_p_per_g as f64,
-                }
-                .scaled(caught as f64 * ABSORBED),
-            );
+            gain.add(Cnp::per_gram(&food).scaled(caught as f64 * ABSORBED));
             tank.ecology.detritus_g_m2[h.patch] +=
                 caught * (1.0 - ABSORBED as f32) / tank.baked.patches.area_m2[h.patch].max(1e-6);
 
@@ -1324,7 +1306,6 @@ impl MatCoralState {
         macroalga: &MacroalgaState,
         n_bulk: usize,
     ) -> [(usize, f64); 4] {
-        let mut missed = [0.0_f64; 4];
         let pending = std::mem::take(&mut self.pending);
         let mut asked: std::collections::HashMap<usize, [f32; 4]> = Default::default();
         for r in &pending {
@@ -1336,22 +1317,9 @@ impl MatCoralState {
                 *a += w;
             }
         }
-        let short = shortfall.to_vec();
+        let mut shortfall = Shortfall::new(ASKED, n_bulk, shortfall);
         for r in &pending {
-            let asked = asked[&r.bulk];
-            let got: [f64; 4] = std::array::from_fn(|s| {
-                let i = ASKED[s] * n_bulk + r.bulk;
-                let mut miss = 0.0;
-                if asked[s] > 0.0 {
-                    let short = short.get(i).copied().unwrap_or(0.0);
-                    miss = short.min(asked[s]) * r.want[s] / asked[s];
-                }
-                if miss != 0.0 {
-                    shortfall[i] -= miss;
-                }
-                missed[s] += miss as f64;
-                r.want[s] as f64 - miss as f64
-            });
+            let got = shortfall.bear(r.bulk, r.want, asked[&r.bulk]);
             let c = Cnp {
                 c: got[3],
                 n: got[0] + got[1],
@@ -1360,12 +1328,11 @@ impl MatCoralState {
             self.heads[r.head].tissue.add(c);
             self.gained.add(c);
             self.doc_mol += got[3];
-            // Nitrate raises alkalinity by one and frees two oxygen, ammonium lowers it by one,
-            // phosphate raises it by one
-            self.due_ta += got[1] - got[0] + got[2];
-            self.due_o2 += 2.0 * got[1];
+            let (ta, o2) = uptake_dues(got[0], got[1], got[2]);
+            self.due_ta += ta;
+            self.due_o2 += o2;
         }
-        std::array::from_fn(|s| (ASKED[s], missed[s]))
+        shortfall.missed()
     }
 
     fn has_room(&self, q: [f32; 3], t: &Traits) -> bool {
@@ -1689,13 +1656,4 @@ fn settle(
     };
     h.divides_at = t.divides_at[0] + (t.divides_at[1] - t.divides_at[0]) * h.random();
     h
-}
-
-fn normalize(a: [f32; 3]) -> [f32; 3] {
-    let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
-    [a[0] / l, a[1] / l, a[2] / l]
-}
-
-fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
