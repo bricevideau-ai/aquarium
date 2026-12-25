@@ -20,6 +20,7 @@ pub mod shrimp;
 pub mod shrimp_swim;
 pub mod snail_life;
 pub mod snapshot;
+pub mod stock;
 pub mod thermal;
 pub mod urchin;
 pub mod wavebox;

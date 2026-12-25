@@ -2,15 +2,6 @@ class_name SnailLook
 ## How shell and skin of each snail species look (index into `SnailSpecies::ALL`), for the tank and
 ## the gallery.
 
-## Command line arguments of the viewer that stock them.
-const ARGS: Array[String] = ["--trochus", "--cerith", "--stomatella", "--columbella", "--nassarius"]
-## Name and hint in the panel, from *Stomatella* on.
-const FIELDS := [
-	["Stomatella", "Flat trochid snails with a small ear-shaped shell. They hide under the rock by day,\ngraze rock and glass at night, and spawn around the full moon."],
-	["Dove", "Dove snails (Columbella): small grazers of rock and glass. They glue clear egg capsules\nto both and multiply fast."],
-	["Nassarius", "Scavengers that lie buried with only the siphon out of the sand,\nand come out when they smell food."],
-]
-
 const SHELL := [
 	{"nacreous_interior": true},
 	{"nacreous_interior": false},

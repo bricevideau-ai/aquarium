@@ -9,6 +9,7 @@ use godot::prelude::*;
 
 use reef_core::coral::StonySpecies;
 use reef_core::mat_coral::MatSpecies;
+use reef_core::stock::{self, STOCK};
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
 use reef_core::{
     FishSpecies, FlowSolveOptions, GlassAlgaePolicy, LightSolveOptions, PanePolicy, ReefWorld,
@@ -187,34 +188,48 @@ impl ReefController {
         self.get_telemetry()
     }
 
-    /// Put grown snails of a species in, or take some out, until there are `count`.
+    /// What can live in the tank, in the order that `set_stock` and `stock_counts` go by
+    /// (`reef_core::stock::STOCK`): a dictionary each with `group`, `arg` (option on the command
+    /// line), `label`, `tip` and `most`.
     #[func]
-    fn set_snails(&mut self, species: i32, count: i32) -> GString {
+    fn stock_list() -> VarArray {
+        let entry = |e: &stock::Entry| {
+            let mut d = VarDictionary::new();
+            d.set("group", e.kind.group());
+            d.set("arg", &GString::from(&format!("--{}", e.arg)));
+            d.set("label", e.label);
+            d.set("tip", e.tip);
+            d.set("most", e.most as i64);
+            d.to_variant()
+        };
+        STOCK.iter().map(entry).collect()
+    }
+
+    /// Put some of entry `k` of `stock_list` in, or take some out, until there are `count`.
+    #[func]
+    fn set_stock(&mut self, k: i64, count: i32) -> GString {
         if self.sim.view.is_none() {
-            return GString::from("No tank initialized");
+            return "No tank initialized".into();
         }
-        let most = reef_core::snail_life::MAX_SNAILS as i32;
-        if let Some(&species) = SnailSpecies::ALL.get(species as usize) {
-            let n = count.clamp(0, most) as usize;
-            self.sim.tweak(Tweak::Snails(species, n));
+        if let Some(e) = STOCK.get(k as usize) {
+            let n = (count.max(0) as usize).min(e.most);
+            self.sim.tweak(Tweak::Stock(e.kind, n));
         }
         self.get_telemetry()
+    }
+
+    /// How many there are of each entry of `stock_list` (see `reef_core::stock::Kind::count`).
+    #[func]
+    fn stock_counts(&self) -> PackedInt32Array {
+        let view = self.sim.view.as_ref();
+        let count = |e: &stock::Entry| view.map_or(0, |w| e.kind.count(w) as i32);
+        STOCK.iter().map(count).collect()
     }
 
     /// Put this much nori (`g/day`) on the rock for the snails.
     #[func]
     fn set_daily_nori_grams(&mut self, grams: f32) {
         self.sim.tweak(Tweak::DailyNoriGrams(grams));
-    }
-
-    /// Put young collector urchins in, or take the largest out, until there are `count`.
-    #[func]
-    fn set_urchins(&mut self, count: i32) -> GString {
-        if self.sim.view.is_none() {
-            return GString::from("No tank initialized");
-        }
-        self.sim.tweak(Tweak::Urchins(count.clamp(0, 5) as usize));
-        self.get_telemetry()
     }
 
     /// `MultiMesh` of the collector urchins.
@@ -234,46 +249,10 @@ impl ReefController {
         urchinvis::place(self.sim.view.as_ref(), &mut mm);
     }
 
-    /// Put black sea cucumbers in, or take the largest out, until there are `count`.
-    #[func]
-    fn set_cucumbers(&mut self, count: i32) -> GString {
-        if self.sim.view.is_none() {
-            return "No tank initialized".into();
-        }
-        self.sim.tweak(Tweak::Cucumbers(count.clamp(0, 3) as usize));
-        self.get_telemetry()
-    }
-
-    /// Put half-grown shrimps in (0 = *Lysmata amboinensis*, 1 = *L. debelius*, 2 = *L. wurdemanni*),
-    /// or take the largest out, until there are `count`.
-    #[func]
-    fn set_shrimps(&mut self, species: i64, count: i32) -> GString {
-        if self.sim.view.is_none() {
-            return "No tank initialized".into();
-        }
-        if let Some(&s) = ShrimpSpecies::ALL.get(species as usize) {
-            self.sim
-                .tweak(Tweak::Shrimps(s, count.clamp(0, 6) as usize));
-        }
-        self.get_telemetry()
-    }
-
     /// Body of a shrimp in one piece, moved by the bones from `shrimp_poses`.
     #[func]
     fn build_shrimp_mesh() -> Gd<ArrayMesh> {
         shrimpvis::mesh()
-    }
-
-    /// Put fishes in (0 = firefish), or take the largest out, until there are `count`.
-    #[func]
-    fn set_fishes(&mut self, species: i64, count: i32) -> GString {
-        if self.sim.view.is_none() {
-            return "No tank initialized".into();
-        }
-        if let Some(&s) = FishSpecies::ALL.get(species as usize) {
-            self.sim.tweak(Tweak::Fishes(s, count.max(0) as usize));
-        }
-        self.get_telemetry()
     }
 
     /// Move the rigs of the fishes on by `delta` seconds: see `School::poses`.
@@ -306,21 +285,6 @@ impl ReefController {
         self.troupe.poses(self.sim.view.as_ref(), delta)
     }
 
-    /// Put fragments of a stony coral (0 = *Stylophora*, 1 = *Seriatopora*, 2 = *Montipora*, see
-    /// `StonySpecies`) on the rock, or take the last ones out.
-    #[func]
-    fn set_corals(&mut self, species: i64, count: i32) -> GString {
-        if self.sim.view.is_none() {
-            return "No tank initialized".into();
-        }
-        let most = reef_core::coral::MAX_COLONIES as i32;
-        if let Some(&species) = StonySpecies::ALL.get(species as usize) {
-            let n = count.clamp(0, most) as usize;
-            self.sim.tweak(Tweak::StonyCoral(species, n));
-        }
-        self.get_telemetry()
-    }
-
     /// Changes when the corals have grown enough to be drawn again.
     #[func]
     fn coral_revision(&self) -> i64 {
@@ -331,20 +295,6 @@ impl ReefController {
     #[func]
     fn build_corals(&self) -> VarArray {
         coralvis::colonies(self.sim.view.as_ref())
-    }
-
-    /// Put fragments of a mat coral (0 = *Xenia*, 1 = *Briareum*, 2 = *Zoanthus*, then the mushrooms, see `MatSpecies`) on the rock, or take the last
-    /// ones out with all that has grown from them.
-    #[func]
-    fn set_mat_coral(&mut self, species: i64, count: i32) -> GString {
-        if self.sim.view.is_none() {
-            return "No tank initialized".into();
-        }
-        if let Some(&species) = MatSpecies::ALL.get(species as usize) {
-            let n = count.clamp(0, species.traits().most_fragments as i32) as usize;
-            self.sim.tweak(Tweak::MatCoral(species, n));
-        }
-        self.get_telemetry()
     }
 
     /// Whether pieces of *Zoanthus* put in from now on are a mix of colour forms.
@@ -518,16 +468,6 @@ impl ReefController {
     #[func]
     fn snail_half_length(species: i32) -> f32 {
         0.5 * procvis::snail_model(species).foot_length
-    }
-
-    /// How many snails of each species live in the tank now, in the order of `SnailSpecies::ALL`.
-    #[func]
-    fn snail_counts(&self) -> PackedInt32Array {
-        let count = |s| {
-            let view = self.sim.view.as_ref();
-            view.map_or(0, |w| w.ecology.snail_count(s) as i32)
-        };
-        SnailSpecies::ALL.into_iter().map(count).collect()
     }
 
     /// Where the snails' nori is and how much of it is left (g): `(x, y, z, g)`.
@@ -826,7 +766,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `nori_g_per_day`, `snails` (living ones per species), `urchins`, `cucumbers`, `shrimps` and `fishes` (per species), `corals`, `mat_corals` (fragments per species), `zoanthus_mixed`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
+    /// `feed_g_per_day`, `nori_g_per_day`, `stock` (as `stock_counts`), `sargassum`, `zoanthus_mixed`, `wavebox_mm`, `flow_lph`, `preset`, `seed`, `clean_back_glass`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -837,7 +777,7 @@ impl ReefController {
         let cfg = &world.config;
         d.set("feed_g_per_day", cfg.feeding.daily_feed_grams);
         d.set("nori_g_per_day", cfg.feeding.nori_g_per_day);
-        d.set("snails", &self.snail_counts());
+        d.set("stock", &self.stock_counts());
         d.set("flow_lph", cfg.total_flow_lph());
         let preset = match cfg.aquascape.preset {
             AquascapePreset::TwinIslandCanyon => 1,
@@ -860,29 +800,7 @@ impl ReefController {
             cfg.glass_algae_policy.back == PanePolicy::Cleaned,
         );
         d.set("sargassum", !world.macroalga.plants.is_empty());
-        d.set("urchins", world.config.cleanup_crew.urchin_count as i64);
-        let colonies: PackedInt32Array = StonySpecies::ALL
-            .iter()
-            .map(|s| world.corals.count(*s) as i32)
-            .collect();
-        d.set("corals", &colonies);
-        let fragments: PackedInt32Array = MatSpecies::ALL
-            .iter()
-            .map(|s| world.mat_corals.founders(*s) as i32)
-            .collect();
-        d.set("mat_corals", &fragments);
         d.set("zoanthus_mixed", world.config.mat_corals.zoanthus_mixed);
-        let shrimps: PackedInt32Array = ShrimpSpecies::ALL
-            .iter()
-            .map(|s| world.shrimps.count(*s) as i32)
-            .collect();
-        d.set("shrimps", &shrimps);
-        let fishes: PackedInt32Array = FishSpecies::ALL
-            .iter()
-            .map(|s| world.fishes.count(*s) as i32)
-            .collect();
-        d.set("fishes", &fishes);
-        d.set("cucumbers", world.config.cleanup_crew.cucumber_count as i64);
         d.set(
             "wavebox_mm",
             cfg.wavebox.map(|w| w.amplitude_m * 1e3).unwrap_or(0.0),
@@ -2541,11 +2459,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         String::new()
     };
     let mut corals = String::new();
-    for (species, q) in [
-        (StonySpecies::Stylophora, &wt.stylophora),
-        (StonySpecies::Seriatopora, &wt.seriatopora),
-        (StonySpecies::Montipora, &wt.montipora),
-    ] {
+    for (species, q) in StonySpecies::ALL.iter().zip(&wt.corals) {
         if q.alive == 0 {
             continue;
         }
@@ -2561,7 +2475,8 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
             q.symbionts * 100.0,
         );
     }
-    let q = &wt.xenia;
+    let [xenia, briareum, zoanthus, mushroom_species @ ..] = &wt.mat_corals;
+    let q = xenia;
     let xenia = if q.heads > 0 {
         format!(
             "\nXenia: {} heads, {:.0} polyps over {:.0} cm2 | {:.0} beats/min | condition {:.0}%, symbionts {:.0}%",
@@ -2575,7 +2490,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     } else {
         String::new()
     };
-    let q = &wt.briareum;
+    let q = briareum;
     let briareum = if q.heads > 0 {
         format!(
             "\nBriareum: {} pads, {:.0} polyps over {:.0} cm2 | {:.1} g of lime | condition {:.0}%, symbionts {:.0}%",
@@ -2589,7 +2504,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     } else {
         String::new()
     };
-    let q = &wt.zoanthus;
+    let q = zoanthus;
     let zoanthus = if q.heads > 0 {
         format!(
             "\nZoanthus: {} polyps over {:.0} cm2 | condition {:.0}%, symbionts {:.0}%",
@@ -2602,7 +2517,7 @@ fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         String::new()
     };
     let mut mushrooms = String::new();
-    for (species, q) in MatSpecies::ALL[3..].iter().zip(&wt.mushrooms) {
+    for (species, q) in MatSpecies::ALL[3..].iter().zip(mushroom_species) {
         if q.heads > 0 {
             mushrooms += &format!(
                 "\n{}: {} mushrooms, {:.0} cm2 of discs | condition {:.0}%, symbionts {:.0}%",

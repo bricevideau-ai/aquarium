@@ -94,7 +94,7 @@ pub struct FishTraits {
 impl FishSpecies {
     pub const ALL: [Self; 1] = [Self::Firefish];
 
-    pub fn traits(self) -> &'static FishTraits {
+    pub const fn traits(self) -> &'static FishTraits {
         match self {
             Self::Firefish => &FishTraits {
                 name: "Firefish",
