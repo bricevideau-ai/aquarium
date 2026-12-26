@@ -252,7 +252,7 @@ pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
         let field = &world.baked.field;
         let (skin, heads) = colony_mesh(&shape(c), &|p| field.eval_rock_sdf(p));
         let mut mesh = ArrayMesh::new_gd();
-        crate::procvis::add_proc_surface(&mut mesh, &skin);
+        crate::procvis::add_still_surface(&mut mesh, &skin);
         let mut d = VarDictionary::new();
         d.set("mesh", &mesh);
         // Only the bare skeleton is left of a dead coral

@@ -51,6 +51,23 @@ fn shell_atlas(species: i32) -> &'static Vec<u8> {
 /// Append `pm` as one triangle surface of `mesh`. Godot treats clockwise triangles as front
 /// faces, so the counter-clockwise `ProcMesh` winding is reversed here.
 pub fn add_proc_surface(mesh: &mut Gd<ArrayMesh>, pm: &ProcMesh) {
+    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &surface_arrays(pm));
+}
+
+/// The same for rock and coral skeletons, with coarser versions if the tank is [`SEEN_FROM_AFAR`]. Not
+/// for flesh and animals: their shaders bend the mesh and need every vertex where it was put.
+pub fn add_still_surface(mesh: &mut Gd<ArrayMesh>, pm: &ProcMesh) {
+    if !SEEN_FROM_AFAR.load(Relaxed) || pm.indices.len() <= 3 * FEW_TRIANGLES {
+        return add_proc_surface(mesh, pm);
+    }
+    // With coarser index lists for Godot to choose from by the size on screen
+    let mut detailed = ImporterMesh::new_gd();
+    detailed.add_surface(PrimitiveType::TRIANGLES, &surface_arrays(pm));
+    detailed.generate_lods(60.0, 25.0, &VarArray::new());
+    detailed.get_mesh_ex().base_mesh(&*mesh).done();
+}
+
+fn surface_arrays(pm: &ProcMesh) -> VarArray {
     let mut verts = PackedVector3Array::new();
     let mut norms = PackedVector3Array::new();
     let mut uvs = PackedVector2Array::new();
@@ -96,15 +113,7 @@ pub fn add_proc_surface(mesh: &mut Gd<ArrayMesh>, pm: &ProcMesh) {
     arrays.set(ArrayType::TEX_UV2.ord() as usize, &uv2s.to_variant());
     arrays.set(ArrayType::COLOR.ord() as usize, &cols.to_variant());
     arrays.set(ArrayType::INDEX.ord() as usize, &idx.to_variant());
-    if SEEN_FROM_AFAR.load(Relaxed) && pm.indices.len() > 3 * FEW_TRIANGLES {
-        // With coarser index lists for Godot to choose from by the size on screen
-        let mut detailed = ImporterMesh::new_gd();
-        detailed.add_surface(PrimitiveType::TRIANGLES, &arrays);
-        detailed.generate_lods(60.0, 25.0, &VarArray::new());
-        detailed.get_mesh_ex().base_mesh(&*mesh).done();
-    } else {
-        mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
-    }
+    arrays
 }
 
 /// Two-surface snail mesh: surface 0 = shell, surface 1 = soft body.
@@ -478,7 +487,7 @@ pub fn morsels(at: &[([f32; 3], f32, u32)]) -> ProcMesh {
 pub fn array_mesh(pm: &ProcMesh) -> Gd<ArrayMesh> {
     let mut mesh = ArrayMesh::new_gd();
     if !pm.indices.is_empty() {
-        add_proc_surface(&mut mesh, pm);
+        add_still_surface(&mut mesh, pm);
     }
     mesh
 }

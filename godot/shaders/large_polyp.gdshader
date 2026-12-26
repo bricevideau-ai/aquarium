@@ -38,6 +38,8 @@ uniform vec3 tip_color : source_color = vec3(0.9, 0.9, 0.7);
 uniform vec3 body_glow = vec3(0.0);
 uniform vec3 disc_glow = vec3(0.0);
 uniform vec3 tip_glow = vec3(0.0);
+// How much of the colour below shows in the middle of a tip, which leaves the pale colour to its edge
+uniform float tip_face = 0.0;
 // Without live water (a gallery): the current (m/s)
 uniform vec3 drift = vec3(0.0);
 
@@ -390,8 +392,9 @@ void fragment() {
 		stem_color = mix(stem_color, brown, (kind == 0 ? 0.15 : 0.30) * algae * (1.0 - 0.7 * up));
 		stem_color = mix(stem_color, stem_color * 1.7 + 0.05, 0.75 * edge * edge);
 		stem_color += (kind == 0 ? 0.10 : 0.03) * specks * (tip_color + 0.2);
-		col = mix(stem_color, tip_color * (0.88 + 0.15 * specks), end);
-		glow = mix(body_glow * (0.55 + 0.45 * up + (kind == 0 ? 0.8 : 0.2) * specks), tip_glow, end);
+		float face = tip_face * (1.0 - smoothstep(0.30, 0.80, edge));
+		col = mix(stem_color, mix(tip_color * (0.88 + 0.15 * specks), stem_color * 1.25, face), end);
+		glow = mix(body_glow * (0.55 + 0.45 * up + (kind == 0 ? 0.8 : 0.2) * specks), tip_glow * (1.0 - face), end);
 		ao = kind == 0 ? mix(0.55, 1.0, smoothstep(0.0, 0.5, up)) : mix(0.28, 1.0, smoothstep(0.0, 0.75, up));
 		thin = 0.75;
 		rough = 0.30;

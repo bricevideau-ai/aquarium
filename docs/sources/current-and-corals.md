@@ -15,7 +15,7 @@ Still water leaves a stagnant layer on the tissue, which slows the exchange of o
 | *Seriatopora* | 67% | 8 to 25 | 45 | reefs it was taken from: 10.3 on average, 56.6 at most ([Li et al. 2025][li]); "moderate to high" in tanks ([guide][birds]) | relative, hobby |
 | *Montipora* | 40% | 15 to 35 | 50 | growth of *M. capitata* below; "don't worry about having too much flow" ([CORAL Magazine 2018][caps]) | relative, hobby |
 | *Caulastrea* | 65% | 4 to 15 | 30 | "low to moderate" ([guide][gens]), "moderate" ([guide][fish]) | hobby; speeds assumed |
-| Torch, hammer, frogspawn | 58% | 6 to 25 | 40 | growth of *Galaxea*, of the same family, below; "moderate to high", changing ([Reef Builders 2024][rb24]) | relative; the strong end is hobby, its speed assumed |
+| Torch, hammer, frogspawn, wall hammer | 58% | 6 to 25 | 40 | growth of *Galaxea*, of the same family, below; "moderate to high", changing ([Reef Builders 2024][rb24]) | relative; the strong end is hobby, its speed assumed |
 | *Xenia* | 100% | 2 to 15 | 30 | no effect of the current on growth or beat ([Hill et al. 2023][hill], given as 200 to 650 L/h, not as a speed); pulses less or stops in a strong one ([Capman][capm]) | this species; the strong end is hobby, its speed assumed |
 | *Briareum* | 65% | 6 to 20 | 35 | moderate to strong ([ORA][ora]), 2 to 3 on a scale to 4 ([Goemans][goem]), but too much makes it draw in ([Aquariadise][gsp]) | hobby; speeds assumed |
 | *Zoanthus* | 75% | 5 to 20 | 40 | "moderate, steady", shut in too much ([guide][zoa]); *Z. sociatus* lives in strong waves ([Rabelo et al. 2015][rabe]) | hobby; speeds assumed |

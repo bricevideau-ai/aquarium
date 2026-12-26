@@ -118,7 +118,7 @@ const GARDEN_CORALS: &[Planting] = &[
     stout(colony(Stylophora, 0, [68.0, 18.0, 32.0], 9.0, 11.0), 1.5),
     colony(Montipora, 2, [7.0, 15.5, 28.0], 10.0, 8.0),
     // Lower half: large polyps, one against the other
-    colony(Frogspawn, 5, [76.0, 4.0, 40.5], 6.9, 7.8),
+    colony(Hammer, 6, [76.0, 4.0, 40.5], 6.9, 7.8),
     colony(Caulastrea, 0, [58.5, 6.0, 31.0], 9.0, 8.0),
     colony(Hammer, 1, [25.0, 14.5, 25.0], 5.8, 11.7),
     colony(Frogspawn, 4, [36.7, 11.0, 29.0], 5.8, 10.4),

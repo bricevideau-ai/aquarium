@@ -373,6 +373,7 @@ fn corals_on_tubes_lengthen_and_their_polyps_divide() {
         (StonySpecies::Torch, 7.0..14.0, 19.0..30.0),
         (StonySpecies::Hammer, 7.0..14.0, 20.0..40.0),
         (StonySpecies::Frogspawn, 7.0..14.0, 19.0..30.0),
+        (StonySpecies::WallHammer, 7.0..16.0, 15.0..24.0),
     ] {
         let mut w = fast_world();
         w.set_stony_coral(species, 1);

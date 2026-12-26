@@ -34,7 +34,7 @@ Such a tank cannot show what the sand or the corals do to the water. For that th
 
 ### The *Euphyllia* touch
 
-The other tanks keep corals a crown apart. Torch, hammer and frogspawn may stand closer to each other here and everywhere: "hammer and frogspawn tolerate each other" is a keepers' rule, and in the pictures of this tank colonies of all three have grown into one hedge. Full-grown colonies of them are drawn denser than young ones, with 0.4 times the room between their calices (by eye).
+The other tanks keep corals a crown apart. Torch, hammer, frogspawn and wall hammer may stand closer to each other here and everywhere: "hammer and frogspawn tolerate each other" is a keepers' rule, and in the pictures of this tank colonies of all of them have grown into one hedge. Full-grown colonies of them are drawn denser than young ones, with 0.4 times the room between their calices (by eye).
 
 ### Who stands in for whom
 

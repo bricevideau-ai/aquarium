@@ -1,8 +1,8 @@
 # Corals with large polyps: Caulastrea and Euphyllia
 
-*Caulastrea furcata* (candy cane, trumpet coral) and three that aquarists call *Euphyllia*: the torch (*E. glabrescens*), the branching hammer (*E. paraancora*) and the branching frogspawn (*E. paradivisa*). The last two now belong to *Fimbriaphyllia* ([Luzon et al. 2017][luzo]).
+*Caulastrea furcata* (candy cane, trumpet coral) and four that aquarists call *Euphyllia*: the torch (*E. glabrescens*), the branching hammer (*E. paraancora*), the branching frogspawn (*E. paradivisa*) and the wall hammer (*E. ancora*). The last three now belong to *Fimbriaphyllia* ([Luzon et al. 2017][luzo]).
 
-Code: `CAULASTREA`, `EUPHYLLIA`, `TORCH`, `HAMMER` and `FROGSPAWN` in `reef-core/src/coral.rs` (rates), `coral_tubes.rs` (growth), `reef-procgen/src/large_polyp.rs` and `godot/shaders/large_polyp.gdshader` (drawing).
+Code: `CAULASTREA`, `EUPHYLLIA`, `TORCH`, `HAMMER`, `FROGSPAWN` and `WALL_HAMMER` in `reef-core/src/coral.rs` (rates), `coral_tubes.rs` (growth), `reef-procgen/src/large_polyp.rs` and `godot/shaders/large_polyp.gdshader` (drawing).
 How to read the tables: [README](README.md#how-to-read-these-pages). What they share with *Stylophora* (how lime follows aragonite and bicarbonate, food, uptake, bleaching) is in [stony-corals.md](stony-corals.md).
 
 ## How they grow
@@ -23,6 +23,7 @@ Each polyp sits alone on its own bare tube of skeleton. It lays its lime at the 
 | Calices | *Caulastrea* 7 to 10 mm wide, torch and frogspawn 20 to 28, hammer 21 to 30 | under 10 mm; 20 to 30 in *E. glabrescens* (Corals of the World); 20 to 40 in *E. paraancora* (Luzon et al. 2017) | these species |
 | Room between calices | torch, hammer and frogspawn 15 mm | 15 to 30 mm (Corals of the World) | *E. glabrescens* |
 | When a polyp divides | *Caulastrea* after 8 to 14 mm of tube, the others after 12 to 22 | they divide through the middle (Reef Builders 2018, [2024][rb24]) | way: these species; how often: **assumed** |
+| Wall hammer | tubes 16 to 22 mm wide that stand 1.5 mm apart and divide every 8 to 14 mm; rates of *E. paradivisa* | winding walls whose polyps are never parted ([Western Australian Museum][wamu]) | **a simplification**: the flesh closes over the tubes, so that the wall is not seen to be missing; sizes assumed |
 | How long the pulling apart takes | about 25 days in *Caulastrea* | "days/weeks" (seen in the tank of the project's owner, with a photo of one half way) | hobby. **The skeleton cannot fork that fast at the published growth**, so the drawn flesh parts three times as fast as the tubes do |
 | Tissue | 2.0 mol C/m² in *Caulastrea*, 2.5 in *Euphyllia* | – | assumed: twice and more that of *Stylophora* |
 | Shade of a crown | takes 70 to 100% of the light from what is below | – | assumed |
@@ -38,6 +39,7 @@ The current each of them likes has [its own page](current-and-corals.md).
 | Torch | 96 tentacles to 42 mm, round tips a little wider than the tentacle | "large tubular tentacles with knob-like tips" (Corals of the World); in rings (Reef Builders 2024); a photo of a dozen of them by the project's owner | shape: this species; number and length by eye |
 | Hammer | 108 tentacles of 25 mm, plump pads on the ends, oval or bent like an anchor, that nearly touch | anchor or T (Luzon et al. 2017); ovals in a film sent by the owner | same |
 | Frogspawn | 64 stout tentacles of 25 mm with 4 to 6 twigs, a small flat cap on each | branching tentacles (same); shape after the same film | same |
+| Wall hammer | 88 tentacles of 13 mm, each with a C 6 to 9 mm long at its end | tentacles with C-shaped tips (Western Australian Museum); size and number after a photo of a tank | shape: this species; the rest by eye |
 | At night | *Caulastrea* puts its tentacles out; the others draw in to half | tentacles out after dark (Gensou) | hobby; the others assumed |
 | *Euphyllia* in bad condition | shut: the tentacles gone but for their round swollen ends, which lie packed on the end of the tube over a short ribbed skirt | a photo of a closed, unhappy hammer or torch by the project's owner | this group |
 | Polyps that touch | *Caulastrea* presses flat against its neighbours and swells up a little; long tentacles mingle | the photos of *Caulastrea* | way: this genus; amount by eye |
@@ -96,3 +98,4 @@ The flesh they add holds only about an eighth of the missing nitrate. The rest i
 [riut]: https://riuttareef.com/en/articles/euphyllia-deep-dive/
 [gens]: https://gensou.sg/?p=32629
 [fish]: https://www.fishlaboratory.com/?p=3142
+[wamu]: https://museum.wa.gov.au/online-collections/node/75178
