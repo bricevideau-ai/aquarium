@@ -59,3 +59,21 @@ fn settled_start_is_safe_for_animals() {
     let t = w.step_days(2.0);
     assert!(t.cycled(), "{:?} {:?}", t.chem, t.bacteria);
 }
+
+/// Worms swap porewater for tank water, so the bottom of the bed gets more oxygen.
+#[test]
+fn worms_bring_oxygen_down() {
+    let base = fast_world(TankConfig::default());
+    let run = |density: f32| {
+        let mut w = base.clone();
+        w.ecology.infauna_density.fill(density);
+        w.step_days(1.0)
+    };
+    let (few, many) = (run(0.02), run(0.9));
+    assert!(
+        many.chem.plenum_o2_mg_l > few.chem.plenum_o2_mg_l + 0.1,
+        "{} mg/L with worms, {} without",
+        many.chem.plenum_o2_mg_l,
+        few.chem.plenum_o2_mg_l
+    );
+}

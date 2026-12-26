@@ -32,12 +32,19 @@ const TURBULENT_MIXING_DEPTH_M: f32 = 0.018;
 const K_LABILE_PER_S: f32 = 24.0 / (365.0 * 86_400.0);
 /// Decay of the old organic matter that comes with live sand: 0.94 per year (same source).
 const K_AGED_PER_S: f32 = 0.94 / (365.0 * 86_400.0);
+/// Carbon of fresh detritus that rots slowly instead, once the rest of it is gone: 0.16 of dead plankton
+/// against 0.50 that rots at once (Westrich & Berner 1984). The third that never rots is left out.
+const AGING_SHARE: f32 = 0.24;
 /// Aged organic matter breaks down this much more slowly without oxygen.
 const AGED_ANOXIC_FACTOR: f32 = 0.1;
-/// Aged organic carbon in new live sand, `mol C` per `m^3` of bed (about 0.03% by weight). An
-/// assumption: it uses ~6 mmol O2/m^2/day, mid-range of the 3-15 measured in coarse carbonate
-/// sand (Rasheed et al. 2004), and lasts about a year.
-const LIVE_SAND_ORGANIC_C: f32 = 36.0;
+/// Aged organic carbon in new live sand, `mol C` per `m^3` of bed (about 0.01% by weight). An
+/// assumption: with more, sulfide builds up in the default tank once algae grow on its sand.
+const LIVE_SAND_ORGANIC_C: f32 = 11.0;
+/// Depth (m) through which worms carry waste: fresh algae were 10 cm deep and more within 1.5 days
+/// where bamboo worms live (Levin et al. 1997).
+const WORM_DEPTH_M: f32 = 0.10;
+/// Share of the waste in those layers that a full stock of worms moves per day (assumed).
+const WORM_CARRYING_PER_DAY: f32 = 0.2;
 /// Mixing of solids by burrowing animals relative to their mixing of porewater. At full density it
 /// gives ~20 cm^2/yr, the worldwide mean for marine sediments (Boudreau 1994).
 const SOLID_BIOMIXING_RATIO: f32 = 0.02;
@@ -451,6 +458,9 @@ pub struct SandBedChemState {
     pub omega_arag: Vec<f32>,
     /// Optional bioturbation diffusivity `m^2/s` (modulated by Phase 3-4 infauna; clamped above `mid_screen_depth`).
     pub bioturbation_diff: Vec<f32>,
+    /// Water that worms pump through their burrows between the tank and each cell (`m^3/s`).
+    #[serde(skip)]
+    pub burrow_flow: Vec<f32>,
     /// Fresh detritus buried in each cell (`g` dry), slowly decaying to DOC, ammonium and PO4.
     pub buried_detritus_g: Vec<f32>,
     /// Aged organic carbon of the live sand left in each cell (`mol C`). A finite stock.
@@ -494,6 +504,7 @@ impl SandBedChemState {
             ph: vec![carb0.ph; n],
             omega_arag: vec![carb0.omega_arag; n],
             bioturbation_diff: vec![0.0; n],
+            burrow_flow: vec![0.0; n],
             buried_detritus_g: vec![0.0; n],
             aged_organic_c_mol: vec![0.0; n],
             cumulative_arag_dissolved_mol: 0.0,
@@ -534,6 +545,28 @@ impl SandBedChemState {
             let sand = &self.guilds[g * n + cols..(g + 1) * n];
             sand.iter().sum::<f32>() / sand.len().max(1) as f32
         })
+    }
+
+    /// Worms carry food and waste through the bed: what they swallow or drag along ends up anywhere
+    /// in the layers they live in. `density`: of the small animals of the sand, 1 for a full stock.
+    pub fn carry_by_worms(
+        &mut self,
+        bed: &JaubertBedConfig,
+        column: usize,
+        density: f32,
+        dt_days: f32,
+    ) {
+        let (cols, layers) = (self.dims.columns(), self.dims.total_layers());
+        let dy = (bed.sand_mean_depth_m / self.dims.n_sand_layers as f32).max(0.003);
+        let dug = ((WORM_DEPTH_M / dy).round() as usize).clamp(1, layers - 1);
+        let carried = 1.0 - (-WORM_CARRYING_PER_DAY * density * dt_days).exp();
+        for stock in [&mut self.buried_detritus_g, &mut self.aged_organic_c_mol] {
+            let cells = (layers - dug..layers).map(|k| k * cols + column);
+            let mean = cells.clone().map(|i| stock[i]).sum::<f32>() / dug as f32;
+            for i in cells {
+                stock[i] += carried * (mean - stock[i]);
+            }
+        }
     }
 
     /// Stock the sand with the aged organic matter that comes with live sand.
@@ -726,7 +759,9 @@ impl SandBedChemState {
                     let oxic = AGED_ANOXIC_FACTOR + (1.0 - AGED_ANOXIC_FACTOR) * o2 / (0.020 + o2);
                     let a = aged * (1.0 - (-K_AGED_PER_S * f_t * oxic * sub_dt).exp());
                     aged -= a;
-                    c[SP_DOC] += (dissolved_g * dp.mol_c_per_g + a) / vol;
+                    let slow = AGING_SHARE * dissolved_g * dp.mol_c_per_g;
+                    aged += slow;
+                    c[SP_DOC] += (dissolved_g * dp.mol_c_per_g - slow + a) / vol;
                     c[SP_TAN] += dissolved_g * dp.mol_n_per_g / vol;
                     c[SP_PO4] += dissolved_g * dp.mol_p_per_g / vol;
                     c[SP_TA] += dissolved_g * (dp.mol_n_per_g - dp.mol_p_per_g) / vol;

@@ -86,12 +86,14 @@ Luther et al. also found that without traces of metals the reaction is far slowe
 
 | What | In the model | Published | Basis |
 | --- | --- | --- | --- |
-| Decay of fresh food and waste in the sand | 24 per year | 8 ± 1 per year for the freshest fraction of a natural sediment (Westrich & Berner 1984, quoted by [Burdige 1991][burd]) | **assumed** three times faster for fish food |
+| Decay of fresh food and waste in the sand | 24 per year | 24 per year for fresh plankton (Westrich & Berner 1984, in [this paper][west]); 8 ± 1 for the freshest fraction of a natural sediment (same, quoted by [Burdige 1991][burd]) | measured on plankton |
+| Waste that turns into old organic matter | 24% of its carbon | of dead plankton 50% rots fast, 16% slowly, 34% never (same); 16 of the 66 that rot are 24% | measured. What never rots is counted as fast |
 | Decay of old organic matter | 0.94 per year | 0.94 ± 0.25 (same) | measured |
 | The same without oxygen | 10 times slower | – | assumed |
-| Old organic carbon in new live sand | 36 mol/m³ of bed, about 0.03% by weight | – | **fitted** so that the sand uses about 6 mmol O2/m²/day. Coarse carbonate sand used 3 to 15 in laboratory vessels, but 25 to 67 in the sea ([Rasheed et al. 2004][rash]), so ours is a quiet bed |
-| Depth where waste is buried | 1 cm | – | assumed |
-| Waste carried into the sand per day | 5% by water flow, up to 20% more by animals | – | assumed |
+| Old organic carbon in new live sand | 11 mol/m³ of bed, about 0.01% by weight | – | **fitted** so that hardly any sulfide builds up. It was 36, set before algae grew on the sand: the bacteria were then fed twice |
+| Depth where waste is buried | fades over 3 cm | algae reached 3.04 ± 0.19 cm in coarse sand within 13 h ([Huettel & Rusch 2000][huet]) | measured |
+| Waste carried into the sand per day | 50% by water flow at 2 mm grains, up to 20% more by animals | 2.02 g/m² a day (same) | raised from 5% after that; the share itself is **assumed** |
+| Waste that worms carry | a full stock spreads 20% a day over the top 10 cm | fresh algae were 10 cm deep and more within 1.5 days ([Levin et al. 1997][levi], abstract) | depth measured, rate **assumed** |
 | Waste falling off the rock per day | 5% | – | assumed |
 | Decay of waste on surfaces | 20% per day, 35% of its carbon as dissolved organic carbon | – | assumed |
 | Composition of waste (per g dry) | 0.035 mol C, 0.0053 mol N, 0.00033 mol P | Redfield ratio | usual value |
@@ -135,6 +137,9 @@ Read: the page was opened in December 2026 and holds the number. Abstract: only 
 [yama]: https://bg.copernicus.org/preprints/8/8619/2011/bgd-8-8619-2011.pdf
 [kess]: https://doi.org/10.1016/j.gca.2020.04.001
 [luther]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3153037
+[west]: https://bg.copernicus.org/articles/15/3391/2018/bg-15-3391-2018.pdf
+[huet]: https://pure.mpg.de/pubman/item/item_3152656_1/component/file_3152657/Huettel_2000.pdf
+[levi]: https://elischolar.library.yale.edu/journal_of_marine_research/2237
 [burd]: https://core.ac.uk/download/217283374.pdf
 [rash]: https://doi.org/10.1016/j.ecss.2003.08.013
 [jaub]: https://patents.google.com/patent/US4995980A/en

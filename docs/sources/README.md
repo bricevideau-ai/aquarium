@@ -54,7 +54,7 @@ These have no measurement behind them, and the results depend on them:
 
 1. **How clogged the live sand is.** The bed lets through 5% of what clean sand would, fitted to the oxygen Jaubert reports under his beds ([sand-bed.md](sand-bed.md)).
 2. **How fast bacteria work in the sand.** All five maximum rates are fitted ([chemistry.md](chemistry.md)).
-3. **How fast algae films and coralline crusts grow** ([algae.md](algae.md)).
+3. **How fast algae films, the algae in the sand and coralline crusts grow** ([algae.md](algae.md)), and how much the worms of the sand pump ([sand-bed.md](sand-bed.md)).
 4. **The metabolism of Montipora, Caulastrea, Lobophyllia, Goniopora, Briareum, Zoanthus, the mushrooms, Lobophytum and Sinularia.** No rates per area were found for these species.
 5. **How strong a current the soft corals and mushrooms like**, in cm/s. Keepers only say calm, moderate or strong ([current-and-corals.md](current-and-corals.md)).
 6. **How much snails, shrimps and fishes need to eat**, and how many of their young survive.
@@ -71,7 +71,6 @@ The rule is to follow the literature unless there is a good reason not to. These
 | Respiration of *Acropora tenuis* | 0.30 µmol/cm²/h | 0.06 to 0.12 at night in this species, about 0.49 in *A. millepora* ([acropora.md](acropora.md)) | sources differ fourfold; the lowest is far below any other coral here |
 | Carbon the sea cucumber absorbs | 30% | 30% in one study, 9.5% in another ([urchin-and-cucumber.md](urchin-and-cucumber.md)) | the first study also gives the nitrogen we use |
 | Dissolution of the sand | 40 times slower than measured on loose grains | [chemistry.md](chemistry.md) | packed grains under a biofilm; the result hardly depends on it |
-| Decay of fresh waste in the sand | 24 per year | 8 per year for natural sediment ([chemistry.md](chemistry.md)) | fish food is fresher than anything that reaches the sea floor |
 
 ## Keeping these pages true
 
