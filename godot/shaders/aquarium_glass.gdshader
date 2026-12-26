@@ -4,10 +4,13 @@ render_mode blend_mix, depth_draw_never, cull_front;
 // Light of the lamps now, relative to midday, per colour (ReefLight.shine)
 global uniform vec3 lamp_light;
 
+// Half the size of the tank (m)
+uniform vec3 half_size = vec3(0.30, 0.20, 0.20);
+
 varying vec3 v_local_pos;
 
 void vertex() {
-	v_local_pos = VERTEX; // BoxMesh centered at 0 with extents (-0.3..0.3, -0.2..0.2, -0.2..0.2)
+	v_local_pos = VERTEX; // BoxMesh centred at 0
 }
 
 void fragment() {
@@ -17,7 +20,7 @@ void fragment() {
 	float fresnel = pow(1.0 - ndotv, 4.0);
 
 	// Crisp Starphire low-iron emerald-tinted bevel edge along all 12 glass tank seams
-	vec3 d = vec3(0.30, 0.20, 0.20) - abs(v_local_pos);
+	vec3 d = half_size - abs(v_local_pos);
 	float e_xy = max(d.x, d.y);
 	float e_xz = max(d.x, d.z);
 	float e_yz = max(d.y, d.z);

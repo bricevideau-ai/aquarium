@@ -4,7 +4,6 @@ extends Node3D
 
 # Cut through the reef: which side is taken away (index in SIDES) and how deep (0..1)
 const SIDES: Array[String] = ["off", "front", "back", "left", "right"]
-const TANK_SIZE := Vector3(0.6, 0.4, 0.4)
 var _side: OptionButton
 var _depth: HSlider
 var _depth_label: Label
@@ -17,7 +16,6 @@ var _reef_shader: Shader
 var _reef_shader_cut: Shader
 var _reef_mat: ShaderMaterial
 var _haze: FogVolume
-var _water_y: float
 var _controller: ReefController
 
 ## `below`: field of the panel to put these under.
@@ -29,7 +27,6 @@ func _init(controller: ReefController, below: Control, reef_mat: ShaderMaterial,
 	_reef_shader_cut.code = _reef_shader.code.replace(
 		"shader_type spatial;", "shader_type spatial;\n#define SECTION_CUT")
 	_haze = haze
-	_water_y = haze.size.y
 	_rock_mat = ShaderMaterial.new()
 	_rock_mat.shader = load("res://shaders/section_rock.gdshader")
 	_sand.name = "SectionSand"
@@ -86,7 +83,7 @@ func set_cut(side: String, depth: float) -> void:
 func plane() -> Dictionary:
 	var side := _side.selected
 	var along_x := side <= 2
-	var length := TANK_SIZE.z if along_x else TANK_SIZE.x
+	var length := TankFrame.size.z if along_x else TankFrame.size.x
 	var depth := length * _depth.value / 100.0
 	# Front is +z, right is +x
 	var from_far := side == 1 or side == 4
@@ -118,7 +115,7 @@ func apply() -> void:
 	_depth_label.text = "%.1f cm" % (float(p["depth"]) * 100.0) if on else "-"
 	# The water haze stops at the cut too
 	var lo := Vector3(0.002, 0.0, 0.002)
-	var hi := Vector3(TANK_SIZE.x - 0.002, _water_y, TANK_SIZE.z - 0.002)
+	var hi := Vector3(TankFrame.size.x - 0.002, TankFrame.water_y, TankFrame.size.z - 0.002)
 	if on:
 		var axis := 2 if p["along_x"] else 0
 		if float(p["sign"]) > 0.0:

@@ -49,6 +49,7 @@ With more food than they can eat, a day (`tests/fish.rs`): a clownfish 0.055 g d
 
 ## Open doubts
 
+- Scarce food is shared by size and by how well each kind finds it; who chases whom away is left out.
 - All daily food: it follows from the assumed rations, not from measurements.
 - Anthias are said to need several small meals a day. Here only the total counts.
 - Tangs of the same genus often fight. Here two of them only keep out of each other's way, and at most one of each species goes in.

@@ -5,6 +5,8 @@ uniform bool overlay_mode = false;
 // Light of the lamps now, relative to midday, per colour (ReefLight.shine)
 global uniform vec3 lamp_light;
 
+global uniform vec2 water_tank_xz;
+
 #include "res://shaders/section_cut.gdshaderinc"
 
 varying vec3 v_world_pos;
@@ -180,7 +182,7 @@ void fragment() {
 		// Smoothly taper POM depth at grazing angles and right along glass corners/edges to avoid stretching!
 		vec3 view_w = normalize(CAMERA_POSITION_WORLD - wp);
 		float ndotv = clamp(dot(view_w, wn), 0.0, 1.0);
-		float u_len = abs(wn.z) > 0.5 ? 0.60 : 0.40;
+		float u_len = abs(wn.z) > 0.5 ? water_tank_xz.x : water_tank_xz.y;
 		// The cutaway walls meet 8.5 mm inside the glass (sandvis::CUTAWAY_INSET_M), behind the
 		// corner grains: no parallax near that inner corner, where walls are seen edge-on
 		float corner_dist = abs(min(u_coord - 0.0085, u_len - 0.0085 - u_coord));

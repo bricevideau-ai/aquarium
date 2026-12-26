@@ -6,6 +6,9 @@ uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 uniform float caustic_strength : hint_range(0.0, 2.0) = 0.95;
 // Bare trails scraped into the growth on the back glass (urchinvis.rs), 1 = bare
 uniform sampler2D grazed_glass : hint_default_black, filter_linear, repeat_disable;
+global uniform vec3 lamp_light;
+// A light sheet hangs behind the back glass and glows under the lamps (0 or 1)
+uniform float bright_back = 0.0;
 uniform float caustic_speed : hint_range(0.1, 3.0) = 0.85;
 
 #define FLUORESCENT
@@ -291,6 +294,7 @@ void fragment() {
 #endif
 	v_caustic = 1.0;
 	v_fluor = vec3(0.0);
+	vec3 sheet = vec3(0.0);
 	if (overlay_mode) {
 		ALBEDO = v_color;
 		EMISSION = v_color * 0.16;
@@ -461,7 +465,7 @@ void fragment() {
 			float p_scale = 155.0;
 			vec2 base_uv = wp.xz * p_scale;
 			vec3 view_w = normalize(CAMERA_POSITION_WORLD - wp);
-			float wall_dist = min(min(wp.x, 0.60 - wp.x), min(wp.z, 0.40 - wp.z));
+			float wall_dist = min(min(wp.x, water_tank_xz.x - wp.x), min(wp.z, water_tank_xz.y - wp.z));
 			float border_fade = smoothstep(0.0, 0.014, wall_dist) * smoothstep(0.12, 0.48, view_w.y);
 			// Fines filling the pores between coarse grains flatten the pebble relief
 			float fines_cov = smoothstep(0.06, 0.32, v_fines);
@@ -535,7 +539,7 @@ void fragment() {
 			vec2 gp = wp.xy;
 			// The edge of a scraped trail is ragged; what grows back starts from small spots
 			vec2 rag = vec2(noise3(vec3(gp * 420.0, 9.1)), noise3(vec3(gp * 420.0, 3.3))) - 0.5;
-			float bare = texture(grazed_glass, (gp + rag * 0.003) / vec2(0.60, water_surface_y)).r;
+			float bare = texture(grazed_glass, (gp + rag * 0.003) / vec2(water_tank_xz.x, water_surface_y)).r;
 			float grown = 1.0 - smoothstep(0.05, 0.55, bare);
 			cca_tot *= grown;
 			vec2 gwarp = vec2(fbm3(vec3(gp * 24.0, 1.3)), fbm3(vec3(gp * 24.0, 5.7))) * 0.16;
@@ -583,6 +587,7 @@ void fragment() {
 			disc_col = mix(disc_col, rim_col, clamp(rim_outer * 0.78 + collision_seam * 0.58, 0.0, 0.88));
 			disc_col = mix(vec3(0.60, 0.57, 0.52), disc_col, cca_health);
 
+			sheet = bright_back * (1.0 - 0.9 * spot_mask) * mix(vec3(0.002, 0.040, 0.12), vec3(0.006, 0.14, 0.33), vert_grad);
 			base_albedo = mix(glass_bg, disc_col, spot_mask);
 			// Phase 3 diatom & green film haze on natural uncleaned back glass (grazed clean where Trochus roam!)
 			float bg_n = fbm3(vec3(gp * 38.0, 2.7));
@@ -646,7 +651,7 @@ void fragment() {
 		}
 
 		ALBEDO = final_albedo;
-		EMISSION = caustic_add * 0.46 * (final_albedo + vec3(0.06, 0.09, 0.12));
+		EMISSION = caustic_add * 0.46 * (final_albedo + vec3(0.06, 0.09, 0.12)) + sheet * lamp_light;
 		ROUGHNESS = clamp(rough, 0.08, 0.98);
 		METALLIC = 0.0;
 		SPECULAR = mat_id < 0.8 ? 0.07 : 0.28;

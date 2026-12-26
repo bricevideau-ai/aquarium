@@ -12,7 +12,7 @@
 use reef_procgen::BakedAquascape;
 use std::f32::consts::{PI, TAU};
 
-use crate::coral::{free_way, lerp, young_branch, Branch, Colony, Node, MAX_NODES};
+use crate::coral::{free_way, lerp, young_branch, Branch, Colony, Node};
 use crate::vec3::{cross, dist, dot, normalize, sub};
 
 /// The way a species grows.
@@ -148,6 +148,7 @@ pub(crate) fn advance_tip(
     k: usize,
     i: usize,
     h: &Habit,
+    most_nodes: usize,
     baked: &BakedAquascape,
 ) {
     let noise: [f32; 3] = std::array::from_fn(|_| colonies[k].random() - 0.5);
@@ -200,7 +201,7 @@ pub(crate) fn advance_tip(
     let dir = normalize(std::array::from_fn(|a| {
         b.dir[a] + hold * wish[a] + 0.25 * push[a] / pl + off * away[a] + h.crooked * noise[a]
     }));
-    let full = c.node_count() >= MAX_NODES;
+    let full = c.node_count() >= most_nodes;
     let ended = if limb {
         // In a table, over or under another limb
         h.one_layer

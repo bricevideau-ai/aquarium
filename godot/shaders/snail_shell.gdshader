@@ -18,7 +18,7 @@ uniform float gloss : hint_range(0.0, 1.0) = 0.0;
 uniform float white_lip : hint_range(0.0, 1.0) = 0.0;
 uniform float fouling_strength : hint_range(0.0, 1.0) = 0.6;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
-uniform float water_surface_y = 0.37;
+global uniform float water_surface_y;
 
 varying vec3 v_local;
 varying vec3 v_world_pos;

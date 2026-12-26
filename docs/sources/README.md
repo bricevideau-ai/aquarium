@@ -12,7 +12,7 @@ What the simulation takes from published work, what it assumes, and where we hav
 | Coralline crusts, film algae, cyanobacteria, Sargassum | [algae.md](algae.md) |
 | Stylophora, Seriatopora, Montipora | [stony-corals.md](stony-corals.md) |
 | Acropora: staghorn, tenuis, table, humilis | [acropora.md](acropora.md) |
-| Caulastrea, torch, hammer, frogspawn, Lobophyllia, Goniopora | [large-polyp-corals.md](large-polyp-corals.md) |
+| Caulastrea, torch, hammer, frogspawn, wall hammer, Lobophyllia, Goniopora, Favites | [large-polyp-corals.md](large-polyp-corals.md) |
 | Xenia, Briareum, Zoanthus | [mat-corals.md](mat-corals.md) |
 | Discosoma, Rhodactis, Ricordea | [mushroom-corals.md](mushroom-corals.md) |
 | Sarcophyton, Lobophytum, Sinularia | [leather-corals.md](leather-corals.md) |
@@ -22,6 +22,7 @@ What the simulation takes from published work, what it assumes, and where we hav
 | Cleaner, fire and peppermint shrimp | [shrimps.md](shrimps.md) |
 | Firefish | [firefish.md](firefish.md) |
 | Tangs, clownfish, anthias, cardinalfish, wrasse | [reef-fishes.md](reef-fishes.md) |
+| Tanks laid out after real ones | [showcase-tanks.md](showcase-tanks.md) |
 
 ## How to read these pages
 

@@ -170,7 +170,7 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
     let tank = field.tank;
     let ds = opts.cell_m;
     let b = opts.brick.max(2);
-    let y0 = field.bed.plenum_height_m + 0.05;
+    let y0 = field.bed.plenum_height_m + field.bed.buried_m();
     let nx = (tank.length_x / ds).ceil() as usize + 1;
     let ny = ((tank.water_surface_y - y0) / ds).ceil() as usize + 1;
     let nz = (tank.depth_z / ds).ceil() as usize + 1;

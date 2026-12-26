@@ -1,5 +1,5 @@
 extends Camera3D
-## Simple orbital camera centered on the 60 x 40 x 40 cm Jaubert reef tank.
+## Simple orbital camera centered on the tank.
 ## Left-drag: orbit | Right-drag or Shift+Left-drag: pan | Scroll: zoom
 
 @export var target: Vector3 = Vector3(0.30, 0.22, 0.20)
@@ -41,6 +41,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			target -= right * event.relative.x * 0.0008 * distance
 			target += up * event.relative.y * 0.0008 * distance
 			_update_transform()
+
+## Look at the whole tank from in front.
+func show_tank() -> void:
+	var usual := TankFrame.usual()
+	set_view(TankFrame.size * Vector3(0.5, 0.55 if usual else 0.48, 0.5), 0.96 * TankFrame.wider(),
+		yaw if usual else 0.0, pitch if usual else 0.06)
 
 ## Stop following the mouse: something else has taken hold of it.
 func let_go() -> void:

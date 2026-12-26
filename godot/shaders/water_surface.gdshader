@@ -63,12 +63,12 @@ void fragment() {
 	float fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 4.5);
 
 	// Crisp glowing meniscus rim where water meets the 4 glass walls
-	float edge_x = min(v_world_pos.x, 0.60 - v_world_pos.x);
-	float edge_z = min(v_world_pos.z, 0.40 - v_world_pos.z);
+	float edge_x = min(v_world_pos.x, water_tank_xz.x - v_world_pos.x);
+	float edge_z = min(v_world_pos.z, water_tank_xz.y - v_world_pos.z);
 	float meniscus = 1.0 - smoothstep(0.0, 0.007, min(edge_x, edge_z));
 
 	// Overhead linear LED bar reflection shimmer on tilted wave crests (world space!)
-	vec3 nearest_led = vec3(clamp(v_world_pos.x, 0.14, 0.46), 0.52, 0.20);
+	vec3 nearest_led = vec3(clamp(v_world_pos.x, 0.14, water_tank_xz.x - 0.14), water_surface_y + 0.15, 0.5 * water_tank_xz.y);
 	vec3 led_dir = normalize(nearest_led - v_world_pos);
 	vec3 h_vec = normalize(led_dir + view_w);
 	float spec_led = pow(clamp(dot(wn, h_vec), 0.0, 1.0), 260.0);

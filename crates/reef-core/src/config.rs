@@ -355,6 +355,17 @@ impl Default for CleanupCrewConfig {
     }
 }
 
+/// Water that is kept at these values: what the reef uses up is dosed, what builds up is taken out, by
+/// equipment that is not simulated (a calcium reactor or balling, a skimmer, a refugium...).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeldWater {
+    pub alk_dkh: f32,
+    pub ca_mg_l: f32,
+    pub mg_mg_l: f32,
+    pub no3_mg_l: f32,
+    pub po4_mg_l: f32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TankConfig {
     pub dimensions: TankDimensions,
@@ -383,6 +394,12 @@ pub struct TankConfig {
     /// Corals that grow as mats, *Xenia*, *Briareum*, *Zoanthus*, mushrooms (see [`crate::mat_coral`]).
     #[serde(default)]
     pub mat_corals: crate::mat_coral::MatCoralConfig,
+    /// Keep the water at given values instead of letting it drift.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_water: Option<HeldWater>,
+    /// Name of the tank in [`crate::showcase::SHOWCASES`] this one was laid out as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub showcase: Option<String>,
 }
 
 impl Default for TankConfig {
@@ -402,6 +419,8 @@ impl Default for TankConfig {
             macroalga: Default::default(),
             corals: Default::default(),
             mat_corals: Default::default(),
+            held_water: None,
+            showcase: None,
         }
     }
 }

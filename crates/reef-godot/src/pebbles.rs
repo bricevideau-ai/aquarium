@@ -3,6 +3,7 @@
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
+use std::sync::atomic::Ordering::Relaxed;
 
 use reef_core::ReefWorld;
 use reef_kernels::chem::SP_H2S;
@@ -28,8 +29,13 @@ impl ReefController {
         };
 
         // Unit icosphere; the pebble shader fractures and rounds every instance differently
+        let cuts = if procvis::SEEN_FROM_AFAR.load(Relaxed) {
+            1
+        } else {
+            2
+        };
         let mut pebble_mesh = ArrayMesh::new_gd();
-        procvis::add_proc_surface(&mut pebble_mesh, &reef_procgen::proc_mesh::icosphere(2));
+        procvis::add_proc_surface(&mut pebble_mesh, &reef_procgen::proc_mesh::icosphere(cuts));
         mm.set_mesh(&pebble_mesh);
 
         let tank = world.config.dimensions;

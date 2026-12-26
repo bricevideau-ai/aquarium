@@ -9,6 +9,7 @@ use std::time::Instant;
 use clap::{Parser, Subcommand, ValueEnum};
 use reef_core::coral::{CoralTelemetry, StonySpecies};
 use reef_core::mat_coral::{Form, MatSpecies};
+use reef_core::showcase::{Showcase, SHOWCASES};
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
 use reef_core::stock::STOCK;
 use reef_core::{
@@ -84,6 +85,9 @@ struct Cli {
 enum Commands {
     /// Bake procedural aquascape, solve flow/Darcy/light, simulate days, and export VTK/.reef/CSV.
     Run {
+        /// Build a tank laid out by hand after a real one: euphyllia-garden. It brings its own rocks, pumps, lamps, water and corals.
+        #[arg(long, value_parser = showcase_named, value_name = "NAME", conflicts_with = "resume")]
+        tank: Option<&'static str>,
         #[arg(long, value_enum, default_value = "central-bommie")]
         preset: CliPreset,
         #[arg(long, default_value_t = 42)]
@@ -96,7 +100,7 @@ enum Commands {
         #[arg(long, value_name = "FILE")]
         pumps: Option<PathBuf>,
         /// Let the pumps take turns, each running for so many seconds (1 to 30) at the combined flow; without it both
-        /// run all the time.
+        /// run all the time (0 makes them do so in a tank that has them take turns).
         #[arg(long, value_name = "SECONDS")]
         pump_turns: Option<f32>,
         /// Simulated duration in days (default 30 days for Phase 2 cycling & CCA growth).
@@ -129,6 +133,7 @@ fn main() {
     let cli = Cli::parse();
     match cli.command {
         Commands::Run {
+            tank,
             preset,
             seed,
             flow_lph,
@@ -141,6 +146,7 @@ fn main() {
             out,
             resume,
         } => run_simulation(
+            tank,
             AquascapeConfig {
                 seed,
                 preset: preset.into(),
@@ -219,7 +225,15 @@ impl clap::Args for Counts {
     }
 }
 
+fn showcase_named(name: &str) -> Result<&'static str, String> {
+    Showcase::named(name).map(|s| s.arg).ok_or_else(|| {
+        let names: Vec<&str> = SHOWCASES.iter().map(|s| s.arg).collect();
+        format!("needs {}", names.join(", "))
+    })
+}
+
 fn run_simulation(
+    tank: Option<&'static str>,
     aquascape: AquascapeConfig,
     flow_lph: f32,
     pumps: Option<PathBuf>,
@@ -236,11 +250,15 @@ fn run_simulation(
         aquascape,
         ..Default::default()
     };
+    let showcase = tank.and_then(Showcase::named);
+    if let Some(showcase) = showcase {
+        cfg = (showcase.config)();
+    }
     if let Some(path) = pumps {
         let text = fs::read_to_string(&path).expect("read the file of --pumps");
         let pumps = read_pumps(&text).expect("pumps in the file of --pumps");
         cfg.pumps = pumps.into_iter().map(|p| p.clamped(&cfg)).collect();
-    } else {
+    } else if showcase.is_none() {
         cfg.set_total_flow_lph(flow_lph);
     }
     if pump_turns.is_some() {
@@ -256,12 +274,15 @@ fn run_simulation(
         println!("  Resumed at day {:.2}", w.sim_time_s / 86_400.0);
         w
     } else {
-        println!(
-            "Building 96L Indo-Pacific Jaubert tank (preset={:?}, seed={}, flow={:.0} L/h)...",
-            preset,
-            seed,
-            cfg.total_flow_lph()
-        );
+        match tank {
+            Some(name) => println!("Building the tank {name}..."),
+            None => println!(
+                "Building 96L Indo-Pacific Jaubert tank (preset={:?}, seed={}, flow={:.0} L/h)...",
+                preset,
+                seed,
+                cfg.total_flow_lph()
+            ),
+        }
         ReefWorld::build(
             cfg,
             FlowSolveOptions::default(),

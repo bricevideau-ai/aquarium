@@ -22,6 +22,14 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 | Polyps | 1.4 mm apart | calices 0.85 to 1.19 mm wide in shallow water (Kramer et al. 2022) | this species |
 | Too warm, too cold | bleaches above 30 °C and below 20 °C, 8% per day and °C, recovers in about 20 days | – | assumed |
 
+## Shade, all stony corals
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Breathing in the shade | down to half, with the light the tissue is used to | half as much at 35 m, in 8% of the light at 3 m, where photosynthesis still reaches 25% ([McCloskey & Muscatine 1984][mccl]) | *Stylophora* |
+| Light behind other corals | the sky in 32 equal parts, each weakened by what stands in it | – | geometry; bodies in one part are taken as scattered at random |
+| Light on a polyp with a tube | at the top of its open crown | – | geometry |
+
 ## *Seriatopora hystrix*
 
 | What | In the model | Published | Basis |
@@ -71,9 +79,11 @@ Brightness and colour forms are chosen by eye.
 ## References
 
 - Read in December 2026: [Holcomb et al. 2014][holc], PeerJ 2, e375; [Moya et al. 2006][moya], J. Exp. Biol. 209, 3413–3419; [Gattuso et al. 1998][gatt], Glob. Planet. Change 18, 37–46; [Ezzat et al. 2015][ezza], Proc. R. Soc. B 282, 20150610; [Houlbrèque et al. 2004][houl1], J. Exp. Biol. 207, 1461; [Houlbrèque et al. 2004][houl2], Mar. Ecol. Prog. Ser. 282, 151–160; [Tambutté et al. 2015][tamb], Nat. Commun. 6, 7368; [Kramer et al. 2022][kram], Commun. Biol. 5, 861; [Shaish & Rinkevich 2009][sh09], PLoS ONE; [Shaish et al. 2007][sh07], PLoS ONE 2, e644; [Noonan & Fabricius 2016][noon], ICES J. Mar. Sci. 73, 715–726; [Li et al. 2025][li], Front. Mar. Sci. 12, 1548482; [Roth et al. 2013][roth], PLoS ONE; [Eyal et al. 2015][eyal], PLoS ONE 10, e0128697; [Marchioro et al. 2024][marc], Front. Mar. Sci. 11, 1483206
+- Abstract: [McCloskey & Muscatine 1984][mccl], Production and respiration in the Red Sea coral *Stylophora pistillata* as a function of depth
 - Abstract: [Marubini et al. 2008][maru], Coral Reefs 27, 491–499
 - Not opened: Rinkevich & Loya 1983
 
+[mccl]: https://scilit.com/publications/11bfd5eec4347bfb4368cff76003d23a
 [holc]: https://peerj.com/articles/375
 [moya]: https://doi.org/10.1242/jeb.02382
 [maru]: https://doi.org/10.1007/s00338-008-0375-6

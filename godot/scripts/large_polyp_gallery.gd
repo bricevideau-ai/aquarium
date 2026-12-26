@@ -3,7 +3,7 @@ extends Node3D
 ## colour forms of one species side by side, behind each a polyp that divides. Run the scene directly;
 ## user args:
 ##   --screenshot <png>   save a frame and quit
-##   --species <3..8>     Caulastrea, torch, hammer, frogspawn, Goniopora (domes), Lobophyllia
+##   --species <3..14>     Caulastrea, torch, hammer, frogspawn, Goniopora, Lobophyllia, from 13 wall hammer, Favites
 ##   --one <0..5>         close to one form
 ##   --height <deg>       lift the camera
 ##   --near <0.3..1>      move it closer
@@ -81,7 +81,7 @@ func _ready() -> void:
 
 	var kind: Dictionary = StonyCoralView.LOOKS[species]
 	if kind.has("flowers"):
-		_domes(kind, one, height, near, lit, plump)
+		_domes(species, one, height, near, lit, plump)
 		return
 	var full: float = kind["full"] * 0.001
 	var short: bool = kind["large"] != 1
@@ -130,19 +130,21 @@ func _process(_delta: float) -> void:
 		get_viewport().get_texture().get_image().save_png(_shot)
 		get_tree().quit()
 
-## Goniopora: a dome of each colour form, those behind smaller ones.
-func _domes(kind: Dictionary, one: int, height: float, near: float, lit: float, plump: float) -> void:
+## Goniopora and Favites: a dome of each colour form, those behind smaller ones.
+func _domes(species: int, one: int, height: float, near: float, lit: float, plump: float) -> void:
+	var kind: Dictionary = StonyCoralView.LOOKS[species]
+	var look: Variant = StonyCoralView.dome_look(kind)
 	var count: int = kind["forms"].size()
 	for k in count:
-		var mat := GonioporaLook.material(kind, k)
+		var mat: ShaderMaterial = look.material(kind, k)
 		for row in 2:
 			var at := Vector3((k - 0.5 * (count - 1)) * 0.17, 0.0, 0.17 * (0.5 - row))
-			var d := ReefController.build_goniopora_sample(0.038 if row == 0 else 0.022, 10 * k + row)
-			for node in GonioporaLook.nodes(d, mat):
+			var d := ReefController.build_dome_sample(species, 0.038 if row == 0 else 0.022, 10 * k + row)
+			for node: GeometryInstance3D in look.nodes(d, mat):
 				add_child(node)
 				node.position = at
 				node.set_instance_shader_parameter("anchor", at)
-				node.set_instance_shader_parameter("ease", GonioporaLook.open(plump, lit))
+				node.set_instance_shader_parameter("ease", look.open(plump, lit))
 	RenderingServer.global_shader_parameter_set("water_motion_on", 0.0)
 	var cam := Camera3D.new()
 	cam.fov = 28

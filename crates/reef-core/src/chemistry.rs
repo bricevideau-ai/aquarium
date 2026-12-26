@@ -20,7 +20,7 @@ const ROCK_POROSITY: f32 = 0.14;
 use reef_kernels::{idx_2d, idx_3d, idx_sand, GridDims3D, PatchMaterial};
 use reef_procgen::{BakedAquascape, JaubertBedConfig};
 
-use crate::config::TankConfig;
+use crate::config::{HeldWater, TankConfig};
 use crate::flow::FlowFieldCache;
 use crate::percolation::{DarcyFlowCache, SandBedChemState};
 use crate::rockwork::Moves;
@@ -168,6 +168,24 @@ pub struct BulkChemState {
     /// Hydrogen sulfide that has left through the water surface so far (`mol`).
     pub cumulative_h2s_to_air_mol: f64,
     pub reaction_params: PoreReactionParams,
+}
+
+/// How often an hour the skimmer of a tank with held water brings all of it in balance with the air.
+/// 600 L/h of air (a Deltec SC1455) can carry the CO2 of 600 / (0.028 mol/L/atm x 24.5 L atm/mol) = 870
+/// L/h of seawater, about as much as goes through the sump of a tank of 300 L.
+const SKIMMED_PER_H: f32 = 3.0;
+
+impl HeldWater {
+    /// Species and concentration (`mol/m^3`) of what is held.
+    fn mol_m3(&self) -> [(usize, f32); 5] {
+        [
+            (SP_TA, self.alk_dkh / 2.8),
+            (SP_CA, self.ca_mg_l / 40.078),
+            (SP_MG, self.mg_mg_l / 24.305),
+            (SP_NO3, self.no3_mg_l / 62.004),
+            (SP_PO4, self.po4_mg_l / 94.971),
+        ]
+    }
 }
 
 impl BulkChemState {
@@ -797,6 +815,59 @@ impl BulkChemState {
             self.co2_aq[i] = co2;
         }
         let _ = n_rock;
+    }
+
+    /// Bring the open water to the values of `held`, the same everywhere, and dissolved organics,
+    /// ammonia and nitrite to no more than in reef water. In `dt_s` the skimmer brings oxygen and CO2
+    /// closer to those of the air. Returns what had to be put in for that (`mol`, negative: taken out).
+    pub fn hold(
+        &mut self,
+        held: &HeldWater,
+        flow: &FlowFieldCache,
+        [temp_c, salinity_ppt]: [f32; 2],
+        dt_s: f32,
+    ) -> [f64; N_SPECIES] {
+        let n = self.bulk_dims.len();
+        let cell = self.bulk_dims.dx.powi(3) as f64;
+        let water: f64 = flow.bulk_fluid_frac.iter().map(|&f| f as f64).sum();
+        let mean = |conc: &[f32]| -> f64 {
+            let mol = conc.iter().zip(&flow.bulk_fluid_frac);
+            mol.map(|(&c, &f)| c as f64 * f as f64).sum::<f64>() / water.max(1e-9)
+        };
+        let mut put_in = [0.0; N_SPECIES];
+        let mut add = |sp: usize, by: f64, all: &mut [f32]| {
+            for c in &mut all[sp * n..(sp + 1) * n] {
+                *c = (*c + by as f32).max(0.0);
+            }
+            put_in[sp] += by * water * cell;
+        };
+        for (sp, target) in held.mol_m3() {
+            let by = target as f64 - mean(&self.conc[sp * n..(sp + 1) * n]);
+            add(sp, by, &mut self.conc);
+            if sp == SP_TA {
+                // Dosed as bicarbonate
+                add(SP_DIC, by, &mut self.conc);
+            }
+        }
+        for sp in [SP_DOC, SP_TAN, SP_NO2] {
+            let over = mean(&self.conc[sp * n..(sp + 1) * n]) - INDO_PACIFIC_BASELINE[sp] as f64;
+            if over > 0.0 {
+                add(sp, -over, &mut self.conc);
+            }
+        }
+
+        let aired = SKIMMED_PER_H as f64 * dt_s as f64 / 3600.0;
+        let now = |sp: usize, conc: &[f32]| mean(&conc[sp * n..(sp + 1) * n]);
+        let o2 = o2_saturation_mol_m3(temp_c, salinity_ppt) as f64 - now(SP_O2, &self.conc);
+        add(SP_O2, o2 * aired / (1.0 + aired), &mut self.conc);
+        // CO2 moves DIC, most of which reacts to bicarbonate, as at the surface of the tank
+        let [dic, ta, ca] = [SP_DIC, SP_TA, SP_CA].map(|sp| now(sp, &self.conc) as f32);
+        let co2_eq = co2_equilibrium_mol_m3(temp_c, salinity_ppt, self.input_cfg.room_pco2_uatm);
+        let co2 = solve_carbonate_system(dic, ta, ca, temp_c, salinity_ppt).co2_mol_m3;
+        let per_dic = co2_per_dic(dic, ta, ca, temp_c, salinity_ppt) as f64;
+        let by = (co2_eq - co2) as f64 * aired / (1.0 + aired * per_dic);
+        add(SP_DIC, by, &mut self.conc);
+        put_in
     }
 
     /// Compute volume-weighted mean open-water chemistry telemetry in familiar reef-keeping units.

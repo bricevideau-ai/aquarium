@@ -1,5 +1,7 @@
 //! Procedural Indo-Pacific live-rock SDF composition and Jaubert sand topography.
 
+use std::sync::Arc;
+
 use reef_kernels::sdf_math::{
     fbm_2d, fbm_3d, quat_inv_rotate, sd_arch, sd_capsule, sd_ellipsoid, sd_round_box, smin,
     worley_3d,
@@ -74,7 +76,60 @@ pub struct AquascapeField {
     piece_aabbs: Vec<[f32; 6]>,
     /// Which rock is connected to the sand bed; rock that is not (floating fragments cut off by
     /// cave carving, or pieces stacked out of contact) is removed from the field.
-    support: Option<SupportGrid>,
+    support: Option<Arc<SupportGrid>>,
+    /// Distances looked up rather than worked out, in tanks with more than [`MANY_PIECES`].
+    grid: Option<Arc<RockGrid>>,
+}
+
+/// More rocks than this and their distances are kept on a grid.
+const MANY_PIECES: usize = 24;
+
+/// Signed distance to the rock on the points of a grid that fills the water.
+#[derive(Debug)]
+struct RockGrid {
+    n: [usize; 3],
+    d: Vec<f32>,
+}
+
+impl RockGrid {
+    /// Finer than the smallest lobes, which are about 2 cm across (m).
+    const H: f32 = 0.004;
+
+    fn build(field: &AquascapeField) -> Self {
+        use rayon::prelude::*;
+        let t = &field.tank;
+        let n =
+            [t.length_x, t.water_surface_y, t.depth_z].map(|l| (l / Self::H).ceil() as usize + 1);
+        let d = (0..n[0] * n[1] * n[2])
+            .into_par_iter()
+            .map(|i| {
+                let at = [i % n[0], i / n[0] % n[1], i / n[0] / n[1]];
+                field.eval_rock_sdf(at.map(|k| k as f32 * Self::H))
+            })
+            .collect();
+        Self { n, d }
+    }
+
+    fn at(&self, p: [f32; 3]) -> f32 {
+        let mut base = [0usize; 3];
+        let mut part = [0.0f32; 3];
+        let mut out = 0.0;
+        for a in 0..3 {
+            let most = (self.n[a] - 1) as f32;
+            let f = p[a] / Self::H;
+            let inside = f.clamp(0.0, most);
+            out += ((f - inside) * Self::H).powi(2);
+            base[a] = (inside as usize).min(self.n[a] - 2);
+            part[a] = inside - base[a] as f32;
+        }
+        let row = |j: usize, k: usize| {
+            let i = ((base[2] + k) * self.n[1] + base[1] + j) * self.n[0] + base[0];
+            self.d[i] + part[0] * (self.d[i + 1] - self.d[i])
+        };
+        let low = row(0, 0) + part[1] * (row(1, 0) - row(0, 0));
+        let high = row(0, 1) + part[1] * (row(1, 1) - row(0, 1));
+        low + part[2] * (high - low) + out.sqrt()
+    }
 }
 
 /// Which rock rests on the sand bed. Connectivity runs through the rock's core (points at
@@ -283,17 +338,19 @@ impl AquascapeField {
             attachment: attachment.clamped(),
             piece_aabbs,
             support: None,
+            grid: None,
         };
-        field.support = SupportGrid::build(&field);
+        field.support = SupportGrid::build(&field).map(Arc::new);
+        if field.pieces.len() > MANY_PIECES {
+            field.grid = Some(Arc::new(RockGrid::build(&field)));
+        }
         field
     }
 
     /// Volume of rock (m^3) that the SDF composition left unconnected to the sand bed and that
     /// is therefore removed. Zero when every fragment rests on the bed.
     pub fn detached_rock_volume(&self) -> f32 {
-        self.support
-            .as_ref()
-            .map_or(0.0, SupportGrid::detached_volume)
+        self.support.as_ref().map_or(0.0, |s| s.detached_volume())
     }
 
     /// Mean sand surface height `y_sand(x, z)` in meters.
@@ -305,7 +362,7 @@ impl AquascapeField {
         // Gentle slope slightly higher toward back wall (Z=0) for natural reef perspective
         let back_slope = (0.5 - (z / self.tank.depth_z).clamp(0.0, 1.0)) * undul * 0.6;
         let y = mean_y + n * undul + back_slope;
-        let min_y = self.bed.plenum_height_m + 0.075;
+        let min_y = self.bed.plenum_height_m + 0.075_f32.min(0.9 * self.bed.sand_mean_depth_m);
         let max_y = self.bed.plenum_height_m + self.bed.sand_mean_depth_m + 0.02;
         y.clamp(min_y, max_y)
     }
@@ -427,6 +484,9 @@ impl AquascapeField {
     /// Evaluate combined signed distance to all live-rock pieces (negative = inside solid rock).
     /// Rock that does not rest on the sand bed, directly or through other rock, is left out.
     pub fn eval_rock_sdf(&self, p: [f32; 3]) -> f32 {
+        if let Some(grid) = &self.grid {
+            return grid.at(p);
+        }
         let d = self.eval_rock_sdf_raw(p);
         match &self.support {
             // Push removed rock out smoothly (a cut face along the weight's level set rather

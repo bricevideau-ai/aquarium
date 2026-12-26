@@ -38,7 +38,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 40] = [
+pub const STOCK: [Entry; 42] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -189,6 +189,22 @@ pub const STOCK: [Entry; 40] = [
         help: "Colonies of the finger coral *Acropora humilis*",
         label: "Humilis",
         tip: "Acropora humilis, put in 3.5 cm high: a cluster of thick fingers, each with one large polyp at its tip. The\nslowest of the Acropora, from the top of the reef, where light and waves are strongest.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::WallHammer),
+        arg: "wall-hammer",
+        help: "Colonies of the wall hammer coral *Euphyllia ancora*",
+        label: "Wall hammer",
+        tip: "Euphyllia (now Fimbriaphyllia) ancora, the wall hammer or anchor coral, put in 3.5 cm high: one\nclosed cushion of short tentacles, each with a tip bent like an anchor or a C.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Favites),
+        arg: "favites",
+        help: "Colonies of the brain coral *Favites*",
+        label: "Brain coral",
+        tip: "Favites, a brain coral whose polyps share their walls, put in as a small dome: ribbed bowls a centimetre\nwide, each with a bright mouth. It gains 4 to 5 mm a year all over. It likes moderate light and current\nand 5 cm of room, since it stings its neighbours at night.",
         most: MAX_COLONIES,
     },
     Entry {

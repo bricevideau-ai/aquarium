@@ -197,7 +197,7 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
 
     // 2. Surface Nets extraction of live rock on a 5 mm grid above the sand bed
     let ds = 0.005_f32; // 5 mm
-    let y0 = (lbm_dims.origin[1]).max(field.bed.plenum_height_m + 0.05);
+    let y0 = (lbm_dims.origin[1]).max(field.bed.plenum_height_m + field.bed.buried_m());
     let sx = (tank.length_x / ds).round() as usize + 1;
     let sy = ((tank.water_surface_y - y0) / ds).round() as usize + 1;
     let sz = (tank.depth_z / ds).round() as usize + 1;
@@ -647,7 +647,7 @@ fn append_glass_wall_quads(
 ) {
     let tank = field.tank;
     let y_top = tank.water_surface_y;
-    let y_bot = (y_top - nv as f32 * dx).max(field.bed.plenum_height_m + 0.05);
+    let y_bot = (y_top - nv as f32 * dx).max(field.bed.plenum_height_m + field.bed.buried_m());
     let v_base = positions.len() as u32;
     let su = nu + 1;
     let sv = nv + 1;

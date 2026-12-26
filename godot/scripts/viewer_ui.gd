@@ -24,6 +24,10 @@ var _clock := UiKit.label("--:--", UiKit.DIM)
 ## Where the tools to lay rocks go
 var rocks_box := VBoxContainer.new()
 var new_tank_box := VBoxContainer.new()
+## Entry of the first tank laid out after a real one (reef_core::showcase)
+## Most the slider gives; a tank with stronger pumps goes up to theirs.
+const MAX_FLOW_LPH := 2200.0
+const SHOWCASE := 4
 var preset_opt := OptionButton.new()
 var rock_neck_spin := UiKit.number(20.0, 0.1, "mm")
 var rebuild_btn: Button
@@ -43,7 +47,7 @@ var leather_row := UiKit.row(["Width of the piece", leather_spin],
 var feed_slider := UiKit.slider(0.0, 0.6, 0.02, 0.04)
 var feed_pinch_btn: Button
 var nori_spin := UiKit.number(1.0, 0.01, "g")
-var flow_slider := UiKit.slider(50.0, 2200.0, 10.0, 800.0)
+var flow_slider := UiKit.slider(50.0, MAX_FLOW_LPH, 10.0, 800.0)
 var turns_spin := UiKit.number(30.0, 1.0, "s")
 var pumps_toggle := UiKit.check("Set each pump", false,
 	"Where each pump stands, where it points, how strong it is and when it runs")
@@ -236,6 +240,9 @@ func _add_landscape() -> void:
 	page.add_child(new_tank_box)
 	new_tank_box.add_child(UiKit.heading("Start a new tank"))
 	for text: String in ["Central bommie", "Twin islands", "Reef slope with a ledge", "One live rock"]:
+		preset_opt.add_item(text)
+	# After real tanks, which bring all that is theirs
+	for text: String in ["Euphyllia garden (120 cm)"]:
 		preset_opt.add_item(text)
 	new_tank_box.add_child(UiKit.row(["Layout", preset_opt]))
 	var tip := "Rock lobes held by necks thinner than this are cut away in a new tank.\nRaise it if a lobe seems to float."

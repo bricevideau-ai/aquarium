@@ -20,6 +20,8 @@ const BAND_SEEN: Array[Vector3] = [
 const BAND_EXCITES: Array[float] = [1.0, 1.0, 0.5, 0.0, 0.0]
 ## How much of a change of colour is seen: eyes and cameras get used to part of it.
 const COLOUR_KEPT: float = 0.6
+## How bright red, green and blue look.
+const SEEN_BRIGHT := Vector3(0.21, 0.72, 0.07)
 const FLUOR_DAY: float = 0.12
 const FLUOR_UV: float = 6.0
 var _sun: DirectionalLight3D
@@ -30,6 +32,8 @@ var _fill_color: Color
 var _panel_color: Color
 var _usual_flux: PackedFloat32Array
 var _env: Environment
+## A camera set for stronger lamps than usual; 1 for the usual tank.
+var _exposure := 1.0
 
 func _init(sun: DirectionalLight3D, spot: SpotLight3D, fill: Light3D, panel: StandardMaterial3D, env: Environment,
 		usual_flux: PackedFloat32Array) -> void:
@@ -66,15 +70,25 @@ func _init(sun: DirectionalLight3D, spot: SpotLight3D, fill: Light3D, panel: Sta
 	_env.volumetric_fog_detail_spread = 1.5
 	_env.volumetric_fog_gi_inject = 0.0
 
-## Water that dims and scatters the light up to the height `water_y`.
-static func make_haze(water_y: float) -> FogVolume:
+## Let shadows and haze reach across a tank `wider` than the usual one.
+func reach(wider: float) -> void:
+	_sun.directional_shadow_max_distance = 1.6 * maxf(wider, 1.0)
+	_env.volumetric_fog_length = 2.5 * maxf(0.75 * wider, 1.0)
+
+## Set the camera for a tank with lamps of its own: they may look twice as bright as the usual ones.
+func expose_for(spectrum: PackedFloat32Array) -> void:
+	_exposure = minf(1.0, 2.0 / maxf(_tint(spectrum).dot(SEEN_BRIGHT), 1e-3))
+
+## Haze of the usual tank (1/m).
+const HAZE: float = 0.35
+
+## Water that dims and scatters the light; SectionCut keeps it as large as the tank.
+static func make_haze() -> FogVolume:
 	var fog := FogVolume.new()
 	fog.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
-	fog.size = Vector3(0.596, water_y, 0.396)
-	fog.position = Vector3(0.3, water_y * 0.5, 0.2)
 	var fmat := FogMaterial.new()
 	# Clear reef water: ~12% loss over the 40 cm tank depth, scattering tinted blue-green
-	fmat.density = 0.35
+	fmat.density = HAZE
 	fmat.albedo = Color(0.55, 0.80, 0.95)
 	fmat.height_falloff = 0.0
 	fmat.edge_fade = 0.02
@@ -91,7 +105,7 @@ func shine(lm: float, uv_share: float, spectrum: PackedFloat32Array) -> void:
 	var uv := uv_share * (1.0 - smoothstep(NIGHT, 0.35, lm))
 	var violet := Color(0.17, 0.05, 1.0)
 	# The moonlight keeps its colour whatever the daytime lamp is set to
-	var tint := Vector3.ONE.lerp(_tint(spectrum), day)
+	var tint := Vector3.ONE.lerp(_exposure * _tint(spectrum), day)
 	var sun := _linear(moon_tint.lerp(DAY_TINT, day).lerp(violet, uv)) * tint * SUN_ENERGY * lm
 	var spot := _linear(SPOT_COLOR.lerp(violet, uv)) * tint * SPOT_ENERGY * lm
 	_set_lamp(_sun, sun)
@@ -118,13 +132,13 @@ func _tint(spectrum: PackedFloat32Array) -> Vector3:
 		usual += BAND_SEEN[b] * _usual_flux[b]
 		now += BAND_SEEN[b] * spectrum[b]
 	var raw := now / usual
-	var bright := raw.dot(Vector3(0.21, 0.72, 0.07))
+	var bright := raw.dot(SEEN_BRIGHT)
 	if bright <= 0.0:
 		return raw
 	var kept := Vector3.ZERO
 	for c in 3:
 		kept[c] = pow(raw[c] / bright, COLOUR_KEPT)
-	return kept * bright / kept.dot(Vector3(0.21, 0.72, 0.07))
+	return kept * bright / kept.dot(SEEN_BRIGHT)
 
 func _excitation(spectrum: PackedFloat32Array) -> float:
 	var now := 0.0

@@ -6,7 +6,7 @@ render_mode depth_draw_opaque;
 // the place along a tentacle or siphon (0 root, 1 tip).
 
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
-uniform float water_surface_y = 0.37;
+global uniform float water_surface_y;
 uniform vec3 speckle_color : source_color = vec3(0.78, 0.74, 0.55);
 uniform float speckle_amount = 0.6;
 // How much individuals differ: brown, olive, pinkish and near-black animals of one species

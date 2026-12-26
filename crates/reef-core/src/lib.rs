@@ -26,6 +26,7 @@ pub mod pumps;
 mod random;
 pub mod rockwork;
 pub mod sandbed;
+pub mod showcase;
 pub mod shrimp;
 pub mod shrimp_swim;
 pub mod snail_life;
@@ -41,9 +42,9 @@ pub mod world;
 pub use cca::{CcaState, CcaTelemetry, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE, N_CCA_MORPHS};
 pub use chemistry::{BiogeochemInputConfig, BulkChemState, BulkChemTelemetry};
 pub use config::{
-    lamp_from_text, CleanupCrewConfig, FeedingConfig, GlassAlgaePolicy, LightFixtureConfig,
-    PanePolicy, PhotoperiodConfig, ReadyLamp, TankConfig, ThermalEvapConfig, WaterLevelMode,
-    READY_LAMPS,
+    lamp_from_text, CleanupCrewConfig, FeedingConfig, GlassAlgaePolicy, HeldWater,
+    LightFixtureConfig, PanePolicy, PhotoperiodConfig, ReadyLamp, TankConfig, ThermalEvapConfig,
+    WaterLevelMode, READY_LAMPS,
 };
 pub use ecology::{EcologyState, EcologyTelemetry, SnailAgent, SnailSpecies};
 pub use fish::{Fish, FishSpecies, FishState, FishTelemetry};

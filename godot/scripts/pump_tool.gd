@@ -72,6 +72,9 @@ func card() -> PanelContainer:
 func meet_tank() -> void:
 	_take(_controller.get_pumps())
 
+func set_pumps(new_pumps: Array) -> void:
+	_take(new_pumps)
+
 func set_flow(lph: float) -> void:
 	_take(_controller.pumps_with_flow(pumps, lph))
 

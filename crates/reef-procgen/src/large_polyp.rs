@@ -30,6 +30,8 @@ pub enum Ending {
     Knob,
     /// A cross-piece, bent like an anchor.
     Anchor,
+    /// A stout C, bent in the plane across the tentacle.
+    Crescent,
     /// Side branches, a knob on every end.
     Branches,
 }
@@ -83,6 +85,16 @@ pub const HAMMER: LargePolyp = LargePolyp {
     length: 25.0,
     thick: [1.6, 1.25],
     ending: Ending::Anchor,
+};
+
+/// Tips like an anchor or a C (Western Australian Museum), which cover all below. Numbers and sizes by
+/// eye.
+pub const WALL_HAMMER: LargePolyp = LargePolyp {
+    tentacles: 88,
+    rings: 5,
+    length: 13.0,
+    thick: [1.7, 1.4],
+    ending: Ending::Crescent,
 };
 
 /// Branching tentacles (Luzon et al. 2017): stout, with short twigs that end in small flat caps.
@@ -256,7 +268,7 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
         }
         Ending::Knob => line.extend(knob([0.0; 3], ahead, thin, 1.25 * thin, 1.0, round)),
         Ending::Branches => line.extend(knob([0.0; 3], ahead, thin, 1.25 * thin, 0.6, round)),
-        Ending::Anchor => {}
+        Ending::Anchor | Ending::Crescent => {}
     }
     // The way of the middle line is not known here, only that it runs along +Y: spread it for the
     // frames, then take the spread out again
@@ -284,6 +296,21 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
                         [x, long + 1.0 - bent * x * x, 0.10 * x * x * (own(2) - 0.5)],
                         r,
                     )
+                })
+                .collect();
+            tube(m, &bar, around, root, |_| (KNOB, 1.0));
+        }
+        Ending::Crescent => {
+            let bow = 3.3 + 1.6 * own(1);
+            let half = 1.0 + 0.7 * own(3);
+            let steps = [5, 9, 16][detail];
+            let bar: Vec<_> = (0..=steps)
+                .map(|i| {
+                    let x = 2.0 * i as f32 / steps as f32 - 1.0;
+                    let (s, c) = (half * x).sin_cos();
+                    let end = (1.0 - x * x).max(0.0).powf(0.3);
+                    let r = thin * (1.0 + 0.2 * own(2)) * end;
+                    ([bow * s, long + 0.6, bow * (0.75 - c)], r)
                 })
                 .collect();
             tube(m, &bar, around, root, |_| (KNOB, 1.0));

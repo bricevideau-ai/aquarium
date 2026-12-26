@@ -54,6 +54,9 @@ const RHODACTIS: Array = [
 	[Color(0.36, 0.38, 0.18), Color(0.46, 0.50, 0.30), Color(0.52, 0.54, 0.40), Color(0.28, 0.32, 0.18), Vector3(0.02, 0.30, 0.08)],
 	# Tan and lilac
 	[Color(0.54, 0.40, 0.32), Color(0.48, 0.36, 0.36), Color(0.60, 0.46, 0.62), Color(0.40, 0.32, 0.42), Vector3(0.05, 0.10, 0.10)],
+	# Gold around a pink middle, after one of A. Minnella's reef
+	[Color(0.80, 0.56, 0.24), Color(0.80, 0.32, 0.40), Color(0.86, 0.66, 0.32), Color(0.55, 0.32, 0.20), Vector3(0.36, 0.24, 0.02),
+		Color(0.82, 0.30, 0.40), Vector4(0.62, 9.0, RING, 0.0), Vector3(0.50, 0.06, 0.10)],
 ]
 const RICORDEA: Array = [
 	# Orange with a blue-green middle and a pink rim

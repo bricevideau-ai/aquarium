@@ -14,7 +14,7 @@ use std::f32::consts::{FRAC_1_SQRT_2, PI};
 
 use reef_procgen::BakedAquascape;
 
-use crate::coral::{widen_base, young_branch, Colony, Node, Traits, MAX_NODES};
+use crate::coral::{widen_base, young_branch, Colony, Node, StonySpecies, Traits};
 use crate::vec3::{cross, dist, dot, normalize, sub, V3};
 
 /// What a species with tubes has on top of them.
@@ -222,11 +222,21 @@ pub fn heads(c: &Colony) -> Vec<Head> {
 }
 
 /// Turn the aragonite that colony `k` laid down (`volume`, m^3) into longer tubes.
+/// How closely a colony is packed.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Crowd {
+    pub most_nodes: usize,
+    /// Room between its tubes and the length after which a polyp divides, relative to those of a young
+    /// colony. An old one has filled its gaps.
+    pub near: f32,
+}
+
 pub(crate) fn grow(
     colonies: &mut [Colony],
     k: usize,
     volume: f32,
     dt_s: f32,
+    crowd: Crowd,
     baked: &BakedAquascape,
 ) {
     if volume <= 0.0 {
@@ -284,22 +294,42 @@ pub(crate) fn grow(
         let b = &colonies[k].branches[i];
         let n = b.nodes.len();
         if dist(b.nodes[n - 2].pos, b.nodes[n - 1].pos) >= t.step_m {
-            advance(colonies, k, i, baked);
+            advance(colonies, k, i, crowd, baked);
         }
     }
 }
 
+/// Of the *Euphyllia*, which bear each other and crowd as they get old.
+pub(crate) fn kin(s: StonySpecies) -> bool {
+    use StonySpecies::{Frogspawn, Hammer, Torch, WallHammer};
+    matches!(s, Torch | Hammer | Frogspawn | WallHammer)
+}
+
 /// How far a tube of radius `r` that ends at `at` is from what stands in its way (m): rock, sand,
 /// glass, the surface and other colonies.
-fn clearance(colonies: &[Colony], k: usize, at: V3, r: f32, baked: &BakedAquascape) -> f32 {
+fn clearance(
+    colonies: &[Colony],
+    k: usize,
+    at: V3,
+    r: f32,
+    near: f32,
+    baked: &BakedAquascape,
+) -> f32 {
     let tank = &baked.field.tank;
     let t = colonies[k].traits();
     let crown = calice(t);
     let others = colonies.iter().enumerate().filter(|(j, _)| *j != k);
     let others = others
-        .flat_map(|(_, c)| c.nodes())
-        // It stings what its tentacles touch, and has none of it near
-        .map(|n| dist(n.pos, at) - n.radius - crown.crown_r)
+        .flat_map(|(_, c)| {
+            // It stings what its tentacles touch, and has none of it near; but the *Euphyllia* bear
+            // each other, so that keepers let them grow into one
+            let room = if kin(colonies[k].species) && kin(c.species) {
+                near * t.gap_m
+            } else {
+                crown.crown_r
+            };
+            c.nodes().map(move |n| dist(n.pos, at) - n.radius - room)
+        })
         .fold(f32::MAX, f32::min);
     others
         .min(baked.field.eval_rock_sdf(at) - r)
@@ -310,7 +340,7 @@ fn clearance(colonies: &[Colony], k: usize, at: V3, r: f32, baked: &BakedAquasca
 }
 
 /// Tube `i` has got longer by one step: turn it, let its polyp divide, or stop it.
-fn advance(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquascape) {
+fn advance(colonies: &mut [Colony], k: usize, i: usize, crowd: Crowd, baked: &BakedAquascape) {
     let noise: V3 = std::array::from_fn(|_| colonies[k].random() - 0.5);
     let turn = colonies[k].random() * PI;
     let c = &colonies[k];
@@ -329,7 +359,7 @@ fn advance(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquascape) 
     for o in &others {
         let d = sub(tip.pos, o.pos);
         let l = dot(d, d).sqrt().max(1e-5);
-        let room = tip.radius + o.radius + t.gap_m;
+        let room = tip.radius + o.radius + crowd.near * t.gap_m;
         if l < room {
             for a in 0..3 {
                 push[a] += d[a] / l * (1.0 - l / room);
@@ -345,9 +375,9 @@ fn advance(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquascape) 
     }));
     let ahead: V3 = std::array::from_fn(|a| tip.pos[a] + t.step_m * dir[a]);
     // Near the foot the rock is still close: what counts is that it does not get closer
-    let clear = |p: V3| clearance(colonies, k, p, tip.radius, baked);
+    let clear = |p: V3| clearance(colonies, k, p, tip.radius, crowd.near, baked);
     let free = clear(ahead);
-    let full = c.node_count() >= MAX_NODES;
+    let full = c.node_count() >= crowd.most_nodes;
     if full || (free < t.gap_m.min(0.003) && free <= clear(tip.pos)) {
         colonies[k].branches[i].growing = false;
         return;
@@ -376,7 +406,10 @@ fn advance(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquascape) 
                 let room = ways.map(|w| {
                     let at: V3 = std::array::from_fn(|x| tip.pos[x] + 2.0 * half * w[x]);
                     let near = others.iter().map(|o| dist(o.pos, at) - o.radius - half);
-                    near.fold(clearance(colonies, k, at, half, baked), f32::min)
+                    near.fold(
+                        clearance(colonies, k, at, half, crowd.near, baked),
+                        f32::min,
+                    )
                 });
                 (room[0].min(room[1]), ways)
             })
@@ -387,7 +420,7 @@ fn advance(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquascape) 
             c.branches[i].growing = false;
             for w in ways {
                 let [least, most] = t.fork_every_m;
-                let fork_at = least + (most - least) * c.random();
+                let fork_at = crowd.near * (least + (most - least) * c.random());
                 c.branches
                     .push(young_branch(tip, w, half, fork_at, order + 1));
                 let start = &mut c.branches.last_mut().expect("just added").nodes[0];
@@ -404,17 +437,23 @@ fn advance(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquascape) 
     });
 }
 
-/// Let the sprout that `colonies[k]` starts as grow into a fragment `height_m` high.
-pub(crate) fn plant(colonies: &mut [Colony], k: usize, height_m: f32, baked: &BakedAquascape) {
+/// Let the sprout that `colonies[k]` starts as grow until it is `done`.
+pub(crate) fn plant(
+    colonies: &mut [Colony],
+    k: usize,
+    done: impl Fn(&Colony) -> bool,
+    crowd: Crowd,
+    baked: &BakedAquascape,
+) {
     let t = colonies[k].traits();
-    let height_m = calice(t).young_height * height_m;
     for _ in 0..2000 {
         let c = &colonies[k];
-        if c.size_m()[0] >= height_m || !c.branches.iter().any(|b| b.growing) {
+        if done(c) || !c.branches.iter().any(|b| b.growing) {
             break;
         }
         // About a fifth of a millimetre at a time on every tube
         let faces: f32 = tops(c).iter().map(|o| PI * o.1.radius.powi(2)).sum();
-        grow(colonies, k, 0.0002 * faces, 0.0002 / t.tip_max, baked);
+        let dt = 0.0002 / t.tip_max;
+        grow(colonies, k, 0.0002 * faces, dt, crowd, baked);
     }
 }

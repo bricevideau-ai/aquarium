@@ -28,6 +28,8 @@ const WAVE_MASS_TRANSFER_GAIN: f32 = 0.4;
 /// coarse grid. At the default 31 s and ten seconds a turn: see `examples/pump_turns.rs`.
 const RUN_UP: f32 = 1.2;
 const AVERAGED: f32 = 1.2;
+/// Cells of the fine grid in a tank of 60 x 40 x 40 cm.
+const USUAL_CELLS: f32 = 96_000.0;
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FlowSolveOptions {
@@ -1033,8 +1035,12 @@ pub fn solve_flow(
     let (warmup_steps, average_steps) = match cycle_s {
         None => (opts.warmup_steps, opts.average_steps),
         Some(cycle) => {
-            let patience = opts.coarse_steps as f32 * 2.0 * dt_lbm;
-            let whole = |s: f32| ((s / cycle).ceil().max(1.0) * cycle / dt_lbm).round() as usize;
+            // Each step costs more in a tank larger than the usual one, which is followed for less long
+            let larger = (n_cells as f32 / USUAL_CELLS).max(1.0);
+            let patience = opts.coarse_steps as f32 * 2.0 * dt_lbm / larger;
+            // A tenth of a cycle short will do
+            let whole =
+                |s: f32| ((s / cycle - 0.1).ceil().max(1.0) * cycle / dt_lbm).round() as usize;
             let run_up = if last_time.is_some() {
                 0.5 * RUN_UP
             } else {

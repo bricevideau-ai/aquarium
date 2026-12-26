@@ -1,8 +1,8 @@
 # Corals with large polyps: Caulastrea, Euphyllia, Lobophyllia and Goniopora
 
-*Caulastrea furcata* (candy cane, trumpet coral) and three that aquarists call *Euphyllia*: the torch (*E. glabrescens*), the branching hammer (*E. paraancora*) and the branching frogspawn (*E. paradivisa*). The last two now belong to *Fimbriaphyllia* ([Luzon et al. 2017][luzo]). *Lobophyllia hemprichii* (lobed brain coral) grows the same way and has [its own section](#lobophyllia); *Goniopora* (flowerpot coral), a dome under long polyps, [another](#goniopora).
+*Caulastrea furcata* (candy cane, trumpet coral) and four that aquarists call *Euphyllia*: the torch (*E. glabrescens*), the branching hammer (*E. paraancora*), the branching frogspawn (*E. paradivisa*) and the wall hammer (*E. ancora*). The last three now belong to *Fimbriaphyllia* ([Luzon et al. 2017][luzo]). *Lobophyllia hemprichii* (lobed brain coral) grows the same way and has [its own section](#lobophyllia); *Goniopora* (flowerpot coral), a dome under long polyps, [another](#goniopora), and so has the brain coral [*Favites*](#favites).
 
-Code: `CAULASTREA`, `EUPHYLLIA`, `TORCH`, `HAMMER`, `FROGSPAWN` and `LOBOPHYLLIA` in `reef-core/src/coral.rs` (rates), `coral_tubes.rs` (growth), `reef-procgen/src/large_polyp.rs` and `godot/shaders/large_polyp.gdshader` (drawing). For *Goniopora*, `GONIOPORA` in `coral.rs`, `coral_dome.rs`, `flowerpot.rs` and `goniopora.gdshader`.
+Code: `CAULASTREA`, `EUPHYLLIA`, `TORCH`, `HAMMER`, `FROGSPAWN`, `WALL_HAMMER` and `LOBOPHYLLIA` in `reef-core/src/coral.rs` (rates), `coral_tubes.rs` (growth), `reef-procgen/src/large_polyp.rs` and `godot/shaders/large_polyp.gdshader` (drawing). For *Goniopora*, `GONIOPORA` in `coral.rs`, `coral_dome.rs`, `flowerpot.rs` and `goniopora.gdshader`; for *Favites*, `FAVITES`, `brain.rs` and `brain.gdshader`.
 How to read the tables: [README](README.md#how-to-read-these-pages). What they share with *Stylophora* (how lime follows aragonite and bicarbonate, food, uptake, bleaching) is in [stony-corals.md](stony-corals.md).
 
 ## How they grow
@@ -17,12 +17,13 @@ Each polyp sits alone on its own bare tube of skeleton. It lays its lime at the 
 | Density of the skeleton | 1.44 g/cm³, all four | 1.44 g/cm³ in *E. paradivisa* (same) | this species; *Caulastrea* assumed |
 | Photosynthesis and respiration of *Euphyllia* | 1.32 and 0.25 µmol O2/cm²/h | 12.9 net at most per polyp; it breaks even at 25 µmol/m²/s (same). **The unit of the first is not given clearly in what we read** | this species, on an assumed 12 cm² per polyp |
 | Light that saturates it | 50 to 115 µmol/m²/s, as it is used to | 115 in shallow, 64 in deep-water light (same) | this species |
-| Photosynthesis and respiration of *Caulastrea* | 1.45 and 0.48 µmol O2/cm²/h | large polyps breathe a little more per surface than small ones across 13 species ([Re et al. 2026][re26]) | assumed |
+| Photosynthesis and respiration of *Caulastrea* | 1.45 and 0.34 µmol O2/cm²/h | large polyps breathe a little more per surface than small ones across 13 species ([Re et al. 2026][re26]) | **assumed**, so that light alone feeds it where keepers have it |
 | Light *Caulastrea* is used to | saturates at 40 to 160 µmol/m²/s | kept at 50 to 250 ([Gensou][gens]) or 30 to 150, above which it may bleach ([Fish Laboratory][fish]) | hobby |
 | Too warm, too cold | above 30 °C, below 20 °C | kept at 24 to 28 °C | assumed |
 | Calices | *Caulastrea* 7 to 10 mm wide, torch and frogspawn 20 to 28, hammer 21 to 30 | under 10 mm; 20 to 30 in *E. glabrescens* (Corals of the World); 20 to 40 in *E. paraancora* (Luzon et al. 2017) | these species |
 | Room between calices | torch, hammer and frogspawn 15 mm | 15 to 30 mm (Corals of the World) | *E. glabrescens* |
 | When a polyp divides | *Caulastrea* after 8 to 14 mm of tube, the others after 12 to 22 | they divide through the middle (Reef Builders 2018, [2024][rb24]) | way: these species; how often: **assumed** |
+| Wall hammer | tubes 16 to 22 mm wide that stand 1.5 mm apart and divide every 8 to 14 mm; rates of *E. paradivisa* | winding walls whose polyps are never parted ([Western Australian Museum][wamu]) | **a simplification**: the flesh closes over the tubes, so that the wall is not seen to be missing; sizes assumed |
 | How long the pulling apart takes | about 25 days in *Caulastrea* | "days/weeks" (seen in the tank of the project's owner, with a photo of one half way) | hobby. **The skeleton cannot fork that fast at the published growth**, so the drawn flesh parts three times as fast as the tubes do |
 | Tissue | 2.0 mol C/m² in *Caulastrea*, 2.5 in *Euphyllia* | – | assumed: twice and more that of *Stylophora* |
 | Shade of a crown | takes 70 to 100% of the light from what is below | – | assumed |
@@ -38,6 +39,7 @@ The current each of them likes has [its own page](current-and-corals.md).
 | Torch | 96 tentacles to 42 mm, round tips a little wider than the tentacle | "large tubular tentacles with knob-like tips" (Corals of the World); in rings (Reef Builders 2024); a photo of a dozen of them by the project's owner | shape: this species; number and length by eye |
 | Hammer | 108 tentacles of 25 mm, plump pads on the ends, oval or bent like an anchor, that nearly touch | anchor or T (Luzon et al. 2017); ovals in a film sent by the owner | same |
 | Frogspawn | 64 stout tentacles of 25 mm with 4 to 6 twigs, a small flat cap on each | branching tentacles (same); shape after the same film | same |
+| Wall hammer | 88 tentacles of 13 mm, each with a C 6 to 9 mm long at its end | tentacles with C-shaped tips (Western Australian Museum); size and number after a photo of a tank | shape: this species; the rest by eye |
 | At night | *Caulastrea* puts its tentacles out; the others draw in to half | tentacles out after dark (Gensou) | hobby; the others assumed |
 | *Euphyllia* in bad condition | shut: the tentacles gone but for their round swollen ends, which lie packed on the end of the tube over a short ribbed skirt | a photo of a closed, unhappy hammer or torch by the project's owner | this group |
 | Polyps that touch | *Caulastrea* presses flat against its neighbours and swells up a little; long tentacles mingle | the photos of *Caulastrea* | way: this genus; amount by eye |
@@ -53,7 +55,7 @@ The tentacles have no movement of their own. Each is a soft string held at its r
 | Growth | 9 mm of tube in a year of a tank at 10 cm/s and 20 µmol/L nitrate, 30 mm at the very most | fragments 10.2 and 11.7 mm longer after six months ([study][lobg]), so about 10 to 12 mm a year at each end | this species; that the length counts both ends is our reading |
 | Calices | 16 to 27 mm wide | 16.5 to 26.8 mm ([Coral Traits][lobt]) | this species |
 | When a polyp divides | after 16 to 28 mm of tube, so every two or three years | – | **assumed** |
-| Photosynthesis and respiration | 1.45 and 0.48 µmol O2/cm²/h, as *Caulastrea* | its polyps breathe the most of 13 species, each (Re et al. 2026; we read no number) | assumed |
+| Photosynthesis and respiration | 1.45 and 0.36 µmol O2/cm²/h | its polyps breathe the most of 13 species, each (Re et al. 2026; we read no number) | **assumed**, so that light alone feeds it where keepers have it |
 | Light it is used to | saturates at 35 to 160 µmol/m²/s | up to 100 is enough ([Tidal Gardens][tida]) | hobby |
 | Too warm, too cold | above 30 °C, below 20 °C | – | assumed |
 | Tissue, density of the skeleton | 3.0 mol C/m²; 1.7 g/cm³ | – | assumed |
@@ -69,7 +71,7 @@ The model's *Goniopora* is not one species. Red ones in the trade are mostly nam
 | Lime | 1.29 mg CaCO3/cm²/day in a year of a tank at 10 cm/s and 20 µmol/L nitrate; the dome swells by 5.5 mm | pieces of 1.93 g gained 0.13 ± 0.03% a day at 25 °C ([Biology 2022][gon1]) | same genus; the surface of those pieces is **assumed** |
 | | | keepers report 1 to 2.5 mm a month | hobby, two to five times faster. We follow the measured gain |
 | Density of the skeleton | 1.3 g/cm³ | – | assumed |
-| Photosynthesis and respiration | 1.60 and 0.52 µmol O2/cm²/h of skeleton | – | assumed |
+| Photosynthesis and respiration | 1.60 and 0.38 µmol O2/cm²/h of skeleton | – | **assumed**, so that light alone feeds it where keepers have it |
 | Light it is used to | saturates at 40 to 130 µmol/m²/s | grew well at 67 to 100 ([Animals 2022][gon2]); kept at 75 to 150 | same genus, hobby |
 | Too warm, too cold | above 29 °C, below 20 °C | polyps 60 to 75% out at 20 °C, 30% or nothing at 30 °C; tissue suffers from 30 to 32 °C (Biology 2022) | same genus |
 | Tissue | 2.5 mol C/m² of skeleton | – | assumed |
@@ -79,6 +81,21 @@ The model's *Goniopora* is not one species. Red ones in the trade are mostly nam
 | Tentacles (picture) | 24, in one crown | 24 (same) | this genus |
 | By day and night (picture) | out by day, drawn in to small rosettes in the dark | out within 20 to 30 minutes of blue or violet light, 0% out in the dark (Animals 2022) | same genus |
 | Colours (picture) | red, and mauve with white tips, both after a photo of Andrea Minnella's reef; green with a pale middle; brown with a violet middle | – | by eye. The article names *Goniopora* but not on that photo |
+
+## Favites
+
+A brain coral whose polyps share their walls. It was added for the purple one with green mouths in Andrea Minnella's reef, which the article does not name: that it is a *Favites* is our guess from the common walls. It grows as a dome like *Goniopora*.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Lime | 1.9 mg CaCO3/cm²/day in good light and water | *Dipsastraea speciosa* at Iriomote: 4.5 ± 0.3 mm thicker a year at 1.6 g/cm³, 0.7 g/cm² a year; 2.7 to 3.9 mm and 0.4 to 0.5 g/cm² further north ([J. Jap. Coral Reef Soc. 15][dips]) | a relative |
+| Density of the skeleton | 1.6 g/cm³ | the same study | a relative |
+| Photosynthesis, respiration and tissue | 1.50 and 0.34 µmol O2/cm²/h; tissue as *Goniopora*, a little less | – | **assumed**, so that light alone feeds it |
+| Light it is used to | saturates at 40 to 160 µmol/m²/s | kept at 75 to 150 ([guide][favr]) | hobby |
+| Current | best at 6 to 20 cm/s | "moderate" (same; [Reef Builders 2017][favb]) | hobby; speeds assumed |
+| Room to other corals | 30 mm | sweeper tentacles reach well beyond it at night (Reef Builders) | assumed: they are neither modelled nor drawn |
+| Calices (picture) | about 10 mm wide | under 6 mm in *F. pentagona* ([Wikipedia][favw]) | by eye from the photo, so probably another species |
+| Colours (picture) | purple with green mouths after the photo; red with green; brown with green; green | green discs, with brown, red or purple between them (Wikipedia) | by eye |
 
 ## What they do to a tank
 
@@ -141,3 +158,8 @@ The flesh they add holds only about an eighth of the missing nitrate. The rest i
 [riut]: https://riuttareef.com/en/articles/euphyllia-deep-dive/
 [gens]: https://gensou.sg/?p=32629
 [fish]: https://www.fishlaboratory.com/?p=3142
+[wamu]: https://museum.wa.gov.au/online-collections/node/75178
+[dips]: https://eprints.lib.hokudai.ac.jp/repo/huscap/all/57395/JCRS_15_37-.pdf
+[favr]: https://reeflings.com/species/favites-pentagona
+[favb]: https://reefbuilders.com/2017/03/14/favites-pentagona/
+[favw]: https://en.wikipedia.org/wiki/Favites_pentagona

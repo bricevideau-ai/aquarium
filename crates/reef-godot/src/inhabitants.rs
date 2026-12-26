@@ -180,10 +180,10 @@ impl ReefController {
         coralvis::large_polyps(species)
     }
 
-    /// A Goniopora without a tank (see `coralvis::dome_sample`).
+    /// A dome coral without a tank (see `coralvis::dome_sample`).
     #[func]
-    fn build_goniopora_sample(radius_m: f32, seed: i64) -> VarDictionary {
-        coralvis::dome_sample(radius_m, seed as u32)
+    fn build_dome_sample(species: i64, radius_m: f32, seed: i64) -> VarDictionary {
+        coralvis::dome_sample(species, radius_m, seed as u32)
     }
 
     /// The heads of all mat corals in the tank, `seed` to a number that changes when one has to be

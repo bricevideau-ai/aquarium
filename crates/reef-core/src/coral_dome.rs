@@ -177,14 +177,19 @@ pub fn rays(centre: V3, up: V3, r_m: f32, seed: u32) -> Vec<Branch> {
     all.filter(|b| dot(b.dir, up) > -0.12).collect()
 }
 
-/// Let the sprout that `colonies[k]` starts as grow into a piece `height_m` high.
-pub(crate) fn plant(colonies: &mut [Colony], k: usize, height_m: f32, baked: &BakedAquascape) {
+/// Let the sprout that `colonies[k]` starts as grow until it is `done`.
+pub(crate) fn plant(
+    colonies: &mut [Colony],
+    k: usize,
+    done: impl Fn(&Colony) -> bool,
+    baked: &BakedAquascape,
+) {
     let c = &mut colonies[k];
     c.branches = rays(c.anchor, c.normal, SPROUT_M, c.seed);
     let t = c.traits();
     for _ in 0..2000 {
         let c = &colonies[k];
-        if c.size_m()[0] >= height_m || !c.branches.iter().any(|b| b.growing) {
+        if done(c) || !c.branches.iter().any(|b| b.growing) {
             break;
         }
         // A fifth of a millimetre at a time

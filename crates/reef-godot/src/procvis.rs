@@ -2,17 +2,25 @@
 //! bodies, visual rock remesh) into Godot resources, with per-process caches since the meshes
 //! and pigment atlases only depend on their species presets.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::OnceLock;
 
 use godot::classes::image::Format;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
-use godot::classes::{ArrayMesh, Image, ImageTexture};
+use godot::classes::{ArrayMesh, Image, ImageTexture, ImporterMesh};
 use godot::prelude::*;
 
 use reef_kernels::sdf_math::hash_u32;
 use reef_procgen::proc_mesh::{add, cross, normalize, scale3, sub, ProcMesh};
 use reef_procgen::shell::shell_albedo_atlas;
 use reef_procgen::snail::{SnailModel, SNAILS};
+use reef_procgen::visual_rock::VisualRockOptions;
+
+/// Whether the tank on screen is so wide that one looks at it from two metres or more: its meshes then
+/// get coarser versions for the distance. The usual tank keeps every triangle.
+pub static SEEN_FROM_AFAR: AtomicBool = AtomicBool::new(false);
+/// Meshes up to this size are left as they are.
+const FEW_TRIANGLES: usize = 2500;
 
 /// Pigment atlas layout: individuals stacked vertically.
 pub const SHELL_TEX_W: usize = 256;
@@ -43,6 +51,23 @@ fn shell_atlas(species: i32) -> &'static Vec<u8> {
 /// Append `pm` as one triangle surface of `mesh`. Godot treats clockwise triangles as front
 /// faces, so the counter-clockwise `ProcMesh` winding is reversed here.
 pub fn add_proc_surface(mesh: &mut Gd<ArrayMesh>, pm: &ProcMesh) {
+    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &surface_arrays(pm));
+}
+
+/// The same for rock and coral skeletons, with coarser versions if the tank is [`SEEN_FROM_AFAR`]. Not
+/// for flesh and animals: their shaders bend the mesh and need every vertex where it was put.
+pub fn add_still_surface(mesh: &mut Gd<ArrayMesh>, pm: &ProcMesh) {
+    if !SEEN_FROM_AFAR.load(Relaxed) || pm.indices.len() <= 3 * FEW_TRIANGLES {
+        return add_proc_surface(mesh, pm);
+    }
+    // With coarser index lists for Godot to choose from by the size on screen
+    let mut detailed = ImporterMesh::new_gd();
+    detailed.add_surface(PrimitiveType::TRIANGLES, &surface_arrays(pm));
+    detailed.generate_lods(60.0, 25.0, &VarArray::new());
+    detailed.get_mesh_ex().base_mesh(&*mesh).done();
+}
+
+fn surface_arrays(pm: &ProcMesh) -> VarArray {
     let mut verts = PackedVector3Array::new();
     let mut norms = PackedVector3Array::new();
     let mut uvs = PackedVector2Array::new();
@@ -88,7 +113,7 @@ pub fn add_proc_surface(mesh: &mut Gd<ArrayMesh>, pm: &ProcMesh) {
     arrays.set(ArrayType::TEX_UV2.ord() as usize, &uv2s.to_variant());
     arrays.set(ArrayType::COLOR.ord() as usize, &cols.to_variant());
     arrays.set(ArrayType::INDEX.ord() as usize, &idx.to_variant());
-    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+    arrays
 }
 
 /// Two-surface snail mesh: surface 0 = shell, surface 1 = soft body.
@@ -462,7 +487,7 @@ pub fn morsels(at: &[([f32; 3], f32, u32)]) -> ProcMesh {
 pub fn array_mesh(pm: &ProcMesh) -> Gd<ArrayMesh> {
     let mut mesh = ArrayMesh::new_gd();
     if !pm.indices.is_empty() {
-        add_proc_surface(&mut mesh, pm);
+        add_still_surface(&mut mesh, pm);
     }
     mesh
 }
@@ -490,11 +515,21 @@ pub struct VisualRock {
     pub coarse_vertex: Vec<u32>,
 }
 
+/// How finely the rock is drawn: a wide tank holds several times as much of it, seen from further off.
+pub fn rock_options(baked: &reef_procgen::BakedAquascape) -> VisualRockOptions {
+    let usual = VisualRockOptions::default();
+    let by = (baked.field.tank.length_x / 0.75).clamp(1.0, 1.6);
+    VisualRockOptions {
+        cell_m: usual.cell_m * by,
+        ..usual
+    }
+}
+
 /// Build the visual rock for a baked aquascape (run off the main thread: ~1 s).
 pub fn build_visual_rock(baked: &reef_procgen::BakedAquascape) -> VisualRock {
     use reef_kernels::PatchMaterial;
-    use reef_procgen::visual_rock::{build_visual_rock_mesh, VisualRockOptions};
-    let mesh = build_visual_rock_mesh(&baked.field, &VisualRockOptions::default());
+    use reef_procgen::visual_rock::build_visual_rock_mesh;
+    let mesh = build_visual_rock_mesh(&baked.field, &rock_options(baked));
     // Spatial hash of the simulation's live-rock vertices (6 mm buckets)
     let cell = 0.006f32;
     let key = |p: [f32; 3]| {

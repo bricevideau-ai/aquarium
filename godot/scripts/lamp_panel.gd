@@ -114,6 +114,8 @@ func usual_spectrum() -> PackedFloat32Array:
 
 func set_spectrum(flux: PackedFloat32Array) -> void:
 	for b in mini(flux.size(), _bands.size()):
+		# Lamps over a deep tank can be stronger than the sliders usually go
+		_bands[b].max_value = maxf(MOST_UMOL_S, flux[b])
 		_bands[b].set_value_no_signal(flux[b])
 	_show_values()
 
