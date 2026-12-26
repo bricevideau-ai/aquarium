@@ -50,6 +50,19 @@ The current they like is on [its own page](current-and-corals.md).
 | Colours | four forms each; tips and the rims of the tubes in a second colour | purple, red, green and blue pigments in colour forms of *A. millepora* ([Gittins et al. 2015][gitt]); photos of corals in tanks | by eye |
 | Glow | green in the polyps, cyan on the tentacles, as in *Stylophora* | *A. millepora* also has a red one, 597 nm (same) | **the red one is not drawn** |
 
+## What they do to a tank
+
+The default tank after 120 days, without algae, urchins or dosing, with one of each (5 to 8 cm wide at the end, 290 cm² of flesh together) and without them:
+
+| | With them | Without |
+| --- | --- | --- |
+| Alkalinity (dKH) | 5.3 | 6.5 |
+| Nitrate (mg/L) | 0.4 | 11.6 |
+| Rock under coralline crusts | 10% | 68% |
+| Sulfide in the sand, at most (mg/L) | 0.61 | 0.001 |
+
+The staghorn grew from 4.8 to 8.4 cm wide between days 30 and 120, the table from 5.2 to 7.3 cm. All four stayed in good condition. The nitrate probably goes the way it does with [large-polyp corals](large-polyp-corals.md#what-they-do-to-a-tank), as nitrogen gas from the sand; we did not trace it.
+
 ## Open doubts
 
 - Respiration, above all, and lime in the dark. Any light curve for one of the four would help.
