@@ -54,6 +54,11 @@ Nitrite does no harm in the model. In seawater the chloride keeps it out of the 
 | The model's bacteria alone, starting from 0.1% (`reef-kernels/tests/cycling.rs`) | day 19 | day 20 | day 36 |
 | Seawater, natural start and with bought bacteria ([VLIZ][vliz]) | | | day 42, day 24 |
 | Seawater, 13 to 15 °C ([biofilter][cold]) | day 118 | day 122 | day 158 |
+| **The model's new tank**, 26 °C | below 0.3 mg/L on day 13, after a peak of 0.9 on day 4 | day 7 to 8, 0.9 mg/L | below 0.5 on day 13 |
+
+Hobby guides give one to several weeks for such a tank. Film algae follow, 5% of the surfaces on day 13, and are gone a week after the snails come in.
+
+The same tank with snails, two firefish, four *Stylophora* and full feeding from the first day (`new_tank` example) has ammonia above 0.3 mg/L until day 19 and nitrite above 0.5 mg/L beyond day 25. Its corals lose a third of their reserves in the first ten days; snails and fishes come through.
 
 ## Open doubts
 

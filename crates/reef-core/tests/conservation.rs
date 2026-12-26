@@ -156,8 +156,9 @@ fn hourly_macro_steps_match_a_twenty_minute_reference() {
         c.po4_mg_l,
         f.po4_mg_l
     );
+    // It falls from 6.7 to under 1 mg/L in these three days, so what counts is the difference itself
     assert!(
-        rel(c.plenum_o2_mg_l, f.plenum_o2_mg_l) < 0.05,
+        (c.plenum_o2_mg_l - f.plenum_o2_mg_l).abs() < 0.10,
         "plenum O2 {} vs {}",
         c.plenum_o2_mg_l,
         f.plenum_o2_mg_l
