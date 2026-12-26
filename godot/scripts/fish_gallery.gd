@@ -1,5 +1,5 @@
 extends Node3D
-## Close-up gallery of the firefish, for judging body, fins and swimming without building a tank.
+## Close-up gallery of the fishes, for judging body, fins and swimming without building a tank.
 ## Run the scene directly; user args:
 ##   --screenshot <png>   save a frame and quit
 ##   --shots <dir>        save a set of views and quit
@@ -7,11 +7,20 @@ extends Node3D
 ##   --angle <deg>        turn the camera around the subject
 ##   --height <deg>       lift the camera
 ##   --near <m>           distance of the camera
+##   --species <n>        number of reef_procgen::fish_rig::Shape (0 = firefish)
+##   --night              in the colours it sleeps in
+##   --leads              the largest of its group
+##   --seed <0..1>        another individual
 ##   --swim, --folded, --gape   what it does (the camera follows a swimmer)
 
-const LENGTH := 0.062
+const LENGTHS: Array[float] = [0.062, 0.11, 0.11, 0.07, 0.085, 0.06, 0.06]
 const AT := Vector3(0, 0.05, 0)
 
+var _species := 0
+var _length := 0.062
+var _night := 0.0
+var _leads := 0.0
+var _seed := 0.37
 var _shot := ""
 var _shots := ""
 var _film := ""
@@ -46,12 +55,22 @@ func _ready() -> void:
 				_height = float(args[i + 1])
 			"--near":
 				_near = float(args[i + 1])
+			"--species":
+				_species = int(args[i + 1])
+			"--night":
+				_night = 1.0
+			"--leads":
+				_leads = 1.0
+			"--seed":
+				_seed = float(args[i + 1])
 			"--swim":
 				_swim = true
 			"--folded":
 				_folded = true
 			"--gape":
 				_gape = true
+
+	_length = LENGTHS[_species]
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
@@ -84,16 +103,19 @@ func _ready() -> void:
 	add_child(ground)
 
 	_body = MeshInstance3D.new()
-	_body.mesh = ReefController.build_fish_mesh()
+	_body.mesh = ReefController.build_fish_mesh(_species)
 	for k in 2:
 		var mat := ShaderMaterial.new()
-		mat.shader = load(["res://shaders/fish.gdshader", "res://shaders/fish_fins.gdshader"][k])
-		mat.set_shader_parameter("body_length", LENGTH)
-		mat.set_shader_parameter("seed", 0.37)
+		mat.shader = AnimalView.fish_shader(_species, k)
+		mat.set_shader_parameter("species", _species)
+		mat.set_shader_parameter("night", _night)
+		mat.set_shader_parameter("body_length", _length)
+		mat.set_shader_parameter("seed", _seed)
+		mat.set_shader_parameter("leads", _leads)
 		_body.set_surface_override_material(k, mat)
 	_body.custom_aabb = AABB(Vector3(-0.5, -0.1, -0.5), Vector3(1, 0.5, 4))
 	add_child(_body)
-	_puppet.reset(11)
+	_puppet.reset(11, _species)
 	for i in 60:
 		_pose(1.0 / 30.0)
 
@@ -104,18 +126,18 @@ func _ready() -> void:
 	_aim()
 
 func _place() -> Vector3:
-	return AT + Vector3(0, 0, (3.0 * LENGTH * _frame / 30.0) if _swim else 0.0)
+	return AT + Vector3(0, 0, (3.0 * _length * _frame / 30.0) if _swim else 0.0)
 
 func _aim() -> void:
-	var target := _place() + Vector3(0, 0.006, -0.002)
+	var target := _place() + Vector3(0, 0.006, -0.002) * _length / 0.062
 	if _near < 0.1:
-		target = _place() + Vector3(0, 0.0, 0.016)
+		target = _place() + Vector3(0, 0.0, 0.016) * _length / 0.062
 	var dir := Vector3(0, 0, 1).rotated(Vector3.RIGHT, -deg_to_rad(_height)).rotated(Vector3.UP, deg_to_rad(_angle))
-	_cam.look_at_from_position(target + dir * _near, target)
+	_cam.look_at_from_position(target + dir * _near * _length / 0.062, target)
 
 func _pose(dt: float) -> void:
 	var nose := Vector3(0, 0.0 if _swim else 0.22, 1)
-	var pose: Dictionary = _puppet.pose(_place(), nose, LENGTH, 0.1 if _folded else 1.0,
+	var pose: Dictionary = _puppet.pose(_place(), nose, _length, 0.1 if _folded else 1.0,
 		(_frame / 45) if _film != "" else 0, 1.0 if _gape else 0.0, dt)
 	for k in 2:
 		for key: String in pose:

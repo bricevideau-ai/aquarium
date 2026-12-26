@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chemistry::BulkChemState;
 use crate::ecology::{leave_waste, EcologyState, SnailSpecies};
-use crate::fish::Fish;
+use crate::fish::{Fish, FishSpecies};
 use crate::fish_swim::Station;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
@@ -220,8 +220,20 @@ pub enum RemainsOf {
     Shrimp(ShrimpSpecies),
     /// A killed snail.
     Snail,
+    /// A dead firefish, in a save from before there were other fishes.
+    Firefish,
     /// A dead fish.
-    Fish,
+    Fish(FishSpecies),
+}
+
+impl RemainsOf {
+    pub fn fish(self) -> Option<FishSpecies> {
+        match self {
+            Self::Firefish => Some(FishSpecies::Firefish),
+            Self::Fish(species) => Some(species),
+            Self::Molt(_) | Self::Shrimp(_) | Self::Snail => None,
+        }
+    }
 }
 
 /// Something dead lying about.
@@ -826,6 +838,7 @@ impl ShrimpState {
     /// A dead fish sinks to `patch`.
     pub(crate) fn lay_out_fish(
         &mut self,
+        species: FishSpecies,
         food: Cnp,
         length_m: f32,
         patch: usize,
@@ -836,7 +849,7 @@ impl ShrimpState {
         let normal = [p.norm_x[patch], p.norm_y[patch], p.norm_z[patch]];
         self.eaten.add(food);
         self.remains.push(Remains {
-            of: RemainsOf::Fish,
+            of: RemainsOf::Fish(species),
             patch,
             normal,
             heading: tangent(normal, nose),

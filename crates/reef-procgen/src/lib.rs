@@ -23,6 +23,7 @@ pub use surface_nets::{bake_aquascape, BakedAquascape, SurfaceMesh, SurfacePatch
 #[allow(clippy::needless_range_loop)]
 pub mod fish;
 #[allow(clippy::needless_range_loop)]
+pub mod fish_plan;
 pub mod fish_rig;
 pub mod flowerpot;
 #[allow(clippy::needless_range_loop)]

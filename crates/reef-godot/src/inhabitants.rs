@@ -132,10 +132,10 @@ impl ReefController {
         self.troupe.poses(self.sim.view.as_ref(), delta)
     }
 
-    /// Body (surface 0) and fins (surface 1) of a firefish, moved by the bones from `fish_poses`.
+    /// Body (surface 0) and fins (surface 1) of a fish of the shape with this number, moved by the bones from `fish_poses`.
     #[func]
-    fn build_fish_mesh() -> Gd<ArrayMesh> {
-        fishvis::mesh()
+    fn build_fish_mesh(shape: i64) -> Gd<ArrayMesh> {
+        fishvis::mesh(shape)
     }
 
     /// Move the rigs of the fishes on by `delta` seconds: see `School::poses`.

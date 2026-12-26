@@ -21,6 +21,7 @@ What the simulation takes from published work, what it assumes, and where we hav
 | Collector urchin, sea cucumber | [urchin-and-cucumber.md](urchin-and-cucumber.md) |
 | Cleaner, fire and peppermint shrimp | [shrimps.md](shrimps.md) |
 | Firefish | [firefish.md](firefish.md) |
+| Tangs, clownfish, anthias, cardinalfish, wrasse | [reef-fishes.md](reef-fishes.md) |
 
 ## How to read these pages
 
@@ -54,7 +55,7 @@ These have no measurement behind them, and the results depend on them:
 3. **How fast algae films and coralline crusts grow** ([algae.md](algae.md)).
 4. **The metabolism of Montipora, Caulastrea, Lobophyllia, Goniopora, Briareum, Zoanthus, the mushrooms, Lobophytum and Sinularia.** No rates per area were found for these species.
 5. **How strong a current the soft corals and mushrooms like**, in cm/s. Keepers only say calm, moderate or strong ([current-and-corals.md](current-and-corals.md)).
-6. **How much snails, shrimps and the firefish need to eat**, and how many of their young survive.
+6. **How much snails, shrimps and fishes need to eat**, and how many of their young survive.
 7. **The lamp**: its strength, its colours and how the sand and rock reflect it ([water-light-heat.md](water-light-heat.md)).
 
 ## Where the model and its sources disagree

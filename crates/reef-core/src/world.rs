@@ -2,6 +2,8 @@
 //! Phase 2 Jaubert 3D Darcy percolation, 11-species biogeochemistry, 3-morphotype CCA, and
 //! Phase 3 feeding/detritus, 3-guild lower algae, microfauna bioturbation & grazing snails.
 
+use std::collections::BTreeMap;
+
 use reef_kernels::chem::N_SPECIES;
 use reef_kernels::PatchMaterial;
 use reef_procgen::{bake_aquascape, AquascapeField, BakedAquascape};
@@ -11,6 +13,7 @@ use crate::chemistry::{BulkChemState, BulkChemTelemetry};
 use crate::config::PanePolicy;
 use crate::config::TankConfig;
 use crate::coral::{CoralState, CoralTelemetry, ReefSite, StonySpecies};
+use crate::coral_tubes::crowns;
 use crate::cucumber::{CucumberState, CucumberTelemetry, SandFlat};
 use crate::ecology::{leave_waste, EcologyState, EcologyTelemetry, SnailSpecies};
 use crate::fish::{FishSpecies, FishState, FishTelemetry, Waters};
@@ -27,6 +30,10 @@ use crate::sandbed::{SandSurface, SandSurfaceStats};
 use crate::shrimp::{Haunt, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
 use crate::thermal::{ThermalState, ThermalTelemetry};
 use crate::urchin::{Pasture, UrchinState, UrchinTelemetry};
+use crate::vec3::dist;
+
+/// Middle and radius (m).
+type Ball = ([f32; 3], f32);
 
 #[derive(Clone, Debug)]
 pub struct WorldTelemetry {
@@ -444,12 +451,52 @@ impl ReefWorld {
     }
 
     pub(crate) fn prepare_fishes(&mut self) {
-        let (corals, mats) = (&self.corals, &self.mat_corals);
-        self.fishes.prepare(&self.baked, &self.flow, || {
-            let mut all = corals.obstacles();
-            all.extend(mats.obstacles());
-            all
+        if self.fishes.is_prepared() {
+            return;
+        }
+        let mut fishes = std::mem::take(&mut self.fishes);
+        fishes.prepare(&self.baked, &self.flow, || {
+            let mut all = self.corals.obstacles();
+            all.extend(self.mat_corals.obstacles());
+            (all, self.clownfish_hosts())
         });
+        self.fishes = fishes;
+    }
+
+    /// Crowns that a clownfish takes for an anemone, as balls: torch, hammer and frogspawn corals,
+    /// then toadstools and Xenia, the larger ones first.
+    fn clownfish_hosts(&self) -> Vec<Ball> {
+        /// Smaller ones do not hide a fish (m).
+        const LEAST_M: f32 = 0.015;
+        let around = |all: Vec<Ball>| {
+            let n = all.len().max(1) as f32;
+            let mid: [f32; 3] =
+                std::array::from_fn(|k| all.iter().map(|b| b.0[k]).sum::<f32>() / n);
+            let r = all.iter().map(|b| dist(b.0, mid) + b.1).fold(0.0, f32::max);
+            (mid, r)
+        };
+        let largest_first = |mut hosts: Vec<Ball>| {
+            hosts.retain(|h| h.1 > LEAST_M);
+            hosts.sort_by(|a, b| b.1.total_cmp(&a.1));
+            hosts
+        };
+        let tubes = self.corals.colonies.iter().filter(|c| {
+            use StonySpecies::{Frogspawn, Hammer, Torch};
+            c.alive && matches!(c.species, Torch | Hammer | Frogspawn)
+        });
+        let tubes = tubes.map(|c| around(crowns(c).map(|(at, r, _)| (at, r)).collect()));
+        let mut soft: BTreeMap<(usize, usize), Vec<Ball>> = BTreeMap::new();
+        for h in &self.mat_corals.heads {
+            if matches!(h.species, MatSpecies::Sarcophyton | MatSpecies::Xenia) {
+                let (a, up) = (h.axis(), h.stalk_m() + h.rise_m());
+                let top = std::array::from_fn(|k| h.anchor[k] + up * a[k]);
+                let of = soft.entry((h.species as usize, h.fragment())).or_default();
+                of.push((top, h.crown_m().max(0.01)));
+            }
+        }
+        let mut hosts = largest_first(tubes.collect());
+        hosts.extend(largest_first(soft.into_values().map(around).collect()));
+        hosts
     }
 
     /// Put fragments of a stony coral on the rock, or take the last ones out, until there are
@@ -757,6 +804,7 @@ impl ReefWorld {
                     baked: &self.baked,
                     chem: &self.bulk_chem,
                     temp_c: &self.thermal.temp_c,
+                    light: &self.light,
                     ecology: &mut self.ecology,
                     macroalga: &mut self.macroalga,
                     shrimps: &mut self.shrimps,
