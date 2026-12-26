@@ -44,6 +44,7 @@ Animals that dig in other ways (worms that carry fines up, as in [Rhoads & Stanl
 ## Open doubts
 
 - How clogged a live coarse bed is. The plenum's oxygen, the nitrate and the sulfide all depend on it.
+- The plenum of the default tank, with snails but no fish or corals, holds 2.9 mg/L of oxygen on day 60, more than Jaubert's 0.5 to 1.5: the worms pump oxygen down, and little waste uses it up. With corals, fish and full feeding it falls to 0.8 to 1.5 by day 145 (single runs). Twice the old organic matter in the sand lowers it only to 2.6.
 - Whether the plenum matters. [Jaubert 2007][jaub] writes that its role "is not substantiated by scientific data", and [Toonen & Wee][toon] found no clear effect of it. In our bed it does: filled with sand, the same bed needs twice the permeability (10% of clean sand) to stay as free of sulfide. That is well within what is not known about clogging.
 - The default flow near the sand (below 4.5 cm/s when it was last mapped, with an older and weaker pump) does not move grains. Is that realistic?
 - The packing is looser against the glass, which lets more water through there ([Negrini et al. 1999](https://scielo.br/j/bjce/a/cyt8WWQ7pPKjSCky5VgKkbK/?lang=en)). This is left out of the water flow.
