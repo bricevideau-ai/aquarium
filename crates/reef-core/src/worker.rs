@@ -31,6 +31,7 @@ use crate::flow::FlowSolveOptions;
 use crate::light::LightSolveOptions;
 use crate::mat_coral::MatCoralConfig;
 use crate::planting::CoralId;
+use crate::pumps::PumpConfig;
 use crate::rockwork::Rider;
 use crate::shrimp::Shrimp;
 use crate::snapshot::{load_checkpoint, save_checkpoint};
@@ -126,8 +127,7 @@ pub enum Job {
     AdvanceDays(f32),
     /// See [`ReefWorld::set_pumps`].
     SetPumps {
-        flow_lph: f32,
-        turn_s: Option<f32>,
+        pumps: Vec<PumpConfig>,
         flow_opts: FlowSolveOptions,
     },
     /// See [`ReefWorld::rearrange_rocks`]. Tweaks that name a surface patch must wait until it is done.
@@ -486,14 +486,10 @@ fn run_job(
                 None => result.error = no_tank(),
             }
         }
-        Job::SetPumps {
-            flow_lph,
-            turn_s,
-            flow_opts,
-        } => {
+        Job::SetPumps { pumps, flow_opts } => {
             result.kind = JobKind::FlowUpdated;
             match world.as_mut() {
-                Some(w) => w.set_pumps(flow_lph, turn_s, flow_opts),
+                Some(w) => w.set_pumps(pumps, flow_opts),
                 None => result.error = no_tank(),
             }
         }

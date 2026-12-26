@@ -21,6 +21,7 @@ pub mod matter;
 pub mod obstruction;
 pub mod percolation;
 pub mod planting;
+pub mod pumps;
 mod random;
 pub mod rockwork;
 pub mod sandbed;
@@ -40,8 +41,8 @@ pub use cca::{CcaState, CcaTelemetry, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE, N_CCA_
 pub use chemistry::{BiogeochemInputConfig, BulkChemState, BulkChemTelemetry};
 pub use config::{
     lamp_from_text, CleanupCrewConfig, FeedingConfig, GlassAlgaePolicy, LightFixtureConfig,
-    PanePolicy, PhotoperiodConfig, PumpConfig, PumpSchedule, ReadyLamp, TankConfig,
-    ThermalEvapConfig, WaterLevelMode, READY_LAMPS,
+    PanePolicy, PhotoperiodConfig, ReadyLamp, TankConfig, ThermalEvapConfig, WaterLevelMode,
+    READY_LAMPS,
 };
 pub use ecology::{EcologyState, EcologyTelemetry, SnailAgent, SnailSpecies};
 pub use fish::{Fish, FishSpecies, FishState, FishTelemetry};
@@ -57,6 +58,7 @@ pub use obstruction::{FlowUpkeep, WaterShape};
 pub use percolation::{
     kozeny_carman_permeability, solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState,
 };
+pub use pumps::{common_cycle_s, read_pumps, PumpConfig, PumpSchedule};
 pub use shrimp::{Shrimp, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
 pub use thermal::{ThermalState, ThermalTelemetry};
 pub use urchin::{Urchin, UrchinState, UrchinTelemetry};
