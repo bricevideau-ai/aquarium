@@ -56,15 +56,16 @@ Nitrite does no harm in the model. In seawater the chloride keeps it out of the 
 | Seawater, 13 to 15 °C ([biofilter][cold]) | day 118 | day 122 | day 158 |
 | **The model's new tank**, 26 °C | below 0.3 mg/L on day 13, after a peak of 0.9 on day 4 | day 7 to 8, 0.9 mg/L | below 0.5 on day 13 |
 
-Hobby guides give one to several weeks for such a tank. Film algae follow, 5% of the surfaces on day 13, and are gone a week after the snails come in.
+Hobby guides give one to several weeks for such a tank. Film algae follow, 5% of the surfaces on day 13, and are gone a week after the snails come in. Turf reaches 7% in a month if nothing eats it, and stays near 1% with four *Trochus* and four ceriths from day 14. That is slower than on reefs, where turf covers bare coral plates within 50 days.
 
-The same tank with snails, two firefish, four *Stylophora* and full feeding from the first day (`new_tank` example) has ammonia above 0.3 mg/L until day 19 and nitrite above 0.5 mg/L beyond day 25. Its corals lose a third of their reserves in the first ten days; snails and fishes come through.
+The same tank with snails, two firefish, four *Stylophora* and full feeding from the first day (`new_tank` example) has ammonia above 0.3 mg/L until day 19 and nitrite above 0.5 mg/L until day 29. Its corals lose a third of their reserves in the first ten days; snails and fishes come through.
 
 ## Open doubts
 
 - The growth rates come from sewage and cultures. We found no measurement in live rock or in reef sand.
 - How much dies on the way sets the height of the ammonia peak, and is a guess.
 - The rock is smooth below 1 cm in this simulation. The roughness of real rock gives bacteria more room and may speed up the cycle.
+- Nitrate keeps climbing in a young tank (15 mg/L on day 45 with 0.1 g of food a day): the dead sand has only begun to use it up.
 - Water changes, bought bacteria and skimmers that take waste out before it rots are not part of it.
 - Hermit crabs do not exist in the model, and diatoms do not run out of silicate.
 
