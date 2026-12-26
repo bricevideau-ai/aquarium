@@ -725,7 +725,16 @@ fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
             q.snails_eaten.to_string(),
         );
     }
-    for (q, name) in w.fishes.iter().zip(["firefish"]) {
+    let names = [
+        "firefish",
+        "yellow_tang",
+        "purple_tang",
+        "clownfish",
+        "anthias",
+        "cardinalfish",
+        "six_line_wrasse",
+    ];
+    for (q, name) in w.fishes.iter().zip(names) {
         add(&format!("{name}_n"), q.alive.to_string());
         add(&format!("{name}_length_mm"), format!("{:.1}", q.length_mm));
         add(&format!("{name}_condition"), format!("{:.2}", q.condition));
