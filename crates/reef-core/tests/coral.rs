@@ -486,10 +486,13 @@ fn a_candy_cane_polyp_pulls_apart_within_weeks() {
     assert!((14.0..70.0).contains(&days), "{days} days to divide");
 }
 
-#[test]
-fn a_flowerpot_grows_as_a_closed_dome() {
+fn grows_as_a_closed_dome(
+    species: StonySpecies,
+    mg_cm2_day: std::ops::Range<f32>,
+    mm_year: std::ops::Range<f32>,
+) {
     let mut w = fast_world();
-    w.set_stony_coral(StonySpecies::Goniopora, 1);
+    w.set_stony_coral(species, 1);
     set(&mut w, SP_NO3, 0.02);
     set(&mut w, SP_PO4, 0.0005);
     stream(&mut w, 0.10);
@@ -497,16 +500,15 @@ fn a_flowerpot_grows_as_a_closed_dome() {
         let rays = w.corals.colonies[0].branches.iter();
         rays.map(coral_dome::ray_m).fold(0.0, f32::max)
     };
-    let (young, was) = (w.corals.telemetry(StonySpecies::Goniopora), widest(&w));
+    let (young, was) = (w.corals.telemetry(species), widest(&w));
     live(&mut w, 365, 0.02);
-    let t = w.corals.telemetry(StonySpecies::Goniopora);
+    let t = w.corals.telemetry(species);
     let mm = 1000.0 * (widest(&w) - was);
     println!("{young:?}\n{t:?}\n{mm} mm");
     assert_eq!(t.alive, 1);
     assert!(t.condition > 0.7 && t.symbionts > 0.7);
-    // Published: 1.2 to 3 mg/cm^2 a day, from the weight of small pieces
-    assert!((1.0..3.0).contains(&t.calcification));
-    assert!((2.0..9.0).contains(&mm), "{mm} mm in a year");
+    assert!(mg_cm2_day.contains(&t.calcification), "{t:?}");
+    assert!(mm_year.contains(&mm), "{mm} mm in a year");
 
     let c = &w.corals.colonies[0];
     let grams = c.volume_m3() * c.traits().skeleton_g_m3;
@@ -526,4 +528,16 @@ fn a_flowerpot_grows_as_a_closed_dome() {
         assert!(p[0] > 0.0 && p[0] < tank.length_x && p[2] > 0.0 && p[2] < tank.depth_z);
         assert!(p[1] < tank.water_surface_y - 0.02);
     }
+}
+
+#[test]
+fn a_flowerpot_grows_as_a_closed_dome() {
+    // Published: 1.2 to 3 mg/cm^2 a day, from the weight of small pieces
+    grows_as_a_closed_dome(StonySpecies::Goniopora, 1.0..3.0, 2.0..9.0);
+}
+
+#[test]
+fn a_brain_coral_grows_as_a_closed_dome() {
+    // Published for its relative Dipsastraea speciosa: 2.7 to 4.5 mm and 0.4 to 0.7 g/cm^2 a year
+    grows_as_a_closed_dome(StonySpecies::Favites, 1.1..2.1, 2.5..6.5);
 }

@@ -1,8 +1,8 @@
 # Corals with large polyps: Caulastrea, Euphyllia, Lobophyllia and Goniopora
 
-*Caulastrea furcata* (candy cane, trumpet coral) and four that aquarists call *Euphyllia*: the torch (*E. glabrescens*), the branching hammer (*E. paraancora*), the branching frogspawn (*E. paradivisa*) and the wall hammer (*E. ancora*). The last three now belong to *Fimbriaphyllia* ([Luzon et al. 2017][luzo]). *Lobophyllia hemprichii* (lobed brain coral) grows the same way and has [its own section](#lobophyllia); *Goniopora* (flowerpot coral), a dome under long polyps, [another](#goniopora).
+*Caulastrea furcata* (candy cane, trumpet coral) and four that aquarists call *Euphyllia*: the torch (*E. glabrescens*), the branching hammer (*E. paraancora*), the branching frogspawn (*E. paradivisa*) and the wall hammer (*E. ancora*). The last three now belong to *Fimbriaphyllia* ([Luzon et al. 2017][luzo]). *Lobophyllia hemprichii* (lobed brain coral) grows the same way and has [its own section](#lobophyllia); *Goniopora* (flowerpot coral), a dome under long polyps, [another](#goniopora), and so has the brain coral [*Favites*](#favites).
 
-Code: `CAULASTREA`, `EUPHYLLIA`, `TORCH`, `HAMMER`, `FROGSPAWN`, `WALL_HAMMER` and `LOBOPHYLLIA` in `reef-core/src/coral.rs` (rates), `coral_tubes.rs` (growth), `reef-procgen/src/large_polyp.rs` and `godot/shaders/large_polyp.gdshader` (drawing). For *Goniopora*, `GONIOPORA` in `coral.rs`, `coral_dome.rs`, `flowerpot.rs` and `goniopora.gdshader`.
+Code: `CAULASTREA`, `EUPHYLLIA`, `TORCH`, `HAMMER`, `FROGSPAWN`, `WALL_HAMMER` and `LOBOPHYLLIA` in `reef-core/src/coral.rs` (rates), `coral_tubes.rs` (growth), `reef-procgen/src/large_polyp.rs` and `godot/shaders/large_polyp.gdshader` (drawing). For *Goniopora*, `GONIOPORA` in `coral.rs`, `coral_dome.rs`, `flowerpot.rs` and `goniopora.gdshader`; for *Favites*, `FAVITES`, `brain.rs` and `brain.gdshader`.
 How to read the tables: [README](README.md#how-to-read-these-pages). What they share with *Stylophora* (how lime follows aragonite and bicarbonate, food, uptake, bleaching) is in [stony-corals.md](stony-corals.md).
 
 ## How they grow
@@ -82,6 +82,21 @@ The model's *Goniopora* is not one species. Red ones in the trade are mostly nam
 | By day and night (picture) | out by day, drawn in to small rosettes in the dark | out within 20 to 30 minutes of blue or violet light, 0% out in the dark (Animals 2022) | same genus |
 | Colours (picture) | red, and mauve with white tips, both after a photo of Andrea Minnella's reef; green with a pale middle; brown with a violet middle | – | by eye. The article names *Goniopora* but not on that photo |
 
+## Favites
+
+A brain coral whose polyps share their walls. It was added for the purple one with green mouths in Andrea Minnella's reef, which the article does not name: that it is a *Favites* is our guess from the common walls. It grows as a dome like *Goniopora*.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Lime | 1.9 mg CaCO3/cm²/day in good light and water | *Dipsastraea speciosa* at Iriomote: 4.5 ± 0.3 mm thicker a year at 1.6 g/cm³, 0.7 g/cm² a year; 2.7 to 3.9 mm and 0.4 to 0.5 g/cm² further north ([J. Jap. Coral Reef Soc. 15][dips]) | a relative |
+| Density of the skeleton | 1.6 g/cm³ | the same study | a relative |
+| Photosynthesis, respiration and tissue | as *Goniopora*, a little less | – | assumed |
+| Light it is used to | saturates at 40 to 160 µmol/m²/s | kept at 75 to 150 ([guide][favr]) | hobby |
+| Current | best at 6 to 20 cm/s | "moderate" (same; [Reef Builders 2017][favb]) | hobby; speeds assumed |
+| Room to other corals | 30 mm | sweeper tentacles reach well beyond it at night (Reef Builders) | assumed: they are neither modelled nor drawn |
+| Calices (picture) | about 10 mm wide | under 6 mm in *F. pentagona* ([Wikipedia][favw]) | by eye from the photo, so probably another species |
+| Colours (picture) | purple with green mouths after the photo; red with green; brown with green; green | green discs, with brown, red or purple between them (Wikipedia) | by eye |
+
 ## What they do to a tank
 
 The default tank after 180 days, without algae, urchins or dosing, with two *Caulastrea* and one each of the torch, hammer and frogspawn (4 to 5 cm wide, 140 cm² of flesh together) and without them:
@@ -144,3 +159,7 @@ The flesh they add holds only about an eighth of the missing nitrate. The rest i
 [gens]: https://gensou.sg/?p=32629
 [fish]: https://www.fishlaboratory.com/?p=3142
 [wamu]: https://museum.wa.gov.au/online-collections/node/75178
+[dips]: https://eprints.lib.hokudai.ac.jp/repo/huscap/all/57395/JCRS_15_37-.pdf
+[favr]: https://reeflings.com/species/favites-pentagona
+[favb]: https://reefbuilders.com/2017/03/14/favites-pentagona/
+[favw]: https://en.wikipedia.org/wiki/Favites_pentagona

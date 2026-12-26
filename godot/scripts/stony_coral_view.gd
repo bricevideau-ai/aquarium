@@ -51,15 +51,16 @@ const LOOKS: Array = [
 	LargePolypLook.TORCH,
 	LargePolypLook.HAMMER,
 	LargePolypLook.FROGSPAWN,
-	LargePolypLook.WALL_HAMMER,
 	GonioporaLook.LOOK,
 	LargePolypLook.LOBOPHYLLIA,
+	LargePolypLook.WALL_HAMMER,
+	BrainLook.LOOK,
 ]
 var _light_now := 1.0
 # Large polyps of the corals on tubes: their nodes, species and how far they are out by day
 var _large: Array = []
 var _large_mats: Array[ShaderMaterial] = []
-# The same of the domes with flowers: nodes and expansion
+# The same of the domes: nodes, expansion and the script with their look
 var _domes: Array = []
 var _sway_clock := 0.0
 var _mats: Array[ShaderMaterial] = []
@@ -91,7 +92,7 @@ func refresh() -> void:
 		var form: Array = kind["forms"][int(d["form"]) % kind["forms"].size()]
 		if kind.has("large"):
 			_add_large(d, kind, int(d["form"]))
-		if d.has("flowers"):
+		if d.has("flowers") or d.has("flesh"):
 			_add_dome(d, kind)
 			continue
 		for polyp: bool in [false, true]:
@@ -147,16 +148,21 @@ func _add_large(d: Dictionary, kind: Dictionary, form: int) -> void:
 			add_child(node)
 		_large.append([nodes, kind, d["expansion"]])
 
+## The script that draws the domes of `kind`.
+static func dome_look(kind: Dictionary) -> Variant:
+	return BrainLook if kind.get("look") == "brain" else GonioporaLook
+
 func _add_dome(d: Dictionary, kind: Dictionary) -> void:
-	var mat := GonioporaLook.material(kind, int(d["form"]))
+	var look: Variant = dome_look(kind)
+	var mat: ShaderMaterial = look.material(kind, int(d["form"]))
 	mat.set_shader_parameter("sway_clock", _sway_clock)
 	_large_mats.append(mat)
-	var nodes := GonioporaLook.nodes(d, mat)
+	var nodes: Array = look.nodes(d, mat)
 	for node in nodes:
 		node.set_instance_shader_parameter("anchor", d["anchor"])
 		node.set_instance_shader_parameter("health", Vector2(d["symbionts"], 1.0))
 		add_child(node)
-	_domes.append([nodes, d["expansion"]])
+	_domes.append([nodes, d["expansion"], look])
 
 ## Let the long tentacles follow the water.
 func move(delta: float) -> void:
@@ -177,4 +183,4 @@ func light(lm: float) -> void:
 		LargePolypLook.open(head[0], head[1], head[2], lm)
 	for dome: Array in _domes:
 		for node: GeometryInstance3D in dome[0]:
-			node.set_instance_shader_parameter("ease", GonioporaLook.open(dome[1], lm))
+			node.set_instance_shader_parameter("ease", dome[2].open(dome[1], lm))

@@ -11,7 +11,7 @@ What the simulation takes from published work, what it assumes, and where we hav
 | Flow, waves, light, heat, evaporation | [water-light-heat.md](water-light-heat.md) |
 | Coralline crusts, film algae, cyanobacteria, Sargassum | [algae.md](algae.md) |
 | Stylophora, Seriatopora, Montipora | [stony-corals.md](stony-corals.md) |
-| Caulastrea, torch, hammer, frogspawn, wall hammer, Lobophyllia, Goniopora | [large-polyp-corals.md](large-polyp-corals.md) |
+| Caulastrea, torch, hammer, frogspawn, wall hammer, Lobophyllia, Goniopora, Favites | [large-polyp-corals.md](large-polyp-corals.md) |
 | Xenia, Briareum, Zoanthus | [mat-corals.md](mat-corals.md) |
 | Discosoma, Rhodactis, Ricordea | [mushroom-corals.md](mushroom-corals.md) |
 | Sarcophyton, Lobophytum, Sinularia | [leather-corals.md](leather-corals.md) |

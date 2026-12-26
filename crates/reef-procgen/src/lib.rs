@@ -3,6 +3,7 @@
 pub mod aquascape;
 #[allow(clippy::needless_range_loop)]
 pub mod arrange;
+pub mod brain;
 pub mod config;
 pub mod cucumber;
 #[allow(clippy::needless_range_loop)]

@@ -44,8 +44,8 @@ Colonies are grown by the same rules as any other coral until they are as large 
 | --- | --- |
 | *Acropora* and other branching corals of the upper half | *Stylophora* in five more colours |
 | *Seriatopora* (*S. caliendrum* or *S. hystrix*), pink | *S. hystrix*, magenta |
-| *Goniopora*, red | torch, red |
-| *Lobophyllia* or other large single polyps | left out |
+| Purple brain coral with green mouths, not named | *Favites*; its place on the left rock is a guess |
+| *Lobophyllia* | two small ones; their places are a guess |
 | Fishes: two tangs, three clownfish, three anthias, two cardinals, a wrasse | left out |
 | Frag rack | left out |
 

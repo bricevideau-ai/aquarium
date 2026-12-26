@@ -6,6 +6,7 @@ use godot::prelude::*;
 use reef_core::coral::{Branch, Colony, Form, StonySpecies, BASE_THICK_M};
 use reef_core::ReefWorld;
 use reef_core::{coral_dome, coral_tubes};
+use reef_procgen::brain::brain_mesh;
 use reef_procgen::flowerpot::flowerpot_polyp_mesh;
 use reef_procgen::large_polyp::{self, large_polyp_mesh};
 use reef_procgen::proc_mesh::ProcMesh;
@@ -24,6 +25,7 @@ fn look(species: StonySpecies) -> &'static Look {
         | StonySpecies::WallHammer
         | StonySpecies::Lobophyllia => &stony::TUBES,
         StonySpecies::Goniopora => &stony::GONIOPORA,
+        StonySpecies::Favites => &stony::FAVITES,
     }
 }
 
@@ -171,16 +173,42 @@ fn dome_skin(mut skin: ProcMesh) -> Gd<ArrayMesh> {
     mesh
 }
 
-/// A Goniopora of radius `r_m` on a flat floor at the origin, for a look at it without a tank: `mesh` and
-/// `flowers`, as in [`colonies`].
-pub fn dome_sample(r_m: f32, seed: u32) -> VarDictionary {
+/// Flesh of a brain coral on a dome with these rays, close by and from afar.
+fn brain(rays: &[Branch], seats: &[Polyp], gap: f32) -> VarArray {
+    let centre = rays[0].nodes[0].pos;
+    // The rays between which a way passes, smoothed over
+    let reach = |way: [f32; 3]| {
+        let (sum, all) = rays.iter().fold((0.0, 0.0), |(sum, all), b| {
+            let along: f32 = (0..3).map(|k| way[k] * b.dir[k]).sum();
+            let w = ((along - 1.0) / 0.03).exp() + 1e-12;
+            (sum + w * coral_dome::ray_m(b), all + w)
+        });
+        sum / all
+    };
+    let mesh = |detail| {
+        let mut mesh = ArrayMesh::new_gd();
+        let flesh = brain_mesh(centre, &reach, seats, gap, detail);
+        crate::procvis::add_proc_surface(&mut mesh, &flesh);
+        mesh.to_variant()
+    };
+    [1, 0].map(mesh).into_iter().collect()
+}
+
+/// A dome coral of radius `r_m` on a flat floor at the origin, for a look at it without a tank: `mesh` and
+/// `flowers` or `flesh`, as in [`colonies`].
+pub fn dome_sample(species: i64, r_m: f32, seed: u32) -> VarDictionary {
+    let mut d = VarDictionary::new();
+    let Some(&species) = StonySpecies::ALL.get(species as usize) else {
+        return d;
+    };
     let rays = coral_dome::rays([0.0; 3], [0.0, 1.0, 0.0], r_m, seed);
     let stem = |b: &Branch| Stem {
         nodes: b.nodes.iter().map(|n| (n.pos, n.radius)).collect(),
         growing: false,
     };
+    let look = look(species);
     let shape = ColonyShape {
-        look: stony::GONIOPORA,
+        look: *look,
         cups: vec![],
         covered: false,
         sheet: vec![],
@@ -190,9 +218,12 @@ pub fn dome_sample(r_m: f32, seed: u32) -> VarDictionary {
         base: [0.008, BASE_THICK_M],
     };
     let (skin, polyps) = colony_mesh(&shape, &|p| p[1]);
-    let mut d = VarDictionary::new();
     d.set("mesh", &dome_skin(skin));
-    d.set("flowers", &flowers(&polyps, (0.25 + 18.75 * r_m).min(1.0)));
+    if species == StonySpecies::Favites {
+        d.set("flesh", &brain(&rays, &polyps, look.polyp_gap));
+    } else {
+        d.set("flowers", &flowers(&polyps, (0.25 + 18.75 * r_m).min(1.0)));
+    }
     d
 }
 
@@ -292,7 +323,7 @@ fn heads_of(c: &Colony, all: &[Pressed]) -> VarArray {
 }
 
 /// Per colony: `species` (see `StonySpecies`), `mesh`, `polyps` (blocks of them, each as three `MultiMesh`es from coarse to
-/// fine, see `reef_procgen::stony`) or, of a coral on tubes, `heads` ([`heads_of`]), of a dome, `flowers` ([`flowers`]), and of both `expansion` (how far these are out by day, 0 to 1), `anchor`, `form` (colour, 0..4), `symbionts` (1 = healthy) and `alive`.
+/// fine, see `reef_procgen::stony`) or, of a coral on tubes, `heads` ([`heads_of`]), of a dome, `flowers` ([`flowers`]) or `flesh` ([`brain`]), and of both `expansion` (how far these are out by day, 0 to 1), `anchor`, `form` (colour, 0..4), `symbionts` (1 = healthy) and `alive`.
 pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
     let mut out = VarArray::new();
     let Some(world) = world else {
@@ -341,8 +372,12 @@ pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
             d.set("heads", &heads_of(c, &pressed));
             d.set("expansion", c.expansion(&world.flow));
         } else if dome {
-            let long = coral_dome::polyp_m(c) / c.traits().polyp_m;
-            d.set("flowers", &flowers(&heads, long));
+            if c.species == StonySpecies::Favites {
+                d.set("flesh", &brain(&c.branches, &heads, look_of(c).polyp_gap));
+            } else {
+                let long = coral_dome::polyp_m(c) / c.traits().polyp_m;
+                d.set("flowers", &flowers(&heads, long));
+            }
             d.set("expansion", c.expansion(&world.flow));
         } else if c.alive {
             // In blocks of 3 cm, so that only the near ones need be drawn in full

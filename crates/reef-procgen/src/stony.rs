@@ -33,7 +33,7 @@ pub struct Look {
     melt: f32,
     lumps: f32,
     /// Polyps are at least this far apart (m), in rows along the branches or anyhow.
-    polyp_gap: f32,
+    pub polyp_gap: f32,
     rows: bool,
     /// Radius of a calice (m).
     pub calice: f32,
@@ -160,6 +160,12 @@ pub const GONIOPORA: Look = Look {
     tip_zone: 0.001,
     spokes: false,
     dome: true,
+};
+
+/// Smooth skin under the flesh of [`crate::brain`]. The seats lie some 10 mm apart on average.
+pub const FAVITES: Look = Look {
+    polyp_gap: 0.0082,
+    ..GONIOPORA
 };
 
 /// Cells of the largest grid.

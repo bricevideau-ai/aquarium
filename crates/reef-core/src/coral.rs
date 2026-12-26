@@ -70,6 +70,11 @@
 //! - they grow well at 67 to 100 umol photons/m^2/s, and stay shut in the dark (Animals 12, 306);
 //! - calices 3 to 5 mm wide, polyps up to 10 cm long.
 //!
+//! Sources for *Favites* (measured on its relative *Dipsastraea speciosa*; metabolism assumed):
+//! - at Iriomote it gets 4.5 mm thicker a year at 1.6 g/cm^3, 0.7 g/cm^2 a year or 1.9 mg/cm^2/day (J. Jap.
+//!   Coral Reef Soc. 15, 37);
+//! - kept at 75 to 150 umol photons/m^2/s in a moderate current, with sweeper tentacles at night.
+//!
 //! Constants marked "assumed" have no measurement behind them.
 
 use rayon::prelude::*;
@@ -563,6 +568,32 @@ const GONIOPORA: Traits = Traits {
     polyp_m: 0.040,
 };
 
+/// A brain coral with common walls, *Favites*; sources at the top of this file.
+const FAVITES: Traits = Traits {
+    name: "Favites",
+    // 1.9 mg/cm^2 on a day with 12 h of light; day against night as in *Stylophora*
+    calc_dark: 0.43 * UMOL_CM2_H,
+    calc_light: 1.13 * UMOL_CM2_H,
+    par_ref: 110.0,
+    pmax: 1.50 * UMOL_CM2_H,
+    resp: 0.48 * UMOL_CM2_H,
+    ik_range: [40.0, 160.0],
+    hot_c: 30.5,
+    cold_c: 18.0,
+    skeleton_g_m3: 1.6e6,
+    tip_max: 0.010 * M_YEAR,
+    // Sweeper tentacles come out at night; how far is assumed
+    gap_m: 0.030,
+    current: CurrentTaste {
+        still: 0.62,
+        best: [0.06, 0.20],
+        harsh: 0.38,
+    },
+    // Flesh only: its tentacles are short, and in by day
+    polyp_m: 0.003,
+    ..GONIOPORA
+};
+
 /// *Lobophyllia hemprichii*; sources at the top of this file.
 const LOBOPHYLLIA: Traits = Traits {
     name: "Lobophyllia",
@@ -627,13 +658,14 @@ pub enum StonySpecies {
     Torch,
     Hammer,
     Frogspawn,
-    WallHammer,
     Goniopora,
     Lobophyllia,
+    WallHammer,
+    Favites,
 }
 
 impl StonySpecies {
-    pub const ALL: [StonySpecies; 10] = [
+    pub const ALL: [StonySpecies; 11] = [
         StonySpecies::Stylophora,
         StonySpecies::Seriatopora,
         StonySpecies::Montipora,
@@ -641,9 +673,10 @@ impl StonySpecies {
         StonySpecies::Torch,
         StonySpecies::Hammer,
         StonySpecies::Frogspawn,
-        StonySpecies::WallHammer,
         StonySpecies::Goniopora,
         StonySpecies::Lobophyllia,
+        StonySpecies::WallHammer,
+        StonySpecies::Favites,
     ];
 
     pub const fn traits(self) -> &'static Traits {
@@ -658,6 +691,7 @@ impl StonySpecies {
             StonySpecies::WallHammer => &WALL_HAMMER,
             StonySpecies::Goniopora => &GONIOPORA,
             StonySpecies::Lobophyllia => &LOBOPHYLLIA,
+            StonySpecies::Favites => &FAVITES,
         }
     }
 }
@@ -676,6 +710,7 @@ pub struct CoralConfig {
     pub wall_hammer: usize,
     pub goniopora: usize,
     pub lobophyllia: usize,
+    pub favites: usize,
     /// Height of the branching fragments that are put in; plates are half as wide again (m).
     pub fragment_m: f32,
 }
@@ -693,6 +728,7 @@ impl CoralConfig {
             StonySpecies::WallHammer => &mut self.wall_hammer,
             StonySpecies::Goniopora => &mut self.goniopora,
             StonySpecies::Lobophyllia => &mut self.lobophyllia,
+            StonySpecies::Favites => &mut self.favites,
         }
     }
 }
@@ -710,6 +746,7 @@ impl Default for CoralConfig {
             wall_hammer: 0,
             goniopora: 0,
             lobophyllia: 0,
+            favites: 0,
             fragment_m: 0.035,
         }
     }
@@ -1822,9 +1859,9 @@ impl CoralState {
         let mut all: Vec<Colony> = self.colonies.clone();
         all.push(young);
         let last = all.len() - 1;
-        // Young pieces of some corals are lower than others, and a dome has polyps as long again on it
+        // Young pieces of some corals are lower than others, and long polyps on a dome add to its height
         let low = match (t.form, t.calice) {
-            (Form::Massive, _) => 0.6,
+            (Form::Massive, _) if t.polyp_m > 0.01 => 0.6,
             (_, Some(calice)) if size.width_m.is_infinite() => calice.young_height,
             _ => 1.0,
         };

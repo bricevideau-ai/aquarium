@@ -90,7 +90,8 @@ const fn mat(species: MatSpecies, form: u8, at_cm: V3, heads: usize, large: f32)
 
 use MatSpecies::{Discosoma, Rhodactis, Zoanthus};
 use StonySpecies::{
-    Caulastrea, Frogspawn, Hammer, Montipora, Seriatopora, Stylophora, Torch, WallHammer,
+    Caulastrea, Favites, Frogspawn, Goniopora, Hammer, Lobophyllia, Montipora, Seriatopora,
+    Stylophora, Torch, WallHammer,
 };
 
 /// Read off the front view, back to front. Where the coral of the real tank is not simulated, the
@@ -116,9 +117,9 @@ const GARDEN_CORALS: &[Planting] = &[
     colony(Stylophora, 8, [109.0, 24.0, 25.0], 6.0, 8.0),
     stout(colony(Stylophora, 6, [60.0, 17.0, 27.0], 9.0, 7.0), 1.6),
     stout(colony(Stylophora, 0, [68.0, 18.0, 32.0], 9.0, 11.0), 1.5),
-    colony(Montipora, 2, [7.0, 15.5, 28.0], 10.0, 8.0),
+    colony(Favites, 0, [9.5, 14.0, 29.0], 5.0, 9.0),
     // Lower half: large polyps, one against the other
-    colony(Hammer, 6, [76.0, 4.0, 40.5], 6.9, 7.8),
+    colony(Goniopora, 1, [75.5, 3.0, 41.0], 7.0, 7.0),
     colony(Caulastrea, 0, [58.5, 6.0, 31.0], 9.0, 8.0),
     colony(Hammer, 1, [25.0, 14.5, 25.0], 5.8, 11.7),
     colony(Frogspawn, 4, [36.7, 11.0, 29.0], 5.8, 10.4),
@@ -134,12 +135,14 @@ const GARDEN_CORALS: &[Planting] = &[
     colony(Frogspawn, 6, [35.0, 3.0, 40.0], 7.5, 11.7),
     colony(Frogspawn, 1, [43.0, 4.0, 37.0], 5.8, 6.5),
     colony(Hammer, 4, [46.1, 3.0, 43.0], 4.6, 6.5),
-    colony(Frogspawn, 7, [55.2, 3.0, 41.0], 6.9, 13.0),
-    colony(Torch, 8, [82.0, 4.0, 40.5], 5.5, 8.0),
+    colony(Hammer, 6, [55.2, 3.0, 41.0], 6.9, 13.0),
+    colony(Goniopora, 0, [84.0, 3.0, 41.0], 7.0, 8.0),
     colony(WallHammer, 0, [14.1, 3.0, 42.0], 6.5, 9.5),
     colony(Torch, 1, [5.6, 3.0, 39.0], 10.3, 10.4),
     // Not of their kin: last, so that this dome fills what the others leave
     colony(Caulastrea, 2, [66.0, 3.0, 35.0], 13.0, 18.0),
+    colony(Lobophyllia, 1, [21.0, 3.0, 47.0], 2.5, 4.0),
+    colony(Lobophyllia, 0, [30.5, 3.0, 47.0], 2.5, 4.0),
     // Mats between them
     mat(Zoanthus, 1, [95.2, 6.0, 40.0], 70, 1.0),
     mat(Zoanthus, 6, [106.9, 6.0, 40.0], 60, 1.0),
