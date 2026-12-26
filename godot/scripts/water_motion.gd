@@ -52,7 +52,9 @@ var _dims: Vector3i
 var _dt: float = 0.0
 var _acc: float = 0.0
 var _parity: int = 0
-var _pump_scales := PackedFloat32Array([1, 1, 1, 1])
+## As in `lbm_step.glsl` (TankConfig::MOST_PUMPS)
+const MOST_PUMPS := 8
+var _pump_scales := PackedFloat32Array([1, 1, 1, 1, 1, 1, 1, 1])
 # Wave box standing wave (empty = none): amplitude_m, k, omega, along_z
 var _wave: Dictionary = {}
 
@@ -212,20 +214,27 @@ func warm_up(seconds: float) -> void:
 	RenderingServer.force_sync()
 
 
+## Share of the full flow of a pump at time `t` (s), as `PumpSchedule::flow_at`.
+static func pump_flow_at(pump: Dictionary, t: float) -> float:
+	if pump["mode"] == "steady":
+		return 1.0
+	var period: float = pump["period_s"]
+	var since := fposmod(t - float(pump["start_s"]), period)
+	var up := 1.0
+	if pump["mode"] == "sine":
+		up = 0.5 - 0.5 * cos(TAU * since / period)
+	elif float(pump["on_s"]) < period:
+		var on: float = pump["on_s"]
+		var ramp: float = maxf(pump["ramp_s"], 1e-6)
+		up = minf(since / ramp, 1.0) if since < on else 1.0 - minf((since - on) / ramp, 1.0)
+	return lerpf(pump["low"], 1.0, up)
+
+
 func _update_pump_scales() -> void:
 	var pumps: Array = _setup.get("pumps", [])
-	for i in range(4):
-		var s := 1.0
-		if i < pumps.size():
-			var p: Dictionary = pumps[i]
-			var lo: float = p["min_frac"]
-			var hi: float = p["max_frac"]
-			var period: float = max(float(p["period_s"]), 0.01)
-			var phase := TAU * (water_time_s + float(p["phase_s"])) / period
-			var flow := lerpf(lo, hi, clampf(0.5 + float(p["steepness"]) * sin(phase), 0.0, 1.0))
-			# Thrust goes with the square of the flow (PumpSchedule::flow_at)
-			s = flow * flow
-		_pump_scales[i] = s
+	for i in mini(pumps.size(), MOST_PUMPS):
+		# Thrust goes with the square of the flow
+		_pump_scales[i] = pump_flow_at(pumps[i], water_time_s) ** 2
 
 
 func _publish_globals() -> void:
@@ -423,7 +432,7 @@ func _free_resources() -> void:
 
 func _lbm_dispatch(steps: int, mode: int) -> void:
 	var push := PackedByteArray()
-	push.resize(64)
+	push.resize(80)
 	push.encode_s32(0, _dims.x)
 	push.encode_s32(4, _dims.y)
 	push.encode_s32(8, _dims.z)
@@ -433,12 +442,12 @@ func _lbm_dispatch(steps: int, mode: int) -> void:
 	push.encode_float(20, _setup["cs"])
 	push.encode_float(24, _setup["u_scale"])
 	push.encode_float(28, dx * dx / _dt)
-	for i in range(4):
-		push.encode_float(32 + 4 * i, _pump_scales[i])
+	for i in MOST_PUMPS:
+		push.encode_float(48 + 4 * i, _pump_scales[i])
 	var omega: float = _wave.get("omega", 0.0)
 	var v_amp: float = float(_wave.get("amplitude_m", 0.0)) * omega / float(_setup["u_scale"])
-	push.encode_float(52, float(_wave.get("k", 0.0)) * dx)
-	push.encode_float(56, 1.0 if _wave.get("along_z", false) else 0.0)
+	push.encode_float(36, float(_wave.get("k", 0.0)) * dx)
+	push.encode_float(40, 1.0 if _wave.get("along_z", false) else 0.0)
 	var groups := Vector3i(ceili(_dims.x / 8.0), ceili(_dims.y / 4.0), ceili(_dims.z / 4.0))
 	var cl := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(cl, _lbm_pipeline)
@@ -447,7 +456,7 @@ func _lbm_dispatch(steps: int, mode: int) -> void:
 			_rd.compute_list_add_barrier(cl)
 		# Lid velocity at this step's time (the water clock was advanced for the whole batch).
 		var t := _lbm_time + s * _dt
-		push.encode_float(48, v_amp * sin(omega * t))
+		push.encode_float(32, v_amp * sin(omega * t))
 		_rd.compute_list_bind_uniform_set(cl, _lbm_sets[_parity], 0)
 		_rd.compute_list_set_push_constant(cl, push, push.size())
 		_rd.compute_list_dispatch(cl, groups.x, groups.y, groups.z)

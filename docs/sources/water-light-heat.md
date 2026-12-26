@@ -15,16 +15,19 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 | Extra transfer in waves | up to 1.4 times | 1.3 to 1.4 on a reef flat (Falter et al.); 1.6 to 2.9 inside branching corals ([Reidenbach et al. 2006][reid]) | the low end was chosen |
 | Drag on walls | coefficient 0.0035 | – | assumed |
 
-## Pumps that take turns
+## Pumps that come and go
+
+Each of up to 8 pumps (a limit of the live water) has its own place, aim, outlet, flow and schedule: all the time, on and off, or a sine wave. The simplest arrangement is that they take turns.
 
 Off by default: both pumps then run all the time. When they take turns, each runs for the same time while the other rests, and moves alone what both moved together. So the tank keeps its flow: in a Jaubert tank more of it would carry oxygen into the sand and stop the denitrification, and less would starve the sand.
 
 | What | In the model | Published | Basis |
 | --- | --- | --- | --- |
+| Waves | on and off with straight ramps, or a sine; period 1 to 120 s, start, time on, ramp and flow left at rest for each pump | pulse and gyre modes of such pumps, their exact shape not checked | design choice |
 | Length of a turn | 1 to 30 s, 10 s suggested | 2 s to 1 min a pulse, pumps on opposite sides in antiphase ([EcoTech "Long Pulse"][eco]); 0.4 to 30 s ([Gyre][gyre]) | what such pumps offer; 10 s is a choice |
-| Starting and stopping | 1 s from rest to full | – | **assumed** |
+| Starting and stopping | 1 s from rest to full, unless set otherwise | – | **assumed** |
 | Push on the water | grows with the square of the flow | momentum of a jet | physics |
-| Mean flow and its swing | the solver runs whole cycles on the fine grid, for at least 37 s before and 37 s during the average. The next solve repeats the mean flow to 0.5% and the pressure on the sand to 1% (`examples/pump_turns.rs`) | – | checked |
+| Mean flow and its swing | the solver runs 37 s on the fine grid, then averages for at least 37 s over whole cycles, after which all pumps do the same again. If their periods do not fit into each other within 2 minutes, it takes the time after which they nearly do. The next solve repeats the mean flow to 0.5% and the pressure on the sand to 1% (`examples/pump_turns.rs`) | – | checked |
 | What the swing does | its root mean square adds to the mean flow for the still layer on surfaces, the grip on sand grains, gas exchange, corals and food | mass transfer on reefs follows the time-averaged speed (Falter et al.) | same rule as for the wave box |
 | Extra transfer because the flow reverses | none | 1.6 times at 5 s, 2.9 at 1 s, less for longer periods (Reidenbach et al.) | left out: turns are longer than what was measured. Turns of 1 to 3 s may be underrated |
 

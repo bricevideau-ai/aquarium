@@ -1,5 +1,5 @@
 //! Corals built of separate tubes, each with one large polyp on top (a phaceloid colony): the candy
-//! cane *Caulastrea* and the branching *Euphyllia*.
+//! cane *Caulastrea*, the branching *Euphyllia* and the lobed brain *Lobophyllia*.
 //!
 //! Only the polyps live, with a skirt of flesh that hangs over the rim of the tube; the tubes below
 //! are bare. A polyp lays its aragonite down at the rim, so that its tube gets longer and, as the
@@ -31,6 +31,8 @@ pub struct Calice {
     pub crown_m: f32,
     /// Share of the light that a crown takes away from what is below it.
     pub opaque: f32,
+    /// Height of the pieces put in, relative to those of branching corals.
+    pub young_height: f32,
 }
 
 impl Calice {
@@ -405,6 +407,7 @@ fn advance(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquascape) 
 /// Let the sprout that `colonies[k]` starts as grow into a fragment `height_m` high.
 pub(crate) fn plant(colonies: &mut [Colony], k: usize, height_m: f32, baked: &BakedAquascape) {
     let t = colonies[k].traits();
+    let height_m = calice(t).young_height * height_m;
     for _ in 0..2000 {
         let c = &colonies[k];
         if c.size_m()[0] >= height_m || !c.branches.iter().any(|b| b.growing) {

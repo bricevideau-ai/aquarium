@@ -435,6 +435,7 @@ dependencies = [
  "reef-procgen",
  "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

@@ -208,7 +208,7 @@ impl ThermalState {
                 // The power goes with the cube of the flow
                 (
                     idx_3d(px, py, pz, nx, ny),
-                    p.power_w * p.schedule.mean_flow(3),
+                    p.power_w * p.schedule.mean_power(),
                 )
             })
             .collect();

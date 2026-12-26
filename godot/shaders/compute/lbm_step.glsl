@@ -24,10 +24,10 @@ layout(set = 0, binding = 6, std430) restrict readonly buffer Canopy { vec4 cano
 layout(push_constant, std430) uniform Params {
 	ivec4 dims; // nx, ny, nz, mode (0 step, 1 init)
 	vec4 phys; // tau0, smagorinsky cs, u_scale (m/s per lattice unit), nu_scale (m^2/s per lattice unit)
-	vec4 pump_scale; // pulse multiplier for pumps 0..3
 	// Wave box: the lid moves with the standing wave's surface velocity
 	// v_lid = x * cos(y * (s + 0.5)), s = cell index along the wave axis (z = 1: along Z).
 	vec4 wave;
+	vec4 pump_scale[2]; // thrust of pumps 0 to 7, relative to that at full flow
 } pc;
 
 const int Q = 19;
@@ -126,9 +126,9 @@ void main() {
 	vec3 force = vec3(0.0);
 	vec4 a = act[idx];
 	uint pump = (word >> 8u) & 0xFFu;
-	if (a.w > 0.0 && pump < 4u) {
-		// Jet momentum flux goes with the square of the flow
-		force = a.xyz * pc.pump_scale[pump] * pc.pump_scale[pump];
+	if (a.w > 0.0 && pump < 8u) {
+		// The scale is that of the thrust, the square of that of the flow
+		force = a.xyz * pc.pump_scale[pump >> 2u][pump & 3u];
 	}
 
 	vec3 u = (j + 0.5 * force) * inv_rho;
