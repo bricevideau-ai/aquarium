@@ -65,7 +65,7 @@ impl ReefController {
     /// the simulation, `refine` times finer. Empty when no tank is loaded. Keys: `nx ny nz dx`
     /// `origin` (Vector3), `dt`, `u_scale`, `tau0`, `cs`, `canopy` (vec4 f32 per cell, drag of the corals), `cells` (u32 per cell: kind | pump << 8 |
     /// drag * 255 << 16), `actuators` (vec4 f32 per cell), `init_velocity` (vec4 f32 per cell,
-    /// lattice units), `water_surface_y`, `pumps` (Array of Dictionary with the pulse schedule).
+    /// lattice units), `water_surface_y`, `pumps` (as in `get_pumps`).
     #[func]
     fn live_flow_setup(&mut self, refine: i32) -> VarDictionary {
         let mut d = VarDictionary::new();
@@ -111,25 +111,7 @@ impl ReefController {
         d.set("tank_z", world.config.dimensions.depth_z);
         let mut pumps = VarArray::new();
         for p in &world.config.pumps {
-            let mut pd = VarDictionary::new();
-            let (lo, hi, period, phase) = match p.schedule {
-                reef_core::config::PumpSchedule::Steady => (1.0, 1.0, 1.0, 0.0),
-                reef_core::config::PumpSchedule::Pulse {
-                    min_frac,
-                    max_frac,
-                    period_s,
-                    phase_s,
-                } => (min_frac, max_frac, period_s, phase_s),
-            };
-            pd.set("min_frac", lo);
-            pd.set("max_frac", hi);
-            pd.set("period_s", period);
-            pd.set("phase_s", phase);
-            pd.set(
-                "steepness",
-                reef_core::config::PumpSchedule::steepness(period),
-            );
-            pumps.push(&pd.to_variant());
+            pumps.push(&crate::pumps::dict(p).to_variant());
         }
         d.set("pumps", &pumps);
         d.set("wave", &wave_dict(world.wave()));

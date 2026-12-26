@@ -25,6 +25,7 @@ var _ui: ViewerUi
 var _coral_page: CoralPage
 var _coral_tool: CoralTool
 var _rock_tool: RockTool
+var _pump_tool: PumpTool
 var _snails: SnailView
 var _animals: AnimalView
 var _corals: StonyCoralView
@@ -80,6 +81,8 @@ var _snow: GPUParticles3D
 var _flow_refine: int = 0
 var _water_warmup_s: float = 3.0
 var _init_load_path: String = ""
+var _init_pumps_path: String = ""
+var _init_pump_turns: float = 0.0
 # Films the tank if the command line asks for it
 var _film := TankFilm.new(self)
 # Wave box amplitude at the end walls (mm); 0 = none
@@ -115,6 +118,7 @@ func _ready() -> void:
 	_setup_particles_multimesh()
 	_setup_ui()
 	_parse_cmdline_args()
+	_setup_pumps()
 	_setup_water_motion()
 	if _init_load_path != "":
 		# Resume a saved tank instead of building one (--load path.reef)
@@ -220,10 +224,15 @@ func _parse_cmdline_args() -> void:
 					var v := float(args[i + 1])
 					_ui.flow_slider.value = v
 					i += 1
+			"--pumps":
+				# TOML file with the settings of each pump, such as the tank.toml of a run
+				if i + 1 < args.size():
+					_init_pumps_path = args[i + 1]
+					i += 1
 			"--pump-turns":
 				# Seconds that each pump runs before the next takes over, 0 = both run all the time
 				if i + 1 < args.size():
-					_ui.turns_spin.set_value_no_signal(float(args[i + 1]))
+					_init_pump_turns = float(args[i + 1])
 					i += 1
 			"--overlay":
 				if i + 1 < args.size():
@@ -462,12 +471,10 @@ func _setup_ui() -> void:
 		if tab == "Landscape":
 			_rock_tool.open()
 		else:
-			_rock_tool.close())
+			_rock_tool.close()
+		if tab != "Care":
+			_ui.pumps_toggle.button_pressed = false)
 
-	_ui.flow_slider.drag_ended.connect(func(changed):
-		if changed:
-			_update_pumps())
-	_ui.turns_spin.value_changed.connect(func(_v): _update_pumps())
 	_ui.feed_slider.value_changed.connect(func(v):
 		_ui.telemetry.text = controller.set_daily_feed_grams(float(v)))
 	_ui.feed_pinch_btn.pressed.connect(func(): _ui.telemetry.text = controller.feed_pinch(0.10))
@@ -567,9 +574,18 @@ func _note(text: String) -> void:
 	_noted = text
 	_noted_until_ms = Time.get_ticks_msec() + 6000
 
-func _update_pumps() -> void:
-	# Re-solves LBM+Darcy flow on the simulation thread, preserving biology & chemistry
-	_long_job_label = controller.update_pumps(float(_ui.flow_slider.value), _ui.turns_spin.value)
+func _setup_pumps() -> void:
+	_pump_tool = PumpTool.new(controller, _ui)
+	$TankRoot.add_child(_pump_tool)
+	_ui.add_card(_pump_tool.card())
+	if _init_pumps_path != "":
+		_pump_tool.read(_init_pumps_path)
+	else:
+		_pump_tool.set_flow(_ui.flow_slider.value)
+	if _init_pump_turns > 0.0:
+		_pump_tool.set_turns(_init_pump_turns)
+	# Solves the flow again on the simulation thread; life and chemistry go on as they are
+	_pump_tool.settled.connect(func(pumps): _long_job_label = controller.update_pumps(pumps))
 
 func _new_tank() -> void:
 	if _rock_tool.active:
@@ -591,8 +607,7 @@ func _rebuild_tank(with_draft := false) -> void:
 	_long_job_label = controller.build_tank(
 		_ui.preset_opt.selected,
 		_seed,
-		float(_ui.flow_slider.value),
-		_ui.turns_spin.value,
+		_pump_tool.pumps,
 		_ui.clean_glass_toggle.button_pressed,
 		_rock_attachment_mm,
 		with_draft
@@ -615,12 +630,13 @@ func _rebuild_tank(with_draft := false) -> void:
 ## What was set in the panel, to go back to after a tank that brought its own.
 func _settings() -> Dictionary:
 	var out := {}
-	for control: Range in [_ui.feed_slider, _ui.flow_slider, _ui.turns_spin, _ui.nori_spin, _ui.scrape_spin]:
+	for control: Range in [_ui.feed_slider, _ui.nori_spin, _ui.scrape_spin]:
 		out[control] = control.value
 	for toggle: BaseButton in [_ui.clean_glass_toggle, _ui.plant_toggle]:
 		out[toggle] = toggle.button_pressed
 	out["counts"] = _stock.counts.duplicate()
 	out["lamp"] = _lamps.spectrum()
+	out["pumps"] = _pump_tool.pumps
 	return out
 
 func _restore_settings() -> void:
@@ -632,8 +648,9 @@ func _restore_settings() -> void:
 	_stock.counts = _own_settings["counts"]
 	_stock.leave_corals_out()
 	_lamps.set_spectrum(_own_settings["lamp"])
-	_own_settings = {}
 	_ui.flow_slider.max_value = ViewerUi.MAX_FLOW_LPH
+	_pump_tool.set_pumps(_own_settings["pumps"])
+	_own_settings = {}
 	_ui.show_values()
 
 func _on_tank_ready() -> void:
@@ -772,9 +789,10 @@ func _sync_controls_to_tank() -> void:
 	if s.is_empty():
 		return
 	_ui.feed_slider.set_value_no_signal(float(s["feed_g_per_day"]))
-	_ui.flow_slider.max_value = maxf(ViewerUi.MAX_FLOW_LPH, float(s["flow_lph"]))
-	_ui.flow_slider.set_value_no_signal(float(s["flow_lph"]))
-	_ui.turns_spin.set_value_no_signal(float(s.get("pump_turn_s", 0.0)))
+	# The slider has to reach the flow before it can show it
+	var flow: float = controller.judge_pumps(controller.get_pumps())["flow_lph"]
+	_ui.flow_slider.max_value = maxf(ViewerUi.MAX_FLOW_LPH, flow)
+	_pump_tool.meet_tank()
 	_stock.count_again()
 	_lamps.meet_loaded_tank()
 	if not _nori_asked:

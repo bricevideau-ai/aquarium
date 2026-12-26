@@ -49,6 +49,8 @@ var feed_pinch_btn: Button
 var nori_spin := UiKit.number(1.0, 0.01, "g")
 var flow_slider := UiKit.slider(50.0, MAX_FLOW_LPH, 10.0, 800.0)
 var turns_spin := UiKit.number(30.0, 1.0, "s")
+var pumps_toggle := UiKit.check("Set each pump", false,
+	"Where each pump stands, where it points, how strong it is and when it runs")
 var wavebox_toggle := UiKit.check("Wave box", false,
 	"A pump rocking the water at the tank's sloshing period (~1 s)")
 var scrape_spin := UiKit.number(365.0, 1.0, "days")
@@ -262,9 +264,11 @@ func _add_care() -> void:
 	page.add_child(feed_pinch_btn)
 	page.add_child(UiKit.heading("Water"))
 	_flow_value.custom_minimum_size.x = 82.0
-	page.add_child(UiKit.row(["Pumps", flow_slider, _flow_value]))
+	page.add_child(UiKit.row(["Pumps", flow_slider, _flow_value],
+		"Flow of all pumps together, averaged over time"))
 	page.add_child(UiKit.row(["Take turns, each for", turns_spin],
-		"The pumps run one after the other instead of together, so that the current\nkeeps changing direction and long tentacles swing. The tank keeps its flow. 0: both run all the time."))
+		"The pumps run one after the other instead of together, so that the current\nkeeps changing direction and long tentacles swing. The tank keeps its flow. 0: all run all the time."))
+	page.add_child(pumps_toggle)
 	page.add_child(wavebox_toggle)
 	page.add_child(UiKit.heading("Glass"))
 	page.add_child(UiKit.row(["Scrape the back every", scrape_spin],

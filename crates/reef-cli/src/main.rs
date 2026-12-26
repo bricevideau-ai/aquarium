@@ -13,8 +13,8 @@ use reef_core::showcase::{Showcase, SHOWCASES};
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
 use reef_core::stock::STOCK;
 use reef_core::{
-    lamp_from_text, FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig, WaterLevelMode,
-    WorldTelemetry,
+    lamp_from_text, read_pumps, FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig,
+    WaterLevelMode, WorldTelemetry,
 };
 use reef_procgen::{AquascapeConfig, AquascapePreset, RockAttachment};
 use reef_vis::export_vtk_bundle;
@@ -95,7 +95,11 @@ enum Commands {
         /// Combined flow of the pumps in L/h (default 800 L/h, 8.3 tank volumes per hour; stress-test up to 2500 L/h).
         #[arg(long, default_value_t = 800.0)]
         flow_lph: f32,
-        /// Let the two pumps take turns, each running for so many seconds (1 to 30) at the combined flow; without it both
+        /// Take the pumps from the `[[pumps]]` of a TOML file, such as the `tank.toml` of an earlier run:
+        /// place, aim, flow, outlet and schedule of each. `--flow-lph` is then ignored.
+        #[arg(long, value_name = "FILE")]
+        pumps: Option<PathBuf>,
+        /// Let the pumps take turns, each running for so many seconds (1 to 30) at the combined flow; without it both
         /// run all the time (0 makes them do so in a tank that has them take turns).
         #[arg(long, value_name = "SECONDS")]
         pump_turns: Option<f32>,
@@ -133,6 +137,7 @@ fn main() {
             preset,
             seed,
             flow_lph,
+            pumps,
             pump_turns,
             days,
             open_evaporation,
@@ -149,6 +154,7 @@ fn main() {
                 ..Default::default()
             },
             flow_lph,
+            pumps,
             pump_turns,
             days,
             open_evaporation,
@@ -230,6 +236,7 @@ fn run_simulation(
     tank: Option<&'static str>,
     aquascape: AquascapeConfig,
     flow_lph: f32,
+    pumps: Option<PathBuf>,
     pump_turns: Option<f32>,
     days: f32,
     open_evaporation: bool,
@@ -243,13 +250,19 @@ fn run_simulation(
         aquascape,
         ..Default::default()
     };
-    cfg.set_total_flow_lph(flow_lph);
-    cfg.set_pump_turn_s(pump_turns);
-    if let Some(showcase) = tank.and_then(Showcase::named) {
+    let showcase = tank.and_then(Showcase::named);
+    if let Some(showcase) = showcase {
         cfg = (showcase.config)();
-        if pump_turns.is_some() {
-            cfg.set_pump_turn_s(pump_turns);
-        }
+    }
+    if let Some(path) = pumps {
+        let text = fs::read_to_string(&path).expect("read the file of --pumps");
+        let pumps = read_pumps(&text).expect("pumps in the file of --pumps");
+        cfg.pumps = pumps.into_iter().map(|p| p.clamped(&cfg)).collect();
+    } else if showcase.is_none() {
+        cfg.set_total_flow_lph(flow_lph);
+    }
+    if pump_turns.is_some() {
+        cfg.set_pump_turn_s(pump_turns);
     }
     if open_evaporation {
         cfg.thermal.water_level_mode = WaterLevelMode::OpenEvaporation;
@@ -265,7 +278,9 @@ fn run_simulation(
             Some(name) => println!("Building the tank {name}..."),
             None => println!(
                 "Building 96L Indo-Pacific Jaubert tank (preset={:?}, seed={}, flow={:.0} L/h)...",
-                preset, seed, flow_lph
+                preset,
+                seed,
+                cfg.total_flow_lph()
             ),
         }
         ReefWorld::build(

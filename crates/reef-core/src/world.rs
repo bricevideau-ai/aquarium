@@ -22,6 +22,7 @@ use crate::obstruction::{water_cells, FlowJob, FlowUpkeep, WaterShape, TAKES_OVE
 use crate::percolation::{
     solve_darcy_flow, solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState,
 };
+use crate::pumps::PumpConfig;
 use crate::sandbed::{SandSurface, SandSurfaceStats};
 use crate::showcase::Showcase;
 use crate::shrimp::{Haunt, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
@@ -207,13 +208,11 @@ impl ReefWorld {
         self.sim_time_s / 86_400.0
     }
 
-    /// Live-update the combined flow of all pumps (`L/h`) and for how long each runs before the next
-    /// takes over (s, `None` = all run steadily), and re-solve only the quasi-steady LBM flow
+    /// Take other pumps, or the same with other settings, and re-solve only the quasi-steady LBM flow
     /// and 3D Jaubert Darcy percolation fields, preserving simulation time, temperature,
     /// porewater/bulk chemistry, and coralline algae state seamlessly.
-    pub fn set_pumps(&mut self, flow_lph: f32, turn_s: Option<f32>, flow_opts: FlowSolveOptions) {
-        self.config.set_total_flow_lph(flow_lph);
-        self.config.set_pump_turn_s(turn_s);
+    pub fn set_pumps(&mut self, pumps: Vec<PumpConfig>, flow_opts: FlowSolveOptions) {
+        self.config.pumps = pumps;
         self.upkeep.opts = flow_opts;
         self.upkeep.job = None;
         let shape = self.shape_now();
@@ -975,7 +974,6 @@ impl ReefWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::PumpConfig;
     use reef_procgen::{AquascapeConfig, AquascapePreset};
 
     #[test]
