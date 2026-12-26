@@ -508,6 +508,7 @@ pub fn leather_mesh(
             .map(|nodes| Stem {
                 nodes,
                 growing: false,
+                flesh: Vec::new(),
             })
             .collect(),
         sheet: b.sheet,

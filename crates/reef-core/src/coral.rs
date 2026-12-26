@@ -101,7 +101,7 @@ use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 use crate::chemistry::BulkChemState;
-use crate::config::{PumpConfig, TankConfig};
+use crate::config::{PhotoperiodConfig, PumpConfig, TankConfig};
 use crate::coral_axial::{self, Habit};
 use crate::coral_dome;
 use crate::coral_sheet::{self, Sheet};
@@ -156,6 +156,26 @@ pub const BASE_THICK_M: f32 = 0.0020;
 /// assumed), and grow back over weeks.
 const BLEACH_PER_C: f32 = 0.08;
 const RECOVERY_DAYS: f32 = 20.0;
+
+/// A part of a branching coral is given up if in a day it makes less than this times what it burns: that leaves
+/// nothing for lime and mucus, which the others would have to pay for. For the corals here it is a midday light
+/// of about 50 `umol/m^2/s`, the commonest inside living colonies on the reef (sources in
+/// `docs/sources/stony-corals.md`; that flesh is given up below it is assumed).
+const GIVEN_UP: f32 = 1.3;
+/// But not if it makes more than this share of the mean of all living parts (assumed): a colony that is in
+/// the shade as a whole goes hungry as a whole.
+const POOR: f32 = 0.65;
+/// Living parts of a branch this close to each other (m) share what they make (assumed). Around its girth
+/// they do so anyway: the underside of a branch in the light stays alive.
+const SHARES_M: f32 = 0.010;
+/// A dead part is grown over again from its living edge if it makes this much more than it would have to
+/// (assumed).
+const TAKEN_BACK: f32 = 1.2;
+/// How long the flesh lasts in complete darkness, and how long it takes to cover a part again (days, assumed).
+const DIES_BACK_DAYS: f32 = 30.0;
+const HEALS_DAYS: f32 = 60.0;
+/// A colony that has lost this share of its flesh is dead.
+const LAST_BIT: f32 = 0.98;
 
 /// Colonies of each species.
 pub const MAX_COLONIES: usize = 4;
@@ -231,7 +251,8 @@ pub struct Traits {
     pub current: CurrentTaste,
     /// The calices and polyps on its tubes, if it has any.
     pub calice: Option<Calice>,
-    /// How far the open polyps of a massive coral stand off its skeleton (m).
+    /// How far the open polyps of a massive coral stand off its skeleton (m). On a branching one, how much
+    /// of the light beside a branch its polyps or their tubes take (by eye, from their length and spacing).
     pub polyp_m: f32,
 }
 
@@ -279,7 +300,7 @@ const STYLOPHORA: Traits = Traits {
         harsh: 0.50,
     },
     calice: None,
-    polyp_m: 0.0,
+    polyp_m: 0.0007,
     habit: None,
 };
 
@@ -324,7 +345,7 @@ const SERIATOPORA: Traits = Traits {
         harsh: 0.45,
     },
     calice: None,
-    polyp_m: 0.0,
+    polyp_m: 0.0004,
     habit: None,
 };
 
@@ -714,7 +735,7 @@ const ACROPORA: Traits = Traits {
     },
     calice: None,
     habit: None,
-    polyp_m: 0.0,
+    polyp_m: 0.0012,
 };
 
 /// The staghorn, *Acropora muricata* (once *A. formosa*): long branches with room between them.
@@ -964,6 +985,14 @@ pub struct Node {
     pub radius: f32,
     /// Share of the light that the branches above let through.
     pub open: f32,
+    /// How much of the skeleton here is covered with living flesh, 0 (bare) to 1. Saved on its own
+    /// ([`CoralState::flesh`]), so that older saves still load.
+    #[serde(skip, default = "covered")]
+    pub flesh: f32,
+}
+
+fn covered() -> f32 {
+    1.0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1033,14 +1062,33 @@ impl Colony {
             Form::Tubes => coral_tubes::area(self),
             Form::Massive => coral_dome::area(self),
         };
-        branches + self.living_base_m2()
+        branches - self.bare_m2() + self.living_base_m2()
+    }
+
+    /// Surface of the branches that flesh has left (m^2).
+    fn bare_m2(&self) -> f32 {
+        if self.traits().form != Form::Branching {
+            return 0.0;
+        }
+        let bare = |b: &Branch| -> f32 {
+            let areas = node_areas(b).into_iter().zip(&b.nodes);
+            areas.map(|(a, n)| a * (1.0 - n.flesh)).sum()
+        };
+        self.branches.iter().map(bare).sum()
+    }
+
+    /// Share of the surface of its branches that flesh has left.
+    pub fn bare_share(&self) -> f32 {
+        let all: f32 = self.branches.iter().map(branch_area).sum();
+        self.bare_m2() / all.max(1e-12)
     }
 
     /// Living surface of the crust on the rock (m^2). Below tubes it is bare, and a dome covers it.
     fn living_base_m2(&self) -> f32 {
         match self.traits().form {
             Form::Tubes | Form::Massive => 0.0,
-            _ => PI * self.base_m * self.base_m,
+            // Alive as long as the foot of the stem is
+            _ => PI * self.base_m * self.base_m * self.branches[0].nodes[0].flesh,
         }
     }
 
@@ -1048,10 +1096,14 @@ impl Colony {
         self.branches.iter().flat_map(|b| &b.nodes)
     }
 
-    /// Surface that each node stands for (m^2), per branch.
+    /// Living surface that each node stands for (m^2), per branch.
     fn node_areas(&self) -> Vec<Vec<f32>> {
+        let living = |b: &Branch| {
+            let areas = node_areas(b).into_iter().zip(&b.nodes);
+            areas.map(|(a, n)| a * n.flesh).collect()
+        };
         match self.traits().form {
-            Form::Branching => self.branches.iter().map(node_areas).collect(),
+            Form::Branching => self.branches.iter().map(living).collect(),
             Form::Plating => coral_sheet::node_areas(self),
             Form::Tubes => coral_tubes::node_areas(self),
             Form::Massive => coral_dome::node_areas(self),
@@ -1133,6 +1185,13 @@ impl Colony {
         });
         let speed = speeds.sum::<f32>() / self.branches.len() as f32;
         feels * self.traits().current.open(speed)
+    }
+
+    /// Only the skeleton stays; what becomes of the tissue is for the caller to say.
+    fn die(&mut self) {
+        self.tissue = Cnp::default();
+        self.alive = false;
+        self.calcification = 0.0;
     }
 
     pub(crate) fn random(&mut self) -> f32 {
@@ -1252,6 +1311,8 @@ pub struct CoralTelemetry {
     /// Lowest condition and symbiont level of any (1 = healthy).
     pub condition: f32,
     pub symbionts: f32,
+    /// Share of the branches that flesh has left in the shade.
+    pub bare: f32,
     pub eaten_g: f32,
 }
 
@@ -1265,6 +1326,7 @@ pub struct ReefSite<'a> {
     pub salinity_ppt: f32,
     /// Light now relative to midday.
     pub light_mult: f32,
+    pub photoperiod: &'a PhotoperiodConfig,
     pub ecology: &'a mut EcologyState,
     pub macroalga: &'a mut MacroalgaState,
 }
@@ -1359,19 +1421,26 @@ impl Shade {
                 }
             }
         }
-        let parts = sky::PARTS as f32;
-        depth.iter().map(|d| (-parts * d).exp()).sum::<f32>() / parts
+        // The rest of it is dark anyway
+        let lit = &depth[..sky::LIT];
+        let through = lit.iter().map(|d| (-(sky::PARTS as f32) * d).exp());
+        through.sum::<f32>() / sky::LIT as f32
     }
 }
 
-/// The sky in parts that give a level surface the same light: rings around the zenith, cut in sectors.
+/// The half-space above in parts that would give a level surface the same light if it were bright all over: rings
+/// around the zenith, cut in sectors. Light from the air is bent towards the vertical at the surface, to
+/// 49 degrees at most, so only the inner rings are lit (`1 / 1.33^2 = 0.565` of all; 4 of 7 are 0.571).
 mod sky {
     use std::f32::consts::TAU;
     use std::sync::LazyLock;
 
-    const RINGS: usize = 4;
+    const RINGS: usize = 7;
+    const LIT_RINGS: usize = 4;
     const SECTORS: usize = 8;
     pub const PARTS: usize = RINGS * SECTORS;
+    /// The first so many parts are the bright ones.
+    pub const LIT: usize = LIT_RINGS * SECTORS;
     /// About half the width of a part (radians): what looks larger is spread over several.
     const HALF: f32 = 0.18;
 
@@ -1428,6 +1497,91 @@ fn acclimate(t: &Traits, peak: f32) -> (f32, f32) {
 /// (assumed).
 fn upkeep(t: &Traits, ik: f32, cover: f32) -> f32 {
     (ik / (IK_RATIO * t.par_ref)).clamp(0.25, 1.0).sqrt() * (0.2 + 0.8 * cover.clamp(0.0, 1.0))
+}
+
+/// Light through a day relative to midday, by the half hour.
+type Day = [f32; 48];
+
+fn day_of(photoperiod: &PhotoperiodConfig) -> Day {
+    std::array::from_fn(|h| photoperiod.mean_intensity(0.5 * h as f32, 0.5))
+}
+
+/// What a well-covered part with a midday light of `peak` makes in a day relative to what it burns.
+fn support(t: &Traits, peak: f32, day: &Day) -> f32 {
+    let (ik, pmax) = acclimate(t, peak);
+    let lit = day.iter().map(|l| (peak * l / ik).tanh()).sum::<f32>() / day.len() as f32;
+    pmax * lit / (t.resp * upkeep(t, ik, 1.0))
+}
+
+/// What each point of a branch has to live on, if it makes `fed` and shares with the flesh close by.
+fn shared(b: &Branch, fed: &[f32]) -> Vec<f32> {
+    let mut along = vec![0.0; b.nodes.len()];
+    for i in 1..along.len() {
+        along[i] = along[i - 1] + dist(b.nodes[i - 1].pos, b.nodes[i].pos);
+    }
+    let of = |i: usize| {
+        // The point itself counts whether it is alive or not: it may be grown over again
+        let (mut sum, mut all) = (fed[i], 1.0);
+        let mut take = |j: usize| {
+            let near = 1.0 - (along[j] - along[i]).abs() / SHARES_M;
+            let weight = near.max(0.0) * b.nodes[j].flesh;
+            sum += weight * fed[j];
+            all += weight;
+            near > 0.0
+        };
+        let _ = (0..i).rev().all(&mut take);
+        let _ = (i + 1..fed.len()).all(&mut take);
+        sum / all
+    };
+    (0..fed.len()).map(of).collect()
+}
+
+/// Let flesh leave the parts of a branching coral that do not feed themselves, and grow back over those that
+/// would. `peak` is the midday light on each node, `days` the time gone by. Returns the tissue that was lost.
+fn die_back(c: &mut Colony, peak: &[Vec<f32>], day: &Day, days: f32) -> Cnp {
+    let t = c.traits();
+    let was = c.area_m2();
+    let key = |p: [f32; 3]| p.map(f32::to_bits);
+    // Branches start at a point of the one they grow out of
+    let mut joints: HashMap<[u32; 3], f32> = HashMap::new();
+    for b in &c.branches {
+        for n in [&b.nodes[0], b.tip()] {
+            let best = joints.entry(key(n.pos)).or_default();
+            *best = best.max(n.flesh);
+        }
+    }
+    let fed: Vec<Vec<f32>> = (peak.iter())
+        .map(|p| p.iter().map(|&p| support(t, p, day)).collect())
+        .collect();
+    let fed: Vec<Vec<f32>> = (c.branches.iter().zip(&fed))
+        .map(|(b, fed)| shared(b, fed))
+        .collect();
+    let areas = c.node_areas();
+    let each = || areas.iter().flatten().zip(fed.iter().flatten());
+    let mean = each().map(|(a, f)| a * f).sum::<f32>() / each().map(|(a, _)| a).sum::<f32>();
+    let least = GIVEN_UP.min(POOR * mean);
+    for (b, fed) in c.branches.iter_mut().zip(&fed) {
+        let old: Vec<f32> = b.nodes.iter().map(|n| n.flesh).collect();
+        for (i, n) in b.nodes.iter_mut().enumerate() {
+            if fed[i] < least {
+                n.flesh = (n.flesh - (1.0 - fed[i] / least) * days / DIES_BACK_DAYS).max(0.0);
+            } else if fed[i] > TAKEN_BACK * least && n.flesh < 1.0 {
+                let beside = old[i.saturating_sub(1)..(i + 2).min(old.len())].iter();
+                let edge = beside.fold(joints.get(&key(n.pos)).copied().unwrap_or(0.0), |a, &f| {
+                    a.max(f)
+                });
+                if edge > 0.5 {
+                    n.flesh = (n.flesh + days / HEALS_DAYS).min(1.0);
+                }
+            }
+        }
+        // A tip without flesh does not lengthen again
+        b.growing &= b.tip().flesh > 0.5;
+    }
+    let left = (c.area_m2() / was.max(1e-12)).min(1.0);
+    let lost = c.tissue.scaled(1.0 - left as f64);
+    c.tissue.add(lost.scaled(-1.0));
+    lost
 }
 
 fn fragment_seed(species: StonySpecies, k: usize, seed: u64) -> u32 {
@@ -1584,6 +1738,66 @@ impl CoralState {
         }
     }
 
+    /// How much of each branching colony is covered with flesh, node by node.
+    pub(crate) fn flesh(&self) -> Vec<Vec<f32>> {
+        let of = |c: &Colony| match c.traits().form {
+            Form::Branching => c.nodes().map(|n| n.flesh).collect(),
+            _ => Vec::new(),
+        };
+        self.colonies.iter().map(of).collect()
+    }
+
+    pub(crate) fn set_flesh(&mut self, flesh: Vec<Vec<f32>>) {
+        for (c, flesh) in self.colonies.iter_mut().zip(flesh) {
+            let nodes = c.branches.iter_mut().flat_map(|b| &mut b.nodes);
+            for (n, f) in nodes.zip(flesh) {
+                n.flesh = f;
+            }
+        }
+    }
+
+    /// Midday light on each node of a colony (`umol/m^2/s`).
+    fn peaks(
+        c: &Colony,
+        light: &LightFieldCache,
+        canopy: &[f32],
+        cell: impl Fn([f32; 3]) -> usize,
+    ) -> Vec<Vec<f32>> {
+        let on = |n: &Node| {
+            let i = cell(n.pos);
+            light.bulk_peak_par[i] * canopy.get(i).unwrap_or(&1.0) * n.open
+        };
+        let of = |b: &Branch| b.nodes.iter().map(on).collect();
+        c.branches.iter().map(of).collect()
+    }
+
+    /// Colonies that are put in full-grown have long lost the flesh that their own branches shade.
+    /// [`Self::refresh`] must have run.
+    pub(crate) fn lay_bare(
+        &mut self,
+        baked: &BakedAquascape,
+        light: &LightFieldCache,
+        flow: &FlowFieldCache,
+        chem: &BulkChemState,
+        photoperiod: &PhotoperiodConfig,
+    ) {
+        let day = day_of(photoperiod);
+        for c in &mut self.colonies {
+            if c.traits().form != Form::Branching {
+                continue;
+            }
+            let home = baked.patches.bulk_cell_idx[c.patch] as usize;
+            let cell = |p| fluid_cell(flow, chem, p).unwrap_or(home);
+            let peak = Self::peaks(c, light, &[], cell);
+            let mut lost = die_back(c, &peak, &day, f32::INFINITY);
+            if c.bare_share() > LAST_BIT {
+                lost.add(c.tissue);
+                c.die();
+            }
+            self.imported.add(lost.scaled(-1.0));
+        }
+    }
+
     /// Carbon, nitrogen and phosphorus in all living tissue (`mol`).
     pub fn total(&self) -> Cnp {
         let mut t = Cnp::default();
@@ -1621,6 +1835,10 @@ impl CoralState {
                 * 1e-4,
             condition: low(Colony::condition),
             symbionts: low(|c| c.symbionts),
+            bare: living()
+                .map(|c| c.bare_share() * c.skeleton_g())
+                .sum::<f32>()
+                / living().map(Colony::skeleton_g).sum::<f32>().max(1e-9),
             eaten_g: self.eaten_g as f32,
         }
     }
@@ -1834,9 +2052,7 @@ impl CoralState {
             if (c.tissue.c as f32) < STARVED * tissue.c as f32 * area {
                 tank.macroalga.add_litter(c.tissue, home as u32);
                 self.gained.add(c.tissue.scaled(-1.0));
-                c.tissue = Cnp::default();
-                c.alive = false;
-                c.calcification = 0.0;
+                c.die();
                 self.died += 1;
                 self.pending.retain(|r| r.colony != k);
                 continue;
@@ -1858,7 +2074,27 @@ impl CoralState {
         self.colonies = colonies;
         self.since_refresh_s += dt_s;
         if self.since_refresh_s >= REFRESH_S - 1.0 {
+            let days = self.since_refresh_s / 86_400.0;
             self.refresh(tank.baked);
+            let day = day_of(tank.photoperiod);
+            for c in &mut self.colonies {
+                if !c.alive || c.traits().form != Form::Branching {
+                    continue;
+                }
+                let home = tank.baked.patches.bulk_cell_idx[c.patch] as usize;
+                let cell = |p| fluid_cell(tank.flow, tank.chem, p).unwrap_or(home);
+                let peak = Self::peaks(c, tank.light, &tank.macroalga.canopy_light, cell);
+                let mut lost = die_back(c, &peak, &day, days);
+                if c.bare_share() > LAST_BIT {
+                    lost.add(c.tissue);
+                    c.die();
+                    self.died += 1;
+                }
+                if lost.c > 0.0 {
+                    tank.macroalga.add_litter(lost, home as u32);
+                    self.gained.add(lost.scaled(-1.0));
+                }
+            }
         }
     }
 
@@ -1947,8 +2183,13 @@ impl CoralState {
                     closed: false,
                 }));
             }
+            let fringe = match c.traits().form {
+                Form::Branching if c.alive => c.traits().polyp_m,
+                _ => 0.0,
+            };
             for w in c.branches.iter().flat_map(|b| b.nodes.windows(2)) {
-                let r = 0.5 * (w[0].radius + w[1].radius);
+                let flesh = 0.5 * (w[0].flesh + w[1].flesh);
+                let r = 0.5 * (w[0].radius + w[1].radius) + flesh * fringe;
                 bodies.push(Body {
                     at: std::array::from_fn(|k| 0.5 * (w[0].pos[k] + w[1].pos[k])),
                     r,
@@ -2093,6 +2334,7 @@ impl CoralState {
             pos: std::array::from_fn(|a| anchor[a] + up * normal[a]),
             radius: 1.25 * t.tip_r.max(0.5 * t.full_r.unwrap_or(0.0)),
             open: 1.0,
+            flesh: 1.0,
         };
         let young = Colony {
             species,
@@ -2191,6 +2433,9 @@ fn grow_up(all: &mut [Colony], size: Size, baked: &BakedAquascape) {
     }
 }
 
+/// Midday light on the colonies of a gallery (`umol/m^2/s`).
+const SAMPLE_PAR: f32 = 300.0;
+
 /// A colony of `size_m` on a low rock, for a gallery.
 pub fn sample(species: StonySpecies, size_m: f32, seed: u64) -> Colony {
     let tank = TankConfig::default();
@@ -2221,13 +2466,26 @@ pub fn sample(species: StonySpecies, size_m: f32, seed: u64) -> Colony {
         height_m: size_m,
         ..Size::fragment(size_m)
     };
-    CoralState::default().fragment(species, site, 0, size, &baked, seed)
+    let c = CoralState::default().fragment(species, site, 0, size, &baked, seed);
+    let mut all = CoralState::default();
+    all.colonies.push(c);
+    all.refresh(&baked);
+    let mut c = all.colonies.pop().expect("just added");
+    if c.traits().form == Form::Branching {
+        // Its own shade under a bright lamp has laid its inner parts bare
+        let peak = |b: &Branch| b.nodes.iter().map(|n| SAMPLE_PAR * n.open).collect();
+        let peak: Vec<Vec<f32>> = c.branches.iter().map(peak).collect();
+        let day = day_of(&PhotoperiodConfig::default());
+        die_back(&mut c, &peak, &day, f32::INFINITY);
+    }
+    c
 }
 
 /// Widen the crust on the rock out of `volume` (m^3); returns what is left of it.
 pub(crate) fn widen_base(c: &mut Colony, volume: f32, dt_s: f32) -> f32 {
     let t = c.traits();
-    let wider = (t.base_spread * dt_s).min((t.base_max_m - c.base_m).max(0.0));
+    let living = c.branches[0].nodes[0].flesh;
+    let wider = (living * t.base_spread * dt_s).min((t.base_max_m - c.base_m).max(0.0));
     let crust = PI * ((c.base_m + wider).powi(2) - c.base_m.powi(2)) * BASE_THICK_M;
     if crust >= volume {
         return volume;
@@ -2335,6 +2593,10 @@ fn grow(
             }
             if b.growing || beyond.get(k) == Some(&0.0) {
                 *g.last_mut().expect("nodes") = 0.0;
+            }
+            // Skeleton without flesh stays as it is
+            for (g, n) in g.iter_mut().zip(&b.nodes) {
+                *g *= n.flesh;
             }
             g
         })
@@ -2624,6 +2886,7 @@ pub(crate) fn young_branch(
         pos: std::array::from_fn(|a| from.pos[a] + 1e-5 * dir[a]),
         radius,
         open: from.open,
+        flesh: from.flesh,
     };
     Branch {
         nodes: vec![from, tip],
@@ -2663,7 +2926,22 @@ mod tests {
         assert!((0.6..0.97).contains(&beside), "{beside}");
         // One thin branch overhead takes away what it covers, whatever the way of counting
         let one = Shade::new(vec![ball([0.0, 0.1, 0.0], 0.005)]).open_at([0.0; 3], 0.002);
-        assert!((one - (1.0 - 0.0025)).abs() < 5e-4, "{one}");
+        // (it covers 0.0025 of a sky that is bright all over)
+        assert!((one - (1.0 - 0.0025 / 0.571)).abs() < 5e-4, "{one}");
+        // Light comes steeply down through the surface: what stands low to the side takes none
+        let low = Shade::new(vec![ball([0.1, 0.05, 0.0], 0.01)]).open_at([0.0; 3], 0.002);
+        assert_eq!(low, 1.0);
+    }
+
+    #[test]
+    fn flesh_is_given_up_in_dim_light_only() {
+        let day = day_of(&crate::config::LightFixtureConfig::default().photoperiod);
+        let branching = StonySpecies::ALL.map(StonySpecies::traits);
+        for t in branching.iter().filter(|t| t.form == Form::Branching) {
+            let least = (1..400).find(|&p| support(t, p as f32, &day) >= GIVEN_UP);
+            println!("{}: {least:?}", t.name);
+            assert!((30..=75).contains(&least.unwrap()), "{}: {least:?}", t.name);
+        }
     }
 
     #[test]

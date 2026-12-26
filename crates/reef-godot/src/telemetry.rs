@@ -39,12 +39,13 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
             continue;
         }
         corals += &format!(
-            "\n{}: {}, up to {:.1} cm high and {:.1} cm wide, {:.0} g of skeleton | {:.2} mg CaCO3/cm2/day | condition {:.0}%, symbionts {:.0}%",
+            "\n{}: {}, up to {:.1} cm high and {:.1} cm wide, {:.0} g of skeleton, {:.0}% bare | {:.2} mg CaCO3/cm2/day | condition {:.0}%, symbionts {:.0}%",
             species.traits().name,
             q.alive,
             q.height_cm,
             q.width_cm,
             q.skeleton_g,
+            q.bare * 100.0,
             q.calcification,
             q.condition * 100.0,
             q.symbionts * 100.0,

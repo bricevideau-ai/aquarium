@@ -60,10 +60,12 @@ pub fn revision(world: &ReefWorld) -> i64 {
     for c in &world.corals.colonies {
         // Steps of about 0.1 mm on every tip, 5% in colour
         let grown = (c.skeleton_g().max(1e-3).ln() * 60.0).round() as i64;
+        let bare = (c.bare_share() * 50.0).round() as i64;
         for v in [
             c.seed as i64,
             c.species as i64,
             grown,
+            bare,
             c.alive as i64,
             (c.symbionts * 20.0) as i64,
         ] {
@@ -109,6 +111,10 @@ fn shape(c: &Colony) -> ColonyShape {
                 nodes: b.nodes.iter().map(|n| (n.pos, n.radius)).collect(),
                 // The end of a tube is clean where flesh covered it, whether it still grows or not
                 growing: polyp.get(i).copied().unwrap_or(b.growing),
+                flesh: match c.traits().form {
+                    Form::Branching => b.nodes.iter().map(|n| n.flesh).collect(),
+                    _ => vec![],
+                },
             })
             .collect(),
         anchor: c.anchor,
@@ -212,6 +218,7 @@ pub fn dome_sample(species: i64, r_m: f32, seed: u32) -> VarDictionary {
     let stem = |b: &Branch| Stem {
         nodes: b.nodes.iter().map(|n| (n.pos, n.radius)).collect(),
         growing: false,
+        flesh: vec![],
     };
     let look = look(species);
     let shape = ColonyShape {

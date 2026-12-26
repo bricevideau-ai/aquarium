@@ -29,6 +29,22 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 | Breathing in the shade | down to half, with the light the tissue is used to | half as much at 35 m, in 8% of the light at 3 m, where photosynthesis still reaches 25% ([McCloskey & Muscatine 1984][mccl]) | *Stylophora* |
 | Light behind other corals | the sky in 32 equal parts, each weakened by what stands in it | – | geometry; bodies in one part are taken as scattered at random |
 | Light on a polyp with a tube | at the top of its open crown | – | geometry |
+| Where the light comes from | only from the middle 57% of the sky, within 49° of the vertical, where refraction at the surface puts it | Snell's law: 1/1.33² = 56.5% | geometry; light scattered by water, glass and rock is left out |
+| Branches as seen by the light | wider by 0.4 mm (*Seriatopora*), 0.7 mm (*Stylophora*) or 1.2 mm (*Acropora*) on each side, for polyps and their tubes | – | assumed, from the size of the polyps drawn |
+
+## Shaded parts that die, branching corals
+
+Under a dense canopy the inner and lower branches lose their flesh while the colony lives on. Each point of a branch keeps the share of it that is covered with flesh. Bare skeleton neither thickens nor buds, still shades what is below, and is drawn with algae and coralline crusts on it. The dead flesh rots in the tank.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| When a part is given up | when it makes less than 1.3 times what it burns in a day (LIGHT) | the commonest light inside colonies of branching corals is 50 µmol/m²/s, at 5 and at 18 m ([geometric plasticity][plas]) | **assumed**; the threshold is near the light in which living branches are still common |
+| A colony in the shade as a whole | parts within 65% of the mean are kept, and the whole goes hungry | – | assumed |
+| How fast | gone in 30 days in complete darkness, slower in dim light | *Pocillopora acuta* lost tissue within 10 days at 0 to 0.1 mol/m²/day, *Acropora millepora* none in 30 days in the dark ([Bessell-Browne et al. 2017][bess]) | assumed, between the two |
+| Growing back | in 60 days, from a living edge, once the part makes 20% more than it must | – | assumed |
+| Help from the rest of the colony | all around a branch, and along it over 1 cm; nothing from further away | the underside of branches in the light stays alive, while stems far below a canopy die (seen in aquariums); in *Stylophora* nothing was seen to move from base to tips in 29 h ([1984][fibr], abstract); in *Favia* products move 10 cm towards wounds ([1997][favi], abstract) | the distance is assumed |
+
+One check: on the largest *Acropora* in photographs of a real tank, about 14 cm high, the lowest 35 to 45% of the front is bare stems (by eye). The copy of it is bare over the lowest 20 to 25%. Its branches are thinner, so its canopy lets more light through. Plates, tubes and domes keep all their flesh in the model.
 
 ## *Seriatopora hystrix*
 
@@ -74,13 +90,14 @@ Brightness and colour forms are chosen by eye.
 - Photosynthesis of *Stylophora*: published values differ by a factor of six; the model sits at the top.
 - Tip growth: is there a measured rate per branch?
 - Any measured rate for *Montipora capricornis*, and calcification or branch growth of *Seriatopora hystrix*.
-- Not modelled: too much light, light and flow shaping the colony, spawning, breakage, stinging, anything that eats coral.
+- Not modelled: sharing of food over more than 1 cm, or between a branch and those that grow out of it, too much light, light and flow shaping the colony, spawning, breakage, stinging, anything that eats coral.
 
 ## References
 
 - Read in December 2026: [Holcomb et al. 2014][holc], PeerJ 2, e375; [Moya et al. 2006][moya], J. Exp. Biol. 209, 3413–3419; [Gattuso et al. 1998][gatt], Glob. Planet. Change 18, 37–46; [Ezzat et al. 2015][ezza], Proc. R. Soc. B 282, 20150610; [Houlbrèque et al. 2004][houl1], J. Exp. Biol. 207, 1461; [Houlbrèque et al. 2004][houl2], Mar. Ecol. Prog. Ser. 282, 151–160; [Tambutté et al. 2015][tamb], Nat. Commun. 6, 7368; [Kramer et al. 2022][kram], Commun. Biol. 5, 861; [Shaish & Rinkevich 2009][sh09], PLoS ONE; [Shaish et al. 2007][sh07], PLoS ONE 2, e644; [Noonan & Fabricius 2016][noon], ICES J. Mar. Sci. 73, 715–726; [Li et al. 2025][li], Front. Mar. Sci. 12, 1548482; [Roth et al. 2013][roth], PLoS ONE; [Eyal et al. 2015][eyal], PLoS ONE 10, e0128697; [Marchioro et al. 2024][marc], Front. Mar. Sci. 11, 1483206
 - Abstract: [McCloskey & Muscatine 1984][mccl], Production and respiration in the Red Sea coral *Stylophora pistillata* as a function of depth
 - Abstract: [Marubini et al. 2008][maru], Coral Reefs 27, 491–499
+- Abstracts, or read through a summary: [Implications of geometric plasticity for maximizing photosynthesis in branching corals][plas]; [Bessell-Browne et al. 2017][bess], Sci. Rep. 7; [coral illumination through an optic glass fiber][fibr], Mar. Biol. 80, 7–15 (1984); [oriented intra-colonial transport of ¹⁴C][favi], Mar. Ecol. Prog. Ser. 161, 117–122 (1997)
 - Not opened: Rinkevich & Loya 1983
 
 [mccl]: https://scilit.com/publications/11bfd5eec4347bfb4368cff76003d23a
@@ -100,3 +117,7 @@ Brightness and colour forms are chosen by eye.
 [roth]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3609816
 [eyal]: https://pmc.ncbi.nlm.nih.gov/articles/PMC4479885
 [marc]: https://www.frontiersin.org/articles/10.3389/fmars.2024.1483206/full
+[plas]: https://agris.fao.org/search/en/records/65dee7630f3e94b9e5d29da2
+[bess]: https://link.springer.com/10.1038/s41598-017-11783-z
+[fibr]: https://cris.haifa.ac.il/en/publications/coral-illumination-through-an-optic-glass-fiber-incorporation-of-/
+[favi]: https://cris.haifa.ac.il/en/publications/oriented-intra-colonial-transport-of-sup14supc-labeled-materials-/

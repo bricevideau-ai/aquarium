@@ -45,6 +45,7 @@ fn live(w: &mut ReefWorld, days: usize, food: f32) -> [f64; N_SPECIES] {
                 temp_c: &w.thermal.temp_c,
                 salinity_ppt: w.thermal.current_salinity_ppt,
                 light_mult: if h % 24 < 12 { 1.0 } else { 0.0 },
+                photoperiod: &w.config.light.photoperiod,
                 ecology: &mut w.ecology,
                 macroalga: &mut w.macroalga,
             },

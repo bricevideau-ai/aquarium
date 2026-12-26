@@ -45,8 +45,9 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// *Stylophora*), and version 14 how the snails feed and breed (snails of older saves start out
 /// well fed), version 16 dove snails and *Nassarius*, version 17 shrimps, version 18 fishes, version 19 the
 /// sugars that coralline crusts hold, version 20 the corals and sand the flow was solved around, version 21 the swing of pulsing
-/// pumps, and version 22 more than one species of fish. All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 22;
+/// pumps, version 22 more than one species of fish, and version 23 which parts of the stony corals are
+/// bare (in older saves none). All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 23;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -62,6 +63,7 @@ const VERSION_WITHOUT_CRUST_RESERVE: u32 = 18;
 const VERSION_WITHOUT_UPKEEP: u32 = 19;
 const VERSION_WITHOUT_SWING: u32 = 20;
 const VERSION_ONE_FISH: u32 = 21;
+const VERSION_ALL_FLESH: u32 = 22;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -137,6 +139,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
             &world.cca.reserve_mol,
             SavedUpkeep::of(&world.upkeep),
             &world.flow.swing,
+            &world.corals.flesh(),
         ),
         &mut out,
     )
@@ -183,6 +186,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         MatCoralState,
     );
     let mut kinds = Vec::new();
+    let mut flesh = Vec::new();
     let mut snails: Option<(SnailLife, Vec<(f32, f32)>)> = None;
     let mut shrimps = ShrimpState::default();
     let mut fishes = FishState::default();
@@ -260,7 +264,12 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                                 let (u, rest) = postcard::take_from_bytes(rest).map_err(living)?;
                                 upkeep = Some(u);
                                 if version > VERSION_WITHOUT_SWING {
-                                    flow.swing = postcard::from_bytes(rest).map_err(living)?;
+                                    let (s, rest) =
+                                        postcard::take_from_bytes(rest).map_err(living)?;
+                                    flow.swing = s;
+                                    if version > VERSION_ALL_FLESH {
+                                        flesh = postcard::from_bytes(rest).map_err(living)?;
+                                    }
                                 }
                             }
                         }
@@ -271,6 +280,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         }
     };
     corals.set_kinds(kinds);
+    corals.set_flesh(flesh);
 
     let mut ecology = ck.ecology;
     ecology.set_snail_life(snails, &baked);
