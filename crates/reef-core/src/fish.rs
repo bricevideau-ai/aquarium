@@ -630,7 +630,9 @@ impl FishState {
             if f.species.traits().grazes {
                 self.graze(f, tank, light_mult, days);
             }
-            self.feed(f, tank, light_mult, days);
+        }
+        self.feed(&mut fishes, tank, light_mult, days);
+        for f in &mut fishes {
             self.metabolize(f, tank, days, flux);
             self.be_cleaned(f, tank, light_mult, days);
         }
@@ -654,16 +656,35 @@ impl FishState {
         self.fishes = fishes;
     }
 
-    fn feed(&mut self, f: &mut Fish, tank: &mut Waters, light_mult: f32, days: f32) {
-        // It hunts by eye
+    /// All snap at the drifting food at once, so in a long step each gets its part of it, whatever its
+    /// place in the list.
+    fn feed(&mut self, fishes: &mut [Fish], tank: &mut Waters, light_mult: f32, days: f32) {
+        // They hunt by eye
         let sight = (light_mult / 0.3).clamp(0.0, 1.0);
-        let size = (f.length_m / 0.06).powi(2);
         let mol = tank.ecology.detritus_params;
-        let drifting = &mut tank.ecology.suspended_detritus_g;
-        let caught = 1.0 - (-f.species.traits().catch_per_day * sight * size * days).exp();
-        let g = (*drifting * caught).min(f.room_g(mol.mol_c_per_g));
-        *drifting -= g;
-        self.swallow(f, Cnp::of_food(g, &mol), g);
+        let mut hungry: Vec<(usize, f32)> = (fishes.iter().enumerate())
+            .map(|(i, f)| {
+                let size = (f.length_m / 0.06).powi(2);
+                (i, f.species.traits().catch_per_day * sight * size * days)
+            })
+            .collect();
+        // What the full ones leave goes to the others
+        while !hungry.is_empty() {
+            let drifting = tank.ecology.suspended_detritus_g;
+            let all: f32 = hungry.iter().map(|&(_, catch)| catch).sum();
+            let part = (1.0 - (-all).exp()) / all.max(1e-12);
+            let room = |i: usize| fishes[i].room_g(mol.mol_c_per_g);
+            let (full, rest): (Vec<_>, Vec<_>) =
+                (hungry.iter()).partition(|&&(i, catch)| drifting * part * catch >= room(i));
+            let eat = if full.is_empty() { &rest } else { &full };
+            for &(i, catch) in eat {
+                let f = &mut fishes[i];
+                let g = (drifting * part * catch).min(f.room_g(mol.mol_c_per_g));
+                tank.ecology.suspended_detritus_g -= g;
+                self.swallow(f, Cnp::of_food(g, &mol), g);
+            }
+            hungry = if full.is_empty() { Vec::new() } else { rest };
+        }
     }
 
     fn swallow(&mut self, f: &mut Fish, m: Cnp, dry_g: f32) {

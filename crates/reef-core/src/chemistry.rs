@@ -170,6 +170,10 @@ pub struct BulkChemState {
     pub reaction_params: PoreReactionParams,
 }
 
+/// How often an hour the skimmer of a tank with held water airs all of it: a pump of 600 L/h for
+/// 300 L of water, which leaves the skimmer in balance with the air (assumed).
+const SKIMMED_PER_H: f32 = 2.0;
+
 impl HeldWater {
     /// Species and concentration (`mol/m^3`) of what is held.
     fn mol_m3(&self) -> [(usize, f32); 5] {
@@ -812,10 +816,16 @@ impl BulkChemState {
         let _ = n_rock;
     }
 
-    /// Bring the open water to the values of `held`, the same everywhere, and what is skimmed off as
-    /// dissolved organics no higher than in reef water. Returns what had to be put in for that (`mol`,
-    /// negative: taken out).
-    pub fn hold(&mut self, held: &HeldWater, flow: &FlowFieldCache) -> [f64; N_SPECIES] {
+    /// Bring the open water to the values of `held`, the same everywhere, and dissolved organics,
+    /// ammonia and nitrite to no more than in reef water. In `dt_s` the skimmer brings oxygen and CO2
+    /// closer to those of the air. Returns what had to be put in for that (`mol`, negative: taken out).
+    pub fn hold(
+        &mut self,
+        held: &HeldWater,
+        flow: &FlowFieldCache,
+        [temp_c, salinity_ppt]: [f32; 2],
+        dt_s: f32,
+    ) -> [f64; N_SPECIES] {
         let n = self.bulk_dims.len();
         let cell = self.bulk_dims.dx.powi(3) as f64;
         let water: f64 = flow.bulk_fluid_frac.iter().map(|&f| f as f64).sum();
@@ -838,11 +848,24 @@ impl BulkChemState {
                 add(SP_DIC, by, &mut self.conc);
             }
         }
-        let over =
-            mean(&self.conc[SP_DOC * n..(SP_DOC + 1) * n]) - INDO_PACIFIC_BASELINE[SP_DOC] as f64;
-        if over > 0.0 {
-            add(SP_DOC, -over, &mut self.conc);
+        for sp in [SP_DOC, SP_TAN, SP_NO2] {
+            let over = mean(&self.conc[sp * n..(sp + 1) * n]) - INDO_PACIFIC_BASELINE[sp] as f64;
+            if over > 0.0 {
+                add(sp, -over, &mut self.conc);
+            }
         }
+
+        let aired = SKIMMED_PER_H as f64 * dt_s as f64 / 3600.0;
+        let now = |sp: usize, conc: &[f32]| mean(&conc[sp * n..(sp + 1) * n]);
+        let o2 = o2_saturation_mol_m3(temp_c, salinity_ppt) as f64 - now(SP_O2, &self.conc);
+        add(SP_O2, o2 * aired / (1.0 + aired), &mut self.conc);
+        // CO2 moves DIC, most of which reacts to bicarbonate, as at the surface of the tank
+        let [dic, ta, ca] = [SP_DIC, SP_TA, SP_CA].map(|sp| now(sp, &self.conc) as f32);
+        let co2_eq = co2_equilibrium_mol_m3(temp_c, salinity_ppt, self.input_cfg.room_pco2_uatm);
+        let co2 = solve_carbonate_system(dic, ta, ca, temp_c, salinity_ppt).co2_mol_m3;
+        let per_dic = co2_per_dic(dic, ta, ca, temp_c, salinity_ppt) as f64;
+        let by = (co2_eq - co2) as f64 * aired / (1.0 + aired * per_dic);
+        add(SP_DIC, by, &mut self.conc);
         put_in
     }
 

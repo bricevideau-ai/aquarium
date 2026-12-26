@@ -20,13 +20,13 @@ Shown by [DaniReef, 19 April 2023][dani]. The numbers come from the article; pla
 | Sand | 2 cm of coral sand on the floor | a thin layer, for its looks | measured; depth by eye |
 | Rock | 26 pieces, and small stones under the corals in front | about 30 kg | shape by eye |
 | Coralline on the rock | 70 to 90 % from the first day | rocks purple all over | by eye |
-| Food | 1.0 g of dry food and 0.6 g of nori a day | many fishes, fed daily | **assumed** |
+| Food | 2.5 g of dry food and 0.6 g of nori a day | many fishes, fed daily | **assumed**: with 1 g the small fishes and *Caulastrea* lost weight, as corals and sand take most of it |
 
 The model has no space for a bed that lies on the glass, so 3 mm of water stay under the sand.
 
 ### The water stays as it is
 
-`held_water` in the tank's config puts the water back to its target at every step, as a dosing pump, a skimmer and an algae filter do together without a fault. Carbonate goes in as bicarbonate; what bacteria, animals and corals add or take is made up for. pH, oxygen and temperature are free. Sugars and the like (DOC) are kept from rising, as a skimmer does. How much was put in since the tank was built or loaded is counted (`ReefWorld::dosed_mol`).
+`held_water` in the tank's config puts the water back to its target at every step, as a dosing pump, a skimmer and an algae filter do together without a fault. Carbonate goes in as bicarbonate; what bacteria, animals and corals add or take is made up for. Sugars and the like (DOC), ammonia and nitrite are kept from rising above their values in reef water. pH, oxygen and temperature are free, but a skimmer airs the water: twice an hour the whole tank comes in balance with the air of the room (**assumed**). The pH then goes from 7.72 at night to 7.88 by day. Without that, the CO2 that corals set free as they build their skeletons, about 0.09 mol a day here, brought the pH down to 7.5 in a day. How much was put in since the tank was built or loaded is counted (`ReefWorld::dosed_mol`).
 
 While the pumps take turns, each new solution of the flow covers whole turns, so setting up this tank takes some minutes.
 

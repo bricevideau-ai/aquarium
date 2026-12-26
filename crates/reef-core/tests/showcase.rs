@@ -74,5 +74,8 @@ fn held_water_stays_at_its_targets() {
     ] {
         assert!((is / target - 1.0).abs() < 0.02, "{is} instead of {target}");
     }
+    // Ammonia and nitrite as in reef water, and CO2 near that of the air
+    assert!(t.tan_mg_l < 0.01 && t.no2_mg_l < 0.01, "{t:?}");
+    assert!((8.0..8.4).contains(&t.ph), "pH {}", t.ph);
     assert!(world.dosed_mol.iter().any(|&mol| mol != 0.0));
 }

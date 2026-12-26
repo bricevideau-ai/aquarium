@@ -449,3 +449,29 @@ fn a_mixed_tank_lives_on_what_it_is_said_to_need() {
     }
     assert_balanced(&w);
 }
+
+#[test]
+fn scarce_food_is_shared_by_all() {
+    let mut w = tank(0, 0);
+    // In the order of the list, alike in how they find food
+    for s in [
+        FishSpecies::Clownfish,
+        FishSpecies::Cardinalfish,
+        FishSpecies::Wrasse,
+    ] {
+        w.set_fishes(s, 1);
+    }
+    keep(&mut w, 2, 0.004);
+    let each = |s: FishSpecies| {
+        let t = w.fishes.telemetry(s);
+        t.eaten_g / (t.length_mm as f64).powi(2)
+    };
+    let first = each(FishSpecies::Clownfish);
+    for s in [FishSpecies::Cardinalfish, FishSpecies::Wrasse] {
+        let part = each(s) / first;
+        assert!(
+            (0.9..1.1).contains(&part),
+            "{s:?} gets {part:.2} times as much"
+        );
+    }
+}

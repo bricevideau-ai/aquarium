@@ -180,7 +180,9 @@ impl ReefWorld {
             dosed_mol: [0.0; N_SPECIES],
         };
         if let Some(held) = &world.config.held_water {
-            world.bulk_chem.hold(held, &world.flow);
+            let thermal = &world.config.thermal;
+            let warmth = [thermal.target_temp_c, thermal.initial_salinity_ppt];
+            world.bulk_chem.hold(held, &world.flow, warmth, 0.0);
         }
         for species in StonySpecies::ALL {
             let n = *world.config.corals.colonies(species);
@@ -914,7 +916,10 @@ impl ReefWorld {
 
         // 2f. What the reef has used up is dosed, what has built up is taken out
         if let Some(held) = &self.config.held_water {
-            let put_in = self.bulk_chem.hold(held, &self.flow);
+            let put_in = {
+                let warmth = [thermal.mean_water_temp_c, self.thermal.current_salinity_ppt];
+                self.bulk_chem.hold(held, &self.flow, warmth, dt_s)
+            };
             for (sum, mol) in self.dosed_mol.iter_mut().zip(put_in) {
                 *sum += mol;
             }

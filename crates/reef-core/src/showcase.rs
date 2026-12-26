@@ -105,10 +105,11 @@ const GARDEN_CORALS: &[Planting] = &[
     stout(colony(Tenuis, 0, [92.0, 28.0, 11.0], 12.0, 16.0), 1.1),
     stout(colony(Staghorn, 1, [44.0, 28.0, 11.0], 15.0, 14.0), 1.1),
     stout(colony(Tenuis, 0, [101.0, 28.0, 12.0], 9.0, 13.0), 1.1),
-    stout(colony(Tenuis, 4, [48.5, 22.5, 28.0], 18.0, 24.0), 1.3),
-    stout(colony(Tenuis, 4, [61.0, 21.5, 27.0], 14.0, 18.0), 1.3),
+    stout(colony(Tenuis, 4, [48.5, 22.5, 28.0], 18.0, 24.0), 1.05),
+    stout(colony(Tenuis, 4, [61.0, 21.5, 27.0], 14.0, 18.0), 1.05),
+    stout(colony(Tenuis, 4, [54.5, 21.5, 22.0], 14.0, 16.0), 1.05),
     stout(colony(Seriatopora, 4, [75.0, 21.5, 30.0], 13.0, 15.0), 1.6),
-    stout(colony(Tenuis, 5, [14.0, 23.0, 31.0], 17.0, 22.0), 1.4),
+    stout(colony(Tenuis, 5, [14.0, 23.0, 31.0], 17.0, 22.0), 1.05),
     stout(colony(Seriatopora, 4, [83.0, 21.0, 30.0], 18.0, 22.0), 1.6),
     stout(colony(Seriatopora, 4, [89.5, 20.0, 27.0], 13.0, 14.0), 1.6),
     stout(colony(Seriatopora, 5, [32.0, 27.0, 27.0], 7.0, 8.0), 1.3),
@@ -281,7 +282,7 @@ fn euphyllia_garden() -> TankConfig {
             right: clean,
         },
         feeding: FeedingConfig {
-            daily_feed_grams: 1.0,
+            daily_feed_grams: 2.5,
             nori_g_per_day: 0.6,
             ..Default::default()
         },
