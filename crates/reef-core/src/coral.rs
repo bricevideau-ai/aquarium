@@ -2166,7 +2166,7 @@ fn grow_up(all: &mut [Colony], size: Size, baked: &BakedAquascape) {
                 near: if coral_tubes::kin(all[last].species) {
                     size.near
                 } else {
-                    size.near.max(1.4)
+                    size.near.max(1.1)
                 },
             };
             coral_tubes::plant(all, last, done, crowd, baked)
