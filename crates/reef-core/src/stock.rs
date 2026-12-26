@@ -38,7 +38,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 36] = [
+pub const STOCK: [Entry; 40] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -157,6 +157,38 @@ pub const STOCK: [Entry; 36] = [
         help: "Colonies of the lobed brain coral *Lobophyllia hemprichii*",
         label: "Lobophyllia",
         tip: "Lobophyllia hemprichii, the lobed brain coral, put in with one or two polyps: each a fleshy ring 3 to 4 cm\nwide, covered with beads, around a bright middle. By night it puts out short tentacles with white tips.\nIt likes a gentle current and half shade.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Staghorn),
+        arg: "staghorn",
+        help: "Colonies of the staghorn coral *Acropora muricata*",
+        label: "Staghorn",
+        tip: "Acropora muricata, the staghorn, put in 3.5 cm high: long pointed branches in an open thicket. It is the\nfastest builder of all, up to ten centimetres a year on each branch, and wants bright light, a strong current\nand steady alkalinity.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Tenuis),
+        arg: "tenuis",
+        help: "Colonies of the bushy coral *Acropora tenuis*",
+        label: "Tenuis",
+        tip: "Acropora tenuis, put in 3.5 cm high: a cushion of slender branchlets, each ringed with small tubes and\noften tipped in another colour. It wants bright light and a strong current.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Table),
+        arg: "table-acropora",
+        help: "Colonies of the table coral *Acropora hyacinthus*",
+        label: "Table Acropora",
+        tip: "Acropora hyacinthus, put in 6 cm across: a flat table on a short stalk with a lawn of branchlets on top.\nIts rim moves up to five centimetres a year, and shades all that is below.",
+        most: MAX_COLONIES,
+    },
+    Entry {
+        kind: Kind::Stony(StonySpecies::Humilis),
+        arg: "humilis",
+        help: "Colonies of the finger coral *Acropora humilis*",
+        label: "Humilis",
+        tip: "Acropora humilis, put in 3.5 cm high: a cluster of thick fingers, each with one large polyp at its tip. The\nslowest of the Acropora, from the top of the reef, where light and waves are strongest.",
         most: MAX_COLONIES,
     },
     Entry {

@@ -5,6 +5,7 @@ pub mod cca;
 pub mod chemistry;
 pub mod config;
 pub mod coral;
+pub mod coral_axial;
 pub mod coral_dome;
 pub mod coral_sheet;
 pub mod coral_tubes;

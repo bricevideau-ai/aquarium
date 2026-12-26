@@ -17,6 +17,8 @@ uniform vec3 anchor;
 uniform vec3 skin_color : source_color = vec3(0.80, 0.42, 0.62);
 uniform vec3 polyp_color : source_color = vec3(0.50, 0.66, 0.42);
 uniform vec3 point_color : source_color = vec3(0.85, 0.95, 0.80);
+// Colour of the growing ends and of the rims of the tubes, and how much of it (Acropora)
+uniform vec4 tip_color : source_color = vec4(1.0, 1.0, 1.0, 0.0);
 // How much green, cyan protein it carries
 uniform vec2 proteins = vec2(1.0, 1.0);
 // Fluorescence of the skin between the polyps besides the green (linear RGB)
@@ -109,6 +111,7 @@ void fragment() {
 		int part = int(UV.x + 0.5);
 		if (part == 0) {
 			col = mix(skin_color, bone, 0.25 * tip + 0.08 * UV.y);
+			col = mix(col, tip_color.rgb, tip_color.a * max(smoothstep(0.35, 1.0, tip), 0.8 * smoothstep(0.80, 1.0, UV.y)));
 			glow = 0.10 * proteins.x * GREEN + 1.3 * skin_glow;
 		} else if (part == 1) {
 			// The disc: brown algae in the tissue, lines of the mesenteries, pale mouth
@@ -135,6 +138,7 @@ void fragment() {
 		col = mix(skin_color, skin_color * vec3(0.62, 0.50, 0.45), 0.5 * algae * patchy);
 		// The growing end is pale: young tissue with few algae over white skeleton
 		col = mix(col, mix(skin_color, bone, 0.30) * 0.95, 0.75 * smoothstep(0.10, 1.0, tip));
+		col = mix(col, tip_color.rgb, tip_color.a * smoothstep(0.25, 1.0, tip));
 		col *= 0.86 + 0.24 * grain;
 		// A crust in the shade is duller; its rim grows and is pale
 		col = mix(col, col * vec3(0.80, 0.72, 0.70), v_seat.w * 0.6);

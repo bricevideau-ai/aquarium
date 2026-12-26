@@ -7,6 +7,8 @@
 //!   Kramer et al. 2022), each a round mouth disc with twelve tentacles under a small hood that
 //!   points up the branch.
 //! - *Seriatopora*: the same kind of polyp in neat rows along needle-tipped branches.
+//! - *Acropora*: polyps in small tubes ([`Tube`]) that lean towards the end of the branch, and one
+//!   larger tube on the very tip of each branch.
 //! - *Montipora*: smaller polyps sunk into the upper face of the plates, without a hood.
 //!
 //! Vertex channels of the colony: `uv` = (closeness to a growing tip 0..1, light reaching in
@@ -24,6 +26,21 @@ use crate::proc_mesh::{
     add, cross, dot, length, lerp, normalize, scale3, smoothstep, sub, ProcMesh,
 };
 
+/// The tube that a polyp of *Acropora* sits in, in radii of its mouth.
+#[derive(Clone, Copy, Debug)]
+pub struct Tube {
+    /// How far it stands out of the skin.
+    long: f32,
+    /// How far the lip that faces away from the branch juts out, and how much the rim flares.
+    lip: f32,
+    flare: f32,
+    /// Angle between the tube and the way straight out of the skin (rad).
+    lean: f32,
+    /// Outer radius of the tube at the tip of a branch (m), and how far that one stands out of it.
+    pub leader: f32,
+    leader_long: f32,
+}
+
 /// What sets the surface of a species apart.
 #[derive(Clone, Copy, Debug)]
 pub struct Look {
@@ -40,6 +57,8 @@ pub struct Look {
     /// Height of the hood over a polyp and length of its tentacles, relative to *Stylophora*.
     hood: f32,
     tentacles: f32,
+    /// Tubes around the polyps, if it has any.
+    pub tube: Option<Tube>,
     /// Length of the pale zone behind a growing tip (m).
     tip_zone: f32,
     /// Where there are plates, the stems after the first are only their spokes, and not drawn.
@@ -70,6 +89,7 @@ pub const STYLOPHORA: Look = Look {
     calice: 0.00051,
     hood: 1.0,
     tentacles: 1.0,
+    tube: None,
     tip_zone: 0.011,
     spokes: true,
     dome: false,
@@ -84,6 +104,7 @@ pub const SERIATOPORA: Look = Look {
     calice: 0.00042,
     hood: 1.2,
     tentacles: 1.0,
+    tube: None,
     tip_zone: 0.008,
     spokes: true,
     dome: false,
@@ -99,9 +120,83 @@ pub const MONTIPORA: Look = Look {
     calice: 0.00034,
     hood: 0.25,
     tentacles: 0.85,
+    tube: None,
     tip_zone: 0.004,
     spokes: true,
     dome: false,
+};
+
+/// Slender branches set with tubes about 1.5 mm wide.
+pub const STAGHORN: Look = Look {
+    cell: 0.0006,
+    melt: 0.0004,
+    lumps: 0.0003,
+    polyp_gap: 0.0027,
+    rows: false,
+    calice: 0.00085,
+    hood: 0.0,
+    tentacles: 0.75,
+    tube: Some(Tube {
+        long: 2.0,
+        lip: 0.45,
+        flare: 1.05,
+        lean: 0.75,
+        leader: 0.0013,
+        leader_long: 1.2,
+    }),
+    tip_zone: 0.022,
+    spokes: true,
+    dome: false,
+};
+
+/// Tubes with a lip that flares like a petal.
+pub const TENUIS: Look = Look {
+    polyp_gap: 0.0024,
+    calice: 0.00080,
+    tube: Some(Tube {
+        long: 2.4,
+        lip: 0.7,
+        flare: 1.25,
+        lean: 0.80,
+        leader: 0.0012,
+        leader_long: 1.6,
+    }),
+    tip_zone: 0.010,
+    ..STAGHORN
+};
+
+/// Small cups that form a rosette around each branchlet.
+pub const TABLE: Look = Look {
+    polyp_gap: 0.0019,
+    calice: 0.00070,
+    tube: Some(Tube {
+        long: 1.3,
+        lip: 0.9,
+        flare: 1.25,
+        lean: 0.70,
+        leader: 0.0011,
+        leader_long: 1.2,
+    }),
+    tip_zone: 0.010,
+    ..STAGHORN
+};
+
+/// Thick-walled tubes on thick fingers, and a big one on the tip.
+pub const HUMILIS: Look = Look {
+    cell: 0.0007,
+    lumps: 0.0005,
+    polyp_gap: 0.0031,
+    calice: 0.00110,
+    tube: Some(Tube {
+        long: 1.5,
+        lip: 0.5,
+        flare: 1.0,
+        lean: 0.70,
+        leader: 0.0024,
+        leader_long: 0.7,
+    }),
+    tip_zone: 0.014,
+    ..STAGHORN
 };
 
 /// Bare tubes; their polyps are those of [`crate::large_polyp`].
@@ -114,6 +209,7 @@ pub const TUBES: Look = Look {
     calice: 0.0,
     hood: 0.0,
     tentacles: 0.0,
+    tube: None,
     tip_zone: 0.018,
     spokes: false,
     dome: false,
@@ -129,6 +225,7 @@ pub const GONIOPORA: Look = Look {
     calice: 0.0,
     hood: 0.0,
     tentacles: 0.0,
+    tube: None,
     tip_zone: 0.001,
     spokes: false,
     dome: true,
@@ -168,6 +265,8 @@ pub struct Polyp {
     pub tip: f32,
     pub light: f32,
     pub random: f32,
+    /// The one on the tip of a branch of *Acropora*.
+    pub leads: bool,
 }
 
 /// Distance from `p` to a tapering capsule, and the place along it.
@@ -591,10 +690,20 @@ pub fn colony_mesh(
         settle_dome(shape, &grid, rock, &mut seats);
         return (mesh, seats.polyps);
     }
+    if let Some(tube) = &shape.look.tube {
+        settle_leaders(shape, tube, rock, &mut seats);
+    }
     if shape.look.rows {
         settle_rows(shape, &grid, &place, rock, &mut seats);
     }
     settle_polyps(shape, &grid, &mesh, &place, rock, &mut seats);
+    if let Some(tube) = &shape.look.tube {
+        for p in seats.polyps.iter_mut().filter(|p| !p.leads) {
+            // Low and upright on the crust
+            let up = smoothstep(0.003, 0.009, rock(p.pos));
+            stand_in_tube(p, tube, up, shape.look.calice);
+        }
+    }
     (mesh, seats.polyps)
 }
 
@@ -641,6 +750,51 @@ impl Seats {
 /// `v` without its part along the unit vector `n`, of length one.
 fn along_surface(v: [f32; 3], n: [f32; 3]) -> [f32; 3] {
     normalize(add(sub(v, scale3(n, dot(v, n))), [1e-6, 0.0, 0.0]))
+}
+
+/// The polyp that leads each branch, on its very tip.
+fn settle_leaders(
+    shape: &ColonyShape,
+    tube: &Tube,
+    rock: &(dyn Fn([f32; 3]) -> f32 + Sync),
+    seats: &mut Seats,
+) {
+    let mut rng = SplitMix64::new(shape.seed as u64 ^ 0x1e_ad);
+    for stem in &shape.stems {
+        let n = stem.nodes.len();
+        let (end, r) = stem.nodes[n - 1];
+        let way = normalize(sub(end, stem.nodes[n.saturating_sub(3)].0));
+        let p = add(end, scale3(way, r + tube.leader_long * tube.leader));
+        if rock(p) < 0.0010 || !seats.free(p) {
+            continue;
+        }
+        let any = if way[1].abs() < 0.9 {
+            [0.0, 1.0, 0.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        seats.take(Polyp {
+            pos: p,
+            normal: way,
+            up: along_surface(any, way),
+            tip: if stem.growing { 1.0 } else { 0.6 },
+            light: 1.0,
+            random: rng.next_f32(),
+            leads: true,
+        });
+    }
+}
+
+/// Lift a polyp off the skin to the mouth of its tube, which leans towards the end of the branch.
+/// `up` is 0 on the crust and 1 on a branch.
+fn stand_in_tube(p: &mut Polyp, tube: &Tube, up: f32, calice: f32) {
+    // Young ones near the tip are still short
+    let long = tube.long * lerp(0.35, 1.0, up) * (1.0 - 0.45 * p.tip) * (0.75 + 0.5 * p.random);
+    let (sin, cos) = (up * tube.lean + 0.3 * (p.random - 0.5)).sin_cos();
+    let way = add(scale3(p.normal, cos), scale3(p.up, sin));
+    p.up = sub(scale3(p.up, cos), scale3(p.normal, sin));
+    p.normal = way;
+    p.pos = add(p.pos, scale3(way, long * calice));
 }
 
 /// Polyps in rows along the branches, those of neighbouring rows side by side.
@@ -701,6 +855,7 @@ fn settle_rows(
                         tip: place(p).0,
                         light: 1.0,
                         random: rng.next_f32(),
+                        leads: false,
                     });
                 }
                 next += pitch;
@@ -747,6 +902,7 @@ fn settle_dome(
         // Lumps turn the skin more than the polyps on it
         let n = normalize(add(n, out));
         seats.take(Polyp {
+            leads: false,
             pos: p,
             normal: n,
             up: along_surface([0.0, 1.0, 0.0], n),
@@ -798,6 +954,7 @@ fn settle_polyps(
             tip,
             light: mesh.uvs[t[0] as usize][1],
             random: rng.next_f32(),
+            leads: false,
         });
     }
 }
@@ -805,6 +962,18 @@ fn settle_polyps(
 /// One polyp, its calice 1 unit in radius, looking along +Y with the hood towards -Z. `detail`:
 /// 2 = tentacles round and tapering, 1 = needles, 0 = blades, for a view from afar.
 pub fn polyp_mesh(look: &Look, detail: usize) -> ProcMesh {
+    let tube = look.tube.map(|t| [t.long * 1.3, t.lip, t.flare, 1.18]);
+    polyp_in(look, tube, detail)
+}
+
+/// The polyp on the tip of a branch, for a species that has one: in an even, round tube.
+pub fn leader_mesh(look: &Look, detail: usize) -> Option<ProcMesh> {
+    let long = look.tube?.leader_long;
+    Some(polyp_in(look, Some([long, 0.0, 1.0, 0.88]), detail))
+}
+
+/// `tube`: length, lip, flare and radius at the foot of the tube below the mouth.
+fn polyp_in(look: &Look, tube: Option<[f32; 4]>, detail: usize) -> ProcMesh {
     let mut m = ProcMesh::default();
     let sides = [5, 8, 12][detail];
     // Rim and hood, then down to the disc
@@ -813,8 +982,13 @@ pub fn polyp_mesh(look: &Look, detail: usize) -> ProcMesh {
         for i in 0..sides {
             let a = TAU * i as f32 / sides as f32;
             let (x, z) = (a.cos(), a.sin());
-            // The hood rises on one side
-            let h = look.hood * hood * (0.5 - 0.5 * z).powi(2);
+            // The hood rises on one side,
+            // that of the branch's tip; the lip of a tube on the other
+            let h = if tube.is_some() {
+                hood * (0.5 + 0.5 * z).powi(2)
+            } else {
+                look.hood * hood * (0.5 - 0.5 * z).powi(2)
+            };
             let n = normalize([tilt * x, 1.0 - tilt.abs(), tilt * z]);
             m.push_vertex(
                 [r * x, y + h, r * z],
@@ -826,13 +1000,29 @@ pub fn polyp_mesh(look: &Look, detail: usize) -> ProcMesh {
         }
         base
     };
-    let rows = [
-        ring(&mut m, 1.45, -0.12, 0.0, 0.5, 0.0, 0.0),
-        ring(&mut m, 1.12, 0.12, 0.42, 0.35, 0.0, 0.6),
-        ring(&mut m, 0.92, 0.10, 0.38, -0.4, 0.0, 1.0),
-        ring(&mut m, 0.80, -0.06, 0.0, -0.5, 1.0, 0.0),
-        ring(&mut m, 0.30, 0.10, 0.0, 0.1, 1.0, 0.7),
-    ];
+    let rows = if let Some([long, lip, flare, foot]) = tube {
+        vec![
+            // Its foot is sunk into the skin
+            ring(&mut m, foot, -long - 0.9, 0.0, 0.9, 0.0, 0.0),
+            ring(&mut m, 1.0, -0.4 * long, 0.3 * lip, 0.9, 0.0, 0.5),
+            ring(&mut m, flare, 0.0, lip, 0.5, 0.0, 0.95),
+            ring(&mut m, 0.76 * flare, -0.02, lip, -0.3, 0.0, 1.0),
+            ring(&mut m, 0.70, -0.55, 0.3 * lip, -0.8, 1.0, 0.0),
+            ring(&mut m, 0.30, -0.35, 0.0, 0.1, 1.0, 0.7),
+        ]
+    } else {
+        vec![
+            ring(&mut m, 1.45, -0.12, 0.0, 0.5, 0.0, 0.0),
+            ring(&mut m, 1.12, 0.12, 0.42, 0.35, 0.0, 0.6),
+            ring(&mut m, 0.92, 0.10, 0.38, -0.4, 0.0, 1.0),
+            ring(&mut m, 0.80, -0.06, 0.0, -0.5, 1.0, 0.0),
+            ring(&mut m, 0.30, 0.10, 0.0, 0.1, 1.0, 0.7),
+        ]
+    };
+    let inner = rows[rows.len() - 1];
+    // The mouth and the roots of the tentacles lie down in a tube
+    let down = if tube.is_some() { -0.45 } else { 0.0 };
+
     for w in rows.windows(2) {
         for i in 0..sides {
             let j = (i + 1) % sides;
@@ -842,27 +1032,25 @@ pub fn polyp_mesh(look: &Look, detail: usize) -> ProcMesh {
         }
     }
     let mouth = m.push_vertex(
-        [0.0, 0.05, 0.0],
+        [0.0, 0.05 + down, 0.0],
         [0.0, 1.0, 0.0],
         [1.0, 1.0],
         [0.0, 0.0],
         [1.0; 4],
     );
     for i in 0..sides {
-        m.push_tri_oriented(
-            rows[4] + i as u32,
-            rows[4] + ((i + 1) % sides) as u32,
-            mouth,
-        );
+        m.push_tri_oriented(inner + i as u32, inner + ((i + 1) % sides) as u32, mouth);
     }
 
     // Twelve tentacles, six long and six short in turn, blunt with a knob of stinging cells
+    let reach = if tube.is_some() { 0.45 } else { 0.62 };
     let (around, along) = [(2, 1), (3, 2), (5, 5)][detail];
     for t in 0..12 {
         let a = TAU * (t as f32 + 0.5) / 12.0;
         let r = hash_f32(hash3(t, 3, 7, 11));
         let long = look.tentacles * if t % 2 == 0 { 1.45 } else { 1.15 } * (0.9 + 0.2 * r);
         let lean = if t % 2 == 0 { 0.55 } else { 0.85 };
+        let lean = if tube.is_some() { 0.45 * lean } else { lean };
         let out = [a.cos(), 0.0, a.sin()];
         let side = [-a.sin(), 0.0, a.cos()];
         let base = m.vertex_count() as u32;
@@ -871,7 +1059,8 @@ pub fn polyp_mesh(look: &Look, detail: usize) -> ProcMesh {
             // Up and outwards, curving over
             let bend = lean + 0.55 * v;
             let dir = normalize(add(scale3(out, bend.sin()), [0.0, bend.cos(), 0.0]));
-            let c = add(scale3(out, 0.62), scale3(dir, long * v));
+            let root = add(scale3(out, reach), [0.0, down, 0.0]);
+            let c = add(root, scale3(dir, long * v));
             let w = 0.17 * (1.0 - 0.45 * v) + 0.045 * smoothstep(0.80, 0.92, v);
             let w = if s == along { 0.35 * w } else { w };
             let up = cross(side, dir);
@@ -953,6 +1142,41 @@ mod tests {
             }
         }
         assert!(m.uvs.iter().any(|u| u[0] > 0.9));
+    }
+
+    #[test]
+    fn acropora_has_a_leader_on_every_tip_and_tubes_that_lean_towards_it() {
+        let mut shape = fork();
+        shape.look = STAGHORN;
+        for (_, r) in shape.stems.iter_mut().flat_map(|s| &mut s.nodes) {
+            *r = 0.0025;
+        }
+        let (m, polyps) = colony_mesh(&shape, &|p| p[1] - 0.1);
+        m.validate().unwrap();
+        for stem in &shape.stems[1..] {
+            let (end, _) = *stem.nodes.last().unwrap();
+            let way = normalize(sub(end, stem.nodes[0].0));
+            let leader = polyps
+                .iter()
+                .find(|p| p.leads && length(sub(p.pos, end)) < 0.006)
+                .expect("a leader");
+            assert!(dot(leader.normal, way) > 0.95);
+            // Halfway up the branch, clear of the fork
+            let side: Vec<_> = polyps
+                .iter()
+                .filter(|p| !p.leads && length(sub(p.pos, stem.nodes[4].0)) < 0.006)
+                .collect();
+            assert!(side.len() > 5, "{}", side.len());
+            for p in side {
+                let along = dot(p.normal, way);
+                assert!((0.2..0.95).contains(&along), "{along}");
+            }
+        }
+        for detail in 0..3 {
+            polyp_mesh(&STAGHORN, detail).validate().unwrap();
+            leader_mesh(&STAGHORN, detail).unwrap().validate().unwrap();
+        }
+        assert!(leader_mesh(&STYLOPHORA, 0).is_none());
     }
 
     #[test]
