@@ -3,10 +3,12 @@
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
-use reef_core::coral::{Colony, Form, StonySpecies, BASE_THICK_M};
-use reef_core::coral_tubes;
+use reef_core::coral::{Branch, Colony, Form, StonySpecies, BASE_THICK_M};
 use reef_core::ReefWorld;
+use reef_core::{coral_dome, coral_tubes};
+use reef_procgen::flowerpot::flowerpot_polyp_mesh;
 use reef_procgen::large_polyp::{self, large_polyp_mesh};
+use reef_procgen::proc_mesh::ProcMesh;
 use reef_procgen::stony::{self, colony_mesh, polyp_mesh, ColonyShape, Look, Polyp, Stem};
 use std::collections::BTreeMap;
 
@@ -19,7 +21,9 @@ fn look(species: StonySpecies) -> &'static Look {
         | StonySpecies::Torch
         | StonySpecies::Hammer
         | StonySpecies::Frogspawn
-        | StonySpecies::WallHammer => &stony::TUBES,
+        | StonySpecies::WallHammer
+        | StonySpecies::Lobophyllia => &stony::TUBES,
+        StonySpecies::Goniopora => &stony::GONIOPORA,
     }
 }
 
@@ -31,6 +35,7 @@ pub fn large_polyps(species: i64) -> VarArray {
         Some(StonySpecies::Hammer) => &large_polyp::HAMMER,
         Some(StonySpecies::Frogspawn) => &large_polyp::FROGSPAWN,
         Some(StonySpecies::WallHammer) => &large_polyp::WALL_HAMMER,
+        Some(StonySpecies::Lobophyllia) => &large_polyp::LOBOPHYLLIA,
         _ => return VarArray::new(),
     };
     let build = |detail| {
@@ -121,10 +126,81 @@ fn polyps(list: &[&Polyp], calice: f32, mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
     mm
 }
 
+/// The flowers of a dome in blocks of 3 cm, each from coarse to fine: millimetres to metres, with (random,
+/// length of the stalk, light left, random). `long` is how far the longest stand off, relative to those of a
+/// grown one.
+fn flowers(list: &[Polyp], long: f32) -> VarArray {
+    let v = |a: [f32; 3]| Vector3::new(a[0], a[1], a[2]);
+    let mut blocks: BTreeMap<[i32; 3], Vec<&Polyp>> = BTreeMap::new();
+    for p in list {
+        let at = p.pos.map(|v| (v / 0.03).floor() as i32);
+        blocks.entry(at).or_default().push(p);
+    }
+    let meshes = [0, 1, 2].map(|detail| {
+        let mut mesh = ArrayMesh::new_gd();
+        crate::procvis::add_proc_surface(&mut mesh, &flowerpot_polyp_mesh(detail));
+        mesh
+    });
+    let block = |list: &Vec<&Polyp>| {
+        let each = meshes.iter().map(|mesh| {
+            let mut mm = MultiMesh::new_gd();
+            mm.set_transform_format(TransformFormat::TRANSFORM_3D);
+            mm.set_use_custom_data(true);
+            mm.set_mesh(mesh);
+            mm.set_instance_count(list.len() as i32);
+            for (i, p) in list.iter().enumerate() {
+                let (up, side) = (v(p.normal) * 1e-3, v(p.up) * 1e-3);
+                let basis = Basis::from_cols(side.cross(up) * 1e3, up, -side);
+                mm.set_instance_transform(i as i32, Transform3D::new(basis, v(p.pos)));
+                let own = (p.random * 61.7).fract();
+                let data = Color::from_rgba(p.random, long, p.light, own);
+                mm.set_instance_custom_data(i as i32, data);
+            }
+            mm.to_variant()
+        });
+        each.collect::<VarArray>().to_variant()
+    };
+    blocks.values().map(block).collect()
+}
+
+/// Skin of a dome as `goniopora.gdshader` takes it: part 4, and the light between its lumps.
+fn dome_skin(mut skin: ProcMesh) -> Gd<ArrayMesh> {
+    skin.uvs.iter_mut().for_each(|uv| uv[0] = 4.0);
+    let mut mesh = ArrayMesh::new_gd();
+    crate::procvis::add_proc_surface(&mut mesh, &skin);
+    mesh
+}
+
+/// A Goniopora of radius `r_m` on a flat floor at the origin, for a look at it without a tank: `mesh` and
+/// `flowers`, as in [`colonies`].
+pub fn dome_sample(r_m: f32, seed: u32) -> VarDictionary {
+    let rays = coral_dome::rays([0.0; 3], [0.0, 1.0, 0.0], r_m, seed);
+    let stem = |b: &Branch| Stem {
+        nodes: b.nodes.iter().map(|n| (n.pos, n.radius)).collect(),
+        growing: false,
+    };
+    let shape = ColonyShape {
+        look: stony::GONIOPORA,
+        cups: vec![],
+        covered: false,
+        sheet: vec![],
+        seed,
+        stems: rays.iter().map(stem).collect(),
+        anchor: [0.0; 3],
+        base: [0.008, BASE_THICK_M],
+    };
+    let (skin, polyps) = colony_mesh(&shape, &|p| p[1]);
+    let mut d = VarDictionary::new();
+    d.set("mesh", &dome_skin(skin));
+    d.set("flowers", &flowers(&polyps, (0.25 + 18.75 * r_m).min(1.0)));
+    d
+}
+
 /// How far the flesh of an open polyp reaches, in radii of its tube.
 fn flesh_reach(c: &Colony) -> f32 {
     match c.species {
         StonySpecies::Caulastrea => 1.75,
+        StonySpecies::Lobophyllia => 1.55,
         _ => 1.25,
     }
 }
@@ -216,7 +292,7 @@ fn heads_of(c: &Colony, all: &[Pressed]) -> VarArray {
 }
 
 /// Per colony: `species` (see `StonySpecies`), `mesh`, `polyps` (blocks of them, each as three `MultiMesh`es from coarse to
-/// fine, see `reef_procgen::stony`) or, of a coral on tubes, `heads` ([`heads_of`]) and `expansion` (how far these are out by day, 0 to 1), `anchor`, `form` (colour, 0..4), `symbionts` (1 = healthy) and `alive`.
+/// fine, see `reef_procgen::stony`) or, of a coral on tubes, `heads` ([`heads_of`]), of a dome, `flowers` ([`flowers`]), and of both `expansion` (how far these are out by day, 0 to 1), `anchor`, `form` (colour, 0..4), `symbionts` (1 = healthy) and `alive`.
 pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
     let mut out = VarArray::new();
     let Some(world) = world else {
@@ -251,13 +327,22 @@ pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
         });
         let field = &world.baked.field;
         let (skin, heads) = colony_mesh(&shape(c), &|p| field.eval_rock_sdf(p));
-        let mut mesh = ArrayMesh::new_gd();
-        crate::procvis::add_still_surface(&mut mesh, &skin);
+        let dome = c.alive && c.traits().form == Form::Massive;
         let mut d = VarDictionary::new();
-        d.set("mesh", &mesh);
+        if dome {
+            d.set("mesh", &dome_skin(skin));
+        } else {
+            let mut mesh = ArrayMesh::new_gd();
+            crate::procvis::add_still_surface(&mut mesh, &skin);
+            d.set("mesh", &mesh);
+        }
         // Only the bare skeleton is left of a dead coral
         if c.alive && c.traits().form == Form::Tubes {
             d.set("heads", &heads_of(c, &pressed));
+            d.set("expansion", c.expansion(&world.flow));
+        } else if dome {
+            let long = coral_dome::polyp_m(c) / c.traits().polyp_m;
+            d.set("flowers", &flowers(&heads, long));
             d.set("expansion", c.expansion(&world.flow));
         } else if c.alive {
             // In blocks of 3 cm, so that only the near ones need be drawn in full

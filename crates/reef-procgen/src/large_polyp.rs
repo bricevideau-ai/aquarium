@@ -1,5 +1,6 @@
 //! One large fleshy polyp of a coral that grows in tubes (`reef_core::coral_tubes`): the plump,
-//! lobed cushion of *Caulastrea* and the crown of long tentacles of *Euphyllia*.
+//! lobed cushion of *Caulastrea*, the beaded ring of *Lobophyllia* and the crown of long tentacles of
+//! *Euphyllia*.
 //!
 //! The shader (`large_polyp.gdshader`) works out where the flesh and the middle lines of the
 //! tentacles lie, since both move, and a polyp that divides is drawn out into an oval. Vertex
@@ -23,6 +24,8 @@ pub const KNOB: f32 = 2.0;
 pub enum Ending {
     /// A small white point.
     Point,
+    /// The same, over a rim whose flesh is covered with beads.
+    BeadedPoint,
     /// A round knob, thicker than the tentacle.
     Knob,
     /// A cross-piece, bent like an anchor.
@@ -53,6 +56,15 @@ pub const CAULASTREA: LargePolyp = LargePolyp {
     length: 5.5,
     thick: [0.62, 0.24],
     ending: Ending::Point,
+};
+
+/// Tentacles come out at night only, with white tips (Wild Singapore); number and length by eye.
+pub const LOBOPHYLLIA: LargePolyp = LargePolyp {
+    tentacles: 40,
+    rings: 2,
+    length: 9.0,
+    thick: [0.85, 0.32],
+    ending: Ending::BeadedPoint,
 };
 
 /// Long tubular tentacles with knob-like tips (Corals of the World), hardly wider than the tentacle in a
@@ -97,8 +109,12 @@ pub const FROGSPAWN: LargePolyp = LargePolyp {
 /// One polyp. `detail`: 2 = seen close by, 0 = from afar.
 pub fn large_polyp_mesh(shape: &LargePolyp, detail: usize) -> ProcMesh {
     let mut m = ProcMesh::default();
-    let lobed = shape.ending == Ending::Point;
+    let beads = shape.ending == Ending::BeadedPoint;
+    let lobed = beads || shape.ending == Ending::Point;
     let (sides, down) = match (lobed, detail) {
+        // Fine enough for the beads
+        (true, 2) if beads => (384, 104),
+        (true, 1) if beads => (180, 50),
         (true, 2) => (192, 44),
         (true, 1) => (96, 22),
         (true, _) => (36, 11),
@@ -247,7 +263,9 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
     };
     let ahead = [0.0, 1.0, 0.0];
     match shape.ending {
-        Ending::Point => line.extend(knob([0.0; 3], ahead, thin, 1.12 * thin, 1.0, round)),
+        Ending::Point | Ending::BeadedPoint => {
+            line.extend(knob([0.0; 3], ahead, thin, 1.12 * thin, 1.0, round))
+        }
         Ending::Knob => line.extend(knob([0.0; 3], ahead, thin, 1.25 * thin, 1.0, round)),
         Ending::Branches => line.extend(knob([0.0; 3], ahead, thin, 1.25 * thin, 0.6, round)),
         Ending::Anchor | Ending::Crescent => {}
@@ -337,7 +355,7 @@ mod tests {
 
     #[test]
     fn large_polyps_are_sound_and_the_far_ones_light() {
-        for shape in [CAULASTREA, TORCH, HAMMER, FROGSPAWN] {
+        for shape in [CAULASTREA, LOBOPHYLLIA, TORCH, HAMMER, FROGSPAWN] {
             for (detail, most) in [(0, 9_000), (1, 33_000), (2, 110_000)] {
                 let m = large_polyp_mesh(&shape, detail);
                 m.validate().unwrap();

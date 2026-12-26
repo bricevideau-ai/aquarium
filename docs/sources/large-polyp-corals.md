@@ -1,8 +1,8 @@
-# Corals with large polyps: Caulastrea and Euphyllia
+# Corals with large polyps: Caulastrea, Euphyllia, Lobophyllia and Goniopora
 
-*Caulastrea furcata* (candy cane, trumpet coral) and four that aquarists call *Euphyllia*: the torch (*E. glabrescens*), the branching hammer (*E. paraancora*), the branching frogspawn (*E. paradivisa*) and the wall hammer (*E. ancora*). The last three now belong to *Fimbriaphyllia* ([Luzon et al. 2017][luzo]).
+*Caulastrea furcata* (candy cane, trumpet coral) and four that aquarists call *Euphyllia*: the torch (*E. glabrescens*), the branching hammer (*E. paraancora*), the branching frogspawn (*E. paradivisa*) and the wall hammer (*E. ancora*). The last three now belong to *Fimbriaphyllia* ([Luzon et al. 2017][luzo]). *Lobophyllia hemprichii* (lobed brain coral) grows the same way and has [its own section](#lobophyllia); *Goniopora* (flowerpot coral), a dome under long polyps, [another](#goniopora).
 
-Code: `CAULASTREA`, `EUPHYLLIA`, `TORCH`, `HAMMER`, `FROGSPAWN` and `WALL_HAMMER` in `reef-core/src/coral.rs` (rates), `coral_tubes.rs` (growth), `reef-procgen/src/large_polyp.rs` and `godot/shaders/large_polyp.gdshader` (drawing).
+Code: `CAULASTREA`, `EUPHYLLIA`, `TORCH`, `HAMMER`, `FROGSPAWN`, `WALL_HAMMER` and `LOBOPHYLLIA` in `reef-core/src/coral.rs` (rates), `coral_tubes.rs` (growth), `reef-procgen/src/large_polyp.rs` and `godot/shaders/large_polyp.gdshader` (drawing). For *Goniopora*, `GONIOPORA` in `coral.rs`, `coral_dome.rs`, `flowerpot.rs` and `goniopora.gdshader`.
 How to read the tables: [README](README.md#how-to-read-these-pages). What they share with *Stylophora* (how lime follows aragonite and bicarbonate, food, uptake, bleaching) is in [stony-corals.md](stony-corals.md).
 
 ## How they grow
@@ -48,6 +48,40 @@ The current each of them likes has [its own page](current-and-corals.md).
 
 The tentacles have no movement of their own. Each is a soft string held at its root, turned into the simulated water flow over a length that its stiffness sets (assumed: 9 to 15 mm at 5 cm/s, shorter in a faster current). Flesh and tentacles swell and shrink with the light and with how well the coral feels.
 
+## Lobophyllia
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Growth | 9 mm of tube in a year of a tank at 10 cm/s and 20 µmol/L nitrate, 30 mm at the very most | fragments 10.2 and 11.7 mm longer after six months ([study][lobg]), so about 10 to 12 mm a year at each end | this species; that the length counts both ends is our reading |
+| Calices | 16 to 27 mm wide | 16.5 to 26.8 mm ([Coral Traits][lobt]) | this species |
+| When a polyp divides | after 16 to 28 mm of tube, so every two or three years | – | **assumed** |
+| Photosynthesis and respiration | 1.45 and 0.48 µmol O2/cm²/h, as *Caulastrea* | its polyps breathe the most of 13 species, each (Re et al. 2026; we read no number) | assumed |
+| Light it is used to | saturates at 35 to 160 µmol/m²/s | up to 100 is enough ([Tidal Gardens][tida]) | hobby |
+| Too warm, too cold | above 30 °C, below 20 °C | – | assumed |
+| Tissue, density of the skeleton | 3.0 mol C/m²; 1.7 g/cm³ | – | assumed |
+| The disc by day (picture) | a sunken ribbed disc in a ring of beaded or smooth flesh that hangs over the rim, in rings of two or three colours | "two or more colours" in rings around the mouths (Corals of the World); flesh with "pimples" ([Wild Singapore][wild]); two close-ups of Andrea Minnella's | this species, by eye |
+| After dark (picture) | 40 clear tentacles with white tips, 9 mm long | only at night, with white tips, to about 5 cm (Wild Singapore) | this species; ours are much shorter, the length they have when not feeding is **assumed** |
+
+## Goniopora
+
+The model's *Goniopora* is not one species. Red ones in the trade are mostly named *G. lobata* or *G. djiboutiensis* ([guide][allc]); growth was measured on *G. columna*. The skeleton is a dome of small calices, one ball that swells outward on every side with light and room. Over it stands a lawn of long polyps, each with 24 tentacles.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Lime | 1.29 mg CaCO3/cm²/day in a year of a tank at 10 cm/s and 20 µmol/L nitrate; the dome swells by 5.5 mm | pieces of 1.93 g gained 0.13 ± 0.03% a day at 25 °C ([Biology 2022][gon1]) | same genus; the surface of those pieces is **assumed** |
+| | | keepers report 1 to 2.5 mm a month | hobby, two to five times faster. We follow the measured gain |
+| Density of the skeleton | 1.3 g/cm³ | – | assumed |
+| Photosynthesis and respiration | 1.60 and 0.52 µmol O2/cm²/h of skeleton | – | assumed |
+| Light it is used to | saturates at 40 to 130 µmol/m²/s | grew well at 67 to 100 ([Animals 2022][gon2]); kept at 75 to 150 | same genus, hobby |
+| Too warm, too cold | above 29 °C, below 20 °C | polyps 60 to 75% out at 20 °C, 30% or nothing at 30 °C; tissue suffers from 30 to 32 °C (Biology 2022) | same genus |
+| Tissue | 2.5 mol C/m² of skeleton | – | assumed |
+| Room to other corals | 20 mm beyond its polyps | keepers leave 7 to 10 cm; sweepers reach 10 to 15 cm at night (guide above) | assumed: sweepers are not modelled |
+| Length of the polyps | to 40 mm, less on a small dome | to 10 cm in *G. columna* ([Veron 1986, as quoted][gonw]); 2.2 cm in small pieces (Animals 2022) | same genus; the length in tanks is by eye |
+| Calices (picture) | about 4 mm apart | 3 to 5 mm in *G. columna*, 1 to 10 in the genus ([Kitano et al. 2014][kita]) | same genus |
+| Tentacles (picture) | 24, in one crown | 24 (same) | this genus |
+| By day and night (picture) | out by day, drawn in to small rosettes in the dark | out within 20 to 30 minutes of blue or violet light, 0% out in the dark (Animals 2022) | same genus |
+| Colours (picture) | red, and mauve with white tips, both after a photo of Andrea Minnella's reef; green with a pale middle; brown with a violet middle | – | by eye. The article names *Goniopora* but not on that photo |
+
 ## What they do to a tank
 
 The default tank after 180 days, without algae, urchins or dosing, with two *Caulastrea* and one each of the torch, hammer and frogspawn (4 to 5 cm wide, 140 cm² of flesh together) and without them:
@@ -80,12 +114,14 @@ The flesh they add holds only about an eighth of the missing nitrate. The rest i
 - How long the tentacles should be: the guide's are four to six times ours.
 - Any measured photosynthesis, respiration or lime for a *Caulastrea*.
 - How often polyps divide, and how long the skeleton takes to follow.
+- For *Goniopora* and *Lobophyllia*: photosynthesis, respiration, tissue and density of the skeleton, all assumed.
 - Current in cm/s that any of the four opens in, or closes in.
 - Not modelled: stinging neighbours with long sweeper tentacles (they do keep a distance to other corals), catching large prey, harm from too much light, a polyp leaving its skeleton when it is badly stressed, and the tentacles slowing the water.
 
 ## References
 
 - Read in December 2026: [Eyal et al. 2019][eya9]; [Luzon et al. 2017][luzo]; [Re et al. 2026][re26], Commun. Biol.; [colour forms of *E. paradivisa*][colo]; Corals of the World, fact sheets of *E. glabrescens* and *C. furcata* (no link kept); Reef Builders 2018 (*Caulastrea*) and [2024][rb24] (torch); the aquarium guides
+- Read in December 2026 for *Lobophyllia* and *Goniopora*: [growth of *Lobophyllia* fragments][lobg]; [Coral Traits][lobt]; [Biology 2022, 11, 436][gon1]; [Animals 2022, 12, 306][gon2]; [Kitano et al. 2014][kita]; Wild Singapore, Wikipedia and the keepers' guides
 - Abstract: [growth of *Caulastrea* fragments][caug]
 - Not opened: a study of *Caulastrea* under months of raised temperature (Wageningen, edepot 672251), which may hold rates
 
@@ -95,6 +131,15 @@ The flesh they add holds only about an eighth of the missing nitrate. The rest i
 [caug]: https://www.researchgate.net/publication/329066373
 [re26]: https://datadryad.org/dataset/doi:10.5061/dryad.cjsxksnn2
 [rb24]: https://reefbuilders.com/2024/04/10/the-past-present-and-future-of-torch-corals-euphyllia-glabrescens
+[lobg]: https://iopscience.iop.org/article/10.1088/1755-1315/1033/1/012042/pdf
+[lobt]: https://www.coraltraits.org/species/931
+[tida]: https://www.tidalgardens.com/blog/lobophyllia-coral-care/
+[wild]: https://www.wildsingapore.com/wildfacts/cnidaria/coralhard/mussidae/lobophyllia.htm
+[gon1]: https://pmc.ncbi.nlm.nih.gov/articles/PMC8945884/
+[gon2]: https://www.mdpi.com/2076-2615/12/3/306
+[gonw]: https://en.wikipedia.org/wiki/Goniopora_columna
+[kita]: https://pmc.ncbi.nlm.nih.gov/articles/PMC4037213
+[allc]: https://allcorals.com/guides/goniopora
 [riut]: https://riuttareef.com/en/articles/euphyllia-deep-dive/
 [gens]: https://gensou.sg/?p=32629
 [fish]: https://www.fishlaboratory.com/?p=3142

@@ -5,7 +5,7 @@
 //! `START_G` (dry mass of the plant put in), `URCHINS` (collector urchins put in at the start,
 //! `URCHIN_CM` across, 2 by default), `CUCUMBERS` (black sea cucumbers, `CUCUMBER_CM` long, 8 by
 //! default), `CORALS` (colonies of *Stylophora*, `CORAL_CM` high, 3.5 by default), `HYSTRIX`, `MONTIPORA`, `CAULASTREA`,
-//! `TORCH`, `HAMMER` and `FROGSPAWN` (colonies of those), `XENIA`
+//! `TORCH`, `HAMMER`, `FROGSPAWN`, `GONIOPORA` and `LOBOPHYLLIA` (colonies of those), `XENIA`
 //! (fragments of pulsing *Xenia*), `BRIAREUM`, `ZOANTHUS`, `DISCOSOMA`, `RHODACTIS`, `RICORDEA` (of those), `TROCHUS`, `CERITH`, `STOMATELLA`,
 //! `COLUMBELLA`, `NASSARIUS` (grown snails), `NORI` (g/day for the snails), `SCRAPE` (the back
 //! glass, every so many days),

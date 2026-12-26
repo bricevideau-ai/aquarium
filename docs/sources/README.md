@@ -11,7 +11,7 @@ What the simulation takes from published work, what it assumes, and where we hav
 | Flow, waves, light, heat, evaporation | [water-light-heat.md](water-light-heat.md) |
 | Coralline crusts, film algae, cyanobacteria, Sargassum | [algae.md](algae.md) |
 | Stylophora, Seriatopora, Montipora | [stony-corals.md](stony-corals.md) |
-| Caulastrea, torch, hammer, frogspawn, wall hammer | [large-polyp-corals.md](large-polyp-corals.md) |
+| Caulastrea, torch, hammer, frogspawn, wall hammer, Lobophyllia, Goniopora | [large-polyp-corals.md](large-polyp-corals.md) |
 | Xenia, Briareum, Zoanthus | [mat-corals.md](mat-corals.md) |
 | Discosoma, Rhodactis, Ricordea | [mushroom-corals.md](mushroom-corals.md) |
 | Sarcophyton, Lobophytum, Sinularia | [leather-corals.md](leather-corals.md) |
@@ -52,7 +52,7 @@ These have no measurement behind them, and the results depend on them:
 1. **How clogged the live sand is.** The bed lets through 5% of what clean sand would, fitted to the oxygen Jaubert reports under his beds ([sand-bed.md](sand-bed.md)).
 2. **How fast bacteria work in the sand.** All five maximum rates are fitted ([chemistry.md](chemistry.md)).
 3. **How fast algae films and coralline crusts grow** ([algae.md](algae.md)).
-4. **The metabolism of Montipora, Caulastrea, Briareum, Zoanthus, the mushrooms, Lobophytum and Sinularia.** No rates per area were found for these species.
+4. **The metabolism of Montipora, Caulastrea, Lobophyllia, Goniopora, Briareum, Zoanthus, the mushrooms, Lobophytum and Sinularia.** No rates per area were found for these species.
 5. **How strong a current the soft corals and mushrooms like**, in cm/s. Keepers only say calm, moderate or strong ([current-and-corals.md](current-and-corals.md)).
 6. **How much snails, shrimps and the firefish need to eat**, and how many of their young survive.
 7. **The lamp**: its strength, its colours and how the sand and rock reflect it ([water-light-heat.md](water-light-heat.md)).

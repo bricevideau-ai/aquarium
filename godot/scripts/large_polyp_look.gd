@@ -1,11 +1,11 @@
 class_name LargePolypLook
 extends RefCounted
 ## Colours and nodes of the corals on tubes, whose polyps are large: one mesh each, shaped by
-## large_polyp.gdshader. Of a colour form: rim or tentacles, then disc (Caulastrea) or tips, then bars
+## large_polyp.gdshader. Of a colour form: rim or tentacles, then disc (Caulastrea, Lobophyllia) or tips, then bars
 ## on the rim (Caulastrea) or disc, all in white light; what the first two and the bars give off; how
 ## deep the lobes of the rim are and how strong its bars.
 
-# `large`: 0 = Caulastrea, 1 = long tentacles; `full`: radius of a full-grown polyp (mm); `reach`:
+# `large`: 0 = Caulastrea, 1 = long tentacles, 2 = Lobophyllia; `full`: radius of a full-grown polyp (mm); `reach`:
 # length of its tentacles; `give`: length over which 5 cm/s bends them; `room`: around the mouth (m)
 const CAULASTREA := {
 	"large": 0, "full": 5.2, "reach": 5.5, "give": 9.0, "room": 0.022,
@@ -123,6 +123,24 @@ const WALL_HAMMER := {
 			Vector3(0.12, 0.14, 0.02), Vector3(0.03, 0.07, 0.01), Vector3(0.50, 0.55, 0.06), 0.0, 0.0, 0.85],
 	],
 }
+# Outer beads, middle, inner beads; the last two: how high the beads stand, how strong its ribs
+const LOBOPHYLLIA := {
+	"large": 2, "full": 13.4, "reach": 9.0, "give": 12.0, "room": 0.035,
+	"forms": [
+		# Yellow over green, a violet belt and a green middle (Minnella's reef)
+		[Color(0.72, 0.66, 0.08), Color(0.22, 0.80, 0.24), Color(0.36, 0.20, 0.52),
+			Vector3(0.38, 0.42, 0.02), Vector3(0.02, 0.85, 0.12), Vector3(0.10, 0.03, 0.22), 1.0, 0.0],
+		# Turquoise with wine-red rays (Minnella's reef)
+		[Color(0.14, 0.40, 0.46), Color(0.16, 0.62, 0.62), Color(0.42, 0.12, 0.24),
+			Vector3(0.0, 0.16, 0.22), Vector3(0.0, 0.46, 0.46), Vector3(0.16, 0.02, 0.06), 0.35, 1.0],
+		# Red with a grey-green middle
+		[Color(0.66, 0.12, 0.10), Color(0.42, 0.56, 0.44), Color(0.50, 0.12, 0.14),
+			Vector3(0.45, 0.05, 0.02), Vector3(0.03, 0.30, 0.10), Vector3(0.30, 0.03, 0.03), 0.9, 0.15],
+		# Grey-violet with a green middle, as in the wild
+		[Color(0.42, 0.36, 0.44), Color(0.36, 0.62, 0.34), Color(0.50, 0.44, 0.42),
+			Vector3(0.05, 0.05, 0.09), Vector3(0.02, 0.45, 0.10), Vector3(0.05, 0.06, 0.06), 0.8, 0.35],
+	],
+}
 # From coarse to fine (m from the camera)
 const RANGES: Array = [[1.1, 0.0], [0.40, 1.1], [0.0, 0.40]]
 
@@ -133,7 +151,7 @@ static func forget_meshes() -> void:
 
 static func material(kind: Dictionary, form: int) -> ShaderMaterial:
 	var look: Array = kind["forms"][form % kind["forms"].size()]
-	var short: bool = kind["large"] == 0
+	var short: bool = kind["large"] != 1
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/large_polyp.gdshader")
 	mat.set_shader_parameter("kind", kind["large"])
@@ -170,11 +188,11 @@ static func nodes(species: int, kind: Dictionary, mat: Material, at: Transform3D
 		out.append(node)
 	return out
 
-## Open or draw in a polyp for the light `lm`; `expansion` is how well it feels. Caulastrea is plump by
-## day and puts its tentacles out after dark; the others draw theirs in to about half at night.
+## Open or draw in a polyp for the light `lm`; `expansion` is how well it feels. Caulastrea and Lobophyllia are plump by
+## day and put their tentacles out after dark; the others draw theirs in to about half at night.
 static func open(of: Array[MeshInstance3D], kind: Dictionary, expansion: float, lm: float) -> void:
 	var day := clampf((lm - ReefLight.NIGHT) / 0.4, 0.0, 1.0)
-	var out_by := 1.0 - day if kind["large"] == 0 else lerpf(0.5, 1.0, day)
+	var out_by := 1.0 - day if kind["large"] != 1 else lerpf(0.5, 1.0, day)
 	for node in of:
 		node.set_instance_shader_parameter("ease", out_by)
 		node.set_instance_shader_parameter("plump", expansion)

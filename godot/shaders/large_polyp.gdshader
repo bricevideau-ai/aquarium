@@ -2,7 +2,7 @@ shader_type spatial;
 render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 
 // One large fleshy polyp (reef_procgen::large_polyp has the meaning of UV and UV2): the plump cushion
-// of Caulastrea, whose short tentacles come out after dark, or the crown of long tentacles of the
+// of Caulastrea and the beaded ring of Lobophyllia, whose short tentacles come out after dark, or the crown of long tentacles of the
 // Euphyllia group. The mouth is towards +Y of its transform, whose unit is a millimetre; a polyp that
 // divides has two mouths and is drawn out along X. Nothing here moves by itself: the tentacles hang
 // in the live water and are swept by it, and the flesh swells and shrinks with `ease` and `plump`.
@@ -20,14 +20,15 @@ instance uniform vec4 tube = vec4(0.0, 0.0, 7.0, 0.0);
 // How far the flesh is swollen: 1 = by a happy polyp, 0 = shut down on its skeleton
 instance uniform float plump = 1.0;
 
-// 0 = Caulastrea, 1 = with long tentacles
+// 0 = Caulastrea, 1 = with long tentacles, 2 = Lobophyllia
 uniform int kind = 0;
 // Radius of a full-grown polyp and length of its tentacles, as the mesh has them (mm)
 uniform float full_r = 7.0;
 uniform float reach_mm = 5.5;
 // Length over which a current of 5 cm/s turns a tentacle (mm)
 uniform float give_mm = 14.0;
-// How deep the grooves between the lobes of the rim are, and how strong the pale bars on it
+// How deep the grooves between the lobes of the rim are, and how strong the pale bars on it; of
+// Lobophyllia, how high its beads stand, and how strong the ribs across it
 uniform float lobes = 0.5;
 uniform float bars = 0.5;
 // Rim or tentacles, disc, and bars or tips in white light
@@ -66,10 +67,22 @@ const vec2 CROWN[13] = {vec2(0.0, 0.10), vec2(0.07, 0.20), vec2(0.18, 0.13), vec
 	vec2(0.88, 0.20), vec2(1.06, 0.18), vec2(1.18, 0.08), vec2(1.22, -0.06), vec2(1.17, -0.25), vec2(1.10, -0.45),
 	vec2(1.06, -0.62), vec2(1.02, -0.80)};
 
+// A sunken disc with a low cone, a thick ring that hangs over the tube, and the same shut
+const vec2 RING[13] = {vec2(0.0, 0.10), vec2(0.13, 0.08), vec2(0.27, -0.04), vec2(0.45, -0.05), vec2(0.60, 0.12),
+	vec2(0.74, 0.42), vec2(0.95, 0.64), vec2(1.18, 0.66), vec2(1.37, 0.48), vec2(1.47, 0.18), vec2(1.45, -0.14),
+	vec2(1.29, -0.46), vec2(1.06, -0.80)};
+const vec2 RING_SHUT[13] = {vec2(0.0, -0.10), vec2(0.12, -0.08), vec2(0.26, -0.14), vec2(0.50, -0.16), vec2(0.72, -0.04),
+	vec2(0.88, 0.08), vec2(1.00, 0.12), vec2(1.08, 0.04), vec2(1.10, -0.10), vec2(1.10, -0.28), vec2(1.09, -0.46),
+	vec2(1.07, -0.64), vec2(1.04, -0.80)};
+
 vec2 point(int i) {
 	i = clamp(i, 0, POINTS - 1);
-	vec2 open = kind == 0 ? mix(DAY[i], NIGHT[i], ease) : CROWN[i];
-	return mix(kind == 0 ? SHUT[i] : FIST[i], open, plump);
+	if (kind == 2) {
+		// At night, with its tentacles out, the ring sinks a little
+		return mix(RING_SHUT[i], RING[i] * mix(vec2(1.0), vec2(0.95, 0.80), ease), plump);
+	}
+	vec2 open = kind != 1 ? mix(DAY[i], NIGHT[i], ease) : CROWN[i];
+	return mix(kind != 1 ? SHUT[i] : FIST[i], open, plump);
 }
 
 // Smooth curve through the points
@@ -134,6 +147,19 @@ float lobe(float turn, out float which) {
 	return pow(abs(sin(PI * x)), 0.55);
 }
 
+// The beads on the ring of Lobophyllia, in rows across it: 1 on top of one, 0 between them. `which` tells
+// them apart.
+float bead(float turn, float v, out float which) {
+	float rows = max(2.0 * floor(around() / 2.9 + 0.5), 12.0);
+	// Rows run a little crooked
+	float x = (turn + 0.010 * sin(TAU * turn * 4.0 + 30.0 * seat.x) + 0.006 * sin(23.0 * v + 50.0 * seat.x)) * rows;
+	float row = mod(floor(x), rows);
+	float y = v * 33.0 + 0.5 * mod(row, 2.0) + 0.7 * hash21(vec2(row, 7.0 + 31.0 * seat.x));
+	which = hash21(vec2(row + 0.5, floor(y) + 40.0 * seat.x));
+	vec2 q = vec2(fract(x) - 0.5, fract(y) - 0.5) / (0.43 + 0.12 * which);
+	return sqrt(max(1.0 - dot(q, q), 0.0)) * (0.65 + 0.35 * which);
+}
+
 // Moves the point `p` back behind the planes, `off` away from them, and up by some of that
 vec3 pressed(vec3 p, float off, vec4 walls[8]) {
 	float over = 0.0;
@@ -156,6 +182,16 @@ vec3 flesh(float turn, float v, vec4 walls[8]) {
 	p.y = mix(max(p.y, 0.10 * seat.z * plump), p.y, max(by_mouth(o.x), smoothstep(0.2, 0.4, v)));
 	// The rim is thicker here than there
 	float uneven = 1.0 + 0.07 * sin(TAU * turn * 2.0 + 30.0 * seat.x) + 0.05 * sin(TAU * turn * 3.0 + 71.0 * seat.x);
+	if (kind == 2) {
+		float which;
+		float rim = smoothstep(0.33, 0.42, v) * (1.0 - smoothstep(0.80, 0.95, v));
+		uneven += 0.05 * sin(TAU * turn * 4.0 + 90.0 * seat.x) * plump;
+		// Broad folds, ribs and beads
+		float fold = 0.05 * sin(TAU * turn * 5.0 + 60.0 * seat.x) + 0.03 * sin(TAU * turn * 9.0 + 15.0 * seat.x);
+		float rib = 0.5 + 0.5 * cos(TAU * turn * floor(around() / 2.6));
+		float high = rim * plump * (fold + 0.035 * bars * rib + 0.075 * lobes * bead(turn, v, which));
+		p += seat.z * high * mix(vec2(-0.55, 0.80), vec2(1.0, 0.15), smoothstep(0.45, 0.72, v));
+	}
 	if (kind == 0) {
 		float which;
 		float l = lobe(turn, which);
@@ -224,14 +260,14 @@ void vertex() {
 			out_by = mix(0.05 + 0.06 * fract(own * 13.1), 1.0, out_by);
 		}
 		// Where it stands: Caulastrea has them between disc and rim, the others all over the disc
-		float root_v = kind == 0 ? mix(0.34, 0.41, ring) : mix(mix(0.20, 0.06, closed), mix(0.52, 0.56, closed), sqrt(ring));
+		float root_v = kind != 1 ? mix(0.34, 0.41, ring) : mix(mix(0.20, 0.06, closed), mix(0.52, 0.56, closed), sqrt(ring));
 		vec3 root = flesh(UV2.x, root_v, walls);
 		vec4 o = outline(UV2.x);
 		vec3 out_way = vec3(o.y, 0.0, o.z);
 		float grown = clamp(seat.z / full_r, 0.25, 1.15);
-		float len = reach_mm * grown * out_by * (kind == 0 ? 0.72 + 0.45 * fract(own * 7.7) : 0.84 + 0.26 * fract(own * 7.7));
+		float len = reach_mm * grown * out_by * (kind != 1 ? 0.72 + 0.45 * fract(own * 7.7) : 0.84 + 0.26 * fract(own * 7.7));
 		// Rest: the inner ones stand, the outer ones lie outwards
-		vec2 rest = kind == 0 ? vec2(mix(0.25, 0.55, ring) + 0.35 * (own - 0.5), 0.35)
+		vec2 rest = kind != 1 ? vec2(mix(0.25, 0.55, ring) + 0.35 * (own - 0.5), 0.35)
 				: vec2(mix(0.10, 1.25, ring), mix(0.20, 0.50, ring)) + 0.35 * vec2(own - 0.5, fract(own * 31.3) - 0.5);
 		mat3 turned = mat3(MODEL_MATRIX);
 		float mm = length(MODEL_MATRIX[1].xyz);
@@ -270,7 +306,7 @@ void vertex() {
 				p += way * along * mm / float(STEPS);
 			}
 		}
-		if (kind == 0) {
+		if (kind != 1) {
 			// The short ones stay on their side of the planes, the long ones mingle
 			vec3 q = transpose(mat3(MODEL_MATRIX)) * (p - MODEL_MATRIX[3].xyz) / (mm * mm);
 			p = (MODEL_MATRIX * vec4(pressed(q, 0.6, walls), 1.0)).xyz;
@@ -366,6 +402,36 @@ void fragment() {
 			bump_mm = mix(0.05, 0.16, inside);
 			thin = mix(0.35, 0.2, inside);
 			rough = 0.55;
+		} else if (kind == 2) {
+			float which;
+			float b = bead(turn, v, which);
+			float scallop = abs(sin(PI * (turn * 15.0 + 0.6 * sin(TAU * turn * 2.0 + 40.0 * seat.x))));
+			float wavy = 0.026 * (0.6 - scallop) + 0.012 * sin(TAU * turn * 3.0 + 9.0 * seat.x);
+			float on_ring = smoothstep(0.325, 0.365, v + wavy);
+			float rib = 0.5 + 0.5 * cos(TAU * turn * floor(around() / 2.6) + 2.0 * noise3(v_mm * 0.3));
+			float fine = 0.5 + 0.5 * cos(TAU * turn * floor(around() / 0.9) + 3.0 * noise3(v_mm * 0.4));
+			// The middle: smooth, with lines to the mouth on its cone
+			vec3 disc = disc_color * (0.84 + 0.16 * fine * smoothstep(0.05, 0.2, v)) * (0.85 + 0.3 * grain);
+			disc = mix(disc, mix(disc_color, body_color, 0.45) * 1.05, 1.0 - smoothstep(0.08, 0.15, v));
+			disc *= 1.0 - 0.6 * (1.0 - smoothstep(0.012, 0.035, v)) * by_mouth(outline(turn).x);
+			// The ring: one colour inside, another outside, bead by bead, and more of that of the middle far down
+			float belt = smoothstep(0.525, 0.585, v + 0.12 * lobes * (which - 0.5) + 0.07 * sin(TAU * turn * 2.0 + 25.0 * seat.x));
+			float low = smoothstep(0.66, 0.90, v + 0.08 * lobes * (which - 0.5));
+			vec3 rim = mix(tip_color, body_color, belt);
+			rim = mix(rim, mix(disc_color, body_color, 0.35) * 0.75, 0.65 * low);
+			rim *= 1.0 + 0.25 * lobes * (which - 0.5);
+			float crease = mix(1.0, smoothstep(0.0, 0.55, b), 0.75 * lobes);
+			rim *= mix(0.40, 1.0, crease) * mix(1.0, 0.45 + 0.75 * rib * (0.7 + 0.3 * fine), bars);
+			// Clear skin over the top of a bead
+			rim = mix(rim, rim * 1.25 + 0.04, 0.6 * lobes * smoothstep(0.75, 1.0, b));
+			rim = mix(rim, brown, 0.16 * algae * (1.0 - 0.5 * b));
+			col = mix(disc, rim, on_ring);
+			glow = mix(disc_glow * (0.78 + 0.22 * fine), mix(mix(tip_glow, body_glow, belt), disc_glow * 0.7, 0.65 * low) * mix(0.35, 1.0, crease), on_ring);
+			ao = mix(1.0, 0.55, exp(-pow((v - 0.35) / 0.03, 2.0))) * mix(1.0, 0.30, smoothstep(0.74, 1.0, v));
+			bump = mix(0.25 * fine + 0.3 * grain, lobes * b + 0.5 * bars * rib + 0.2 * fine, on_ring);
+			bump_mm = mix(0.08, 0.10, on_ring);
+			thin = 0.25;
+			rough = 0.36;
 		} else {
 			// Fine lines run from the mouth out and down the skirt
 			float rib = 0.5 + 0.5 * cos(TAU * 48.0 * turn);
@@ -381,25 +447,28 @@ void fragment() {
 		float up = v_skin.y;
 		float own = v_seat.w;
 		// Batteries of stinging cells: pale specks, in rings on the short tentacles of Caulastrea
-		float specks = kind == 0
+		float specks = kind != 1
 			? smoothstep(0.45, 0.8, noise3(v_mm * vec3(3.2, 4.5, 3.2))) * (0.6 + 0.4 * sin(v_mm.y * 9.0))
 			: smoothstep(0.62, 0.85, noise3(v_mm * vec3(2.6, 1.8, 2.6)));
 		float edge = 1.0 - abs(dot(normalize(NORMAL), VIEW));
-		float end = part == 2 ? 1.0 : smoothstep(kind == 0 ? 0.90 : 0.94, 1.0, up);
+		float end = part == 2 ? 1.0 : smoothstep(kind != 1 ? 0.90 : 0.94, 1.0, up);
 		// Those of Caulastrea are clear, with the colour of the disc in them
-		vec3 stem_color = (kind == 0 ? mix(body_color, disc_color, 0.35) * 0.9 + 0.05 : body_color) * (0.72 + 0.4 * own);
+		vec3 stem_color = (kind != 1 ? mix(body_color, disc_color, 0.35) * 0.9 + 0.05 : body_color) * (0.72 + 0.4 * own);
 		// Algae live in the wall and show through clear skin; the edge is paler
-		stem_color = mix(stem_color, brown, (kind == 0 ? 0.15 : 0.30) * algae * (1.0 - 0.7 * up));
+		stem_color = mix(stem_color, brown, (kind != 1 ? 0.15 : 0.30) * algae * (1.0 - 0.7 * up));
 		stem_color = mix(stem_color, stem_color * 1.7 + 0.05, 0.75 * edge * edge);
-		stem_color += (kind == 0 ? 0.10 : 0.03) * specks * (tip_color + 0.2);
+		stem_color += (kind != 1 ? 0.10 : 0.03) * specks * (tip_color + 0.2);
 		float face = tip_face * (1.0 - smoothstep(0.30, 0.80, edge));
 		col = mix(stem_color, mix(tip_color * (0.88 + 0.15 * specks), stem_color * 1.25, face), end);
-		glow = mix(body_glow * (0.55 + 0.45 * up + (kind == 0 ? 0.8 : 0.2) * specks), tip_glow * (1.0 - face), end);
-		ao = kind == 0 ? mix(0.55, 1.0, smoothstep(0.0, 0.5, up)) : mix(0.28, 1.0, smoothstep(0.0, 0.75, up));
+		if (kind == 2) {
+			col = mix(mix(disc_color, vec3(0.62, 0.58, 0.52), 0.6) * (0.75 + 0.3 * own), vec3(0.86, 0.86, 0.80), end);
+		}
+		glow = mix(body_glow * (0.55 + 0.45 * up + (kind != 1 ? 0.8 : 0.2) * specks), tip_glow * (1.0 - face), end);
+		ao = kind != 1 ? mix(0.55, 1.0, smoothstep(0.0, 0.5, up)) : mix(0.28, 1.0, smoothstep(0.0, 0.75, up));
 		thin = 0.75;
 		rough = 0.30;
 		bump = specks;
-		bump_mm = kind == 0 ? 0.05 : 0.01;
+		bump_mm = kind != 1 ? 0.05 : 0.01;
 	}
 	float bleached = 1.0 - smoothstep(0.10, 0.75, health.x);
 	col = mix(col, vec3(0.74, 0.70, 0.63), 0.75 * bleached);
