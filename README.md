@@ -49,6 +49,12 @@ Each run writes `tank.toml`, `state.reef`, `telemetry.csv`, and standard VTK XML
 
 `--tank euphyllia-garden` runs a tank laid out after a real one instead: the 120 cm reef of Andrea Minnella, with its corals full-grown at their places and its water held at the values it is kept at (`reef_core::showcase`, [what is known and what is guessed](docs/sources/showcase-tanks.md)). The viewer has it too, in the list of layouts under Landscape or with `--tank euphyllia-garden`.
 
+Start from scratch, with dead sand and fresh live rock, and nothing else in the tank. Ammonia rises, then nitrite, then algae; wait with animals until both are gone (columns `tan_mg_l`, `no2_mg_l`), then go on from the save with `--resume`, `--trochus`, `--feed` and so on. The `new_tank` example of `reef-core` stocks such a tank step by step, or all at once with `ALL_AT_ONCE=1`. In the viewer: *Dry sand, fresh live rock* under *Start a new tank*, or `--fresh`. Sources: [docs/sources/cycling.md](docs/sources/cycling.md).
+
+```bash
+cargo run --release -p reef-cli -- run --fresh --days 21 --out outputs/new_tank
+```
+
 `state.reef` is a full checkpoint: flow, light, temperature, all chemistry, CCA, algae, the macroalga, detritus, microfauna and snails. Continue a run from it with `--resume`:
 
 ```bash

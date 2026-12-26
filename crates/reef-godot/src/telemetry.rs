@@ -192,8 +192,19 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
             )
         })
         .collect();
+    let percent = |shares: [f32; 4]| shares.map(|s| format!("{:.0}", 100.0 * s)).join("/");
+    let bacteria = format!(
+        "\nBacteria, decomposers/ammonia/nitrite/without oxygen: rock {}%, sand {}% | {}",
+        percent(wt.bacteria.rock),
+        percent(wt.bacteria.sand),
+        if wt.cycled() {
+            "cycled"
+        } else {
+            "still cycling, too early for animals"
+        },
+    );
     let s = format!(
-        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}{}{}{}{}{}{}{}{}{}{}",
+        "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9{}\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Cyano: {:.1}% | Pods: {:.2} | Snails: {}{}{}{}{}{}{}{}{}{}{}",
         t.sim_time_s / 86_400.0,
         t.hour_of_day,
         t.mean_water_temp_c,
@@ -210,6 +221,7 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         c.plenum_ph,
         c.sand_max_h2s_mg_l,
         e.mean_bioturbation_e9,
+        bacteria,
         a.rock_total_cover_pct,
         a.rock_pink_pct,
         a.rock_purple_pct,

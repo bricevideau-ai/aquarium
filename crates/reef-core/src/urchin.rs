@@ -25,7 +25,7 @@ use crate::chemistry::BulkChemState;
 use crate::ecology::{leave_waste, EcologyState, FILM_G_M2};
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
-use crate::matter::{Cnp, Makeup, Surroundings};
+use crate::matter::{nh3_wasting, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
 use crate::random::roll;
 use crate::rockwork::Moves;
 use crate::vec3::{cross, dist, normalize, tangent};
@@ -527,6 +527,8 @@ impl UrchinState {
             * q10
             * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
             * days) as f64;
+        let nh3 = tank.chem.nh3_mg_l(cell, tank.temp_c[cell]);
+        let resp = resp + u.soft.c * nh3_wasting(nh3, NH3_LC50_INVERTEBRATE, STARVED, days);
         // A well-fed urchin lengthens; a thin one first puts flesh back on
         let ready =
             ((u.condition() - 0.85) / 0.15).clamp(0.0, 1.0) * ((omega - 1.0) / 1.0).clamp(0.0, 1.0);
