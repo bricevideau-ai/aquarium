@@ -4,16 +4,24 @@ use std::collections::HashMap;
 
 use godot::classes::ArrayMesh;
 use godot::prelude::*;
-use reef_core::shrimp::RemainsOf;
 use reef_core::ReefWorld;
-use reef_procgen::fish_rig::{Drive, Pose, Rig};
+use reef_procgen::fish;
+use reef_procgen::fish_rig::{Drive, Pose, Rig, Shape};
 
-/// Surface 0 is the body with its eyes, surface 1 the fins.
-pub fn mesh() -> Gd<ArrayMesh> {
+/// A fish of the shape with this number: surface 0 is the body with its eyes, surface 1 the fins.
+pub fn mesh(shape: i64) -> Gd<ArrayMesh> {
+    let (body, fins) = match shape_of(shape).plan() {
+        Some(plan) => (plan.mesh(), plan.fins()),
+        None => (fish::fish_mesh(), fish::fish_fins()),
+    };
     let mut mesh = ArrayMesh::new_gd();
-    crate::procvis::add_proc_surface(&mut mesh, &reef_procgen::fish::fish_mesh());
-    crate::procvis::add_proc_surface(&mut mesh, &reef_procgen::fish::fish_fins());
+    crate::procvis::add_proc_surface(&mut mesh, &body);
+    crate::procvis::add_proc_surface(&mut mesh, &fins);
     mesh
+}
+
+fn shape_of(number: i64) -> Shape {
+    Shape::ALL[(number.max(0) as usize).min(Shape::ALL.len() - 1)]
 }
 
 /// The uniforms of `fish.gdshaderinc` that change from frame to frame.
@@ -35,17 +43,26 @@ pub struct School {
 
 impl School {
     /// Move on by `dt` seconds. A dictionary for each living and dead fish: the uniforms of its
-    /// shaders, with `body_length`, `seed` and `dead` (how pale death has made it).
+    /// shaders, with `species` (its shape), `night` (1 in the dark),
+    /// `leads` (1 for the largest of a group), `body_length`, `seed` and `dead` (how
+    /// pale death has made it).
     pub fn poses(&mut self, world: Option<&ReefWorld>, dt: f32) -> VarArray {
         let mut out = VarArray::new();
         let Some(w) = world else {
             return out;
         };
+        let light = &w.config.light.photoperiod;
+        let light = light.intensity_at_hour(w.hour_of_day());
+        let night = 1.0 - (light / 0.12).clamp(0.0, 1.0);
         self.rigs
             .retain(|id, _| w.fishes.fishes.iter().any(|f| f.id == *id));
         for f in &w.fishes.fishes {
             let rig = self.rigs.entry(f.id).or_insert_with(|| Rig::new(f.id));
-            let mut d = uniforms(&rig.advance(&f.drive(), dt.clamp(0.0, 0.08)));
+            let drive = f.drive();
+            let mut d = uniforms(&rig.advance(&drive, dt.clamp(0.0, 0.08)));
+            d.set("species", drive.shape as i64);
+            d.set("night", night);
+            d.set("leads", if w.fishes.leads(f) { 1.0_f32 } else { 0.0 });
             d.set("body_length", f.length_m);
             d.set(
                 "seed",
@@ -54,11 +71,16 @@ impl School {
             d.set("dead", 0.0_f32);
             out.push(&d.to_variant());
         }
-        for r in w.shrimps.remains.iter().filter(|r| r.of == RemainsOf::Fish) {
+        for r in &w.shrimps.remains {
+            let Some(species) = r.of.fish() else {
+                continue;
+            };
             let p = &w.baked.patches;
             let i = r.patch;
             let lift = 0.05 * r.length_m;
+            let shape = species.traits().shape;
             let drive = Drive {
+                shape,
                 // On its side
                 pos: [
                     p.pos_x[i] + lift * r.normal[0],
@@ -72,6 +94,9 @@ impl School {
                 ..Default::default()
             };
             let mut d = uniforms(&Rig::new(i as u32).advance(&drive, 0.0));
+            d.set("species", shape as i64);
+            d.set("night", 0.0_f32);
+            d.set("leads", 0.0_f32);
             d.set("body_length", r.length_m);
             d.set("seed", 0.5_f32);
             d.set("dead", (0.4 + r.age).min(1.0));
@@ -87,13 +112,15 @@ impl School {
 pub struct FishPuppet {
     #[init(val = Rig::new(7))]
     rig: Rig,
+    shape: Shape,
 }
 
 #[godot_api]
 impl FishPuppet {
-    /// Start over as another individual.
+    /// Start over as another individual, of the shape with this number.
     #[func]
-    fn reset(&mut self, seed: i64) {
+    fn reset(&mut self, seed: i64, shape: i64) {
+        self.shape = shape_of(shape);
         self.rig = Rig::new(seed as u32);
     }
 
@@ -110,6 +137,7 @@ impl FishPuppet {
         dt: f32,
     ) -> VarDictionary {
         let drive = Drive {
+            shape: self.shape,
             pos: [pos.x, pos.y, pos.z],
             nose: [nose.x, nose.y, nose.z],
             lean: 0.0,

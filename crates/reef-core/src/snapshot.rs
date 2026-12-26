@@ -23,7 +23,7 @@ use crate::config::TankConfig;
 use crate::coral::CoralState;
 use crate::cucumber::CucumberState;
 use crate::ecology::EcologyState;
-use crate::fish::FishState;
+use crate::fish::{FishState, FishStateV21};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{MacroalgaState, MacroalgaStateV8};
@@ -44,9 +44,9 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// corals (*Xenia*), and version 13 the species of the stony corals (before, all were
 /// *Stylophora*), and version 14 how the snails feed and breed (snails of older saves start out
 /// well fed), version 16 dove snails and *Nassarius*, version 17 shrimps, version 18 fishes, version 19 the
-/// sugars that coralline crusts hold, version 20 the corals and sand the flow was solved around, and version 21 the swing of pulsing
-/// pumps. All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 21;
+/// sugars that coralline crusts hold, version 20 the corals and sand the flow was solved around, version 21 the swing of pulsing
+/// pumps, and version 22 more than one species of fish. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 22;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -61,6 +61,7 @@ const VERSION_WITHOUT_FISHES: u32 = 17;
 const VERSION_WITHOUT_CRUST_RESERVE: u32 = 18;
 const VERSION_WITHOUT_UPKEEP: u32 = 19;
 const VERSION_WITHOUT_SWING: u32 = 20;
+const VERSION_ONE_FISH: u32 = 21;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -242,8 +243,16 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                     let (s, rest) = postcard::take_from_bytes(rest).map_err(living)?;
                     shrimps = s;
                     if version > VERSION_WITHOUT_FISHES {
-                        let (f, rest) = postcard::take_from_bytes(rest).map_err(living)?;
-                        fishes = f;
+                        let rest = if version > VERSION_ONE_FISH {
+                            let (f, rest) = postcard::take_from_bytes(rest).map_err(living)?;
+                            fishes = f;
+                            rest
+                        } else {
+                            let (f, rest): (FishStateV21, _) =
+                                postcard::take_from_bytes(rest).map_err(living)?;
+                            fishes = f.into();
+                            rest
+                        };
                         if version > VERSION_WITHOUT_CRUST_RESERVE {
                             let (r, rest) = postcard::take_from_bytes(rest).map_err(living)?;
                             cca.reserve_mol = r;

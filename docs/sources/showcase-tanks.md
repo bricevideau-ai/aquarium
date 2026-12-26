@@ -20,7 +20,7 @@ Shown by [DaniReef, 19 April 2023][dani]. The numbers come from the article; pla
 | Sand | 2 cm of coral sand on the floor | a thin layer, for its looks | measured; depth by eye |
 | Rock | 26 pieces, and small stones under the corals in front | about 30 kg | shape by eye |
 | Coralline on the rock | 70 to 90 % from the first day | rocks purple all over | by eye |
-| Food | 0.5 g a day | many fishes, fed daily | **assumed** |
+| Food | 1.0 g of dry food and 0.6 g of nori a day | many fishes, fed daily | **assumed** |
 
 The model has no space for a bed that lies on the glass, so 3 mm of water stay under the sand.
 
@@ -46,7 +46,7 @@ Colonies are grown by the same rules as any other coral until they are as large 
 | *Seriatopora* (*S. caliendrum* or *S. hystrix*), pink | *S. hystrix*, magenta |
 | Purple brain coral with green mouths, not named | *Favites*; its place on the left rock is a guess |
 | *Lobophyllia* | two small ones; their places are a guess |
-| Fishes: two tangs, three clownfish, three anthias, two cardinals, a wrasse | left out |
+| Fishes: two tangs, three clownfish, three anthias, two cardinals, a wrasse | as many; which species of tang, cardinal and wrasse is [a guess](reef-fishes.md) |
 | Frag rack | left out |
 
 [dani]: https://www.danireef.com/2023/04/19/euphyllia-on-display-in-andrea-minnellas-stunning-aquarium/ "Read in December 2026"
