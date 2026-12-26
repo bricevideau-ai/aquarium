@@ -498,12 +498,13 @@ fn run_simulation(
                 continue;
             }
             println!(
-                "  {name}: {} | tallest {:.1} cm, widest {:.1} cm, {} branches | {:.0} cm2 alive, {:.1} g of skeleton, {:.2} mg/cm2/day | condition {:.2}, symbionts {:.2}",
+                "  {name}: {} | tallest {:.1} cm, widest {:.1} cm, {} branches | {:.0} cm2 alive, {:.0}% bare, {:.1} g of skeleton, {:.2} mg/cm2/day | condition {:.2}, symbionts {:.2}",
                 c.alive,
                 c.height_cm,
                 c.width_cm,
                 c.branches,
                 c.area_cm2,
+                100.0 * c.bare,
                 c.skeleton_g,
                 c.calcification,
                 c.condition,

@@ -755,6 +755,7 @@ impl ReefWorld {
             temp_c: &self.thermal.temp_c,
             salinity_ppt: self.thermal.current_salinity_ppt,
             light_mult: light_now,
+            photoperiod: &self.config.light.photoperiod,
             ecology: &mut self.ecology,
             macroalga: &mut self.macroalga,
         };

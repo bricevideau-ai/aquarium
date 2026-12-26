@@ -339,6 +339,13 @@ impl ReefWorld {
             }
         }
         self.corals.refresh(&self.baked);
+        self.corals.lay_bare(
+            &self.baked,
+            &self.light,
+            &self.flow,
+            &self.bulk_chem,
+            &self.config.light.photoperiod,
+        );
         self.corals_rearranged();
     }
 

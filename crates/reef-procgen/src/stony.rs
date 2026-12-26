@@ -276,6 +276,8 @@ const MOST_CELLS: f32 = 1.6e7;
 pub struct Stem {
     pub nodes: Vec<([f32; 3], f32)>,
     pub growing: bool,
+    /// How much of each node flesh covers (0..1); empty: all of them are alive.
+    pub flesh: Vec<f32>,
 }
 
 pub struct ColonyShape {
@@ -305,6 +307,22 @@ pub struct Polyp {
     pub random: f32,
     /// The one on the tip of a branch of *Acropora*.
     pub leads: bool,
+}
+
+impl Stem {
+    fn flesh_at(&self, i: usize) -> f32 {
+        self.flesh.get(i).copied().unwrap_or(1.0)
+    }
+}
+
+/// Whether there is still skin at `p`, 0 or 1 with a narrow edge between, where flesh covers a share
+/// `flesh` of the skeleton: it goes in ragged patches.
+fn skin_left(p: [f32; 3], flesh: f32, seed: u32) -> f32 {
+    if flesh <= 0.0 || flesh >= 1.0 {
+        return flesh.clamp(0.0, 1.0);
+    }
+    let patches = fbm_3d(p[0] * 260.0, p[1] * 260.0, p[2] * 260.0, 2, seed ^ 0xde_ad);
+    smoothstep(0.44, 0.56, flesh + 0.4 * patches.clamp(-1.0, 1.0))
 }
 
 /// Distance from `p` to a tapering capsule, and the place along it.
@@ -640,7 +658,7 @@ pub(crate) fn join(grid: &Grid, vertex: &[u32], mesh: &mut ProcMesh) {
     }
 }
 
-/// Surface of the colony, and where its polyps sit. `rock` is the distance to the rock (m).
+/// Surface of the colony, red where skin covers it, and where its polyps sit. `rock` is the distance to the rock (m).
 pub fn colony_mesh(
     shape: &ColonyShape,
     rock: &(dyn Fn([f32; 3]) -> f32 + Sync),
@@ -670,9 +688,11 @@ pub fn colony_mesh(
             l
         })
         .collect();
-    let place = |p: [f32; 3]| -> (f32, [f32; 3]) {
+    // Flesh on the crust lives as long as that at the foot of the colony
+    let foot = shape.stems.first().map_or(1.0, |s| s.flesh_at(0));
+    let place = |p: [f32; 3]| -> (f32, [f32; 3], f32) {
         let b = bin(p);
-        let mut best = (f32::MAX, 0.0, [0.0, 1.0, 0.0]);
+        let mut best = (f32::MAX, 0.0, [0.0, 1.0, 0.0], foot);
         for c in 0..27 {
             let key = [b[0] + c % 3 - 1, b[1] + (c / 3) % 3 - 1, b[2] + c / 9 - 1];
             for &(s, i) in near.get(&key).into_iter().flatten() {
@@ -687,11 +707,17 @@ pub fn colony_mesh(
                     } else {
                         0.0
                     };
-                    best = (d, tip, normalize(sub(z.0, a.0)));
+                    let flesh = lerp(stem.flesh_at(i), stem.flesh_at(i + 1), t);
+                    best = (d, tip, normalize(sub(z.0, a.0)), flesh);
                 }
             }
         }
-        (best.1, best.2)
+        let mut flesh = best.3;
+        if flesh != foot {
+            let crust = 1.0 - smoothstep(0.0025, 0.0045, rock(p));
+            flesh = lerp(flesh, foot, crust);
+        }
+        (best.1, best.2, skin_left(p, flesh, shape.seed))
     };
     let shade = |p: [f32; 3], n: [f32; 3]| -> f32 {
         // How open it is out to a centimetre
@@ -704,20 +730,25 @@ pub fn colony_mesh(
         open.clamp(0.12, 1.0)
     };
     let mut mesh = ProcMesh::default();
-    type Channels = ([f32; 3], [f32; 2], [f32; 2]);
+    type Channels = ([f32; 3], [f32; 2], [f32; 2], f32);
     let channels: Vec<Channels> = points
         .par_iter()
         .map(|p| {
             let n = grid.normal(*p);
-            let (tip, _) = place(*p);
+            let (tip, _, skin) = place(*p);
             let crust = 1.0 - smoothstep(0.0025, 0.0045, rock(*p));
             let c = p.map(|v| (v / 0.0016).floor() as i32);
             let random = hash_f32(hash3(c[0], c[1], c[2], shape.seed));
-            (n, [tip * (1.0 - crust), shade(*p, n)], [crust, random])
+            (
+                n,
+                [tip * (1.0 - crust), shade(*p, n)],
+                [crust, random],
+                skin,
+            )
         })
         .collect();
-    for (p, (n, uv, uv2)) in points.iter().zip(&channels) {
-        mesh.push_vertex(*p, *n, *uv, *uv2, [1.0; 4]);
+    for (p, (n, uv, uv2, skin)) in points.iter().zip(&channels) {
+        mesh.push_vertex(*p, *n, *uv, *uv2, [*skin, 1.0, 1.0, 1.0]);
     }
     join(&grid, &vertex, &mut mesh);
     if shape.look.polyp_gap <= 0.0 {
@@ -803,7 +834,7 @@ fn settle_leaders(
         let (end, r) = stem.nodes[n - 1];
         let way = normalize(sub(end, stem.nodes[n.saturating_sub(3)].0));
         let p = add(end, scale3(way, r + tube.leader_long * tube.leader));
-        if rock(p) < 0.0010 || !seats.free(p) {
+        if stem.flesh_at(n - 1) < 0.5 || rock(p) < 0.0010 || !seats.free(p) {
             continue;
         }
         let any = if way[1].abs() < 0.9 {
@@ -839,7 +870,7 @@ fn stand_in_tube(p: &mut Polyp, tube: &Tube, up: f32, calice: f32) {
 fn settle_rows(
     shape: &ColonyShape,
     grid: &Grid,
-    place: &dyn Fn([f32; 3]) -> (f32, [f32; 3]),
+    place: &dyn Fn([f32; 3]) -> (f32, [f32; 3], f32),
     rock: &(dyn Fn([f32; 3]) -> f32 + Sync),
     seats: &mut Seats,
 ) {
@@ -883,14 +914,15 @@ fn settle_rows(
                         continue;
                     }
                     let n = grid.normal(p);
-                    if dot(n, out) < 0.5 {
+                    let (tip, _, skin) = place(p);
+                    if dot(n, out) < 0.5 || skin < 0.5 {
                         continue;
                     }
                     seats.take(Polyp {
                         pos: p,
                         normal: n,
                         up: along_surface(w, n),
-                        tip: place(p).0,
+                        tip,
                         light: 1.0,
                         random: rng.next_f32(),
                         leads: false,
@@ -957,7 +989,7 @@ fn settle_polyps(
     shape: &ColonyShape,
     grid: &Grid,
     mesh: &ProcMesh,
-    place: &dyn Fn([f32; 3]) -> (f32, [f32; 3]),
+    place: &dyn Fn([f32; 3]) -> (f32, [f32; 3], f32),
     rock: &(dyn Fn([f32; 3]) -> f32 + Sync),
     seats: &mut Seats,
 ) {
@@ -980,7 +1012,10 @@ fn settle_polyps(
         if !shape.sheet.is_empty() && n[1] < 0.15 && rock(p) > 0.0045 {
             continue;
         }
-        let (tip, along) = place(p);
+        let (tip, along, skin) = place(p);
+        if skin < 0.5 {
+            continue;
+        }
         // None on the growing rim of a plate
         if !shape.sheet.is_empty() && tip > 0.6 {
             continue;
@@ -1139,6 +1174,7 @@ mod tests {
                 })
                 .collect(),
             growing,
+            flesh: vec![],
         };
         ColonyShape {
             look: STYLOPHORA,
@@ -1254,6 +1290,7 @@ mod tests {
             shape.stems.push(Stem {
                 nodes: vec![at(0.0, z), at(0.03, z)],
                 growing: false,
+                flesh: vec![],
             });
         }
         let (m, polyps) = colony_mesh(&shape, &|p| p[1] - 0.1);
@@ -1263,6 +1300,26 @@ mod tests {
         assert!(on.iter().all(|p| p.pos[1] > 0.1115));
         let (lo, hi) = m.bounds();
         assert!(hi[0] > 0.1300 && lo[1] < 0.1, "{lo:?} {hi:?}");
+    }
+
+    #[test]
+    fn no_polyps_sit_where_the_flesh_is_gone() {
+        let mut shape = fork();
+        let whole = colony_mesh(&shape, &|p| p[1]).1.len();
+        // The first stem has lost its lower half
+        shape.stems[0].flesh = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let (dead, alive) = (shape.stems[0].nodes[2].0, shape.stems[0].nodes[6].0);
+        let (mesh, polyps) = colony_mesh(&shape, &|p| p[1]);
+        assert!(polyps.len() < whole && polyps.len() > whole / 3);
+        let near = |p: &[f32; 3], q: [f32; 3]| length(sub(*p, q)) < 0.005;
+        assert!(polyps.iter().all(|p| !near(&p.pos, dead)));
+        let skin = |q: [f32; 3]| {
+            let on = mesh.positions.iter().zip(&mesh.colors);
+            let on: Vec<f32> = on.filter(|(p, _)| near(p, q)).map(|(_, c)| c[0]).collect();
+            assert!(!on.is_empty());
+            on.iter().sum::<f32>() / on.len() as f32
+        };
+        assert!(skin(dead) < 0.05 && skin(alive) > 0.95);
     }
 
     #[test]

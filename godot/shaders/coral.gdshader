@@ -2,7 +2,7 @@ shader_type spatial;
 render_mode depth_draw_opaque, cull_disabled;
 
 // Stony corals (reef_procgen::stony): the skin of a colony, or its polyps.
-// Skin: UV = (closeness to a growing tip, light between the branches), UV2 = (crust, random).
+// Skin: COLOR.r = whether flesh still covers the skeleton here, UV = (closeness to a growing tip, light between the branches), UV2 = (crust, random).
 // Polyps: UV = (part, place along it), UV2 = (angle, random per tentacle), INSTANCE_CUSTOM =
 // (random, closeness to a growing tip, light).
 //
@@ -38,6 +38,7 @@ uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 
 varying vec3 v_world_pos;
 varying vec4 v_seat;
+varying float v_skin;
 
 float hash31(vec3 p) {
 	p = fract(p * 0.1031);
@@ -55,7 +56,18 @@ float noise3(vec3 x) {
 	               mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
 
+// Skeleton that flesh has left: `old` from white to a lawn of algae with pink crusts
+vec3 overgrown(vec3 lp, vec3 bone, float old) {
+	float patchy = noise3(lp * 0.22);
+	vec3 lawn = mix(vec3(0.36, 0.33, 0.20), vec3(0.27, 0.29, 0.13), noise3(lp * 0.8));
+	vec3 pink = vec3(0.50, 0.27, 0.36) * (0.8 + 0.4 * noise3(lp * 1.7));
+	vec3 col = mix(lawn, pink, smoothstep(0.52, 0.62, patchy));
+	col = mix(bone * 0.9, col, old * (0.72 + 0.28 * noise3(lp * 0.6)));
+	return col * (0.82 + 0.3 * noise3(lp * 3.0));
+}
+
 void vertex() {
+	v_skin = is_polyp ? 1.0 : COLOR.r;
 	if (is_polyp) {
 		v_seat = vec4(INSTANCE_CUSTOM.rgb, 0.0);
 		if (UV.x > 1.5) {
@@ -94,12 +106,7 @@ void fragment() {
 		// White where flesh covered it until lately, lower down a lawn of algae and pink crusts;
 		// fine ribs run along the tube
 		float old = 1.0 - smoothstep(0.0, 0.5, tip);
-		float patchy = noise3(lp * 0.22);
-		vec3 lawn = mix(vec3(0.36, 0.33, 0.20), vec3(0.27, 0.29, 0.13), noise3(lp * 0.8));
-		vec3 pink = vec3(0.50, 0.27, 0.36) * (0.8 + 0.4 * noise3(lp * 1.7));
-		col = mix(lawn, pink, smoothstep(0.52, 0.62, patchy));
-		col = mix(bone * 0.9, col, (alive ? old : 1.0) * (0.72 + 0.28 * noise3(lp * 0.6)));
-		col *= 0.82 + 0.3 * noise3(lp * 3.0);
+		col = overgrown(lp, bone, alive ? old : 1.0);
 		bump_h = noise3(lp * vec3(2.6, 0.7, 2.6));
 		rough = 0.9;
 	} else if (!alive) {
@@ -148,6 +155,10 @@ void fragment() {
 	if (alive && !bare) {
 		float bleached = 1.0 - smoothstep(0.10, 0.75, symbionts);
 		col = mix(col, bone * 1.05, 0.88 * bleached);
+		// Parts in the deep shade have lost their flesh
+		col = mix(overgrown(lp, bone, 1.0), col, v_skin);
+		glow *= v_skin;
+		rough = mix(0.9, rough, v_skin);
 	}
 	float ao = mix(0.22, 1.0, open);
 	vec3 dpdx = dFdx(v_world_pos);
@@ -167,6 +178,6 @@ void fragment() {
 	ALBEDO = mix(col * ao, vec3(0.010, 0.055, 0.12), tint);
 	ROUGHNESS = rough;
 	SPECULAR = 0.35;
-	SSS_STRENGTH = alive && !bare ? 0.12 : 0.0;
+	SSS_STRENGTH = alive && !bare ? 0.12 * v_skin : 0.0;
 	EMISSION = col * ao * 0.02 * light_intensity;
 }

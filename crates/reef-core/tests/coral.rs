@@ -1,7 +1,7 @@
 //! *Stylophora*: atoms and charge kept, growth from what it calcifies, a colony that keeps clear of
 //! itself, and what slows it down.
 
-use reef_core::coral::{carbonate_response, Colony, ReefSite, StonySpecies};
+use reef_core::coral::{carbonate_response, Colony, Node, ReefSite, StonySpecies};
 use reef_core::coral_dome;
 use reef_core::coral_tubes::{heads, with_polyp};
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
@@ -43,6 +43,7 @@ fn live(w: &mut ReefWorld, days: usize, food: f32) -> [f64; N_SPECIES] {
                 temp_c: &w.thermal.temp_c,
                 salinity_ppt: w.thermal.current_salinity_ppt,
                 light_mult: if h % 24 < 12 { 1.0 } else { 0.0 },
+                photoperiod: &w.config.light.photoperiod,
                 ecology: &mut w.ecology,
                 macroalga: &mut w.macroalga,
             },
@@ -581,4 +582,64 @@ fn a_flowerpot_grows_as_a_closed_dome() {
 fn a_brain_coral_grows_as_a_closed_dome() {
     // Published for its relative Dipsastraea speciosa: 2.7 to 4.5 mm and 0.4 to 0.7 g/cm^2 a year
     grows_as_a_closed_dome(StonySpecies::Favites, 1.1..2.1, 2.5..6.5);
+}
+
+#[test]
+fn shaded_parts_die_back_and_their_skeleton_stays() {
+    let mut w = fast_world();
+    w.config.corals.fragment_m = 0.08;
+    w.set_stony_coral(StonySpecies::Stylophora, 1);
+    set(&mut w, SP_NO3, 0.03);
+    set(&mut w, SP_TAN, 0.001);
+    set(&mut w, SP_PO4, 0.002);
+    // Something large shades its left side
+    let c = &w.corals.colonies[0];
+    let d = w.baked.bulk_dims;
+    let edge = (c.anchor[0] / d.dx).round() * d.dx;
+    let light = |w: &mut ReefWorld, left: f32| {
+        for i in 0..d.len() {
+            let x = ((i % d.nx as usize) as f32 + 0.5) * d.dx;
+            w.light.bulk_peak_par[i] = if x > edge { 500.0 } else { left };
+        }
+    };
+    light(&mut w, 4.0);
+    // How far a point is on the bright side
+    let aside = |n: &Node| n.pos[0] - edge;
+    let sum = |w: &ReefWorld| w.corals.total().n - w.corals.gained.n;
+    let held = sum(&w);
+    let litter = w.macroalga.litter.n;
+    live(&mut w, 60, 0.02);
+    assert!((sum(&w) / held - 1.0).abs() < 1e-3, "matter is lost");
+    assert!(w.macroalga.litter.n > litter, "dead flesh must rot");
+    let t = w.corals.telemetry(StonySpecies::Stylophora);
+    assert!(t.alive == 1 && (0.05..0.7).contains(&t.bare), "{t:?}");
+    assert!(t.condition > 0.8, "the rest is well: {t:?}");
+    let c = w.corals.colonies[0].clone();
+    assert!(c
+        .nodes()
+        .filter(|n| aside(n) > 0.03)
+        .any(|n| n.flesh == 1.0));
+    let dead = |c: &Colony| -> Vec<(f32, f32)> {
+        let low = c.nodes().filter(|n| aside(n) < -0.03);
+        low.map(|n| (n.flesh, n.radius)).collect()
+    };
+    let bare = dead(&c);
+    assert!(!bare.is_empty() && bare.iter().all(|n| n.0 == 0.0));
+
+    // Saved and loaded, it goes on in the same way
+    let back = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
+    let flesh = |c: &Colony| c.nodes().map(|n| n.flesh).collect::<Vec<_>>();
+    assert_eq!(flesh(&back.corals.colonies[0]), flesh(&c));
+
+    // The top grows on, the bare skeleton does not change
+    live(&mut w, 30, 0.02);
+    let later = w.corals.colonies[0].clone();
+    assert!(later.size_m()[0] > c.size_m()[0]);
+    assert_eq!(dead(&later), bare);
+
+    // In the light flesh spreads down again from the living edge
+    light(&mut w, 500.0);
+    live(&mut w, 90, 0.02);
+    let healed = w.corals.telemetry(StonySpecies::Stylophora).bare;
+    assert!(healed < 0.8 * t.bare, "{healed} of {}", t.bare);
 }

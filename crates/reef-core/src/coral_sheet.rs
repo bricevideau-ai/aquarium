@@ -186,6 +186,7 @@ fn add_spoke(c: &mut Colony) {
         pos: at(0.7 * COLUMN_R, rise),
         radius: t.tip_r,
         open: 1.0,
+        flesh: 1.0,
     };
     // The column reaches just above it
     let top = at(0.0, rise + 0.001);
@@ -435,6 +436,7 @@ fn follow(c: &mut Colony, s: usize, new: At, first: bool) {
         pos: mid(na.pos, nb.pos),
         radius: 0.5 * (na.radius + nb.radius),
         open: 0.5 * (na.open + nb.open),
+        flesh: 1.0,
     };
     let dir = normalize(mid(ends[0].dir, ends[1].dir));
     let tip_r = c.traits().tip_r;

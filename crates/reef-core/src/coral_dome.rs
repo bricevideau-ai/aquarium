@@ -160,6 +160,7 @@ pub fn rays(centre: V3, up: V3, r_m: f32, seed: u32) -> Vec<Branch> {
             pos: centre,
             radius: 0.0,
             open: 1.0,
+            flesh: 1.0,
         };
         let mut b = Branch {
             nodes: vec![node, node],
