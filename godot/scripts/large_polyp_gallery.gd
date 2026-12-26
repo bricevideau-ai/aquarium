@@ -3,9 +3,10 @@ extends Node3D
 ## colour forms of one species side by side, behind each a polyp that divides. Run the scene directly;
 ## user args:
 ##   --screenshot <png>   save a frame and quit
-##   --species <3..6>     Caulastrea, torch, hammer, frogspawn
+##   --species <3..8>     Caulastrea, torch, hammer, frogspawn, Goniopora (domes), Lobophyllia
 ##   --one <0..5>         close to one form
 ##   --height <deg>       lift the camera
+##   --near <0.3..1>      move it closer
 ##   --light <0.14..1>    night to day: how far they are out
 ##   --plump <0..1>       how well they feel
 ##   --current <m/s>      still water has none
@@ -18,6 +19,7 @@ func _ready() -> void:
 	var species := 3
 	var one := -1
 	var height := 55.0
+	var near := 1.0
 	var lit := 1.0
 	var plump := 1.0
 	var current := 0.05
@@ -31,6 +33,8 @@ func _ready() -> void:
 				species = int(args[i + 1])
 			"--one":
 				one = int(args[i + 1])
+			"--near":
+				near = float(args[i + 1])
 			"--height":
 				height = float(args[i + 1])
 			"--light":
@@ -76,8 +80,12 @@ func _ready() -> void:
 	add_child(ground)
 
 	var kind: Dictionary = StonyCoralView.LOOKS[species]
+	if kind.has("flowers"):
+		_domes(kind, one, height, near, lit, plump)
+		return
 	var full: float = kind["full"] * 0.001
-	var apart := 4.0 * full if species == 3 else 7.0 * full
+	var short: bool = kind["large"] != 1
+	var apart := 4.0 * full if short else 7.0 * full
 	var tall := 0.05
 	var count: int = kind["forms"].size()
 	for k in count:
@@ -111,13 +119,35 @@ func _ready() -> void:
 	var target := Vector3(0, tall, 0)
 	var away := 9.0 * apart
 	if one >= 0:
-		target = Vector3((one - 0.5 * (count - 1)) * apart, tall, 0.0 if species == 3 else 0.5 * apart)
-		away = 5.0 * apart if species == 3 else 3.6 * apart
+		target = Vector3((one - 0.5 * (count - 1)) * apart, tall, 0.0 if short else 0.5 * apart)
+		away = 5.0 * apart if short else 3.6 * apart
 	var dir := Vector3(0, 0, 1).rotated(Vector3.RIGHT, -deg_to_rad(height))
-	cam.look_at_from_position(target + dir * away, target)
+	cam.look_at_from_position(target + dir * away * near, target)
 
 func _process(_delta: float) -> void:
 	_frame += 1
 	if _shot != "" and _frame == 5:
 		get_viewport().get_texture().get_image().save_png(_shot)
 		get_tree().quit()
+
+## Goniopora: a dome of each colour form, those behind smaller ones.
+func _domes(kind: Dictionary, one: int, height: float, near: float, lit: float, plump: float) -> void:
+	var count: int = kind["forms"].size()
+	for k in count:
+		var mat := GonioporaLook.material(kind, k)
+		for row in 2:
+			var at := Vector3((k - 0.5 * (count - 1)) * 0.17, 0.0, 0.17 * (0.5 - row))
+			var d := ReefController.build_goniopora_sample(0.038 if row == 0 else 0.022, 10 * k + row)
+			for node in GonioporaLook.nodes(d, mat):
+				add_child(node)
+				node.position = at
+				node.set_instance_shader_parameter("anchor", at)
+				node.set_instance_shader_parameter("ease", GonioporaLook.open(plump, lit))
+	RenderingServer.global_shader_parameter_set("water_motion_on", 0.0)
+	var cam := Camera3D.new()
+	cam.fov = 28
+	cam.near = 0.005
+	add_child(cam)
+	var target := Vector3(0, 0.03, 0) if one < 0 else Vector3((one - 0.5 * (count - 1)) * 0.17, 0.035, 0.085)
+	var dir := Vector3(0, 0, 1).rotated(Vector3.RIGHT, -deg_to_rad(height))
+	cam.look_at_from_position(target + dir * (1.35 if one < 0 else 0.42) * near, target)

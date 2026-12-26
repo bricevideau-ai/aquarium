@@ -6,6 +6,11 @@ pub(crate) fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
+/// `a` and `s` times `b`.
+pub(crate) fn add_scaled(a: V3, b: V3, s: f32) -> V3 {
+    std::array::from_fn(|k| a[k] + s * b[k])
+}
+
 pub(crate) fn dot(a: V3, b: V3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
