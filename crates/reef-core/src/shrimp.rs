@@ -42,7 +42,7 @@ use crate::fish::{Fish, FishSpecies};
 use crate::fish_swim::Station;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
-use crate::matter::{Body, Cnp, Makeup, Surroundings};
+use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
 use crate::random::roll;
 use crate::rockwork::Moves;
 use crate::shrimp_swim::{Swim, Water};
@@ -1044,6 +1044,8 @@ impl ShrimpState {
             * q10
             * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
             * days) as f64;
+        let nh3 = tank.chem.nh3_mg_l(cell, tank.temp_c[cell]);
+        let resp = resp + s.soft.c * nh3_wasting(nh3, NH3_LC50_INVERTEBRATE, STARVED, days);
         let normal = soft_c_mol(s.length_m) as f64;
         let body = Body {
             soft: &mut s.soft,

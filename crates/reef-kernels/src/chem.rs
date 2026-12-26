@@ -31,7 +31,8 @@ pub const SPECIES_NAMES: [&str; N_SPECIES] = [
     "O2", "DIC", "TA", "Ca", "Mg", "TAN", "NO2", "NO3", "PO4", "DOC", "H2S",
 ];
 
-/// Four normalized microbial functional guilds (`0..1`) per pore cell.
+/// Four microbial functional guilds per pore cell, as a share (`0..1`) of what a mature bed holds.
+/// The last one holds all that live without oxygen, on nitrate or, more slowly, on sulfate.
 pub const N_GUILDS: usize = 4;
 pub const GUILD_AERO: usize = 0;
 pub const GUILD_AOB: usize = 1;
@@ -265,6 +266,31 @@ pub fn solve_carbonate_system(
     }
 }
 
+/// Growth of the guilds at 25.5 C with all the food and oxygen they can use, and their loss (per
+/// day). Sources in `docs/sources/cycling.md`. Decomposers: 4 at 20 C, half as much again here;
+/// ammonium oxidizers: *Nitrosomonas* 0.54 at 24 C, *Nitrosopumilus maritimus* 0.65 at 28 C; nitrite
+/// oxidizers: a marine *Nitrospira* 0.28 to 0.41 at 28 C.
+const GROWTH_AERO: f32 = 5.9;
+const GROWTH_AOB: f32 = 0.60;
+const GROWTH_NOB: f32 = 0.35;
+/// Growth on nitrate relative to growth on oxygen, and on sulfate (assumed).
+const GROWTH_ON_NITRATE: f32 = 0.8;
+const GROWTH_ON_SULFATE: f32 = 0.05;
+const LOSS_AERO: f32 = 0.30;
+const LOSS_NITRIFIERS: f32 = 0.05;
+/// Those that can do without oxygen live on it as well as the others do, so they last (assumed).
+const LOSS_DENIT: f32 = 0.015;
+/// Share of a mature population below which the rest goes dormant and dies ever more slowly (assumed).
+const DORMANT: f32 = 0.02;
+
+/// Share of all ammonia that is `NH3`, the form that poisons animals: about 5% at pH 8.1. The rest is
+/// `NH4+`. Dissociation constant in seawater of Clegg & Whitfield (1995) at `S = 35`, as pKa 9.25 at
+/// 25 C, falling by 0.034 per degree.
+#[inline]
+pub fn nh3_fraction(ph: f32, temp_c: f32) -> f32 {
+    1.0 / (1.0 + 10.0_f32.powf(9.25 - 0.034 * (temp_c - 25.0) - ph))
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -347,10 +373,7 @@ pub fn step_pore_reactions_cell(
     const K_NO2: f32 = 0.005;
     const K_NO3: f32 = 0.005;
 
-    let g_aero = guilds[GUILD_AERO].clamp(0.02, 1.0);
-    let g_aob = guilds[GUILD_AOB].clamp(0.01, 1.0);
-    let g_nob = guilds[GUILD_NOB].clamp(0.01, 1.0);
-    let g_denit = guilds[GUILD_DENIT].clamp(0.01, 1.0);
+    let [g_aero, g_aob, g_nob, g_denit] = guilds.map(|g| g.clamp(0.0, 1.0));
 
     // Raw rates (mol / m^3 / s)
     let r_aero = params.v_aero_max * f_t * g_aero * (o2 / (K_O2_AERO + o2)) * (doc / (K_DOC + doc));
@@ -446,18 +469,35 @@ pub fn step_pore_reactions_cell(
         carb = solve_carbonate_system(conc[SP_DIC], conc[SP_TA], conc[SP_CA], temp_c, salinity_ppt);
     }
 
-    // 3. Slow microbial guild maturation (reproduces classic 2-4 week startup cycling curve)
+    // 3. The guilds grow on what they turn over, up to what the surfaces can hold (Monod growth with
+    //    a carrying capacity), and shrink without food
     let dt_days = dt_s / 86_400.0;
-    let grow_aero = 0.65 * (o2 / (K_O2_AERO + o2)) * (doc / (K_DOC + doc)) - 0.06;
-    let grow_aob = 0.35 * (o2 / (K_O2_NIT + o2)) * (tan / (K_TAN + tan)) - 0.02;
-    let grow_nob = 0.30 * (o2 / (K_O2_NIT + o2)) * (no2 / (K_NO2 + no2)) - 0.02;
-    let grow_denit = 0.28 * inhib_o2_denit * (doc / (K_DOC + doc)) - 0.015;
-
-    guilds[GUILD_AERO] = (g_aero + g_aero * (1.0 - g_aero) * grow_aero * dt_days).clamp(0.05, 1.0);
-    guilds[GUILD_AOB] = (g_aob + g_aob * (1.0 - g_aob) * grow_aob * dt_days).clamp(0.03, 1.0);
-    guilds[GUILD_NOB] = (g_nob + g_nob * (1.0 - g_nob) * grow_nob * dt_days).clamp(0.02, 1.0);
-    guilds[GUILD_DENIT] =
-        (g_denit + g_denit * (1.0 - g_denit) * grow_denit * dt_days).clamp(0.03, 1.0);
+    let on_doc = doc / (K_DOC + doc);
+    let on_o2 = |k: f32| o2 / (k + o2);
+    let anoxic =
+        inhib_o2_denit * no3 / (K_NO3 + no3) * GROWTH_ON_NITRATE + inhib_srb * GROWTH_ON_SULFATE;
+    let mut grow = |g: usize, fastest: f32, loss: f32| {
+        let was = guilds[g].clamp(0.0, 1.0);
+        let gained = fastest * was * (1.0 - was);
+        let lost = loss * was * was / (was + DORMANT);
+        guilds[g] = (was + f_t * (gained - lost) * dt_days).clamp(0.0, 1.0);
+    };
+    grow(
+        GUILD_AERO,
+        GROWTH_AERO * on_o2(K_O2_AERO) * on_doc,
+        LOSS_AERO,
+    );
+    grow(
+        GUILD_AOB,
+        GROWTH_AOB * on_o2(K_O2_NIT) * tan / (K_TAN + tan),
+        LOSS_NITRIFIERS,
+    );
+    grow(
+        GUILD_NOB,
+        GROWTH_NOB * on_o2(K_O2_NIT) * no2 / (K_NO2 + no2),
+        LOSS_NITRIFIERS,
+    );
+    grow(GUILD_DENIT, GROWTH_AERO * anoxic * on_doc, LOSS_DENIT);
 
     carb
 }

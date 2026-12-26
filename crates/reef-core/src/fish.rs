@@ -31,7 +31,7 @@ use crate::fish_swim::{Chart, Habit, Motion, Sea, Shelter, Station, Swimmer, Ter
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
-use crate::matter::{Body, Cnp, Makeup, Surroundings};
+use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_FISH};
 use crate::random::roll;
 use crate::shrimp::ShrimpState;
 use crate::shrimp_swim::Water;
@@ -775,6 +775,8 @@ impl FishState {
             * ACTIVE
             * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
             * days) as f64;
+        let nh3 = tank.chem.nh3_mg_l(cell, tank.temp_c[cell]);
+        let resp = resp + f.soft.c * nh3_wasting(nh3, NH3_LC50_FISH, STARVED, days);
         let body = Body {
             soft: &mut f.soft,
             gut: &mut f.gut,

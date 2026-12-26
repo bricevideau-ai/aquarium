@@ -13,12 +13,12 @@ use reef_procgen::{BakedAquascape, JaubertBedConfig};
 use crate::cca::CcaState;
 use crate::chemistry::BulkChemState;
 use crate::config::{
-    CleanupCrewConfig, FeedingConfig, GlassAlgaePolicy, LightFixtureConfig, PanePolicy,
+    CleanupCrewConfig, FeedingConfig, GlassAlgaePolicy, LightFixtureConfig, PanePolicy, StartConfig,
 };
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
-use crate::matter::Cnp;
+use crate::matter::{nh3_harm_per_day, Cnp, NH3_LC50_INVERTEBRATE};
 use crate::percolation::SandBedChemState;
 use crate::rockwork::Moves;
 use crate::snail_life::{
@@ -44,6 +44,11 @@ const BURIAL_FILTRATION_PER_DAY: f32 = 0.05;
 const BURIAL_BIOTURBATION_PER_DAY: f32 = 0.20;
 /// E-folding depth (m) of where buried organic matter ends up in the bed.
 const BURIAL_DEPTH_M: f32 = 0.01;
+
+/// Growth of the small animals in the sand (per day), and the few that always drift in, relative to a
+/// full stock. Assumed.
+const INFAUNA_GROWTH_PER_DAY: f32 = 0.25;
+const INFAUNA_DRIFTING: f32 = 0.002;
 
 /// Fraction of the detritus lying on rock that falls off per day and ends up in the sand below,
 /// shaken loose by the flow and by grazers. An assumption: no measurement was found.
@@ -243,6 +248,7 @@ impl EcologyState {
         glass_policy: GlassAlgaePolicy,
         feeding: FeedingConfig,
         crew: CleanupCrewConfig,
+        start: StartConfig,
         seed: u64,
     ) -> Self {
         let n = baked.patches.len();
@@ -286,11 +292,31 @@ impl EcologyState {
             }
         }
 
+        // What died on its way here lies on the rock
+        let is_rock = |i: &usize| baked.patches.material[*i] == PatchMaterial::LiveRock as u8;
+        let rock_m2: f32 = (0..n)
+            .filter(is_rock)
+            .map(|i| baked.patches.area_m2[i])
+            .sum();
+        for i in (0..n).filter(is_rock) {
+            detritus_g_m2[i] += start.die_off_g / rock_m2.max(1e-6);
+        }
+        if !start.live_sand {
+            for i in 0..n {
+                if baked.patches.material[i] == PatchMaterial::SandTop as u8 {
+                    detritus_g_m2[i] = 0.0;
+                    pods_density[i] = 0.0;
+                    algae_cover[ALGAE_DIATOM * n + i] = 0.0;
+                    algae_total[i] = 0.0;
+                }
+            }
+        }
+
         // Seed modest starter live-sand meiofauna in open sand columns
         let mut infauna_density = vec![0.0_f32; nx * nz];
         for col in 0..(nx * nz) {
             if baked.sand_open_fraction[col] > 0.10 {
-                infauna_density[col] = 0.18;
+                infauna_density[col] = if start.live_sand { 0.18 } else { 0.0 };
             }
         }
 
@@ -972,7 +998,8 @@ impl EcologyState {
             let area = patches.area_m2[i].max(1e-6);
             let temp = bulk_temp_c[bidx];
             let o2 = chem.conc[SP_O2 * n_bulk + bidx];
-            let din = chem.conc[SP_TAN * n_bulk + bidx] + chem.conc[SP_NO3 * n_bulk + bidx];
+            let tan = chem.conc[SP_TAN * n_bulk + bidx];
+            let din = tan + chem.conc[SP_NO3 * n_bulk + bidx];
             let po4 = chem.conc[SP_PO4 * n_bulk + bidx];
             let h2s = chem.conc[SP_H2S * n_bulk + bidx];
             let shear = flow.patch_wall_shear_pa[i];
@@ -1196,9 +1223,11 @@ impl EcologyState {
             if patch_biomass_growth_g > 1e-9 {
                 let n_req = patch_biomass_growth_g * dp.mol_n_per_g * 0.70;
                 let p_req = patch_biomass_growth_g * dp.mol_p_per_g * 0.70;
-                out_bulk_flux_mol[SP_NO3 * n_bulk + bidx] -= n_req;
+                let as_tan = n_req * ammonium_share(tan, din - tan);
+                out_bulk_flux_mol[SP_TAN * n_bulk + bidx] -= as_tan;
+                out_bulk_flux_mol[SP_NO3 * n_bulk + bidx] -= n_req - as_tan;
                 out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] -= p_req;
-                out_bulk_flux_mol[SP_TA * n_bulk + bidx] += n_req + p_req;
+                out_bulk_flux_mol[SP_TA * n_bulk + bidx] += n_req - 2.0 * as_tan + p_req;
             }
 
             if !is_sand {
@@ -1207,7 +1236,7 @@ impl EcologyState {
                     bidx,
                     area,
                     peak_par * light_mult,
-                    [din, po4, chem.conc[SP_DOC * n_bulk + bidx]],
+                    [tan, din - tan, po4, chem.conc[SP_DOC * n_bulk + bidx]],
                     dt_days,
                     &mut Water {
                         flux_mol: out_bulk_flux_mol,
@@ -1295,7 +1324,6 @@ impl EcologyState {
             let bidx0 = patches.bulk_cell_idx[self.snails[s_idx].patch_idx] as usize;
             let temp = bulk_temp_c[bidx0];
             let o2_mg_l = chem.conc[SP_O2 * n_bulk + bidx0] * 32.0;
-            let tan_mg_l = chem.conc[SP_TAN * n_bulk + bidx0] * 14.007;
             let h2s_mg_l = chem.conc[SP_H2S * n_bulk + bidx0] * 34.08;
 
             let traits = species.traits();
@@ -1527,9 +1555,7 @@ impl EcologyState {
             if o2_mg_l < 3.5 {
                 stress += (3.5 - o2_mg_l) * 0.18;
             }
-            if tan_mg_l > 0.8 {
-                stress += (tan_mg_l - 0.8) * 0.25;
-            }
+            stress += nh3_harm_per_day(chem.nh3_mg_l(bidx0, temp), NH3_LC50_INVERTEBRATE);
             if h2s_mg_l > 0.15 {
                 stress += (h2s_mg_l - 0.15) * 0.8;
             }
@@ -1575,9 +1601,15 @@ impl EcologyState {
                     let f_grain = (bed.grain_diameter_mm / 2.2).clamp(0.20, 1.25);
                     let f_food = (0.25 + food) / (0.65 + food);
                     let target_inf = (open * f_o2 * f_tox * f_grain * f_food).clamp(0.02, 1.0);
-                    let cur = self.infauna_density[col];
-                    self.infauna_density[col] =
-                        (cur + (target_inf - cur) * (0.14 * dt_days).min(0.5)).clamp(0.01, 1.0);
+                    // They multiply up to what the sand can feed, from the few that drift over
+                    // from the rock (rates assumed)
+                    let cur = self.infauna_density[col].max(INFAUNA_DRIFTING);
+                    let gained = if cur < target_inf {
+                        INFAUNA_GROWTH_PER_DAY * cur * (1.0 - cur / target_inf)
+                    } else {
+                        0.14 * (target_inf - cur)
+                    };
+                    self.infauna_density[col] = (cur + gained * dt_days).clamp(0.0, 1.0);
                 }
 
                 // Write coupled bioturbation diffusivity into Phase 2 Jaubert SandBedChemState!
@@ -1690,6 +1722,13 @@ impl EcologyState {
             },
         }
     }
+}
+
+/// Share of the nitrogen algae take up as ammonium, which they prefer to nitrate (the factor of 5 is
+/// assumed).
+pub(crate) fn ammonium_share(tan: f32, no3: f32) -> f32 {
+    let tan = 5.0 * tan.max(0.0);
+    tan / (tan + no3.max(0.0)).max(1e-9)
 }
 
 /// Leave feces or carrion on patch `i`: pellets of ordinary detritus as far as the composition

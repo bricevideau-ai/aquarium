@@ -16,6 +16,7 @@ use reef_procgen::{bake_aquascape, AquascapeField, BakedAquascape, RockPiece};
 
 use crate::cca::CcaState;
 use crate::chemistry::BulkChemState;
+use crate::config::StartConfig;
 use crate::ecology::EcologyState;
 use crate::flow::{solve_quasi_steady_flow, FlowSolveOptions};
 use crate::light::{solve_spectral_light, LightSolveOptions};
@@ -355,6 +356,7 @@ impl ReefWorld {
             self.config.glass_algae_policy,
             self.config.feeding,
             self.config.cleanup_crew,
+            StartConfig::default(),
             seed,
         );
         self.ecology.rearranged(fresh, &moves);

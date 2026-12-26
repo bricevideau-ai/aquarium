@@ -337,6 +337,8 @@ func _parse_cmdline_args() -> void:
 				if i + 1 < args.size():
 					_rock_attachment_mm.z = float(args[i + 1])
 					i += 1
+			"--fresh":
+				_ui.fresh_toggle.set_pressed_no_signal(true)
 			"--no-sargassum":
 				_ui.plant_toggle.set_pressed_no_signal(false)
 			"--night":
@@ -600,10 +602,14 @@ func _rebuild_tank(with_draft := false) -> void:
 	_tank_ready = false
 	_sim_accum_s = 0.0
 	var showcase := _ui.preset_opt.selected >= ViewerUi.SHOWCASE
-	if showcase and _own_settings.is_empty():
-		_own_settings = _settings()
-	elif not showcase and not _own_settings.is_empty():
+	var fresh := not showcase and _ui.fresh_toggle.button_pressed
+	if not showcase and not _own_settings.is_empty():
 		_restore_settings()
+	if showcase:
+		_own_settings.merge(_settings())
+	elif fresh:
+		_own_settings = _stock_settings()
+	controller.set_fresh_start(fresh)
 	_long_job_label = controller.build_tank(
 		_ui.preset_opt.selected,
 		_seed,
@@ -617,6 +623,12 @@ func _rebuild_tank(with_draft := false) -> void:
 		_syncs_after_build = true
 		return
 	# Queued behind the build, so they apply to the new tank
+	if fresh:
+		# It starts empty and unfed
+		controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
+		_lamps.send_to_new_tank()
+		_syncs_after_build = true
+		return
 	controller.set_daily_feed_grams(float(_ui.feed_slider.value))
 	controller.set_daily_nori_grams(_ui.nori_spin.value)
 	controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
@@ -629,14 +641,20 @@ func _rebuild_tank(with_draft := false) -> void:
 
 ## What was set in the panel, to go back to after a tank that brought its own.
 func _settings() -> Dictionary:
-	var out := {}
-	for control: Range in [_ui.feed_slider, _ui.nori_spin, _ui.scrape_spin]:
-		out[control] = control.value
-	for toggle: BaseButton in [_ui.clean_glass_toggle, _ui.plant_toggle]:
-		out[toggle] = toggle.button_pressed
-	out["counts"] = _stock.counts.duplicate()
+	var out := _stock_settings()
+	out[_ui.scrape_spin] = _ui.scrape_spin.value
+	out[_ui.clean_glass_toggle] = _ui.clean_glass_toggle.button_pressed
 	out["lamp"] = _lamps.spectrum()
 	out["pumps"] = _pump_tool.pumps
+	return out
+
+## The part of `_settings` that lives in the tank and feeds it.
+func _stock_settings() -> Dictionary:
+	var out := {}
+	for control: Range in [_ui.feed_slider, _ui.nori_spin]:
+		out[control] = control.value
+	out[_ui.plant_toggle] = _ui.plant_toggle.button_pressed
+	out["counts"] = _stock.counts.duplicate()
 	return out
 
 func _restore_settings() -> void:
@@ -647,9 +665,10 @@ func _restore_settings() -> void:
 			key.set_pressed_no_signal(_own_settings[key])
 	_stock.counts = _own_settings["counts"]
 	_stock.leave_corals_out()
-	_lamps.set_spectrum(_own_settings["lamp"])
-	_ui.flow_slider.max_value = ViewerUi.MAX_FLOW_LPH
-	_pump_tool.set_pumps(_own_settings["pumps"])
+	if _own_settings.has("lamp"):
+		_lamps.set_spectrum(_own_settings["lamp"])
+		_ui.flow_slider.max_value = ViewerUi.MAX_FLOW_LPH
+		_pump_tool.set_pumps(_own_settings["pumps"])
 	_own_settings = {}
 	_ui.show_values()
 
@@ -804,6 +823,7 @@ func _sync_controls_to_tank() -> void:
 		_ui.leather_spin.set_value_no_signal(float(s.get("leather_cm", 7.0)))
 	_ui.clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
 	_ui.plant_toggle.set_pressed_no_signal(bool(s.get("sargassum", false)))
+	_ui.fresh_toggle.set_pressed_no_signal(bool(s.get("fresh", false)))
 	_wavebox_mm = float(s.get("wavebox_mm", 0.0))
 	_ui.wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
 	_ui.preset_opt.select(int(s["preset"]))

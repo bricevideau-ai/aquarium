@@ -265,6 +265,37 @@ impl Default for FeedingConfig {
     }
 }
 
+/// What a new tank is set up with. The usual start is a settled one: live sand, cured rock.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StartConfig {
+    /// Live sand, or dry sand that holds nothing: life has to come to it from the rock.
+    pub live_sand: bool,
+    /// Dry mass (g) on the rock that did not survive the journey and rots.
+    pub die_off_g: f32,
+    /// Share of the bacteria of cured rock that are left in it.
+    pub rock_bacteria: f32,
+}
+
+impl Default for StartConfig {
+    fn default() -> Self {
+        Self {
+            live_sand: true,
+            die_off_g: 0.0,
+            rock_bacteria: 1.0,
+        }
+    }
+}
+
+impl StartConfig {
+    /// Dry sand and good live rock fresh from the shop, which lost little on the way. How little is
+    /// assumed, see `docs/sources/cycling.md`.
+    pub const FRESH: Self = Self {
+        live_sand: false,
+        die_off_g: 3.0,
+        rock_bacteria: 1.0,
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CleanupCrewConfig {
     /// Banded *Trochus* grazing snails (crawl on live rock & natural back glass, grazing diatoms & green turf).
@@ -382,6 +413,9 @@ pub struct TankConfig {
     pub feeding: FeedingConfig,
     #[serde(default)]
     pub cleanup_crew: CleanupCrewConfig,
+    /// What the sand and rock are like on the first day.
+    #[serde(default)]
+    pub start: StartConfig,
     /// Optional wave box making a standing wave (see [`crate::wavebox`]).
     #[serde(default)]
     pub wavebox: Option<crate::wavebox::WaveBoxConfig>,
@@ -402,6 +436,24 @@ pub struct TankConfig {
     pub showcase: Option<String>,
 }
 
+impl TankConfig {
+    /// Start with dry sand and fresh live rock, and nothing else in the tank: no animals, corals or
+    /// *Sargassum*, and no food.
+    pub fn start_fresh(&mut self) {
+        self.start = StartConfig::FRESH;
+        self.feeding.daily_feed_grams = 0.0;
+        self.feeding.nori_g_per_day = 0.0;
+        self.cleanup_crew = CleanupCrewConfig {
+            trochus_count: 0,
+            cerith_count: 0,
+            ..Default::default()
+        };
+        self.macroalga.sargassum = false;
+        self.corals = Default::default();
+        self.mat_corals = Default::default();
+    }
+}
+
 impl Default for TankConfig {
     fn default() -> Self {
         Self {
@@ -415,6 +467,7 @@ impl Default for TankConfig {
             scrape_back_glass_days: 0.0,
             feeding: FeedingConfig::default(),
             cleanup_crew: CleanupCrewConfig::default(),
+            start: StartConfig::default(),
             wavebox: None,
             macroalga: Default::default(),
             corals: Default::default(),

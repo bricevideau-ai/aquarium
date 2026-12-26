@@ -82,6 +82,28 @@ impl Makeup {
     }
 }
 
+/// Concentrations of `NH3` (mg/L) that kill half of the animals in four days. See
+/// `docs/sources/cycling.md`; no value was found for grown snails, urchins and sea cucumbers.
+pub(crate) const NH3_LC50_FISH: f32 = 1.5;
+pub(crate) const NH3_LC50_INVERTEBRATE: f32 = 1.0;
+pub(crate) const NH3_LC50_CORAL: f32 = 0.095;
+
+/// Days of exposure behind those values.
+const LC50_DAYS: f32 = 4.0;
+
+/// How fast ammonia kills: 1 is dead in a day. The dose goes with the square of the concentration
+/// (assumed), so that a trace does no harm.
+pub(crate) fn nh3_harm_per_day(nh3_mg_l: f32, lc50: f32) -> f32 {
+    (nh3_mg_l / lc50).powi(2) / LC50_DAYS
+}
+
+/// Share of its soft tissue that an animal which dies when `starved` of it is left loses to ammonia
+/// in `days`.
+pub(crate) fn nh3_wasting(nh3_mg_l: f32, lc50: f32, starved: f32, days: f32) -> f64 {
+    let rate = -starved.ln() * nh3_harm_per_day(nh3_mg_l, lc50);
+    (1.0 - (-rate * days).exp()) as f64
+}
+
 /// The body of an animal that sorts its food as it swallows it.
 pub(crate) struct Body<'a> {
     pub soft: &'a mut Cnp,
@@ -190,4 +212,18 @@ impl<'a, const N: usize> Shortfall<'a, N> {
 /// it by one.
 pub(crate) fn uptake_dues(tan: f64, no3: f64, po4: f64) -> (f64, f64) {
     (no3 - tan + po4, 2.0 * no3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ammonia_kills_by_dose() {
+        // At the LC50, after the four days it was measured over
+        let left = |c: f32, days: f32| 1.0 - nh3_wasting(c, NH3_LC50_CORAL, 0.4, days);
+        assert!((left(NH3_LC50_CORAL, 4.0) - 0.4).abs() < 1e-5);
+        // Corals waste away in a new tank that fishes would survive
+        assert!(left(0.07, 10.0) < 0.35);
+        assert!(nh3_harm_per_day(0.07, NH3_LC50_FISH) < 1e-3);
+    }
 }

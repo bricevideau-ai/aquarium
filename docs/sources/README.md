@@ -7,6 +7,7 @@ What the simulation takes from published work, what it assumes, and where we hav
 | Topic | Page |
 | --- | --- |
 | Seawater, gas exchange, bacteria, sulfide, dissolution of the sand | [chemistry.md](chemistry.md) |
+| Start-up of a new tank: growth of bacteria, die-off, ammonia | [cycling.md](cycling.md) |
 | Water through the sand, moving grains | [sand-bed.md](sand-bed.md) |
 | Flow, waves, light, heat, evaporation | [water-light-heat.md](water-light-heat.md) |
 | Coralline crusts, film algae, cyanobacteria, Sargassum | [algae.md](algae.md) |

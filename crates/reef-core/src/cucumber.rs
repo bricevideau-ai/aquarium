@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use crate::chemistry::BulkChemState;
 use crate::ecology::{bury_detritus_in_sand, EcologyState};
 use crate::macroalga::MacroalgaState;
-use crate::matter::{Cnp, Makeup, Surroundings};
+use crate::matter::{nh3_wasting, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
 use crate::percolation::SandBedChemState;
 use crate::random::roll;
 use crate::sandbed::SandSurface;
@@ -635,6 +635,8 @@ impl CucumberState {
         let full_resp = (RESP * c.fresh_g().powf(RESP_EXP) * q10 * days) as f64;
         let fed = (ABSORB[0] * digested.c / full_resp.max(1e-30)).min(1.0);
         let resp = full_resp * (RESP_STARVED as f64 + (1.0 - RESP_STARVED as f64) * fed);
+        let nh3 = tank.chem.nh3_mg_l(cell, tank.temp_c[cell]);
+        let resp = resp + c.soft.c * nh3_wasting(nh3, NH3_LC50_INVERTEBRATE, STARVED, days);
         let l = length_cm(c.fresh_g());
         let longer = GROWTH_PER_YEAR / 365.25 * (MAX_LENGTH_CM - l).max(0.0) * days;
         // One that has shrunk may fill out again quickly

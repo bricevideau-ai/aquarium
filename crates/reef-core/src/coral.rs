@@ -111,7 +111,7 @@ use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
-use crate::matter::{uptake_dues, Cnp, Shortfall};
+use crate::matter::{nh3_wasting, uptake_dues, Cnp, Shortfall, NH3_LC50_CORAL};
 use crate::random::roll;
 use crate::rockwork::Moves;
 use crate::vec3::{add_scaled, cross, dist, dot, normalize, sub};
@@ -2021,6 +2021,13 @@ impl CoralState {
             self.calcified_mol += laid as f64;
             let blend = 1.0 - (-days).exp();
             c.calcification += (laid / area / dt_s - c.calcification) * blend;
+
+            // Ammonia wastes the tissue
+            let nh3 = tank.chem.nh3_mg_l(home, tank.temp_c[home]);
+            let lost = c.tissue.c * nh3_wasting(nh3, NH3_LC50_CORAL, STARVED, days);
+            gain.c -= lost;
+            flux[SP_DIC * nb + home] += lost as f32;
+            flux[SP_O2 * nb + home] -= lost as f32;
 
             // Surplus carbon leaves as mucus, surplus nutrients as ammonium and phosphate
             c.tissue.add(gain);
