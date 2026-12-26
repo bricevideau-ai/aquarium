@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 use reef_kernels::chem::{
-    co2_equilibrium_mol_m3, co2_per_dic, h2s_gas_fraction, h2s_open_water_oxidation,
+    co2_equilibrium_mol_m3, co2_per_dic, h2s_gas_fraction, h2s_open_water_oxidation, nh3_fraction,
     o2_saturation_mol_m3, solve_carbonate_system, step_pore_reactions_substepped,
     PoreReactionParams, D_MOL, GUILD_AERO, GUILD_AOB, GUILD_DENIT, GUILD_NOB,
     INDO_PACIFIC_BASELINE, N_GUILDS, N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_H2S, SP_MG, SP_NO2,
@@ -15,6 +15,14 @@ use reef_kernels::scalar::{for_each_face, solve_sparse_m_matrix, MAX_OFFDIAG, MI
 /// Krylov iteration limit and relative residual tolerance for the implicit bulk solute transport.
 const IMPLICIT_MAX_SWEEPS: usize = 200;
 const IMPLICIT_TOL: f64 = 1.0e-9;
+/// Longest step of the exchange between the water and the pores of the rock (s).
+const ROCK_STEP_S: f32 = 300.0;
+/// How much faster nitrifiers work in rock than in sand, both fully grown. Fitted: with the share below,
+/// 1 m2 of rock takes up 74 mg of N a day from water with 0.8 mg/L, as measured on pieces of live rock
+/// (`docs/sources/cycling.md`).
+const ROCK_NITRIFICATION: f32 = 5.5;
+/// Share of a mature population of nitrifiers on good live rock: ammonium and nitrite oxidizers.
+const ROCK_NITRIFIERS: [f32; 2] = [0.5, 0.4];
 /// Effective porosity of the live-rock pore shells.
 const ROCK_POROSITY: f32 = 0.14;
 use reef_kernels::{idx_2d, idx_3d, idx_sand, GridDims3D, PatchMaterial};
@@ -304,9 +312,12 @@ impl BulkChemState {
                 let g_off = (ri * N_ROCK_SHELLS + sh) * N_GUILDS;
                 // Live rock brings healthy starter nitrifier & heterotroph biofilm
                 rock_guilds[g_off + GUILD_AERO] = 0.40;
-                rock_guilds[g_off + GUILD_AOB] = 0.15;
-                rock_guilds[g_off + GUILD_NOB] = 0.12;
+                rock_guilds[g_off + GUILD_AOB] = ROCK_NITRIFIERS[0];
+                rock_guilds[g_off + GUILD_NOB] = ROCK_NITRIFIERS[1];
                 rock_guilds[g_off + GUILD_DENIT] = 0.10;
+                for g in &mut rock_guilds[g_off..g_off + N_GUILDS] {
+                    *g *= cfg.start.rock_bacteria;
+                }
             }
         }
 
@@ -322,12 +333,45 @@ impl BulkChemState {
             rock_depths,
             rock_conc,
             rock_guilds,
-            input_cfg: BiogeochemInputConfig::default(),
+            input_cfg: BiogeochemInputConfig {
+                // What rots on fresh rock is there to see, as detritus
+                curing_tan_mol_per_day: if cfg.start.die_off_g > 0.0 {
+                    0.0
+                } else {
+                    BiogeochemInputConfig::default().curing_tan_mol_per_day
+                },
+                ..Default::default()
+            },
             exchange_defect_mol: [0.0; N_SPECIES],
             last_shortfall_mol: Vec::new(),
             cumulative_h2s_to_air_mol: 0.0,
             reaction_params: PoreReactionParams::default(),
         }
+    }
+
+    /// Mean share of a mature population that each guild has reached in the rock, in its outermost
+    /// shell only if `skin`.
+    pub fn mean_bacteria(&self, skin: bool) -> [f32; N_GUILDS] {
+        let shells = if skin { 1 } else { N_ROCK_SHELLS };
+        let mut sum = [0.0_f64; N_GUILDS];
+        let mut weight = 0.0_f64;
+        for (rock, &area) in
+            (self.rock_guilds.chunks_exact(N_ROCK_SHELLS * N_GUILDS)).zip(&self.rock_areas)
+        {
+            for shell in rock.chunks_exact(N_GUILDS).take(shells) {
+                weight += area as f64;
+                for (s, &g) in sum.iter_mut().zip(shell) {
+                    *s += (g * area) as f64;
+                }
+            }
+        }
+        sum.map(|s| (s / weight.max(1e-12)) as f32)
+    }
+
+    /// `NH3` (mg/L) in a water cell: the form of ammonia that poisons.
+    pub fn nh3_mg_l(&self, cell: usize, temp_c: f32) -> f32 {
+        let n = self.bulk_dims.len();
+        self.conc[SP_TAN * n + cell].max(0.0) * nh3_fraction(self.ph[cell], temp_c) * 17.03
     }
 
     /// Total moles of species `sp` held in open bulk water plus the live-rock pore shells.
@@ -387,8 +431,8 @@ impl BulkChemState {
         let d_rock = 4.5e-10_f32; // effective diffusivity in porous coral limestone (m^2/s)
         let rock_params = PoreReactionParams {
             v_aero_max: self.reaction_params.v_aero_max * 0.40,
-            v_aob_max: self.reaction_params.v_aob_max * 1.6, // live rock is a primary nitrifier habitat
-            v_nob_max: self.reaction_params.v_nob_max * 1.6,
+            v_aob_max: self.reaction_params.v_aob_max * ROCK_NITRIFICATION,
+            v_nob_max: self.reaction_params.v_nob_max * ROCK_NITRIFICATION,
             v_denit_max: self.reaction_params.v_denit_max * 0.45,
             v_srb_max: self.reaction_params.v_srb_max * 0.20,
             k_arag_diss: self.reaction_params.k_arag_diss * 0.25,
@@ -413,73 +457,80 @@ impl BulkChemState {
 
                 let mut flux_to_water = [0.0_f32; N_SPECIES];
 
-                // Implicit 4-shell radial diffusion per species (coupled to bulk water through DBL)
                 let shell_pore_vol = area * dr * rock_porosity;
-                for sp in 0..N_SPECIES {
-                    let c_w = self.conc[sp * n_bulk + b_idx].max(0.0);
-                    let k_dbl = (1.6e-9 / dbl).min(0.002); // m/s DBL mass transfer velocity
-                    let k_int = d_rock / (dr * dr);
 
-                    let mut mass_before = 0.0_f32;
-                    let mut a = [0.0_f32; N_ROCK_SHELLS];
-                    let mut b = [1.0_f32; N_ROCK_SHELLS];
-                    let mut c = [0.0_f32; N_ROCK_SHELLS];
-                    let mut r = [0.0_f32; N_ROCK_SHELLS];
+                // The outermost pores use up in minutes what diffuses in, so exchange and reactions take
+                // turns at a step much shorter than the hour of the rest
+                let steps = (dt_s / ROCK_STEP_S).ceil().max(1.0);
+                let step_s = dt_s / steps;
+                for _ in 0..steps as usize {
+                    // Implicit 4-shell radial diffusion per species (coupled to bulk water through DBL)
+                    for sp in 0..N_SPECIES {
+                        let c_w = self.conc[sp * n_bulk + b_idx].max(0.0);
+                        let k_dbl = (1.6e-9 / dbl).min(0.002); // m/s DBL mass transfer velocity
+                        let k_int = d_rock / (dr * dr);
+
+                        let mut mass_before = 0.0_f32;
+                        let mut a = [0.0_f32; N_ROCK_SHELLS];
+                        let mut b = [1.0_f32; N_ROCK_SHELLS];
+                        let mut c = [0.0_f32; N_ROCK_SHELLS];
+                        let mut r = [0.0_f32; N_ROCK_SHELLS];
+                        for sh in 0..N_ROCK_SHELLS {
+                            let c_old = rc[sh * N_SPECIES + sp];
+                            mass_before += c_old;
+                            r[sh] = c_old;
+                            if sh == 0 {
+                                let c_ext = (k_dbl / (dr * rock_porosity)) * step_s;
+                                b[0] += c_ext;
+                                r[0] += c_ext * c_w;
+                            } else {
+                                let c_up = k_int * step_s;
+                                a[sh] -= c_up;
+                                b[sh] += c_up;
+                            }
+                            if sh + 1 < N_ROCK_SHELLS {
+                                let c_dn = k_int * step_s;
+                                c[sh] -= c_dn;
+                                b[sh] += c_dn;
+                            }
+                        }
+                        // 4-node Thomas solve
+                        for sh in 1..N_ROCK_SHELLS {
+                            let m = a[sh] / b[sh - 1].max(1e-12);
+                            b[sh] -= m * c[sh - 1];
+                            r[sh] -= m * r[sh - 1];
+                        }
+                        let mut next =
+                            (r[N_ROCK_SHELLS - 1] / b[N_ROCK_SHELLS - 1].max(1e-12)).max(0.0);
+                        rc[(N_ROCK_SHELLS - 1) * N_SPECIES + sp] = next;
+                        let mut mass_after = next;
+                        for sh in (0..N_ROCK_SHELLS - 1).rev() {
+                            let v = ((r[sh] - c[sh] * next) / b[sh].max(1e-12)).max(0.0);
+                            rc[sh * N_SPECIES + sp] = v;
+                            mass_after += v;
+                            next = v;
+                        }
+                        // Exact conservative exchange with bulk water (unconditionally bounded for any step_s!)
+                        flux_to_water[sp] += (mass_before - mass_after) * shell_pore_vol;
+                    }
+
+                    // Local redox reactions in each of the 4 concentric shells
                     for sh in 0..N_ROCK_SHELLS {
-                        let c_old = rc[sh * N_SPECIES + sp];
-                        mass_before += c_old;
-                        r[sh] = c_old;
-                        if sh == 0 {
-                            let c_ext = (k_dbl / (dr * rock_porosity)) * dt_s;
-                            b[0] += c_ext;
-                            r[0] += c_ext * c_w;
-                        } else {
-                            let c_up = k_int * dt_s;
-                            a[sh] -= c_up;
-                            b[sh] += c_up;
-                        }
-                        if sh + 1 < N_ROCK_SHELLS {
-                            let c_dn = k_int * dt_s;
-                            c[sh] -= c_dn;
-                            b[sh] += c_dn;
-                        }
+                        let mut c_arr = [0.0_f32; N_SPECIES];
+                        let mut g_arr = [0.0_f32; N_GUILDS];
+                        c_arr.copy_from_slice(&rc[sh * N_SPECIES..(sh + 1) * N_SPECIES]);
+                        g_arr.copy_from_slice(&rg[sh * N_GUILDS..(sh + 1) * N_GUILDS]);
+                        step_pore_reactions_substepped(
+                            &mut c_arr,
+                            &mut g_arr,
+                            temp,
+                            salinity_ppt,
+                            &rock_params,
+                            step_s,
+                        );
+                        rc[sh * N_SPECIES..(sh + 1) * N_SPECIES].copy_from_slice(&c_arr);
+                        rg[sh * N_GUILDS..(sh + 1) * N_GUILDS].copy_from_slice(&g_arr);
                     }
-                    // 4-node Thomas solve
-                    for sh in 1..N_ROCK_SHELLS {
-                        let m = a[sh] / b[sh - 1].max(1e-12);
-                        b[sh] -= m * c[sh - 1];
-                        r[sh] -= m * r[sh - 1];
-                    }
-                    let mut next =
-                        (r[N_ROCK_SHELLS - 1] / b[N_ROCK_SHELLS - 1].max(1e-12)).max(0.0);
-                    rc[(N_ROCK_SHELLS - 1) * N_SPECIES + sp] = next;
-                    let mut mass_after = next;
-                    for sh in (0..N_ROCK_SHELLS - 1).rev() {
-                        let v = ((r[sh] - c[sh] * next) / b[sh].max(1e-12)).max(0.0);
-                        rc[sh * N_SPECIES + sp] = v;
-                        mass_after += v;
-                        next = v;
-                    }
-                    // Exact conservative exchange with bulk water (unconditionally bounded for any dt_s!)
-                    flux_to_water[sp] = (mass_before - mass_after) * shell_pore_vol;
-                }
-
-                // Local redox reactions in each of the 4 concentric shells
-                for sh in 0..N_ROCK_SHELLS {
-                    let mut c_arr = [0.0_f32; N_SPECIES];
-                    let mut g_arr = [0.0_f32; N_GUILDS];
-                    c_arr.copy_from_slice(&rc[sh * N_SPECIES..(sh + 1) * N_SPECIES]);
-                    g_arr.copy_from_slice(&rg[sh * N_GUILDS..(sh + 1) * N_GUILDS]);
-                    step_pore_reactions_substepped(
-                        &mut c_arr,
-                        &mut g_arr,
-                        temp,
-                        salinity_ppt,
-                        &rock_params,
-                        dt_s,
-                    );
-                    rc[sh * N_SPECIES..(sh + 1) * N_SPECIES].copy_from_slice(&c_arr);
-                    rg[sh * N_GUILDS..(sh + 1) * N_GUILDS].copy_from_slice(&g_arr);
                 }
 
                 (b_idx, flux_to_water)

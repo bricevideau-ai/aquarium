@@ -384,6 +384,13 @@ pub(crate) fn solve_darcy_flow(
     }
 }
 
+/// Bacteria that settle per day out of the porewater, relative to those of a mature bed: about a
+/// million cells per ml of water, renewed 1.6 times a day in the bed, a tenth of them caught, against
+/// 3e9 per ml of reef sand (Schottner et al. 2011) come to 5e-5. Only the last is measured.
+const SETTLING_PER_DAY: f32 = 5.0e-5;
+/// Depth over which coarse sand filters them out (assumed).
+const SETTLING_DEPTH_M: f32 = 0.10;
+
 /// Porewater mixing in the bed: the part shared by all solutes, plus the geometry needed to add
 /// each solute's own molecular diffusion (see `SandBedChemState::porewater_mixing`).
 #[derive(Clone, Debug)]
@@ -491,6 +498,42 @@ impl SandBedChemState {
             aged_organic_c_mol: vec![0.0; n],
             cumulative_arag_dissolved_mol: 0.0,
         }
+    }
+
+    /// Dry sand: no bacteria in it.
+    pub fn sterilize(&mut self) {
+        self.guilds.fill(0.0);
+    }
+
+    /// Bacteria that drift in with the water settle on the grains. `drifting`: share of a mature
+    /// population that each guild has where they come from, the skin of the rock.
+    pub fn settle_bacteria(
+        &mut self,
+        bed: &JaubertBedConfig,
+        drifting: [f32; N_GUILDS],
+        dt_s: f32,
+    ) {
+        let (cols, n) = (self.dims.columns(), self.dims.len());
+        let layers = self.dims.total_layers();
+        let dy = (bed.sand_mean_depth_m / self.dims.n_sand_layers as f32).max(0.003);
+        for k in 0..layers {
+            let depth = ((layers - 1 - k) as f32 + 0.5) * dy;
+            let settling = SETTLING_PER_DAY * (-depth / SETTLING_DEPTH_M).exp() * dt_s / 86_400.0;
+            for (g, from) in drifting.into_iter().enumerate() {
+                for share in &mut self.guilds[g * n + k * cols..g * n + (k + 1) * cols] {
+                    *share += settling * from * (1.0 - *share).max(0.0);
+                }
+            }
+        }
+    }
+
+    /// Mean share of a mature population that each guild has reached in the sand.
+    pub fn mean_bacteria(&self) -> [f32; N_GUILDS] {
+        let (cols, n) = (self.dims.columns(), self.dims.len());
+        std::array::from_fn(|g| {
+            let sand = &self.guilds[g * n + cols..(g + 1) * n];
+            sand.iter().sum::<f32>() / sand.len().max(1) as f32
+        })
     }
 
     /// Stock the sand with the aged organic matter that comes with live sand.

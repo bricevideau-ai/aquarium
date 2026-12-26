@@ -109,6 +109,12 @@ enum Commands {
         /// Enable physical water removal & salinity concentration from evaporation (otherwise ideal ATO).
         #[arg(long, default_value_t = false)]
         open_evaporation: bool,
+        /// Start with dry sand and fresh live rock on which some life has died, without animals or food.
+        #[arg(long, conflicts_with_all = ["resume", "tank"])]
+        fresh: bool,
+        /// Dry food per day (g); with `--resume`, left as it is unless given.
+        #[arg(long, value_name = "G")]
+        feed: Option<f32>,
         #[command(flatten)]
         stock: StockArgs,
         #[command(flatten)]
@@ -141,6 +147,8 @@ fn main() {
             pump_turns,
             days,
             open_evaporation,
+            fresh,
+            feed,
             stock,
             rock,
             out,
@@ -158,6 +166,8 @@ fn main() {
             pump_turns,
             days,
             open_evaporation,
+            fresh,
+            feed,
             stock,
             out,
             resume,
@@ -240,6 +250,8 @@ fn run_simulation(
     pump_turns: Option<f32>,
     days: f32,
     open_evaporation: bool,
+    fresh: bool,
+    feed: Option<f32>,
     stock: StockArgs,
     out: PathBuf,
     resume: Option<PathBuf>,
@@ -253,6 +265,9 @@ fn run_simulation(
     let showcase = tank.and_then(Showcase::named);
     if let Some(showcase) = showcase {
         cfg = (showcase.config)();
+    }
+    if fresh {
+        cfg.start_fresh();
     }
     if let Some(path) = pumps {
         let text = fs::read_to_string(&path).expect("read the file of --pumps");
@@ -289,6 +304,9 @@ fn run_simulation(
             LightSolveOptions::default(),
         )
     };
+    if let Some(g) = feed {
+        world.set_daily_feed_grams(g);
+    }
     if let Some(g) = stock.nori {
         world.set_daily_nori_grams(g);
     }
@@ -558,6 +576,7 @@ fn run_simulation(
 /// line up.
 fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     let mut columns = Vec::new();
+    let mut late = Vec::new();
     let mut add = |name: &str, value: String| columns.push((name.to_string(), value));
     let [stylophora, hystrix, montipora, more @ ..] = &w.corals;
     let [xenia, briareum, zoanthus, mushrooms @ .., sarcophyton, lobophytum, sinularia, tree_sinularia] =
@@ -762,6 +781,14 @@ fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         add(&format!("{name}_condition"), format!("{:.2}", q.condition));
         add(&format!("{name}_eaten_g"), format!("{:.3}", q.eaten_g));
     }
+    for (place, shares) in [("rock", w.bacteria.rock), ("sand", w.bacteria.sand)] {
+        for (guild, share) in ["decomposers", "ammonium", "nitrite", "anaerobes"]
+            .iter()
+            .zip(shares)
+        {
+            late.push((format!("{place}_{guild}_bacteria"), format!("{share:.4}")));
+        }
+    }
     let (tubes, acropora) = more.split_at(6);
     stony_columns(tubes, &StonySpecies::ALL[3..9], &mut add);
     for (q, name) in [
@@ -778,6 +805,7 @@ fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         add(&format!("{name}_condition"), format!("{:.3}", q.condition));
     }
     stony_columns(acropora, &StonySpecies::ALL[9..], &mut add);
+    columns.extend(late);
     columns
 }
 

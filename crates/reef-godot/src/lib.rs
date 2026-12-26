@@ -60,6 +60,8 @@ pub struct ReefController {
     visual_rock_rx: Option<std::sync::mpsc::Receiver<procvis::VisualRock>>,
     draft: rockdraft::Draft,
     live_shape: flowvis::LiveShape,
+    /// Whether the next tank starts with dry sand and fresh live rock.
+    fresh: bool,
 }
 
 #[godot_api]
@@ -77,12 +79,20 @@ impl INode for ReefController {
             visual_rock_rx: None,
             draft: rockdraft::Draft::default(),
             live_shape: flowvis::LiveShape::default(),
+            fresh: false,
         }
     }
 }
 
 #[godot_api]
 impl ReefController {
+    /// Whether tanks built from now on start with dry sand and fresh live rock, without animals, corals,
+    /// *Sargassum* or food.
+    #[func]
+    fn set_fresh_start(&mut self, on: bool) {
+        self.fresh = on;
+    }
+
     /// Start baking a procedural Jaubert reef tank and solving Phase 1 flow/Darcy/light + Phase 2
     /// initial state on the simulation thread. `poll_sim` returns `"built"` when it is ready.
     /// `rock_attachment_mm` holds the thin-neck cutoffs of `reef_procgen::RockAttachment`:
@@ -130,6 +140,9 @@ impl ReefController {
         }
         if cfg.showcase.is_none() {
             cfg.pumps = pumps::pumps_of(&pumps, &cfg);
+        }
+        if self.fresh {
+            cfg.start_fresh();
         }
         if clean_all_glass {
             cfg.glass_algae_policy = GlassAlgaePolicy {
@@ -363,7 +376,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `nori_g_per_day`, `stock` (as `stock_counts`), `sargassum`, `zoanthus_mixed`, `leather_cm`, `wavebox_mm`, `preset`, `seed`, `clean_back_glass`, `scrape_back_glass_days`,
+    /// `feed_g_per_day`, `nori_g_per_day`, `stock` (as `stock_counts`), `fresh`, `sargassum`, `zoanthus_mixed`, `leather_cm`, `wavebox_mm`, `preset`, `seed`, `clean_back_glass`, `scrape_back_glass_days`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -400,6 +413,7 @@ impl ReefController {
             "clean_back_glass",
             cfg.glass_algae_policy.back == PanePolicy::Cleaned,
         );
+        d.set("fresh", !cfg.start.live_sand);
         d.set("sargassum", !world.macroalga.plants.is_empty());
         d.set("zoanthus_mixed", world.config.mat_corals.zoanthus_mixed);
         d.set("leather_cm", 100.0 * world.config.mat_corals.leather_m);

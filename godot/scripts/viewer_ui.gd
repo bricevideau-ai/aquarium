@@ -30,6 +30,8 @@ const MAX_FLOW_LPH := 2200.0
 const SHOWCASE := 4
 var preset_opt := OptionButton.new()
 var rock_neck_spin := UiKit.number(20.0, 0.1, "mm")
+var fresh_toggle := UiKit.check("Dry sand, fresh live rock", false,
+	"Start from scratch: sand without life, and live rock on which a little died on the way. Ammonia rises,\nthen nitrite, then algae. It has no animals, corals or food: put them in once the tank has cycled,\na few at a time. The numbers of the water tell when.")
 var rebuild_btn: Button
 var reseed_btn: Button
 
@@ -249,6 +251,7 @@ func _add_landscape() -> void:
 	rock_neck_spin.min_value = 2.0
 	rock_neck_spin.custom_arrow_step = 0.5
 	new_tank_box.add_child(UiKit.row(["Cut rock necks under", rock_neck_spin], tip))
+	new_tank_box.add_child(fresh_toggle)
 	new_tank_box.add_child(UiKit.note("It starts over: fresh sand, water and snails, no corals."))
 	rebuild_btn = UiKit.main_button("New tank", func(): pass)
 	reseed_btn = UiKit.button("Other rocks", func(): pass, "A new tank with other rocks in the same layout")

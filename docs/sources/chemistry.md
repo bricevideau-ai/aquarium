@@ -58,7 +58,7 @@ The **shape** of these reactions is standard for sediment models. Their **maximu
 | Nitrate that halves sulfate reduction | 4 µmol/L | – | assumed; sulfide release from fish-farm sludge does resume when nitrate runs out ([Schwermer et al. 2010][schw], not reread) |
 | Organic carbon, ammonium, nitrite at half speed | 30, 6, 5 µmol/L | – | assumed |
 | Effect of temperature | doubles per 10 °C | – | assumed, usual value |
-| Growth of the four bacterial groups | 0.65, 0.35, 0.30, 0.28 per day at most | – | assumed, to give a start-up cycle of 2 to 4 weeks |
+| How the four bacterial groups grow, die and spread | see [cycling.md](cycling.md) | | |
 | N and P set free per C respired | 0.015 and 0.0004 | – | assumed |
 
 ## Sulfide

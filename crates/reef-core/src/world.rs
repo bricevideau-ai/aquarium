@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use reef_kernels::chem::N_SPECIES;
+use reef_kernels::chem::{GUILD_NOB, N_GUILDS, N_SPECIES};
 use reef_kernels::PatchMaterial;
 use reef_procgen::{bake_aquascape, AquascapeField, BakedAquascape};
 
@@ -46,6 +46,9 @@ pub struct WorldTelemetry {
     pub macroalga: MacroalgaTelemetry,
     pub urchins: UrchinTelemetry,
     pub cucumbers: CucumberTelemetry,
+    pub bacteria: BacteriaTelemetry,
+    /// Whether what came dead with the rock has had time to rot.
+    pub rotted: bool,
     /// In the order of [`ShrimpSpecies::ALL`].
     pub shrimps: [ShrimpTelemetry; ShrimpSpecies::ALL.len()],
     /// In the order of [`FishSpecies::ALL`].
@@ -55,6 +58,35 @@ pub struct WorldTelemetry {
     /// In the order of `MatSpecies::ALL`. The heads of *Zoanthus* are single polyps; those of the
     /// mushrooms are discs, and `polyps` their area (cm^2).
     pub mat_corals: [MatCoralTelemetry; MatSpecies::ALL.len()],
+}
+
+/// Mean share of a mature population that the bacteria have reached, in the order of the guilds in
+/// `reef_kernels::chem`: decomposers, ammonium oxidizers, nitrite oxidizers, and those that live
+/// without oxygen.
+#[derive(Clone, Copy, Debug)]
+pub struct BacteriaTelemetry {
+    pub rock: [f32; N_GUILDS],
+    pub sand: [f32; N_GUILDS],
+}
+
+impl WorldTelemetry {
+    /// Ammonia (mg/L of N) and nitrite (mg/L) that a hobby test would show.
+    pub const TEST_SHOWS: [f32; 2] = [0.3, 0.5];
+    /// Share of the nitrite oxidizers of mature rock that a tank needs to be called cycled (assumed).
+    const NITRITE_EATERS: f32 = 0.05;
+
+    /// Days in which what died on fresh rock is still rotting, so that a good test means nothing yet
+    /// (assumed; four fifths of it are gone by then).
+    const ROTTING_DAYS: f64 = 7.0;
+
+    /// Whether the start-up is over: bacteria are there, and ammonia and nitrite have come and gone.
+    /// Until then it is too early for animals.
+    pub fn cycled(&self) -> bool {
+        self.rotted
+            && self.chem.tan_mg_l < Self::TEST_SHOWS[0]
+            && self.chem.no2_mg_l < Self::TEST_SHOWS[1]
+            && self.bacteria.rock[GUILD_NOB] > Self::NITRITE_EATERS
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -116,7 +148,11 @@ impl ReefWorld {
             config.thermal.initial_salinity_ppt,
             config.thermal.target_temp_c,
         );
-        sand_chem.stock_live_sand(&config.bed);
+        if config.start.live_sand {
+            sand_chem.stock_live_sand(&config.bed);
+        } else {
+            sand_chem.sterilize();
+        }
         let bulk_chem = BulkChemState::new(&baked, &config);
         let cca = CcaState::new(&baked, &light, config.aquascape.seed);
         let ecology = EcologyState::new(
@@ -125,6 +161,7 @@ impl ReefWorld {
             config.glass_algae_policy,
             config.feeding,
             config.cleanup_crew,
+            config.start,
             config.aquascape.seed,
         );
         let macroalga = MacroalgaState::new(
@@ -676,6 +713,9 @@ impl ReefWorld {
             dt_s,
         );
 
+        self.sand_chem
+            .settle_bacteria(&self.config.bed, self.bulk_chem.mean_bacteria(true), dt_s);
+
         // 2a'. The macroalga asks for its carbon and nutrients, and shades what grows below it
         self.macroalga.step(
             &self.flow,
@@ -1014,6 +1054,11 @@ impl ReefWorld {
             cca,
             ecology,
             sand: self.sand.stats(),
+            bacteria: BacteriaTelemetry {
+                rock: self.bulk_chem.mean_bacteria(false),
+                sand: self.sand_chem.mean_bacteria(),
+            },
+            rotted: self.config.start.live_sand || self.sim_days() >= WorldTelemetry::ROTTING_DAYS,
             macroalga: self.macroalga.telemetry(),
             urchins: self.urchins.telemetry(),
             cucumbers: self.cucumbers.telemetry(self.sand.porosity),

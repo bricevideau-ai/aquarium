@@ -1,0 +1,89 @@
+# Starting a tank: bacteria, die-off, ammonia
+
+Code: `reef-kernels/src/chem.rs` (growth of the bacteria), `reef-core/src/percolation.rs` (seeding of dry sand), `reef-core/src/config.rs` (`StartConfig`), `reef-core/src/matter.rs` (harm by ammonia), `reef-core/src/ecology.rs` (die-off, small animals of the sand).
+
+The usual tank of this simulation starts settled: live sand and cured rock. `reef-cli run --fresh`, or *Dry sand, fresh live rock* in the viewer, starts one from scratch: dead sand, and good live rock on which a little died on the way. Bacteria and small animals reach the sand from the rock. Nothing is scripted. The rise and fall of ammonia, then of nitrite, and the algae after them follow from the growth rates below.
+
+## How fast bacteria multiply
+
+Nitrifiers are the slow ones: they need most of a day to a few days to double. Those that live without oxygen on nitrate are ordinary decomposers, and double within hours when they have nitrate, organic food and no oxygen. That they appear last in a new tank is due to the missing nitrate and to the oxygen, not to slow growth.
+
+Each group is a share, from 0 to 1, of what the surfaces hold in a mature tank. It grows by Monod's law on what it lives on, up to that limit, and shrinks when it starves.
+
+| What, per day at 25.5 °C | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Decomposers with oxygen, at most | 5.9 | 4 at 20 °C ([ASM1 table][asm1]); 7.1 at 20 °C ([after Wiesmann][wies]) | measured in sewage, raised to our temperature |
+| Ammonia oxidizers | 0.60 | *Nitrosomonas* 0.54 at 24 °C ([Blackburne et al. 2007][blac]); 0.5 to 0.77 at 20 °C ([ASM1][asm1], [Wiesmann][wies]); the marine archaeon *Nitrosopumilus* 0.65, doubling in 26 h ([Martens-Habbena et al. 2009][mart]) | measured |
+| Nitrite oxidizers | 0.35 | marine *Nitrospira*: 0.28 alone, 0.41 with organic food, 28 to 30 °C ([dissertation, Hamburg][hamb]). *Nitrobacter* 0.67 ([Blackburne][blac]), 1.08 in sewage ([Wiesmann][wies]); *Nitrospina* about 0.7 ([PMC7005884][spin]) | measured; the marine one that lives in filters was chosen, the others are faster |
+| Decomposers on nitrate, without oxygen | 0.8 of the rate with oxygen | 0.8 ([ASM1][asm1]); 2.6 against 7.1 ([Wiesmann][wies]) | measured in sewage |
+| The same on sulfate | 0.05 of it | *Desulfovibrio* on lactate 0.38 to 0.46 per hour at 25 to 35 °C ([Okabe & Characklis 1992][okab]) | **assumed**: far slower, as food in sand is poorer than lactate |
+| Loss: decomposers, nitrifiers, those without oxygen | 0.30, 0.05, 0.015 | 0.3 and 0.05 at 20 °C ([ASM1][asm1]); – for the last | measured, the last **assumed** |
+| Share below which the rest goes dormant | 0.02 | – | assumed |
+| Effect of temperature | doubles per 10 °C | – | assumed, as for all their reactions |
+
+## Dry sand and fresh rock
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Dead matter on fresh rock | 3 g dry | – | **assumed**: rock from a shop that shipped it with care. It is a few percent of the life in the hollows of such rock, 340 g of organic carbon per m² of reef ([Scheffers][crypt]) |
+| How fast it rots | 20% per day | jellyfish 23% per day at 22 °C ([Frost et al. 2012][jelly]); lamprey carcasses gave up their nitrogen within 3 weeks ([abstract][lamp]) | relative |
+| Bacteria left on fresh rock | as on cured rock: nitrifiers at 0.5 and 0.4 of what it can hold | see the next row | assumed |
+| Bacteria that settle from the water, per day, relative to a full stock | 5e-5 near the surface, a third of it 10 cm down | reef sand holds 3.1e9 per cm³ ([Schöttner et al. 2011][scho]) | **estimated** from about 1e6 per ml of water, 1.6 changes of the porewater a day, and a tenth of them caught; only the sand's number is measured |
+| Small animals of the sand | grow 25% per day, 0.2% always drift in | – | assumed |
+| Ammonia that rock removes | 74 mg of N per m² a day from water with 0.8 mg/L, less where the water stands still | 0.141 mg/kg/h at 1 mg/L ([Chinese live rock][lrock]), which is 74 mg/m² a day for pieces of 300 g taken as spheres | **fitted**: nitrifiers work 5.5 times faster in rock than in sand. The still water on the rock lets through 2e-6 m/s on average here. Reef rubble in a strong current takes up 1.6e-5 to 1.1e-4 m/s (Thomas & Atkinson 1997, in [this paper][rubb]) |
+
+Algae take up ammonium five times as readily as nitrate (**assumed**; that they prefer it is well known).
+
+## Ammonia as a poison
+
+Only `NH3` counts, about 5% of the ammonia at pH 8 (dissociation after Clegg & Whitfield 1995, checked with PyCO2SYS). An animal loses tissue at a rate that kills half of its kind in four days at the concentration below, and that goes with the square of it (assumed), so that a trace does nothing.
+
+| Kills half, mg/L of NH3 | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Fishes | 1.5 | 0.52 to 2.93 in five species, four days ([table][ammo]) | other species |
+| Snails, shrimps, urchins, sea cucumbers | 1.0 | shrimps and small crustaceans 0.64 to 1.66 ([table][ammo], [grass shrimp][gras]), oyster 11.8 | shrimps measured; nothing found for grown snails, urchins and sea cucumbers |
+| Corals | 0.095 | *Acropora formosa* 0.095 in ten days; larvae of *A. palmata* 0.055 to 0.074 in two ([Woodley, NOAA][wood]) | one species, taken as four days for all |
+
+Nitrite does no harm in the model. In seawater the chloride keeps it out of the gills: invertebrates die at 10 to 300 mg/L of nitrogen and fishes at 100 to 1000 ([review][nitr]), far above any new tank.
+
+## Against measured start-ups
+
+| Tank | Ammonia gone | Nitrite at its peak | Nitrite gone |
+| --- | --- | --- | --- |
+| Freshwater aquaria without added bacteria ([Hovanec et al. 1998][hova]) | day 12 | day 22 to 32 | day 26 to 38 |
+| The model's bacteria alone, starting from 0.1% (`reef-kernels/tests/cycling.rs`) | day 19 | day 20 | day 36 |
+| Seawater, natural start and with bought bacteria ([VLIZ][vliz]) | | | day 42, day 24 |
+| Seawater, 13 to 15 °C ([biofilter][cold]) | day 118 | day 122 | day 158 |
+
+## Open doubts
+
+- The growth rates come from sewage and cultures. We found no measurement in live rock or in reef sand.
+- How much dies on the way sets the height of the ammonia peak, and is a guess.
+- The rock is smooth below 1 cm in this simulation. The roughness of real rock gives bacteria more room and may speed up the cycle.
+- Water changes, bought bacteria and skimmers that take waste out before it rots are not part of it.
+- Hermit crabs do not exist in the model, and diatoms do not run out of silicate.
+
+## References
+
+Read, at least the part with the numbers, in December 2026: all that are linked, except those marked *abstract*. [Hovanec et al.][hova] was read as text and captions; the days come from there, not from the curves. Clegg & Whitfield 1995 and Thomas & Atkinson 1997 were not opened.
+
+[asm1]: https://arxiv.org/pdf/2203.06243
+[wies]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3165423
+[blac]: https://webpages.uidaho.edu/ce432/Blackburne-WER-2007.pdf
+[mart]: https://doi.org/10.1038/nature08465
+[spin]: https://pmc.ncbi.nlm.nih.gov/articles/PMC7005884
+[hamb]: https://ediss.sub.uni-hamburg.de/bitstream/ediss/4446/1/Dissertation.pdf
+[okab]: https://scholarworks.montana.edu/handle/1/13935
+[crypt]: https://pure.uva.nl/ws/files/124669767/Chapter_2.pdf
+[jelly]: https://people.clas.ufl.edu/azimmer/files/Publication-pdf/Frost2012_Pulse-perturbations-from-Jellyfish-decomposition.pdf
+[lamp]: https://doi.org/10.1007/s10750-015-2302-5
+[scho]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3207121
+[lrock]: https://castjournals.cast.org.cn/joweb/aos/EN/1251507880302690771
+[rubb]: https://int-res.com/articles/meps_oa/m386p071.pdf
+[ammo]: https://vtechworks.lib.vt.edu/server/api/core/bitstreams/bf5b5e05-628d-4e20-a0f0-46849bfdcf33/content
+[gras]: https://vtechworks.lib.vt.edu/server/api/core/bitstreams/b64a817c-68f0-4ef9-a960-f8206b8f74b2/content
+[wood]: https://cdn.coastalscience.noaa.gov/sdi-f-and-ecp-program-review/19_KSB_5_Ammonia_Corals_Urchins_Woodley.pdf
+[nitr]: https://www.globalseafood.org/?p=32150
+[hova]: https://pmc.ncbi.nlm.nih.gov/articles/PMC124703
+[vliz]: https://www.vliz.be/imisdocs/publications/ocrd/66117.pdf
+[cold]: https://www.mdpi.com/2076-3417/15/17/9610

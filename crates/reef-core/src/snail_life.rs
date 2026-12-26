@@ -24,7 +24,7 @@ use reef_kernels::PatchMaterial;
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
-use crate::ecology::{EcologyState, SnailAgent, SnailSpecies};
+use crate::ecology::{ammonium_share, EcologyState, SnailAgent, SnailSpecies};
 
 /// Dry mass (`g/m^2`) of a full cover of diatoms, turf and cyanobacteria.
 pub const ALGAE_G_M2: [f32; 3] = [1.8, 7.5, 4.2];
@@ -474,9 +474,9 @@ impl Water<'_> {
         self.flux_mol[SP_TA * n + b] += g * (dp.mol_n_per_g - dp.mol_p_per_g);
     }
 
-    /// Growth of film (g dry) in light and on dissolved organic carbon, with nitrate and phosphate
-    /// from cell `b`.
-    fn assimilate(&mut self, b: usize, on_light: f32, on_doc: f32) {
+    /// Growth of film (g dry) in light and on dissolved organic carbon, with phosphate and nitrogen
+    /// (the share `as_tan` of it ammonium, the rest nitrate) from cell `b`.
+    fn assimilate(&mut self, b: usize, on_light: f32, on_doc: f32, as_tan: f32) {
         let (dp, n) = (self.stoich, self.n_bulk);
         let doc = on_doc * dp.mol_c_per_g / FILM_DOC_YIELD;
         let burnt = doc * (1.0 - FILM_DOC_YIELD);
@@ -485,9 +485,11 @@ impl Water<'_> {
         self.flux_mol[SP_DOC * n + b] -= doc;
         self.flux_mol[SP_DIC * n + b] += burnt - fixed;
         self.flux_mol[SP_O2 * n + b] += fixed - burnt;
-        self.flux_mol[SP_NO3 * n + b] -= g * dp.mol_n_per_g;
+        self.flux_mol[SP_TAN * n + b] -= g * dp.mol_n_per_g * as_tan;
+        self.flux_mol[SP_NO3 * n + b] -= g * dp.mol_n_per_g * (1.0 - as_tan);
         self.flux_mol[SP_PO4 * n + b] -= g * dp.mol_p_per_g;
-        self.flux_mol[SP_TA * n + b] += g * (dp.mol_n_per_g + dp.mol_p_per_g);
+        self.flux_mol[SP_TA * n + b] +=
+            g * (dp.mol_n_per_g * (1.0 - 2.0 * as_tan) + dp.mol_p_per_g);
     }
 
     fn calcify(&mut self, b: usize, mol: f32) {
@@ -527,18 +529,20 @@ impl EcologyState {
         b: usize,
         area_m2: f32,
         par: f32,
-        [din, po4, doc]: [f32; 3],
+        [tan, no3, po4, doc]: [f32; 4],
         dt_days: f32,
         water: &mut Water,
     ) {
         let f = self.life.film_g_m2[i].max(0.01);
+        let din = tan + no3;
         let fed = (din / (FILM_HALF_N + din)).min(po4 / (FILM_HALF_N / 16.0 + po4));
         let room = f * (1.0 - f / FILM_FULL_G_M2).max(0.0) * fed.max(0.0) * dt_days;
         let on_light = FILM_GROWTH_PER_DAY * par / (FILM_HALF_PAR + par) * room;
         let doc = doc.max(0.0);
         let on_doc = FILM_GROWTH_ON_DOC_PER_DAY * doc / (FILM_HALF_DOC + doc) * room;
         let lost = f * (1.0 - (-FILM_LOSS_PER_DAY * dt_days).exp());
-        water.assimilate(b, on_light * area_m2, on_doc * area_m2);
+        let as_tan = ammonium_share(tan, no3);
+        water.assimilate(b, on_light * area_m2, on_doc * area_m2, as_tan);
         water.respire(b, lost * area_m2);
         self.life.film_g_m2[i] = f + on_light + on_doc - lost;
     }

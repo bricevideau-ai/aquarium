@@ -95,7 +95,7 @@ use crate::current::{speed_at, CurrentTaste};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
-use crate::matter::{uptake_dues, Cnp, Shortfall};
+use crate::matter::{nh3_wasting, uptake_dues, Cnp, Shortfall, NH3_LC50_CORAL};
 use crate::random::roll;
 use crate::rockwork::Moves;
 use crate::vec3::{dist, normalize};
@@ -1782,6 +1782,13 @@ impl MatCoralState {
                 bulk: i,
                 want,
             });
+
+            // Ammonia wastes the tissue
+            let nh3 = tank.chem.nh3_mg_l(i, temp);
+            let lost = h.tissue.c * nh3_wasting(nh3, NH3_LC50_CORAL, HUNGRY, days);
+            gain.c -= lost;
+            flux[SP_DIC * nb + i] += lost as f32;
+            flux[SP_O2 * nb + i] -= lost as f32;
 
             // Surplus carbon leaves as mucus, surplus nutrients as ammonium and phosphate
             h.tissue.add(gain);
