@@ -381,7 +381,7 @@ const CAULASTREA: Traits = Traits {
     par_ref: 150.0,
     // Assumed: large polyps breathe a little more per surface than small ones (Re et al. 2026)
     pmax: 1.45 * UMOL_CM2_H,
-    resp: 0.48 * UMOL_CM2_H,
+    resp: 0.34 * UMOL_CM2_H,
     // Kept in anything from 50 to 180 umol/m^2/s
     ik_range: [40.0, 160.0],
     // Thick flesh (assumed how much)
@@ -550,7 +550,7 @@ const GONIOPORA: Traits = Traits {
     par_ref: 100.0,
     // Assumed, per surface of the skeleton: the long polyps add much flesh to it
     pmax: 1.60 * UMOL_CM2_H,
-    resp: 0.52 * UMOL_CM2_H,
+    resp: 0.38 * UMOL_CM2_H,
     // Kept at 75 to 150 umol/m^2/s
     ik_range: [40.0, 130.0],
     // Assumed
@@ -597,7 +597,7 @@ const FAVITES: Traits = Traits {
     calc_light: 1.13 * UMOL_CM2_H,
     par_ref: 110.0,
     pmax: 1.50 * UMOL_CM2_H,
-    resp: 0.48 * UMOL_CM2_H,
+    resp: 0.34 * UMOL_CM2_H,
     ik_range: [40.0, 160.0],
     hot_c: 30.5,
     cold_c: 18.0,
@@ -624,7 +624,7 @@ const LOBOPHYLLIA: Traits = Traits {
     calc_light: 1.05 * UMOL_CM2_H,
     par_ref: 150.0,
     pmax: 1.45 * UMOL_CM2_H,
-    resp: 0.48 * UMOL_CM2_H,
+    resp: 0.36 * UMOL_CM2_H,
     // Seldom needs more than 100 umol/m^2/s in a tank
     ik_range: [35.0, 160.0],
     // Assumed: the thickest flesh of all
@@ -1313,7 +1313,7 @@ impl Shade {
                 let face = sum(&seen);
                 let whole = Body {
                     at: std::array::from_fn(|k| sum(&|b| b.at[k] * seen(b)) / face.max(1e-12)),
-                    r: 0.0,
+                    r: 0.5 * Self::BLOCK_M,
                     face,
                     normal: None,
                     closed: false,
@@ -1325,9 +1325,10 @@ impl Shade {
         Self { bodies, blocks }
     }
 
-    /// Share of the light that reaches `q`, on something of radius `own`.
+    /// Share of the light that reaches `q`, on something of radius `own`. What stands in the light is
+    /// added up for each part of the sky, so that a dense colony to one side leaves the rest open.
     fn open_at(&self, q: [f32; 3], own: f32) -> f32 {
-        let mut depth = 0.0;
+        let mut depth = [0.0_f32; sky::PARTS];
         let mut pass = |b: &Body| {
             let d = sub(b.at, q);
             let d2 = dot(d, d);
@@ -1344,7 +1345,8 @@ impl Shade {
                 }
             });
             // Share of a sky that is brightest overhead
-            depth += b.face * turned * d[1] / (d2 * l) / PI;
+            let part = b.face * turned * d[1] / (d2 * l) / PI;
+            sky::add(&mut depth, d.map(|x| x / l), b.r / l, part);
         };
         if self.blocks.is_empty() {
             self.bodies.iter().for_each(pass);
@@ -1357,7 +1359,52 @@ impl Shade {
                 }
             }
         }
-        (-depth).exp()
+        let parts = sky::PARTS as f32;
+        depth.iter().map(|d| (-parts * d).exp()).sum::<f32>() / parts
+    }
+}
+
+/// The sky in parts that give a level surface the same light: rings around the zenith, cut in sectors.
+mod sky {
+    use std::f32::consts::TAU;
+    use std::sync::LazyLock;
+
+    const RINGS: usize = 4;
+    const SECTORS: usize = 8;
+    pub const PARTS: usize = RINGS * SECTORS;
+    /// About half the width of a part (radians): what looks larger is spread over several.
+    const HALF: f32 = 0.18;
+
+    static MIDDLES: LazyLock<[[f32; 3]; PARTS]> = LazyLock::new(|| {
+        std::array::from_fn(|i| {
+            let sin2 = ((i / SECTORS) as f32 + 0.5) / RINGS as f32;
+            let turn = ((i % SECTORS) as f32 + 0.5) / SECTORS as f32 * TAU;
+            let (s, c) = turn.sin_cos();
+            [sin2.sqrt() * c, (1.0 - sin2).sqrt(), sin2.sqrt() * s]
+        })
+    });
+
+    /// Add what hides `share` of the sky towards `dir` and looks `wide` (radius, radians).
+    pub fn add(depth: &mut [f32; PARTS], dir: [f32; 3], wide: f32, share: f32) {
+        let ring = ((1.0 - dir[1] * dir[1]) * RINGS as f32) as usize;
+        let turn = (dir[2].atan2(dir[0]) / TAU).rem_euclid(1.0);
+        let sector = (turn * SECTORS as f32) as usize;
+        let at = ring.min(RINGS - 1) * SECTORS + sector.min(SECTORS - 1);
+        if wide < HALF {
+            depth[at] += share;
+            return;
+        }
+        let least = wide.min(1.5).cos();
+        let within = |i: usize| {
+            let m = MIDDLES[i];
+            i == at || m[0] * dir[0] + m[1] * dir[1] + m[2] * dir[2] > least
+        };
+        let n = (0..PARTS).filter(|&i| within(i)).count() as f32;
+        for (i, d) in depth.iter_mut().enumerate() {
+            if within(i) {
+                *d += share / n;
+            }
+        }
     }
 }
 
@@ -1376,10 +1423,11 @@ fn acclimate(t: &Traits, peak: f32) -> (f32, f32) {
     (ik, t.pmax * (ik / (IK_RATIO * t.par_ref)).powf(0.3))
 }
 
-/// Respiration relative to a well-lit, well-covered branch: shaded tissue lives slower, and thin
-/// tissue has less to keep up (assumed).
+/// Respiration relative to a well-lit, well-covered branch: in deep shade tissue breathes half as much, as
+/// *Stylophora* does in 8% of the light (McCloskey & Muscatine 1984), and thin tissue has less to keep up
+/// (assumed).
 fn upkeep(t: &Traits, ik: f32, cover: f32) -> f32 {
-    (ik / (IK_RATIO * t.par_ref)).clamp(0.4, 1.0).sqrt() * (0.2 + 0.8 * cover.clamp(0.0, 1.0))
+    (ik / (IK_RATIO * t.par_ref)).clamp(0.25, 1.0).sqrt() * (0.2 + 0.8 * cover.clamp(0.0, 1.0))
 }
 
 fn fragment_seed(species: StonySpecies, k: usize, seed: u64) -> u32 {
@@ -1913,6 +1961,8 @@ impl CoralState {
         let shade = Shade::new(bodies);
         self.colonies.par_iter_mut().for_each(|c| {
             let dome = (c.traits().form == Form::Massive).then(|| 0.5 * coral_dome::polyp_m(c));
+            // The flesh of a polyp on a tube spreads its tentacles above the skeleton
+            let crown = (c.alive).then_some(c.traits().calice.as_ref()).flatten();
             c.branches.par_iter_mut().for_each(|b| {
                 // Out among the open polyps of a dome, where each side sees its share of the sky
                 let lit = dome.map(|out| {
@@ -1921,7 +1971,13 @@ impl CoralState {
                     shade.open_at(at, 0.0) * (0.5 + 0.5 * b.dir[1]).max(0.1)
                 });
                 for n in &mut b.nodes {
-                    n.open = lit.unwrap_or_else(|| shade.open_at(n.pos, 1.5 * n.radius));
+                    n.open = lit.unwrap_or_else(|| match crown {
+                        Some(k) => {
+                            let up = k.crown_m * n.radius / k.widest_r;
+                            shade.open_at(add_scaled(n.pos, b.dir, up), n.radius)
+                        }
+                        None => shade.open_at(n.pos, 1.5 * n.radius),
+                    });
                 }
             });
         });
@@ -2110,7 +2166,7 @@ fn grow_up(all: &mut [Colony], size: Size, baked: &BakedAquascape) {
                 near: if coral_tubes::kin(all[last].species) {
                     size.near
                 } else {
-                    size.near.max(0.65)
+                    size.near.max(1.4)
                 },
             };
             coral_tubes::plant(all, last, done, crowd, baked)
@@ -2580,4 +2636,46 @@ pub(crate) fn young_branch(
 
 pub(crate) fn lerp(range: [f32; 2], t: f32) -> f32 {
     range[0] + (range[1] - range[0]) * t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ball(at: [f32; 3], r: f32) -> Body {
+        Body {
+            at,
+            r,
+            face: PI * r * r,
+            normal: None,
+            closed: false,
+        }
+    }
+
+    #[test]
+    fn a_dense_neighbour_hides_no_more_than_its_part_of_the_sky() {
+        // Hundreds of branches in a block of 16 cm, 20 cm to the side and a little higher
+        let many = (0..2000_u32).map(|i| {
+            let on = |k: u32| 0.16 * reef_kernels::sdf_math::hash_f32(hash_u32(3 * i + k)) - 0.08;
+            ball([0.2 + on(0), 0.1 + on(1), on(2)], 0.004)
+        });
+        let beside = Shade::new(many.collect()).open_at([0.0; 3], 0.002);
+        assert!((0.6..0.97).contains(&beside), "{beside}");
+        // One thin branch overhead takes away what it covers, whatever the way of counting
+        let one = Shade::new(vec![ball([0.0, 0.1, 0.0], 0.005)]).open_at([0.0; 3], 0.002);
+        assert!((one - (1.0 - 0.0025)).abs() < 5e-4, "{one}");
+    }
+
+    #[test]
+    fn light_alone_feeds_every_coral_where_it_is_at_home() {
+        let day = crate::config::LightFixtureConfig::default().photoperiod;
+        for species in StonySpecies::ALL {
+            let t = species.traits();
+            let (ik, pmax) = acclimate(t, t.par_ref);
+            let lit = |h: i32| t.par_ref * day.mean_intensity(0.5 * h as f32, 0.5) / ik;
+            let made = pmax * (0..48).map(|h| lit(h).tanh()).sum::<f32>() / 48.0;
+            let burnt = t.resp * upkeep(t, ik, 1.0);
+            assert!(made > 1.1 * burnt, "{species:?}: {:.2}", made / burnt);
+        }
+    }
 }

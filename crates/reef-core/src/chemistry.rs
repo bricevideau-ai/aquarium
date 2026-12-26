@@ -170,9 +170,10 @@ pub struct BulkChemState {
     pub reaction_params: PoreReactionParams,
 }
 
-/// How often an hour the skimmer of a tank with held water airs all of it: a pump of 600 L/h for
-/// 300 L of water, which leaves the skimmer in balance with the air (assumed).
-const SKIMMED_PER_H: f32 = 2.0;
+/// How often an hour the skimmer of a tank with held water brings all of it in balance with the air.
+/// 600 L/h of air (a Deltec SC1455) can carry the CO2 of 600 / (0.028 mol/L/atm x 24.5 L atm/mol) = 870
+/// L/h of seawater, about as much as goes through the sump of a tank of 300 L.
+const SKIMMED_PER_H: f32 = 3.0;
 
 impl HeldWater {
     /// Species and concentration (`mol/m^3`) of what is held.

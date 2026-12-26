@@ -17,7 +17,7 @@ Each polyp sits alone on its own bare tube of skeleton. It lays its lime at the 
 | Density of the skeleton | 1.44 g/cm³, all four | 1.44 g/cm³ in *E. paradivisa* (same) | this species; *Caulastrea* assumed |
 | Photosynthesis and respiration of *Euphyllia* | 1.32 and 0.25 µmol O2/cm²/h | 12.9 net at most per polyp; it breaks even at 25 µmol/m²/s (same). **The unit of the first is not given clearly in what we read** | this species, on an assumed 12 cm² per polyp |
 | Light that saturates it | 50 to 115 µmol/m²/s, as it is used to | 115 in shallow, 64 in deep-water light (same) | this species |
-| Photosynthesis and respiration of *Caulastrea* | 1.45 and 0.48 µmol O2/cm²/h | large polyps breathe a little more per surface than small ones across 13 species ([Re et al. 2026][re26]) | assumed |
+| Photosynthesis and respiration of *Caulastrea* | 1.45 and 0.34 µmol O2/cm²/h | large polyps breathe a little more per surface than small ones across 13 species ([Re et al. 2026][re26]) | **assumed**, so that light alone feeds it where keepers have it |
 | Light *Caulastrea* is used to | saturates at 40 to 160 µmol/m²/s | kept at 50 to 250 ([Gensou][gens]) or 30 to 150, above which it may bleach ([Fish Laboratory][fish]) | hobby |
 | Too warm, too cold | above 30 °C, below 20 °C | kept at 24 to 28 °C | assumed |
 | Calices | *Caulastrea* 7 to 10 mm wide, torch and frogspawn 20 to 28, hammer 21 to 30 | under 10 mm; 20 to 30 in *E. glabrescens* (Corals of the World); 20 to 40 in *E. paraancora* (Luzon et al. 2017) | these species |
@@ -55,7 +55,7 @@ The tentacles have no movement of their own. Each is a soft string held at its r
 | Growth | 9 mm of tube in a year of a tank at 10 cm/s and 20 µmol/L nitrate, 30 mm at the very most | fragments 10.2 and 11.7 mm longer after six months ([study][lobg]), so about 10 to 12 mm a year at each end | this species; that the length counts both ends is our reading |
 | Calices | 16 to 27 mm wide | 16.5 to 26.8 mm ([Coral Traits][lobt]) | this species |
 | When a polyp divides | after 16 to 28 mm of tube, so every two or three years | – | **assumed** |
-| Photosynthesis and respiration | 1.45 and 0.48 µmol O2/cm²/h, as *Caulastrea* | its polyps breathe the most of 13 species, each (Re et al. 2026; we read no number) | assumed |
+| Photosynthesis and respiration | 1.45 and 0.36 µmol O2/cm²/h | its polyps breathe the most of 13 species, each (Re et al. 2026; we read no number) | **assumed**, so that light alone feeds it where keepers have it |
 | Light it is used to | saturates at 35 to 160 µmol/m²/s | up to 100 is enough ([Tidal Gardens][tida]) | hobby |
 | Too warm, too cold | above 30 °C, below 20 °C | – | assumed |
 | Tissue, density of the skeleton | 3.0 mol C/m²; 1.7 g/cm³ | – | assumed |
@@ -71,7 +71,7 @@ The model's *Goniopora* is not one species. Red ones in the trade are mostly nam
 | Lime | 1.29 mg CaCO3/cm²/day in a year of a tank at 10 cm/s and 20 µmol/L nitrate; the dome swells by 5.5 mm | pieces of 1.93 g gained 0.13 ± 0.03% a day at 25 °C ([Biology 2022][gon1]) | same genus; the surface of those pieces is **assumed** |
 | | | keepers report 1 to 2.5 mm a month | hobby, two to five times faster. We follow the measured gain |
 | Density of the skeleton | 1.3 g/cm³ | – | assumed |
-| Photosynthesis and respiration | 1.60 and 0.52 µmol O2/cm²/h of skeleton | – | assumed |
+| Photosynthesis and respiration | 1.60 and 0.38 µmol O2/cm²/h of skeleton | – | **assumed**, so that light alone feeds it where keepers have it |
 | Light it is used to | saturates at 40 to 130 µmol/m²/s | grew well at 67 to 100 ([Animals 2022][gon2]); kept at 75 to 150 | same genus, hobby |
 | Too warm, too cold | above 29 °C, below 20 °C | polyps 60 to 75% out at 20 °C, 30% or nothing at 30 °C; tissue suffers from 30 to 32 °C (Biology 2022) | same genus |
 | Tissue | 2.5 mol C/m² of skeleton | – | assumed |
@@ -90,7 +90,7 @@ A brain coral whose polyps share their walls. It was added for the purple one wi
 | --- | --- | --- | --- |
 | Lime | 1.9 mg CaCO3/cm²/day in good light and water | *Dipsastraea speciosa* at Iriomote: 4.5 ± 0.3 mm thicker a year at 1.6 g/cm³, 0.7 g/cm² a year; 2.7 to 3.9 mm and 0.4 to 0.5 g/cm² further north ([J. Jap. Coral Reef Soc. 15][dips]) | a relative |
 | Density of the skeleton | 1.6 g/cm³ | the same study | a relative |
-| Photosynthesis, respiration and tissue | as *Goniopora*, a little less | – | assumed |
+| Photosynthesis, respiration and tissue | 1.50 and 0.34 µmol O2/cm²/h; tissue as *Goniopora*, a little less | – | **assumed**, so that light alone feeds it |
 | Light it is used to | saturates at 40 to 160 µmol/m²/s | kept at 75 to 150 ([guide][favr]) | hobby |
 | Current | best at 6 to 20 cm/s | "moderate" (same; [Reef Builders 2017][favb]) | hobby; speeds assumed |
 | Room to other corals | 30 mm | sweeper tentacles reach well beyond it at night (Reef Builders) | assumed: they are neither modelled nor drawn |
