@@ -78,7 +78,7 @@ const HAMMER := {
 			Vector3(0.02, 0.20, 0.08), Vector3(0.01, 0.08, 0.02), Vector3(0.24, 0.26, 0.10), 0.0, 0.0],
 		# Dusty violet, paler edges
 		[Color(0.30, 0.20, 0.32), Color(0.66, 0.52, 0.70), Color(0.24, 0.17, 0.22),
-			Vector3(0.05, 0.03, 0.09), Vector3(0.02, 0.02, 0.04), Vector3(0.22, 0.16, 0.34), 0.0, 0.0, 0.85],
+			Vector3(0.05, 0.03, 0.09), Vector3(0.02, 0.02, 0.04), Vector3(0.22, 0.16, 0.34), 0.0, 0.0, 0.7],
 	],
 }
 const FROGSPAWN := {
@@ -111,16 +111,16 @@ const WALL_HAMMER := {
 	"forms": [
 		# Brown, crescents edged in pale mint
 		[Color(0.34, 0.21, 0.15), Color(0.68, 0.76, 0.56), Color(0.26, 0.17, 0.11),
-			Vector3(0.03, 0.03, 0.03), Vector3(0.01, 0.04, 0.02), Vector3(0.16, 0.34, 0.22), 0.0, 0.0, 0.85],
+			Vector3(0.03, 0.03, 0.03), Vector3(0.01, 0.04, 0.02), Vector3(0.16, 0.34, 0.22), 0.0, 0.0, 0.7],
 		# Violet-grey, pale rims
 		[Color(0.33, 0.25, 0.34), Color(0.64, 0.52, 0.66), Color(0.24, 0.18, 0.23),
-			Vector3(0.05, 0.03, 0.09), Vector3(0.02, 0.02, 0.04), Vector3(0.22, 0.18, 0.32), 0.0, 0.0, 0.85],
+			Vector3(0.05, 0.03, 0.09), Vector3(0.02, 0.02, 0.04), Vector3(0.22, 0.18, 0.32), 0.0, 0.0, 0.7],
 		# Green
 		[Color(0.22, 0.34, 0.14), Color(0.50, 0.86, 0.34), Color(0.20, 0.25, 0.10),
-			Vector3(0.02, 0.22, 0.05), Vector3(0.01, 0.10, 0.02), Vector3(0.06, 0.85, 0.20), 0.0, 0.0, 0.85],
+			Vector3(0.02, 0.22, 0.05), Vector3(0.01, 0.10, 0.02), Vector3(0.06, 0.85, 0.20), 0.0, 0.0, 0.7],
 		# Gold
 		[Color(0.50, 0.32, 0.10), Color(0.92, 0.72, 0.26), Color(0.32, 0.23, 0.08),
-			Vector3(0.12, 0.14, 0.02), Vector3(0.03, 0.07, 0.01), Vector3(0.50, 0.55, 0.06), 0.0, 0.0, 0.85],
+			Vector3(0.12, 0.14, 0.02), Vector3(0.03, 0.07, 0.01), Vector3(0.50, 0.55, 0.06), 0.0, 0.0, 0.7],
 	],
 }
 # Outer beads, middle, inner beads; the last two: how high the beads stand, how strong its ribs
