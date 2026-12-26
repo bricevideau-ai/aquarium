@@ -63,6 +63,8 @@ pub struct Look {
     tip_zone: f32,
     /// Where there are plates, the stems after the first are only their spokes, and not drawn.
     spokes: bool,
+    /// A dome: its polyps sit on rays from the start of the first stem, and keep their places as it grows.
+    dome: bool,
 }
 
 impl Look {
@@ -90,6 +92,7 @@ pub const STYLOPHORA: Look = Look {
     tube: None,
     tip_zone: 0.011,
     spokes: true,
+    dome: false,
 };
 
 pub const SERIATOPORA: Look = Look {
@@ -104,6 +107,7 @@ pub const SERIATOPORA: Look = Look {
     tube: None,
     tip_zone: 0.008,
     spokes: true,
+    dome: false,
 };
 
 pub const MONTIPORA: Look = Look {
@@ -119,6 +123,7 @@ pub const MONTIPORA: Look = Look {
     tube: None,
     tip_zone: 0.004,
     spokes: true,
+    dome: false,
 };
 
 /// Slender branches set with tubes about 1.5 mm wide.
@@ -141,6 +146,7 @@ pub const STAGHORN: Look = Look {
     }),
     tip_zone: 0.022,
     spokes: true,
+    dome: false,
 };
 
 /// Tubes with a lip that flares like a petal.
@@ -206,6 +212,23 @@ pub const TUBES: Look = Look {
     tube: None,
     tip_zone: 0.018,
     spokes: false,
+    dome: false,
+};
+
+/// Calices 3 to 5 mm wide side by side; their polyps are those of [`crate::flowerpot`].
+pub const GONIOPORA: Look = Look {
+    cell: 0.0014,
+    melt: 0.0013,
+    lumps: 0.0008,
+    polyp_gap: 0.0040,
+    rows: false,
+    calice: 0.0,
+    hood: 0.0,
+    tentacles: 0.0,
+    tube: None,
+    tip_zone: 0.001,
+    spokes: false,
+    dome: true,
 };
 
 /// Cells of the largest grid.
@@ -663,6 +686,10 @@ pub fn colony_mesh(
         return (mesh, vec![]);
     }
     let mut seats = Seats::new(shape.look.polyp_gap);
+    if shape.look.dome {
+        settle_dome(shape, &grid, rock, &mut seats);
+        return (mesh, seats.polyps);
+    }
     if let Some(tube) = &shape.look.tube {
         settle_leaders(shape, tube, rock, &mut seats);
     }
@@ -835,6 +862,54 @@ fn settle_rows(
             }
             next -= long;
         }
+    }
+}
+
+/// Polyps on a dome, each on a ray of its own: as the dome grows they move apart, and new ones come up
+/// in the gaps.
+fn settle_dome(
+    shape: &ColonyShape,
+    grid: &Grid,
+    rock: &(dyn Fn([f32; 3]) -> f32 + Sync),
+    seats: &mut Seats,
+) {
+    let centre = shape.stems[0].nodes[0].0;
+    let ends = shape.stems.iter().flat_map(|s| &s.nodes);
+    let far = ends.map(|(q, r)| length(sub(*q, centre)) + r);
+    let far = far.fold(0.0, f32::max) + 0.004;
+    let tries = (6.0 * 2.0 * TAU * (far / seats.gap).powi(2)) as i32;
+    for i in 0..tries {
+        let own = |k: i32| hash_f32(hash3(i, k, 11, shape.seed));
+        let y = 2.0 * own(0) - 1.0;
+        let (s, c) = (TAU * own(1)).sin_cos();
+        let flat = (1.0 - y * y).sqrt();
+        let out = [flat * c, y, flat * s];
+        let at = |r: f32| add(centre, scale3(out, r));
+        // From outside in to the skin
+        let mut r = far;
+        while r > 0.0 && grid.sample(at(r)) > 0.0 {
+            r -= 0.5 * grid.cell;
+        }
+        r += grid.sample(at(r));
+        let p = at(r);
+        if r < 0.002 || rock(p) < 0.0015 || !seats.free(p) {
+            continue;
+        }
+        let n = grid.normal(p);
+        if dot(n, out) < 0.3 {
+            continue;
+        }
+        // Lumps turn the skin more than the polyps on it
+        let n = normalize(add(n, out));
+        seats.take(Polyp {
+            leads: false,
+            pos: p,
+            normal: n,
+            up: along_surface([0.0, 1.0, 0.0], n),
+            tip: 0.0,
+            light: 1.0,
+            random: own(2),
+        });
     }
 }
 

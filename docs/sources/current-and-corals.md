@@ -17,6 +17,8 @@ Still water leaves a stagnant layer on the tissue, which slows the exchange of o
 | *Acropora*, all four | 67% | 12 to 35 | 55 | lime and metabolism of *A. formosa* in still water ([Dennison & Barnes 1988][denn]); "strong, random, and variable", but no constant jet ([guide][acro]) | still water: this species; the rest hobby, speeds assumed |
 | *Caulastrea* | 65% | 4 to 15 | 30 | "low to moderate" ([guide][gens]), "moderate" ([guide][fish]) | hobby; speeds assumed |
 | Torch, hammer, frogspawn | 58% | 6 to 25 | 40 | growth of *Galaxea*, of the same family, below; "moderate to high", changing ([Reef Builders 2024][rb24]) | relative; the strong end is hobby, its speed assumed |
+| *Lobophyllia* | 70% | 3 to 12 | 28 | "low to moderate"; a strong one presses its flesh onto the skeleton ([guide][tida]) | hobby; speeds assumed |
+| *Goniopora* | 65% | 4 to 15 | 30 | "low to moderate, random" ([guide][allc]) | hobby; speeds assumed |
 | *Xenia* | 100% | 2 to 15 | 30 | no effect of the current on growth or beat ([Hill et al. 2023][hill], given as 200 to 650 L/h, not as a speed); pulses less or stops in a strong one ([Capman][capm]) | this species; the strong end is hobby, its speed assumed |
 | *Briareum* | 65% | 6 to 20 | 35 | moderate to strong ([ORA][ora]), 2 to 3 on a scale to 4 ([Goemans][goem]), but too much makes it draw in ([Aquariadise][gsp]) | hobby; speeds assumed |
 | *Zoanthus* | 75% | 5 to 20 | 40 | "moderate, steady", shut in too much ([guide][zoa]); *Z. sociatus* lives in strong waves ([Rabelo et al. 2015][rabe]) | hobby; speeds assumed |
@@ -78,4 +80,6 @@ A coral put in without choosing a spot, a new head and a loose piece all go wher
 [gens]: https://gensou.sg/?p=32629
 [fish]: https://www.fishlaboratory.com/?p=3142
 [rb24]: https://reefbuilders.com/2024/04/10/the-past-present-and-future-of-torch-corals-euphyllia-glabrescens
+[tida]: https://www.tidalgardens.com/blog/lobophyllia-coral-care/
+[allc]: https://allcorals.com/guides/goniopora
 [khal]: https://agris.fao.org/search/en/records/6511ae7f58c30050e8a3d3f0
