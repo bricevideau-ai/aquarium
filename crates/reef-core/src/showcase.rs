@@ -98,16 +98,17 @@ use StonySpecies::{
 /// nearest one that is stands in for it.
 const GARDEN_CORALS: &[Planting] = &[
     // Upper half: branching small-polyped corals
-    stout(colony(Humilis, 1, [21.0, 28.0, 12.0], 14.0, 13.0), 1.5),
-    stout(colony(Staghorn, 1, [33.0, 29.0, 10.0], 13.0, 16.0), 1.5),
-    stout(colony(Humilis, 0, [75.0, 29.0, 13.0], 13.0, 14.0), 1.5),
-    stout(colony(Tenuis, 0, [92.0, 28.0, 11.0], 12.0, 16.0), 1.5),
-    stout(colony(Staghorn, 1, [44.0, 28.0, 11.0], 15.0, 14.0), 1.5),
-    stout(colony(Tenuis, 0, [101.0, 28.0, 12.0], 9.0, 13.0), 1.5),
-    stout(colony(Tenuis, 4, [48.5, 22.5, 28.0], 16.0, 24.0), 2.0),
-    stout(colony(Tenuis, 4, [61.0, 21.5, 27.0], 12.0, 17.0), 2.0),
+    stout(colony(Humilis, 1, [21.0, 28.0, 12.0], 14.0, 13.0), 1.25),
+    stout(colony(Staghorn, 1, [33.0, 29.0, 10.0], 13.0, 16.0), 1.1),
+    stout(colony(Humilis, 0, [78.0, 29.0, 12.0], 13.0, 14.0), 1.25),
+    stout(colony(Humilis, 0, [72.0, 29.0, 13.0], 11.0, 10.0), 1.25),
+    stout(colony(Tenuis, 0, [92.0, 28.0, 11.0], 12.0, 16.0), 1.1),
+    stout(colony(Staghorn, 1, [44.0, 28.0, 11.0], 15.0, 14.0), 1.1),
+    stout(colony(Tenuis, 0, [101.0, 28.0, 12.0], 9.0, 13.0), 1.1),
+    stout(colony(Tenuis, 4, [48.5, 22.5, 28.0], 18.0, 24.0), 1.3),
+    stout(colony(Tenuis, 4, [61.0, 21.5, 27.0], 14.0, 18.0), 1.3),
     stout(colony(Seriatopora, 4, [75.0, 21.5, 30.0], 13.0, 15.0), 1.6),
-    stout(colony(Staghorn, 4, [14.0, 23.0, 31.0], 15.0, 21.0), 1.5),
+    stout(colony(Tenuis, 5, [14.0, 23.0, 31.0], 17.0, 22.0), 1.4),
     stout(colony(Seriatopora, 4, [83.0, 21.0, 30.0], 18.0, 22.0), 1.6),
     stout(colony(Seriatopora, 4, [89.5, 20.0, 27.0], 13.0, 14.0), 1.6),
     stout(colony(Seriatopora, 5, [32.0, 27.0, 27.0], 7.0, 8.0), 1.3),
@@ -118,6 +119,7 @@ const GARDEN_CORALS: &[Planting] = &[
     stout(colony(Stylophora, 0, [68.0, 18.0, 32.0], 9.0, 11.0), 1.5),
     colony(Favites, 0, [9.5, 14.0, 29.0], 5.0, 9.0),
     // Lower half: large polyps, one against the other
+    colony(WallHammer, 0, [14.1, 3.0, 42.0], 6.5, 9.5),
     colony(Goniopora, 1, [75.5, 3.0, 41.0], 7.0, 7.0),
     colony(Caulastrea, 0, [58.5, 6.0, 31.0], 9.0, 8.0),
     colony(Hammer, 1, [25.0, 14.5, 25.0], 5.8, 11.7),
@@ -136,7 +138,6 @@ const GARDEN_CORALS: &[Planting] = &[
     colony(Hammer, 4, [46.1, 3.0, 43.0], 4.6, 6.5),
     colony(Hammer, 6, [55.2, 3.0, 41.0], 6.9, 13.0),
     colony(Goniopora, 0, [84.0, 3.0, 41.0], 7.0, 8.0),
-    colony(WallHammer, 0, [14.1, 3.0, 42.0], 6.5, 9.5),
     colony(Torch, 1, [5.6, 3.0, 39.0], 10.3, 10.4),
     // Not of their kin: last, so that this dome fills what the others leave
     colony(Caulastrea, 2, [66.0, 3.0, 35.0], 13.0, 18.0),

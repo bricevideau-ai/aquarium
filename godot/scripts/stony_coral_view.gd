@@ -63,7 +63,7 @@ const LOOKS: Array = [
 			[Color(0.50, 0.36, 0.20), Color(0.42, 0.30, 0.16), Color(0.86, 0.80, 0.66), Vector2(0.3, 0.3), Color(0.84, 0.82, 0.76, 0.9)],
 			[Color(0.24, 0.32, 0.62), Color(0.36, 0.42, 0.50), Color(0.80, 0.86, 0.96), Vector2(0.2, 1.2), Color(0.62, 0.66, 0.92, 0.8)],
 			# Lime with yellow ends (Minnella's reef)
-			[Color(0.44, 0.52, 0.12), Color(0.56, 0.62, 0.16), Color(0.90, 0.94, 0.56), Vector2(1.0, 0.2), Color(0.86, 0.90, 0.34, 0.8)],
+			[Color(0.66, 0.76, 0.14), Color(0.74, 0.80, 0.20), Color(0.94, 0.98, 0.56), Vector2(1.8, 0.2), Color(0.94, 0.98, 0.40, 0.9)],
 		],
 	},
 	{
@@ -74,7 +74,9 @@ const LOOKS: Array = [
 			[Color(0.44, 0.56, 0.24), Color(0.46, 0.60, 0.26), Color(0.84, 0.90, 0.66), Vector2(1.4, 0.4), Color(0.56, 0.50, 0.82, 0.8)],
 			[Color(0.76, 0.56, 0.44), Color(0.54, 0.44, 0.24), Color(0.90, 0.86, 0.72), Vector2(0.4, 0.4), Color(0.94, 0.84, 0.66, 0.7)],
 			# Olive with mint to cream ends (Minnella's reef)
-			[Color(0.42, 0.42, 0.28), Color(0.50, 0.60, 0.44), Color(0.84, 0.92, 0.80), Vector2(0.7, 0.4), Color(0.82, 0.90, 0.72, 0.95)],
+			[Color(0.56, 0.60, 0.40), Color(0.66, 0.78, 0.58), Color(0.90, 0.96, 0.84), Vector2(0.9, 0.5), Color(0.94, 0.98, 0.84, 0.95)],
+			# Lime with yellow ends (Minnella's reef)
+			[Color(0.62, 0.72, 0.14), Color(0.70, 0.78, 0.20), Color(0.94, 0.98, 0.56), Vector2(1.8, 0.2), Color(0.94, 0.98, 0.40, 0.9)],
 		],
 	},
 	{

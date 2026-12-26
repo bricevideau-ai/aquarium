@@ -42,7 +42,7 @@ Colonies are grown by the same rules as any other coral until they are as large 
 
 | In the real tank | In the model |
 | --- | --- |
-| *Acropora* and other branching corals of the upper half | *Stylophora* in five more colours |
+| *Acropora* and other branching corals of the upper half, most not named | *A. tenuis* for the bushy ones, *A. humilis* for the thick fingers, the staghorn for the antlers, one pink *Stylophora*; chosen by eye |
 | *Seriatopora* (*S. caliendrum* or *S. hystrix*), pink | *S. hystrix*, magenta |
 | Purple brain coral with green mouths, not named | *Favites*; its place on the left rock is a guess |
 | *Lobophyllia* | two small ones; their places are a guess |
