@@ -11,6 +11,7 @@ What the simulation takes from published work, what it assumes, and where we hav
 | Flow, waves, light, heat, evaporation | [water-light-heat.md](water-light-heat.md) |
 | Coralline crusts, film algae, cyanobacteria, Sargassum | [algae.md](algae.md) |
 | Stylophora, Seriatopora, Montipora | [stony-corals.md](stony-corals.md) |
+| Acropora: staghorn, tenuis, table, humilis | [acropora.md](acropora.md) |
 | Caulastrea, torch, hammer, frogspawn, wall hammer, Lobophyllia, Goniopora, Favites | [large-polyp-corals.md](large-polyp-corals.md) |
 | Xenia, Briareum, Zoanthus | [mat-corals.md](mat-corals.md) |
 | Discosoma, Rhodactis, Ricordea | [mushroom-corals.md](mushroom-corals.md) |
@@ -66,6 +67,7 @@ The rule is to follow the literature unless there is a good reason not to. These
 | --- | --- | --- | --- |
 | Mature coralline crust | stops laying down lime | goes on, at 0.8 to 9.1 g/m²/day ([algae.md](algae.md)) | planned, not built yet |
 | Photosynthesis of *Stylophora* | 1.40 µmol O2/cm²/h at most | from 0.20 to about 1.2 ([stony-corals.md](stony-corals.md)) | sources differ sixfold. The highest was measured below full light, and starved or barely fed corals gave the lowest |
+| Respiration of *Acropora tenuis* | 0.30 µmol/cm²/h | 0.06 to 0.12 at night in this species, about 0.49 in *A. millepora* ([acropora.md](acropora.md)) | sources differ fourfold; the lowest is far below any other coral here |
 | Carbon the sea cucumber absorbs | 30% | 30% in one study, 9.5% in another ([urchin-and-cucumber.md](urchin-and-cucumber.md)) | the first study also gives the nitrogen we use |
 | Dissolution of the sand | 40 times slower than measured on loose grains | [chemistry.md](chemistry.md) | packed grains under a biofilm; the result hardly depends on it |
 | Decay of fresh waste in the sand | 24 per year | 8 per year for natural sediment ([chemistry.md](chemistry.md)) | fish food is fresher than anything that reaches the sea floor |

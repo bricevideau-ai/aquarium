@@ -180,6 +180,7 @@ mod tests {
                 tip: 0.0,
                 light: 1.0,
                 random: 0.5,
+                leads: false,
             }
         };
         let two = [polyp(-0.11, 0.0), polyp(0.11, 0.0)];

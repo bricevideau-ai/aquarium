@@ -168,6 +168,12 @@ impl ReefController {
         coralvis::colonies(self.sim.view.as_ref())
     }
 
+    /// A stony coral on a flat rock, without a tank (see `coralvis::sample`).
+    #[func]
+    fn build_stony_sample(species: i64, size_m: f32, seed: i64) -> VarDictionary {
+        coralvis::sample(species, size_m, seed)
+    }
+
     /// The large polyp of a stony coral on tubes, from coarse to fine; empty for other species.
     #[func]
     fn build_large_polyps(species: i64) -> VarArray {

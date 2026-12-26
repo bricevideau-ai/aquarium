@@ -53,6 +53,48 @@ const LOOKS: Array = [
 	LargePolypLook.FROGSPAWN,
 	GonioporaLook.LOOK,
 	LargePolypLook.LOBOPHYLLIA,
+	# Acropora: staghorn, tenuis, table, humilis. The fifth entry is the colour of the growing ends and of
+	# the rims of the tubes, with how much of it
+	{
+		"glow": Vector3.ZERO,
+		"forms": [
+			[Color(0.36, 0.44, 0.30), Color(0.52, 0.66, 0.30), Color(0.80, 0.90, 0.80), Vector2(0.7, 0.9), Color(0.50, 0.56, 0.86, 0.85)],
+			[Color(0.30, 0.52, 0.22), Color(0.46, 0.68, 0.26), Color(0.80, 0.95, 0.70), Vector2(1.6, 0.6), Color(0.72, 0.88, 0.52, 0.7)],
+			[Color(0.50, 0.36, 0.20), Color(0.42, 0.30, 0.16), Color(0.86, 0.80, 0.66), Vector2(0.3, 0.3), Color(0.84, 0.82, 0.76, 0.9)],
+			[Color(0.24, 0.32, 0.62), Color(0.36, 0.42, 0.50), Color(0.80, 0.86, 0.96), Vector2(0.2, 1.2), Color(0.62, 0.66, 0.92, 0.8)],
+			# Lime with yellow ends (Minnella's reef)
+			[Color(0.44, 0.52, 0.12), Color(0.56, 0.62, 0.16), Color(0.90, 0.94, 0.56), Vector2(1.0, 0.2), Color(0.86, 0.90, 0.34, 0.8)],
+		],
+	},
+	{
+		"glow": Vector3.ZERO,
+		"forms": [
+			[Color(0.62, 0.42, 0.62), Color(0.50, 0.40, 0.44), Color(0.84, 0.88, 0.76), Vector2(0.4, 0.6), Color(0.70, 0.84, 0.46, 0.8)],
+			[Color(0.26, 0.38, 0.66), Color(0.40, 0.56, 0.40), Color(0.80, 0.90, 0.90), Vector2(0.5, 1.2), Color(0.74, 0.82, 0.92, 0.7)],
+			[Color(0.44, 0.56, 0.24), Color(0.46, 0.60, 0.26), Color(0.84, 0.90, 0.66), Vector2(1.4, 0.4), Color(0.56, 0.50, 0.82, 0.8)],
+			[Color(0.76, 0.56, 0.44), Color(0.54, 0.44, 0.24), Color(0.90, 0.86, 0.72), Vector2(0.4, 0.4), Color(0.94, 0.84, 0.66, 0.7)],
+			# Olive with mint to cream ends (Minnella's reef)
+			[Color(0.42, 0.42, 0.28), Color(0.50, 0.60, 0.44), Color(0.84, 0.92, 0.80), Vector2(0.7, 0.4), Color(0.82, 0.90, 0.72, 0.95)],
+		],
+	},
+	{
+		"glow": Vector3.ZERO,
+		"forms": [
+			[Color(0.52, 0.66, 0.50), Color(0.40, 0.60, 0.42), Color(0.82, 0.92, 0.80), Vector2(1.0, 0.7), Color(0.84, 0.90, 0.76, 0.85)],
+			[Color(0.52, 0.40, 0.24), Color(0.40, 0.30, 0.16), Color(0.86, 0.80, 0.66), Vector2(0.3, 0.3), Color(0.86, 0.80, 0.66, 0.8)],
+			[Color(0.46, 0.34, 0.56), Color(0.42, 0.40, 0.46), Color(0.84, 0.84, 0.94), Vector2(0.3, 0.8), Color(0.74, 0.66, 0.90, 0.8)],
+			[Color(0.34, 0.46, 0.60), Color(0.36, 0.48, 0.46), Color(0.80, 0.90, 0.95), Vector2(0.4, 1.2), Color(0.70, 0.84, 0.92, 0.8)],
+		],
+	},
+	{
+		"glow": Vector3.ZERO,
+		"forms": [
+			[Color(0.34, 0.22, 0.50), Color(0.44, 0.36, 0.50), Color(0.80, 0.80, 0.92), Vector2(0.2, 0.8), Color(0.66, 0.62, 0.86, 0.8)],
+			[Color(0.36, 0.46, 0.58), Color(0.40, 0.48, 0.44), Color(0.82, 0.88, 0.92), Vector2(0.4, 1.0), Color(0.76, 0.84, 0.90, 0.8)],
+			[Color(0.34, 0.54, 0.38), Color(0.38, 0.62, 0.36), Color(0.80, 0.94, 0.76), Vector2(1.2, 0.6), Color(0.74, 0.88, 0.72, 0.8)],
+			[Color(0.54, 0.40, 0.26), Color(0.42, 0.32, 0.18), Color(0.88, 0.80, 0.66), Vector2(0.3, 0.3), Color(0.58, 0.60, 0.88, 0.8)],
+		],
+	},
 	LargePolypLook.WALL_HAMMER,
 	BrainLook.LOOK,
 ]
@@ -102,12 +144,8 @@ func refresh() -> void:
 			mat.set_shader_parameter("anchor", d["anchor"])
 			if kind.has("large"):
 				mat.set_shader_parameter("bare", true)
-			elif not kind.has("flowers"):
-				mat.set_shader_parameter("skin_color", form[0])
-				mat.set_shader_parameter("polyp_color", form[1])
-				mat.set_shader_parameter("point_color", form[2])
-				mat.set_shader_parameter("proteins", form[3])
-				mat.set_shader_parameter("skin_glow", kind["glow"])
+			else:
+				paint(mat, kind, form)
 			mat.set_shader_parameter("symbionts", d["symbionts"])
 			mat.set_shader_parameter("alive", d["alive"])
 			_mats.append(mat)
@@ -128,6 +166,16 @@ func refresh() -> void:
 					heads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					add_child(heads)
 	light(_light_now)
+
+## Colours of a small-polyped coral in colour form `form`.
+static func paint(mat: ShaderMaterial, kind: Dictionary, form: Array) -> void:
+	mat.set_shader_parameter("skin_color", form[0])
+	mat.set_shader_parameter("polyp_color", form[1])
+	mat.set_shader_parameter("point_color", form[2])
+	mat.set_shader_parameter("proteins", form[3])
+	mat.set_shader_parameter("skin_glow", kind["glow"])
+	if form.size() > 4:
+		mat.set_shader_parameter("tip_color", form[4])
 
 func _add_large(d: Dictionary, kind: Dictionary, form: int) -> void:
 	var heads: Array = d.get("heads", [])

@@ -90,32 +90,31 @@ const fn mat(species: MatSpecies, form: u8, at_cm: V3, heads: usize, large: f32)
 
 use MatSpecies::{Discosoma, Rhodactis, Zoanthus};
 use StonySpecies::{
-    Caulastrea, Favites, Frogspawn, Goniopora, Hammer, Lobophyllia, Montipora, Seriatopora,
-    Stylophora, Torch, WallHammer,
+    Caulastrea, Favites, Frogspawn, Goniopora, Hammer, Humilis, Lobophyllia, Montipora,
+    Seriatopora, Staghorn, Stylophora, Tenuis, Torch, WallHammer,
 };
 
 /// Read off the front view, back to front. Where the coral of the real tank is not simulated, the
 /// nearest one that is stands in for it.
 const GARDEN_CORALS: &[Planting] = &[
-    // Upper half: branching small-polyped corals. *Acropora* and the like, by *Stylophora*
-    stout(colony(Stylophora, 4, [21.0, 28.0, 12.0], 14.0, 13.0), 1.8),
-    stout(colony(Stylophora, 5, [33.0, 29.0, 10.0], 13.0, 16.0), 1.3),
-    stout(colony(Stylophora, 6, [75.0, 29.0, 13.0], 13.0, 14.0), 2.0),
-    stout(colony(Stylophora, 1, [92.0, 28.0, 11.0], 12.0, 16.0), 1.3),
-    stout(colony(Stylophora, 5, [44.0, 28.0, 11.0], 15.0, 14.0), 1.3),
-    stout(colony(Stylophora, 1, [101.0, 28.0, 12.0], 9.0, 13.0), 1.3),
-    stout(colony(Stylophora, 7, [60.0, 22.0, 26.0], 11.0, 17.0), 1.25),
-    stout(colony(Stylophora, 7, [53.5, 21.0, 27.5], 12.0, 15.0), 1.25),
-    stout(colony(Stylophora, 7, [46.0, 23.0, 28.0], 13.0, 17.0), 1.25),
+    // Upper half: branching small-polyped corals
+    stout(colony(Humilis, 1, [21.0, 28.0, 12.0], 14.0, 13.0), 1.5),
+    stout(colony(Staghorn, 1, [33.0, 29.0, 10.0], 13.0, 16.0), 1.5),
+    stout(colony(Humilis, 0, [75.0, 29.0, 13.0], 13.0, 14.0), 1.5),
+    stout(colony(Tenuis, 0, [92.0, 28.0, 11.0], 12.0, 16.0), 1.5),
+    stout(colony(Staghorn, 1, [44.0, 28.0, 11.0], 15.0, 14.0), 1.5),
+    stout(colony(Tenuis, 0, [101.0, 28.0, 12.0], 9.0, 13.0), 1.5),
+    stout(colony(Tenuis, 4, [48.5, 22.5, 28.0], 16.0, 24.0), 2.0),
+    stout(colony(Tenuis, 4, [61.0, 21.5, 27.0], 12.0, 17.0), 2.0),
     stout(colony(Seriatopora, 4, [75.0, 21.5, 30.0], 13.0, 15.0), 1.6),
-    stout(colony(Stylophora, 8, [14.0, 23.0, 31.0], 15.0, 21.0), 1.2),
+    stout(colony(Staghorn, 4, [14.0, 23.0, 31.0], 15.0, 21.0), 1.5),
     stout(colony(Seriatopora, 4, [83.0, 21.0, 30.0], 18.0, 22.0), 1.6),
     stout(colony(Seriatopora, 4, [89.5, 20.0, 27.0], 13.0, 14.0), 1.6),
     stout(colony(Seriatopora, 5, [32.0, 27.0, 27.0], 7.0, 8.0), 1.3),
     colony(Montipora, 4, [25.5, 27.5, 26.0], 10.0, 7.0),
-    colony(Stylophora, 6, [100.7, 25.0, 23.0], 5.0, 7.0),
-    colony(Stylophora, 8, [109.0, 24.0, 25.0], 6.0, 8.0),
-    stout(colony(Stylophora, 6, [60.0, 17.0, 27.0], 9.0, 7.0), 1.6),
+    colony(Humilis, 0, [100.7, 25.0, 23.0], 5.0, 7.0),
+    colony(Staghorn, 4, [109.0, 24.0, 25.0], 6.0, 8.0),
+    colony(Humilis, 0, [60.0, 17.0, 27.0], 9.0, 7.0),
     stout(colony(Stylophora, 0, [68.0, 18.0, 32.0], 9.0, 11.0), 1.5),
     colony(Favites, 0, [9.5, 14.0, 29.0], 5.0, 9.0),
     // Lower half: large polyps, one against the other

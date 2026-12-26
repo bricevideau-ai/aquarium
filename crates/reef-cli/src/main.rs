@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use reef_core::coral::StonySpecies;
+use reef_core::coral::{CoralTelemetry, StonySpecies};
 use reef_core::mat_coral::{Form, MatSpecies};
 use reef_core::showcase::{Showcase, SHOWCASES};
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
@@ -558,7 +558,7 @@ fn run_simulation(
 fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     let mut columns = Vec::new();
     let mut add = |name: &str, value: String| columns.push((name.to_string(), value));
-    let [stylophora, hystrix, montipora, tubes @ ..] = &w.corals;
+    let [stylophora, hystrix, montipora, more @ ..] = &w.corals;
     let [xenia, briareum, zoanthus, mushrooms @ .., sarcophyton, lobophytum, sinularia, tree_sinularia] =
         &w.mat_corals;
     add("sim_day", format!("{:.3}", w.thermal.sim_time_s / 86_400.0));
@@ -761,21 +761,8 @@ fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         add(&format!("{name}_condition"), format!("{:.2}", q.condition));
         add(&format!("{name}_eaten_g"), format!("{:.3}", q.eaten_g));
     }
-    for (c, species) in tubes.iter().zip(&StonySpecies::ALL[3..]) {
-        let name = species.traits().name.to_lowercase();
-        add(&name, c.alive.to_string());
-        add(&format!("{name}_height_cm"), format!("{:.2}", c.height_cm));
-        add(&format!("{name}_area_cm2"), format!("{:.1}", c.area_cm2));
-        add(
-            &format!("{name}_skeleton_g"),
-            format!("{:.2}", c.skeleton_g),
-        );
-        add(
-            &format!("{name}_calcification_mg_cm2_d"),
-            format!("{:.3}", c.calcification),
-        );
-        add(&format!("{name}_condition"), format!("{:.3}", c.condition));
-    }
+    let (tubes, acropora) = more.split_at(6);
+    stony_columns(tubes, &StonySpecies::ALL[3..9], &mut add);
     for (q, name) in [
         (sarcophyton, "sarcophyton"),
         (lobophytum, "lobophytum"),
@@ -789,7 +776,30 @@ fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         );
         add(&format!("{name}_condition"), format!("{:.3}", q.condition));
     }
+    stony_columns(acropora, &StonySpecies::ALL[9..], &mut add);
     columns
+}
+
+fn stony_columns(
+    corals: &[CoralTelemetry],
+    species: &[StonySpecies],
+    add: &mut impl FnMut(&str, String),
+) {
+    for (c, species) in corals.iter().zip(species) {
+        let name = species.traits().name.to_lowercase().replace(' ', "_");
+        add(&name, c.alive.to_string());
+        add(&format!("{name}_height_cm"), format!("{:.2}", c.height_cm));
+        add(&format!("{name}_area_cm2"), format!("{:.1}", c.area_cm2));
+        add(
+            &format!("{name}_skeleton_g"),
+            format!("{:.2}", c.skeleton_g),
+        );
+        add(
+            &format!("{name}_calcification_mg_cm2_d"),
+            format!("{:.3}", c.calcification),
+        );
+        add(&format!("{name}_condition"), format!("{:.3}", c.condition));
+    }
 }
 
 /// Independent parts of `reef-cli verify`, so CI can run them as parallel jobs.
