@@ -30,7 +30,9 @@ Each group is a share, from 0 to 1, of what the surfaces hold in a mature tank. 
 | Bacteria left on fresh rock | as on cured rock: nitrifiers at 0.5 and 0.4 of what it can hold | see the next row | assumed |
 | Bacteria that settle from the water, per day, relative to a full stock | 5e-5 near the surface, a third of it 10 cm down | reef sand holds 3.1e9 per cm³ ([Schöttner et al. 2011][scho]) | **estimated** from about 1e6 per ml of water, 1.6 changes of the porewater a day, and a tenth of them caught; only the sand's number is measured |
 | Small animals of the sand | grow 8.4% per day, 0.2% always drift in | the worm *Capitella* multiplies 1.8 times a week in sediment with 0.5% organic matter at 21 °C ([Ramskov & Forbes 2008][rams]) | growth measured in one worm, the rest assumed |
-| What feeds them | waste on and in the sand, and the algae on it; they breathe the water they pump | – | assumed |
+| What feeds them | waste on and in the sand, the algae on it, and the corals' mucus; they breathe the water they pump | – | assumed; no measurement of how much mucus the small animals of the sand eat was found |
+| Corals' mucus that sinks onto the sand | 32% of the carbon they give off; the rest dissolves in the water | 56 to 80% dissolves at once ([Wild et al. 2004][wild], *Acropora*) | measured in one coral, taken for all; spread evenly over the open sand (assumed) |
+| How fast it is used up there | 7% per hour | at least 7% per hour ([Wild et al. 2004][wild]) | measured. Counts as food by how much comes in a day, set against waste, which rots 6.6% a day |
 | Ammonia that rock removes | 74 mg of N per m² a day from water with 0.8 mg/L, less where the water stands still | 0.141 mg/kg/h at 1 mg/L ([Chinese live rock][lrock]), which is 74 mg/m² a day for pieces of 300 g taken as spheres | **fitted**: nitrifiers work 5.5 times faster in rock than in sand. The still water on the rock lets through 2e-6 m/s on average here. Reef rubble in a strong current takes up 1.6e-5 to 1.1e-4 m/s (Thomas & Atkinson 1997, in [this paper][rubb]) |
 
 Algae take up ammonium five times as readily as nitrate (**assumed**; that they prefer it is well known).
@@ -106,3 +108,4 @@ Read, at least the part with the numbers, in December 2026: all that are linked,
 [hova]: https://pmc.ncbi.nlm.nih.gov/articles/PMC124703
 [vliz]: https://www.vliz.be/imisdocs/publications/ocrd/66117.pdf
 [cold]: https://www.mdpi.com/2076-3417/15/17/9610
+[wild]: https://www.nature.com/articles/nature02344

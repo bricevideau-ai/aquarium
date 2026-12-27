@@ -110,7 +110,8 @@ fn keeps_atoms_and_charge(species: MatSpecies) {
 
     let laid = lime(&w) - hard;
     assert_eq!(laid > 0.0, species.traits().lime.is_some());
-    let c = eaten * p.mol_c_per_g as f64 - water[SP_DIC] - water[SP_DOC] - laid;
+    let c =
+        eaten * p.mol_c_per_g as f64 - water[SP_DIC] - water[SP_DOC] - laid - w.ecology.mucus_c_mol;
     assert!((now.c - held.c - c).abs() < 0.01 * held.c, "C {c:.3e}");
     let n = eaten * p.mol_n_per_g as f64 - water[SP_TAN] - water[SP_NO3];
     assert!((now.n - held.n - n).abs() < 0.01 * held.n, "N {n:.3e}");
