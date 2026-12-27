@@ -7,7 +7,7 @@ use reef_core::flow::FlowSolveOptions;
 use reef_core::light::LightSolveOptions;
 use reef_core::mat_coral::MatSpecies;
 use reef_core::world::ReefWorld;
-use reef_kernels::chem::{SP_CA, SP_H2S, SP_MG, SP_NO2, SP_NO3, SP_TA, SP_TAN};
+use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_H2S, SP_MG, SP_NO2, SP_NO3, SP_TA, SP_TAN};
 use reef_kernels::scalar::{solve_scalar_implicit_3d, MIN_FLUID_FRAC};
 use reef_procgen::arrange::Arrangement;
 
@@ -316,4 +316,26 @@ fn alkalinity_follows_the_charge_of_what_the_tank_takes_up_and_gives_back() {
         drift * 1e3,
         fed_n * 1e3
     );
+}
+
+/// The part of the corals' mucus that sinks feeds the small animals of the sand, and ends up in the
+/// porewater to the last atom.
+#[test]
+fn mucus_on_the_sand_feeds_its_small_animals_and_dissolves() {
+    let run = |mucus: f64| {
+        let mut w = fast_world();
+        w.set_daily_feed_grams(0.0);
+        w.ecology.infauna_density.fill(0.1);
+        w.ecology.mucus_c_mol = mucus;
+        w.step_seconds(3600.0);
+        w
+    };
+    let (without, with) = (run(0.0), run(0.05));
+    let gone = 0.05 - with.ecology.mucus_c_mol;
+    assert!((gone / 0.05 - 0.068).abs() < 0.002, "{gone} mol in an hour");
+    let carbon = |w: &ReefWorld| w.total_species_mol(SP_DOC) + w.total_species_mol(SP_DIC);
+    let found = carbon(&with) - carbon(&without);
+    assert!((found - gone).abs() < 0.03 * gone, "{found} of {gone} mol");
+    let worms = |w: &ReefWorld| w.ecology.infauna_density.iter().sum::<f32>();
+    assert!(worms(&with) > worms(&without));
 }

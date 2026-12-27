@@ -100,7 +100,8 @@ fn a_coral_keeps_atoms_and_charge() {
     let p = w.ecology.detritus_params;
     assert!(laid > 0.0 && eaten > 0.0);
 
-    let c = eaten * p.mol_c_per_g as f64 - water[SP_DIC] - laid - water[SP_DOC];
+    let c =
+        eaten * p.mol_c_per_g as f64 - water[SP_DIC] - laid - water[SP_DOC] - w.ecology.mucus_c_mol;
     assert!((now.c - held.c - c).abs() < 0.01 * held.c, "C {c:.3e}");
     let n = eaten * p.mol_n_per_g as f64 - water[SP_TAN] - water[SP_NO3];
     assert!((now.n - held.n - n).abs() < 0.01 * held.n, "N {n:.3e}");

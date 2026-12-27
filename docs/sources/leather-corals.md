@@ -51,7 +51,7 @@ A leather coral wider than a few centimetres turns the water, as [stony corals](
 
 - **Rates per area** for *Lobophytum* and *Sinularia flexibilis*. The mean growth of the *Sinularia* on the reef, 0.5 cm of radius a year, is that of low, spreading species; no width against time was found for *S. flexibilis*.
 - **How much needles and flesh weigh** under a cm² of living crown.
-- **How much sugar and mucus they leak.** What the algae make beyond breath and growth goes into the water as dissolved organic carbon, as with all corals here. Bacteria in the sand live on it, use up nitrate, and then make sulfide. No measured release was looked for.
+- **How much sugar and mucus they leak.** What the algae make beyond breath and growth leaves as mucus, as with all corals here: two thirds dissolve in the water, the rest sinks onto the sand and feeds its small animals ([cycling.md](cycling.md)). Six stony corals of the Red Sea gave off 0.3 to 6.5 mg of solid carbon per m² of coral an hour ([Naumann et al. 2010](https://doi.org/10.1007/s00338-010-0612-7), abstract). Bacteria in the sand live on it, use up nitrate, and then make sulfide. No measured release was looked for.
 - Not modelled: the toxins that leather corals give off and that harm stony corals nearby ("chemical warfare"), breaking of large caps in a storm, overgrowing neighbours, spawning, and being eaten by egg cowries and slugs.
 
 ## References

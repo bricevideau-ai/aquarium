@@ -2042,8 +2042,9 @@ impl CoralState {
             c.tissue.add(out.scaled(-1.0));
             gain.add(out.scaled(-1.0));
             self.gained.add(gain);
+            let dissolved_c = tank.ecology.shed_mucus(out.c);
             let mut add = |sp: usize, v: f64| flux[sp * nb + home] += v as f32;
-            add(SP_DOC, out.c);
+            add(SP_DOC, dissolved_c);
             add(SP_TAN, out.n);
             add(SP_PO4, out.p);
             add(SP_TA, out.n - out.p);

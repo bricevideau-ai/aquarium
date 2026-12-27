@@ -29,7 +29,8 @@ const DISPERSIVITY_ACROSS: f32 = 0.084;
 const TURBULENT_MIXING_DEPTH_M: f32 = 0.018;
 /// Decay of fresh detritus in the sand (1/s at 25.5 C): 8 per year in Long Island Sound sediment
 /// for the most labile fraction (Westrich & Berner 1984), ~3x faster for uneaten food.
-const K_LABILE_PER_S: f32 = 24.0 / (365.0 * 86_400.0);
+const K_LABILE_PER_S: f32 = WASTE_DECAY_PER_DAY / 86_400.0;
+pub(crate) const WASTE_DECAY_PER_DAY: f32 = 24.0 / 365.0;
 /// Decay of the old organic matter that comes with live sand: 0.94 per year (same source).
 const K_AGED_PER_S: f32 = 0.94 / (365.0 * 86_400.0);
 /// Carbon of fresh detritus that rots slowly instead, once the rest of it is gone: 0.16 of dead plankton

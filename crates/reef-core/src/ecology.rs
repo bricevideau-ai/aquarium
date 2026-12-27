@@ -19,7 +19,7 @@ use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
 use crate::matter::{nh3_harm_per_day, Cnp, NH3_LC50_INVERTEBRATE};
-use crate::percolation::SandBedChemState;
+use crate::percolation::{SandBedChemState, WASTE_DECAY_PER_DAY};
 use crate::rockwork::Moves;
 use crate::snail_life::{
     meal_at, Day, SnailLife, Water, ALGAE_G_M2, FEEDING_HOUR, N_SNAILS, STARVED, WEAK,
@@ -56,6 +56,12 @@ const INFAUNA_DRIFTING: f32 = 0.002;
 const WORM_PUMPING_M_PER_DAY: f32 = 0.13;
 const WORM_PUMPING_DEPTH_M: f32 = 0.05;
 
+/// Part of the corals' mucus that stays solid and sinks: 56 to 80% of it dissolves at once (Wild et
+/// al. 2004).
+const SOLID_MUCUS_SHARE: f64 = 0.32;
+/// What is used up of the mucus on the sand (per day): at least 7% per hour (Wild et al. 2004).
+const MUCUS_DECAY_PER_DAY: f32 = 1.68;
+
 /// Fraction of the detritus lying on rock that falls off per day and ends up in the sand below,
 /// shaken loose by the flow and by grazers. An assumption: no measurement was found.
 const ROCK_SHED_PER_DAY: f32 = 0.05;
@@ -75,16 +81,25 @@ pub(crate) fn bury_detritus_in_sand(
     if grams <= 0.0 || n_layers < 2 || ix >= nx || iz >= nz {
         return;
     }
-    let dy = (bed.sand_mean_depth_m / sand.dims.n_sand_layers as f32).max(0.003);
-    let top_k = n_layers - 1;
-    let col = sand.landing[idx_2d(ix, iz, nx)];
-    let cell = |k: usize| idx_sand(col % nx, k, col / nx, nx, nz);
-    let layers: Vec<usize> = (1..n_layers).filter(|&k| !sand.rock[cell(k)]).collect();
-    let weight = |k: usize| (-(((top_k - k) as f32 + 0.5) * dy) / BURIAL_DEPTH_M).exp();
-    let w_sum: f32 = layers.iter().map(|&k| weight(k)).sum();
-    for k in layers {
-        sand.buried_detritus_g[cell(k)] += grams * weight(k) / w_sum;
+    for (cell, share) in burial_shares(sand, bed, idx_2d(ix, iz, nx)) {
+        sand.buried_detritus_g[cell] += grams * share;
     }
+}
+
+/// The sand cells that waste falling on column `col` gets into, and the share of each.
+fn burial_shares(sand: &SandBedChemState, bed: &JaubertBedConfig, col: usize) -> Vec<(usize, f32)> {
+    let cols = sand.dims.columns();
+    let n_layers = sand.dims.total_layers();
+    let dy = (bed.sand_mean_depth_m / sand.dims.n_sand_layers as f32).max(0.003);
+    let col = sand.landing[col];
+    let weight = |k: usize| (-(((n_layers - 1 - k) as f32 + 0.5) * dy) / BURIAL_DEPTH_M).exp();
+    let mut shares: Vec<_> = (1..n_layers)
+        .map(|k| (k * cols + col, weight(k)))
+        .filter(|&(cell, _)| !sand.rock[cell])
+        .collect();
+    let all: f32 = shares.iter().map(|&(_, w)| w).sum();
+    shares.iter_mut().for_each(|(_, w)| *w /= all);
+    shares
 }
 
 /// Discrete clean-up crew snail species navigating the 2D `SurfacePatchGraph`.
@@ -185,6 +200,9 @@ pub struct EcologyState {
     /// Hair algae (`g/m^2` dry) per patch, see [`crate::hair_algae`]. Saved on its own.
     #[serde(skip)]
     pub hair_g_m2: Vec<f32>,
+    /// Solid mucus of the corals lying on the open sand, evenly (`mol C`). Saved on its own.
+    #[serde(skip)]
+    pub mucus_c_mol: f64,
     /// Optical shading index on underlying CCA (`0.20 * Diatom + 0.85 * Turf + 0.85 * Cyano`).
     /// Thin translucent diatom films barely shade CCA, whereas thick turf & cyano mats smother it.
     pub cca_shade_index: Vec<f32>,
@@ -238,6 +256,14 @@ pub(crate) fn water_l(baked: &BakedAquascape, flow: &FlowFieldCache) -> f32 {
 }
 
 impl EcologyState {
+    /// Corals give off mucus of `c` (`mol C`): what stays solid sinks onto the sand, the rest, which
+    /// is returned, dissolves in the water.
+    pub(crate) fn shed_mucus(&mut self, c: f64) -> f64 {
+        let solid = SOLID_MUCUS_SHARE * c;
+        self.mucus_c_mol += solid;
+        c - solid
+    }
+
     /// The rocks were moved: what grows on them goes along, snails keep their footing. `fresh`: the
     /// state of a new tank with this rock.
     pub(crate) fn rearranged(&mut self, fresh: Self, moves: &Moves) {
@@ -367,6 +393,7 @@ impl EcologyState {
             algae_cover,
             algae_total,
             hair_g_m2: vec![0.0_f32; n],
+            mucus_c_mol: 0.0,
             cca_shade_index: vec![0.0_f32; n],
             pods_density,
             infauna_density,
@@ -1716,6 +1743,18 @@ impl EcologyState {
         let top_k = n_layers - 1;
         let sub_k = n_layers.saturating_sub(3);
 
+        // Mucus on the sand turns into dissolved matter within a day. The small animals eat it as it
+        // comes, so it counts as the store of waste that would yield as much food a day.
+        let open_sand: f32 = baked.sand_open_fraction.iter().filter(|&&o| o > 0.05).sum();
+        let mucus_c = if open_sand > 0.0 {
+            self.mucus_c_mol * (1.0 - (-MUCUS_DECAY_PER_DAY * dt_days).exp()) as f64
+        } else {
+            0.0
+        };
+        self.mucus_c_mol -= mucus_c;
+        let mucus_c = mucus_c as f32 / open_sand.max(1e-6);
+        let as_waste_g = 1.0 / (dp.mol_c_per_g * dt_days * WASTE_DECAY_PER_DAY);
+
         for iz in 0..self.nz {
             for ix in 0..self.nx {
                 let col = idx_2d(ix, iz, self.nx);
@@ -1741,7 +1780,12 @@ impl EcologyState {
                     let buried: f32 = (1..n_layers)
                         .map(|k| sand_chem.buried_detritus_g[idx_sand(ix, k, iz, self.nx, self.nz)])
                         .sum();
-                    let food = food + buried / area;
+                    let mucus_c = mucus_c * open;
+                    for (cell, share) in burial_shares(sand_chem, bed, col) {
+                        let water = sand_chem.layer_pore_volume(bed, 1);
+                        sand_chem.conc[SP_DOC * n_sand + cell] += mucus_c * share / water;
+                    }
+                    let food = food + (buried + mucus_c * as_waste_g) / area;
                     // Meiofauna thrive in well-oxygenated coarse sand with organic food; die back if H2S rises!
                     let f_o2 = (o2_mg_l / (1.4 + o2_mg_l)).clamp(0.0, 1.0);
                     let f_tox = 1.0 / (1.0 + (h2s_mg_l / 0.25).powi(2));
