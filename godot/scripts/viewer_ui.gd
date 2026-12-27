@@ -56,6 +56,7 @@ var pumps_toggle := UiKit.check("Set each pump", false,
 var wavebox_toggle := UiKit.check("Wave box", false,
 	"A pump rocking the water at the tank's sloshing period (~1 s)")
 var scrape_spin := UiKit.number(365.0, 1.0, "days")
+var skimmer_spin := UiKit.number(5000.0, 50.0, "L/h")
 var clean_glass_toggle := UiKit.check("Keep all glass clean", false,
 	"No coralline on the back glass at all")
 var hold_midday_toggle := UiKit.check("Hold midday", false,
@@ -272,6 +273,8 @@ func _add_care() -> void:
 	page.add_child(UiKit.row(["Take turns, each for", turns_spin],
 		"The pumps run one after the other instead of together, so that the current\nkeeps changing direction and long tentacles swing. The tank keeps its flow. 0: all run all the time."))
 	page.add_child(pumps_toggle)
+	page.add_child(UiKit.row(["Skimmer", skimmer_spin],
+		"Water drawn through a protein skimmer, 0 for none. Its foam carries off drifting waste and\ndissolved organics before they rot, and it airs the water."))
 	page.add_child(wavebox_toggle)
 	page.add_child(UiKit.heading("Glass"))
 	page.add_child(UiKit.row(["Scrape the back every", scrape_spin],

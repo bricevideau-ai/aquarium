@@ -437,6 +437,9 @@ pub struct TankConfig {
     /// Keep the water at given values instead of letting it drift.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_water: Option<HeldWater>,
+    /// Protein skimmer, if there is one (see [`crate::skimmer`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skimmer: Option<crate::skimmer::SkimmerConfig>,
     /// Name of the tank in [`crate::showcase::SHOWCASES`] this one was laid out as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub showcase: Option<String>,
@@ -479,6 +482,7 @@ impl Default for TankConfig {
             corals: Default::default(),
             mat_corals: Default::default(),
             held_water: None,
+            skimmer: None,
             showcase: None,
         }
     }

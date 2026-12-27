@@ -199,6 +199,12 @@ impl ReefController {
         self.sim.tweak(Tweak::BackGlassCleaned(clean_all));
     }
 
+    /// Water through the protein skimmer (L/h), 0 for none.
+    #[func]
+    fn set_skimmer_lph(&mut self, lph: f32) {
+        self.sim.tweak(Tweak::SkimmerLph(lph));
+    }
+
     /// Scrape the back glass every so many days (0 = never).
     #[func]
     fn set_scrape_back_glass_days(&mut self, days: f32) {
@@ -392,6 +398,7 @@ impl ReefController {
         d.set("feed_g_per_day", cfg.feeding.daily_feed_grams);
         d.set("nori_g_per_day", cfg.feeding.nori_g_per_day);
         d.set("scrape_back_glass_days", cfg.scrape_back_glass_days);
+        d.set("skimmer_lph", cfg.skimmer.map_or(0.0, |s| s.flow_lph));
         d.set("stock", &self.stock_counts());
         let named = |s: &reef_core::showcase::Showcase| Some(s.arg) == cfg.showcase.as_deref();
         let showcase = SHOWCASES.iter().position(named);

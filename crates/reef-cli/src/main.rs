@@ -186,6 +186,9 @@ struct StockArgs {
     /// Scrape the back glass clean every so many days (0 = never); with `--resume`, left as it is unless given.
     #[arg(long)]
     scrape_glass: Option<f32>,
+    /// Protein skimmer: water drawn through it (L/h, 0 = none); with `--resume`, left as it is unless given.
+    #[arg(long, value_name = "LPH")]
+    skimmer: Option<f32>,
     /// Lamp: reef-led (the usual one), sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red light in µmol/s; with `--resume`, left as it is unless given.
     #[arg(long, value_parser = lamp_from_text, value_name = "LAMP")]
     lamp: Option<[f32; 5]>,
@@ -312,6 +315,9 @@ fn run_simulation(
     }
     if let Some(days) = stock.scrape_glass {
         world.config.scrape_back_glass_days = days.max(0.0);
+    }
+    if let Some(lph) = stock.skimmer {
+        reef_core::worker::Tweak::SkimmerLph(lph).apply(&mut world);
     }
     if let Some(flux) = stock.lamp {
         world.set_lamp_spectrum(flux);
