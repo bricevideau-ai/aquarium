@@ -24,6 +24,8 @@ A reef tank of 660 L fed 0.87 g a day gave 8.5 g of dry skimmate in a week, 2.4 
 
 So it takes out somewhat more than the real one did. The real tank was full of corals and other animals that eat what drifts by, the model's was not. Three times the flow hardly changes it.
 
+A Berlin tank, with 2 cm of 3.5 mm sand and no plenum, otherwise the same: nitrate reaches 21 mg/L on day 45 without a skimmer and 16 mg/L with one of 300 L/h, still rising in both. It has one rock, no corals and no water changes. The rock hardly takes up nitrate in the model; live rock in a four-day test did not measurably either ([Chinese live rock](https://castjournals.cast.org.cn/joweb/aos/EN/PDF/10.1007/s13131-017-1092-1)).
+
 Not modelled: the shells of diatoms and the lime that made up over half of the real skimmate, trace metals, bacteria in the foam, wet or dry skimming, and foam that collapses after feeding.
 
 [perf]: https://reefs.com/?p=209134

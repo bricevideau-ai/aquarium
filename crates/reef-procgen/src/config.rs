@@ -53,6 +53,11 @@ impl JaubertBedConfig {
         self.plenum_height_m >= 0.005
     }
 
+    /// Height of each of the `layers` that the sand is worked out in (m).
+    pub fn layer_m(&self, layers: u32) -> f32 {
+        self.sand_mean_depth_m / layers as f32
+    }
+
     /// Height above the plenum from which rock is meshed: what lies deeper is well under the sand (m).
     pub fn buried_m(&self) -> f32 {
         0.05_f32.min(0.6 * self.sand_mean_depth_m)
