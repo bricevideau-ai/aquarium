@@ -121,6 +121,15 @@ fn is_covered(baked: &BakedAquascape, col: usize) -> bool {
     baked.sand_open_fraction[col] <= 0.05
 }
 
+/// The columns that share a side with column `i`.
+fn columns_beside(i: usize, nx: usize, cols: usize) -> impl Iterator<Item = usize> {
+    let x = i % nx;
+    let left = (x > 0).then(|| i - 1);
+    let right = (x + 1 < nx).then_some(i + 1);
+    let down = (i + nx < cols).then_some(i + nx);
+    [left, right, i.checked_sub(nx), down].into_iter().flatten()
+}
+
 /// How high sand poured around the rocks comes to lie under them (m), infinite where nothing holds it
 /// back: in the open, and under rocks that were laid on the sand.
 fn poured_height(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<f32> {
@@ -129,12 +138,7 @@ fn poured_height(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<f32> {
     let cols = baked.rock_in_bed_2d.len();
     let top = bed.plenum_height_m + bed.sand_mean_depth_m;
     let floor = bed.plenum_height_m + 0.5 * bed.sand_mean_depth_m / SAND_LAYERS as f32;
-    let beside = |i: usize| {
-        let left = (i % nx > 0).then(|| i - 1);
-        let right = (i % nx + 1 < nx).then_some(i + 1);
-        let down = (i + nx < cols).then_some(i + nx);
-        [left, right, i.checked_sub(nx), down].into_iter().flatten()
-    };
+    let beside = |i: usize| columns_beside(i, nx, cols);
     let mut height = vec![f32::INFINITY; cols];
     let mut seen = vec![false; cols];
     for start in 0..cols {
@@ -182,13 +186,7 @@ fn poured_height(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<f32> {
 fn landing_columns(dims: SandDims25D, open_fraction: &[f32]) -> Vec<usize> {
     let (nx, cols) = (dims.nx as usize, dims.columns());
     let closed: Vec<bool> = open_fraction.iter().map(|&open| open < 0.5).collect();
-    let beside = |i: usize| {
-        let x = i % nx;
-        let left = (x > 0).then(|| i - 1);
-        let right = (x + 1 < nx).then_some(i + 1);
-        let down = (i + nx < cols).then_some(i + nx);
-        [left, right, i.checked_sub(nx), down].into_iter().flatten()
-    };
+    let beside = |i: usize| columns_beside(i, nx, cols);
     // The largest stretch of sand
     let mut seen = closed;
     let mut sand: Vec<usize> = Vec::new();

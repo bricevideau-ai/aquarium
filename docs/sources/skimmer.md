@@ -18,11 +18,11 @@ A reef tank of 660 L fed 0.87 g a day gave 8.5 g of dry skimmate in a week, 2.4 
 
 | Skimmer | Taken out, of the food's weight | Nitrate gained per day, days 20 to 30 |
 | --- | --- | --- |
-| none | 0 | 0.41 mg/L |
-| 300 L/h | 51 to 53% as waste, 1 to 3% of its carbon dissolved | 0.30 mg/L |
-| 1000 L/h | 56 to 61%, 1 to 3% | 0.27 mg/L |
+| none | 0 | 0.34 mg/L |
+| 300 L/h | 30 to 41% as waste, 1 to 3% of its carbon dissolved | 0.22 mg/L |
+| 1000 L/h | 32 to 40%, 1 to 3% | 0.25 mg/L |
 
-So it takes out somewhat more than the real one did. The real tank was full of corals and other animals that eat what drifts by, the model's was not. Three times the flow hardly changes it.
+So it takes out about as much as the real one did. The real tank was full of corals and other animals that eat what drifts by, the model's was not. Three times the flow hardly changes it.
 
 With water changes and dosing: [water-care.md](water-care.md).
 
