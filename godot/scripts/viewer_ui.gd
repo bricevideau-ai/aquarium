@@ -60,7 +60,7 @@ var change_spin := UiKit.number(100.0, 5.0, "%")
 var change_days_spin := UiKit.number(60.0, 1.0, "days")
 var salt_spin := UiKit.number(14.0, 0.5, "dKH")
 var lime_spin := UiKit.number(100.0, 5.0, "%")
-var two_part_spin := UiKit.number(10.0, 0.1, "dKH/day")
+var two_part_spin := UiKit.number(10.0, 0.1, "dKH")
 var refugium_spin := UiKit.number(5000.0, 50.0, "L/h")
 ## Length, depth and height of the water
 var refugium_size: Array[SpinBox] = [UiKit.number(120.0, 1.0, "cm"), UiKit.number(60.0, 1.0, "cm"), UiKit.number(60.0, 1.0, "cm")]
@@ -294,7 +294,7 @@ func _add_care() -> void:
 		"Alkalinity of the new water: 7 as on a reef, 11 to 13 for enriched salts, which also hold more calcium"))
 	page.add_child(UiKit.row(["Limewater", lime_spin],
 		"How much of the evaporated water is topped up with limewater. It brings alkalinity and calcium, and raises the pH"))
-	page.add_child(UiKit.row(["Two-part doser", two_part_spin],
+	page.add_child(UiKit.row(["Two-part doser, per day", two_part_spin],
 		"Alkalinity dosed each day, with the calcium that corals use up along with it"))
 	page.add_child(UiKit.row(["Skimmer", skimmer_spin],
 		"Water drawn through a protein skimmer, 0 for none. Its foam carries off drifting waste and\ndissolved organics before they rot, and it airs the water."))

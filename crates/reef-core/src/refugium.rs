@@ -27,7 +27,7 @@ pub struct RefugiumConfig {
 }
 
 impl Default for RefugiumConfig {
-    /// 27 L with a little sand, a rock and *Sargassum*, lit while the main tank is dark.
+    /// About 30 L with a little sand, a rock and *Sargassum*, lit while the main tank is dark.
     fn default() -> Self {
         let mut tank = TankConfig::default();
         tank.dimensions.length_x = 0.40;
@@ -273,7 +273,7 @@ impl ReefWorld {
         // Water that changes places, as if all at once (m^3)
         let swapped = (1.0 - (-passed_m3 * per_m3).exp()) / per_m3;
         let (a, b) = (&mut *self, &mut r.world);
-        for sp in 0..N_SPECIES {
+        for (sp, taken) in r.taken_mol.iter_mut().enumerate() {
             let (held, holds) = (
                 a.bulk_chem.open_water(&a.flow, sp).1,
                 b.bulk_chem.open_water(&b.flow, sp).1,
@@ -283,7 +283,7 @@ impl ReefWorld {
             b.bulk_chem.scale_open_water(sp, 1.0 - swapped / there);
             a.bulk_chem.add(sp, back / here);
             b.bulk_chem.add(sp, out / there);
-            r.taken_mol[sp] += out - back;
+            *taken += out - back;
         }
 
         // What drifts in the water, its silicate and its heat

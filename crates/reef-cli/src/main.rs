@@ -202,7 +202,7 @@ struct StockArgs {
     /// Alkalinity (dKH) dosed per day, with its calcium; with `--resume`, left as it is unless given.
     #[arg(long, value_name = "DKH")]
     two_part: Option<f32>,
-    /// Refugium: a second tank of 27 L with *Sargassum*, lit at night, through which this much water runs (L/h, 0 = none); with `--resume`, left as it is unless given.
+    /// Refugium: a second tank of about 30 L with *Sargassum*, lit at night, through which this much water runs (L/h, 0 = none); with `--resume`, left as it is unless given.
     #[arg(long, value_name = "LPH")]
     refugium: Option<f32>,
     /// Protein skimmer: water drawn through it (L/h, 0 = none); with `--resume`, left as it is unless given.
