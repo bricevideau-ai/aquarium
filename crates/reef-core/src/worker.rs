@@ -32,6 +32,7 @@ use crate::light::LightSolveOptions;
 use crate::mat_coral::MatCoralConfig;
 use crate::planting::CoralId;
 use crate::pumps::PumpConfig;
+use crate::refugium::RefugiumConfig;
 use crate::rockwork::Rider;
 use crate::shrimp::Shrimp;
 use crate::snapshot::{load_checkpoint, save_checkpoint};
@@ -152,6 +153,18 @@ pub enum Job {
         flow_opts: FlowSolveOptions,
         light_opts: LightSolveOptions,
     },
+    /// Add a refugium of this size (length, height of the water, depth in m) with so much water running
+    /// through it (L/h), or change that flow if there is one. 0 takes the refugium out.
+    Refugium {
+        size_m: [f32; 3],
+        flow_lph: f32,
+        /// Lit while the main tank is dark, instead of at the same time.
+        opposite: bool,
+        flow_opts: FlowSolveOptions,
+        light_opts: LightSolveOptions,
+    },
+    /// Put the other tank in front ([`ReefWorld::switch_tanks`]).
+    SwitchTanks,
     Save(PathBuf),
     Load(PathBuf),
 }
@@ -167,6 +180,9 @@ pub enum JobKind {
     /// again, in the background.
     FlowFollowed,
     Rearranged,
+    /// The refugium was added, taken out or given another flow.
+    RefugiumSet,
+    TanksSwitched,
     Saved,
     Loaded,
 }
@@ -446,10 +462,16 @@ fn run_job(
         } => {
             cancel.store(false, Ordering::SeqCst);
             result.kind = JobKind::Built;
-            let mut w = ReefWorld::build(*config, flow_opts, light_opts);
-            w.start_hour_of_day = start_hour_of_day;
-            w.plant_riders(&riders);
-            *world = Some(w);
+            match world.as_mut().filter(|w| w.is_refugium()) {
+                Some(w) => w.rebuild(*config, flow_opts, light_opts),
+                None => {
+                    let w = world.insert(ReefWorld::build(*config, flow_opts, light_opts));
+                    w.start_hour_of_day = start_hour_of_day;
+                }
+            }
+            if let Some(w) = world {
+                w.plant_riders(&riders);
+            }
         }
         Job::Load(path) => {
             cancel.store(false, Ordering::SeqCst);
@@ -461,9 +483,17 @@ fn run_job(
         }
         Job::Save(path) => {
             result.kind = JobKind::Saved;
-            match world.as_ref() {
+            match world.as_mut() {
                 Some(w) => {
-                    if let Err(e) = save_checkpoint(w, &path) {
+                    let refugium = w.is_refugium();
+                    if refugium {
+                        w.switch_tanks();
+                    }
+                    let saved = save_checkpoint(w, &path);
+                    if refugium {
+                        w.switch_tanks();
+                    }
+                    if let Err(e) = saved {
                         result.error = Some(format!("Could not save {}: {e}", path.display()));
                     }
                 }
@@ -505,6 +535,42 @@ fn run_job(
             result.kind = JobKind::FlowUpdated;
             match world.as_mut() {
                 Some(w) => w.set_pumps(pumps, flow_opts),
+                None => result.error = no_tank(),
+            }
+        }
+        Job::Refugium {
+            size_m,
+            flow_lph,
+            opposite,
+            flow_opts,
+            light_opts,
+        } => {
+            result.kind = JobKind::RefugiumSet;
+            match world.as_mut() {
+                Some(w) if flow_lph <= 0.0 => {
+                    if w.is_refugium() {
+                        w.switch_tanks();
+                    }
+                    w.set_refugium(None, flow_opts, light_opts);
+                }
+                Some(w) if w.refugium.is_some() => w.set_refugium_flow(flow_lph, flow_opts),
+                Some(w) => {
+                    let mut refugium = RefugiumConfig::sized(size_m, flow_lph);
+                    let main = &w.config.light.photoperiod;
+                    if opposite {
+                        refugium.light_opposite(main);
+                    } else {
+                        refugium.tank.light.photoperiod = *main;
+                    }
+                    w.set_refugium(Some(refugium), flow_opts, light_opts);
+                }
+                None => result.error = no_tank(),
+            }
+        }
+        Job::SwitchTanks => {
+            result.kind = JobKind::TanksSwitched;
+            match world.as_mut() {
+                Some(w) => w.switch_tanks(),
                 None => result.error = no_tank(),
             }
         }
@@ -648,7 +714,11 @@ impl SimSession {
         }
         if r.telemetry.is_some() {
             self.last_telemetry = r.telemetry;
-        } else if matches!(r.kind, JobKind::Built | JobKind::Loaded) && r.error.is_none() {
+        } else if matches!(
+            r.kind,
+            JobKind::Built | JobKind::Loaded | JobKind::TanksSwitched | JobKind::RefugiumSet
+        ) && r.error.is_none()
+        {
             self.last_telemetry = None;
         }
         Some(SessionEvent {

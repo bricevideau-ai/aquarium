@@ -112,6 +112,9 @@ fn invalid(msg: impl Into<String>) -> io::Error {
 
 /// Serialize the full simulation state of `world` into `.reef` bytes.
 pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
+    if world.is_refugium() {
+        return Err(invalid("the refugium is in the place of the main tank"));
+    }
     let config_json =
         serde_json::to_string(&world.config).map_err(|e| invalid(format!("encode config: {e}")))?;
     let ck = CheckpointRef {
@@ -350,6 +353,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
             flow_lph,
             world: checkpoint_from_bytes(&bytes)?,
             taken_mol: [0.0; N_SPECIES],
+            main: false,
         })),
         None => None,
     };

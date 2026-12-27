@@ -9,6 +9,7 @@ use std::time::Instant;
 use clap::{Parser, Subcommand, ValueEnum};
 use reef_core::coral::{CoralTelemetry, StonySpecies};
 use reef_core::mat_coral::{Form, MatSpecies};
+use reef_core::refugium::RefugiumConfig;
 use reef_core::showcase::{Showcase, SHOWCASES};
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
 use reef_core::stock::STOCK;
@@ -201,6 +202,9 @@ struct StockArgs {
     /// Alkalinity (dKH) dosed per day, with its calcium; with `--resume`, left as it is unless given.
     #[arg(long, value_name = "DKH")]
     two_part: Option<f32>,
+    /// Refugium: a second tank of 27 L with *Sargassum*, lit at night, through which this much water runs (L/h, 0 = none); with `--resume`, left as it is unless given.
+    #[arg(long, value_name = "LPH")]
+    refugium: Option<f32>,
     /// Protein skimmer: water drawn through it (L/h, 0 = none); with `--resume`, left as it is unless given.
     #[arg(long, value_name = "LPH")]
     skimmer: Option<f32>,
@@ -351,6 +355,19 @@ fn run_simulation(
     }
     if let Some(lph) = stock.skimmer {
         reef_core::worker::Tweak::SkimmerLph(lph).apply(&mut world);
+    }
+    if let Some(lph) = stock.refugium {
+        let (flow, light) = (FlowSolveOptions::default(), LightSolveOptions::default());
+        if lph > 0.0 && world.refugium.is_some() {
+            world.set_refugium_flow(lph, flow);
+        } else {
+            let mut refugium = RefugiumConfig {
+                flow_lph: lph,
+                ..Default::default()
+            };
+            refugium.light_opposite(&world.config.light.photoperiod);
+            world.set_refugium((lph > 0.0).then_some(refugium), flow, light);
+        }
     }
     if let Some(flux) = stock.lamp {
         world.set_lamp_spectrum(flux);
@@ -601,7 +618,7 @@ fn run_simulation(
         }
     }
 
-    let toml_str = toml::to_string_pretty(&world.config).expect("serialize tank.toml");
+    let toml_str = toml::to_string_pretty(&world.whole_config()).expect("serialize tank.toml");
     fs::write(out.join("tank.toml"), toml_str).expect("write tank.toml");
     save_checkpoint(&world, out.join("state.reef")).expect("save state.reef");
     export_vtk_bundle(&world, &out).expect("export VTK XML bundle");

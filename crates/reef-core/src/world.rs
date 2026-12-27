@@ -272,7 +272,10 @@ impl ReefWorld {
     /// and 3D Jaubert Darcy percolation fields, preserving simulation time, temperature,
     /// porewater/bulk chemistry, and coralline algae state seamlessly.
     pub fn set_pumps(&mut self, pumps: Vec<PumpConfig>, flow_opts: FlowSolveOptions) {
-        self.config.pumps = pumps;
+        self.config.pumps = match &self.refugium {
+            Some(r) => crate::refugium::with_pipe(&self.config, pumps, r.flow_lph),
+            None => pumps,
+        };
         self.upkeep.opts = flow_opts;
         self.upkeep.job = None;
         let shape = self.shape_now();
@@ -702,6 +705,13 @@ impl ReefWorld {
 
     /// Advance decoupled slow simulation (thermal, Jaubert percolation/chemistry, CCA, and Phase 3 ecology).
     pub fn step_seconds(&mut self, dt_s: f32) -> WorldTelemetry {
+        // Which tank is in front makes no difference to what happens
+        if self.is_refugium() {
+            self.switch_tanks();
+            self.step_seconds(dt_s);
+            self.switch_tanks();
+            return self.telemetry();
+        }
         // 0. A flow around the corals and the sand as they are now
         if matches!(&self.upkeep.job, Some(j) if j.due_s <= self.sim_time_s) {
             self.take_solved_flow();

@@ -87,3 +87,19 @@ fn the_refugium_is_lit_while_the_tank_is_dark() {
         assert!((other.intensity_at_hour(hour) - later).abs() < 1e-5);
     }
 }
+
+#[test]
+fn it_does_not_matter_which_tank_is_in_front() {
+    let mut w = tank(100.0);
+    let mut other = w.clone();
+    other.switch_tanks();
+    assert!(other.is_refugium() && !w.is_refugium());
+    assert_eq!(other.config.dimensions.length_x, 0.40);
+    assert!(reef_core::snapshot::checkpoint_to_bytes(&other).is_err());
+    w.step_days(0.1);
+    other.step_days(0.1);
+    other.switch_tanks();
+    for sp in [SP_NO3, SP_DOC] {
+        assert_eq!(w.total_species_mol(sp), other.total_species_mol(sp));
+    }
+}

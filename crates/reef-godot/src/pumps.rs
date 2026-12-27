@@ -1,7 +1,7 @@
 //! Bridge for the pumps (`reef_core::pumps`). A script holds them as an array with a dictionary for
 //! each: `name`, `position` (m), `aim`, `flow_lph` when fully on, `nozzle_mm` (width of the outlet),
-//! `mode` ("steady", "square" or "sine"), `start_s`, `period_s`, `on_s`, `ramp_s` and `low` (share of
-//! the flow left at rest).
+//! `mode` ("steady", "square" or "sine"), `start_s`, `period_s`, `on_s`, `ramp_s`, `low` (share of
+//! the flow left at rest) and `pipe` (it is the end of the pipe from the other tank).
 
 use godot::prelude::*;
 
@@ -41,6 +41,7 @@ pub fn dict(p: &PumpConfig) -> VarDictionary {
             low,
         ),
     };
+    d.set("pipe", p.pipe);
     d.set("mode", mode);
     d.set("start_s", start_s);
     d.set("period_s", period_s);
@@ -76,6 +77,7 @@ fn pump(d: &VarDictionary) -> PumpConfig {
         nozzle_radius_m: number("nozzle_mm", 2000.0 * usual.nozzle_radius_m) / 2000.0,
         cone_half_angle_deg: number("cone_deg", usual.cone_half_angle_deg),
         power_w: number("power_w", usual.power_w),
+        pipe: d.get("pipe").is_some_and(|v| v.to()),
         schedule: match text("mode").as_str() {
             "square" => PumpSchedule::Square {
                 start_s,
