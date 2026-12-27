@@ -12,6 +12,9 @@ use reef_kernels::{idx_2d, idx_sand, PatchMaterial};
 
 use crate::flowvis::next_rand;
 use crate::{procvis, ReefController};
+/// Sand finer than this is drawn as an even carpet, without single grains.
+pub(crate) const FINE_SAND_MM: f32 = 1.2;
+
 #[godot_api(secondary)]
 impl ReefController {
     /// Generate a GPU-instanced `MultiMesh` of real 3D tumbled water-worn coral-rubble pebbles
@@ -27,6 +30,10 @@ impl ReefController {
         let Some(world) = self.sim.view.as_ref() else {
             return mm;
         };
+
+        if world.config.bed.grain_diameter_mm < FINE_SAND_MM {
+            return mm;
+        }
 
         // Unit icosphere; the pebble shader fractures and rounds every instance differently
         let cuts = if procvis::SEEN_FROM_AFAR.load(Relaxed) {

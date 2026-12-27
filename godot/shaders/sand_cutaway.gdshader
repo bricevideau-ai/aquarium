@@ -2,6 +2,8 @@ shader_type spatial;
 render_mode cull_disabled, depth_draw_opaque;
 
 uniform bool overlay_mode = false;
+// Sand too fine to see its grains from in front of the tank
+uniform bool fine_sand = false;
 // Light of the lamps now, relative to midday, per colour (ReefLight.shine)
 global uniform vec3 lamp_light;
 
@@ -218,6 +220,9 @@ void fragment() {
 			half_step *= 0.5;
 			half_layer *= 0.5;
 		}
+		if (fine_sand) {
+			hit = vec4(0.62, 0.0, 0.0, 0.0);
+		}
 
 		float h = hit.x;
 		float id = hit.w;
@@ -227,7 +232,7 @@ void fragment() {
 		NORMAL = normalize((VIEW_MATRIX * vec4(p_norm_world, 0.0)).xyz);
 
 		// Directional self-shadowing: sample pebble height slightly upward toward overhead LED!
-		vec4 above_hit = sample_pebble_bed(cur_uv + vec2(0.08, 0.26));
+		vec4 above_hit = fine_sand ? hit : sample_pebble_bed(cur_uv + vec2(0.08, 0.26));
 		float self_shadow = 1.0 - smoothstep(0.04, 0.28, above_hit.x - h) * 0.65;
 
 		// Deep dark crevice AO between overlapping pebbles (foreground flush pebbles bright, crevices dark!)
@@ -235,7 +240,9 @@ void fragment() {
 		// Subtle top-down dome shading on each rounded pebble
 		float dome_light = mix(0.62, 1.15, smoothstep(-0.5, 0.55, p_norm_world.y));
 
-		vec3 pebble_col = coral_pebble_color(id, cur_uv);
+		float fine_n = noise2(cur_uv * 9.0) * 0.6 + noise2(cur_uv * 23.0) * 0.4;
+		vec3 fine_col = mix(vec3(0.44, 0.42, 0.36), vec3(0.58, 0.56, 0.48), fine_n);
+		vec3 pebble_col = fine_sand ? fine_col : coral_pebble_color(id, cur_uv);
 
 		// Smooth continuous depth below sand top (eliminates discrete layer-band line!)
 		float smooth_depth = clamp(v_uv2.x * 0.1 / 0.092, 0.0, 1.0);
@@ -244,6 +251,11 @@ void fragment() {
 		float top_lip_lit = smoothstep(0.24, 0.02, d_eff);
 		// Same falloff as the glass-guided light on the pebbles in front (coral_pebble.gdshader)
 		float depth_atten = mix(0.04, 0.56, exp(-(v_uv2.x * 0.1) / 0.011));
+		if (fine_sand) {
+			// No dark gaps between grains, and no grains in front that catch the light: the
+			// whole side is lit, so that only sulfide turns it black
+			depth_atten = max(depth_atten, 0.45);
+		}
 		if (section) {
 			// Opened up, the deep sand is out in the light
 			depth_atten = 0.62;
@@ -263,9 +275,10 @@ void fragment() {
 		// Fine-rich slices: 0.4 mm grains fill the dark gaps between coarse pebbles
 		float fines = clamp(v_uv2.y, 0.0, 1.0);
 		float fill = smoothstep(0.05, 0.25, fines) * (1.0 - smoothstep(0.30, 0.72, h));
-		float fine_n = noise2(cur_uv * 9.0) * 0.6 + noise2(cur_uv * 23.0) * 0.4;
-		vec3 fine_col = mix(vec3(0.44, 0.42, 0.36), vec3(0.58, 0.56, 0.48), fine_n);
 		fine_col = mix(fine_col, vec3(0.015, 0.016, 0.018), h2s_stain);
+		if (fine_sand) {
+			fill = 0.0;
+		}
 		pebble_col = mix(pebble_col, fine_col, fill);
 		crevice_ao = mix(crevice_ao, 0.72, fill);
 		// Long-buried sand dulls and greys; freshly reworked sand stays bright

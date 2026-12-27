@@ -404,6 +404,8 @@ impl ReefController {
         };
         d.set("preset", preset as i64);
         d.set("seed", cfg.aquascape.seed as i64);
+        let fine = cfg.bed.grain_diameter_mm < pebbles::FINE_SAND_MM;
+        d.set("fine_sand", fine);
         let a = cfg.aquascape.attachment;
         d.set(
             "rock_attachment_mm",

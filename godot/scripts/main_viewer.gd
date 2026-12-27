@@ -934,6 +934,9 @@ func _refresh_meshes() -> void:
 	var bed_is_overlay := _ui.bed_opt.selected != 0
 	_reef_shader_mat.set_shader_parameter("overlay_mode", surf_is_overlay)
 	_bed_shader_mat.set_shader_parameter("overlay_mode", bed_is_overlay)
+	var fine: bool = controller.get_tank_settings()["fine_sand"]
+	_reef_shader_mat.set_shader_parameter("fine_sand", fine)
+	_bed_shader_mat.set_shader_parameter("fine_sand", fine)
 
 	var agit := controller.get_surface_agitation_norm()
 	_water_shader_mat.set_shader_parameter("agitation", agit)
