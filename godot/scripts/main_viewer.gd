@@ -968,7 +968,7 @@ func _refresh_meshes() -> void:
 func _build_surface() -> void:
 	surface_mesh_instance.mesh = controller.build_surface_mesh(
 		_ui.overlay_opt.selected, _ui.back_glass_toggle.button_pressed, _ui.bed_opt.selected != 0)
-	_hair.visible = _ui.overlay_opt.selected == 0
+	_hair.visible = _ui.overlay_opt.selected == 0 and not _rock_tool.drawn()
 	var glass: bool = _ui.back_glass_toggle.button_pressed
 	var rev := controller.hair_algae_revision() * 2 + int(glass)
 	if rev != _hair_revision:
