@@ -48,6 +48,19 @@ const FILM_HALF_N: f32 = 0.0005;
 /// sand needs what little there is to turn nitrate into gas.
 const FILM_HALF_DOC: f32 = 1.0;
 
+/// Algae between the uppermost grains of the sand (microphytobenthos). Most oxygen they make in an
+/// hour of strong light (`mol/m^2`, coarse sand: Billerbeck et al. 2006), the light that half
+/// satisfies them, the share they breathe at once, the biomass that catches half the light and the
+/// most the sand holds (`g/m^2` dry), and what they burn and what dies per day.
+const SAND_ALGAE_O2_PER_HOUR: f32 = 4.24e-3;
+const SAND_ALGAE_HALF_PAR: f32 = 100.0;
+const SAND_ALGAE_BREATH: f32 = 0.3;
+const SAND_ALGAE_HALF_G_M2: f32 = 1.0;
+const SAND_ALGAE_FULL_G_M2: f32 = 10.0;
+const SAND_ALGAE_UPKEEP_PER_DAY: f32 = 0.04;
+const SAND_ALGAE_DEATHS_PER_DAY: f32 = 0.06;
+pub(crate) const SAND_ALGAE_SETTLED_G_M2: f32 = 3.0;
+
 /// Condition below which a snail gets weaker, and at which it dies. Starved snails live off
 /// their own tissue and lose more than half of it first.
 pub const WEAK: f32 = 0.7;
@@ -516,6 +529,9 @@ impl EcologyState {
         self.life.film_g_m2 = (0..self.n_patches)
             .map(|i| match PatchMaterial::from_u8(material[i]) {
                 PatchMaterial::LiveRock => FILM_START_G_M2,
+                PatchMaterial::SandTop if self.infauna_density.iter().any(|&d| d > 0.1) => {
+                    SAND_ALGAE_SETTLED_G_M2
+                }
                 _ => 0.0,
             })
             .collect();
@@ -545,6 +561,42 @@ impl EcologyState {
         water.assimilate(b, on_light * area_m2, on_doc * area_m2, as_tan);
         water.respire(b, lost * area_m2);
         self.life.film_g_m2[i] = f + on_light + on_doc - lost;
+    }
+
+    /// Growth of the algae in the uppermost sand of patch `i`, paid from and to the water of its cell
+    /// `b`. Returns what they leave to the sand below: dead cells (g dry), and sugar that they could
+    /// not turn into cells for want of nutrients or room (mol C).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn grow_sand_algae(
+        &mut self,
+        i: usize,
+        b: usize,
+        area_m2: f32,
+        par: f32,
+        [tan, no3, po4]: [f32; 3],
+        dt_days: f32,
+        water: &mut Water,
+    ) -> (f32, f32) {
+        let f = self.life.film_g_m2[i].max(0.01);
+        let din = tan + no3;
+        let fed = (din / (FILM_HALF_N + din)).min(po4 / (FILM_HALF_N / 16.0 + po4));
+        let made = SAND_ALGAE_O2_PER_HOUR * 24.0 * dt_days * f / (SAND_ALGAE_HALF_G_M2 + f) * par
+            / (SAND_ALGAE_HALF_PAR + par)
+            * (1.0 - SAND_ALGAE_BREATH);
+        let c_per_g = water.stoich.mol_c_per_g;
+        let grown = made / c_per_g * (1.0 - f / SAND_ALGAE_FULL_G_M2).max(0.0) * fed.max(0.0);
+        let sugar = made - grown * c_per_g;
+        let lost = |per_day: f32| f * (1.0 - (-per_day * dt_days).exp());
+        let (burnt, dead) = (
+            lost(SAND_ALGAE_UPKEEP_PER_DAY),
+            lost(SAND_ALGAE_DEATHS_PER_DAY),
+        );
+        water.assimilate(b, grown * area_m2, 0.0, ammonium_share(tan, no3));
+        water.flux_mol[SP_DIC * water.n_bulk + b] -= sugar * area_m2;
+        water.flux_mol[SP_O2 * water.n_bulk + b] += sugar * area_m2;
+        water.respire(b, burnt * area_m2);
+        self.life.film_g_m2[i] = f + grown - burnt - dead;
+        (dead * area_m2, sugar * area_m2)
     }
 
     /// Eggs carried and days since the last clutch of each snail, for a save.
@@ -925,5 +977,49 @@ impl EcologyState {
                 let score = |i: usize| p.pos_y[i] - 0.3 * (p.pos_x[i] - middle).abs();
                 score(a).total_cmp(&score(b))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+
+    /// What the algae of the sand take from the water is all in them, in the sand below, or back in
+    /// the water; and they grow in light only.
+    #[test]
+    fn sand_algae_keep_their_carbon_and_nitrogen() {
+        let flow = FlowSolveOptions {
+            coarse_steps: 50,
+            warmup_steps: 10,
+            average_steps: 10,
+            ..Default::default()
+        };
+        let light = LightSolveOptions {
+            direct_samples: 1,
+            bounce_samples: 1,
+            volume_samples: 1,
+            ..Default::default()
+        };
+        let mut eco = ReefWorld::build(TankConfig::default(), flow, light).ecology;
+        let stoich = DetritusParams::default();
+        for (par, grows) in [(150.0, true), (0.0, false)] {
+            let mut flux_mol = vec![0.0; reef_kernels::chem::N_SPECIES];
+            eco.life.film_g_m2[0] = 2.0;
+            let mut water = Water {
+                flux_mol: &mut flux_mol,
+                n_bulk: 1,
+                stoich,
+            };
+            let food = [0.001, 0.05, 0.002];
+            let (dead_g, sugar) = eco.grow_sand_algae(0, 0, 1.0, par, food, 1.0, &mut water);
+            let gained = eco.life.film_g_m2[0] - 2.0;
+            assert_eq!(gained > 0.0, grows, "{gained} g/m2 at {par}");
+            assert_eq!(sugar > 0.0, grows);
+            let c = (gained + dead_g) * stoich.mol_c_per_g + sugar + flux_mol[SP_DIC];
+            let n = (gained + dead_g) * stoich.mol_n_per_g + flux_mol[SP_TAN] + flux_mol[SP_NO3];
+            assert!(c.abs() < 1e-6 && n.abs() < 1e-6, "carbon {c}, nitrogen {n}");
+            assert!((flux_mol[SP_O2] + flux_mol[SP_DIC]).abs() < 1e-6);
+        }
     }
 }

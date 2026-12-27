@@ -384,6 +384,10 @@ impl Ilu0 {
     }
 }
 
+/// How much worse than the best residual the solver lets things get before it starts again.
+#[cfg(feature = "std")]
+const RESTART_AT: f32 = 100.0;
+
 /// Solve `A x = rhs` for a sparse matrix with at most `MAX_OFFDIAG` off-diagonal entries per row,
 /// stored as `A_ii = diag[i]` and `A_ij = -off_val[i][k]` for `j = off_idx[i][k]` (list ends at
 /// `u32::MAX`). Intended for upwind / diffusion M-matrices. BiCGSTAB in `f64`, preconditioned by
@@ -441,7 +445,7 @@ pub fn solve_sparse_m_matrix_with(
         r[i] = rhs[i] - r[i];
     }
     let b_norm = dot(rhs, rhs).sqrt().max(1e-300);
-    let r_hat = r.clone();
+    let mut r_hat = r.clone();
     let (mut rho, mut alpha, mut omega) = (1.0_f64, 1.0_f64, 1.0_f64);
     let mut v = vec![0.0_f64; n];
     let mut p = vec![0.0_f64; n];
@@ -453,13 +457,33 @@ pub fn solve_sparse_m_matrix_with(
         sweeps: 0,
         rel_update: (dot(&r, &r).sqrt() / b_norm) as f32,
     };
+    // The method can break down and run away from a guess that was nearly right, so keep the best
+    let (mut best, mut best_x) = (stats.rel_update, x.to_vec());
     for it in 0..max_iters {
         if (stats.rel_update as f64) < tol {
             break;
         }
-        let rho_new = dot(&r_hat, &r);
-        if rho_new.abs() < 1e-300 {
-            break;
+        let mut rho_new = dot(&r_hat, &r);
+        let lost = stats.rel_update.is_nan() || stats.rel_update > RESTART_AT * best;
+        if lost
+            || omega == 0.0
+            || rho_new.abs() <= 1e-12 * dot(&r_hat, &r_hat).sqrt() * dot(&r, &r).sqrt()
+        {
+            // Start again from the best solution so far
+            x.copy_from_slice(&best_x);
+            apply(x, &mut r);
+            for i in 0..n {
+                r[i] = rhs[i] - r[i];
+            }
+            r_hat.copy_from_slice(&r);
+            p.fill(0.0);
+            v.fill(0.0);
+            (rho, alpha, omega) = (1.0, 1.0, 1.0);
+            rho_new = dot(&r_hat, &r);
+            if rho_new < 1e-300 {
+                stats.rel_update = best;
+                break;
+            }
         }
         let beta = (rho_new / rho) * (alpha / omega);
         rho = rho_new;
@@ -490,9 +514,14 @@ pub fn solve_sparse_m_matrix_with(
         }
         stats.sweeps = it + 1;
         stats.rel_update = (dot(&r, &r).sqrt() / b_norm) as f32;
-        if omega == 0.0 {
-            break;
+        if stats.rel_update < best {
+            best = stats.rel_update;
+            best_x.copy_from_slice(x);
         }
+    }
+    if stats.rel_update.is_nan() || stats.rel_update > best {
+        x.copy_from_slice(&best_x);
+        stats.rel_update = best;
     }
     stats
 }
@@ -582,6 +611,40 @@ mod tests {
                     assert!((v - 3.0).abs() < 1e-5);
                 }
             }
+        }
+    }
+
+    /// Water going round in rings with hardly any mixing, from guesses that are almost right: the
+    /// solver may never hand back something worse than what it was given.
+    #[test]
+    fn solver_never_runs_away_from_a_good_guess() {
+        let n = 600;
+        let mut seed = 1u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f64 / (1u32 << 24) as f64 - 0.5
+        };
+        for case in 0..200 {
+            let mut idx = std::vec![[u32::MAX; MAX_OFFDIAG]; n];
+            let mut val = std::vec![[0.0; MAX_OFFDIAG]; n];
+            let mut diag = std::vec![0.0; n];
+            for i in 0..n {
+                let q = 10f64.powf(3.0 * noise());
+                let ring = i / 20 * 20;
+                idx[i][0] = (ring + (i - ring + 19) % 20) as u32;
+                idx[i][1] = ((i + 20) % n) as u32;
+                (val[i][0], val[i][1]) = (1e3 * q, 1e-3 * q);
+                diag[i] = 1e-3 + val[i][0] + val[i][1];
+            }
+            let rhs = std::vec![10.5 * 1e-3; n];
+            let wrong = 10f64.powi(-(case % 12));
+            let mut x: std::vec::Vec<f64> = (0..n).map(|_| 10.5 + wrong * noise()).collect();
+            solve_sparse_m_matrix(&diag, &idx, &val, &rhs, &mut x, 200, 1e-10);
+            let off = x.iter().fold(0.0f64, |m, v| m.max((v - 10.5).abs()));
+            assert!(
+                off <= wrong.max(1e-3),
+                "case {case}: off by {off}, was {wrong}"
+            );
         }
     }
 }

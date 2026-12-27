@@ -46,6 +46,23 @@ Everything here is **assumed**; no source is recorded. The rules follow what aqu
 
 A film of bacteria and single-celled algae too thin to see, which feeds the rock-grazing snails. **Assumed** throughout: at most 1.2 g/m², 0.06 g/m² out of reach in pits, growth up to 2 per day in full light.
 
+## Algae between the sand grains
+
+Reef sand is full of single-celled algae. What they make beyond their own needs feeds the bacteria below them: sugar at once, dead cells later. Without them, dry sand never came to use up nitrate.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Oxygen made in strong light | 4.24 mmol/m² an hour | 4.24 in coarse tidal sand in summer ([Billerbeck et al. 2006][bill]) | measured, not on a reef |
+| Light at half speed | 100 µmol/m²/s | saturates somewhere between 100 and 1260 (quoted there) | low end taken, as they adapt to dim light |
+| Sum over a day in the tank | about 15 mmol/m² | reef sands 19 to 91 ([table 3 here][carib]); 163 ± 43 on a Red Sea reef ([Rasheed et al. 2003][rash3]) | lower than the lowest, as the lamp is far weaker than the sun |
+| Breathed at once | 30% | – | assumed |
+| Most the sand holds | 10 g/m² dry; 1 g/m² catches half the light | 86 to 307 mg/m² of chlorophyll in the top 2 cm ([Hannides et al. 2014][hann]), which is 8 to 30 g dry at 40 g of carbon per g of chlorophyll (**assumed**) | order of size |
+| Burnt, dying | 4% and 6% per day | – | assumed |
+| Nitrogen and phosphate at half speed | as the invisible film | – | assumed |
+| At the start | 3 g/m² on live sand, almost none on dry sand | – | what a settled tank comes to |
+
+Their oxygen goes into the water above the sand, not between the grains.
+
 ## *Sargassum ilicifolium*
 
 Most rates come from its relative *S. baccularia* on inshore reefs of the Great Barrier Reef.
@@ -86,6 +103,10 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 [chis00]: https://biomar.fciencias.unam.mx/Sobretiros/Informacion%20algas/Algas/alfabetico/c/Calcification%20by%20crustose%20coralline.......Limn.%20_%20Ocean.%202000.pdf
 [chis03]: https://doi.org/10.4319/lo.2003.48.4.1376
 [sk]: https://marineagronomy.org/sites/default/files/Schaffelke%20Sargassum%20growth.pdf
+[bill]: https://ftp.soest.hawaii.edu/glazer/Chen%20References/Billerbeck%202006.pdf
+[carib]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3867400/table/pone-0082923-t003
+[rash3]: https://ftp.soest.hawaii.edu/glazer/Chen%20References/Papers1/Rasheed%202003%20-%20Benthic%20photo%20and%20O2%20consumption%20in%20permeable%20carbonate%20sediments.pdf
+[hann]: https://www.soest.hawaii.edu/oceanography/glazer/Brian_T._Glazer/downloads/Hannides14a.pdf
 [haas]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3719129
 [flora]: https://florabase.dbca.wa.gov.au/browse/profile/27245
 [loff]: https://researchonline.jcu.edu.au/60508/1/JCU_60508_loffler_2019_thesis.pdf

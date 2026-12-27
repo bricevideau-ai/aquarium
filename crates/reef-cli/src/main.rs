@@ -958,7 +958,9 @@ fn verify_jaubert(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
         t_healthy.cca.back_glass_cover_pct
     );
     assert!(w_healthy.flow.mass_drift_rel < 0.01);
-    assert!(t_healthy.chem.plenum_o2_mg_l < t_healthy.chem.o2_mg_l * 0.35);
+    // Without fish or corals little feeds the bed, so its plenum keeps more oxygen than Jaubert's
+    // 0.5 to 1.5 mg/L, which stocked tanks reach (docs/sources/sand-bed.md)
+    assert!(t_healthy.chem.plenum_o2_mg_l < t_healthy.chem.o2_mg_l * 0.5);
     assert!(t_healthy.chem.plenum_ph < t_healthy.chem.ph - 0.15);
     assert!(w_healthy.sand_chem.cumulative_arag_dissolved_mol > 0.0);
     assert!(t_healthy.cca.rock_total_cover_pct > 10.0);

@@ -663,6 +663,25 @@ impl BulkChemState {
             .map(|&nt| 2.0e-9 + nt / 0.85)
             .collect();
 
+        // Worms swap porewater for tank water through their burrows
+        for (i, &q) in sand.burrow_flow.iter().enumerate() {
+            let b = darcy.top_bulk_idx[i % sand.dims.columns()];
+            let ff = flow.bulk_fluid_frac[b];
+            if q <= 0.0 || ff <= MIN_FLUID_FRAC {
+                continue;
+            }
+            let v_sand = sand.layer_pore_volume(bed, i / sand.dims.columns());
+            let v_water = ff * cell_vol;
+            let both = v_sand * v_water / (v_sand + v_water);
+            let swapped = both * (1.0 - (-q * dt_s / both).exp());
+            for sp in 0..N_SPECIES {
+                let (w, p) = (sp * n_bulk + b, sp * sand.dims.len() + i);
+                let mol = swapped * (self.conc[w] - sand.conc[p]);
+                self.conc[w] -= mol / v_water;
+                sand.conc[p] += mol / v_sand;
+            }
+        }
+
         // 3b. Coupled implicit transport of the water column AND the sand bed / plenum porewater.
         //     One M-matrix per species: bulk advection-diffusion on the bed-coupled circulation,
         //     Darcy advection + vertical dispersion in the sand, and the exchange through every

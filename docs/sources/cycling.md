@@ -29,7 +29,8 @@ Each group is a share, from 0 to 1, of what the surfaces hold in a mature tank. 
 | How fast it rots | 20% per day | jellyfish 23% per day at 22 °C ([Frost et al. 2012][jelly]); lamprey carcasses gave up their nitrogen within 3 weeks ([abstract][lamp]) | relative |
 | Bacteria left on fresh rock | as on cured rock: nitrifiers at 0.5 and 0.4 of what it can hold | see the next row | assumed |
 | Bacteria that settle from the water, per day, relative to a full stock | 5e-5 near the surface, a third of it 10 cm down | reef sand holds 3.1e9 per cm³ ([Schöttner et al. 2011][scho]) | **estimated** from about 1e6 per ml of water, 1.6 changes of the porewater a day, and a tenth of them caught; only the sand's number is measured |
-| Small animals of the sand | grow 25% per day, 0.2% always drift in | – | assumed |
+| Small animals of the sand | grow 8.4% per day, 0.2% always drift in | the worm *Capitella* multiplies 1.8 times a week in sediment with 0.5% organic matter at 21 °C ([Ramskov & Forbes 2008][rams]) | growth measured in one worm, the rest assumed |
+| What feeds them | waste on and in the sand, and the algae on it; they breathe the water they pump | – | assumed |
 | Ammonia that rock removes | 74 mg of N per m² a day from water with 0.8 mg/L, less where the water stands still | 0.141 mg/kg/h at 1 mg/L ([Chinese live rock][lrock]), which is 74 mg/m² a day for pieces of 300 g taken as spheres | **fitted**: nitrifiers work 5.5 times faster in rock than in sand. The still water on the rock lets through 2e-6 m/s on average here. Reef rubble in a strong current takes up 1.6e-5 to 1.1e-4 m/s (Thomas & Atkinson 1997, in [this paper][rubb]) |
 
 Algae take up ammonium five times as readily as nitrate (**assumed**; that they prefer it is well known).
@@ -54,18 +55,29 @@ Nitrite does no harm in the model. In seawater the chloride keeps it out of the 
 | The model's bacteria alone, starting from 0.1% (`reef-kernels/tests/cycling.rs`) | day 19 | day 20 | day 36 |
 | Seawater, natural start and with bought bacteria ([VLIZ][vliz]) | | | day 42, day 24 |
 | Seawater, 13 to 15 °C ([biofilter][cold]) | day 118 | day 122 | day 158 |
-| **The model's new tank**, 26 °C | below 0.3 mg/L on day 13, after a peak of 0.9 on day 4 | day 7 to 8, 0.9 mg/L | below 0.5 on day 13 |
+| **The model's new tank**, 26 °C | below 0.3 mg/L on day 12, after a peak of 0.7 on day 4 | day 8, 0.6 mg/L | below 0.5 on day 11 |
 
 Hobby guides give one to several weeks for such a tank. Film algae follow, 5% of the surfaces on day 13, and are gone a week after the snails come in. Turf reaches 7% in a month if nothing eats it, and stays near 1% with four *Trochus* and four ceriths from day 14. That is slower than on reefs, where turf covers bare coral plates within 50 days.
 
 The same tank with snails, two firefish, four *Stylophora* and full feeding from the first day (`new_tank` example) has ammonia above 0.3 mg/L until day 19 and nitrite above 0.5 mg/L until day 29. Its corals lose a third of their reserves in the first ten days; snails and fishes come through.
+
+## When dead sand comes alive
+
+Hobby guides give up to three months until a new bed takes up nitrate. The food for that comes from the algae between the grains ([algae.md](algae.md)), and the oxygen that keeps sulfide away from the worms' pumping ([sand-bed.md](sand-bed.md)). Single runs of the default tank, with four *Trochus* and four ceriths on day 14, corals from day 21, two firefish on day 75, and food rising from 0.02 to 0.1 g a day:
+
+| Sand | Nitrate at its peak | Nitrate on day 75, day 90 | Highest sulfide in the sand after day 15 | Worms on day 90, of a full stock |
+| --- | --- | --- | --- | --- |
+| Dead | 5.9 mg/L on day 40 | 0.7, 1.2 mg/L | 0.03 mg/L | 74% |
+| Dead, without algae on the sand and pumping worms | still rising | 12, 13 mg/L | 0.003 mg/L | 27% |
+| Live | 2.3 mg/L on day 21 | 0.5, 1.2 (day 88) mg/L | 0.01 mg/L | 92% |
+
+After the two firefish arrive, nitrate in the first tank creeps up again, to 2.1 mg/L on day 105. Jaubert ([2007][jaub]) saw it go from 70 mg/L to almost none in about eight months, and gives the small life of the sand 12 months.
 
 ## Open doubts
 
 - The growth rates come from sewage and cultures. We found no measurement in live rock or in reef sand.
 - How much dies on the way sets the height of the ammonia peak, and is a guess.
 - The rock is smooth below 1 cm in this simulation. The roughness of real rock gives bacteria more room and may speed up the cycle.
-- Nitrate keeps climbing in a young tank (15 mg/L on day 45 with 0.1 g of food a day): the dead sand has only begun to use it up.
 - Water changes, bought bacteria and skimmers that take waste out before it rots are not part of it.
 - Hermit crabs do not exist in the model, and diatoms do not run out of silicate.
 
@@ -84,6 +96,8 @@ Read, at least the part with the numbers, in December 2026: all that are linked,
 [jelly]: https://people.clas.ufl.edu/azimmer/files/Publication-pdf/Frost2012_Pulse-perturbations-from-Jellyfish-decomposition.pdf
 [lamp]: https://doi.org/10.1007/s10750-015-2302-5
 [scho]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3207121
+[rams]: https://core.ac.uk/download/188064439.pdf
+[jaub]: http://www.jaubert-microcean.com/BEST_MICROCEAN_fr/MICROCEAN_files/Proceedings%20CHS%202007.pdf
 [lrock]: https://castjournals.cast.org.cn/joweb/aos/EN/1251507880302690771
 [rubb]: https://int-res.com/articles/meps_oa/m386p071.pdf
 [ammo]: https://vtechworks.lib.vt.edu/server/api/core/bitstreams/bf5b5e05-628d-4e20-a0f0-46849bfdcf33/content

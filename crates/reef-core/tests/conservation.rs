@@ -150,8 +150,9 @@ fn hourly_macro_steps_match_a_twenty_minute_reference() {
         c.no3_mg_l,
         f.no3_mg_l
     );
+    // A change of 1e-6 at the start moves it by 0.001 mg/L, as an animal then eats at another hour
     assert!(
-        rel(c.po4_mg_l, f.po4_mg_l) < 0.03,
+        (c.po4_mg_l - f.po4_mg_l).abs() < 0.003,
         "PO4 {} vs {}",
         c.po4_mg_l,
         f.po4_mg_l

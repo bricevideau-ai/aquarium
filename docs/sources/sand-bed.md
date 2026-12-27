@@ -17,6 +17,7 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 | Turbulence reaching into the bed | 5e-4 Re\* Pe_K^1.2 times molecular diffusion, above a threshold of 2000 | [O'Connor & Harvey 2008][oconn] | published fit; the paper's summary does not show the equation, so its numbers should be checked |
 | Depth it fades over | 1.8 cm | exponential, 55 per m ([Chandler et al. 2016][chan]) | the summary confirms the exponential shape, not the 55 |
 | Mixing of porewater by small animals and snails | 3.2e-9 and 4.5e-9 m²/s at the surface | – | assumed, of a usual size |
+| Water that worms pump through their burrows | 130 L/m² a day for a full stock, fading over 5 cm | 131 L/m² a day on average below the tide and 204 between the tides in the Eastern Scheldt, very uneven ([Biogeosciences 17, 1701][scheldt]). Tracer reached 10 cm within 3 days in Baltic sand ([Powilleit & Forster 2018][powi]) | measured in fine sand and mud; that a full stock pumps this much and the 5 cm are **assumed** |
 | Mixing of solid matter | 2% of that, about 20 cm²/year | World average of 20 cm²/year ([Teal et al. 2008][teal]; the code also names Boudreau 1994, not opened) | measured in the sea, on fine sediment |
 
 The importance of water flow for reef sands (particles are carried in and oxygen reaches deeper) is shown by [Huettel & Rusch 2000](https://doi.org/10.4319/lo.2000.45.3.0534) (abstract).
@@ -43,6 +44,8 @@ Animals that dig in other ways (worms that carry fines up, as in [Rhoads & Stanl
 ## Open doubts
 
 - How clogged a live coarse bed is. The plenum's oxygen, the nitrate and the sulfide all depend on it.
+- The plenum of the default tank, with snails but no fish or corals, holds 2.9 mg/L of oxygen on day 60, more than Jaubert's 0.5 to 1.5: the worms pump oxygen down, and little waste uses it up. With corals, fish and full feeding it falls to 0.8 to 1.5 by day 145 (single runs). Twice the old organic matter in the sand lowers it only to 2.6.
+- Whether the plenum matters. [Jaubert 2007][jaub] writes that its role "is not substantiated by scientific data", and [Toonen & Wee][toon] found no clear effect of it. In our bed it does: filled with sand, the same bed needs twice the permeability (10% of clean sand) to stay as free of sulfide. That is well within what is not known about clogging.
 - The default flow near the sand (below 4.5 cm/s when it was last mapped, with an older and weaker pump) does not move grains. Is that realistic?
 - The packing is looser against the glass, which lets more water through there ([Negrini et al. 1999](https://scielo.br/j/bjce/a/cyt8WWQ7pPKjSCky5VgKkbK/?lang=en)). This is left out of the water flow.
 - Flow, light and chemistry are computed on the first shape of the sand and do not follow it as it moves.
@@ -55,6 +58,10 @@ Animals that dig in other ways (worms that carry fines up, as in [Rhoads & Stanl
 - Used when this part was written, not reread: all others linked above
 - Not opened: Taylor & Jaffé 1990, Water Resour. Res. 26, 2153–2159; Soulsby & Whitehouse 1997 (through Apsley); Benenati & Brosilow 1962 (through Negrini)
 
+[scheldt]: https://bg.copernicus.org/articles/17/1701/2020/bg-17-1701-2020.html
+[powi]: https://www.frontiersin.org/articles/10.3389/fmars.2018.00472
+[jaub]: http://www.jaubert-microcean.com/BEST_MICROCEAN_fr/MICROCEAN_files/Proceedings%20CHS%202007.pdf
+[toon]: https://reefs.com/?p=209014
 [rash]: https://doi.org/10.1016/j.ecss.2003.08.013
 [brov]: https://infoscience.epfl.ch/record/128616/files/CloggingEMS.pdf
 [jacq]: https://www.osti.gov/servlets/purl/4336744

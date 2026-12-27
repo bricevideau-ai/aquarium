@@ -39,16 +39,22 @@ const HIDING_PAR: f32 = 25.0;
 
 /// Fraction of settled sand-top detritus per day carried into the pores by interfacial pore-water
 /// flow (particle filtration of permeable sand), at 2 mm grain size.
-const BURIAL_FILTRATION_PER_DAY: f32 = 0.05;
+const BURIAL_FILTRATION_PER_DAY: f32 = 0.5;
 /// Extra fraction per day worked into the sand by infauna and burrowing snails at full density.
 const BURIAL_BIOTURBATION_PER_DAY: f32 = 0.20;
 /// E-folding depth (m) of where buried organic matter ends up in the bed.
-const BURIAL_DEPTH_M: f32 = 0.01;
+const BURIAL_DEPTH_M: f32 = 0.03;
 
-/// Growth of the small animals in the sand (per day), and the few that always drift in, relative to a
-/// full stock. Assumed.
-const INFAUNA_GROWTH_PER_DAY: f32 = 0.25;
+/// Growth of the worms and other small animals in the sand (per day): a population of the worm
+/// *Capitella* grows 1.8 times a week in sediment with half a percent of organic matter (Ramskov &
+/// Forbes 2008). And the few that come over from the rock, relative to a full stock (assumed).
+const INFAUNA_GROWTH_PER_DAY: f32 = 0.084;
 const INFAUNA_DRIFTING: f32 = 0.002;
+/// Water a full stock of worms pumps through its burrows (130 `L/m^2/day` in the Scheldt estuary, De
+/// Borger et al. 2020), and the depth over which that fades (assumed; tracer reached 10 cm within 3
+/// days in Baltic sand, Powilleit & Forster 2018).
+const WORM_PUMPING_M_PER_DAY: f32 = 0.13;
+const WORM_PUMPING_DEPTH_M: f32 = 0.05;
 
 /// Fraction of the detritus lying on rock that falls off per day and ends up in the sand below,
 /// shaken loose by the flow and by grazers. An assumption: no measurement was found.
@@ -989,6 +995,7 @@ impl EcologyState {
 
         // Track per-column sand-top organic food for meiofauna
         let mut col_sand_food = vec![0.0_f32; self.nx * self.nz];
+        let mut col_sand_o2 = vec![0.0_f32; self.nx * self.nz];
         let mut col_sand_cnt = vec![0u32; self.nx * self.nz];
         let dx_b = baked.bulk_dims.dx;
 
@@ -1230,7 +1237,30 @@ impl EcologyState {
                 out_bulk_flux_mol[SP_TA * n_bulk + bidx] += n_req - 2.0 * as_tan + p_req;
             }
 
-            if !is_sand {
+            if is_sand {
+                let (dead_g, sugar) = self.grow_sand_algae(
+                    i,
+                    bidx,
+                    area,
+                    peak_par * light_mult,
+                    [tan, din - tan, po4],
+                    dt_days,
+                    &mut Water {
+                        flux_mol: out_bulk_flux_mol,
+                        n_bulk,
+                        stoich: dp,
+                    },
+                );
+                let ix = ((patches.pos_x[i] / dx_b).floor() as isize).clamp(0, self.nx as isize - 1)
+                    as usize;
+                let iz = ((patches.pos_z[i] / dx_b).floor() as isize).clamp(0, self.nz as isize - 1)
+                    as usize;
+                bury_detritus_in_sand(sand_chem, bed, ix, iz, dead_g);
+                let top = sand_chem.dims.total_layers() - 1;
+                let pore = sand_chem.layer_pore_volume(bed, top).max(1e-12);
+                let cell = idx_sand(ix, top, iz, self.nx, self.nz);
+                sand_chem.conc[SP_DOC * sand_chem.dims.len() + cell] += sugar / pore;
+            } else {
                 self.grow_film(
                     i,
                     bidx,
@@ -1268,8 +1298,10 @@ impl EcologyState {
                     let iz = ((patches.pos_z[i] / dx_b).floor() as isize)
                         .clamp(0, self.nz as isize - 1) as usize;
                     let col = idx_2d(ix, iz, self.nx);
-                    col_sand_food[col] +=
-                        self.detritus_g_m2[i] + next_algae[ALGAE_DIATOM * n + i] * 1.5;
+                    col_sand_food[col] += self.detritus_g_m2[i]
+                        + self.life.film_g_m2[i]
+                        + next_algae[ALGAE_DIATOM * n + i] * 1.5;
+                    col_sand_o2[col] += o2;
                     col_sand_cnt[col] += 1;
                 }
             }
@@ -1588,13 +1620,24 @@ impl EcologyState {
                     self.infauna_density[col] *= (-0.2 * dt_days).exp();
                 } else {
                     let s_top = idx_sand(ix, sub_k, iz, self.nx, self.nz);
-                    let o2_mg_l = sand_chem.conc[SP_O2 * n_sand + s_top] * 32.0;
+                    // Worms breathe the tank water that they pump down their burrows
+                    let o2_mg_l = if col_sand_cnt[col] > 0 {
+                        col_sand_o2[col] / col_sand_cnt[col] as f32 * 32.0
+                    } else {
+                        sand_chem.conc[SP_O2 * n_sand + s_top] * 32.0
+                    };
                     let h2s_mg_l = sand_chem.conc[SP_H2S * n_sand + s_top] * 34.08;
                     let food = if col_sand_cnt[col] > 0 {
                         col_sand_food[col] / col_sand_cnt[col] as f32
                     } else {
                         0.15
                     };
+                    // Waste in the sand feeds them as well
+                    let area = sand_chem.dims.dx_horiz * sand_chem.dims.dx_horiz;
+                    let buried: f32 = (1..n_layers)
+                        .map(|k| sand_chem.buried_detritus_g[idx_sand(ix, k, iz, self.nx, self.nz)])
+                        .sum();
+                    let food = food + buried / area;
                     // Meiofauna thrive in well-oxygenated coarse sand with organic food; die back if H2S rises!
                     let f_o2 = (o2_mg_l / (1.4 + o2_mg_l)).clamp(0.0, 1.0);
                     let f_tox = 1.0 / (1.0 + (h2s_mg_l / 0.25).powi(2));
@@ -1610,6 +1653,23 @@ impl EcologyState {
                         0.14 * (target_inf - cur)
                     };
                     self.infauna_density[col] = (cur + gained * dt_days).clamp(0.0, 1.0);
+                }
+
+                sand_chem.carry_by_worms(bed, col, self.infauna_density[col], dt_days);
+
+                // Worms pump tank water down their burrows, most of it near the surface
+                let depth = |k: usize| ((top_k - k) as f32 + 0.5) * dy_sand;
+                let reach = |k: usize| (-depth(k) / WORM_PUMPING_DEPTH_M).exp();
+                let all: f32 = (1..n_layers).map(reach).sum();
+                let area = sand_chem.dims.dx_horiz * sand_chem.dims.dx_horiz;
+                let pumped = WORM_PUMPING_M_PER_DAY * self.infauna_density[col] * area / 86_400.0;
+                sand_chem.burrow_flow.resize(n_sand, 0.0);
+                for k in 1..n_layers {
+                    sand_chem.burrow_flow[idx_sand(ix, k, iz, self.nx, self.nz)] = if open > 0.05 {
+                        pumped * reach(k) / all
+                    } else {
+                        0.0
+                    };
                 }
 
                 // Write coupled bioturbation diffusivity into Phase 2 Jaubert SandBedChemState!
