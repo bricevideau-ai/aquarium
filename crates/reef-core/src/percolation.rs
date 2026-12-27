@@ -177,10 +177,11 @@ fn poured_height(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<f32> {
 }
 
 /// Sand column where waste that falls from above column `i` comes to lie: `i`, or the nearest one of
-/// the open bed if rock stands there. Sand that rock closes in on all sides gets none.
-fn landing_columns(dims: SandDims25D, rock: &[bool]) -> Vec<usize> {
+/// the open bed if rock stands over more than half of it. Sand that rock closes in on all sides gets
+/// none.
+fn landing_columns(dims: SandDims25D, open_fraction: &[f32]) -> Vec<usize> {
     let (nx, cols) = (dims.nx as usize, dims.columns());
-    let rock = &rock[rock.len() - cols..];
+    let closed: Vec<bool> = open_fraction.iter().map(|&open| open < 0.5).collect();
     let beside = |i: usize| {
         let x = i % nx;
         let left = (x > 0).then(|| i - 1);
@@ -189,7 +190,7 @@ fn landing_columns(dims: SandDims25D, rock: &[bool]) -> Vec<usize> {
         [left, right, i.checked_sub(nx), down].into_iter().flatten()
     };
     // The largest stretch of sand
-    let mut seen = rock.to_vec();
+    let mut seen = closed;
     let mut sand: Vec<usize> = Vec::new();
     for start in 0..cols {
         if seen[start] {
@@ -678,7 +679,7 @@ impl SandBedChemState {
     /// Note which cells the rocks fill.
     pub fn lay_rocks(&mut self, baked: &BakedAquascape, bed: &JaubertBedConfig) {
         self.rock = rock_cells(baked, bed);
-        self.landing = landing_columns(self.dims, &self.rock);
+        self.landing = landing_columns(self.dims, &baked.sand_open_fraction);
     }
 
     /// The rocks have been moved. Sand with tank water (`water`, mol/m^3) falls in where one stood; waste
