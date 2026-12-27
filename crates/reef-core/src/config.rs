@@ -66,9 +66,29 @@ impl Default for PhotoperiodConfig {
 }
 
 impl PhotoperiodConfig {
+    /// Lit for as long, half a day later.
+    pub fn opposite(&self) -> Self {
+        let later = if self.sunrise_start_h < 12.0 {
+            12.0
+        } else {
+            -12.0
+        };
+        Self {
+            sunrise_start_h: self.sunrise_start_h + later,
+            peak_start_h: self.peak_start_h + later,
+            peak_end_h: self.peak_end_h + later,
+            sunset_end_h: self.sunset_end_h + later,
+            ..*self
+        }
+    }
+
     /// Smooth cosine-ramped diurnal intensity multiplier in `[moonlight_frac, 1.0]`.
     pub fn intensity_at_hour(&self, hour: f32) -> f32 {
-        let h = hour.rem_euclid(24.0);
+        let mut h = hour.rem_euclid(24.0);
+        // Hours past 24 belong to a day that ends after midnight
+        if h < self.sunrise_start_h {
+            h += 24.0;
+        }
         if h >= self.peak_start_h && h <= self.peak_end_h {
             1.0
         } else if h > self.sunrise_start_h && h < self.peak_start_h {
@@ -446,6 +466,10 @@ pub struct TankConfig {
     /// Protein skimmer, if there is one (see [`crate::skimmer`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skimmer: Option<crate::skimmer::SkimmerConfig>,
+    /// Second tank that shares the water (see [`crate::refugium`]). In a [`crate::ReefWorld`] it has moved
+    /// to `ReefWorld::refugium`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refugium: Option<Box<crate::refugium::RefugiumConfig>>,
     /// Name of the tank in [`crate::showcase::SHOWCASES`] this one was laid out as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub showcase: Option<String>,
@@ -456,6 +480,11 @@ impl TankConfig {
     /// *Sargassum*, and no food.
     pub fn start_fresh(&mut self) {
         self.start = StartConfig::FRESH;
+        self.start_empty();
+    }
+
+    /// No animals, corals or *Sargassum*, and no food.
+    pub fn start_empty(&mut self) {
         self.feeding.daily_feed_grams = 0.0;
         self.feeding.nori_g_per_day = 0.0;
         self.cleanup_crew = CleanupCrewConfig {
@@ -491,6 +520,7 @@ impl Default for TankConfig {
             water_change: None,
             dosing: None,
             skimmer: None,
+            refugium: None,
             showcase: None,
         }
     }

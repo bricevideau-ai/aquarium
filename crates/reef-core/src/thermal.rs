@@ -475,6 +475,20 @@ impl ThermalState {
         }
     }
 
+    /// Mean temperature of the open water.
+    pub fn mean_water_temp_c(&self, flow: &FlowFieldCache) -> f32 {
+        let cells = self.temp_c.iter().zip(&flow.bulk_fluid_frac);
+        let (sum, water) = cells.fold((0.0, 0.0), |(sum, water), (&t, &f)| {
+            (sum + t as f64 * f as f64, water + f as f64)
+        });
+        (sum / water.max(1e-9)) as f32
+    }
+
+    /// Make the open water warmer by `by` everywhere.
+    pub(crate) fn warm(&mut self, by: f32) {
+        self.temp_c.iter_mut().for_each(|t| *t += by);
+    }
+
     /// Total fluid thermal energy relative to 0 °C (Joules), used in conservation tests.
     pub fn total_bulk_thermal_energy_j(&self, flow: &FlowFieldCache) -> f64 {
         let cell_cap =

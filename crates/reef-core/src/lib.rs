@@ -25,6 +25,7 @@ pub mod percolation;
 pub mod planting;
 pub mod pumps;
 mod random;
+pub mod refugium;
 pub mod rockwork;
 pub mod sandbed;
 pub mod showcase;

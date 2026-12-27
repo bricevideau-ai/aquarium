@@ -118,6 +118,12 @@ impl ReefController {
         let showcase = usize::try_from(preset_idx - rockdraft::SINGLE_ROCK - 1).ok();
         let showcase = showcase.and_then(|k| SHOWCASES.get(k));
         let mut cfg = showcase.map_or_else(TankConfig::default, |s| (s.config)());
+        // Another refugium is as large as the one it replaces
+        let view = self.sim.view.as_ref().filter(|w| w.is_refugium());
+        if let Some(w) = view.filter(|_| showcase.is_none()) {
+            cfg = w.config.clone();
+            cfg.aquascape.pieces.clear();
+        }
         if showcase.is_none() {
             cfg.aquascape.preset = preset;
             cfg.aquascape.seed = seed.max(0) as u64;
@@ -219,6 +225,26 @@ impl ReefController {
                 limewater: 0.01 * percent,
                 two_part_dkh_per_day: dkh,
             }));
+    }
+
+    /// Add a refugium of `size` (length, height of the water and depth in m), or change the flow through
+    /// the one there is; 0 L/h takes it out. `opposite`: lit while the main tank is dark.
+    #[func]
+    fn set_refugium(&mut self, size: Vector3, flow_lph: f32, opposite: bool) -> GString {
+        self.sim.submit(Job::Refugium {
+            size_m: size.to_array(),
+            flow_lph,
+            opposite,
+            flow_opts: rockdraft::flow_quality(),
+            light_opts: rockdraft::light_quality(),
+        });
+        GString::from("Setting up the refugium...")
+    }
+
+    /// Show the refugium, or the main tank again. What is done to a tank from then on is done to that one.
+    #[func]
+    fn switch_tanks(&mut self) {
+        self.sim.submit(Job::SwitchTanks);
     }
 
     /// Water through the protein skimmer (L/h), 0 for none.
@@ -338,7 +364,7 @@ impl ReefController {
     }
 
     /// Pick up a finished simulation job, if any. Returns `""` when nothing finished, else one of
-    /// `"built"`, `"loaded"`, `"rearranged"`, `"flow"`, `"followed"` (the flow has adapted to grown corals or moved sand), `"advanced"`, `"days"`, `"saved"`, `"visual"` (the fine
+    /// `"built"`, `"loaded"`, `"rearranged"`, `"refugium"` (added, taken out or its flow changed), `"switched"` (the other tank is on screen), `"flow"`, `"followed"` (the flow has adapted to grown corals or moved sand), `"advanced"`, `"days"`, `"saved"`, `"visual"` (the fine
     /// render-only rock surface is ready: rebuild the surface mesh), or `"error: ..."`.
     #[func]
     fn poll_sim(&mut self) -> GString {
@@ -366,13 +392,19 @@ impl ReefController {
             JobKind::FlowUpdated => "flow",
             JobKind::FlowFollowed => "followed",
             JobKind::Rearranged => "rearranged",
+            JobKind::RefugiumSet => "refugium",
+            JobKind::TanksSwitched => "switched",
             JobKind::Advanced => "advanced",
             JobKind::AdvancedDays => "days",
             JobKind::Saved => "saved",
         };
         if matches!(
             ev.kind,
-            JobKind::Built | JobKind::Loaded | JobKind::Rearranged
+            JobKind::Built
+                | JobKind::Loaded
+                | JobKind::Rearranged
+                | JobKind::RefugiumSet
+                | JobKind::TanksSwitched
         ) {
             self.seed_flow_particles();
             self.start_visual_rock();
@@ -430,6 +462,9 @@ impl ReefController {
         let dosing = cfg.dosing.unwrap_or_default();
         d.set("limewater_percent", 100.0 * dosing.limewater);
         d.set("two_part_dkh", dosing.two_part_dkh_per_day);
+        let other = world.refugium.as_ref();
+        d.set("refugium_lph", other.map_or(0.0, |r| r.flow_lph));
+        d.set("is_refugium", world.is_refugium());
         d.set("skimmer_lph", cfg.skimmer.map_or(0.0, |s| s.flow_lph));
         d.set("stock", &self.stock_counts());
         let named = |s: &reef_core::showcase::Showcase| Some(s.arg) == cfg.showcase.as_deref();

@@ -60,7 +60,14 @@ var change_spin := UiKit.number(100.0, 5.0, "%")
 var change_days_spin := UiKit.number(60.0, 1.0, "days")
 var salt_spin := UiKit.number(14.0, 0.5, "dKH")
 var lime_spin := UiKit.number(100.0, 5.0, "%")
-var two_part_spin := UiKit.number(10.0, 0.1, "dKH/day")
+var two_part_spin := UiKit.number(10.0, 0.1, "dKH")
+var refugium_spin := UiKit.number(5000.0, 50.0, "L/h")
+## Length, depth and height of the water
+var refugium_size: Array[SpinBox] = [UiKit.number(120.0, 1.0, "cm"), UiKit.number(60.0, 1.0, "cm"), UiKit.number(60.0, 1.0, "cm")]
+var refugium_night := UiKit.check("Lit while the main tank is dark", true)
+var refugium_btn: Button
+var switch_btn: Button
+var _refugium_new := VBoxContainer.new()
 var skimmer_spin := UiKit.number(5000.0, 50.0, "L/h")
 var clean_glass_toggle := UiKit.check("Keep all glass clean", false,
 	"No coralline on the back glass at all")
@@ -287,11 +294,12 @@ func _add_care() -> void:
 		"Alkalinity of the new water: 7 as on a reef, 11 to 13 for enriched salts, which also hold more calcium"))
 	page.add_child(UiKit.row(["Limewater", lime_spin],
 		"How much of the evaporated water is topped up with limewater. It brings alkalinity and calcium, and raises the pH"))
-	page.add_child(UiKit.row(["Two-part doser", two_part_spin],
+	page.add_child(UiKit.row(["Two-part doser, per day", two_part_spin],
 		"Alkalinity dosed each day, with the calcium that corals use up along with it"))
 	page.add_child(UiKit.row(["Skimmer", skimmer_spin],
 		"Water drawn through a protein skimmer, 0 for none. Its foam carries off drifting waste and\ndissolved organics before they rot, and it airs the water."))
 	page.add_child(wavebox_toggle)
+	_add_refugium(page)
 	page.add_child(UiKit.heading("Glass"))
 	page.add_child(UiKit.row(["Scrape the back every", scrape_spin],
 		"Takes coralline and algae off the back glass every so many days, 0 for never.\nWhat comes off falls on the sand."))
@@ -301,6 +309,35 @@ func _add_care() -> void:
 	feed_slider.value_changed.connect(func(_v): show_values())
 	flow_slider.value_changed.connect(func(_v): show_values())
 	show_values()
+
+func _add_refugium(page: Control) -> void:
+	page.add_child(UiKit.heading("Refugium"))
+	refugium_spin.value = 200.0
+	page.add_child(UiKit.row(["Flow through it", refugium_spin],
+		"A second tank that shares its water with the first. The end of the pipe is one of the pumps\nin each tank: set its place, direction and width there."))
+	for k: int in 3:
+		refugium_size[k].min_value = [24.0, 20.0, 20.0][k]
+		refugium_size[k].value = [40.0, 30.0, 30.0][k]
+	_refugium_new.add_child(UiKit.row(["Length", refugium_size[0]]))
+	_refugium_new.add_child(UiKit.row(["Depth", refugium_size[1]]))
+	_refugium_new.add_child(UiKit.row(["Height of the water", refugium_size[2]]))
+	_refugium_new.add_child(refugium_night)
+	page.add_child(_refugium_new)
+	refugium_btn = UiKit.button("Add refugium", func(): pass)
+	switch_btn = UiKit.button("Show refugium", func(): pass,
+		"Rocks, corals, animals, pumps and everything on these tabs are then those of the tank on screen")
+	page.add_child(UiKit.row([refugium_btn, switch_btn]))
+	show_refugium(0.0, false)
+
+## `lph`: what runs through the refugium, 0 if there is none. `inside`: it is the tank on screen.
+func show_refugium(lph: float, inside: bool) -> void:
+	if lph > 0.0:
+		refugium_spin.set_value_no_signal(lph)
+	_refugium_new.visible = lph <= 0.0
+	refugium_btn.text = "Set flow" if lph > 0.0 else "Add refugium"
+	refugium_btn.tooltip_text = "0 L/h takes the refugium out" if lph > 0.0 else ""
+	switch_btn.visible = lph > 0.0
+	switch_btn.text = "Show main tank" if inside else "Show refugium"
 
 func _add_measure() -> void:
 	var page := _add_page("Measure", "Show", 400.0)

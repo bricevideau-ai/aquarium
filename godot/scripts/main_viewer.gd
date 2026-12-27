@@ -469,6 +469,14 @@ func _setup_ui() -> void:
 	_ui.nori_spin.value_changed.connect(func(v): controller.set_daily_nori_grams(v))
 	_ui.scrape_spin.value_changed.connect(func(v): controller.set_scrape_back_glass_days(v))
 	_ui.skimmer_spin.value_changed.connect(func(v): controller.set_skimmer_lph(v))
+	_ui.refugium_btn.pressed.connect(func():
+		var size := _ui.refugium_size
+		_long_job_label = controller.set_refugium(
+			0.01 * Vector3(size[0].value, size[2].value, size[1].value),
+			_ui.refugium_spin.value, _ui.refugium_night.button_pressed))
+	_ui.switch_btn.pressed.connect(func():
+		_long_job_label = "Going to the other tank..."
+		controller.switch_tanks())
 	for spin: SpinBox in [_ui.change_spin, _ui.change_days_spin, _ui.salt_spin, _ui.lime_spin, _ui.two_part_spin]:
 		spin.value_changed.connect(func(_v): _send_water_care())
 	_ui.mixed_toggle.toggled.connect(func(on): controller.set_zoanthus_mixed(on))
@@ -705,6 +713,8 @@ func _restore_settings() -> void:
 
 func _on_tank_ready() -> void:
 	_tank_ready = true
+	var settings: Dictionary = controller.get_tank_settings()
+	_ui.show_refugium(float(settings.get("refugium_lph", 0.0)), bool(settings.get("is_refugium", false)))
 	var frame: Dictionary = controller.tank_frame()
 	_reef_shader_mat.set_shader_parameter("bright_back", 1.0 if frame.get("bright_back", false) else 0.0)
 	if _frame.fit(frame):
@@ -890,6 +900,10 @@ func _poll_sim() -> void:
 			"rearranged":
 				_long_job_label = ""
 				_rock_tool.finish()
+				_on_tank_ready()
+			"refugium", "switched":
+				_long_job_label = ""
+				_sync_controls_to_tank()
 				_on_tank_ready()
 			"loaded":
 				_long_job_label = ""

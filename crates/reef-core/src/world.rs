@@ -125,6 +125,8 @@ pub struct ReefWorld {
     pub dosed_mol: [f64; N_SPECIES],
     /// What the skimmer has taken out.
     pub skimmate: crate::skimmer::Skimmate,
+    /// The tank that shares its water with this one.
+    pub refugium: Option<Box<crate::refugium::Refugium>>,
 }
 
 impl ReefWorld {
@@ -133,6 +135,10 @@ impl ReefWorld {
         flow_opts: FlowSolveOptions,
         light_opts: LightSolveOptions,
     ) -> Self {
+        if config.refugium.is_some() {
+            config.lay_pipes();
+        }
+        let refugium = config.refugium.take();
         let field =
             AquascapeField::from_config(config.dimensions, config.bed.clone(), &config.aquascape);
         config.aquascape.pieces = field.pieces.clone();
@@ -219,6 +225,7 @@ impl ReefWorld {
             start_hour_of_day: 8.0,
             dosed_mol: [0.0; N_SPECIES],
             skimmate: Default::default(),
+            refugium: None,
         };
         if let Some(held) = &world.config.held_water {
             let thermal = &world.config.thermal;
@@ -247,6 +254,9 @@ impl ReefWorld {
             let n = world.config.cleanup_crew.fishes[species as usize];
             world.set_fishes(species, n);
         }
+        if let Some(r) = refugium {
+            world.set_refugium(Some(*r), flow_opts, light_opts);
+        }
         world
     }
 
@@ -262,7 +272,10 @@ impl ReefWorld {
     /// and 3D Jaubert Darcy percolation fields, preserving simulation time, temperature,
     /// porewater/bulk chemistry, and coralline algae state seamlessly.
     pub fn set_pumps(&mut self, pumps: Vec<PumpConfig>, flow_opts: FlowSolveOptions) {
-        self.config.pumps = pumps;
+        self.config.pumps = match &self.refugium {
+            Some(r) => crate::refugium::with_pipe(&self.config, pumps, r.flow_lph),
+            None => pumps,
+        };
         self.upkeep.opts = flow_opts;
         self.upkeep.job = None;
         let shape = self.shape_now();
@@ -692,6 +705,13 @@ impl ReefWorld {
 
     /// Advance decoupled slow simulation (thermal, Jaubert percolation/chemistry, CCA, and Phase 3 ecology).
     pub fn step_seconds(&mut self, dt_s: f32) -> WorldTelemetry {
+        // Which tank is in front makes no difference to what happens
+        if self.is_refugium() {
+            self.switch_tanks();
+            self.step_seconds(dt_s);
+            self.switch_tanks();
+            return self.telemetry();
+        }
         // 0. A flow around the corals and the sand as they are now
         if matches!(&self.upkeep.job, Some(j) if j.due_s <= self.sim_time_s) {
             self.take_solved_flow();
@@ -986,6 +1006,7 @@ impl ReefWorld {
             self.scrape_back_glass();
         }
         self.care_for_water(dt_s);
+        self.step_refugium(dt_s);
         self.telemetry_from_thermal(thermal)
     }
 

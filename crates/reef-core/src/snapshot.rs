@@ -30,6 +30,7 @@ use crate::macroalga::{MacroalgaState, MacroalgaStateV8};
 use crate::mat_coral::MatCoralState;
 use crate::obstruction::{water_cells, FlowUpkeep, SavedUpkeep};
 use crate::percolation::{DarcyFlowCache, SandBedChemState};
+use crate::refugium::Refugium;
 use crate::sandbed::SandSurface;
 use crate::shrimp::ShrimpState;
 use crate::snail_life::{SnailLife, SnailLifeV14, SnailLifeV24};
@@ -48,8 +49,8 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// pumps, version 22 more than one species of fish, version 23 which parts of the stony corals are
 /// bare (in older saves none), version 24 hair algae (in older saves none),
 /// version 25 hermit crabs, and version 26 the mucus on the sand, and version 27 what the skimmer took out (in older saves
-/// none). All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 27;
+/// none), and version 28 the refugium, a checkpoint within the checkpoint. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 28;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -70,6 +71,7 @@ const VERSION_WITHOUT_HAIR: u32 = 23;
 const VERSION_WITHOUT_HERMITS: u32 = 24;
 const VERSION_WITHOUT_MUCUS: u32 = 25;
 const VERSION_WITHOUT_SKIMMER: u32 = 26;
+const VERSION_WITHOUT_REFUGIUM: u32 = 27;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -110,6 +112,9 @@ fn invalid(msg: impl Into<String>) -> io::Error {
 
 /// Serialize the full simulation state of `world` into `.reef` bytes.
 pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
+    if world.is_refugium() {
+        return Err(invalid("the refugium is in the place of the main tank"));
+    }
     let config_json =
         serde_json::to_string(&world.config).map_err(|e| invalid(format!("encode config: {e}")))?;
     let ck = CheckpointRef {
@@ -125,6 +130,10 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
         cca: &world.cca,
         ecology: &world.ecology,
         sand: &world.sand,
+    };
+    let refugium = match world.refugium.as_deref() {
+        Some(r) => Some((r.flow_lph, checkpoint_to_bytes(&r.world)?)),
+        None => None,
     };
     let mut out = Vec::with_capacity(8 << 20);
     out.extend_from_slice(MAGIC);
@@ -147,7 +156,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
             &world.flow.swing,
             &world.corals.flesh(),
             &world.ecology.hair_g_m2,
-            (&world.ecology.mucus_c_mol, &world.skimmate),
+            (&world.ecology.mucus_c_mol, &world.skimmate, &refugium),
         ),
         &mut out,
     )
@@ -201,6 +210,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     let mut upkeep: Option<SavedUpkeep> = None;
     let mut hair: Vec<f32> = Vec::new();
     let (mut mucus_c_mol, mut skimmate) = Default::default();
+    let mut refugium: Option<(f32, Vec<u8>)> = None;
     let mut flow = ck.flow;
     let mut cca = ck.cca;
     cca.reserve_mol = vec![0.0; baked.patches.len()];
@@ -298,8 +308,13 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                                                     .map_err(living)?;
                                                 mucus_c_mol = m;
                                                 if version > VERSION_WITHOUT_SKIMMER {
-                                                    skimmate = postcard::from_bytes(rest)
+                                                    let (s, rest) = postcard::take_from_bytes(rest)
                                                         .map_err(living)?;
+                                                    skimmate = s;
+                                                    if version > VERSION_WITHOUT_REFUGIUM {
+                                                        refugium = postcard::from_bytes(rest)
+                                                            .map_err(living)?;
+                                                    }
                                                 }
                                             }
                                         }
@@ -333,6 +348,15 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     sand.follow(&upkeep.shape, baked.lbm_dims.dx);
     let mut sand_chem = ck.sand_chem;
     sand_chem.lay_rocks(&baked, &config.bed);
+    let refugium = match refugium {
+        Some((flow_lph, bytes)) => Some(Box::new(Refugium {
+            flow_lph,
+            world: checkpoint_from_bytes(&bytes)?,
+            taken_mol: [0.0; N_SPECIES],
+            main: false,
+        })),
+        None => None,
+    };
     Ok(ReefWorld {
         upkeep,
         config,
@@ -357,6 +381,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         start_hour_of_day: ck.start_hour_of_day,
         dosed_mol: [0.0; N_SPECIES],
         skimmate,
+        refugium,
     })
 }
 
