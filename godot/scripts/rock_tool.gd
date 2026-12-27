@@ -218,6 +218,10 @@ func open() -> void:
 	if active and _to_draw.is_empty():
 		_show_draft(true)
 
+## The draft is drawn instead of the rock in the tank.
+func drawn() -> bool:
+	return _on_screen
+
 func close() -> void:
 	let_go()
 	_bar.visible = false

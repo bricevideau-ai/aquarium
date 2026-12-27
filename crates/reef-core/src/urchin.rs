@@ -477,6 +477,7 @@ impl UrchinState {
                     p: g * 0.7 * mol.mol_p_per_g as f64,
                 });
             }
+            food.add(tank.ecology.take_hair(i, part * SCRAPE[1], area));
             tank.ecology.refresh_cover_sums(i);
             let crust = (CRUST_MM / tank.cca.thickness_mm[i].max(1e-3)).min(1.0);
             let mut off = 0.0;
@@ -629,7 +630,8 @@ impl UrchinState {
                 } else {
                     0.0
                 };
-                let films = 0.8 * e.algae_cover[ALGAE_TURF * n + i]
+                let films = 0.8 * (1.0 - e.light_under_hair(i))
+                    + 0.8 * e.algae_cover[ALGAE_TURF * n + i]
                     + 0.5 * e.algae_cover[ALGAE_DIATOM * n + i]
                     + 0.05 * e.algae_cover[ALGAE_CYANO * n + i];
                 1.5 * plant + films + 0.35 * tank.cca.total_cover[i]

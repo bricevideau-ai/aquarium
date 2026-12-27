@@ -20,19 +20,21 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 
 ## Assumed
 
-No published figures were found for these. They were chosen so that numbers behave as aquarium keepers describe.
+No published figures were found for these, except what Trochus and ceriths eat (below the table). They were chosen so that numbers behave as aquarium keepers describe.
 
 | What | Trochus | Cerith | Stomatella | Dove snail | Nassarius |
 | --- | --- | --- | --- | --- | --- |
 | Shell of a grown one (mm) | 19 | 24 | 14 | 13 | 21 |
 | Dry tissue (g) | 0.12 | 0.05 | 0.10 | 0.02 | 0.08 |
 | Upkeep (share of tissue per day) | 2% | 2% | 2% | 2% | 1.2% |
-| Most it eats (share of tissue per day) | 8% | 8% | 19% | 10% | 300%, rarely |
+| Most it eats (share of tissue per day) | 24% | 24% | 19% | 10% | 300%, rarely |
 | Food absorbed | 50% | 50% | 50% | 50% | 70% |
 | Ground grazed a day (cm²) | 350 | 200 | 800 | 120 | 80 |
 | Growth of the shell at best (mm/month) | 2.5 (measured) | 2.0 | 2.1 | 2.0 | 1.5 |
 | Days between clutches | – | 30 | 20, at full moon | 10 | – |
 | Young that survive per clutch | – | 1.5 | 3 | 4 | – |
+
+The most a Trochus or cerith eats follows from *Turbo sarmaticus*: 40 to 45 mm animals given soft algae without limit ate 8.1 to 9.5% of their dry body weight a day at 20 °C ([Foster & Hodgson 1998][turbo]). Scaled to our size (mass to the power −1/4, about 1.5 g of dry flesh against 0.12 g, itself **estimated** from shell length) and to 25.5 °C (doubling per 10 °C), that is about 24%. Their digestibility was 9 to 75%, depending on the alga. Full snails go on eating at 30% of this and pass the surplus undigested (**assumed**).
 
 Also assumed: death below 40% of the normal tissue, weakness below 70%, every other snail a female, 40% of the food sinking in pieces at 18:00 while *Nassarius* are kept, pieces crumbling within a day, and a sense of smell reaching about 45 cm.
 
@@ -50,6 +52,7 @@ Also assumed: death below 40% of the normal tissue, weakness below 70%, every ot
 ## References
 
 - Read in December 2026: [Cannon 1975][cann], Pac. Sci. 29, 353–359; [Castell Perez 1996][cast], thesis, James Cook University; [CIESM atlas][cies]; [Bandel, Spawning and development of some Columbellidae from the Caribbean Sea of Colombia][band], The Veliger 16(3), from p. 271
+- Read: [Foster & Hodgson 1998, Consumption and apparent dry matter digestibility of six intertidal macroalgae by *Turbo sarmaticus*][turbo], Aquaculture, Tables 2 and 3
 - Abstract: [Effects of starvation on the physiology and foraging behaviour of two subtidal nassariid gastropods][nass], J. Exp. Mar. Biol. Ecol. 409, 53–61, 2011; [Houbrick 1984](https://repository.si.edu/bitstream/handle/10088/6218/sms_houbrick_1984.pdf)
 - Shapes, not reread: [Marine Species Identification Portal](https://ns-mollusca.linnaeus.naturalis.nl/linnaeus_ng/app/views/species/taxon.php?id=121666), [Trochidae](https://eol.org/pages/2395/articles), [*Cerithium echinatum*](https://api.eol.org/pages/52589503/articles)
 
@@ -58,3 +61,4 @@ Also assumed: death below 40% of the normal tissue, weakness below 70%, every ot
 [cies]: https://www.ciesm.org/atlas/Stomatellaimpertusa.html
 [band]: https://archive.org/download/biostor-129082/biostor-129082.pdf
 [nass]: https://scholars.cityu.edu.hk/en/publications/effects-of-starvation-on-the-physiology-and-foraging-behaviour-of/
+[turbo]: https://www.sciencedirect.com/science/article/abs/pii/S0044848698003159

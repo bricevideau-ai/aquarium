@@ -15,6 +15,7 @@ pub mod ecology;
 pub mod fish;
 pub mod fish_swim;
 pub mod flow;
+mod hair_algae;
 pub mod light;
 pub mod macroalga;
 pub mod mat_coral;

@@ -1,0 +1,248 @@
+//! Hair algae for the viewer: tufts of threads standing on the rock, the sand and the back glass.
+
+use godot::classes::multi_mesh::TransformFormat;
+use godot::classes::{ArrayMesh, MultiMesh};
+use godot::prelude::*;
+use reef_core::ReefWorld;
+use reef_kernels::PatchMaterial;
+use reef_procgen::proc_mesh::ProcMesh;
+
+use crate::{procvis, ReefController};
+
+/// Tufts per square metre where the stand is closed, and the most drawn in a tank.
+const TUFTS_PER_M2: f32 = 9000.0;
+const MOST_TUFTS: f32 = 26_000.0;
+/// Dry mass (g/m^2) of a closed stand, and below which nothing shows.
+const CLOSED_G_M2: f32 = 8.0;
+const BARE_G_M2: f32 = 0.4;
+/// Strips in a tuft; the shader draws several threads on each.
+const STRIPS: usize = 11;
+const JOINTS: usize = 5;
+
+/// Height (m) of a stand of `g` dry grams per square metre: 1 cm at 2, 3 cm at 13 and 8 cm at 55, guessed
+/// from photographs of a real bloom.
+fn height_m(g: f32) -> f32 {
+    0.0052 * g.max(0.0).powf(0.68)
+}
+
+/// A stand is not a lawn: thick clumps of a few centimetres with thin places between them. How much
+/// grows at `p` against the mean, 0.2 to 1.8.
+fn tufty(p: Vector3) -> f32 {
+    let wave = |a: f32, b: f32, c: f32| (p.x * a + p.y * b + p.z * c).sin();
+    let sum = wave(130.0, 40.0, 57.0) + wave(-71.0, 90.0, 149.0) + wave(211.0, 160.0, -97.0);
+    (1.0 + 0.45 * sum).clamp(0.2, 1.8)
+}
+
+fn random(state: &mut u32) -> f32 {
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    (*state >> 8) as f32 / 16_777_216.0
+}
+
+/// One tuft of height 1 around the origin: strips that lean apart. UV = (across 0..1, along 0..1),
+/// UV2.x = a random number per strip.
+fn tuft() -> ProcMesh {
+    let mut m = ProcMesh::default();
+    let mut rng = 0x7a31_55c1;
+    for _ in 0..STRIPS {
+        let turn = random(&mut rng) * std::f32::consts::TAU;
+        let foot = 0.3 * random(&mut rng).sqrt();
+        let (fx, fz) = (foot * turn.cos(), foot * turn.sin());
+        let lean = 0.05 + 0.55 * random(&mut rng);
+        let tall = 0.55 + 0.45 * random(&mut rng);
+        let face = random(&mut rng) * std::f32::consts::TAU;
+        // Each strip winds a little on its way up
+        let wind = 2.0 * (random(&mut rng) - 0.5);
+        let wave = [0; 2].map(|_| random(&mut rng) * std::f32::consts::TAU);
+        let id = random(&mut rng);
+        let first = m.positions.len() as u32;
+        for j in 0..=JOINTS {
+            let t = j as f32 / JOINTS as f32;
+            let out = lean * tall * t * t;
+            let turn = turn + wind * t;
+            let wide = 0.13 * (0.75 + 0.5 * t);
+            let curl = wave.map(|w| 0.05 * t * ((5.0 * t + w).sin() - w.sin()));
+            for side in [-1.0, 1.0] {
+                m.positions.push([
+                    fx + curl[0] + out * turn.cos() + side * wide * face.cos(),
+                    tall * t * (1.0 - 0.3 * lean * t),
+                    fz + curl[1] + out * turn.sin() + side * wide * face.sin(),
+                ]);
+                m.normals.push([-face.sin(), 0.0, face.cos()]);
+                m.uvs.push([0.5 + 0.5 * side, t]);
+                m.uv2s.push([id, 0.0]);
+                m.colors.push([1.0; 4]);
+            }
+            if j > 0 {
+                let k = first + 2 * j as u32;
+                m.indices.extend([k - 2, k - 1, k, k - 1, k + 1, k]);
+            }
+        }
+    }
+    m
+}
+
+/// A triangle that tufts can stand on: corners, normals, and the mass on each corner (g/m^2).
+struct Ground {
+    p: [Vector3; 3],
+    n: [Vector3; 3],
+    g: [f32; 3],
+}
+
+fn vector(v: [f32; 3]) -> Vector3 {
+    Vector3::new(v[0], v[1], v[2])
+}
+
+/// Mass on each corner of the simulation mesh, averaged over the patches of the kinds `of` around it.
+fn corner_mass(world: &ReefWorld, of: &[PatchMaterial]) -> Vec<f32> {
+    let mesh = &world.baked.mesh;
+    let mut sum = vec![[0.0_f32; 2]; mesh.positions.len()];
+    for (i, q) in mesh.quad_indices.iter().enumerate() {
+        if of.contains(&PatchMaterial::from_u8(world.baked.patches.material[i])) {
+            for &v in q {
+                sum[v as usize][0] += world.ecology.hair_g_m2[i];
+                sum[v as usize][1] += 1.0;
+            }
+        }
+    }
+    sum.iter().map(|s| s[0] / s[1].max(1.0)).collect()
+}
+
+fn grounds(world: &ReefWorld, rock: Option<&procvis::VisualRock>, back: bool) -> Vec<Ground> {
+    let mesh = &world.baked.mesh;
+    let mut out = Vec::new();
+    let on_rock = corner_mass(world, &[PatchMaterial::LiveRock]);
+    if let Some(r) = rock {
+        for t in r.mesh.indices.chunks_exact(3) {
+            let at = [t[0] as usize, t[1] as usize, t[2] as usize];
+            out.push(Ground {
+                p: at.map(|v| vector(r.mesh.positions[v])),
+                n: at.map(|v| vector(r.mesh.normals[v])),
+                g: at.map(|v| on_rock[r.coarse_vertex[v] as usize]),
+            });
+        }
+    }
+    let on_sand = corner_mass(world, &[PatchMaterial::SandTop]);
+    let on_glass = corner_mass(world, &[PatchMaterial::GlassBack]);
+    for (i, q) in mesh.quad_indices.iter().enumerate() {
+        let (mass, sand) = match PatchMaterial::from_u8(world.baked.patches.material[i]) {
+            PatchMaterial::SandTop => (&on_sand, true),
+            PatchMaterial::LiveRock if rock.is_none() => (&on_rock, false),
+            PatchMaterial::GlassBack if back => (&on_glass, false),
+            _ => continue,
+        };
+        for at in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
+            let at = at.map(|v| v as usize);
+            let mut p = at.map(|v| vector(mesh.positions[v]));
+            let mut n = at.map(|v| vector(mesh.normals[v]));
+            if sand {
+                for k in 0..3 {
+                    p[k].y = world.sand.height_at(p[k].x, p[k].z);
+                    n[k] = vector(world.sand.normal_at(p[k].x, p[k].z));
+                }
+            }
+            out.push(Ground {
+                p,
+                n,
+                g: at.map(|v| mass[v]),
+            });
+        }
+    }
+    out
+}
+
+/// Changes when the tufts should be drawn again.
+fn revision(world: &ReefWorld) -> i64 {
+    world.ecology.hair_g_m2.iter().fold(0_i64, |h, &g| {
+        // 5% steps in mass
+        let step = if g < BARE_G_M2 {
+            0
+        } else {
+            (g.ln() * 20.0).round() as i64 + 100
+        };
+        h.wrapping_mul(1_000_003).wrapping_add(step)
+    })
+}
+
+#[godot_api(secondary)]
+impl ReefController {
+    #[func]
+    fn hair_algae_revision(&self) -> i64 {
+        self.sim.view.as_ref().map_or(0, revision) * 2 + self.visual_rock.is_some() as i64
+    }
+
+    /// The tufts, each with (random number, how green, height in m) in `INSTANCE_CUSTOM`. A tuft keeps
+    /// its place while the stand grows, so what is drawn does not jump about.
+    #[func]
+    fn build_hair_algae(&self, back_glass: bool) -> Gd<MultiMesh> {
+        let mut mm = MultiMesh::new_gd();
+        mm.set_transform_format(TransformFormat::TRANSFORM_3D);
+        mm.set_use_custom_data(true);
+        let Some(world) = self.sim.view.as_ref() else {
+            return mm;
+        };
+        if world.ecology.hair_g_m2.iter().all(|&g| g < BARE_G_M2) {
+            return mm;
+        }
+        let ground = grounds(world, self.visual_rock.as_deref(), back_glass);
+        let area = |s: &Ground| 0.5 * (s.p[1] - s.p[0]).cross(s.p[2] - s.p[0]).length();
+        let covered: f32 = ground
+            .iter()
+            .filter(|s| s.g.iter().sum::<f32>() > 3.0 * BARE_G_M2)
+            .map(area)
+            .sum();
+        let thinned = (MOST_TUFTS / (TUFTS_PER_M2 * covered).max(1.0)).min(1.0);
+
+        let mut tufts: Vec<(Transform3D, Color)> = Vec::new();
+        for (k, s) in ground.iter().enumerate() {
+            let mut rng = (k as u32).wrapping_mul(0x9e37_79b9) ^ 0x5bd1_e995 | 1;
+            random(&mut rng);
+            let mut left = area(s) * TUFTS_PER_M2;
+            while left > 0.0 {
+                let here = random(&mut rng) < left;
+                left -= 1.0;
+                let [rank, a, b, id, yaw] = std::array::from_fn(|_| random(&mut rng));
+                let (a, b) = if a + b > 1.0 {
+                    (1.0 - a, 1.0 - b)
+                } else {
+                    (a, b)
+                };
+                let w = [1.0 - a - b, a, b];
+                let g: f32 = (0..3).map(|c| w[c] * s.g[c]).sum();
+                let at = s.p[0] * w[0] + s.p[1] * w[1] + s.p[2] * w[2];
+                if !here || g < BARE_G_M2 || rank > thinned * (g * tufty(at) / CLOSED_G_M2).min(1.0)
+                {
+                    continue;
+                }
+                let normal = (s.n[0] * w[0] + s.n[1] * w[1] + s.n[2] * w[2]).normalized_or_zero();
+                // They stand off the surface and turn up to the light
+                let way = Vector3::new(yaw - 0.5, 0.0, b - 0.5);
+                let up = (normal + Vector3::UP * 0.4 + way * 0.4).normalized_or_zero();
+                if up == Vector3::ZERO {
+                    continue;
+                }
+                let side = up
+                    .cross(Vector3::new(yaw - 0.5, 0.31, id - 0.5))
+                    .normalized_or_zero();
+                let tall = height_m(g * tufty(at)) * (0.6 + 0.8 * id);
+                // Tufts of a thinned stand are wider, so it stays closed
+                let wide = tall.max(0.008) * thinned.sqrt().recip().min(1.8);
+                let basis = Basis::from_cols(side * wide, up * tall, side.cross(up) * wide);
+                tufts.push((
+                    Transform3D::new(basis, at - normal * 0.0006),
+                    Color::from_rgba(id, (g / 40.0).min(1.0), tall, wide),
+                ));
+            }
+        }
+        let mut mesh = ArrayMesh::new_gd();
+        procvis::add_proc_surface(&mut mesh, &tuft());
+        mm.set_mesh(&mesh);
+        mm.set_instance_count(tufts.len() as i32);
+        for (i, (t, c)) in tufts.into_iter().enumerate() {
+            mm.set_instance_transform(i as i32, t);
+            mm.set_instance_custom_data(i as i32, c);
+        }
+        mm
+    }
+}

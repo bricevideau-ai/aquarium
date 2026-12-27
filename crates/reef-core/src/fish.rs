@@ -731,7 +731,7 @@ impl FishState {
             .map(|&i| {
                 let film =
                     |a: usize| e.algae_cover[films[a] * n + i] * BITTEN[a] * FILM_G_M2[films[a]];
-                part * p.area_m2[i] * (film(0) + film(1))
+                part * p.area_m2[i] * (film(0) + film(1) + BITTEN[1] * e.hair_g_m2[i])
             })
             .sum();
         let share = part * (room / offered.max(1e-12)).min(1.0);
@@ -751,6 +751,8 @@ impl FishState {
                     p: g * 0.7 * mol.mol_p_per_g as f64,
                 });
             }
+            dry += (e.hair_g_m2[i] * BITTEN[1] * share * p.area_m2[i]) as f64;
+            food.add(e.take_hair(i, BITTEN[1] * share, p.area_m2[i]));
             e.refresh_cover_sums(i);
         }
         room -= dry as f32;

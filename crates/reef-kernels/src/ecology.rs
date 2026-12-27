@@ -120,7 +120,7 @@ pub fn eval_patch_algae_rates(
         0.95
     };
     let g_diat = if peak_par > 4.0 {
-        0.58 * f_si * f_diat_light * (0.35 + 0.65 * f_diat_nut) * f_temp * f_dbl * diat_sub
+        1.25 * f_si * f_diat_light * (0.35 + 0.65 * f_diat_nut) * f_temp * f_dbl * diat_sub
     } else {
         0.0
     };
