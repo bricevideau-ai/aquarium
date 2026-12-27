@@ -125,6 +125,8 @@ pub struct ReefWorld {
     pub dosed_mol: [f64; N_SPECIES],
     /// What the skimmer has taken out.
     pub skimmate: crate::skimmer::Skimmate,
+    /// The tank that shares its water with this one.
+    pub refugium: Option<Box<crate::refugium::Refugium>>,
 }
 
 impl ReefWorld {
@@ -133,6 +135,10 @@ impl ReefWorld {
         flow_opts: FlowSolveOptions,
         light_opts: LightSolveOptions,
     ) -> Self {
+        if config.refugium.is_some() {
+            config.lay_pipes();
+        }
+        let refugium = config.refugium.take();
         let field =
             AquascapeField::from_config(config.dimensions, config.bed.clone(), &config.aquascape);
         config.aquascape.pieces = field.pieces.clone();
@@ -219,6 +225,7 @@ impl ReefWorld {
             start_hour_of_day: 8.0,
             dosed_mol: [0.0; N_SPECIES],
             skimmate: Default::default(),
+            refugium: None,
         };
         if let Some(held) = &world.config.held_water {
             let thermal = &world.config.thermal;
@@ -246,6 +253,9 @@ impl ReefWorld {
         for species in FishSpecies::ALL {
             let n = world.config.cleanup_crew.fishes[species as usize];
             world.set_fishes(species, n);
+        }
+        if let Some(r) = refugium {
+            world.set_refugium(Some(*r), flow_opts, light_opts);
         }
         world
     }
@@ -986,6 +996,7 @@ impl ReefWorld {
             self.scrape_back_glass();
         }
         self.care_for_water(dt_s);
+        self.step_refugium(dt_s);
         self.telemetry_from_thermal(thermal)
     }
 

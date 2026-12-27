@@ -283,6 +283,9 @@ pub struct PumpConfig {
     /// Electrical power dissipated into the water in Watts.
     pub power_w: f32,
     pub schedule: PumpSchedule,
+    /// The end of the pipe from the other tank ([`crate::refugium`]): it runs steadily, and its flow is
+    /// that between the tanks.
+    pub pipe: bool,
 }
 
 impl Default for PumpConfig {
@@ -325,6 +328,7 @@ impl PumpConfig {
             cone_half_angle_deg: 20.0,
             power_w: 4.5,
             schedule: PumpSchedule::Steady,
+            pipe: false,
         }
     }
 
@@ -369,22 +373,22 @@ impl TankConfig {
 
     /// Combined flow of all pumps (`L/h`), averaged over time.
     pub fn total_flow_lph(&self) -> f32 {
-        self.pumps
-            .iter()
+        (self.pumps.iter())
+            .filter(|p| !p.pipe)
             .map(|p| p.flow_rate_lph * p.schedule.mean_flow())
             .sum()
     }
 
     /// For how long each pump runs before the next takes over (s); `None` if they do not take turns.
     pub fn pump_turn_s(&self) -> Option<f32> {
-        let (first_s, turn) = match self.pumps.first()?.schedule {
+        let pumps: Vec<_> = self.pumps.iter().filter(|p| !p.pipe).collect();
+        let (first_s, turn) = match pumps.first()?.schedule {
             PumpSchedule::Square { start_s, on_s, .. } => (start_s, on_s),
             _ => return None,
         };
-        let n = self.pumps.len().max(2) as f32;
+        let n = pumps.len().max(2) as f32;
         let same = |a: f32, b: f32| (a - b).abs() < 1e-3;
-        self.pumps
-            .iter()
+        (pumps.iter())
             .enumerate()
             .all(|(i, p)| match p.schedule {
                 PumpSchedule::Square {
@@ -411,8 +415,8 @@ impl TankConfig {
     /// a pump that runs alone moves as much water as all of them did together.
     pub fn set_pump_turn_s(&mut self, turn_s: Option<f32>) {
         let total_lph = self.total_flow_lph();
-        let n = self.pumps.len().max(2) as f32;
-        for (i, p) in self.pumps.iter_mut().enumerate() {
+        let n = self.pumps.iter().filter(|p| !p.pipe).count().max(2) as f32;
+        for (i, p) in self.pumps.iter_mut().filter(|p| !p.pipe).enumerate() {
             p.schedule = match turn_s.filter(|t| *t > 0.0) {
                 None => PumpSchedule::Steady,
                 Some(t) => {
@@ -436,8 +440,9 @@ impl TankConfig {
 
     /// Scale the pumps to a combined flow of `lph`, keeping their shares (equal if all are off).
     pub fn set_total_flow_lph(&mut self, lph: f32) {
-        let (total, n) = (self.total_flow_lph(), self.pumps.len().max(1) as f32);
-        for p in &mut self.pumps {
+        let own = self.pumps.iter().filter(|p| !p.pipe).count();
+        let (total, n) = (self.total_flow_lph(), own.max(1) as f32);
+        for p in self.pumps.iter_mut().filter(|p| !p.pipe) {
             p.flow_rate_lph = if total > 0.0 {
                 p.flow_rate_lph / total * lph.max(0.0)
             } else {

@@ -250,6 +250,7 @@ fn euphyllia_garden() -> TankConfig {
         cone_half_angle_deg: 30.0,
         power_w: 18.0,
         schedule: PumpSchedule::Steady,
+        pipe: false,
     };
     let clean = PanePolicy::Cleaned;
     let mut config = TankConfig {
