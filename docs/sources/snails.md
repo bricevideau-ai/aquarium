@@ -1,4 +1,4 @@
-# Snails: Trochus, ceriths, Stomatella, dove snails, Nassarius
+# Snails: Trochus, ceriths, Stomatella, dove snails, Nassarius; hermit crabs
 
 Code: `reef-core/src/snail_life.rs` (life, one `SnailTraits` per species), `ecology.rs` (moving and grazing), `reef-procgen/src/` (shells and bodies).
 How to read the tables: [README](README.md#how-to-read-these-pages).
@@ -38,6 +38,20 @@ The most a Trochus or cerith eats follows from *Turbo sarmaticus*: 40 to 45 mm a
 
 Also assumed: death below 40% of the normal tissue, weakness below 70%, every other snail a female, 40% of the food sinking in pieces at 18:00 while *Nassarius* are kept, pieces crumbling within a day, and a sense of smell reaching about 45 cm.
 
+## Hermit crabs
+
+Small Diogenidae such as *Clibanarius* and *Calcinus*, drawn after *Clibanarius tricolor*. They use the same code as the snails.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| They graze algae | turf, hair algae, films, detritus | tiles on Palau's forereefs lost turf to small grazers; hermit crabs of this family removed over four times as much as dove snails in tanks ([Altman-Kurosaki et al. 2018][palau], abstract). *C. corallinus* left 9.1% less chlorophyll on coral rubble after 72 hours ([2023][coral]) | same family |
+| Ground grazed a day | 500 cm² | four times that of our dove snail (same) | the ratio is measured, the area is not |
+| Upkeep | 5% of the tissue a day | from the breathing of a 0.5 g shrimp, see [shrimps](shrimps.md) | another crustacean |
+| Hair algae in a tank | cleared together with the snails | the project owner's tank, [diary of January 2013](https://lamethodejaubert.forumactif.com/t315-mon-bac-de-400l-en-jaubert) | one tank, six crabs |
+| Leftovers and dead animals | eaten, on the sand | same diary: they came down only for food | hobby |
+
+Assumed: shell of 18 mm, 0.10 g of dry tissue, at most 30% of the tissue eaten a day, half of it absorbed, 1 mm of growth a month, no glass and no overhangs. A growing crab finds a larger empty shell. Not modelled: molts, fights over shells, attacks on living snails, and the lime in their armour.
+
 ## Sources that disagree
 
 - **Do *Stomatella* lay egg capsules?** [Reef Builders](https://reefbuilders.com/2024/01/24/stomatella-snails-are-the-unsung-heroes-of-clean-up-crew/) and Coral Ever After say they spawn into the water; one keeper on [Reef2Reef](https://www.reef2reef.com/threads/snail-egg-id.405016/) found capsules that turned out to be theirs. The model spawns into the water.
@@ -45,7 +59,7 @@ Also assumed: death below 40% of the normal tissue, weakness below 70%, every ot
 
 ## Open doubts
 
-- Dry tissue, food needs and grazed area of any of the five species.
+- Dry tissue, food needs and grazed area of any of the five snails or of the hermit crabs.
 - How many young survive in a tank, and how often the dove snails lay.
 - Not modelled: *Trochus* breeding (keepers report it), *Stomatella* dropping its tail, old age, clogged pumps, harm from hydrogen sulfide to buried snails.
 
@@ -54,8 +68,12 @@ Also assumed: death below 40% of the normal tissue, weakness below 70%, every ot
 - Read in December 2026: [Cannon 1975][cann], Pac. Sci. 29, 353–359; [Castell Perez 1996][cast], thesis, James Cook University; [CIESM atlas][cies]; [Bandel, Spawning and development of some Columbellidae from the Caribbean Sea of Colombia][band], The Veliger 16(3), from p. 271
 - Read: [Foster & Hodgson 1998, Consumption and apparent dry matter digestibility of six intertidal macroalgae by *Turbo sarmaticus*][turbo], Aquaculture, Tables 2 and 3
 - Abstract: [Effects of starvation on the physiology and foraging behaviour of two subtidal nassariid gastropods][nass], J. Exp. Mar. Biol. Ecol. 409, 53–61, 2011; [Houbrick 1984](https://repository.si.edu/bitstream/handle/10088/6218/sms_houbrick_1984.pdf)
+- Abstract: [Altman-Kurosaki et al. 2018, Microherbivores are significant grazers on Palau's forereefs][palau], Mar. Biol. 165, 74
+- Read in part: [Grazing activity of *Clibanarius corallinus* on epilithic algae in Australian coral reefs][coral], J. Crustac. Biol. 43, ruad044, 2023
 - Shapes, not reread: [Marine Species Identification Portal](https://ns-mollusca.linnaeus.naturalis.nl/linnaeus_ng/app/views/species/taxon.php?id=121666), [Trochidae](https://eol.org/pages/2395/articles), [*Cerithium echinatum*](https://api.eol.org/pages/52589503/articles)
 
+[palau]: https://link.springer.com/article/10.1007/s00227-018-3327-x
+[coral]: https://academic.oup.com/jcb/article/43/3/ruad044/7241176
 [cann]: https://core.ac.uk/download/5094135.pdf
 [cast]: https://researchonline.jcu.edu.au/24099/2/02whole.pdf
 [cies]: https://www.ciesm.org/atlas/Stomatellaimpertusa.html

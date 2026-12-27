@@ -98,6 +98,8 @@ pub enum SnailSpecies {
     Columbella,
     /// *Nassarius*: a scavenger that lies buried in the sand, siphon out, until it smells food.
     Nassarius,
+    /// Small hermit crab, on rock and sand but never on glass: grazer and scavenger.
+    HermitCrab,
 }
 
 /// Discrete macro-invertebrate grazer navigating CSR surface patch edges in 3D world space.
@@ -149,6 +151,7 @@ pub struct EcologyTelemetry {
     pub stomatella_alive: usize,
     pub columbella_alive: usize,
     pub nassarius_alive: usize,
+    pub hermit_crabs_alive: usize,
     pub mean_snail_health: f32,
     /// Per species (in the order of `SnailSpecies::ALL`): mean condition (1 = well fed), and young born and
     /// deaths so far.
@@ -203,6 +206,8 @@ pub struct EcologyState {
     /// Fresh food on the sand.
     #[serde(skip)]
     pub(crate) nassarius_scent: Vec<f32>,
+    #[serde(skip)]
+    pub(crate) hermit_scent: Vec<f32>,
     /// It is day for the animals that hide from light.
     #[serde(skip)]
     daylight: bool,
@@ -365,6 +370,7 @@ impl EcologyState {
             cerith_scent: vec![0.0_f32; n],
             stomatella_scent: vec![0.0_f32; n],
             nassarius_scent: vec![0.0_f32; n],
+            hermit_scent: vec![0.0_f32; n],
             daylight: false,
             life: SnailLife::default(),
             detritus_params: DetritusParams::default(),
@@ -558,6 +564,7 @@ impl EcologyState {
         let n = self.n_patches;
         let patches = &baked.patches;
         self.stomatella_scent.resize(n, 0.0);
+        self.hermit_scent.resize(n, 0.0);
 
         // 1. Seed direct food concentrations on walkable exposed surfaces
         for i in 0..n {
@@ -566,6 +573,13 @@ impl EcologyState {
             let mat = PatchMaterial::from_u8(patches.material[i]);
             let t_ok = self.trochus_walkable[i] && Self::is_trochus_material_allowed(mat, policy);
             let c_ok = self.cerith_walkable[i] && mat == PatchMaterial::SandTop;
+            self.hermit_scent[i] = if self.trochus_walkable[i] && hermit_ground(baked, i) {
+                let d = self.algae_cover[ALGAE_DIATOM * n + i];
+                let t = self.algae_cover[ALGAE_TURF * n + i] + hair;
+                t * 2.4 + d + (self.detritus_g_m2[i] * 0.3).min(1.0) + 0.5 * self.film_in_reach(i)
+            } else {
+                0.0
+            };
 
             if t_ok {
                 let d = self.algae_cover[ALGAE_DIATOM * n + i];
@@ -620,6 +634,14 @@ impl EcologyState {
             }
         }
 
+        if self.snail_count(SnailSpecies::HermitCrab) > 0 {
+            for m in &self.life.morsels {
+                self.hermit_scent[m.patch] += 2.0;
+            }
+            let open = |i: usize| self.trochus_walkable[i] && hermit_ground(baked, i);
+            spread_scent(&mut self.hermit_scent, open, baked, 0.93);
+        }
+
         // 2. 48 geodesic max-decay CSR passes (~32-38 cm range so Trochus smell algae on back glass
         //    from the live rock, cross the sand bed, and climb right up the glass!)
         const DECAY_T: f32 = 0.93;
@@ -671,6 +693,7 @@ impl EcologyState {
             SnailSpecies::Cerith | SnailSpecies::Nassarius => {
                 self.cerith_walkable[idx] && mat == PatchMaterial::SandTop
             }
+            SnailSpecies::HermitCrab => self.trochus_walkable[idx] && hermit_ground(baked, idx),
             _ => self.trochus_walkable[idx] && Self::is_trochus_material_allowed(mat, policy),
         }
     }
@@ -731,6 +754,7 @@ impl EcologyState {
                 SnailSpecies::Cerith => (&self.cerith_walkable, &self.cerith_scent),
                 SnailSpecies::Stomatella => (&self.trochus_walkable, &self.stomatella_scent),
                 SnailSpecies::Nassarius => (&self.cerith_walkable, &self.nassarius_scent),
+                SnailSpecies::HermitCrab => (&self.trochus_walkable, &self.hermit_scent),
             };
             if snail.species == SnailSpecies::Nassarius {
                 let up = snail.stays_up(scent[snail.patch_idx], self.daylight);
@@ -1446,6 +1470,9 @@ impl EcologyState {
                             SnailSpecies::Stomatella => {
                                 (&self.trochus_walkable, &self.stomatella_scent)
                             }
+                            SnailSpecies::HermitCrab => {
+                                (&self.trochus_walkable, &self.hermit_scent)
+                            }
                         };
                         pick_next_snail_patch(
                             snail_id,
@@ -1508,7 +1535,7 @@ impl EcologyState {
                     }
                 }
 
-                if species == SnailSpecies::Nassarius && wants_g > 0.0 {
+                if species.scavenges() && wants_g > 0.0 {
                     let meal = self.eat_morsels(p, wants_g, baked);
                     if meal > 0.0 {
                         wants_g -= meal;
@@ -1598,6 +1625,7 @@ impl EcologyState {
                         SnailSpecies::Cerith => &mut self.cerith_scent,
                         SnailSpecies::Stomatella => &mut self.stomatella_scent,
                         SnailSpecies::Nassarius => &mut self.nassarius_scent,
+                        SnailSpecies::HermitCrab => &mut self.hermit_scent,
                     };
                     if !at_nori && species != SnailSpecies::Nassarius {
                         scent[tp] *= 0.35;
@@ -1607,7 +1635,10 @@ impl EcologyState {
                 self.detritus_g_m2[p] += eaten_here_g * (1.0 - absorbed) / area;
 
                 // Sand snails actively stir the upper sand column as they plow through coral rubble!
-                if species.on_sand() && !(species == SnailSpecies::Nassarius && settled) {
+                let on_sand = PatchMaterial::from_u8(patches.material[p]) == PatchMaterial::SandTop;
+                if (species.on_sand() || species == SnailSpecies::HermitCrab && on_sand)
+                    && !(species == SnailSpecies::Nassarius && settled)
+                {
                     let ix = ((patches.pos_x[p] / dx_b).floor() as isize)
                         .clamp(0, self.nx as isize - 1) as usize;
                     let iz = ((patches.pos_z[p] / dx_b).floor() as isize)
@@ -1804,7 +1835,7 @@ impl EcologyState {
             }
         }
 
-        let [trochus_alive, cerith_alive, stomatella_alive, columbella_alive, nassarius_alive] =
+        let [trochus_alive, cerith_alive, stomatella_alive, columbella_alive, nassarius_alive, hermit_crabs_alive] =
             SnailSpecies::ALL.map(|s| self.snail_count(s));
         let health_sum: f32 = self.snails.iter().map(|s| s.health).sum();
         let total_snails = self.snails.len();
@@ -1838,6 +1869,7 @@ impl EcologyState {
             stomatella_alive,
             columbella_alive,
             nassarius_alive,
+            hermit_crabs_alive,
             snail_condition,
             snails_born: self.life.born,
             snails_died: self.life.died,
@@ -1876,6 +1908,15 @@ pub(crate) fn leave_waste(
     let mut rest = m;
     rest.add(per_g.scaled(-pellets_g));
     macroalga.add_litter(rest, baked.patches.bulk_cell_idx[i]);
+}
+
+/// Whether a hermit crab can stand on patch `i`: rock and sand, but not glass or the underside of
+/// rocks.
+fn hermit_ground(baked: &BakedAquascape, i: usize) -> bool {
+    match PatchMaterial::from_u8(baked.patches.material[i]) {
+        PatchMaterial::LiveRock => baked.patches.norm_y[i] > -0.3,
+        mat => mat == PatchMaterial::SandTop,
+    }
 }
 
 /// Let `scent` spread over the `open` patches: each smells of its strongest neighbour, times `decay`
@@ -1936,6 +1977,7 @@ fn pick_next_snail_patch(
         let mat = PatchMaterial::from_u8(patches.material[nb_i]);
         let mat_ok = match species {
             SnailSpecies::Cerith | SnailSpecies::Nassarius => mat == PatchMaterial::SandTop,
+            SnailSpecies::HermitCrab => hermit_ground(baked, nb_i),
             _ => EcologyState::is_trochus_material_allowed(mat, policy),
         };
         if !mat_ok {

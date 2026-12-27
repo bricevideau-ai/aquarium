@@ -18,7 +18,7 @@ What the simulation takes from published work, what it assumes, and where we hav
 | Discosoma, Rhodactis, Ricordea | [mushroom-corals.md](mushroom-corals.md) |
 | Sarcophyton, Lobophytum, Sinularia | [leather-corals.md](leather-corals.md) |
 | The current each coral likes | [current-and-corals.md](current-and-corals.md) |
-| Trochus, ceriths, Stomatella, dove snails, Nassarius | [snails.md](snails.md) |
+| Trochus, ceriths, Stomatella, dove snails, Nassarius, hermit crabs | [snails.md](snails.md) |
 | Collector urchin, sea cucumber | [urchin-and-cucumber.md](urchin-and-cucumber.md) |
 | Cleaner, fire and peppermint shrimp | [shrimps.md](shrimps.md) |
 | Firefish | [firefish.md](firefish.md) |

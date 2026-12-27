@@ -2,6 +2,7 @@
 //! the epipodial tentacles along the foot) plus the grown shell carried in a species-typical
 //! posture. Snail frame: sole on `y = 0`, `+Y` up, `+Z` forward, metres.
 
+use crate::hermit::hermit_crab;
 use crate::proc_mesh::*;
 use crate::shell::{
     cerith, columbella, ear_shell, grow_shell, nassarius, stomatella, trochus, ShellSpecies,
@@ -464,8 +465,8 @@ pub struct SnailModel {
     pub foot_length: f32,
 }
 
-/// Grow the shell of a species, turn it into its posture and build the animal that carries it.
-fn build_snail(species: ShellSpecies, (body, posture): (Anatomy, Posture)) -> SnailModel {
+/// Grow the shell of a species and turn it into its posture. Also returns where its mouth is.
+pub(crate) fn carry_shell(species: &ShellSpecies, posture: Posture) -> (ProcMesh, Seat) {
     let sm = grow_shell(&species.form);
     let mut shell = sm.mesh;
     // Shell frame: apex at origin, axis +Y toward apex, aperture roughly along +X.
@@ -521,6 +522,11 @@ fn build_snail(species: ShellSpecies, (body, posture): (Anatomy, Posture)) -> Sn
         inward: scale3(mat_vec(r, an), -1.0),
         canal: lerp3(*front.expect("a lip"), mouth, 0.12),
     };
+    (shell, seat)
+}
+
+fn build_snail(species: ShellSpecies, (body, posture): (Anatomy, Posture)) -> SnailModel {
+    let (shell, seat) = carry_shell(&species, posture);
     SnailModel {
         shell,
         body: body.build(&seat),
@@ -564,12 +570,13 @@ pub fn stomatella_snail() -> SnailModel {
 }
 
 /// All species, in the order of `reef_core::SnailSpecies::ALL`.
-pub const SNAILS: [fn() -> SnailModel; 5] = [
+pub const SNAILS: [fn() -> SnailModel; 6] = [
     trochus_snail,
     cerith_snail,
     stomatella_snail,
     columbella_snail,
     nassarius_snail,
+    hermit_crab,
 ];
 
 #[cfg(test)]

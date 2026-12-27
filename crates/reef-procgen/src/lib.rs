@@ -28,6 +28,7 @@ pub mod fish_plan;
 pub mod fish_rig;
 pub mod flowerpot;
 #[allow(clippy::needless_range_loop)]
+pub mod hermit;
 pub mod large_polyp;
 pub mod mat_coral;
 #[allow(clippy::needless_range_loop)]

@@ -27,7 +27,7 @@ impl ReefController {
     }
 
     /// `MultiMesh` of the snails of a species (index into `SnailSpecies::ALL`: Trochus, Cerith,
-    /// Stomatella, Columbella, Nassarius).
+    /// Stomatella, Columbella, Nassarius, hermit crab).
     #[func]
     fn build_snail_multimesh(&mut self, species: i32) -> Gd<MultiMesh> {
         let mut mm = MultiMesh::new_gd();
@@ -212,6 +212,7 @@ impl ReefController {
                 SnailSpecies::Stomatella => 0.0014,
                 SnailSpecies::Columbella => 0.0014,
                 SnailSpecies::Nassarius => 0.0030,
+                SnailSpecies::HermitCrab => 0.0010,
             };
             let lift = lift * sc.min(1.0);
             let origin = Vector3::new(

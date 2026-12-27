@@ -21,10 +21,7 @@ uniform float rings_on_head : hint_range(0.0, 1.0) = 0.0;
 uniform float half_length = 0.012;
 uniform float liveliness = 1.0;
 
-// How each body lies on the ground (reef_godot::snaildrape): a row per instance, nine pairs of
-// texels from tail to head with a point of the ground and its up direction, in the snail's frame
-uniform sampler2D drape : filter_nearest, repeat_disable, hint_default_black;
-uniform bool draped = false;
+#include "res://shaders/snail_drape.gdshaderinc"
 
 varying vec3 v_local;
 varying vec3 v_world_pos;
@@ -91,22 +88,7 @@ void vertex() {
 		}
 	}
 	if (draped && !siphon) {
-		float at = (VERTEX.z / half_length + 1.0) * 4.0;
-		int i = int(clamp(floor(at), 0.0, 7.0));
-		float f = clamp(at - float(i), 0.0, 1.0);
-		vec3 a = texelFetch(drape, ivec2(2 * i, INSTANCE_ID), 0).xyz;
-		vec3 b = texelFetch(drape, ivec2(2 * i + 2, INSTANCE_ID), 0).xyz;
-		vec3 before = texelFetch(drape, ivec2(2 * max(i - 1, 0), INSTANCE_ID), 0).xyz;
-		vec3 after = texelFetch(drape, ivec2(2 * min(i + 2, 8), INSTANCE_ID), 0).xyz;
-		vec3 up = normalize(mix(texelFetch(drape, ivec2(2 * i + 1, INSTANCE_ID), 0).xyz,
-				texelFetch(drape, ivec2(2 * i + 3, INSTANCE_ID), 0).xyz, f));
-		vec3 fwd = mix(normalize(b - before), normalize(after - a), f);
-		fwd = normalize(fwd - up * dot(fwd, up));
-		vec3 right = cross(up, fwd);
-		// What reaches out past the foot goes straight on
-		float beyond = (at - float(i) - f) * 0.25 * half_length;
-		VERTEX = mix(a, b, f) + right * VERTEX.x + up * VERTEX.y + fwd * beyond;
-		NORMAL = normalize(right * NORMAL.x + up * NORMAL.y + fwd * NORMAL.z);
+		drape_body(VERTEX, NORMAL, half_length, INSTANCE_ID);
 	}
 	if (section_removed(MODEL_MATRIX[3].xyz)) {
 		VERTEX = vec3(0.0);

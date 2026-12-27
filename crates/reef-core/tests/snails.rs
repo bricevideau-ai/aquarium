@@ -7,8 +7,9 @@ use reef_kernels::chem::N_SPECIES;
 use reef_kernels::ecology::{ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::PatchMaterial;
 
-/// A tank with only the given numbers of Trochus, ceriths, Stomatella, dove snails and Nassarius.
-fn tank(snails: [usize; 5]) -> ReefWorld {
+/// A tank with only the given numbers of Trochus, ceriths, Stomatella, dove snails, Nassarius and hermit
+/// crabs.
+fn tank<const N: usize>(snails: [usize; N]) -> ReefWorld {
     let mut cfg = TankConfig::default();
     for (species, n) in SnailSpecies::ALL.into_iter().zip(snails) {
         *cfg.cleanup_crew.snails_mut(species) = n;
@@ -98,12 +99,12 @@ fn snails_without_food_weaken_and_die() {
 
     keep(&mut w, 60, 0.0, 0.0);
     assert!(w.ecology.snails.is_empty(), "still alive after 85 days");
-    assert_eq!(w.telemetry().ecology.snails_died, [3, 3, 3, 3, 0]);
+    assert_eq!(w.telemetry().ecology.snails_died, [3, 3, 3, 3, 0, 0]);
 }
 
 #[test]
 fn what_snails_are_made_of_is_all_accounted_for() {
-    let mut w = tank([3, 6, 4, 4, 0]);
+    let mut w = tank([3, 6, 4, 4, 0, 4]);
     keep(&mut w, 40, 0.10, 1.0);
     let life = &w.ecology.life;
     // Absorbed food and stocked animals are either still there, respired, or fell apart
@@ -114,7 +115,7 @@ fn what_snails_are_made_of_is_all_accounted_for() {
         "{left} g of snail out of nothing (ate {})",
         life.eaten_g
     );
-    assert_eq!(life.died, [0; 5]);
+    assert_eq!(life.died, [0; 6]);
     // Sperm of the Stomatella is all that may have left
     assert!(left < 0.05 * life.imported_g + 0.02, "{left} g lost");
     assert!(life.shell_mol > 0.0);
@@ -343,4 +344,55 @@ fn nassarius_make_room_for_each_other_at_a_meal() {
             assert!(d > 0.009, "{j} and {i} are {} mm apart", 1000.0 * d);
         }
     }
+}
+
+#[test]
+fn hermit_crabs_clear_hair_algae_from_rock_and_sand() {
+    let mut w = tank([0, 0, 0, 0, 0, 4]);
+    let level = |w: &ReefWorld| w.ecology.hair_g_m2.iter().map(|&g| g as f64).sum::<f64>();
+    lay_table(&mut w, 0.0, 0.2);
+    let n = w.ecology.n_patches;
+    for i in 0..n {
+        let p = &w.baked.patches;
+        let sand_or_rock = PatchMaterial::from_u8(p.material[i]);
+        let flat = matches!(
+            sand_or_rock,
+            PatchMaterial::SandTop | PatchMaterial::LiveRock
+        ) && p.norm_y[i] > 0.6;
+        w.ecology.hair_g_m2[i] = if flat { 10.0 } else { 0.0 };
+    }
+    let start = level(&w);
+    let (mut rock, mut sand) = (0, 0);
+    for _ in 0..80 {
+        live(&mut w, 3.0);
+        for s in &w.ecology.snails {
+            match PatchMaterial::from_u8(w.baked.patches.material[s.patch_idx]) {
+                PatchMaterial::LiveRock => rock += 1,
+                PatchMaterial::SandTop => sand += 1,
+                glass => panic!("a hermit crab on {glass:?}"),
+            }
+        }
+    }
+    let left = level(&w) / start;
+    assert!(left < 0.5, "{left} of the hair algae left after 10 days");
+    assert!(rock > 20 && sand > 20, "{rock} on rock, {sand} on sand");
+    assert!(w.telemetry().ecology.snail_condition[5] > 0.95);
+}
+
+#[test]
+fn hermit_crabs_eat_the_dead_and_starve_without_food() {
+    let mut w = tank([1, 0, 0, 0, 0, 3]);
+    w.set_daily_feed_grams(0.0);
+    lay_table(&mut w, 0.0, 0.0);
+    let snails = &mut w.ecology.snails;
+    snails[0].health = 0.0;
+    snails.iter_mut().for_each(|s| s.condition = 0.9);
+    live(&mut w, 1.0);
+    let body: f32 = w.ecology.life.morsels.iter().map(|m| m.grams).sum();
+    assert!(body > 0.05, "{body} g of dead Trochus");
+    let before = w.ecology.life.eaten_g;
+    (0..12).for_each(|_| live(&mut w, 1.0));
+    assert!(w.ecology.life.eaten_g - before > 0.01);
+    keep(&mut w, 40, 0.0, 0.0);
+    assert_eq!(w.ecology.life.died[5], 3);
 }
