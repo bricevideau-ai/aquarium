@@ -186,6 +186,24 @@ struct StockArgs {
     /// Scrape the back glass clean every so many days (0 = never); with `--resume`, left as it is unless given.
     #[arg(long)]
     scrape_glass: Option<f32>,
+    /// Share of the water (%) changed each time, see `--water-change-days`; 0 = none; with `--resume`, left as it is unless given.
+    #[arg(long, value_name = "PERCENT")]
+    water_change: Option<f32>,
+    /// Days from one water change to the next.
+    #[arg(long, value_name = "DAYS", default_value_t = 7.0)]
+    water_change_days: f32,
+    /// Alkalinity of the new water (dKH): 7 as on a reef, up to 13 for enriched salts.
+    #[arg(long, value_name = "DKH", default_value_t = 7.0)]
+    salt_kh: f32,
+    /// Share of the top-off (%) that is saturated limewater; with `--resume`, left as it is unless given.
+    #[arg(long, value_name = "PERCENT")]
+    limewater: Option<f32>,
+    /// Alkalinity (dKH) dosed per day, with its calcium; with `--resume`, left as it is unless given.
+    #[arg(long, value_name = "DKH")]
+    two_part: Option<f32>,
+    /// Protein skimmer: water drawn through it (L/h, 0 = none); with `--resume`, left as it is unless given.
+    #[arg(long, value_name = "LPH")]
+    skimmer: Option<f32>,
     /// Lamp: reef-led (the usual one), sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red light in µmol/s; with `--resume`, left as it is unless given.
     #[arg(long, value_parser = lamp_from_text, value_name = "LAMP")]
     lamp: Option<[f32; 5]>,
@@ -312,6 +330,27 @@ fn run_simulation(
     }
     if let Some(days) = stock.scrape_glass {
         world.config.scrape_back_glass_days = days.max(0.0);
+    }
+    if let Some(percent) = stock.water_change {
+        let change = reef_core::water_care::WaterChangeConfig {
+            share: 0.01 * percent,
+            every_days: stock.water_change_days,
+            kh_dkh: stock.salt_kh,
+        };
+        reef_core::worker::Tweak::WaterChange(change).apply(&mut world);
+    }
+    if stock.limewater.is_some() || stock.two_part.is_some() {
+        let mut dosing = world.config.dosing.unwrap_or_default();
+        if let Some(percent) = stock.limewater {
+            dosing.limewater = 0.01 * percent;
+        }
+        if let Some(dkh) = stock.two_part {
+            dosing.two_part_dkh_per_day = dkh;
+        }
+        reef_core::worker::Tweak::Dosing(dosing).apply(&mut world);
+    }
+    if let Some(lph) = stock.skimmer {
+        reef_core::worker::Tweak::SkimmerLph(lph).apply(&mut world);
     }
     if let Some(flux) = stock.lamp {
         world.set_lamp_spectrum(flux);

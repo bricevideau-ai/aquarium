@@ -58,6 +58,10 @@ pub enum Tweak {
     /// Scrape the back glass every so many days (0 = never).
     ScrapeBackGlassDays(f32),
     WaveBox(Option<crate::wavebox::WaveBoxConfig>),
+    WaterChange(crate::water_care::WaterChangeConfig),
+    Dosing(crate::water_care::DosingConfig),
+    /// Water through the skimmer (L/h), 0 for none.
+    SkimmerLph(f32),
     /// Whether pieces of *Zoanthus* put in from now on mix colour forms.
     ZoanthusMixed(bool),
     /// How wide leather corals are that are put in from now on (cm).
@@ -89,6 +93,17 @@ impl Tweak {
             }
             Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::LampSpectrum(flux) => world.set_lamp_spectrum(flux),
+            Tweak::WaterChange(change) => {
+                world.config.water_change =
+                    (change.share > 0.0 && change.every_days > 0.0).then_some(change)
+            }
+            Tweak::Dosing(dosing) => {
+                world.config.dosing = (dosing != Default::default()).then_some(dosing)
+            }
+            Tweak::SkimmerLph(flow_lph) => {
+                world.config.skimmer =
+                    (flow_lph > 0.0).then_some(crate::skimmer::SkimmerConfig { flow_lph })
+            }
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),
             Tweak::ScrapeBackGlassDays(days) => world.config.scrape_back_glass_days = days.max(0.0),
             Tweak::BackGlassCleaned(clean) => {

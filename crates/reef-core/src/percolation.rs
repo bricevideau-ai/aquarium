@@ -213,7 +213,7 @@ pub(crate) fn solve_darcy_flow(
     let n_layers = dims.total_layers(); // 0 = plenum, 1..=18 = sand
     let n_total = dims.len();
     let dx = dims.dx_horiz;
-    let dy_sand = (bed.sand_mean_depth_m / dims.n_sand_layers as f32).max(0.003);
+    let dy_sand = bed.layer_m(dims.n_sand_layers);
     let k_sand = kozeny_carman_permeability(bed.grain_diameter_mm, bed.porosity)
         * bed.live_permeability_fraction.clamp(0.001, 1.0);
     // Open gap between two plates (h^2 / 12): it equalizes the pressure sideways
@@ -660,7 +660,7 @@ impl SandBedChemState {
     ) {
         let (cols, n) = (self.dims.columns(), self.dims.len());
         let layers = self.dims.total_layers();
-        let dy = (bed.sand_mean_depth_m / self.dims.n_sand_layers as f32).max(0.003);
+        let dy = bed.layer_m(self.dims.n_sand_layers);
         for k in 0..layers {
             let depth = ((layers - 1 - k) as f32 + 0.5) * dy;
             let settling = SETTLING_PER_DAY * (-depth / SETTLING_DEPTH_M).exp() * dt_s / 86_400.0;
@@ -692,7 +692,7 @@ impl SandBedChemState {
         dt_days: f32,
     ) {
         let (cols, layers) = (self.dims.columns(), self.dims.total_layers());
-        let dy = (bed.sand_mean_depth_m / self.dims.n_sand_layers as f32).max(0.003);
+        let dy = bed.layer_m(self.dims.n_sand_layers);
         let dug = ((WORM_DEPTH_M / dy).round() as usize).clamp(1, layers - 1);
         let carried = 1.0 - (-WORM_CARRYING_PER_DAY * density * dt_days).exp();
         for stock in [&mut self.buried_detritus_g, &mut self.aged_organic_c_mol] {
@@ -723,7 +723,7 @@ impl SandBedChemState {
         if k == 0 {
             col_area * bed.plenum_height_m.max(0.01) * PLENUM_POROSITY
         } else {
-            let dy_sand = (bed.sand_mean_depth_m / self.dims.n_sand_layers as f32).max(0.003);
+            let dy_sand = bed.layer_m(self.dims.n_sand_layers);
             col_area * dy_sand * bed.porosity.clamp(0.15, 0.70)
         }
     }
@@ -763,7 +763,7 @@ impl SandBedChemState {
         let nz = self.dims.nz as usize;
         let n_layers = self.dims.total_layers();
         let dx = self.dims.dx_horiz;
-        let dy_sand = (bed.sand_mean_depth_m / self.dims.n_sand_layers as f32).max(0.003);
+        let dy_sand = bed.layer_m(self.dims.n_sand_layers);
         let grain = bed.grain_diameter_mm * 1e-3;
         // Upwind advection already spreads solutes like a dispersivity of half a cell, so only add
         // what that lacks along the flow.
@@ -821,7 +821,7 @@ impl SandBedChemState {
     fn mix_solids(&mut self, bed: &JaubertBedConfig, dt_s: f32) {
         let cols = self.dims.columns();
         let n_layers = self.dims.total_layers();
-        let dy = (bed.sand_mean_depth_m / self.dims.n_sand_layers as f32).max(0.003);
+        let dy = bed.layer_m(self.dims.n_sand_layers);
         for k in 1..n_layers - 1 {
             for col in 0..cols {
                 let (a, b) = (k * cols + col, (k + 1) * cols + col);

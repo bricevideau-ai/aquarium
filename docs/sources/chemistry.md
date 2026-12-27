@@ -111,7 +111,7 @@ Background inputs of a freshly started tank (`BiogeochemInputConfig`: curing roc
 - Sulfide is left out of the pH calculation; its alkalinity is counted as bicarbonate.
 - Phosphate that binds to aragonite never comes back, although the binding is reversible (Millero et al. 2001, not opened). The binding rates are assumed.
 - Oxidation of sulfide by nitrate is left out. It made no difference in tests.
-- No dosing, water changes or skimming.
+- No dosing. Skimming and water changes: [skimmer.md](skimmer.md).
 
 ## References
 

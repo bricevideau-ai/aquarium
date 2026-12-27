@@ -90,7 +90,7 @@ pub(crate) fn bury_detritus_in_sand(
 fn burial_shares(sand: &SandBedChemState, bed: &JaubertBedConfig, col: usize) -> Vec<(usize, f32)> {
     let cols = sand.dims.columns();
     let n_layers = sand.dims.total_layers();
-    let dy = (bed.sand_mean_depth_m / sand.dims.n_sand_layers as f32).max(0.003);
+    let dy = bed.layer_m(sand.dims.n_sand_layers);
     let col = sand.landing[col];
     let weight = |k: usize| (-(((n_layers - 1 - k) as f32 + 0.5) * dy) / BURIAL_DEPTH_M).exp();
     let mut shares: Vec<_> = (1..n_layers)
@@ -1739,7 +1739,7 @@ impl EcologyState {
         // ------------------------------------------------------------------
         let n_layers = sand_chem.dims.total_layers();
         let n_sand = sand_chem.dims.len();
-        let dy_sand = (bed.sand_mean_depth_m / sand_chem.dims.n_sand_layers as f32).max(0.003);
+        let dy_sand = bed.layer_m(sand_chem.dims.n_sand_layers);
         let top_k = n_layers - 1;
         let sub_k = n_layers.saturating_sub(3);
 

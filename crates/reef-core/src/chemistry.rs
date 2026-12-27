@@ -938,17 +938,89 @@ impl BulkChemState {
             }
         }
 
-        let aired = SKIMMED_PER_H as f64 * dt_s as f64 / 3600.0;
-        let now = |sp: usize, conc: &[f32]| mean(&conc[sp * n..(sp + 1) * n]);
-        let o2 = o2_saturation_mol_m3(temp_c, salinity_ppt) as f64 - now(SP_O2, &self.conc);
-        add(SP_O2, o2 * aired / (1.0 + aired), &mut self.conc);
+        let passes = SKIMMED_PER_H as f64 * dt_s as f64 / 3600.0;
+        for (sum, mol) in put_in
+            .iter_mut()
+            .zip(self.air(flow, [temp_c, salinity_ppt], passes))
+        {
+            *sum += mol;
+        }
+        put_in
+    }
+
+    /// Volume of the open water (`m^3`), and what it holds of `sp` (`mol`).
+    pub(crate) fn open_water(&self, flow: &FlowFieldCache, sp: usize) -> (f64, f64) {
+        let n = self.bulk_dims.len();
+        let cell = self.bulk_dims.dx.powi(3) as f64;
+        let conc = &self.conc[sp * n..(sp + 1) * n];
+        let (mut water, mut mol) = (0.0, 0.0);
+        for (&c, &f) in conc.iter().zip(&flow.bulk_fluid_frac) {
+            water += f as f64;
+            mol += c as f64 * f as f64;
+        }
+        (water * cell, mol * cell)
+    }
+
+    pub(crate) fn scale_open_water(&mut self, sp: usize, by: f64) {
+        let n = self.bulk_dims.len();
+        for c in &mut self.conc[sp * n..(sp + 1) * n] {
+            *c *= by as f32;
+        }
+    }
+
+    /// Add `by` (`mol/m^3`) of `sp` to the open water, everywhere alike.
+    pub(crate) fn add(&mut self, sp: usize, by: f64) {
+        let n = self.bulk_dims.len();
+        for c in &mut self.conc[sp * n..(sp + 1) * n] {
+            *c += by as f32;
+        }
+    }
+
+    /// Put `water` in place of `share` of the open water, everywhere alike. Returns what that brought in
+    /// less what it took out (`mol`).
+    pub(crate) fn dilute(
+        &mut self,
+        flow: &FlowFieldCache,
+        water: [f32; N_SPECIES],
+        share: f32,
+    ) -> [f64; N_SPECIES] {
+        let n = self.bulk_dims.len();
+        std::array::from_fn(|sp| {
+            let before = self.open_water(flow, sp).1;
+            for c in &mut self.conc[sp * n..(sp + 1) * n] {
+                *c += share * (water[sp] - *c);
+            }
+            self.open_water(flow, sp).1 - before
+        })
+    }
+
+    /// Bring oxygen and CO2 of the open water closer to those of the air, as when all of it passes a
+    /// skimmer `passes` times. Returns what got into the water (`mol`).
+    pub(crate) fn air(
+        &mut self,
+        flow: &FlowFieldCache,
+        [temp_c, salinity_ppt]: [f32; 2],
+        passes: f64,
+    ) -> [f64; N_SPECIES] {
+        let mut put_in = [0.0; N_SPECIES];
+        let mean = |chem: &Self, sp: usize| {
+            let (water, mol) = chem.open_water(flow, sp);
+            mol / water.max(1e-9)
+        };
+        let o2 = o2_saturation_mol_m3(temp_c, salinity_ppt) as f64 - mean(self, SP_O2);
         // CO2 moves DIC, most of which reacts to bicarbonate, as at the surface of the tank
-        let [dic, ta, ca] = [SP_DIC, SP_TA, SP_CA].map(|sp| now(sp, &self.conc) as f32);
+        let [dic, ta, ca] = [SP_DIC, SP_TA, SP_CA].map(|sp| mean(self, sp) as f32);
         let co2_eq = co2_equilibrium_mol_m3(temp_c, salinity_ppt, self.input_cfg.room_pco2_uatm);
         let co2 = solve_carbonate_system(dic, ta, ca, temp_c, salinity_ppt).co2_mol_m3;
         let per_dic = co2_per_dic(dic, ta, ca, temp_c, salinity_ppt) as f64;
-        let by = (co2_eq - co2) as f64 * aired / (1.0 + aired * per_dic);
-        add(SP_DIC, by, &mut self.conc);
+        let dic = (co2_eq - co2) as f64 * passes / (1.0 + passes * per_dic);
+        let (n, water) = (self.bulk_dims.len(), self.open_water(flow, SP_O2).0);
+        for (sp, by) in [(SP_O2, o2 * passes / (1.0 + passes)), (SP_DIC, dic)] {
+            for c in &mut self.conc[sp * n..(sp + 1) * n] {
+                *c = (*c + by as f32).max(0.0);
+            }
+            put_in[sp] = by * water;
+        }
         put_in
     }
 

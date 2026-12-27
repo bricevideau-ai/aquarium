@@ -379,8 +379,7 @@ impl ThermalState {
             // 7. Vertical thermal conduction into the 2.5D Jaubert sand bed & plenum
             if !insulated {
                 let n_layers = self.sand_dims.total_layers();
-                let dz_sand =
-                    (cfg.bed.sand_mean_depth_m / self.sand_dims.n_sand_layers as f32).max(0.004);
+                let dz_sand = cfg.bed.layer_m(self.sand_dims.n_sand_layers);
                 let r = SAND_ALPHA_T * dt / (dz_sand * dz_sand);
 
                 for iz in 0..nz {

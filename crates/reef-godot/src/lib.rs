@@ -199,6 +199,34 @@ impl ReefController {
         self.sim.tweak(Tweak::BackGlassCleaned(clean_all));
     }
 
+    /// Change `percent` of the water every `days` days, 0 for never, for new water of `kh` dKH.
+    #[func]
+    fn set_water_change(&mut self, percent: f32, days: f32, kh: f32) {
+        self.sim.tweak(Tweak::WaterChange(
+            reef_core::water_care::WaterChangeConfig {
+                share: 0.01 * percent,
+                every_days: days,
+                kh_dkh: kh,
+            },
+        ));
+    }
+
+    /// Limewater as `percent` of the top-off, and `dkh` of alkalinity a day from a two-part doser.
+    #[func]
+    fn set_dosing(&mut self, percent: f32, dkh: f32) {
+        self.sim
+            .tweak(Tweak::Dosing(reef_core::water_care::DosingConfig {
+                limewater: 0.01 * percent,
+                two_part_dkh_per_day: dkh,
+            }));
+    }
+
+    /// Water through the protein skimmer (L/h), 0 for none.
+    #[func]
+    fn set_skimmer_lph(&mut self, lph: f32) {
+        self.sim.tweak(Tweak::SkimmerLph(lph));
+    }
+
     /// Scrape the back glass every so many days (0 = never).
     #[func]
     fn set_scrape_back_glass_days(&mut self, days: f32) {
@@ -392,6 +420,17 @@ impl ReefController {
         d.set("feed_g_per_day", cfg.feeding.daily_feed_grams);
         d.set("nori_g_per_day", cfg.feeding.nori_g_per_day);
         d.set("scrape_back_glass_days", cfg.scrape_back_glass_days);
+        let change = cfg.water_change;
+        d.set(
+            "water_change_percent",
+            change.map_or(0.0, |w| 100.0 * w.share),
+        );
+        d.set("water_change_days", change.map_or(7.0, |w| w.every_days));
+        d.set("water_change_kh", change.map_or(7.0, |w| w.kh_dkh));
+        let dosing = cfg.dosing.unwrap_or_default();
+        d.set("limewater_percent", 100.0 * dosing.limewater);
+        d.set("two_part_dkh", dosing.two_part_dkh_per_day);
+        d.set("skimmer_lph", cfg.skimmer.map_or(0.0, |s| s.flow_lph));
         d.set("stock", &self.stock_counts());
         let named = |s: &reef_core::showcase::Showcase| Some(s.arg) == cfg.showcase.as_deref();
         let showcase = SHOWCASES.iter().position(named);

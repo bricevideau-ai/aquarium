@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use reef_kernels::chem::{GUILD_NOB, N_GUILDS, N_SPECIES};
+use reef_kernels::chem::{GUILD_NOB, N_GUILDS, N_SPECIES, SP_DOC};
 use reef_kernels::PatchMaterial;
 use reef_procgen::{bake_aquascape, AquascapeField, BakedAquascape};
 
@@ -120,9 +120,11 @@ pub struct ReefWorld {
     pub sand: SandSurface,
     pub sim_time_s: f64,
     pub start_hour_of_day: f32,
-    /// What went into the water to hold it at [`TankConfig::held_water`] since the tank was built or
+    /// What went into the water to hold it at [`TankConfig::held_water`] and with dosing and water changes since the tank was built or
     /// loaded, less what was taken out (`mol`). Not saved.
     pub dosed_mol: [f64; N_SPECIES],
+    /// What the skimmer has taken out.
+    pub skimmate: crate::skimmer::Skimmate,
 }
 
 impl ReefWorld {
@@ -216,6 +218,7 @@ impl ReefWorld {
             sim_time_s: 0.0,
             start_hour_of_day: 8.0,
             dosed_mol: [0.0; N_SPECIES],
+            skimmate: Default::default(),
         };
         if let Some(held) = &world.config.held_water {
             let thermal = &world.config.thermal;
@@ -957,7 +960,15 @@ impl ReefWorld {
             self.bulk_chem.exchange_defect_mol[sp] -= mol;
         }
 
-        // 2f. What the reef has used up is dosed, what has built up is taken out
+        // 2f. The skimmer
+        let made: f64 = bulk_flux_mol[SP_DOC * n_bulk..(SP_DOC + 1) * n_bulk]
+            .iter()
+            .map(|&mol| mol.max(0.0) as f64)
+            .sum();
+        let warmth = [thermal.mean_water_temp_c, self.thermal.current_salinity_ppt];
+        self.skim(made, warmth, dt_s);
+
+        // 2g. What the reef has used up is dosed, what has built up is taken out
         if let Some(held) = &self.config.held_water {
             let put_in = {
                 let warmth = [thermal.mean_water_temp_c, self.thermal.current_salinity_ppt];
@@ -974,6 +985,7 @@ impl ReefWorld {
         if every > 0.0 && (before / every).floor() < (self.sim_time_s / every).floor() {
             self.scrape_back_glass();
         }
+        self.care_for_water(dt_s);
         self.telemetry_from_thermal(thermal)
     }
 
