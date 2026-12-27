@@ -37,6 +37,7 @@ pub mod stock;
 pub mod thermal;
 pub mod urchin;
 mod vec3;
+pub mod water_care;
 pub mod wavebox;
 pub mod worker;
 pub mod world;

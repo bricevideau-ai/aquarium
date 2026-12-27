@@ -56,6 +56,11 @@ var pumps_toggle := UiKit.check("Set each pump", false,
 var wavebox_toggle := UiKit.check("Wave box", false,
 	"A pump rocking the water at the tank's sloshing period (~1 s)")
 var scrape_spin := UiKit.number(365.0, 1.0, "days")
+var change_spin := UiKit.number(100.0, 5.0, "%")
+var change_days_spin := UiKit.number(60.0, 1.0, "days")
+var salt_spin := UiKit.number(14.0, 0.5, "dKH")
+var lime_spin := UiKit.number(100.0, 5.0, "%")
+var two_part_spin := UiKit.number(10.0, 0.1, "dKH/day")
 var skimmer_spin := UiKit.number(5000.0, 50.0, "L/h")
 var clean_glass_toggle := UiKit.check("Keep all glass clean", false,
 	"No coralline on the back glass at all")
@@ -273,6 +278,17 @@ func _add_care() -> void:
 	page.add_child(UiKit.row(["Take turns, each for", turns_spin],
 		"The pumps run one after the other instead of together, so that the current\nkeeps changing direction and long tentacles swing. The tank keeps its flow. 0: all run all the time."))
 	page.add_child(pumps_toggle)
+	change_days_spin.min_value = 1.0
+	change_days_spin.value = 7.0
+	page.add_child(UiKit.row(["Change", change_spin, "every", change_days_spin],
+		"How much of the water is swapped for fresh seawater, and how often; 0 % for never"))
+	salt_spin.value = 7.0
+	page.add_child(UiKit.row(["New water", salt_spin],
+		"Alkalinity of the new water: 7 as on a reef, 11 to 13 for enriched salts, which also hold more calcium"))
+	page.add_child(UiKit.row(["Limewater", lime_spin],
+		"How much of the evaporated water is topped up with limewater. It brings alkalinity and calcium, and raises the pH"))
+	page.add_child(UiKit.row(["Two-part doser", two_part_spin],
+		"Alkalinity dosed each day, with the calcium that corals use up along with it"))
 	page.add_child(UiKit.row(["Skimmer", skimmer_spin],
 		"Water drawn through a protein skimmer, 0 for none. Its foam carries off drifting waste and\ndissolved organics before they rot, and it airs the water."))
 	page.add_child(wavebox_toggle)

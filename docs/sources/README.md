@@ -8,6 +8,7 @@ What the simulation takes from published work, what it assumes, and where we hav
 | --- | --- |
 | Seawater, gas exchange, bacteria, sulfide, dissolution of the sand | [chemistry.md](chemistry.md) |
 | Protein skimmer | [skimmer.md](skimmer.md) |
+| Water changes, limewater, two-part dosing | [water-care.md](water-care.md) |
 | Start-up of a new tank: growth of bacteria, die-off, ammonia | [cycling.md](cycling.md) |
 | Water through the sand, moving grains | [sand-bed.md](sand-bed.md) |
 | Flow, waves, light, heat, evaporation | [water-light-heat.md](water-light-heat.md) |

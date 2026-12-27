@@ -469,6 +469,8 @@ func _setup_ui() -> void:
 	_ui.nori_spin.value_changed.connect(func(v): controller.set_daily_nori_grams(v))
 	_ui.scrape_spin.value_changed.connect(func(v): controller.set_scrape_back_glass_days(v))
 	_ui.skimmer_spin.value_changed.connect(func(v): controller.set_skimmer_lph(v))
+	for spin: SpinBox in [_ui.change_spin, _ui.change_days_spin, _ui.salt_spin, _ui.lime_spin, _ui.two_part_spin]:
+		spin.value_changed.connect(func(_v): _send_water_care())
 	_ui.mixed_toggle.toggled.connect(func(on): controller.set_zoanthus_mixed(on))
 	_ui.leather_spin.value_changed.connect(func(v): controller.set_leather_cm(v))
 	_ui.rock_neck_spin.value = _rock_attachment_mm.x
@@ -642,6 +644,7 @@ func _rebuild_tank(with_draft := false) -> void:
 		# It starts empty and unfed
 		controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
 		controller.set_skimmer_lph(_ui.skimmer_spin.value)
+		_send_water_care()
 		_lamps.send_to_new_tank()
 		_syncs_after_build = true
 		return
@@ -649,6 +652,7 @@ func _rebuild_tank(with_draft := false) -> void:
 	controller.set_daily_nori_grams(_ui.nori_spin.value)
 	controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
 	controller.set_skimmer_lph(_ui.skimmer_spin.value)
+	_send_water_care()
 	controller.set_zoanthus_mixed(_ui.mixed_toggle.button_pressed)
 	controller.set_leather_cm(_ui.leather_spin.value)
 	_lamps.send_to_new_tank()
@@ -656,11 +660,20 @@ func _rebuild_tank(with_draft := false) -> void:
 	if not _ui.plant_toggle.button_pressed:
 		controller.set_sargassum(false)
 
+func _send_water_care() -> void:
+	controller.set_water_change(_ui.change_spin.value, _ui.change_days_spin.value, _ui.salt_spin.value)
+	controller.set_dosing(_ui.lime_spin.value, _ui.two_part_spin.value)
+
 ## What was set in the panel, to go back to after a tank that brought its own.
 func _settings() -> Dictionary:
 	var out := _stock_settings()
 	out[_ui.scrape_spin] = _ui.scrape_spin.value
 	out[_ui.skimmer_spin] = _ui.skimmer_spin.value
+	out[_ui.change_spin] = _ui.change_spin.value
+	out[_ui.change_days_spin] = _ui.change_days_spin.value
+	out[_ui.salt_spin] = _ui.salt_spin.value
+	out[_ui.lime_spin] = _ui.lime_spin.value
+	out[_ui.two_part_spin] = _ui.two_part_spin.value
 	out[_ui.clean_glass_toggle] = _ui.clean_glass_toggle.button_pressed
 	out["lamp"] = _lamps.spectrum()
 	out["pumps"] = _pump_tool.pumps
@@ -836,6 +849,11 @@ func _sync_controls_to_tank() -> void:
 		_ui.nori_spin.set_value_no_signal(float(s.get("nori_g_per_day", 0.0)))
 	if not _scrape_asked:
 		_ui.scrape_spin.set_value_no_signal(float(s.get("scrape_back_glass_days", 0.0)))
+	_ui.change_spin.set_value_no_signal(float(s.get("water_change_percent", 0.0)))
+	_ui.change_days_spin.set_value_no_signal(float(s.get("water_change_days", 7.0)))
+	_ui.salt_spin.set_value_no_signal(float(s.get("water_change_kh", 7.0)))
+	_ui.lime_spin.set_value_no_signal(float(s.get("limewater_percent", 0.0)))
+	_ui.two_part_spin.set_value_no_signal(float(s.get("two_part_dkh", 0.0)))
 	_ui.skimmer_spin.set_value_no_signal(float(s.get("skimmer_lph", 0.0)))
 	if not _stock.asked("mat"):
 		_ui.mixed_toggle.set_pressed_no_signal(bool(s.get("zoanthus_mixed", false)))

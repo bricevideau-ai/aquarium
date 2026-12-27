@@ -80,7 +80,7 @@ After the two firefish arrive, nitrate in the first tank creeps up again, to 2.1
 - The growth rates come from sewage and cultures. We found no measurement in live rock or in reef sand.
 - How much dies on the way sets the height of the ammonia peak, and is a guess.
 - The rock is smooth below 1 cm in this simulation. The roughness of real rock gives bacteria more room and may speed up the cycle.
-- Water changes and bought bacteria are not part of it, nor was a [skimmer](skimmer.md) in these tanks.
+- Bought bacteria are not part of it. These tanks had no [skimmer or water changes](skimmer.md).
 
 ## References
 

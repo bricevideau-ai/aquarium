@@ -968,6 +968,32 @@ impl BulkChemState {
         }
     }
 
+    /// Add `by` (`mol/m^3`) of `sp` to the open water, everywhere alike.
+    pub(crate) fn add(&mut self, sp: usize, by: f64) {
+        let n = self.bulk_dims.len();
+        for c in &mut self.conc[sp * n..(sp + 1) * n] {
+            *c += by as f32;
+        }
+    }
+
+    /// Put `water` in place of `share` of the open water, everywhere alike. Returns what that brought in
+    /// less what it took out (`mol`).
+    pub(crate) fn dilute(
+        &mut self,
+        flow: &FlowFieldCache,
+        water: [f32; N_SPECIES],
+        share: f32,
+    ) -> [f64; N_SPECIES] {
+        let n = self.bulk_dims.len();
+        std::array::from_fn(|sp| {
+            let before = self.open_water(flow, sp).1;
+            for c in &mut self.conc[sp * n..(sp + 1) * n] {
+                *c += share * (water[sp] - *c);
+            }
+            self.open_water(flow, sp).1 - before
+        })
+    }
+
     /// Bring oxygen and CO2 of the open water closer to those of the air, as when all of it passes a
     /// skimmer `passes` times. Returns what got into the water (`mol`).
     pub(crate) fn air(

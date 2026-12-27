@@ -120,7 +120,7 @@ pub struct ReefWorld {
     pub sand: SandSurface,
     pub sim_time_s: f64,
     pub start_hour_of_day: f32,
-    /// What went into the water to hold it at [`TankConfig::held_water`] since the tank was built or
+    /// What went into the water to hold it at [`TankConfig::held_water`] and with dosing and water changes since the tank was built or
     /// loaded, less what was taken out (`mol`). Not saved.
     pub dosed_mol: [f64; N_SPECIES],
     /// What the skimmer has taken out.
@@ -985,6 +985,7 @@ impl ReefWorld {
         if every > 0.0 && (before / every).floor() < (self.sim_time_s / every).floor() {
             self.scrape_back_glass();
         }
+        self.care_for_water(dt_s);
         self.telemetry_from_thermal(thermal)
     }
 

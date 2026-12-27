@@ -437,6 +437,12 @@ pub struct TankConfig {
     /// Keep the water at given values instead of letting it drift.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_water: Option<HeldWater>,
+    /// Regular water changes (see [`crate::water_care`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water_change: Option<crate::water_care::WaterChangeConfig>,
+    /// Limewater and two-part dosing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dosing: Option<crate::water_care::DosingConfig>,
     /// Protein skimmer, if there is one (see [`crate::skimmer`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skimmer: Option<crate::skimmer::SkimmerConfig>,
@@ -482,6 +488,8 @@ impl Default for TankConfig {
             corals: Default::default(),
             mat_corals: Default::default(),
             held_water: None,
+            water_change: None,
+            dosing: None,
             skimmer: None,
             showcase: None,
         }
