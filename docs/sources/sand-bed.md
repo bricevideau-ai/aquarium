@@ -34,7 +34,7 @@ Three beds in the 60 x 40 cm tank with the same pumps and food (0.1 g/day), 45 d
 
 The fine bed goes sulfidic below about 2 cm, as deep beds of fine sand do. Its H2S is an upper bound: iron binding and oxidation by nitrate are not modelled.
 
-What a rock fills within the bed holds no sand, water, waste or bacteria. A rock laid before the sand was poured stands on the plenum, with the sand around it; one laid afterwards lies on the sand, which stays alive below it. Waste that falls onto a footing comes to lie on the nearest open sand. This keeps used-up water from sitting below pillars: such pockets held the most sulfide. When a buried rock is taken out, sand with tank water in it slides into the hole at its angle of repose.
+What a rock fills within the bed holds no sand, water, waste or bacteria. A rock laid before the sand was poured stands on the plenum, with the sand around it; sand runs into the hollows below it only as far as its angle of repose lets it (35°, **assumed**), and what is left of them holds none. One laid afterwards lies on the sand, which stays alive below it. Keepers do both ([BRS][brsrock] advises rock first, as rock on sand settles). Waste sinks into the sand down to the first rock. Waste that falls onto a footing comes to lie on the nearest open sand. This keeps used-up water from sitting below pillars: such pockets held the most sulfide. When a buried rock is taken out, sand with tank water in it slides into the hole at its angle of repose.
 
 ## Grains
 
@@ -89,3 +89,4 @@ Animals that dig in other ways (worms that carry fines up, as in [Rhoads & Stanl
 [wp]: https://documents.epfl.ch/users/b/bl/blanckae/www/HydrauliqueFluviale/Papers/2006_JHE_Wong_Parker.pdf
 [roer]: https://scispace.com/pdf/evidence-for-nonlinear-diffusive-sediment-transport-on-532j2v7c1n.pdf
 [blom]: https://ris.utwente.nl/ws/files/6467117/Blom04vertical.pdf
+[brsrock]: https://www.bulkreefsupply.com/content/post/faq-46-rock-or-sand-which-comes-first

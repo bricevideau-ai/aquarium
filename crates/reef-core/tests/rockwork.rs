@@ -8,7 +8,7 @@ use reef_core::{
     FishSpecies, FlowSolveOptions, LightSolveOptions, ReefWorld, ShrimpSpecies, TankConfig,
 };
 use reef_kernels::PatchMaterial;
-use reef_procgen::{AquascapeField, RockPiece};
+use reef_procgen::{AquascapeField, RockArchetype, RockPiece};
 
 fn quick() -> (FlowSolveOptions, LightSolveOptions) {
     (
@@ -156,4 +156,42 @@ fn rocks_move_with_what_lives_on_them() {
     assert!(c.anchor[0] > 0.35);
     w.step_seconds(3600.0);
     check(&w);
+}
+
+/// Bed cells without sand below the underside of a rock.
+fn hollows(centre_y: f32) -> usize {
+    let mut config = TankConfig::default();
+    let stone = RockPiece {
+        id: 1,
+        seed: 0x5eed,
+        archetype: RockArchetype::Boulder,
+        position: [0.30, centre_y, 0.20],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [0.10, 0.06, 0.10],
+        cavity_strength: 0.8,
+        strata_bias: 0.4,
+        cluster_id: 0,
+    };
+    config.aquascape.pieces = vec![stone];
+    let (flow, light) = quick();
+    let w = ReefWorld::build(config, flow, light);
+    let (bed, d) = (&w.config.bed, w.sand_chem.dims);
+    let cols = d.columns();
+    let dy = bed.sand_mean_depth_m / d.n_sand_layers as f32;
+    (cols..w.sand_chem.rock.len())
+        .filter(|&i| {
+            let y = bed.plenum_height_m + ((i / cols) as f32 - 0.5) * dy;
+            w.sand_chem.rock[i] && y < w.baked.rock_in_bed_2d[i % cols][0]
+        })
+        .count()
+}
+
+#[test]
+fn poured_sand_does_not_fill_the_hollow_under_a_rock() {
+    let bed = TankConfig::default().bed;
+    let surface = bed.plenum_height_m + bed.sand_mean_depth_m;
+    let on_the_plenum = hollows(bed.plenum_height_m + 0.055);
+    let on_the_sand = hollows(surface + 0.05);
+    assert!(on_the_plenum > 5, "{on_the_plenum} cells without sand");
+    assert_eq!(on_the_sand, 0);
 }

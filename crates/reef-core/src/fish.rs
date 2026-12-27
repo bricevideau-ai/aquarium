@@ -13,8 +13,9 @@
 //!
 //! Carbon, nitrogen and phosphorus are followed exactly ([`FishState::total`]).
 //!
-//! Sources: size, mass from length, diet and life in pairs, FishBase; metabolism of reef fishes at
-//! rest and its dependence on mass and temperature, Barneche et al. 2014 (Ecol. Lett. 17, 1067);
+//! Sources: size, mass from length, diet and life in pairs, FishBase; respiration of anemonefish,
+//! Norin et al. 2018 (Proc. R. Soc. B 285, 20180282), its dependence on mass and temperature,
+//! Barneche et al. 2014 (Ecol. Lett. 17, 1067);
 //! `docs/sources/firefish.md` and `docs/sources/reef-fishes.md` have them all.
 //! Constants marked "assumed" have no measurement of this species behind them.
 
@@ -46,12 +47,13 @@ const MAKEUP: Makeup = Makeup {
     c_to_p: 42.0,
 };
 
-/// Respiration at rest: exp(-5.71) g C per day at 1 g and 20 C, its exponent and activation energy
-/// (eV); how much more an active fish uses, and the part left when it starves (assumed).
-const REST_G_C: f32 = 0.003_31;
+/// Respiration at rest (g C per day at 1 g and 20 C), measured on anemonefish, its exponent and
+/// activation energy (eV); how much more an active fish uses over a day and a night, and the part left
+/// when it starves (assumed).
+const REST_G_C: f32 = 0.001_67;
 const RESP_EXP: f32 = 0.76;
 const RESP_EV: f32 = 0.589;
-const ACTIVE: f32 = 1.35;
+const ACTIVE: f32 = 1.27;
 const RESP_STARVED: f32 = 0.5;
 /// How long food stays in the gut (days, assumed).
 const GUT_DAYS: f32 = 0.2;

@@ -93,9 +93,16 @@ fn burial_shares(sand: &SandBedChemState, bed: &JaubertBedConfig, col: usize) ->
     let dy = bed.layer_m(sand.dims.n_sand_layers);
     let col = sand.landing[col];
     let weight = |k: usize| (-(((n_layers - 1 - k) as f32 + 0.5) * dy) / BURIAL_DEPTH_M).exp();
-    let mut shares: Vec<_> = (1..n_layers)
-        .map(|k| (k * cols + col, weight(k)))
-        .filter(|&(cell, _)| !sand.rock[cell])
+    // From the surface down to the first rock, which nothing gets through
+    let mut cells: Vec<usize> = (1..n_layers).rev().map(|k| k * cols + col).collect();
+    if sand.rock[cells[0]] {
+        // No open sand in the tank at all
+        cells.retain(|&cell| !sand.rock[cell]);
+    } else if let Some(depth) = cells.iter().position(|&cell| sand.rock[cell]) {
+        cells.truncate(depth);
+    }
+    let mut shares: Vec<_> = (cells.into_iter())
+        .map(|cell| (cell, weight(cell / cols)))
         .collect();
     let all: f32 = shares.iter().map(|&(_, w)| w).sum();
     shares.iter_mut().for_each(|(_, w)| *w /= all);
@@ -990,17 +997,19 @@ impl EcologyState {
         // 1. Feeding input -> Suspended Particulate Organic Matter (SPOM)
         // ------------------------------------------------------------------
         self.crumble_morsels(dt_days);
-        let feed_g = feeding.daily_feed_grams.max(0.0) * dt_days;
+        // Crumbs drift in while the fishes can see them, pieces that sink come at one hour of the day
+        let meal = feeding.daily_feed_grams.max(0.0);
+        let crumbs = meal * self.crumbs_share();
+        let dt_h = 24.0 * dt_days;
+        let mut feed_g = crumbs * light_cfg.photoperiod.share_of_full_light(hour_of_day, dt_h);
+        let mut sunk_g = 0.0;
+        if meal > crumbs && (FEEDING_HOUR - hour_of_day).rem_euclid(24.0) < dt_h {
+            feed_g += meal - crumbs;
+            // Pieces that find no sand stay in the water
+            sunk_g = meal - self.sink_pieces(meal, day.floor() as u32 ^ 0x5eed);
+        }
         if feed_g > 0.0 {
-            // Crumbs drift in all day, pieces that sink come with the daily meal
-            let to_meal_h = (FEEDING_HOUR - hour_of_day).rem_euclid(24.0);
-            let crumbs = if to_meal_h < 24.0 * dt_days {
-                let meal = feeding.daily_feed_grams;
-                self.sink_pieces(meal, day.floor() as u32 ^ 0x5eed) - meal
-            } else {
-                0.0
-            };
-            self.suspended_detritus_g += feed_g + crumbs;
+            self.suspended_detritus_g += feed_g - sunk_g;
             self.cumulative_feed_g += feed_g as f64;
             // Trace food silicate replenishment
             self.silicate_umol_l = (self.silicate_umol_l

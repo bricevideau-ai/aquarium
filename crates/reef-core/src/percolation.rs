@@ -91,11 +91,16 @@ pub fn kozeny_carman_permeability(grain_diameter_mm: f32, porosity: f32) -> f32 
 /// Layers of sand above the plenum.
 const SAND_LAYERS: u32 = 18;
 
-/// Cells of the bed that rock fills: stones that were laid before the sand was poured around them,
-/// and the footings of those that lie in it. The plenum counts as filled where a tank has none.
+/// Slope of poured sand: 35 degrees.
+const REPOSE: f32 = 0.70;
+
+/// Cells of the bed that hold no sand: rock laid before the sand was poured around it, the hollows
+/// under such a rock that the poured sand did not run into, and the footings of rocks that lie in the
+/// sand. The plenum counts as filled where a tank has none.
 pub(crate) fn rock_cells(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<bool> {
     let cols = baked.rock_in_bed_2d.len();
     let dy = bed.sand_mean_depth_m / SAND_LAYERS as f32;
+    let poured = poured_height(baked, bed);
     let filled = |i: usize| {
         let (k, col) = (i / cols, i % cols);
         if k == 0 {
@@ -105,9 +110,70 @@ pub(crate) fn rock_cells(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<
         let y = bed.plenum_height_m + (k as f32 - 0.5) * dy;
         let top = k == SAND_LAYERS as usize;
         // The top layer is rock where the water does not reach the sand
-        lo <= y && (y <= hi || top) && (!top || baked.sand_open_fraction[col] <= 0.05)
+        let rock = lo <= y && (y <= hi || top) && (!top || is_covered(baked, col));
+        rock || y > poured[col]
     };
     (0..cols * (SAND_LAYERS as usize + 1)).map(filled).collect()
+}
+
+/// Whether rock keeps the water off the sand of a column.
+fn is_covered(baked: &BakedAquascape, col: usize) -> bool {
+    baked.sand_open_fraction[col] <= 0.05
+}
+
+/// How high sand poured around the rocks comes to lie under them (m), infinite where nothing holds it
+/// back: in the open, and under rocks that were laid on the sand.
+fn poured_height(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<f32> {
+    let dims = baked.bulk_dims;
+    let nx = dims.nx as usize;
+    let cols = baked.rock_in_bed_2d.len();
+    let top = bed.plenum_height_m + bed.sand_mean_depth_m;
+    let floor = bed.plenum_height_m + 0.5 * bed.sand_mean_depth_m / SAND_LAYERS as f32;
+    let beside = |i: usize| {
+        let left = (i % nx > 0).then(|| i - 1);
+        let right = (i % nx + 1 < nx).then_some(i + 1);
+        let down = (i + nx < cols).then_some(i + nx);
+        [left, right, i.checked_sub(nx), down].into_iter().flatten()
+    };
+    let mut height = vec![f32::INFINITY; cols];
+    let mut seen = vec![false; cols];
+    for start in 0..cols {
+        if seen[start] || !is_covered(baked, start) {
+            continue;
+        }
+        // All that one heap of rocks covers
+        seen[start] = true;
+        let mut heap = vec![start];
+        let mut at = 0;
+        while at < heap.len() {
+            for j in beside(heap[at]) {
+                if is_covered(baked, j) && !std::mem::replace(&mut seen[j], true) {
+                    heap.push(j);
+                }
+            }
+            at += 1;
+        }
+        // It stands on the floor, so it was there before the sand
+        if !heap.iter().any(|&i| baked.rock_in_bed_2d[i][0] <= floor) {
+            continue;
+        }
+        heap.iter().for_each(|&i| height[i] = 0.0);
+        loop {
+            let mut moved = false;
+            for &i in &heap {
+                let from = |j: usize| height[j].min(top).min(baked.rock_in_bed_2d[j][0]);
+                let h = beside(i).map(from).fold(0.0, f32::max) - REPOSE * dims.dx;
+                if h > height[i] + 1e-6 {
+                    height[i] = h;
+                    moved = true;
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+    }
+    height
 }
 
 /// Sand column where waste that falls from above column `i` comes to lie: `i`, or the nearest one of
