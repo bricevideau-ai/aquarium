@@ -16,6 +16,11 @@
 //!
 //! *Nassarius* lie buried in the sand and live on [`Morsel`]s: pieces of food that sink to the
 //! bottom, and dead snails.
+//!
+//! Hermit crabs (small Diogenidae: *Clibanarius*, *Calcinus*) are kept here as well: they carry a snail's
+//! shell, walk on rock and sand, pluck algae with their claws and pick up leftovers. They do not
+//! make shell: a growing one moves into a larger empty one, taken to be at hand. Their larvae do
+//! not survive in a tank.
 
 use crate::hair_algae::detritus_per_g;
 use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
@@ -272,17 +277,51 @@ const NASSARIUS: SnailTraits = SnailTraits {
     young_scale: 0.0,
 };
 
-/// Number of snail species.
+/// A hermit crab clears over four times as much turf as a dove snail (Altman-Kurosaki et al. 2018).
+/// Its upkeep is that of a crustacean of 0.5 g fresh, as in [`crate::shrimp`]. Size, ration and growth are
+/// assumed.
+const HERMIT_CRAB: SnailTraits = SnailTraits {
+    name: "Hermit crab",
+    // Of the shell it lives in
+    length_m: 0.018,
+    max_scale: 1.5,
+    tissue_g: 0.10,
+    shell_g: 0.0,
+    upkeep_per_day: 0.05,
+    ration_per_day: 0.30,
+    absorbed: 0.5,
+    graze_m2_per_day: 0.050,
+    bite: [0.50, 1.25, 0.25, 0.90, 0.40, 1.25],
+    speed: 3.0,
+    strides: 3,
+    growth_m_per_day: 0.0010 / 30.0,
+    breeding: Breeding::None,
+    mature_scale: 1.0,
+    clutch: 0.0,
+    rest_days: 0.0,
+    hatching_days: 0.0,
+    nursery_days: 0.0,
+    young: 0.0,
+    young_scale: 0.0,
+};
+
+/// Number of snail species, hermit crabs included.
 pub const N_SNAILS: usize = SnailSpecies::ALL.len();
 
 impl SnailSpecies {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Trochus,
         Self::Cerith,
         Self::Stomatella,
         Self::Columbella,
         Self::Nassarius,
+        Self::HermitCrab,
     ];
+
+    /// It looks for pieces of food and dead snails.
+    pub fn scavenges(self) -> bool {
+        matches!(self, Self::Nassarius | Self::HermitCrab)
+    }
 
     /// It lives on the sand and never climbs; the others live on rock and glass.
     pub fn on_sand(self) -> bool {
@@ -296,6 +335,7 @@ impl SnailSpecies {
             Self::Stomatella => &STOMATELLA,
             Self::Columbella => &COLUMBELLA,
             Self::Nassarius => &NASSARIUS,
+            Self::HermitCrab => &HERMIT_CRAB,
         }
     }
 }
@@ -451,8 +491,54 @@ pub struct SnailLife {
     /// Nori put in and taken out uneaten (g).
     pub nori_in_g: f64,
     pub nori_out_g: f64,
-    /// Fresh food on the sand; only kept while there are *Nassarius* to look for it.
+    /// Fresh food on the sand; only kept while there are scavengers to look for it.
     pub morsels: Vec<Morsel>,
+}
+
+/// [`SnailLife`] in saves of versions 16 to 24, without hermit crabs.
+#[derive(Deserialize)]
+pub(crate) struct SnailLifeV24 {
+    broods: Vec<Brood>,
+    film_g_m2: Vec<f32>,
+    born: [u32; 5],
+    died: [u32; 5],
+    imported_g: f64,
+    exported_g: f64,
+    eaten_g: f64,
+    respired_g: f64,
+    shell_mol: f64,
+    nori_g: f32,
+    nori_day: i64,
+    nori_in_g: f64,
+    nori_out_g: f64,
+    morsels: Vec<Morsel>,
+}
+
+impl From<SnailLifeV24> for SnailLife {
+    fn from(v: SnailLifeV24) -> Self {
+        Self {
+            broods: v.broods,
+            film_g_m2: v.film_g_m2,
+            born: widen(v.born),
+            died: widen(v.died),
+            imported_g: v.imported_g,
+            exported_g: v.exported_g,
+            eaten_g: v.eaten_g,
+            absorbed_g: 0.0,
+            respired_g: v.respired_g,
+            shell_mol: v.shell_mol,
+            nori_g: v.nori_g,
+            nori_day: v.nori_day,
+            nori_in_g: v.nori_in_g,
+            nori_out_g: v.nori_out_g,
+            morsels: v.morsels,
+        }
+    }
+}
+
+/// Counts per species from a save that knew fewer.
+fn widen<const N: usize>(a: [u32; N]) -> [u32; N_SNAILS] {
+    std::array::from_fn(|k| a.get(k).copied().unwrap_or(0))
 }
 
 /// [`SnailLife`] in saves of version 14, with three species.
@@ -475,7 +561,6 @@ pub(crate) struct SnailLifeV14 {
 
 impl From<SnailLifeV14> for SnailLife {
     fn from(v: SnailLifeV14) -> Self {
-        let widen = |a: [u32; 3]| std::array::from_fn(|k| a.get(k).copied().unwrap_or(0));
         Self {
             broods: v.broods,
             film_g_m2: v.film_g_m2,
@@ -641,6 +726,7 @@ impl EcologyState {
         // Not in the save: the next step works it out, but the snails crawl before that
         self.stomatella_scent.resize(self.n_patches, 0.0);
         self.nassarius_scent.resize(self.n_patches, 0.0);
+        self.hermit_scent.resize(self.n_patches, 0.0);
         match saved {
             Some((life, eggs)) => {
                 self.life = life;
@@ -670,6 +756,10 @@ impl EcologyState {
                 .iter()
                 .map(|b| b.eggs_g as f64)
                 .sum::<f64>()
+    }
+
+    fn has_scavengers(&self) -> bool {
+        self.snails.iter().any(|s| s.species.scavenges())
     }
 
     pub fn snail_count(&self, species: SnailSpecies) -> usize {
@@ -736,9 +826,9 @@ impl EcologyState {
     }
 
     /// Part `grams` of food into what drifts off as fine crumbs (returned) and the pieces that
-    /// sink to the sand, if there is a *Nassarius* to look for them.
+    /// sink to the sand, if there is a scavenger to look for them.
     pub(crate) fn sink_pieces(&mut self, grams: f32, seed: u32) -> f32 {
-        if grams <= 0.0 || self.snail_count(SnailSpecies::Nassarius) == 0 {
+        if grams <= 0.0 || !self.has_scavengers() {
             return grams;
         }
         let open = self.walkable_mask(SnailSpecies::Nassarius);
@@ -760,7 +850,7 @@ impl EcologyState {
 
     /// Pieces of food fall apart into crumbs that drift off.
     pub(crate) fn crumble_morsels(&mut self, dt_days: f32) {
-        let stay = if self.snail_count(SnailSpecies::Nassarius) > 0 {
+        let stay = if self.has_scavengers() {
             (-CRUMBLING_PER_DAY * dt_days).exp()
         } else {
             0.0
@@ -796,10 +886,10 @@ impl EcologyState {
     }
 
     /// Take the dead out; their bodies are torn apart and drift off as detritus, or sink to the
-    /// sand below for the *Nassarius*.
+    /// sand below for the scavengers.
     pub(crate) fn bury_dead_snails(&mut self, baked: &BakedAquascape) {
         let mut left = 0.0;
-        let scavenged = self.snail_count(SnailSpecies::Nassarius) > 0;
+        let scavenged = self.has_scavengers();
         let mut bodies: Vec<([f32; 3], f32)> = Vec::new();
         let died = &mut self.life.died;
         self.snails.retain(|s| {

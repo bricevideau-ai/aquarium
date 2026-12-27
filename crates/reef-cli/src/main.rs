@@ -398,7 +398,7 @@ fn run_simulation(
             w.cca.mean_health * 100.0,
         );
         println!(
-            "  Phase 3 Ecology: Feed={:.2} g/d | Detritus={:.2} g/m2 | Si={:.1} uM | Diatom={:.1}% Turf={:.1}% Hair={:.1} g/m2 Cyano={:.1}% | Pods={:.2} Infauna={:.2} (Db={:.2}e-9) | Snails={}T+{}C+{}S+{}D+{}N",
+            "  Phase 3 Ecology: Feed={:.2} g/d | Detritus={:.2} g/m2 | Si={:.1} uM | Diatom={:.1}% Turf={:.1}% Hair={:.1} g/m2 Cyano={:.1}% | Pods={:.2} Infauna={:.2} (Db={:.2}e-9) | Snails={}T+{}C+{}S+{}D+{}N Hermit crabs={}",
             w.ecology.daily_feed_grams,
             w.ecology.mean_detritus_g_m2,
             w.ecology.silicate_umol_l,
@@ -414,6 +414,7 @@ fn run_simulation(
             w.ecology.stomatella_alive,
             w.ecology.columbella_alive,
             w.ecology.nassarius_alive,
+            w.ecology.hermit_crabs_alive,
         );
         for (k, species) in reef_core::SnailSpecies::ALL.into_iter().enumerate() {
             if w.ecology.snail_condition[k] > 0.0 || w.ecology.snails_died[k] > 0 {
@@ -756,6 +757,12 @@ fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         format!("{:.3}", w.ecology.snail_condition[4]),
     );
     add("nassarius_died", w.ecology.snails_died[4].to_string());
+    add("hermit_crab_n", w.ecology.hermit_crabs_alive.to_string());
+    add(
+        "hermit_crab_condition",
+        format!("{:.3}", w.ecology.snail_condition[5]),
+    );
+    add("hermit_crab_died", w.ecology.snails_died[5].to_string());
     for (q, name) in w.shrimps.iter().zip(["cleaner", "fire", "peppermint"]) {
         add(&format!("{name}_shrimp_n"), q.alive.to_string());
         add(

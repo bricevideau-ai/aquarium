@@ -79,7 +79,6 @@ After the two firefish arrive, nitrate in the first tank creeps up again, to 2.1
 - How much dies on the way sets the height of the ammonia peak, and is a guess.
 - The rock is smooth below 1 cm in this simulation. The roughness of real rock gives bacteria more room and may speed up the cycle.
 - Water changes, bought bacteria and skimmers that take waste out before it rots are not part of it.
-- Hermit crabs do not exist in the model, and diatoms do not run out of silicate.
 
 ## References
 

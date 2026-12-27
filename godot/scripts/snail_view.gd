@@ -24,7 +24,7 @@ func _init(controller: ReefController, placed: Array[MultiMeshInstance3D]) -> vo
 		shell.set_shader_parameter("pigment_atlas", ReefController.build_shell_texture(k))
 		shell.set_shader_parameter("variants", ReefController.shell_variant_count())
 		var body := ShaderMaterial.new()
-		body.shader = load("res://shaders/snail_body.gdshader")
+		body.shader = SnailLook.body_shader(k)
 		SnailLook.dress(k, shell, body)
 		_shell_mats.append(shell)
 		_body_mats.append(body)

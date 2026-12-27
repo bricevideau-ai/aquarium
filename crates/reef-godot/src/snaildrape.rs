@@ -24,6 +24,10 @@ const RISE: f32 = 0.02;
 const BURIED_M: f32 = 0.017;
 const DIGGING_TILT: f32 = 0.45;
 
+/// The distance walked starts again at zero after this many metres (whole strides of
+/// `hermit_crab.gdshader`).
+const WALK_WRAP_M: f32 = 0.7;
+
 type V3 = [f32; 3];
 
 /// How one snail lies: where its middle rests, its posture, and the chain as seen from there
@@ -35,6 +39,9 @@ struct Lie {
     /// How far it is out of the sand.
     out: f32,
     age: u32,
+    /// Where it was last, and how far it has walked since it was first seen (lengths of scale 1).
+    pos: V3,
+    walked: f32,
 }
 
 #[derive(Default)]
@@ -180,6 +187,11 @@ impl Drapes {
             let deep = BURIED_M * (1.0 - out);
             // The siphon stretches by as much as the shell is under the sand
             pixels[row * LINKS * 2 * 4 + 3] = deep;
+            // Legs keep step with the ground
+            let walked = known.as_ref().map_or(0.0, |l| {
+                l.walked + length(sub(s.pos, l.pos)).min(0.02) / scale
+            });
+            pixels[row * LINKS * 2 * 4 + 7] = walked % WALK_WRAP_M;
             for (k, (p, n)) in links.iter().enumerate() {
                 let i = (row * LINKS * 2 + 2 * k) * 4;
                 pixels[i..i + 3].copy_from_slice(&[p[0], p[1] - sink, p[2]]);
@@ -205,6 +217,8 @@ impl Drapes {
                 normal,
                 out,
                 age,
+                pos: s.pos,
+                walked,
             };
             self.lies.insert(s.id, lie);
         }

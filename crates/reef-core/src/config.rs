@@ -311,6 +311,9 @@ pub struct CleanupCrewConfig {
     /// *Nassarius*, scavengers buried in the sand.
     #[serde(default)]
     pub nassarius_count: usize,
+    /// Small hermit crabs, which graze and scavenge on rock and sand.
+    #[serde(default)]
+    pub hermit_crab_count: usize,
     /// Collector urchins (*Tripneustes gratilla*), and the test diameter (m) they are put in with.
     #[serde(default)]
     pub urchin_count: usize,
@@ -346,6 +349,7 @@ impl CleanupCrewConfig {
             SnailSpecies::Stomatella => self.stomatella_count,
             SnailSpecies::Columbella => self.columbella_count,
             SnailSpecies::Nassarius => self.nassarius_count,
+            SnailSpecies::HermitCrab => self.hermit_crab_count,
         }
     }
 
@@ -356,6 +360,7 @@ impl CleanupCrewConfig {
             SnailSpecies::Stomatella => &mut self.stomatella_count,
             SnailSpecies::Columbella => &mut self.columbella_count,
             SnailSpecies::Nassarius => &mut self.nassarius_count,
+            SnailSpecies::HermitCrab => &mut self.hermit_crab_count,
         }
     }
 }
@@ -376,6 +381,7 @@ impl Default for CleanupCrewConfig {
             stomatella_count: 0,
             columbella_count: 0,
             nassarius_count: 0,
+            hermit_crab_count: 0,
             urchin_count: 0,
             urchin_diameter_m: young_urchin_m(),
             cucumber_count: 0,

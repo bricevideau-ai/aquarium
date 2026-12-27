@@ -32,7 +32,7 @@ use crate::obstruction::{water_cells, FlowUpkeep, SavedUpkeep};
 use crate::percolation::{DarcyFlowCache, SandBedChemState};
 use crate::sandbed::SandSurface;
 use crate::shrimp::ShrimpState;
-use crate::snail_life::{SnailLife, SnailLifeV14};
+use crate::snail_life::{SnailLife, SnailLifeV14, SnailLifeV24};
 use crate::thermal::ThermalState;
 use crate::urchin::UrchinState;
 use crate::world::ReefWorld;
@@ -46,8 +46,9 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// well fed), version 16 dove snails and *Nassarius*, version 17 shrimps, version 18 fishes, version 19 the
 /// sugars that coralline crusts hold, version 20 the corals and sand the flow was solved around, version 21 the swing of pulsing
 /// pumps, version 22 more than one species of fish, version 23 which parts of the stony corals are
-/// bare (in older saves none), and version 24 hair algae (in older saves none). All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 24;
+/// bare (in older saves none), version 24 hair algae (in older saves none),
+/// and version 25 hermit crabs. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 25;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -65,6 +66,7 @@ const VERSION_WITHOUT_SWING: u32 = 20;
 const VERSION_ONE_FISH: u32 = 21;
 const VERSION_ALL_FLESH: u32 = 22;
 const VERSION_WITHOUT_HAIR: u32 = 23;
+const VERSION_WITHOUT_HERMITS: u32 = 24;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -244,8 +246,16 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                 let (life, eggs): (SnailLifeV14, _) = postcard::from_bytes(rest).map_err(living)?;
                 snails = Some((life.into(), eggs));
             } else if version > VERSION_WITHOUT_SNAIL_LIFE {
-                let (life, rest) = postcard::take_from_bytes(rest).map_err(living)?;
-                snails = Some(life);
+                let rest = if version > VERSION_WITHOUT_HERMITS {
+                    let (life, rest) = postcard::take_from_bytes(rest).map_err(living)?;
+                    snails = Some(life);
+                    rest
+                } else {
+                    let ((life, eggs), rest): ((SnailLifeV24, _), _) =
+                        postcard::take_from_bytes(rest).map_err(living)?;
+                    snails = Some((life.into(), eggs));
+                    rest
+                };
                 if version > VERSION_WITHOUT_SHRIMPS {
                     let (s, rest) = postcard::take_from_bytes(rest).map_err(living)?;
                     shrimps = s;

@@ -52,7 +52,7 @@ func _ready() -> void:
 	# Sand-coloured ground plate
 	var ground := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(0.4, 0.4)
+	pm.size = Vector2(0.6, 0.6)
 	ground.mesh = pm
 	var gmat := StandardMaterial3D.new()
 	gmat.albedo_color = Color(0.72, 0.68, 0.6)
@@ -61,9 +61,8 @@ func _ready() -> void:
 	add_child(ground)
 
 	var shell_shader := load("res://shaders/snail_shell.gdshader")
-	var body_shader := load("res://shaders/snail_body.gdshader")
 	var nv := ReefController.shell_variant_count()
-	for species in 5:
+	for species in 6:
 		if _view >= 10 and species != _view % 10:
 			continue
 		var mesh: ArrayMesh = ReefController.build_snail_mesh(species)
@@ -72,7 +71,7 @@ func _ready() -> void:
 		smat.set_shader_parameter("pigment_atlas", ReefController.build_shell_texture(species))
 		smat.set_shader_parameter("variants", nv)
 		var bmat := ShaderMaterial.new()
-		bmat.shader = body_shader
+		bmat.shader = SnailLook.body_shader(species)
 		SnailLook.dress(species, smat, bmat)
 		mesh.surface_set_material(0, smat)
 		mesh.surface_set_material(1, bmat)
@@ -83,7 +82,7 @@ func _ready() -> void:
 		mm.instance_count = nv
 		for k in nv:
 			var x := (k - (nv - 1) * 0.5) * 0.032
-			var z: float = [-0.025, 0.025, 0.075, 0.12, 0.165][species]
+			var z: float = [-0.025, 0.025, 0.075, 0.12, 0.165, 0.21][species]
 			var yaw := 0.5 + 0.35 * k
 			if _view >= 4 and _view < 8:
 				yaw = 0.0
@@ -102,9 +101,9 @@ func _ready() -> void:
 	cam.near = 0.002
 	add_child(cam)
 	if _view >= 10:
-		var row: float = [-0.025, 0.025, 0.075, 0.12, 0.165][_view % 10]
-		var far: float = [0.9, 0.8, 1.2, 0.36, 0.75][_view % 10]
-		var at := Vector3([-0.03, -0.03, -0.03, -0.041, -0.036][_view % 10], 0.005 * far, row)
+		var row: float = [-0.025, 0.025, 0.075, 0.12, 0.165, 0.21][_view % 10]
+		var far: float = [0.9, 0.8, 1.2, 0.36, 0.75, 0.75][_view % 10]
+		var at := Vector3([-0.03, -0.03, -0.03, -0.041, -0.036, -0.016][_view % 10], 0.005 * far, row)
 		var from: Vector3 = [Vector3(-0.035, 0.018, 0.085), Vector3(0.0, 0.018, 0.095), Vector3(0.0, 0.09, 0.03), Vector3(0.06, 0.02, 0.06)][_view / 10 - 1]
 		cam.look_at_from_position(at + from * far, at)
 		return

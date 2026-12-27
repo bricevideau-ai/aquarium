@@ -38,7 +38,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 42] = [
+pub const STOCK: [Entry; 43] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -77,6 +77,14 @@ pub const STOCK: [Entry; 42] = [
         help: "*Nassarius* snails, scavengers buried in the sand",
         label: "Nassarius",
         tip: "Scavengers that lie buried with only the siphon out of the sand,\nand come out when they smell food.",
+        most: MAX_SNAILS,
+    },
+    Entry {
+        kind: Kind::Snail(SnailSpecies::HermitCrab),
+        arg: "hermit-crabs",
+        help: "Small hermit crabs on rock and sand, which eat algae and leftovers",
+        label: "Hermit crabs",
+        tip: "Small crabs that live in empty snail shells. They pluck hair algae and turf from rock\nand sand, and come for leftovers and dead animals.",
         most: MAX_SNAILS,
     },
     Entry {

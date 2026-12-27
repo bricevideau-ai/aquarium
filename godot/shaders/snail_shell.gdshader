@@ -17,6 +17,8 @@ uniform float gloss : hint_range(0.0, 1.0) = 0.0;
 // How white the lip of a full-grown shell is
 uniform float white_lip : hint_range(0.0, 1.0) = 0.0;
 uniform float fouling_strength : hint_range(0.0, 1.0) = 0.6;
+// The cleanest an individual of this species is; an old shell of a dead snail is never clean
+uniform float least_fouling : hint_range(0.0, 1.0) = 0.0;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 global uniform float water_surface_y;
 
@@ -110,10 +112,11 @@ void fragment() {
 		// Algal fouling as on tank-kept snails: brown-green film on up-facing surfaces,
 		// pink coralline crust patches in the sutures and on the spire.
 		float up = smoothstep(-0.1, 0.7, v_world_up_n.y);
-		float film = smoothstep(0.45, 0.75, fbm3(lp * 0.55 + v_jitter * 17.0)) * up;
-		float foul = fouling_strength * v_fouling;
+		float film = smoothstep(0.45 - 0.2 * least_fouling, 0.75 - 0.2 * least_fouling, fbm3(lp * 0.55 + v_jitter * 17.0)) * up;
+		float foul = fouling_strength * max(v_fouling, least_fouling);
 		col = mix(col, mix(vec3(0.16, 0.18, 0.07), vec3(0.28, 0.24, 0.10), grain), film * foul * 0.75);
-		float cca = smoothstep(0.62, 0.70, fbm3(lp * 0.9 + 3.7 + v_jitter * 9.0)) * (1.0 - smoothstep(0.35, 0.9, UV.y));
+		float cca = smoothstep(0.62 - 0.2 * least_fouling, 0.70 - 0.2 * least_fouling, fbm3(lp * 0.9 + 3.7 + v_jitter * 9.0))
+				* (1.0 - (1.0 - least_fouling) * smoothstep(0.35, 0.9, UV.y));
 		col = mix(col, vec3(0.55, 0.22, 0.38) * mix(0.8, 1.1, grain), cca * foul);
 		rough = mix(0.38, 0.70, film * foul) + (1.0 - smoothstep(0.0, 0.22, UV.y)) * 0.25;
 		rough = mix(rough, 0.16, gloss * (1.0 - film * foul));
