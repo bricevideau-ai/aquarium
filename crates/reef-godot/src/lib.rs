@@ -130,6 +130,9 @@ impl ReefController {
         .clamped();
         let mut riders = Vec::new();
         if with_draft {
+            if let Some(depth_m) = self.draft.poured() {
+                cfg.bed.sand_mean_depth_m = depth_m;
+            }
             (cfg.aquascape.pieces, riders) = self.draft.take();
             cfg.aquascape.max_sand_coverage = 1.0;
             // On other rocks its corals would not find their places
@@ -171,7 +174,7 @@ impl ReefController {
         SHOWCASES.iter().map(|s| GString::from(s.arg)).collect()
     }
 
-    /// What the scene around the water has to fit: `size` and `water_y` of the tank (m), `lamp_center`
+    /// What the scene around the water has to fit: `size`, `water_y` and `plenum_y` of the tank (m), `lamp_center`
     /// and `lamp_size` (x, z) of its lamp, and whether there is a `bright_back` behind it.
     #[func]
     fn tank_frame(&self) -> VarDictionary {
@@ -182,6 +185,7 @@ impl ReefController {
         let (t, lamp) = (&world.config.dimensions, &world.config.light);
         d.set("size", Vector3::new(t.length_x, t.height_y, t.depth_z));
         d.set("water_y", t.water_surface_y);
+        d.set("plenum_y", world.config.bed.plenum_height_m);
         procvis::SEEN_FROM_AFAR.store(t.length_x > 0.9, std::sync::atomic::Ordering::Relaxed);
         let [x, z] = lamp.center_xz;
         d.set("lamp_center", Vector3::new(x, lamp.mount_y_m, z));

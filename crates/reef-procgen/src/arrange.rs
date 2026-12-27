@@ -22,6 +22,8 @@ const POINT_M: f32 = 0.012;
 const BED_IN_M: f32 = 0.005;
 /// Kept free along the glass (m).
 const GLASS_GAP_M: f32 = 0.012;
+/// A rock has to come out of the sand by this much (m).
+const SHOWING_M: f32 = 0.01;
 /// Rock ends this far below the water (m).
 const COVER_M: f32 = 0.015;
 /// Most a rock is pushed into its bed until it is held firmly, and in what steps (m).
@@ -37,6 +39,8 @@ const SEED_BITS: u64 = 0x7fff_ffff_ffff_ffff;
 /// What is wrong with the way a rock lies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
+    /// The sand covers it, or would once it is poured.
+    Buried,
     /// Not held by the sand or other rock: it would be cut away.
     Loose,
     /// Neither in balance nor fixed to other rock.
@@ -55,6 +59,8 @@ pub struct Arrangement {
     points: HashMap<u32, (RockPiece, Vec<V3>)>,
     /// Without any support worked out: for the height of the sand.
     sand: AquascapeField,
+    /// The sand is in. Before that, rocks come to stand on the plenum.
+    poured: bool,
     next_id: u32,
 }
 
@@ -225,10 +231,42 @@ impl Arrangement {
             config,
             points: HashMap::new(),
             sand: field.clone(),
+            poured: true,
             next_id,
         };
         all.sample();
         all
+    }
+
+    /// An empty tank with its plenum, for rocks to be laid before the sand is poured. Their ids are not
+    /// those of rocks in `config`.
+    pub fn empty(tank: TankDimensions, bed: JaubertBedConfig, config: &AquascapeConfig) -> Self {
+        let mut all = Self::new(tank, bed, config);
+        all.poured = false;
+        all.restore(Vec::new());
+        all
+    }
+
+    /// Whether the sand is in, and how deep it is or will be (m).
+    pub fn sand(&self) -> (bool, f32) {
+        (self.poured, self.bed.sand_mean_depth_m)
+    }
+
+    /// Pour the sand around the rocks, `depth_m` deep, or take it out again.
+    pub fn pour(&mut self, poured: bool, depth_m: f32) {
+        self.poured = poured;
+        self.bed.sand_mean_depth_m = depth_m;
+        self.sand = AquascapeField::from_config(self.tank, self.bed.clone(), &self.config);
+    }
+
+    /// Height of what a rock comes to lie on at `(x, z)`: the sand, or the plenum before it is poured.
+    fn ground(&self, x: f32, z: f32) -> f32 {
+        if self.poured {
+            self.sand.sand_height(x, z)
+        } else {
+            // It stands on the screen, not in it
+            self.bed.plenum_height_m + 0.8 * BED_IN_M
+        }
     }
 
     /// One rock in the middle of the sand, by the seed of `config`, to start a tank from.
@@ -310,7 +348,7 @@ impl Arrangement {
         let points: Vec<V3> = rocks.iter().flat_map(|&k| self.surface(k)).collect();
         points
             .par_iter()
-            .map(|&q| (q[1] - self.sand.sand_height(q[0], q[2])).min(self.gap(others, q)))
+            .map(|&q| (q[1] - self.ground(q[0], q[2])).min(self.gap(others, q)))
             .reduce(|| f32::MAX, f32::min)
     }
 
@@ -392,9 +430,7 @@ impl Arrangement {
         let points: Vec<V3> = group.iter().flat_map(|&k| self.surface(k)).collect();
         let held: Vec<V3> = points
             .into_par_iter()
-            .filter(|&q| {
-                q[1] - self.sand.sand_height(q[0], q[2]) < 0.003 || self.gap(&others, q) < 0.003
-            })
+            .filter(|&q| q[1] - self.ground(q[0], q[2]) < 0.003 || self.gap(&others, q) < 0.003)
             .collect();
         let (mut middle, mut mass) = ([0.0; 2], 0.0);
         for &k in group {
@@ -531,7 +567,7 @@ impl Arrangement {
         let Some(k) = self.index(id) else { return 0.0 };
         let others = self.others(&[k]);
         let start = self.pieces[k].clone();
-        let sand = self.bed.plenum_height_m + self.bed.sand_mean_depth_m;
+        let ground = self.ground(0.5 * self.tank.length_x, 0.5 * self.tank.depth_z);
         let mut best = (f32::MIN, start.clone());
         for turn in 0..8 {
             let (s, c) = (turn as f32 * 0.5 * std::f32::consts::FRAC_PI_8).sin_cos();
@@ -549,7 +585,7 @@ impl Arrangement {
                         from + t * (to - from)
                     };
                     let x = along(u, 0, self.tank.length_x);
-                    [x, sand - lo[1], along(v, 2, self.tank.depth_z)]
+                    [x, ground - lo[1], along(v, 2, self.tank.depth_z)]
                 })
                 .collect();
             let at = |spot: V3, q: V3| std::array::from_fn(|a| spot[a] + q[a]);
@@ -612,13 +648,9 @@ impl Arrangement {
         id
     }
 
-    /// Take a rock out; those that lay on it fall. The last one stays.
+    /// Take a rock out; those that lay on it fall.
     pub fn remove(&mut self, id: u32) {
-        if self.pieces.len() < 2 {
-            return;
-        }
-        let mut above: Vec<u32> = self.group(id)[1..]
-            .iter()
+        let mut above: Vec<u32> = (self.group(id).iter().skip(1))
             .map(|&k| self.pieces[k].id)
             .collect();
         self.pieces.retain(|p| p.id != id);
@@ -648,6 +680,9 @@ impl Arrangement {
     /// as long as that helps, then say what is
     /// still wrong, by id, and which share of the sand stays open.
     pub fn settle(&mut self) -> (Vec<(u32, Fault)>, f32) {
+        if self.pieces.is_empty() {
+            return (Vec::new(), 1.0);
+        }
         let mut order: Vec<(f32, u32)> =
             self.pieces.iter().map(|p| (p.position[1], p.id)).collect();
         order.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -656,7 +691,8 @@ impl Arrangement {
             self.slide_off(&group);
         }
         let mut field = self.field();
-        for _ in 0..PRESSES {
+        // There is nothing to press them into before the sand is in
+        for _ in 0..if self.poured { PRESSES } else { 0 } {
             let loose = self.loose(&field);
             if loose.is_empty() {
                 break;
@@ -679,6 +715,10 @@ impl Arrangement {
         }
         for (k, p) in self.pieces.iter().enumerate() {
             let (lo, hi) = self.bounds(k);
+            let sand = self.sand.sand_height(p.position[0], p.position[2]);
+            if hi[1] < sand + SHOWING_M {
+                faults.push((p.id, Fault::Buried));
+            }
             if hi[1] > self.tank.water_surface_y - COVER_M {
                 faults.push((p.id, Fault::AboveWater));
             }
@@ -808,6 +848,35 @@ mod tests {
         a.add(RockArchetype::Shelf, 8);
         let (faults, _) = a.settle();
         assert!(faults.is_empty(), "{faults:?}");
+    }
+
+    #[test]
+    fn rocks_laid_before_the_sand_stand_on_the_plenum() {
+        let (tank, bed) = (TankDimensions::default(), JaubertBedConfig::default());
+        let mut all = Arrangement::empty(tank, bed.clone(), &AquascapeConfig::default());
+        assert!(all.pieces.is_empty());
+        assert_eq!(all.settle(), (Vec::new(), 1.0));
+
+        let small = all.add(RockArchetype::Rubble, 3);
+        let id = all.add(RockArchetype::Boulder, 5);
+        for _ in 0..8 {
+            all.resize(id, 1.1);
+        }
+        let k = all.index(id).unwrap();
+        let on_plenum = |all: &Arrangement| all.bounds(k).0[1] - bed.plenum_height_m;
+        assert!(on_plenum(&all).abs() < 0.004, "{}", on_plenum(&all));
+        assert_eq!(all.settle().0, vec![(small, Fault::Buried)]);
+        all.remove(small);
+
+        // The sand goes around it, and the next rock on top of the sand
+        all.pour(true, 0.08);
+        let k = all.index(id).unwrap();
+        assert!((all.bounds(k).0[1] - bed.plenum_height_m).abs() < 0.004);
+        let next = all.add(RockArchetype::Boulder, 7);
+        let low = all.bounds(all.index(next).unwrap()).0[1];
+        assert!(low > bed.plenum_height_m + 0.05, "{low}");
+        assert_eq!(all.settle().0, vec![]);
+        assert!((all.bounds(k).0[1] - bed.plenum_height_m).abs() < 0.004);
     }
 
     #[test]

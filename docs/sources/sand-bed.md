@@ -22,6 +22,8 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 
 The importance of water flow for reef sands (particles are carried in and oxygen reaches deeper) is shown by [Huettel & Rusch 2000](https://doi.org/10.4319/lo.2000.45.3.0534) (abstract).
 
+What a rock fills within the bed holds no sand, water, waste or bacteria. A rock laid before the sand was poured stands on the plenum, with the sand around it; one laid afterwards lies on the sand, which stays alive below it. Waste that falls onto a footing comes to lie on the nearest open sand. This keeps used-up water from sitting below pillars: such pockets held the most sulfide. When a buried rock is taken out, sand with tank water in it slides into the hole at its angle of repose.
+
 ## Grains
 
 | What | In the model | Published | Basis |

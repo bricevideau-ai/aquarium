@@ -166,8 +166,9 @@ fn bilinear(field: &[f32], nx: usize, nz: usize, dx: f32, x: f32, z: f32) -> f32
 
 impl SandSurface {
     /// The rocks were moved: `fresh` is the surface of a new tank with this rock, which gets the relief
-    /// and the grains that are there.
-    pub(crate) fn rearranged(&mut self, fresh: Self) {
+    /// and the grains that are there. `opened`: height (m) in each 2 cm column (`columns` along x) that rock filled within the bed and
+    /// no longer does. Sand slides into it from all around.
+    pub(crate) fn rearranged(&mut self, fresh: Self, opened: &[f32], columns: usize) {
         let was = std::mem::replace(self, fresh);
         for c in 0..self.len() {
             // Sand under an overhang or a footing lies below the rock
@@ -179,6 +180,17 @@ impl SandSurface {
         self.fresh = was.fresh;
         self.wall = was.wall;
         self.counters = was.counters;
+        if opened.iter().any(|&h| h > 0.0) {
+            let (rows, floor) = (opened.len() / columns, self.floor_y());
+            for c in 0..self.len() {
+                let (i, k) = (
+                    c % self.nx * columns / self.nx,
+                    c / self.nx * rows / self.nz,
+                );
+                self.h[c] = (self.h[c] - opened[k * columns + i]).max(floor);
+            }
+            self.avalanche(4000);
+        }
     }
 
     /// Build the live surface from the baked aquascape and its flow.

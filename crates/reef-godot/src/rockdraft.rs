@@ -41,8 +41,10 @@ pub struct Draft {
     rocks: Option<Arrangement>,
     /// Corals that come with new rocks.
     riders: Vec<Rider>,
-    /// Rocks before each step, for going back.
-    steps: Vec<(Vec<RockPiece>, Vec<Rider>)>,
+    /// Rocks before each step, for going back, and whether the sand was in and how deep.
+    steps: Vec<(Vec<RockPiece>, Vec<Rider>, (bool, f32))>,
+    /// For a tank that is built up from its plenum, not for the one that is running.
+    from_empty: bool,
     /// Rock held by the mouse and those that lie on it.
     held: Vec<usize>,
     /// The draft is drawn instead of the rock in the tank.
@@ -56,6 +58,12 @@ pub struct Draft {
 }
 
 impl Draft {
+    /// How deep the sand of a tank that is built up from its plenum is (m).
+    pub fn poured(&self) -> Option<f32> {
+        let rocks = self.rocks.as_ref().filter(|_| self.from_empty)?;
+        Some(rocks.sand().1)
+    }
+
     /// The rocks and the corals that come with them, for a tank; the draft is done.
     pub fn take(&mut self) -> (Vec<RockPiece>, Vec<Rider>) {
         let draft = std::mem::take(self);
@@ -71,7 +79,8 @@ impl Draft {
             if self.steps.len() == STEPS {
                 self.steps.remove(0);
             }
-            self.steps.push((a.pieces.clone(), self.riders.clone()));
+            let step = (a.pieces.clone(), self.riders.clone(), a.sand());
+            self.steps.push(step);
         }
     }
 
@@ -139,6 +148,33 @@ impl ReefController {
         };
     }
 
+    /// Start a draft of a new tank as large as this one: empty but for its plenum, until `draft_pour`.
+    #[func]
+    fn draft_begin_empty(&mut self) {
+        let Some(w) = self.sim.view.as_ref() else {
+            return;
+        };
+        let c = &w.config;
+        self.draft = Draft {
+            rocks: Some(Arrangement::empty(
+                c.dimensions,
+                c.bed.clone(),
+                &c.aquascape,
+            )),
+            open_sand: 1.0,
+            seeds: self.draft.seeds,
+            from_empty: true,
+            ..Draft::default()
+        };
+    }
+
+    /// Pour the sand around the rocks of a new tank, `depth_cm` deep. Rocks put in later lie on it.
+    #[func]
+    fn draft_pour(&mut self, depth_cm: f32) {
+        self.draft
+            .step(|a| a.pour(true, depth_cm.clamp(5.0, 15.0) * 0.01));
+    }
+
     /// Draw the draft instead of the rock in the tank, once the surface mesh is built again.
     #[func]
     fn draft_show(&mut self, shown: bool) {
@@ -178,6 +214,9 @@ impl ReefController {
             let fault = self.draft.faults.iter().find(|(id, _)| *id == p.id);
             let words = match fault.map(|(_, f)| f) {
                 None => "",
+                Some(Fault::Buried) => {
+                    "The sand covers it: make it larger, raise it or take it out"
+                }
                 Some(Fault::Loose) => "Not held firmly: lower it, or lay it on more rock",
                 Some(Fault::Tips) => "Not in balance: lay it on more rock, or lower it to fix it",
                 Some(Fault::AboveWater) => "Comes too close to the water surface",
@@ -405,8 +444,9 @@ impl ReefController {
 
     #[func]
     fn draft_undo(&mut self) {
-        if let Some((pieces, riders)) = self.draft.steps.pop() {
+        if let Some((pieces, riders, (poured, depth_m))) = self.draft.steps.pop() {
             if let Some(a) = &mut self.draft.rocks {
+                a.pour(poured, depth_m);
                 a.restore(pieces);
             }
             self.draft.riders = riders;
@@ -416,7 +456,8 @@ impl ReefController {
 
     /// Check on a helper thread how the rocks lie, once they are let go, and press loose ones into their
     /// bed. Call every frame. `changed`: there is something new; `checking`; `open_sand` (0-1);
-    /// `faults`: how many rocks lie badly; `steps` that can be undone.
+    /// `faults`: how many rocks lie badly; `steps` that can be undone; `rocks`: how many there are;
+    /// `poured`: the sand is in, `sand_top` (m) high above the bottom of the tank.
     #[func]
     fn draft_check(&mut self, let_go: bool) -> VarDictionary {
         let draft = &mut self.draft;
@@ -447,6 +488,12 @@ impl ReefController {
         d.set("open_sand", draft.open_sand);
         d.set("faults", draft.faults.len() as i64);
         d.set("steps", draft.steps.len() as i64);
+        if let (Some(a), Some(w)) = (&draft.rocks, &self.sim.view) {
+            let (poured, depth_m) = a.sand();
+            d.set("rocks", a.pieces.len() as i64);
+            d.set("poured", poured);
+            d.set("sand_top", w.config.bed.plenum_height_m + depth_m);
+        }
         d
     }
 
@@ -455,6 +502,9 @@ impl ReefController {
     fn draft_put_in(&mut self) -> GString {
         if self.sim.view.is_none() || self.draft.rocks.is_none() {
             return GString::from("No tank initialized");
+        }
+        if self.draft.from_empty {
+            return GString::from("These rocks are for a new tank");
         }
         let (pieces, riders) = self.draft.take();
         self.sim.submit(Job::RearrangeRocks {

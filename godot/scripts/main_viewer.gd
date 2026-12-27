@@ -561,6 +561,9 @@ func _setup_rocks() -> void:
 				_refresh_meshes()
 			else:
 				_build_surface())
+	_rock_tool.emptied.connect(func(on):
+		for view: Node3D in [surface_mesh_instance, sand_pebbles_multimesh, bed_hardware_instance]:
+			view.visible = not on)
 	_rock_tool.asked.connect(func(new_tank):
 		if new_tank:
 			_stock.leave_corals_out()
@@ -938,7 +941,7 @@ func _refresh_meshes() -> void:
 	_pebble_shader_mat.set_shader_parameter("caustic_speed", 0.55 + agit * 0.75)
 	_apply_lighting(1.0)
 
-	sand_pebbles_multimesh.visible = not surf_is_overlay
+	sand_pebbles_multimesh.visible = not surf_is_overlay and not (_rock_tool.drawn() and _rock_tool.from_empty)
 	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films); the
 	# grains against the glass are left out when the cutaway shows data
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_is_overlay)

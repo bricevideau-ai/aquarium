@@ -314,6 +314,8 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     let mut sand = ck.sand;
     baked.patches.bulk_cell_idx = water_cells(&baked, &upkeep.shape, &flow);
     sand.follow(&upkeep.shape, baked.lbm_dims.dx);
+    let mut sand_chem = ck.sand_chem;
+    sand_chem.lay_rocks(&baked, &config.bed);
     Ok(ReefWorld {
         upkeep,
         config,
@@ -322,7 +324,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         darcy: ck.darcy,
         light: ck.light,
         thermal: ck.thermal,
-        sand_chem: ck.sand_chem,
+        sand_chem,
         bulk_chem,
         cca,
         ecology,

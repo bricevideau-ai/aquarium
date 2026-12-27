@@ -80,6 +80,8 @@ pub struct BakedAquascape {
     pub sand_open_fraction: Vec<f32>,
     /// Per `2 cm` column (`30 x 20`): mean sand top elevation `y_sand` in meters.
     pub sand_height_2d: Vec<f32>,
+    /// Per `2 cm` column: lowest and highest rock within the bed (m), `[MAX, MIN]` where there is none.
+    pub rock_in_bed_2d: Vec<[f32; 2]>,
     /// Overall fraction of sand bed left open to water (Jaubert breathing metric).
     pub total_open_sand_fraction: f32,
 }
@@ -168,6 +170,7 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
     let n_cols = col_dims.len();
     let mut sand_height_2d = vec![0.0_f32; n_cols];
     let mut sand_open_fraction = vec![1.0_f32; n_cols];
+    let mut rock_in_bed_2d = vec![[f32::MAX, f32::MIN]; n_cols];
     let mut open_sum = 0.0_f32;
 
     for iz in 0..nz_bulk as usize {
@@ -176,6 +179,7 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
             let cz = (iz as f32 + 0.5) * dx_bulk;
             let col = idx_2d(ix, iz, nx_bulk as usize);
             sand_height_2d[col] = field.sand_height(cx, cz);
+            rock_in_bed_2d[col] = rock_in_bed(&field, cx, cz);
 
             let mut open_count = 0u32;
             for sz in 0..4 {
@@ -629,8 +633,19 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
         },
         sand_open_fraction,
         sand_height_2d,
+        rock_in_bed_2d,
         total_open_sand_fraction,
     }
+}
+
+/// Lowest and highest rock in the bed at `(x, z)`, in steps of 5 mm.
+fn rock_in_bed(field: &AquascapeField, x: f32, z: f32) -> [f32; 2] {
+    let floor = field.bed.plenum_height_m;
+    let steps = ((field.sand_height(x, z) - floor) / 0.005) as usize;
+    (0..=steps)
+        .map(|k| floor + k as f32 * 0.005)
+        .filter(|&y| field.eval_rock_sdf([x, y, z]) < 0.0)
+        .fold([f32::MAX, f32::MIN], |[lo, hi], y| [lo.min(y), hi.max(y)])
 }
 
 #[allow(clippy::too_many_arguments)]

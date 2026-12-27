@@ -374,6 +374,17 @@ impl BulkChemState {
         self.conc[SP_TAN * n + cell].max(0.0) * nh3_fraction(self.ph[cell], temp_c) * 17.03
     }
 
+    /// Mean concentrations (mol/m^3) in the open water.
+    pub(crate) fn mean_water(&self, flow: &FlowFieldCache) -> [f32; N_SPECIES] {
+        let n = self.bulk_dims.len();
+        let open = |i: &usize| flow.bulk_fluid_frac[*i] > MIN_FLUID_FRAC;
+        let all: f32 = (0..n).filter(open).map(|i| flow.bulk_fluid_frac[i]).sum();
+        std::array::from_fn(|sp| {
+            let here = |i: usize| self.conc[sp * n + i] * flow.bulk_fluid_frac[i];
+            (0..n).filter(open).map(here).sum::<f32>() / all.max(1e-9)
+        })
+    }
+
     /// Total moles of species `sp` held in open bulk water plus the live-rock pore shells.
     pub fn total_mol(&self, flow: &FlowFieldCache, sp: usize) -> f64 {
         let n = self.bulk_dims.len();

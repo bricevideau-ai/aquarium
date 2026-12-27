@@ -87,6 +87,65 @@ pub fn kozeny_carman_permeability(grain_diameter_mm: f32, porosity: f32) -> f32 
     (d_eff * d_eff * phi.powi(3)) / (180.0 * (1.0 - phi).powi(2))
 }
 
+/// Layers of sand above the plenum.
+const SAND_LAYERS: u32 = 18;
+
+/// Cells of the bed that rock fills, plenum included (never rock): stones that were laid before the
+/// sand was poured around them, and the footings of those that lie in it.
+pub(crate) fn rock_cells(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<bool> {
+    let cols = baked.rock_in_bed_2d.len();
+    let dy = bed.sand_mean_depth_m / SAND_LAYERS as f32;
+    let filled = |i: usize| {
+        let (k, col) = (i / cols, i % cols);
+        let [lo, hi] = baked.rock_in_bed_2d[col];
+        let y = bed.plenum_height_m + (k as f32 - 0.5) * dy;
+        let top = k == SAND_LAYERS as usize;
+        // The top layer is rock where the water does not reach the sand
+        k > 0 && lo <= y && (y <= hi || top) && (!top || baked.sand_open_fraction[col] <= 0.05)
+    };
+    (0..cols * (SAND_LAYERS as usize + 1)).map(filled).collect()
+}
+
+/// Sand column where waste that falls from above column `i` comes to lie: `i`, or the nearest one of
+/// the open bed if rock stands there. Sand that rock closes in on all sides gets none.
+fn landing_columns(dims: SandDims25D, rock: &[bool]) -> Vec<usize> {
+    let (nx, cols) = (dims.nx as usize, dims.columns());
+    let rock = &rock[rock.len() - cols..];
+    let beside = |i: usize| {
+        let x = i % nx;
+        let left = (x > 0).then(|| i - 1);
+        let right = (x + 1 < nx).then_some(i + 1);
+        let down = (i + nx < cols).then_some(i + nx);
+        [left, right, i.checked_sub(nx), down].into_iter().flatten()
+    };
+    // The largest stretch of sand
+    let mut seen = rock.to_vec();
+    let mut sand: Vec<usize> = Vec::new();
+    for start in 0..cols {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut stretch = vec![start];
+        let mut at = 0;
+        while at < stretch.len() {
+            for j in beside(stretch[at]) {
+                if !std::mem::replace(&mut seen[j], true) {
+                    stretch.push(j);
+                }
+            }
+            at += 1;
+        }
+        if stretch.len() > sand.len() {
+            sand = stretch;
+        }
+    }
+    let far =
+        |i: usize, j: usize| (i % nx).abs_diff(j % nx).pow(2) + (i / nx).abs_diff(j / nx).pow(2);
+    let nearest = |i: usize| sand.iter().copied().min_by_key(|&j| (far(i, j), j));
+    (0..cols).map(|i| nearest(i).unwrap_or(i)).collect()
+}
+
 /// Bottom-most open bulk water cell above each `(ix, iz)` sand column (`30 x 20`).
 fn sand_top_bulk_cells(
     baked: &BakedAquascape,
@@ -137,7 +196,7 @@ pub(crate) fn solve_darcy_flow(
     let dims = SandDims25D {
         nx: bdims.nx,
         nz: bdims.nz,
-        n_sand_layers: 18,
+        n_sand_layers: SAND_LAYERS,
         has_plenum: 1,
         dx_horiz: bdims.dx,
         plenum_height: bed.plenum_height_m,
@@ -211,6 +270,22 @@ pub(crate) fn solve_darcy_flow(
                     }
                 }
             }
+        }
+    }
+
+    // No water goes through rock
+    let rock = rock_cells(baked, bed);
+    for i in (0..n_total).filter(|&i| rock[i]) {
+        let (ix, iz) = (i % nx, i / nx % nz);
+        (g_x[i], g_z[i], g_up[i], g_up[i - nx * nz]) = (0.0, 0.0, 0.0, 0.0);
+        if ix > 0 {
+            g_x[i - 1] = 0.0;
+        }
+        if iz > 0 {
+            g_z[i - nx] = 0.0;
+        }
+        if i + nx * nz >= n_total {
+            g_top[i + nx * nz - n_total] = 0.0;
         }
     }
 
@@ -409,6 +484,8 @@ pub struct PorewaterMixing {
     dy_sand: f32,
     dy_plenum: f32,
     porosity: f32,
+    /// Cells of solid rock, which nothing gets into.
+    rock: Vec<bool>,
 }
 
 impl PorewaterMixing {
@@ -425,6 +502,9 @@ impl PorewaterMixing {
 
     /// Conductance (`m^3/s`) between cell `i` in layer `k` and cell `up` above it.
     pub fn up(&self, k: usize, i: usize, up: usize, d_mol: f32) -> f64 {
+        if self.rock[i] || self.rock[up] {
+            return 0.0;
+        }
         let (ha, da) = self.cell(k, self.vertical[i], d_mol);
         let (hb, db) = self.cell(k + 1, self.vertical[up], d_mol);
         (self.dx * self.dx / (0.5 * ha / da + 0.5 * hb / db)) as f64
@@ -432,6 +512,9 @@ impl PorewaterMixing {
 
     /// Conductance (`m^3/s`) between horizontal neighbours `i` and `j` in layer `k`.
     pub fn side(&self, k: usize, i: usize, j: usize, d_mol: f32) -> f64 {
+        if self.rock[i] || self.rock[j] {
+            return 0.0;
+        }
         let (h, da) = self.cell(k, self.horizontal[i], d_mol);
         let (_, db) = self.cell(k, self.horizontal[j], d_mol);
         (h * 2.0 / (1.0 / da + 1.0 / db)) as f64
@@ -461,6 +544,12 @@ pub struct SandBedChemState {
     /// Water that worms pump through their burrows between the tank and each cell (`m^3/s`).
     #[serde(skip)]
     pub burrow_flow: Vec<f32>,
+    /// Cells that rock fills: nothing gets into them ([`Self::lay_rocks`]).
+    #[serde(skip)]
+    pub rock: Vec<bool>,
+    /// Column where waste that sinks above each column comes to lie.
+    #[serde(skip)]
+    pub(crate) landing: Vec<usize>,
     /// Fresh detritus buried in each cell (`g` dry), slowly decaying to DOC, ammonium and PO4.
     pub buried_detritus_g: Vec<f32>,
     /// Aged organic carbon of the live sand left in each cell (`mol C`). A finite stock.
@@ -505,10 +594,48 @@ impl SandBedChemState {
             omega_arag: vec![carb0.omega_arag; n],
             bioturbation_diff: vec![0.0; n],
             burrow_flow: vec![0.0; n],
+            rock: vec![false; n],
+            landing: (0..dims.columns()).collect(),
             buried_detritus_g: vec![0.0; n],
             aged_organic_c_mol: vec![0.0; n],
             cumulative_arag_dissolved_mol: 0.0,
         }
+    }
+
+    /// Note which cells the rocks fill.
+    pub fn lay_rocks(&mut self, baked: &BakedAquascape, bed: &JaubertBedConfig) {
+        self.rock = rock_cells(baked, bed);
+        self.landing = landing_columns(self.dims, &self.rock);
+    }
+
+    /// The rocks have been moved. Sand with tank water (`water`, mol/m^3) falls in where one stood; waste
+    /// where one stands now is pushed aside. Returns the height (m) that opened in each column.
+    pub(crate) fn rearranged(
+        &mut self,
+        baked: &BakedAquascape,
+        bed: &JaubertBedConfig,
+        water: [f32; N_SPECIES],
+    ) -> Vec<f32> {
+        let was = std::mem::take(&mut self.rock);
+        self.lay_rocks(baked, bed);
+        let (cols, n) = (self.dims.columns(), self.dims.len());
+        let dy = bed.sand_mean_depth_m / self.dims.n_sand_layers as f32;
+        let mut opened = vec![0.0; cols];
+        for i in 0..n {
+            if was[i] && !self.rock[i] {
+                opened[i % cols] += dy;
+                for (s, c) in water.into_iter().enumerate() {
+                    self.conc[s * n + i] = c;
+                }
+            } else if self.rock[i] && !was[i] {
+                let to = i / cols * cols + self.landing[i % cols];
+                for stock in [&mut self.buried_detritus_g, &mut self.aged_organic_c_mol] {
+                    let pushed = std::mem::take(&mut stock[i]);
+                    stock[to] += pushed;
+                }
+            }
+        }
+        opened
     }
 
     /// Dry sand: no bacteria in it.
@@ -541,9 +668,10 @@ impl SandBedChemState {
     /// Mean share of a mature population that each guild has reached in the sand.
     pub fn mean_bacteria(&self) -> [f32; N_GUILDS] {
         let (cols, n) = (self.dims.columns(), self.dims.len());
+        let sand: Vec<usize> = (cols..n).filter(|&i| !self.rock[i]).collect();
         std::array::from_fn(|g| {
-            let sand = &self.guilds[g * n + cols..(g + 1) * n];
-            sand.iter().sum::<f32>() / sand.len().max(1) as f32
+            let all: f32 = sand.iter().map(|i| self.guilds[g * n + i]).sum();
+            all / sand.len().max(1) as f32
         })
     }
 
@@ -561,8 +689,10 @@ impl SandBedChemState {
         let dug = ((WORM_DEPTH_M / dy).round() as usize).clamp(1, layers - 1);
         let carried = 1.0 - (-WORM_CARRYING_PER_DAY * density * dt_days).exp();
         for stock in [&mut self.buried_detritus_g, &mut self.aged_organic_c_mol] {
-            let cells = (layers - dug..layers).map(|k| k * cols + column);
-            let mean = cells.clone().map(|i| stock[i]).sum::<f32>() / dug as f32;
+            let cells = (layers - dug..layers)
+                .map(|k| k * cols + column)
+                .filter(|&i| !self.rock[i]);
+            let mean = cells.clone().map(|i| stock[i]).sum::<f32>() / cells.clone().count() as f32;
             for i in cells {
                 stock[i] += carried * (mean - stock[i]);
             }
@@ -574,8 +704,8 @@ impl SandBedChemState {
         let per_layer = self.dims.columns();
         let bulk =
             self.dims.dx_horiz.powi(2) * bed.sand_mean_depth_m / self.dims.n_sand_layers as f32;
-        for c in &mut self.aged_organic_c_mol[per_layer..] {
-            *c = LIVE_SAND_ORGANIC_C * bulk;
+        for i in (per_layer..self.dims.len()).filter(|&i| !self.rock[i]) {
+            self.aged_organic_c_mol[i] = LIVE_SAND_ORGANIC_C * bulk;
         }
     }
 
@@ -676,6 +806,7 @@ impl SandBedChemState {
             dy_sand,
             dy_plenum: bed.plenum_height_m.max(0.01),
             porosity: bed.porosity.clamp(0.15, 0.70),
+            rock: self.rock.clone(),
         }
     }
 
@@ -687,6 +818,9 @@ impl SandBedChemState {
         for k in 1..n_layers - 1 {
             for col in 0..cols {
                 let (a, b) = (k * cols + col, (k + 1) * cols + col);
+                if self.rock[a] || self.rock[b] {
+                    continue;
+                }
                 let d = SOLID_BIOMIXING_RATIO
                     * 0.5
                     * (self.bioturbation_diff[a] + self.bioturbation_diff[b]);
@@ -725,8 +859,10 @@ impl SandBedChemState {
         let conc = &self.conc;
         let guilds = &self.guilds;
         let dp = DetritusParams::default();
+        let rock = &self.rock;
         let results: Vec<_> = (0..n_sand)
             .into_par_iter()
+            .filter(|&i| !rock[i])
             .map(|sidx| {
                 let k = sidx / (nx * nz);
                 let mut rp = *reaction_params;
@@ -777,10 +913,13 @@ impl SandBedChemState {
                 let carb = carb.expect("at least one reaction sub-step");
                 let dissolved =
                     (c[SP_CA] - ca_before).max(0.0) as f64 * self.layer_pore_volume(bed, k) as f64;
-                (c, g, carb.ph, carb.omega_arag, dissolved, fresh, aged)
+                (
+                    sidx,
+                    (c, g, carb.ph, carb.omega_arag, dissolved, fresh, aged),
+                )
             })
             .collect();
-        for (sidx, (c, g, ph, omega, dissolved, fresh, aged)) in results.into_iter().enumerate() {
+        for (sidx, (c, g, ph, omega, dissolved, fresh, aged)) in results {
             for s in 0..N_SPECIES {
                 self.conc[s * n_sand + sidx] = c[s];
             }
