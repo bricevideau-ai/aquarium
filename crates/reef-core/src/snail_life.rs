@@ -17,6 +17,7 @@
 //! *Nassarius* lie buried in the sand and live on [`Morsel`]s: pieces of food that sink to the
 //! bottom, and dead snails.
 
+use crate::hair_algae::detritus_per_g;
 use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::{DetritusParams, ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::sdf_math::hash_u32;
@@ -67,6 +68,8 @@ pub const WEAK: f32 = 0.7;
 pub const STARVED: f32 = 0.4;
 /// Condition a snail that has nothing left to grow stops eating at.
 const FULL: f32 = 1.25;
+/// Share of its ration a full grazer still takes.
+const GRAZES_WHEN_FULL: f32 = 0.3;
 /// Snails of one kind the tank keeps track of; young beyond that are lost.
 pub const MAX_SNAILS: usize = 60;
 /// How high above the sand a snail that comes from there sticks its eggs.
@@ -116,9 +119,9 @@ pub struct SnailTraits {
     /// Share of the food absorbed; the rest leaves as faeces.
     pub absorbed: f32,
     /// Ground grazed per day (m^2), and how well it takes up diatoms, turf, cyanobacteria,
-    /// detritus and the film on hard surfaces while passing.
+    /// detritus, the film on hard surfaces and hair algae while passing.
     pub graze_m2_per_day: f32,
-    pub bite: [f32; 5],
+    pub bite: [f32; 6],
     /// Crawling speed relative to a Trochus, and surface patches passed in ten minutes of grazing.
     pub speed: f32,
     pub strides: usize,
@@ -145,10 +148,10 @@ const TROCHUS: SnailTraits = SnailTraits {
     tissue_g: 0.12,
     shell_g: 1.5,
     upkeep_per_day: 0.02,
-    ration_per_day: 0.08,
+    ration_per_day: 0.24,
     absorbed: 0.5,
     graze_m2_per_day: 0.035,
-    bite: [1.40, 1.25, 0.25, 0.35, 1.0],
+    bite: [1.40, 1.25, 0.25, 0.35, 1.0, 1.25],
     speed: 1.0,
     strides: 1,
     // 2.3 to 2.6 mm a month in young Trochus niloticus on a reef flat
@@ -170,10 +173,10 @@ const CERITH: SnailTraits = SnailTraits {
     tissue_g: 0.05,
     shell_g: 1.0,
     upkeep_per_day: 0.02,
-    ration_per_day: 0.08,
+    ration_per_day: 0.24,
     absorbed: 0.5,
     graze_m2_per_day: 0.020,
-    bite: [1.45, 0.0, 0.75, 0.90, 0.0],
+    bite: [1.45, 0.0, 0.75, 0.90, 0.0, 0.75],
     speed: 1.15,
     strides: 1,
     growth_m_per_day: 0.0020 / 30.0,
@@ -202,7 +205,7 @@ const STOMATELLA: SnailTraits = SnailTraits {
     ration_per_day: 0.19,
     absorbed: 0.5,
     graze_m2_per_day: 0.080,
-    bite: [1.40, 0.90, 0.60, 0.50, 1.0],
+    bite: [1.40, 0.90, 0.60, 0.50, 1.0, 0.90],
     // Quick for a snail: it has to get to its food and back in one night
     speed: 1.5,
     strides: 3,
@@ -227,7 +230,7 @@ const COLUMBELLA: SnailTraits = SnailTraits {
     ration_per_day: 0.10,
     absorbed: 0.5,
     graze_m2_per_day: 0.012,
-    bite: [1.40, 0.60, 0.40, 0.40, 1.0],
+    bite: [1.40, 0.60, 0.40, 0.40, 1.0, 0.60],
     speed: 0.9,
     strides: 1,
     growth_m_per_day: 0.0020 / 30.0,
@@ -255,7 +258,7 @@ const NASSARIUS: SnailTraits = SnailTraits {
     ration_per_day: 3.0,
     absorbed: 0.7,
     graze_m2_per_day: 0.008,
-    bite: [0.10, 0.0, 0.0, 0.60, 0.0],
+    bite: [0.10, 0.0, 0.0, 0.60, 0.0, 0.0],
     speed: 1.6,
     strides: 10,
     growth_m_per_day: 0.0015 / 30.0,
@@ -328,9 +331,29 @@ impl SnailAgent {
         self.shell_scale.max(0.05).powf(-0.75)
     }
 
+    /// From 1 when it is hungry to 0 when it is full.
+    fn hunger(&self) -> f32 {
+        ((FULL - self.condition) / 0.15).clamp(0.0, 1.0)
+    }
+
+    /// The least a snail eats, as a share of its ration: grazers do not stop when they are full.
+    fn least(&self) -> f32 {
+        if self.species == SnailSpecies::Nassarius {
+            0.0
+        } else {
+            GRAZES_WHEN_FULL
+        }
+    }
+
+    /// Share of its food it absorbs; what a full snail has no use for passes through.
+    pub(crate) fn absorbed(&self) -> f32 {
+        let used = (self.hunger() / self.least().max(1e-6)).min(1.0);
+        self.species.traits().absorbed * if self.least() > 0.0 { used } else { 1.0 }
+    }
+
     /// The most it eats (g dry) in `dt_days`; less as it fills up.
     pub(crate) fn appetite_g(&self, dt_days: f32) -> f32 {
-        let hunger = ((FULL - self.condition) / 0.15).clamp(0.0, 1.0);
+        let hunger = self.hunger().max(self.least());
         self.species.traits().ration_per_day
             * self.healthy_tissue_g()
             * self.pace()
@@ -416,6 +439,9 @@ pub struct SnailLife {
     pub imported_g: f64,
     pub exported_g: f64,
     pub eaten_g: f64,
+    /// Part of it that was absorbed, since the tank was built or loaded (g).
+    #[serde(skip)]
+    pub absorbed_g: f64,
     pub respired_g: f64,
     /// Skeleton (mol CaCO3) laid down as shell.
     pub shell_mol: f64,
@@ -458,6 +484,7 @@ impl From<SnailLifeV14> for SnailLife {
             imported_g: v.imported_g,
             exported_g: v.exported_g,
             eaten_g: v.eaten_g,
+            absorbed_g: 0.0,
             respired_g: v.respired_g,
             shell_mol: v.shell_mol,
             nori_g: v.nori_g,
@@ -655,7 +682,8 @@ impl EcologyState {
         let t = s.species.traits();
         let dt = day.dt_days;
         let mut healthy = s.healthy_tissue_g();
-        let mut tissue = s.condition * healthy + eaten_g * t.absorbed;
+        let absorbed = eaten_g * s.absorbed();
+        let mut tissue = s.condition * healthy + absorbed;
 
         // A hungry snail lives slower
         let thrift = 0.4 + 0.6 * ((s.condition - STARVED) / (1.0 - STARVED)).clamp(0.0, 1.0);
@@ -694,6 +722,7 @@ impl EcologyState {
         }
         s.condition = tissue / healthy;
         self.life.eaten_g += eaten_g as f64;
+        self.life.absorbed_g += absorbed as f64;
         self.life.respired_g += burnt as f64;
     }
 
@@ -949,6 +978,7 @@ impl EcologyState {
             .sum::<f32>()
             + self.detritus_g_m2[i]
             + self.film_in_reach(i)
+            + self.hair_g_m2[i] * detritus_per_g(&self.detritus_params)
     }
 
     /// Put in a fresh piece of nori once a day and take out what is left of the last one.

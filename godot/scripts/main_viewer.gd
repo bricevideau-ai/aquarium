@@ -95,6 +95,9 @@ var _plant_instance := MeshInstance3D.new()
 var _plant_mat: ShaderMaterial
 var _plant_sway := PlantSway.new()
 var _plant_revision: int = 0
+var _hair := MultiMeshInstance3D.new()
+var _hair_mat := ShaderMaterial.new()
+var _hair_revision: int = 0
 var _light: ReefLight
 var _fog: FogVolume
 var _frame: TankFrame
@@ -423,6 +426,14 @@ func _setup_materials() -> void:
 	# It bends away from the mesh's own bounds
 	_plant_instance.custom_aabb = TankFrame.ROOM
 	$TankRoot.add_child(_plant_instance)
+	_hair_mat.shader = load("res://shaders/hair_algae.gdshader")
+	# Before the water surface and the panes in front of it
+	_hair_mat.render_priority = -1
+	_hair.name = "HairAlgae"
+	_hair.material_override = _hair_mat
+	_hair.custom_aabb = TankFrame.ROOM
+	_hair.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	$TankRoot.add_child(_hair)
 
 func _setup_particles_multimesh() -> void:
 	var mm := MultiMesh.new()
@@ -541,7 +552,7 @@ func _setup_rocks() -> void:
 	_ui.add_card(_rock_tool.card())
 	_ui.add_bar(_rock_tool.bar())
 	_rock_tool.shown.connect(func(on):
-		for view: Node3D in [_snails, trochus_multimesh, cerith_multimesh, _animals, _corals, _mats, _plant_instance]:
+		for view: Node3D in [_snails, trochus_multimesh, cerith_multimesh, _animals, _corals, _mats, _plant_instance, _hair]:
 			view.visible = not on
 		if _tank_ready:
 			if on and _ui.overlay_opt.selected != 0:
@@ -957,6 +968,12 @@ func _refresh_meshes() -> void:
 func _build_surface() -> void:
 	surface_mesh_instance.mesh = controller.build_surface_mesh(
 		_ui.overlay_opt.selected, _ui.back_glass_toggle.button_pressed, _ui.bed_opt.selected != 0)
+	_hair.visible = _ui.overlay_opt.selected == 0
+	var glass: bool = _ui.back_glass_toggle.button_pressed
+	var rev := controller.hair_algae_revision() * 2 + int(glass)
+	if rev != _hair_revision:
+		_hair_revision = rev
+		_hair.multimesh = controller.build_hair_algae(glass)
 
 func _update_legend() -> void:
 	var legend := OverlayLegend.pick(_ui.overlay_opt.selected, _ui.bed_opt.selected,

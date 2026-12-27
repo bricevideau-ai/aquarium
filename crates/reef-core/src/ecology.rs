@@ -138,6 +138,8 @@ pub struct EcologyTelemetry {
     pub silicate_umol_l: f32,
     pub diatom_cover_pct: f32,
     pub turf_cover_pct: f32,
+    /// Hair algae on rock and sand (`g/m^2` dry).
+    pub hair_algae_g_m2: f32,
     pub cyano_cover_pct: f32,
     pub mean_pods_density: f32,
     pub mean_infauna_density: f32,
@@ -174,6 +176,9 @@ pub struct EcologyState {
     pub algae_cover: Vec<f32>,
     /// Cached sum of lower algae cover (`Diatom + Turf + Cyano`, `0..1`).
     pub algae_total: Vec<f32>,
+    /// Hair algae (`g/m^2` dry) per patch, see [`crate::hair_algae`]. Saved on its own.
+    #[serde(skip)]
+    pub hair_g_m2: Vec<f32>,
     /// Optical shading index on underlying CCA (`0.20 * Diatom + 0.85 * Turf + 0.85 * Cyano`).
     /// Thin translucent diatom films barely shade CCA, whereas thick turf & cyano mats smother it.
     pub cca_shade_index: Vec<f32>,
@@ -209,6 +214,18 @@ pub struct EcologyState {
     pub(crate) next_snail_id: u32,
 }
 
+/// Hair algae thicker than this (`g/m^2`, some 1.5 cm high) can be eaten from beside the pit they grow
+/// in. Assumed.
+const OUT_OF_PITS_G_M2: f32 = 5.0;
+/// Silicate that comes with a dry gram of food (umol).
+const FOOD_SILICATE_UMOL_PER_G: f32 = 34.0;
+
+/// Open water in the tank (L).
+pub(crate) fn water_l(baked: &BakedAquascape, flow: &FlowFieldCache) -> f32 {
+    let open: f32 = flow.bulk_fluid_frac.iter().sum();
+    (open * baked.bulk_dims.dx.powi(3) * 1e3).max(1e-3)
+}
+
 impl EcologyState {
     /// The rocks were moved: what grows on them goes along, snails keep their footing. `fresh`: the
     /// state of a new tank with this rock.
@@ -219,6 +236,7 @@ impl EcologyState {
             (&mut self.algae_total, &fresh.algae_total),
             (&mut self.cca_shade_index, &fresh.cca_shade_index),
             (&mut self.pods_density, &fresh.pods_density),
+            (&mut self.hair_g_m2, &fresh.hair_g_m2),
             (&mut self.life.film_g_m2, &fresh.life.film_g_m2),
         ] {
             *now = moves.carry(now, new);
@@ -335,6 +353,7 @@ impl EcologyState {
             detritus_g_m2,
             algae_cover,
             algae_total,
+            hair_g_m2: vec![0.0_f32; n],
             cca_shade_index: vec![0.0_f32; n],
             pods_density,
             infauna_density,
@@ -367,12 +386,12 @@ impl EcologyState {
     }
 
     /// Add an interactive feeding pinch (`grams` dry food) directly into the suspended organic pool.
-    pub fn add_feed_pinch(&mut self, grams: f32) {
+    pub fn add_feed_pinch(&mut self, grams: f32, water_l: f32) {
         let g = grams.clamp(0.0, 5.0);
         self.suspended_detritus_g += self.sink_pieces(g, self.next_snail_id ^ g.to_bits());
         self.cumulative_feed_g += g as f64;
-        // Trace marine food silicate contribution (~0.4 umol/L per gram in 76L)
-        self.silicate_umol_l = (self.silicate_umol_l + g * 0.45).min(40.0);
+        self.silicate_umol_l =
+            (self.silicate_umol_l + g * FOOD_SILICATE_UMOL_PER_G / water_l).min(40.0);
     }
 
     /// Put grown snails of a species in, or take the last ones out, until there are `target`.
@@ -456,7 +475,8 @@ impl EcologyState {
         let [d, t, c] =
             [ALGAE_DIATOM, ALGAE_TURF, ALGAE_CYANO].map(|a| self.algae_cover[a * n + i]);
         self.algae_total[i] = (d + t + c).min(1.0);
-        self.cca_shade_index[i] = (0.20 * d + 0.85 * (t + c)).clamp(0.0, 1.0);
+        let hair = 1.0 - self.light_under_hair(i);
+        self.cca_shade_index[i] = (0.20 * d + 0.85 * (t + c + hair)).clamp(0.0, 1.0);
     }
 
     /// Take the algal films off patch `i` and return what they held (`mol`).
@@ -470,13 +490,15 @@ impl EcologyState {
             g += (std::mem::take(&mut self.algae_cover[a * self.n_patches + i]) * g_m2 * area)
                 as f64;
         }
+        let mut held = self.take_hair(i, 1.0, area);
         self.refresh_cover_sums(i);
         // Films are built with 70% of the detritus N and P content
-        Cnp {
+        held.add(Cnp {
             c: g * mol.mol_c_per_g as f64,
             n: g * 0.7 * mol.mol_n_per_g as f64,
             p: g * 0.7 * mol.mol_p_per_g as f64,
-        }
+        });
+        held
     }
 
     #[inline]
@@ -539,13 +561,15 @@ impl EcologyState {
 
         // 1. Seed direct food concentrations on walkable exposed surfaces
         for i in 0..n {
+            // A thick stand of hair algae smells like a full cover of turf
+            let hair = (self.hair_g_m2[i] / ALGAE_G_M2[ALGAE_TURF]).min(1.0);
             let mat = PatchMaterial::from_u8(patches.material[i]);
             let t_ok = self.trochus_walkable[i] && Self::is_trochus_material_allowed(mat, policy);
             let c_ok = self.cerith_walkable[i] && mat == PatchMaterial::SandTop;
 
             if t_ok {
                 let d = self.algae_cover[ALGAE_DIATOM * n + i];
-                let t = self.algae_cover[ALGAE_TURF * n + i];
+                let t = self.algae_cover[ALGAE_TURF * n + i] + hair;
                 let c = self.algae_cover[ALGAE_CYANO * n + i];
                 // Trochus love grazing biofilms off rocks & glass; they cross sand mainly as a bridge
                 let substrate_w = if mat == PatchMaterial::SandTop {
@@ -581,7 +605,7 @@ impl EcologyState {
                 let d = self.algae_cover[ALGAE_DIATOM * n + i];
                 let c = self.algae_cover[ALGAE_CYANO * n + i];
                 let det = (self.detritus_g_m2[i] * 0.55).min(1.8);
-                self.cerith_scent[i] = d * 2.4 + c * 1.25 + det;
+                self.cerith_scent[i] = d * 2.4 + hair * 1.5 + c * 1.25 + det;
             } else {
                 self.cerith_scent[i] = 0.0;
             }
@@ -916,7 +940,9 @@ impl EcologyState {
             self.suspended_detritus_g += feed_g + crumbs;
             self.cumulative_feed_g += feed_g as f64;
             // Trace food silicate replenishment
-            self.silicate_umol_l = (self.silicate_umol_l + feed_g * 0.45).min(40.0);
+            self.silicate_umol_l = (self.silicate_umol_l
+                + feed_g * FOOD_SILICATE_UMOL_PER_G / water_l(baked, flow))
+            .min(40.0);
         }
 
         // Compute shear-weighted settling capacities across upward-facing patches
@@ -1092,10 +1118,25 @@ impl EcologyState {
                 self.algae_total[i] = 0.0;
                 self.pods_density[i] = 0.0;
                 self.life.film_g_m2[i] = 0.0;
+                self.hair_g_m2[i] = 0.0;
                 continue;
             }
 
-            let peak_par = light.peak_patch_par[i];
+            self.grow_hair(
+                i,
+                bidx,
+                area,
+                light.peak_patch_par[i] * light_mult,
+                [tan, din - tan, po4],
+                dt_days,
+                &mut Water {
+                    flux_mol: out_bulk_flux_mol,
+                    n_bulk,
+                    stoich: dp,
+                },
+            );
+            let under_hair = self.light_under_hair(i);
+            let peak_par = light.peak_patch_par[i] * under_hair;
             let red_band = light.peak_patch_band[4 * n + i];
             let blue_band = light.peak_patch_band[1 * n + i];
             let red_blue_ratio = red_band / (blue_band + 1.0);
@@ -1219,7 +1260,8 @@ impl EcologyState {
             self.algae_total[i] = sum_a.min(1.0);
             self.cca_shade_index[i] = (0.20 * next_algae[ALGAE_DIATOM * n + i]
                 + 0.85 * next_algae[ALGAE_TURF * n + i]
-                + 0.85 * next_algae[ALGAE_CYANO * n + i])
+                + 0.85 * next_algae[ALGAE_CYANO * n + i]
+                + 0.85 * (1.0 - under_hair))
                 .clamp(0.0, 1.0);
 
             // Couple lower algae photosynthesis & Redfield nutrient assimilation into bulk chemistry
@@ -1308,9 +1350,9 @@ impl EcologyState {
         }
         self.algae_cover = next_algae;
 
-        // Update dissolved reactive silicate (76 L net reef volume)
-        let si_drop_umol_l = (total_diatom_si_uptake_mol as f32 / 0.076) * 1e3; // mol / m^3 -> mmol/m^3 = umol/L
-                                                                                // Gentle slow baseline dissolution/recycling (~0.08 umol/L/day) so trace diatoms can still exist
+        // Update dissolved reactive silicate
+        let si_drop_umol_l = total_diatom_si_uptake_mol as f32 * 1e6 / water_l(baked, flow);
+        // Gentle slow baseline dissolution/recycling (~0.08 umol/L/day) so trace diatoms can still exist
         self.silicate_umol_l =
             (self.silicate_umol_l - si_drop_umol_l + 0.08 * dt_days).clamp(0.15, 40.0);
 
@@ -1366,6 +1408,7 @@ impl EcologyState {
             let sub_dt_days = dt_days / visit_count as f32;
 
             let appetite_g = self.snails[s_idx].appetite_g(dt_days);
+            let absorbed = self.snails[s_idx].absorbed();
             let mut total_eaten_g = 0.0_f32;
             for step_k in 0..visit_count {
                 let hiding = species == SnailSpecies::Stomatella && self.daylight;
@@ -1460,7 +1503,7 @@ impl EcologyState {
                             self.life.nori_g -= bite;
                             wants_g -= bite;
                             total_eaten_g += bite;
-                            self.detritus_g_m2[p] += bite * (1.0 - traits.absorbed) / area;
+                            self.detritus_g_m2[p] += bite * (1.0 - absorbed) / area;
                         }
                     }
                 }
@@ -1470,7 +1513,7 @@ impl EcologyState {
                     if meal > 0.0 {
                         wants_g -= meal;
                         total_eaten_g += meal;
-                        self.detritus_g_m2[p] += meal * (1.0 - traits.absorbed) / area;
+                        self.detritus_g_m2[p] += meal * (1.0 - absorbed) / area;
                     }
                 }
 
@@ -1482,7 +1525,10 @@ impl EcologyState {
                         break;
                     }
                     let nb_i = nb as usize;
-                    if self.is_patch_walkable_checked(species, nb_i, baked, glass_policy) {
+                    // Hair algae stand out of the pits that are too narrow for it
+                    if self.is_patch_walkable_checked(species, nb_i, baked, glass_policy)
+                        || self.hair_g_m2[nb_i] > OUT_OF_PITS_G_M2
+                    {
                         graze_targets[n_targets] = nb_i;
                         n_targets += 1;
                     }
@@ -1494,17 +1540,25 @@ impl EcologyState {
                     traits.graze_m2_per_day * (0.35 + 0.65 * health) * scale * scale * sub_dt_days;
                 let clear_per_patch = max_clear_m2 / n_targets as f32;
 
+                let hair_food = crate::hair_algae::detritus_per_g(&dp);
                 // What it could take off each patch: share of the diatoms, turf, cyano, detritus, film
-                let mut bites = [[0.0_f32; 5]; 7];
+                // and hair algae
+                let mut bites = [[0.0_f32; 6]; 7];
                 let mut offered_g = 0.0_f32;
                 for (bite, &tp) in bites.iter_mut().zip(&graze_targets[..n_targets]) {
                     let tp_area = patches.area_m2[tp].max(1e-6);
                     let frac_cap = (clear_per_patch / tp_area).clamp(0.0, 0.92);
+                    let pit = tp != p
+                        && !self.is_patch_walkable_checked(species, tp, baked, glass_policy);
                     for (a, b) in bite.iter_mut().enumerate() {
+                        if pit && a != 5 {
+                            continue;
+                        }
                         *b = (frac_cap * traits.bite[a]).min(1.0);
                         let g_m2 = match a {
                             3 => self.detritus_g_m2[tp],
                             4 => self.film_in_reach(tp),
+                            5 => self.hair_g_m2[tp] * hair_food,
                             _ => self.algae_cover[a * n + tp] * ALGAE_G_M2[a],
                         };
                         offered_g += *b * g_m2 * tp_area;
@@ -1527,6 +1581,15 @@ impl EcologyState {
                     let gone = self.film_in_reach(tp) * bite[4] * share;
                     self.life.film_g_m2[tp] -= gone;
                     eaten_here_g += gone * tp_area;
+                    // Filaments are cut near the base: more comes off than it eats
+                    let cut = self.hair_g_m2[tp] * bite[5];
+                    let gone = cut * share.max(crate::hair_algae::CUT_LOOSE);
+                    self.hair_g_m2[tp] -= gone;
+                    let cell = patches.bulk_cell_idx[tp] as usize;
+                    let solid = Self::break_up_hair(cell, gone * tp_area, &mut water);
+                    let eaten = solid * (cut * share / gone.max(1e-12)).min(1.0);
+                    eaten_here_g += eaten;
+                    self.detritus_g_m2[tp] += (solid - eaten) / tp_area;
                     self.refresh_cover_sums(tp);
                     // Dim local scent immediately so the snail advances along the algae margin;
                     // it stays with the nori
@@ -1541,7 +1604,7 @@ impl EcologyState {
                     }
                 }
                 total_eaten_g += eaten_here_g;
-                self.detritus_g_m2[p] += eaten_here_g * (1.0 - traits.absorbed) / area;
+                self.detritus_g_m2[p] += eaten_here_g * (1.0 - absorbed) / area;
 
                 // Sand snails actively stir the upper sand column as they plow through coral rubble!
                 if species.on_sand() && !(species == SnailSpecies::Nassarius && settled) {
@@ -1701,6 +1764,7 @@ impl EcologyState {
         let mut turf_sum = 0.0_f64;
         let mut cyano_sum = 0.0_f64;
         let mut pod_sum = 0.0_f64;
+        let mut hair_sum = 0.0_f64;
 
         for i in 0..n {
             let mat = PatchMaterial::from_u8(baked.patches.material[i]);
@@ -1712,6 +1776,7 @@ impl EcologyState {
                 turf_sum += self.algae_cover[ALGAE_TURF * n + i] as f64 * a;
                 cyano_sum += self.algae_cover[ALGAE_CYANO * n + i] as f64 * a;
                 pod_sum += self.pods_density[i] as f64 * a;
+                hair_sum += self.hair_g_m2[i] as f64 * a;
             }
         }
         let ba = bio_area.max(1e-6);
@@ -1755,6 +1820,7 @@ impl EcologyState {
             silicate_umol_l: self.silicate_umol_l,
             diatom_cover_pct: (diat_sum / ba * 100.0) as f32,
             turf_cover_pct: (turf_sum / ba * 100.0) as f32,
+            hair_algae_g_m2: (hair_sum / ba) as f32,
             cyano_cover_pct: (cyano_sum / ba * 100.0) as f32,
             mean_pods_density: (pod_sum / ba) as f32,
             mean_infauna_density: if open_cols > 0 {

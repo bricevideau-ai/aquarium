@@ -17,6 +17,7 @@ mod coralvis;
 mod cucumbervis;
 mod fishvis;
 mod flowvis;
+mod hairvis;
 mod inhabitants;
 mod landscape;
 mod matvis;

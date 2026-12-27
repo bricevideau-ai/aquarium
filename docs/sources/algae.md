@@ -1,6 +1,6 @@
 # Algae: coralline crusts, films, turf and Sargassum
 
-Code: `reef-core/src/cca.rs` (coralline), `reef-kernels/src/ecology.rs` (diatoms, turf, cyanobacteria), `reef-core/src/snail_life.rs` (invisible film), `reef-core/src/macroalga.rs` and `reef-procgen/src/sargassum.rs` (Sargassum).
+Code: `reef-core/src/cca.rs` (coralline), `reef-core/src/hair_algae.rs` (hair algae), `reef-kernels/src/ecology.rs` (diatoms, turf, cyanobacteria), `reef-core/src/snail_life.rs` (invisible film), `reef-core/src/macroalga.rs` and `reef-procgen/src/sargassum.rs` (Sargassum).
 How to read the tables: [README](README.md#how-to-read-these-pages).
 
 ## Coralline crusts
@@ -31,16 +31,37 @@ The back glass can be scraped every so many days. The living part of what comes 
 
 ## Diatoms, turf and cyanobacteria
 
-Everything here is **assumed**; no source is recorded. The rules follow what aquarium keepers see: diatoms bloom while there is silicate, turf wants light and nutrients, cyanobacteria like still, dirty places and need no nitrate.
+Everything here is **assumed**, except how fast diatoms grow: cultures of mud-flat diatoms left outdoors divided 1.8 to 2.8 times a day in early summer ([Admiraal & Peletier 1980][admi], Table 1), and the model takes the lower end, 1.25 per day. The rules follow what aquarium keepers see: diatoms bloom while there is silicate, turf wants light and nutrients, cyanobacteria like still, dirty places and need no nitrate.
 
 | What | Diatoms | Turf | Cyanobacteria |
 | --- | --- | --- | --- |
-| Fastest growth (per day) | 0.58 | 0.46 | 0.52 |
+| Fastest growth (per day) | 1.25 | 0.46 | 0.52 |
 | Light at half speed (µmol/m²/s) | 28 | 70 | 18 |
 | Nitrogen at half speed (µmol/L) | 4 | 18 | none needed |
 | Phosphate at half speed (µmol/L) | 0.12 | 0.45 | 0.28 |
 | Special | silicate, half at 4.5 µmol/L | more red light helps | half speed at 0.0032 Pa of shear; waste helps |
 | Dry mass at full cover (g/m²) | 1.8 | 7.5 | 4.2 |
+
+## Hair algae
+
+Filaments that grow tall while the water is rich, on lit rock, sand and glass. The turf above only covers a surface; these have a mass per area, take carbon, nitrogen and phosphorus from the water, and give all of it back. They shade themselves and what is below them.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Growth over day and night, well fed, before they shade each other | about 33% per day | *Ulva* gained 3 to 43% per day in bays, more with nutrients ([Teichberg et al., table 2][teich]); *Ulva* and *Hypnea* up to 16% in Hawaii ([bloom-forming algae][hawaii]) | relatives; set to match the pictures below |
+| Production of a dense stand | at most about 15 g/m² dry a day | reef turf 5 to 20 g/m² a day ([Adey et al.][adey]) | measured on reefs |
+| Nitrogen at half speed | 12 µmol/L | *Ulva* 12.2 (all nitrogen), *Hypnea* 12.6 ([same Hawaiian study][hawaii]) | relatives |
+| Phosphate at half speed | 0.1 µmol/L | – | **assumed**: at 0.4 the filaments hardly grow in a young tank, against photographs of a real one |
+| Light at half speed | 100 µmol/m²/s | – | **assumed** |
+| Carbon to nitrogen to phosphorus | 550 : 30 : 1, and 34% carbon | 550 : 30 : 1 for seabed plants (Atkinson & Smith 1983) | measured; the carbon is assumed |
+| Nutrients the water can bring | 2e-5 m/s | reef rubble in a strong current 1.6e-5 to 1.1e-4 m/s ([quoted here][rubb]) | relative |
+| Burnt, dying, dying when starved | 4%, 2%, 4% per day | – | **assumed** |
+| Carbon of dead filaments | a fifth stays solid, a fifth dissolves, three fifths are burnt on the spot | *Ulva* kept dark at 20 °C for 720 days: about 25% solid, 3% dissolved, most of the rest burnt ([nsr 2025][ulva]) | solid part follows from its phosphorus; dissolved part **assumed** higher, because it is what is released on the way |
+| Spores that keep settling | as if 0.1 g/m² were always there | – | **assumed**, set with the pictures |
+| Cut loose by snails | at least half of the filaments on the ground they graze, eaten or not | seven snails and a hermit crab cleared the tank below in weeks, far more than they could eat | **assumed** |
+| Who eats them | snails and tangs as fast as turf, urchins too; ceriths, which leave turf, at 0.75 of the ground they pass (**assumed**) | in the tank below, snails and hermit crabs "made quick work of it" | seen once; no hermit crabs in the model yet |
+
+The pictures are of one real Jaubert tank about 0.89 m high, started with a few live rocks on 12 September 2012: brown film on day 7, single threads of about 1 cm on day 12, a stand of about 3 cm on day 13, and thick fur of several centimetres on every lit shelf and on the sand on day 24. Heights are read off the pictures by eye.
 
 ## Invisible film
 
@@ -98,6 +119,7 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 - Read in December 2026: [Chisholm 2000][chis00], Limnol. Oceanogr. 45, 1476–1484, doi 10.4319/lo.2000.45.7.1476; [Chisholm 2003][chis03], Limnol. Oceanogr. 48, 1376–1387; [Schaffelke & Klumpp 1998a][sk], Mar. Ecol. Prog. Ser. 164, 199–211; [Haas et al. 2013][haas], PeerJ 1, e108; [Florabase][flora]; [Loffler 2019][loff], thesis, James Cook University, doi 10.25903/5d942f23045ff
 - Read in December 2026 for the crusts: [Briggs & Carpenter 2019][briggs], Sci. Rep. 9; [Johnson & Carpenter 2018][john]; [Comeau et al. 2013][com], PLoS ONE
 - Abstract: [Nguyen et al. 2020][nguy], J. Appl. Phycol. 32, 2583–2597; Schaffelke & Klumpp 1998b, [Mar. Ecol. Prog. Ser. 170, 95–105](https://int-res.com/abstracts/meps/v170/p95-105); [Kendrick & Walker 1995][kw], J. Exp. Mar. Biol. Ecol. 192, 273–288; [Boller & Carrington 2006][bol], J. Exp. Biol. 209, 1894–1903
+- Tables or text read by a page reader in December 2026: [*Ulva* in bays][teich], [Hawaiian bloom algae][hawaii], [algal turf scrubbers][adey]. Not opened: Atkinson & Smith 1983, Limnol. Oceanogr. 28, 568–574
 - Not reread: [Ito 2023][ito], Kagoshima University
 
 [chis00]: https://biomar.fciencias.unam.mx/Sobretiros/Informacion%20algas/Algas/alfabetico/c/Calcification%20by%20crustose%20coralline.......Limn.%20_%20Ocean.%202000.pdf
@@ -112,8 +134,14 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 [loff]: https://researchonline.jcu.edu.au/60508/1/JCU_60508_loffler_2019_thesis.pdf
 [kw]: https://research-repository.uwa.edu.au/en/publications/dispersal-of-propagules-of-sargassum-spp-sargassaceae-phaeophyta-/
 [bol]: https://core.ac.uk/download/212937992.pdf
+[teich]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3627300/table/tbl2
+[hawaii]: https://seaweedecologylab.ucsd.edu/wp-content/uploads/sites/439/2010/09/Responses-of-bloom-forming-and-non-bloom-forming-macroalgae-to-nutrient-enrichment-in-Hawaii-USA.pdf
+[adey]: https://enst.umd.edu/sites/enst.umd.edu/files/files/documents/Research%26Extension/Algal-Turf-Scrubbing-Article.pdf
+[rubb]: https://int-res.com/articles/meps_oa/m386p071.pdf
 [ito]: https://ir.kagoshima-u.ac.jp/record/16505
 [briggs]: https://doi.org/10.1038/s41598-019-40620-8
 [john]: https://pmc.ncbi.nlm.nih.gov/articles/PMC6083234
 [com]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3574344
 [nguy]: https://doi.org/10.1007/s10811-019-02019-w
+[admi]: https://www.int-res.com/articles/meps/2/m002p035.pdf
+[ulva]: https://academic.oup.com/nsr/article/12/8/nwaf273/8193708

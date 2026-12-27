@@ -364,7 +364,8 @@ impl ReefWorld {
 
     /// Drop an immediate pinch of reef food (`g`) into the suspended organic pool.
     pub fn feed_pinch(&mut self, grams: f32) {
-        self.ecology.add_feed_pinch(grams);
+        let water_l = crate::ecology::water_l(&self.baked, &self.flow);
+        self.ecology.add_feed_pinch(grams, water_l);
         self.ecology.refresh_morsel_scent(&self.baked);
     }
 

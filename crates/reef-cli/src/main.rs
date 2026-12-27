@@ -398,12 +398,13 @@ fn run_simulation(
             w.cca.mean_health * 100.0,
         );
         println!(
-            "  Phase 3 Ecology: Feed={:.2} g/d | Detritus={:.2} g/m2 | Si={:.1} uM | Diatom={:.1}% Turf={:.1}% Cyano={:.1}% | Pods={:.2} Infauna={:.2} (Db={:.2}e-9) | Snails={}T+{}C+{}S+{}D+{}N",
+            "  Phase 3 Ecology: Feed={:.2} g/d | Detritus={:.2} g/m2 | Si={:.1} uM | Diatom={:.1}% Turf={:.1}% Hair={:.1} g/m2 Cyano={:.1}% | Pods={:.2} Infauna={:.2} (Db={:.2}e-9) | Snails={}T+{}C+{}S+{}D+{}N",
             w.ecology.daily_feed_grams,
             w.ecology.mean_detritus_g_m2,
             w.ecology.silicate_umol_l,
             w.ecology.diatom_cover_pct,
             w.ecology.turf_cover_pct,
+            w.ecology.hair_algae_g_m2,
             w.ecology.cyano_cover_pct,
             w.ecology.mean_pods_density,
             w.ecology.mean_infauna_density,
@@ -621,6 +622,10 @@ fn telemetry_columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     add("diatom_pct", format!("{:.2}", w.ecology.diatom_cover_pct));
     add("turf_pct", format!("{:.2}", w.ecology.turf_cover_pct));
     add("cyano_pct", format!("{:.2}", w.ecology.cyano_cover_pct));
+    add(
+        "hair_algae_g_m2",
+        format!("{:.3}", w.ecology.hair_algae_g_m2),
+    );
     add(
         "pods_density",
         format!("{:.3}", w.ecology.mean_pods_density),

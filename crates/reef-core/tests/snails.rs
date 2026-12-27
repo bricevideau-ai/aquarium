@@ -45,6 +45,7 @@ fn lay_table(w: &mut ReefWorld, film: f32, detritus: f32) {
         // Nothing but what the test puts there
         w.ecology.life.film_g_m2[i] = 0.0;
     }
+    w.ecology.hair_g_m2.fill(0.0);
     w.ecology.suspended_detritus_g = 0.0;
 }
 
@@ -106,8 +107,7 @@ fn what_snails_are_made_of_is_all_accounted_for() {
     keep(&mut w, 40, 0.10, 1.0);
     let life = &w.ecology.life;
     // Absorbed food and stocked animals are either still there, respired, or fell apart
-    let absorbed = 0.5 * life.eaten_g;
-    let left = life.imported_g + absorbed - life.respired_g - w.ecology.snail_tissue_g();
+    let left = life.imported_g + life.absorbed_g - life.respired_g - w.ecology.snail_tissue_g();
     assert!(life.eaten_g > 0.3, "ate only {} g", life.eaten_g);
     assert!(
         left > -1e-4,
