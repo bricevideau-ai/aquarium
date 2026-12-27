@@ -27,7 +27,8 @@ impl Default for TankDimensions {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct JaubertBedConfig {
-    /// Plenum void height in meters (default 0.02 m = 2 cm).
+    /// Plenum void height in meters (default 0.02 m = 2 cm). Below 5 mm there is no plenum and the sand
+    /// lies on the bottom ([`Self::has_plenum`]).
     pub plenum_height_m: f32,
     /// Mean coarse aragonite sand bed thickness above plenum in meters (default 0.09 m = 9 cm).
     pub sand_mean_depth_m: f32,
@@ -47,6 +48,11 @@ pub struct JaubertBedConfig {
 }
 
 impl JaubertBedConfig {
+    /// Whether there is water below the sand.
+    pub fn has_plenum(&self) -> bool {
+        self.plenum_height_m >= 0.005
+    }
+
     /// Height above the plenum from which rock is meshed: what lies deeper is well under the sand (m).
     pub fn buried_m(&self) -> f32 {
         0.05_f32.min(0.6 * self.sand_mean_depth_m)

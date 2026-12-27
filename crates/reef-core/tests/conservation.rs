@@ -157,6 +157,24 @@ fn nothing_gets_into_rock_that_stands_on_the_plenum() {
     assert!((magnesium(&w) / before - 1.0).abs() < 1e-3);
 }
 
+/// Without a plenum the sand lies on the bottom: no water passes below it, and magnesium stays put.
+#[test]
+fn a_tank_without_a_plenum_keeps_its_solutes() {
+    let mut config = TankConfig::default();
+    config.bed.plenum_height_m = 0.0;
+    let mut w = fast_world_of(config);
+    let cols = w.sand_chem.dims.columns();
+    assert!(w.darcy.q_up[..cols].iter().all(|&q| q == 0.0));
+    assert!(w.darcy.q_x[..cols].iter().all(|&q| q == 0.0));
+    let magnesium = |w: &ReefWorld| {
+        w.bulk_chem.total_mol(&w.flow, SP_MG) + w.sand_chem.total_mol(&w.config.bed, SP_MG)
+    };
+    let before = magnesium(&w);
+    let t = w.step_days(1.0);
+    assert!((magnesium(&w) / before - 1.0).abs() < 1e-3);
+    assert!(t.chem.plenum_o2_mg_l < t.chem.o2_mg_l);
+}
+
 /// Sand slides into the hole of a buried rock that is taken out, and none is lost.
 #[test]
 fn sand_fills_the_hole_of_a_buried_rock() {

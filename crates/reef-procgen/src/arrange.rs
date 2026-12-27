@@ -247,15 +247,19 @@ impl Arrangement {
         all
     }
 
-    /// Whether the sand is in, and how deep it is or will be (m).
-    pub fn sand(&self) -> (bool, f32) {
-        (self.poured, self.bed.sand_mean_depth_m)
+    /// Whether the sand is in, and the bed that it makes or will make.
+    pub fn bed(&self) -> (bool, &JaubertBedConfig) {
+        (self.poured, &self.bed)
     }
 
-    /// Pour the sand around the rocks, `depth_m` deep, or take it out again.
-    pub fn pour(&mut self, poured: bool, depth_m: f32) {
+    /// Pour the sand of `bed` around the rocks, or take it out again. If the plenum is of another height
+    /// than before, the rocks go up or down with it.
+    pub fn lay_bed(&mut self, poured: bool, bed: JaubertBedConfig) {
+        let all: Vec<usize> = (0..self.pieces.len()).collect();
+        let up = bed.plenum_height_m - self.bed.plenum_height_m;
+        self.shift(&all, [0.0, up, 0.0]);
         self.poured = poured;
-        self.bed.sand_mean_depth_m = depth_m;
+        self.bed = bed;
         self.sand = AquascapeField::from_config(self.tank, self.bed.clone(), &self.config);
     }
 
@@ -869,7 +873,11 @@ mod tests {
         all.remove(small);
 
         // The sand goes around it, and the next rock on top of the sand
-        all.pour(true, 0.08);
+        let deep = JaubertBedConfig {
+            sand_mean_depth_m: 0.08,
+            ..bed.clone()
+        };
+        all.lay_bed(true, deep);
         let k = all.index(id).unwrap();
         assert!((all.bounds(k).0[1] - bed.plenum_height_m).abs() < 0.004);
         let next = all.add(RockArchetype::Boulder, 7);

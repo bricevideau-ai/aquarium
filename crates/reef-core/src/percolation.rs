@@ -90,18 +90,21 @@ pub fn kozeny_carman_permeability(grain_diameter_mm: f32, porosity: f32) -> f32 
 /// Layers of sand above the plenum.
 const SAND_LAYERS: u32 = 18;
 
-/// Cells of the bed that rock fills, plenum included (never rock): stones that were laid before the
-/// sand was poured around them, and the footings of those that lie in it.
+/// Cells of the bed that rock fills: stones that were laid before the sand was poured around them,
+/// and the footings of those that lie in it. The plenum counts as filled where a tank has none.
 pub(crate) fn rock_cells(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<bool> {
     let cols = baked.rock_in_bed_2d.len();
     let dy = bed.sand_mean_depth_m / SAND_LAYERS as f32;
     let filled = |i: usize| {
         let (k, col) = (i / cols, i % cols);
+        if k == 0 {
+            return !bed.has_plenum();
+        }
         let [lo, hi] = baked.rock_in_bed_2d[col];
         let y = bed.plenum_height_m + (k as f32 - 0.5) * dy;
         let top = k == SAND_LAYERS as usize;
         // The top layer is rock where the water does not reach the sand
-        k > 0 && lo <= y && (y <= hi || top) && (!top || baked.sand_open_fraction[col] <= 0.05)
+        lo <= y && (y <= hi || top) && (!top || baked.sand_open_fraction[col] <= 0.05)
     };
     (0..cols * (SAND_LAYERS as usize + 1)).map(filled).collect()
 }
@@ -277,7 +280,10 @@ pub(crate) fn solve_darcy_flow(
     let rock = rock_cells(baked, bed);
     for i in (0..n_total).filter(|&i| rock[i]) {
         let (ix, iz) = (i % nx, i / nx % nz);
-        (g_x[i], g_z[i], g_up[i], g_up[i - nx * nz]) = (0.0, 0.0, 0.0, 0.0);
+        (g_x[i], g_z[i], g_up[i]) = (0.0, 0.0, 0.0);
+        if i >= nx * nz {
+            g_up[i - nx * nz] = 0.0;
+        }
         if ix > 0 {
             g_x[i - 1] = 0.0;
         }
@@ -934,7 +940,8 @@ impl SandBedChemState {
         }
     }
 
-    /// Summary diagnostics for the plenum (`layer 0`) and mid/deep sand bed.
+    /// Mean oxygen, pH and nitrate in the plenum, or at the bottom of the sand without one, and the highest
+    /// and the mean sulfide of the bed.
     pub fn summary_stats(&self) -> (f32, f32, f32, f32, f32) {
         let n_cols = self.dims.columns();
         let n_sand = self.dims.len();
@@ -944,11 +951,17 @@ impl SandBedChemState {
         let mut max_h2s = 0.0_f32;
         let mut mean_h2s = 0.0_f64;
 
-        for col in 0..n_cols {
-            plenum_o2 += self.conc[SP_O2 * n_sand + col] as f64;
-            plenum_ph += self.ph[col] as f64;
-            plenum_no3 += self.conc[SP_NO3 * n_sand + col] as f64;
+        let deepest: Vec<usize> = (0..n_sand.div_ceil(n_cols.max(1)))
+            .map(|k| k * n_cols..(k + 1) * n_cols)
+            .map(|layer| layer.filter(|&i| !self.rock[i]).collect::<Vec<_>>())
+            .find(|cells| !cells.is_empty())
+            .unwrap_or_default();
+        for &i in &deepest {
+            plenum_o2 += self.conc[SP_O2 * n_sand + i] as f64;
+            plenum_ph += self.ph[i] as f64;
+            plenum_no3 += self.conc[SP_NO3 * n_sand + i] as f64;
         }
+        let n_cols = deepest.len();
         for i in 0..n_sand {
             let h = self.conc[SP_H2S * n_sand + i];
             mean_h2s += h as f64;

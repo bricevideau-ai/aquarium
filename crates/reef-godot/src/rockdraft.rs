@@ -16,7 +16,7 @@ use reef_core::worker::Job;
 use reef_core::{ReefWorld, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE};
 use reef_kernels::PatchMaterial;
 use reef_procgen::arrange::{rock_mesh, Arrangement, Fault};
-use reef_procgen::{AquascapeField, RockArchetype, RockPiece};
+use reef_procgen::{AquascapeField, JaubertBedConfig, RockArchetype, RockPiece};
 
 use crate::ReefController;
 
@@ -41,8 +41,8 @@ pub struct Draft {
     rocks: Option<Arrangement>,
     /// Corals that come with new rocks.
     riders: Vec<Rider>,
-    /// Rocks before each step, for going back, and whether the sand was in and how deep.
-    steps: Vec<(Vec<RockPiece>, Vec<Rider>, (bool, f32))>,
+    /// Rocks before each step, for going back, and whether the sand was in and which.
+    steps: Vec<(Vec<RockPiece>, Vec<Rider>, (bool, JaubertBedConfig))>,
     /// For a tank that is built up from its plenum, not for the one that is running.
     from_empty: bool,
     /// Rock held by the mouse and those that lie on it.
@@ -58,10 +58,10 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// How deep the sand of a tank that is built up from its plenum is (m).
-    pub fn poured(&self) -> Option<f32> {
+    /// The bed of a tank that is built up from its bottom.
+    pub fn bed(&self) -> Option<JaubertBedConfig> {
         let rocks = self.rocks.as_ref().filter(|_| self.from_empty)?;
-        Some(rocks.sand().1)
+        Some(rocks.bed().1.clone())
     }
 
     /// The rocks and the corals that come with them, for a tank; the draft is done.
@@ -79,7 +79,8 @@ impl Draft {
             if self.steps.len() == STEPS {
                 self.steps.remove(0);
             }
-            let step = (a.pieces.clone(), self.riders.clone(), a.sand());
+            let (poured, bed) = a.bed();
+            let step = (a.pieces.clone(), self.riders.clone(), (poured, bed.clone()));
             self.steps.push(step);
         }
     }
@@ -158,7 +159,7 @@ impl ReefController {
         self.draft = Draft {
             rocks: Some(Arrangement::empty(
                 c.dimensions,
-                c.bed.clone(),
+                JaubertBedConfig::default(),
                 &c.aquascape,
             )),
             open_sand: 1.0,
@@ -168,11 +169,36 @@ impl ReefController {
         };
     }
 
-    /// Pour the sand around the rocks of a new tank, `depth_cm` deep. Rocks put in later lie on it.
+    /// Give a new tank a plenum, or take it out. The rocks laid so far stay on the bottom.
     #[func]
-    fn draft_pour(&mut self, depth_cm: f32) {
-        self.draft
-            .step(|a| a.pour(true, depth_cm.clamp(5.0, 15.0) * 0.01));
+    fn draft_plenum(&mut self, on: bool) {
+        self.draft.step(|a| {
+            let (poured, bed) = a.bed();
+            let plenum_height_m = if on {
+                JaubertBedConfig::default().plenum_height_m
+            } else {
+                0.0
+            };
+            let bed = JaubertBedConfig {
+                plenum_height_m,
+                ..bed.clone()
+            };
+            a.lay_bed(poured, bed);
+        });
+    }
+
+    /// Pour sand of `grain_mm` around the rocks of a new tank, `depth_cm` deep. Rocks put in later lie
+    /// on it.
+    #[func]
+    fn draft_pour(&mut self, depth_cm: f32, grain_mm: f32) {
+        self.draft.step(|a| {
+            let bed = JaubertBedConfig {
+                sand_mean_depth_m: depth_cm.clamp(2.0, 15.0) * 0.01,
+                grain_diameter_mm: grain_mm.clamp(0.2, 6.0),
+                ..a.bed().1.clone()
+            };
+            a.lay_bed(true, bed);
+        });
     }
 
     /// Draw the draft instead of the rock in the tank, once the surface mesh is built again.
@@ -444,9 +470,9 @@ impl ReefController {
 
     #[func]
     fn draft_undo(&mut self) {
-        if let Some((pieces, riders, (poured, depth_m))) = self.draft.steps.pop() {
+        if let Some((pieces, riders, (poured, bed))) = self.draft.steps.pop() {
             if let Some(a) = &mut self.draft.rocks {
-                a.pour(poured, depth_m);
+                a.lay_bed(poured, bed);
                 a.restore(pieces);
             }
             self.draft.riders = riders;
@@ -457,7 +483,8 @@ impl ReefController {
     /// Check on a helper thread how the rocks lie, once they are let go, and press loose ones into their
     /// bed. Call every frame. `changed`: there is something new; `checking`; `open_sand` (0-1);
     /// `faults`: how many rocks lie badly; `steps` that can be undone; `rocks`: how many there are;
-    /// `poured`: the sand is in, `sand_top` (m) high above the bottom of the tank.
+    /// `poured`: the sand is in, up to `sand_top` (m) above the bottom of the
+    /// tank; `plenum`: how high that is (m), 0 without one.
     #[func]
     fn draft_check(&mut self, let_go: bool) -> VarDictionary {
         let draft = &mut self.draft;
@@ -488,11 +515,12 @@ impl ReefController {
         d.set("open_sand", draft.open_sand);
         d.set("faults", draft.faults.len() as i64);
         d.set("steps", draft.steps.len() as i64);
-        if let (Some(a), Some(w)) = (&draft.rocks, &self.sim.view) {
-            let (poured, depth_m) = a.sand();
+        if let Some(a) = &draft.rocks {
+            let (poured, bed) = a.bed();
             d.set("rocks", a.pieces.len() as i64);
             d.set("poured", poured);
-            d.set("sand_top", w.config.bed.plenum_height_m + depth_m);
+            d.set("plenum", bed.plenum_height_m);
+            d.set("sand_top", bed.plenum_height_m + bed.sand_mean_depth_m);
         }
         d
     }

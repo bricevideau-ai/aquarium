@@ -52,9 +52,12 @@ var _fault_mat := _overlay(UiKit.BAD, 0.15)
 # Panels
 var _start_btn := UiKit.main_button("Move and add rocks", begin)
 var _build_btn := UiKit.button("Build a tank step by step", begin_empty,
-	"Start with an empty tank and its plenum. Lay the first rocks on the plenum if you like,\npour the sand around them, then put more rocks on the sand.")
+	"Start with an empty tank, with or without a plenum. Lay the first rocks on the bottom if you like,\npour the sand around them, then put more rocks on the sand.")
 var _pour_box := VBoxContainer.new()
 var _pour_btn := UiKit.main_button("Pour the sand", _pour)
+var _plenum_toggle := UiKit.check("Plenum", true,
+	"Water below the sand, held open by a screen, as in a Jaubert tank.\nWithout one the sand lies on the bottom, as in a deep sand bed.")
+var _grain_spin := UiKit.number(6.0, 0.1, "mm")
 var _depth_spin := UiKit.number(15.0, 0.5, "cm")
 var _plenum := MeshInstance3D.new()
 var _sand := MeshInstance3D.new()
@@ -127,10 +130,18 @@ func page() -> VBoxContainer:
 	_start_btn.tooltip_text = "Rearrange the rocks of this tank. Water, sand, corals and animals stay."
 	column.add_child(_start_btn)
 	column.add_child(_build_btn)
-	_depth_spin.min_value = 5.0
+	_depth_spin.min_value = 2.0
+	_grain_spin.min_value = 0.2
+	_grain_spin.value = 3.5
+	_plenum_toggle.toggled.connect(func(on):
+		_controller.draft_plenum(on)
+		_refresh())
 	_depth_spin.value = 9.0
-	_pour_box.add_child(UiKit.note("Rocks added now stand on the plenum, with the sand around them. Rocks added after the sand lie on it."))
+	_pour_box.add_child(UiKit.note("Rocks added now stand on the bottom, with the sand around them. Rocks added after the sand lie on it."))
+	_pour_box.add_child(_plenum_toggle)
 	_pour_box.add_child(UiKit.row(["Sand depth", _depth_spin], "Jaubert tanks usually have 8 to 12 cm"))
+	_pour_box.add_child(UiKit.row(["Grain size", _grain_spin],
+		"Coarse sand, 2 to 5 mm, lets water through and is for Jaubert tanks. A deep sand bed has fine sand, below 1 mm."))
 	_pour_box.add_child(_pour_btn)
 	_pour_box.visible = false
 	column.add_child(_pour_box)
@@ -237,7 +248,7 @@ func begin_empty() -> void:
 	_begin()
 
 func _pour() -> void:
-	_controller.draft_pour(_depth_spin.value)
+	_controller.draft_pour(_depth_spin.value, _grain_spin.value)
 	_refresh()
 
 func _begin() -> void:
@@ -319,7 +330,7 @@ func _show_draft(on: bool) -> void:
 	if on == _on_screen:
 		return
 	_on_screen = on
-	_plenum.visible = on and from_empty
+	_plenum.visible = false
 	_sand.visible = false
 	emptied.emit(on and from_empty)
 	_controller.draft_show(on)
@@ -345,7 +356,8 @@ func work() -> void:
 	var poured: bool = state["poured"]
 	if from_empty:
 		_pour_box.visible = not poured
-		_show_bed(state["sand_top"], poured)
+		_plenum_toggle.set_pressed_no_signal(state["plenum"] > 0.0)
+		_show_bed(state["plenum"], state["sand_top"], poured)
 	_sand_label.text = "Open sand %d%%" % roundi(state["open_sand"] * 100.0)
 	var faults: int = state["faults"]
 	var words := "All rocks rest firmly"
@@ -369,14 +381,13 @@ func work() -> void:
 	_new_btn.disabled = not ready
 
 ## The plenum, and the sand once it is in, of a tank that is built up in steps.
-func _show_bed(sand_top: float, poured: bool) -> void:
-	var frame: Dictionary = _controller.tank_frame()
-	var size: Vector3 = frame["size"]
-	var plenum: float = frame["plenum_y"]
+func _show_bed(plenum: float, sand_top: float, poured: bool) -> void:
+	var size: Vector3 = _controller.tank_frame()["size"]
 	for part: Array in [[_plenum, 0.0, plenum], [_sand, plenum, sand_top]]:
-		var high: float = part[2] - part[1]
+		var high := maxf(part[2] - part[1], 0.001)
 		part[0].mesh.size = Vector3(size.x - 0.004, high, size.z - 0.004)
 		part[0].position = Vector3(0.5 * size.x, part[1] + 0.5 * high, 0.5 * size.z)
+	_plenum.visible = _on_screen and plenum > 0.0
 	_sand.visible = _on_screen and poured
 
 func _refresh() -> void:

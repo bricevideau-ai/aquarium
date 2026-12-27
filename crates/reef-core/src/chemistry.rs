@@ -79,6 +79,7 @@ pub struct BulkChemTelemetry {
     pub po4_mg_l: f32,
     pub doc_mg_l: f32,
     pub h2s_mg_l: f32,
+    /// In the plenum, or at the bottom of the sand in a tank without one.
     pub plenum_o2_mg_l: f32,
     pub plenum_ph: f32,
     pub plenum_no3_mg_l: f32,
