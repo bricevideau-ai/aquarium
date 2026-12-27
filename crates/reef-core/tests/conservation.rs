@@ -9,10 +9,15 @@ use reef_core::mat_coral::MatSpecies;
 use reef_core::world::ReefWorld;
 use reef_kernels::chem::{SP_CA, SP_H2S, SP_MG, SP_NO2, SP_NO3, SP_TA, SP_TAN};
 use reef_kernels::scalar::{solve_scalar_implicit_3d, MIN_FLUID_FRAC};
+use reef_procgen::arrange::Arrangement;
 
 fn fast_world() -> ReefWorld {
+    fast_world_of(TankConfig::default())
+}
+
+fn fast_world_of(config: TankConfig) -> ReefWorld {
     ReefWorld::build(
-        TankConfig::default(),
+        config,
         FlowSolveOptions {
             coarse_steps: 900,
             warmup_steps: 160,
@@ -100,6 +105,111 @@ fn magnesium_is_conserved_across_all_compartments() {
         lo > 52.5 && hi < 54.5,
         "sand porewater Mg should stay ~53.5, got {lo:.2}..{hi:.2}"
     );
+}
+
+/// A rock that was laid on the plenum before the sand was poured, and one that lies on the sand.
+fn buried_rock() -> TankConfig {
+    let mut config = TankConfig::default();
+    let rocks = Arrangement::single(config.dimensions, config.bed.clone(), &config.aquascape);
+    let on_sand = rocks.pieces[0].clone();
+    let (mut pillar, mut stone) = (on_sand.clone(), on_sand);
+    (pillar.id, stone.id) = (1, 2);
+    (pillar.position, stone.position[0]) = ([0.18, 0.09, 0.2], 0.42);
+    (pillar.scale, pillar.rotation) = ([0.06, 0.10, 0.06], [0.0, 0.0, 0.0, 1.0]);
+    pillar.cavity_strength = 0.0;
+    config.aquascape.pieces = vec![pillar, stone];
+    config.aquascape.max_sand_coverage = 1.0;
+    config
+}
+
+/// Nothing gets into rock that stands on the plenum: no water, solutes or waste. Sand is left
+/// under one that lies on the bed.
+#[test]
+fn nothing_gets_into_rock_that_stands_on_the_plenum() {
+    let mut w = fast_world_of(buried_rock());
+    let (cols, n) = (w.sand_chem.dims.columns(), w.sand_chem.dims.len());
+    let rock: Vec<usize> = (cols..n).filter(|&i| w.sand_chem.rock[i]).collect();
+    let deep = rock.iter().filter(|&&i| i < 6 * cols);
+    assert!(deep.clone().count() > 20);
+    let left = |i: &usize| (i % w.sand_chem.dims.nx as usize) < 15;
+    assert!(deep.clone().all(left), "sand under the rock on the bed");
+    for &i in &rock {
+        assert_eq!([w.darcy.q_x[i], w.darcy.q_z[i], w.darcy.q_up[i]], [0.0; 3]);
+    }
+    let seep: f32 = w.darcy.q_top.iter().map(|q| q.max(0.0)).sum();
+    assert!(seep > 0.0, "the open sand still lets water through");
+
+    let magnesium = |w: &ReefWorld| {
+        w.bulk_chem.total_mol(&w.flow, SP_MG) + w.sand_chem.total_mol(&w.config.bed, SP_MG)
+    };
+    let before = magnesium(&w);
+    let inside = |w: &ReefWorld| -> Vec<f32> {
+        let of = |&i: &usize| [SP_NO3, SP_H2S, SP_MG].map(|sp| w.sand_chem.conc[sp * n + i]);
+        rock.iter().flat_map(of).collect()
+    };
+    let at_start = inside(&w);
+    w.step_days(1.0);
+    assert_eq!(at_start, inside(&w));
+    // What falls off the rock comes to lie beside it, not in it
+    let waste = &w.sand_chem.buried_detritus_g;
+    assert!(rock.iter().all(|&i| waste[i] == 0.0));
+    assert!(waste.iter().any(|&g| g > 0.0));
+    assert!((magnesium(&w) / before - 1.0).abs() < 1e-3);
+}
+
+/// Without a plenum the sand lies on the bottom: no water passes below it, and magnesium stays put.
+#[test]
+fn a_tank_without_a_plenum_keeps_its_solutes() {
+    let mut config = TankConfig::default();
+    config.bed.plenum_height_m = 0.0;
+    let mut w = fast_world_of(config);
+    let cols = w.sand_chem.dims.columns();
+    assert!(w.darcy.q_up[..cols].iter().all(|&q| q == 0.0));
+    assert!(w.darcy.q_x[..cols].iter().all(|&q| q == 0.0));
+    let magnesium = |w: &ReefWorld| {
+        w.bulk_chem.total_mol(&w.flow, SP_MG) + w.sand_chem.total_mol(&w.config.bed, SP_MG)
+    };
+    let before = magnesium(&w);
+    let t = w.step_days(1.0);
+    assert!((magnesium(&w) / before - 1.0).abs() < 1e-3);
+    assert!(t.chem.plenum_o2_mg_l < t.chem.o2_mg_l);
+}
+
+/// Sand slides into the hole of a buried rock that is taken out, and none is lost.
+#[test]
+fn sand_fills_the_hole_of_a_buried_rock() {
+    let mut w = fast_world_of(buried_rock());
+    let open_cells = |w: &ReefWorld| w.sand_chem.rock.iter().filter(|r| !**r).count();
+    let height = |w: &ReefWorld, x: f32| w.sand.height_at(x, 0.2);
+    let (open, beside) = (open_cells(&w), height(&w, 0.25));
+    let stone = w.config.aquascape.pieces[1].clone();
+    w.rearrange_rocks(
+        vec![stone],
+        &[],
+        FlowSolveOptions {
+            coarse_steps: 900,
+            warmup_steps: 160,
+            average_steps: 50,
+            ..Default::default()
+        },
+        LightSolveOptions {
+            direct_samples: 4,
+            bounce_samples: 4,
+            volume_samples: 2,
+            ..Default::default()
+        },
+    );
+    assert!(open_cells(&w) > open + 100);
+    assert!(height(&w, 0.25) < beside - 0.005, "sand has slid away");
+    let pit = height(&w, 0.27) - height(&w, 0.18);
+    assert!(pit > 0.02 && pit < 0.09 * 38f32.to_radians().tan() + 0.01);
+    let floor = w.config.bed.plenum_height_m;
+    assert!(
+        height(&w, 0.18) > floor + 0.004,
+        "{pit}: sand has slid into the hole"
+    );
+    w.step_days(0.25);
+    assert!(w.sand_chem.conc.iter().all(|c| c.is_finite() && *c >= 0.0));
 }
 
 /// The default 1 h macro step stays close to a 20-minute reference over 3 days.

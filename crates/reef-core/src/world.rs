@@ -148,6 +148,7 @@ impl ReefWorld {
             config.thermal.initial_salinity_ppt,
             config.thermal.target_temp_c,
         );
+        sand_chem.lay_rocks(&baked, &config.bed);
         if config.start.live_sand {
             sand_chem.stock_live_sand(&config.bed);
         } else {

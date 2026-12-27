@@ -2,6 +2,8 @@ shader_type spatial;
 render_mode cull_disabled, depth_draw_opaque;
 
 uniform bool overlay_mode = false;
+// Sand too fine to see its grains from in front of the tank
+uniform bool fine_sand = false;
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 uniform float caustic_strength : hint_range(0.0, 2.0) = 0.95;
 // Bare trails scraped into the growth on the back glass (urchinvis.rs), 1 = bare
@@ -501,12 +503,22 @@ void fragment() {
 
 			// Directional self-shadowing between overlapping 3D coral pebbles!
 			vec4 sun_hit = sample_top_pebbles(cur_uv + vec2(0.18, -0.14));
+			float fine_n = noise3(wp * 900.0) * 0.6 + noise3(wp * 2300.0) * 0.4;
+			vec3 fine_col = mix(vec3(0.50, 0.48, 0.41), vec3(0.64, 0.62, 0.54), fine_n);
+			if (fine_sand) {
+				// An even carpet, with only shallow dimples in it
+				hit = vec4(0.55 + 0.15 * noise3(wp * 60.0), vec2(noise3(wp * 1100.0), noise3(wp * 1100.0 + 7.7)) * 0.24 - 0.12, hit.w);
+				sun_hit = hit;
+			}
 			float p_shadow = 1.0 - smoothstep(0.04, 0.26, sun_hit.x - hit.x) * 0.68;
 			float crevice_ao = smoothstep(0.02, 0.68, hit.x) * p_shadow;
 			float micro = noise3(vec3(cur_uv * 3.5, hit.w * 11.0));
 			float pits = smoothstep(0.22, 0.45, noise3(vec3(cur_uv * 6.5, 2.3)));
 
 			vec3 g_col = biogenic_grain_color(hit.w, micro) * mix(0.84, 1.04, pits);
+			if (fine_sand) {
+				g_col = fine_col;
+			}
 			// Phase 3 benthic films on POM sand bed underlayer (matching the 3D instanced pebbles!)
 			float sand_eco_n = noise3(wp * 65.0);
 			// Freshly turned grains (furrows, slumps) have not been recolonised by films yet
@@ -519,13 +531,14 @@ void fragment() {
 			g_col = mix(g_col, mix(vec3(0.052, 0.003, 0.006), vec3(0.125, 0.010, 0.016), micro), s_cy * 0.92);
 
 			// 0.4 mm fines fill the crevices between the coarse grains
-			float fine_n = noise3(wp * 900.0) * 0.6 + noise3(wp * 2300.0) * 0.4;
-			vec3 fine_col = mix(vec3(0.50, 0.48, 0.41), vec3(0.64, 0.62, 0.54), fine_n);
 			float fill = fines_cov * (1.0 - smoothstep(0.30, 0.72, hit.x));
 			g_col = mix(g_col, fine_col, fill);
 			crevice_ao = mix(crevice_ao, 0.80, fill);
 			base_albedo = g_col * mix(0.10, 1.06, crevice_ao);
 			rough = mix(0.92, 0.50, smoothstep(0.25, 0.85, hit.x));
+			if (fine_sand) {
+				rough = 0.92;
+			}
 			rough = mix(rough, 0.44, s_cy);
 			// Override normal directly with analytical 3D rounded coral-pebble dome normal!
 			// Pebble dome normal around the live sand surface normal (slopes, furrows, mounds)

@@ -22,6 +22,20 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 
 The importance of water flow for reef sands (particles are carried in and oxygen reaches deeper) is shown by [Huettel & Rusch 2000](https://doi.org/10.4319/lo.2000.45.3.0534) (abstract).
 
+A tank without a plenum has its sand on the bottom of the tank: no water passes below it (`JaubertBedConfig::has_plenum`).
+
+Three beds in the 60 x 40 cm tank with the same pumps and food (0.1 g/day), 45 days, `live_permeability_fraction` 0.2; mean of the open sand, in the lowest sand layer:
+
+| Bed | Water through the sand (L/m2/day) | O2 (mg/L) | H2S (mg/L) | NO3 of the tank water (mg/L) |
+|---|---|---|---|---|
+| 3.5 mm, 10 cm, plenum | 66 | 2.1 | 0 | 10.4 |
+| 3.5 mm, 10 cm, no plenum | 38 | 0.9 | 0.001 | 3.7 |
+| 0.5 mm, 12 cm, no plenum | 0.8 | 0.03 | 7.5, still rising | 5.1 |
+
+The fine bed goes sulfidic below about 2 cm, as deep beds of fine sand do. Its H2S is an upper bound: iron binding and oxidation by nitrate are not modelled.
+
+What a rock fills within the bed holds no sand, water, waste or bacteria. A rock laid before the sand was poured stands on the plenum, with the sand around it; one laid afterwards lies on the sand, which stays alive below it. Waste that falls onto a footing comes to lie on the nearest open sand. This keeps used-up water from sitting below pillars: such pockets held the most sulfide. When a buried rock is taken out, sand with tank water in it slides into the hole at its angle of repose.
+
 ## Grains
 
 | What | In the model | Published | Basis |

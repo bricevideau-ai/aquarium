@@ -79,6 +79,7 @@ pub struct BulkChemTelemetry {
     pub po4_mg_l: f32,
     pub doc_mg_l: f32,
     pub h2s_mg_l: f32,
+    /// In the plenum, or at the bottom of the sand in a tank without one.
     pub plenum_o2_mg_l: f32,
     pub plenum_ph: f32,
     pub plenum_no3_mg_l: f32,
@@ -372,6 +373,17 @@ impl BulkChemState {
     pub fn nh3_mg_l(&self, cell: usize, temp_c: f32) -> f32 {
         let n = self.bulk_dims.len();
         self.conc[SP_TAN * n + cell].max(0.0) * nh3_fraction(self.ph[cell], temp_c) * 17.03
+    }
+
+    /// Mean concentrations (mol/m^3) in the open water.
+    pub(crate) fn mean_water(&self, flow: &FlowFieldCache) -> [f32; N_SPECIES] {
+        let n = self.bulk_dims.len();
+        let open = |i: &usize| flow.bulk_fluid_frac[*i] > MIN_FLUID_FRAC;
+        let all: f32 = (0..n).filter(open).map(|i| flow.bulk_fluid_frac[i]).sum();
+        std::array::from_fn(|sp| {
+            let here = |i: usize| self.conc[sp * n + i] * flow.bulk_fluid_frac[i];
+            (0..n).filter(open).map(here).sum::<f32>() / all.max(1e-9)
+        })
     }
 
     /// Total moles of species `sp` held in open bulk water plus the live-rock pore shells.

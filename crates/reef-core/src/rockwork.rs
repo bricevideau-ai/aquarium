@@ -338,8 +338,15 @@ impl ReefWorld {
 
         let (old_rock, new_rock) = (rock_of_patches(&old), rock_of_patches(&self.baked));
         let moves = Moves::new(&old, &self.baked, &old_rock, &new_rock);
-        self.sand
-            .rearranged(SandSurface::new(&self.baked, &self.flow));
+        let water = self.bulk_chem.mean_water(&self.flow);
+        let opened = self
+            .sand_chem
+            .rearranged(&self.baked, &self.config.bed, water);
+        self.sand.rearranged(
+            SandSurface::new(&self.baked, &self.flow),
+            &opened,
+            self.baked.bulk_dims.nx as usize,
+        );
         self.thermal.fill_opened(&was_open, &self.flow);
         self.bulk_chem.rearranged(
             BulkChemState::new(&self.baked, &self.config),

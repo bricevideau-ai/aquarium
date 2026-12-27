@@ -60,7 +60,7 @@ const WORM_PUMPING_DEPTH_M: f32 = 0.05;
 /// shaken loose by the flow and by grazers. An assumption: no measurement was found.
 const ROCK_SHED_PER_DAY: f32 = 0.05;
 
-/// Put `grams` of detritus into one sand column, spread over the sand layers with an exponential
+/// Put `grams` of detritus into one sand column, or beside the rock that fills it, spread over the sand layers with an exponential
 /// depth profile. It then decays there slowly (`SandBedChemState::react`).
 pub(crate) fn bury_detritus_in_sand(
     sand: &mut SandBedChemState,
@@ -77,10 +77,13 @@ pub(crate) fn bury_detritus_in_sand(
     }
     let dy = (bed.sand_mean_depth_m / sand.dims.n_sand_layers as f32).max(0.003);
     let top_k = n_layers - 1;
+    let col = sand.landing[idx_2d(ix, iz, nx)];
+    let cell = |k: usize| idx_sand(col % nx, k, col / nx, nx, nz);
+    let layers: Vec<usize> = (1..n_layers).filter(|&k| !sand.rock[cell(k)]).collect();
     let weight = |k: usize| (-(((top_k - k) as f32 + 0.5) * dy) / BURIAL_DEPTH_M).exp();
-    let w_sum: f32 = (1..n_layers).map(weight).sum();
-    for k in 1..n_layers {
-        sand.buried_detritus_g[idx_sand(ix, k, iz, nx, nz)] += grams * weight(k) / w_sum;
+    let w_sum: f32 = layers.iter().map(|&k| weight(k)).sum();
+    for k in layers {
+        sand.buried_detritus_g[cell(k)] += grams * weight(k) / w_sum;
     }
 }
 
@@ -1766,7 +1769,8 @@ impl EcologyState {
                 let pumped = WORM_PUMPING_M_PER_DAY * self.infauna_density[col] * area / 86_400.0;
                 sand_chem.burrow_flow.resize(n_sand, 0.0);
                 for k in 1..n_layers {
-                    sand_chem.burrow_flow[idx_sand(ix, k, iz, self.nx, self.nz)] = if open > 0.05 {
+                    let i = idx_sand(ix, k, iz, self.nx, self.nz);
+                    sand_chem.burrow_flow[i] = if open > 0.05 && !sand_chem.rock[i] {
                         pumped * reach(k) / all
                     } else {
                         0.0

@@ -130,6 +130,9 @@ impl ReefController {
         .clamped();
         let mut riders = Vec::new();
         if with_draft {
+            if let Some(bed) = self.draft.bed() {
+                cfg.bed = bed;
+            }
             (cfg.aquascape.pieces, riders) = self.draft.take();
             cfg.aquascape.max_sand_coverage = 1.0;
             // On other rocks its corals would not find their places
@@ -401,6 +404,8 @@ impl ReefController {
         };
         d.set("preset", preset as i64);
         d.set("seed", cfg.aquascape.seed as i64);
+        let fine = cfg.bed.grain_diameter_mm < pebbles::FINE_SAND_MM;
+        d.set("fine_sand", fine);
         let a = cfg.aquascape.attachment;
         d.set(
             "rock_attachment_mm",

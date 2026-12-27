@@ -7,6 +7,8 @@ extends Node3D
 signal shown(on: bool)
 ## Put the draft in the tank, or start a new tank with it.
 signal asked(new_tank: bool)
+## The tank is drawn empty, for one that is built up from its plenum.
+signal emptied(on: bool)
 
 const NONE := Vector2i(-1, 0)
 const KIND_NOTES: Dictionary = {
@@ -19,6 +21,8 @@ const RING_GRIP := 0.012
 
 ## A draft is being worked on. It stays when another tab is opened.
 var active := false
+## It is of a new tank that is built up in steps: plenum, rocks, sand, more rocks
+var from_empty := false
 ## Other ways to a new tank, out of the way while a draft is worked on
 var new_tank_box: Control
 var _controller: ReefController
@@ -47,6 +51,16 @@ var _fault_mat := _overlay(UiKit.BAD, 0.15)
 
 # Panels
 var _start_btn := UiKit.main_button("Move and add rocks", begin)
+var _build_btn := UiKit.button("Build a tank step by step", begin_empty,
+	"Start with an empty tank, with or without a plenum. Lay the first rocks on the bottom if you like,\npour the sand around them, then put more rocks on the sand.")
+var _pour_box := VBoxContainer.new()
+var _pour_btn := UiKit.main_button("Pour the sand", _pour)
+var _plenum_toggle := UiKit.check("Plenum", true,
+	"Water below the sand, held open by a screen, as in a Jaubert tank.\nWithout one the sand lies on the bottom, as in a deep sand bed.")
+var _grain_spin := UiKit.number(6.0, 0.1, "mm")
+var _depth_spin := UiKit.number(15.0, 0.5, "cm")
+var _plenum := MeshInstance3D.new()
+var _sand := MeshInstance3D.new()
 var _wait_note := UiKit.note("The rocks are being laid. Corals can be placed again once they lie.")
 var _kinds := VBoxContainer.new()
 var _rider_opt := OptionButton.new()
@@ -90,6 +104,14 @@ func _init(controller: ReefController, stock: TankStock, coral_page: CoralPage, 
 	_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_ring.visible = false
 	add_child(_ring)
+	for part: Array in [[_plenum, Color(0.30, 0.32, 0.33)], [_sand, Color(0.86, 0.82, 0.73)]]:
+		var box := StandardMaterial3D.new()
+		box.albedo_color = part[1]
+		box.roughness = 0.95
+		part[0].mesh = BoxMesh.new()
+		part[0].material_override = box
+		part[0].visible = false
+		add_child(part[0])
 	_make_kinds()
 	_make_card()
 	_make_bar()
@@ -107,6 +129,22 @@ func page() -> VBoxContainer:
 	var column := VBoxContainer.new()
 	_start_btn.tooltip_text = "Rearrange the rocks of this tank. Water, sand, corals and animals stay."
 	column.add_child(_start_btn)
+	column.add_child(_build_btn)
+	_depth_spin.min_value = 2.0
+	_grain_spin.min_value = 0.2
+	_grain_spin.value = 3.5
+	_plenum_toggle.toggled.connect(func(on):
+		_controller.draft_plenum(on)
+		_refresh())
+	_depth_spin.value = 9.0
+	_pour_box.add_child(UiKit.note("Rocks added now stand on the bottom, with the sand around them. Rocks added after the sand lie on it."))
+	_pour_box.add_child(_plenum_toggle)
+	_pour_box.add_child(UiKit.row(["Sand depth", _depth_spin], "Jaubert tanks usually have 8 to 12 cm"))
+	_pour_box.add_child(UiKit.row(["Grain size", _grain_spin],
+		"Coarse sand, 2 to 5 mm, lets water through and is for Jaubert tanks. A deep sand bed has fine sand, below 1 mm."))
+	_pour_box.add_child(_pour_btn)
+	_pour_box.visible = false
+	column.add_child(_pour_box)
 	column.add_child(_kinds)
 	_wait_note.visible = false
 	column.add_child(_wait_note)
@@ -202,6 +240,18 @@ func hint() -> String:
 
 func begin() -> void:
 	_controller.draft_begin()
+	_begin()
+
+func begin_empty() -> void:
+	_controller.draft_begin_empty()
+	from_empty = true
+	_begin()
+
+func _pour() -> void:
+	_controller.draft_pour(_depth_spin.value, _grain_spin.value)
+	_refresh()
+
+func _begin() -> void:
 	active = true
 	_place_dots()
 	_refresh()
@@ -210,6 +260,9 @@ func begin() -> void:
 ## The Landscape tab was opened or left.
 func open() -> void:
 	_start_btn.visible = not active
+	_build_btn.visible = not active
+	_new_btn.text = "Fill the tank" if from_empty else "New tank with these"
+	_put_btn.visible = not from_empty
 	_kinds.visible = active and not waiting
 	_wait_note.visible = waiting
 	new_tank_box.visible = not active
@@ -255,6 +308,8 @@ func finish() -> void:
 		return
 	active = false
 	waiting = false
+	from_empty = false
+	_pour_box.visible = false
 	for id: int in _nodes:
 		_nodes[id].queue_free()
 	for table: Dictionary in [_nodes, _shapes, _rocks]:
@@ -264,6 +319,7 @@ func finish() -> void:
 	_picked = -1
 	_show_card()
 	_start_btn.visible = true
+	_build_btn.visible = true
 	new_tank_box.visible = true
 	_kinds.visible = false
 	_wait_note.visible = false
@@ -274,6 +330,9 @@ func _show_draft(on: bool) -> void:
 	if on == _on_screen:
 		return
 	_on_screen = on
+	_plenum.visible = false
+	_sand.visible = false
+	emptied.emit(on and from_empty)
 	_controller.draft_show(on)
 	shown.emit(on)
 
@@ -294,6 +353,11 @@ func work() -> void:
 	var state: Dictionary = _controller.draft_check(_hold == Hold.NOTHING)
 	if state["changed"]:
 		_refresh()
+	var poured: bool = state["poured"]
+	if from_empty:
+		_pour_box.visible = not poured
+		_plenum_toggle.set_pressed_no_signal(state["plenum"] > 0.0)
+		_show_bed(state["plenum"], state["sand_top"], poured)
 	_sand_label.text = "Open sand %d%%" % roundi(state["open_sand"] * 100.0)
 	var faults: int = state["faults"]
 	var words := "All rocks rest firmly"
@@ -307,9 +371,24 @@ func work() -> void:
 	_state_label.text = words
 	_state_label.add_theme_color_override("font_color", color)
 	_undo_btn.disabled = state["steps"] == 0
-	var ready: bool = not state["checking"] and faults == 0
+	var laid: bool = state["rocks"] > 0
+	if not laid:
+		_state_label.text = "Add a rock"
+	elif from_empty and not poured and faults == 0 and not state["checking"]:
+		_state_label.text = "Now pour the sand"
+	var ready: bool = not state["checking"] and faults == 0 and laid and poured
 	_put_btn.disabled = not ready or state["steps"] == 0 or _controller.is_busy()
 	_new_btn.disabled = not ready
+
+## The plenum, and the sand once it is in, of a tank that is built up in steps.
+func _show_bed(plenum: float, sand_top: float, poured: bool) -> void:
+	var size: Vector3 = _controller.tank_frame()["size"]
+	for part: Array in [[_plenum, 0.0, plenum], [_sand, plenum, sand_top]]:
+		var high := maxf(part[2] - part[1], 0.001)
+		part[0].mesh.size = Vector3(size.x - 0.004, high, size.z - 0.004)
+		part[0].position = Vector3(0.5 * size.x, part[1] + 0.5 * high, 0.5 * size.z)
+	_plenum.visible = _on_screen and plenum > 0.0
+	_sand.visible = _on_screen and poured
 
 func _refresh() -> void:
 	_rocks.clear()
@@ -436,7 +515,6 @@ func _show_card() -> void:
 	_corals_note.visible = words != ""
 	# What grows on a rock keeps its place only if the rock keeps its shape
 	_shape_btn.visible = d["new"]
-	_remove_btn.disabled = _rocks.size() < 2
 	_place_ring()
 	_card.reset_size()
 
