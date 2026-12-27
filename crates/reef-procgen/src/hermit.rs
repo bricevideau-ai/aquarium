@@ -1,5 +1,5 @@
-//! A small hermit crab in the shell of a snail, after *Clibanarius tricolor*: blue legs with orange
-//! joints, two like claws, blue eye stalks and long orange antennae. Its soft abdomen and the two
+//! A small hermit crab in the shell of a snail, after *Calcinus elegans*: near-black legs
+//! with bright blue bands, two olive claws, blue eye stalks and orange antennae. Its soft abdomen and the two
 //! pairs of tiny legs that hold the shell are hidden inside. Frame as in [`crate::snail`]: ground at
 //! `y = 0`, head towards `+Z`, metres.
 
@@ -25,8 +25,9 @@ pub mod part {
     pub const ANTENNA: f32 = 9.0;
 }
 
-const BLUE: V3 = [0.022, 0.075, 0.34];
-const PALE_BLUE: V3 = [0.12, 0.24, 0.50];
+const PLUM: V3 = [0.022, 0.008, 0.014];
+const BLUE: V3 = [0.035, 0.30, 0.72];
+const PALE_BLUE: V3 = [0.03, 0.14, 0.55];
 const ORANGE: V3 = [0.62, 0.11, 0.015];
 const OLIVE: V3 = [0.085, 0.080, 0.030];
 const DARK: V3 = [0.05, 0.04, 0.03];
@@ -136,11 +137,13 @@ fn build_crab(seat: &Seat) -> ProcMesh {
             let joints = joints.map(|p| at([side * p[0], p[1], p[2]]));
             let id = part::LEG + (2 * pair + k) as f32;
             let radii = [6.0e-4, 5.4e-4, 4.9e-4, 3.8e-4, 1.4e-4];
-            push_limb(&mut mesh, &joints, &radii, BLUE, ORANGE, id);
-            // Dark claw at the tip
-            let n = mesh.vertex_count();
-            for c in &mut mesh.colors[n - 20..] {
-                *c = [DARK[0], DARK[1], DARK[2], 1.0];
+            let base = mesh.vertex_count();
+            push_limb(&mut mesh, &joints, &radii, PLUM, BLUE, id);
+            // The last joint ends in blue
+            for (c, along) in mesh.colors[base..].iter_mut().zip(&mesh.uv2s[base..]) {
+                if along[1] > 0.88 {
+                    *c = [BLUE[0], BLUE[1], BLUE[2], 1.0];
+                }
             }
         }
 

@@ -40,7 +40,7 @@ Also assumed: death below 40% of the normal tissue, weakness below 70%, every ot
 
 ## Hermit crabs
 
-Small Diogenidae such as *Clibanarius* and *Calcinus*, drawn after *Clibanarius tricolor*. They use the same code as the snails.
+Small Diogenidae such as *Clibanarius* and *Calcinus*, drawn after photos of *Calcinus elegans*. They use the same code as the snails.
 
 | What | In the model | Published | Basis |
 | --- | --- | --- | --- |

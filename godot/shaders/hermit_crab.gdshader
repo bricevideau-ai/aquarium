@@ -85,7 +85,7 @@ void fragment() {
 		vec3 off = fract(v_local * 3200.0) - 0.5;
 		float dot_here = 1.0 - smoothstep(0.22, 0.42, length(off));
 		bool claw = part >= 5 || part == 0;
-		vec3 pale = claw ? vec3(0.45, 0.55, 0.62) : vec3(0.012, 0.03, 0.16);
+		vec3 pale = claw ? vec3(0.50, 0.55, 0.58) : vec3(0.10, 0.09, 0.11);
 		col = mix(col, pale, dot_here * step(claw ? 0.72 : 0.80, dots));
 	}
 	float depth = max(water_surface_y - v_world_pos.y, 0.0);
