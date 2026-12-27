@@ -50,7 +50,7 @@ Small Diogenidae such as *Clibanarius* and *Calcinus*, drawn after photos of *Ca
 | Hair algae in a tank | cleared together with the snails | the project owner's tank, [diary of January 2013](https://lamethodejaubert.forumactif.com/t315-mon-bac-de-400l-en-jaubert) | one tank, six crabs |
 | Leftovers and dead animals | eaten, on the sand | same diary: they came down only for food | hobby |
 
-Assumed: shell of 18 mm, 0.10 g of dry tissue, at most 30% of the tissue eaten a day, half of it absorbed, 1 mm of growth a month, no glass and no overhangs. A growing crab finds a larger empty shell. Not modelled: molts, fights over shells, attacks on living snails, and the lime in their armour.
+Assumed: shell of 18 mm, 0.10 g of dry tissue, at most 30% of the tissue eaten a day, half of it absorbed, 1 mm of growth a month, climbs all rock, corners and undersides included, but no glass (hobby experience). A growing crab finds a larger empty shell. Not modelled: molts, fights over shells, attacks on living snails, and the lime in their armour.
 
 ## Sources that disagree
 
