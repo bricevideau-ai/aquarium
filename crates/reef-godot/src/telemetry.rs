@@ -185,7 +185,7 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
         .filter(|(q, _)| q.alive + q.died() as usize > 0)
         .map(|(q, s)| {
             format!(
-                "\n{}: {}, largest {:.0} mm, {:.1} g, condition {:.0}% | {:.2} g eaten, cleaned {} times{}{}{}",
+                "\n{}: {}, largest {:.0} mm, {:.1} g, condition {:.0}% | {:.2} g eaten, cleaned {} times{}{}{}{}",
                 s.traits().name,
                 q.alive,
                 q.length_mm,
@@ -195,6 +195,7 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
                 q.cleanings,
                 counted(q.starved as usize, "starved"),
                 counted(q.suffocated as usize, "suffocated"),
+                counted(q.labouring, "breathing hard"),
                 counted(q.gasping, "gasping for oxygen"),
             )
         })

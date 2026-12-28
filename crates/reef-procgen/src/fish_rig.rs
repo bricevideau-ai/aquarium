@@ -17,8 +17,14 @@ use std::f32::consts::{PI, TAU};
 
 type V3 = [f32; 3];
 
-/// Breaths per second (by eye from films).
+/// Breaths per second (by eye from films), and how many times as many more at full effort: 1.74 times
+/// the usual in water with half its oxygen, as in sticklebacks (`docs/sources/reef-fishes.md`).
 const BREATHS_PER_S: f32 = 1.6;
+const PANTS: f32 = 1.67;
+/// How much further the gill covers lift, and how far the mouth opens with each breath, at full
+/// effort (by eye).
+const HEAVES: f32 = 4.0;
+const MOUTHS: f32 = 2.0;
 /// One flick of the pennant takes this long (s, by eye).
 const FLICK_S: f32 = 0.26;
 
@@ -228,6 +234,8 @@ pub struct Drive {
     pub flicks: u32,
     /// How far the mouth is open, 0..1.
     pub gape: f32,
+    /// How hard it breathes, 0 (at ease) to 1.
+    pub effort: f32,
     pub dead: bool,
 }
 
@@ -240,7 +248,7 @@ pub struct Pose {
     pub ripple: [f32; 2],
     pub fins: f32,
     pub gape: f32,
-    /// How far the gill covers stand off, 0..1.
+    /// How far the gill covers stand off: 0..1, more when it breathes hard.
     pub breath: f32,
     /// Where the pupils look: forwards and up, -1..1.
     pub gaze: [f32; 2],
@@ -260,6 +268,8 @@ pub struct Rig {
     /// The bend of a turn runs down the back.
     turn: [f32; SPINE],
     beat: f32,
+    /// Phase of its breathing.
+    lungs: f32,
     ripple: f32,
     fins: f32,
     flicks: u32,
@@ -295,6 +305,7 @@ impl Rig {
             pitch: 0.0,
             turn: [0.0; SPINE],
             beat: 0.0,
+            lungs: (seed % 64) as f32 * 0.1,
             ripple: 0.0,
             fins: 1.0,
             flicks: 0,
@@ -332,6 +343,8 @@ impl Rig {
             }
             let beats = (self.speed / gait.stride).clamp(0.9, 11.0);
             self.row = (self.row + TAU * gait.hurry * self.speed.min(3.0) * dt) % (8.0 * TAU);
+            let pace = BREATHS_PER_S * (1.0 + PANTS * d.effort);
+            self.lungs = (self.lungs + TAU * pace * dt) % TAU;
             self.beat = (self.beat + TAU * beats * dt) % (4.0 * TAU);
             self.ripple =
                 (self.ripple + TAU * lerp(1.5, 3.0, self.cruise(gait)) * dt) % (8.0 * TAU);
@@ -461,12 +474,17 @@ impl Rig {
             let r = ((x * 12.9898 + b).sin() * 43_758.547).fract();
             r * live
         };
+        let breath = 0.5 + 0.5 * self.lungs.sin();
         Pose {
             bones: out.map(|b| b.packed()),
             ripple: [self.ripple, live * lerp(0.16, 0.05, cruise)],
             fins: if d.dead { 0.25 } else { self.fins },
-            gape: if d.dead { 0.35 } else { d.gape },
-            breath: live * (0.5 + 0.5 * (TAU * BREATHS_PER_S * t).sin()),
+            gape: if d.dead {
+                0.35
+            } else {
+                d.gape.max(MOUTHS * d.effort * breath)
+            },
+            breath: live * breath * (1.0 + HEAVES * d.effort),
             gaze: [look(0.9, 1.0), 0.6 * look(0.7, 5.0)],
         }
     }
@@ -503,6 +521,33 @@ mod tests {
             fins: 1.0,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn it_pants_when_oxygen_is_low() {
+        // Breaths in ten seconds, and the widest that the gill covers and the mouth open
+        let watch = |effort: f32| {
+            let mut rig = Rig::new(4);
+            let d = Drive {
+                effort,
+                ..drive([0.0; 3], [0.0, 0.0, 1.0])
+            };
+            let mean = 0.5 * (1.0 + HEAVES * effort);
+            let (mut n, mut was, mut wide, mut gape) = (0, 0.0, 0.0_f32, 0.0_f32);
+            for _ in 0..600 {
+                let p = rig.advance(&d, 1.0 / 60.0);
+                n += (was < mean && p.breath >= mean) as i32;
+                was = p.breath;
+                wide = wide.max(p.breath);
+                gape = gape.max(p.gape);
+            }
+            (n, wide, gape)
+        };
+        let (calm, half, hard) = (watch(0.0), watch(0.44), watch(1.0));
+        assert!((15..=17).contains(&calm.0) && calm.1 <= 1.0 && calm.2 == 0.0);
+        assert!((26..=30).contains(&half.0), "{half:?}");
+        assert!((41..=44).contains(&hard.0), "{hard:?}");
+        assert!(hard.1 > 3.0 && hard.2 > 1.0);
     }
 
     /// Width of the swing of the tail over the last seconds of swimming at `speed` lengths/s.

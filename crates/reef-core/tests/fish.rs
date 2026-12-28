@@ -499,7 +499,20 @@ fn fishes_suffocate_where_oxygen_runs_out() {
     hold_o2(&mut w, 2.8);
     let calm = keep(&mut w, 3, 0.05);
     assert_eq!(dead(&w), 0);
+    // In no danger yet, but one sees it breathe hard
     assert!(w.fishes.fishes.iter().all(|f| f.breathless == 0.0));
+    let hard = |w: &ReefWorld| {
+        w.telemetry()
+            .fishes
+            .map(|f| f.labouring)
+            .iter()
+            .sum::<usize>()
+    };
+    assert_eq!(hard(&w), 6);
+    hold_o2(&mut short, 4.9);
+    keep(&mut short, 1, 0.0);
+    assert_eq!(hard(&short), 0);
+    assert!(short.fishes.fishes.iter().all(|f| f.effort < 0.05));
 
     // Below what they need: they gasp, breathe less and do not eat
     hold_o2(&mut w, 1.55);

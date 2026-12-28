@@ -11,6 +11,7 @@ extends Node3D
 ##   --night              in the colours it sleeps in
 ##   --leads              the largest of its group
 ##   --seed <0..1>        another individual
+##   --effort <0..1>      how hard it breathes: 1 when oxygen is about to run out
 ##   --swim, --folded, --gape   what it does (the camera follows a swimmer)
 
 const LENGTHS: Array[float] = [0.062, 0.11, 0.11, 0.07, 0.085, 0.06, 0.06]
@@ -29,6 +30,7 @@ var _frame := 0
 var _swim := false
 var _folded := false
 var _gape := false
+var _effort := 0.0
 var _angle := 90.0
 var _height := 5.0
 var _near := 0.17
@@ -63,6 +65,8 @@ func _ready() -> void:
 				_leads = 1.0
 			"--seed":
 				_seed = float(args[i + 1])
+			"--effort":
+				_effort = float(args[i + 1])
 			"--swim":
 				_swim = true
 			"--folded":
@@ -138,7 +142,7 @@ func _aim() -> void:
 func _pose(dt: float) -> void:
 	var nose := Vector3(0, 0.0 if _swim else 0.22, 1)
 	var pose: Dictionary = _puppet.pose(_place(), nose, _length, 0.1 if _folded else 1.0,
-		(_frame / 45) if _film != "" else 0, 1.0 if _gape else 0.0, dt)
+		(_frame / 45) if _film != "" else 0, 1.0 if _gape else 0.0, _effort, dt)
 	for k in 2:
 		for key: String in pose:
 			(_body.get_surface_override_material(k) as ShaderMaterial).set_shader_parameter(key, pose[key])

@@ -8,7 +8,7 @@
 //! excretes the nitrogen and phosphorus it does not build in, and drops the rest over the ground
 //! below. It grows all its life, ever more slowly, and one that finds too little gets thin and dies.
 //!
-//! When the water holds too little oxygen it stops eating and gasps, and soon suffocates if that lasts.
+//! It breathes harder the less oxygen the water holds. With too little it stops eating and gasps, and soon suffocates if that lasts.
 //!
 //! Skin parasites and slime build up on it, which bothers it but does no harm here; a cleaner shrimp
 //! picks them off and gets a little food from it.
@@ -64,6 +64,10 @@ const RESP_STARVED: f32 = 0.5;
 /// rate goes with the square of the oxygen that they lack, so that half of them are dead after four
 /// days in 1.6 mg/L.
 const SUFFOCATE_PER_DAY: f32 = 24.0;
+/// Share of the oxygen that water holds in air below which fishes start to breathe harder (assumed),
+/// and the effort from which one sees it (by eye).
+const BREATHES_EASY: f32 = 0.70;
+const SEEN_TO_LABOUR: f32 = 0.25;
 /// How long food stays in the gut (days, assumed).
 const GUT_DAYS: f32 = 0.2;
 /// Share of dry food that fishes digest, plant eaters too (assumed).
@@ -299,6 +303,9 @@ pub struct Fish {
     /// How short of oxygen it is: 0 = not at all, 1 = it loses its balance.
     #[serde(skip)]
     pub breathless: f32,
+    /// How hard it breathes: 0 = at ease, 1 = as hard as it can.
+    #[serde(skip)]
+    pub effort: f32,
     /// What it is about in the viewer.
     #[serde(skip)]
     pub motion: Motion,
@@ -351,6 +358,7 @@ impl Fish {
             fins: self.motion.fins,
             flicks: self.motion.flicks,
             gape: self.motion.gape,
+            effort: self.effort,
             dead: false,
         }
     }
@@ -391,7 +399,8 @@ pub struct FishTelemetry {
     pub cleanings: u32,
     pub starved: u32,
     pub suffocated: u32,
-    /// Those that are short of oxygen now.
+    /// Those that visibly breathe hard now, and those that are short of oxygen all the same.
+    pub labouring: usize,
     pub gasping: usize,
 }
 
@@ -573,6 +582,7 @@ impl FishState {
                 pos: home.places[0],
                 nose: [0.0, 0.0, 1.0],
                 breathless: 0.0,
+                effort: 0.0,
                 home,
                 motion: Motion::default(),
                 moves: 0,
@@ -607,6 +617,9 @@ impl FishState {
             cleanings: t.cleanings,
             starved: t.starved,
             suffocated: self.suffocated[species as usize],
+            labouring: of_kind()
+                .filter(|f| f.effort > SEEN_TO_LABOUR && f.breathless == 0.0)
+                .count(),
             gasping: of_kind().filter(|f| f.breathless > 0.0).count(),
         }
     }
@@ -675,7 +688,10 @@ impl FishState {
                 f.pos = if day { f.home.places[0] } else { f.home.hole };
                 f.nose = f.home.out;
             }
-            f.breathless = breathless(f, tank, open_o2);
+            let air = air(f, tank, open_o2);
+            let [needs, falls] = f.species.traits().breathes;
+            f.breathless = ((needs - air) / (needs - falls)).max(0.0);
+            f.effort = ((BREATHES_EASY - air) / (BREATHES_EASY - needs)).clamp(0.0, 1.0);
             if f.species.traits().grazes {
                 self.graze(f, tank, light_mult, days);
             }
@@ -943,7 +959,6 @@ impl FishState {
                 id: f.id,
                 length_m: f.length_m,
                 itch: f.itch,
-                gasps: f.breathless > 0.0,
                 habit: &f.species.traits().habit,
                 home: &f.home,
                 pos: &mut f.pos,
@@ -991,14 +1006,13 @@ fn resting_mol_c_day(fresh_g: f32, temp_c: f32) -> f32 {
     REST_G_C / 12.011 * fresh_g.powf(RESP_EXP) * warmth.exp()
 }
 
-/// How short of oxygen `f` is. It leaves a corner that has less than the open water (`open_o2`,
-/// mol/m3).
-fn breathless(f: &Fish, tank: &Waters, open_o2: f32) -> f32 {
+/// Oxygen in the water that `f` breathes, as a share of what it holds in air. It leaves a corner that
+/// has less than the open water (`open_o2`, mol/m3).
+fn air(f: &Fish, tank: &Waters, open_o2: f32) -> f32 {
     let cell = open_cell(tank.chem, f, tank.baked);
     let here = tank.chem.conc[SP_O2 * tank.chem.bulk_dims.len() + cell];
     let full = o2_saturation_mol_m3(tank.temp_c[cell], tank.salinity_ppt);
-    let [needs, falls] = f.species.traits().breathes;
-    ((needs - here.max(open_o2) / full) / (needs - falls)).max(0.0)
+    here.max(open_o2) / full
 }
 
 /// Share of the oxygen it needs that it still gets.
