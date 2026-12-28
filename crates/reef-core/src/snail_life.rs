@@ -10,7 +10,7 @@
 //!
 //! Ceriths (*Cerithium*) lay egg masses that hatch as crawling snails, so they breed in a tank
 //! without plankton (Cannon 1975, *C. moniliferum*). *Stomatella* spawn into the water, and larvae
-//! that live on yolk settle within days. Dove snails (*Columbella*) glue a few clear capsules to
+//! that live on yolk settle within days; so do the tiny *Collonista* of live rock, on any night. Dove snails (*Columbella*) glue a few clear capsules to
 //! rock and glass from which crawling young come out, and breed faster than all others. *Trochus*
 //! and *Nassarius* are not bred here: the larvae of *Nassarius* feed in the plankton for weeks.
 //!
@@ -75,8 +75,10 @@ pub const STARVED: f32 = 0.4;
 const FULL: f32 = 1.25;
 /// Share of its ration a full grazer still takes.
 const GRAZES_WHEN_FULL: f32 = 0.3;
-/// Snails of one kind the tank keeps track of; young beyond that are lost.
+/// Snails of one kind the tank keeps track of; young beyond that are lost. Of the tiny *Collonista*,
+/// 240 weigh as much as three Trochus.
 pub const MAX_SNAILS: usize = 60;
+pub const MAX_TINY_SNAILS: usize = 240;
 /// How high above the sand a snail that comes from there sticks its eggs.
 const LAYING_HEIGHT_M: f32 = 0.02;
 /// Moon cycle (days). The tank starts at new moon.
@@ -107,6 +109,8 @@ pub enum Breeding {
     EggMasses,
     /// All ripe animals shed eggs and sperm into the water in the nights around the full moon.
     Spawning,
+    /// The same on any night.
+    SpawningAnyNight,
 }
 
 /// Everything that tells one snail species from another. Sizes belong to a snail of scale 1;
@@ -146,6 +150,8 @@ pub struct SnailTraits {
     /// Young that live that long per clutch where there is plenty to eat, and their scale then.
     pub young: f32,
     pub young_scale: f32,
+    /// The most of them the tank keeps track of.
+    pub most: usize,
 }
 
 const TROCHUS: SnailTraits = SnailTraits {
@@ -171,6 +177,7 @@ const TROCHUS: SnailTraits = SnailTraits {
     nursery_days: 0.0,
     young: 0.0,
     young_scale: 0.0,
+    most: MAX_SNAILS,
 };
 
 const CERITH: SnailTraits = SnailTraits {
@@ -197,6 +204,7 @@ const CERITH: SnailTraits = SnailTraits {
     nursery_days: 75.0,
     young: 1.5,
     young_scale: 0.17,
+    most: MAX_SNAILS,
 };
 
 const STOMATELLA: SnailTraits = SnailTraits {
@@ -225,6 +233,7 @@ const STOMATELLA: SnailTraits = SnailTraits {
     nursery_days: 30.0,
     young: 3.0,
     young_scale: 0.20,
+    most: MAX_SNAILS,
 };
 
 const COLUMBELLA: SnailTraits = SnailTraits {
@@ -252,6 +261,7 @@ const COLUMBELLA: SnailTraits = SnailTraits {
     nursery_days: 45.0,
     young: 4.0,
     young_scale: 0.18,
+    most: MAX_SNAILS,
 };
 
 const NASSARIUS: SnailTraits = SnailTraits {
@@ -277,6 +287,7 @@ const NASSARIUS: SnailTraits = SnailTraits {
     nursery_days: 0.0,
     young: 0.0,
     young_scale: 0.0,
+    most: MAX_SNAILS,
 };
 
 /// A hermit crab clears over four times as much turf as a dove snail (Altman-Kurosaki et al. 2018).
@@ -305,24 +316,60 @@ const HERMIT_CRAB: SnailTraits = SnailTraits {
     nursery_days: 0.0,
     young: 0.0,
     young_scale: 0.0,
+    most: MAX_SNAILS,
+};
+
+/// *Collonista*: up to 6 mm, many below 3 mm, eats films and diatoms at night, multiplies in tanks and
+/// comes out of eggs and larvae that settle within days. Tissue goes with the cube of the length of a
+/// Trochus; upkeep, ration and ground grazed are those of a Trochus for its mass (powers -1/4 and
+/// 3/4). Growth and breeding are assumed.
+const COLLONISTA: SnailTraits = SnailTraits {
+    name: "Collonista",
+    length_m: 0.0045,
+    max_scale: 1.33,
+    tissue_g: 0.0016,
+    shell_g: 0.020,
+    upkeep_per_day: 0.059,
+    ration_per_day: 0.70,
+    absorbed: 0.5,
+    graze_m2_per_day: 0.0014,
+    bite: [1.40, 0.60, 0.40, 0.40, 1.0, 0.30],
+    speed: 0.4,
+    strides: 1,
+    growth_m_per_day: 0.0010 / 30.0,
+    breeding: Breeding::SpawningAnyNight,
+    mature_scale: 0.6,
+    clutch: 0.10,
+    rest_days: 20.0,
+    hatching_days: 0.0,
+    nursery_days: 30.0,
+    young: 2.0,
+    young_scale: 0.25,
+    most: MAX_TINY_SNAILS,
 };
 
 /// Number of snail species, hermit crabs included.
 pub const N_SNAILS: usize = SnailSpecies::ALL.len();
 
 impl SnailSpecies {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Trochus,
         Self::Cerith,
         Self::Stomatella,
         Self::Columbella,
         Self::Nassarius,
         Self::HermitCrab,
+        Self::Collonista,
     ];
 
     /// It looks for pieces of food and dead snails.
     pub fn scavenges(self) -> bool {
         matches!(self, Self::Nassarius | Self::HermitCrab)
+    }
+
+    /// It hides in the shade of the rock by day and grazes at night.
+    pub fn nocturnal(self) -> bool {
+        matches!(self, Self::Stomatella | Self::Collonista)
     }
 
     /// It lives on the sand and never climbs; the others live on rock and glass.
@@ -338,6 +385,7 @@ impl SnailSpecies {
             Self::Columbella => &COLUMBELLA,
             Self::Nassarius => &NASSARIUS,
             Self::HermitCrab => &HERMIT_CRAB,
+            Self::Collonista => &COLLONISTA,
         }
     }
 }
@@ -497,13 +545,13 @@ pub struct SnailLife {
     pub morsels: Vec<Morsel>,
 }
 
-/// [`SnailLife`] in saves of versions 16 to 24, without hermit crabs.
+/// [`SnailLife`] in older saves, whose counts per species `A` are shorter.
 #[derive(Deserialize)]
-pub(crate) struct SnailLifeV24 {
+pub(crate) struct SavedSnailLife<A> {
     broods: Vec<Brood>,
     film_g_m2: Vec<f32>,
-    born: [u32; 5],
-    died: [u32; 5],
+    born: A,
+    died: A,
     imported_g: f64,
     exported_g: f64,
     eaten_g: f64,
@@ -516,13 +564,18 @@ pub(crate) struct SnailLifeV24 {
     morsels: Vec<Morsel>,
 }
 
-impl From<SnailLifeV24> for SnailLife {
-    fn from(v: SnailLifeV24) -> Self {
+/// In saves of versions 16 to 24, without hermit crabs.
+pub(crate) type SnailLifeV24 = SavedSnailLife<[u32; 5]>;
+/// In saves of versions 25 to 31, without *Collonista*.
+pub(crate) type SnailLifeV31 = SavedSnailLife<[u32; 6]>;
+
+impl<A: AsRef<[u32]>> From<SavedSnailLife<A>> for SnailLife {
+    fn from(v: SavedSnailLife<A>) -> Self {
         Self {
             broods: v.broods,
             film_g_m2: v.film_g_m2,
-            born: widen(v.born),
-            died: widen(v.died),
+            born: widen(v.born.as_ref()),
+            died: widen(v.died.as_ref()),
             imported_g: v.imported_g,
             exported_g: v.exported_g,
             eaten_g: v.eaten_g,
@@ -539,7 +592,7 @@ impl From<SnailLifeV24> for SnailLife {
 }
 
 /// Counts per species from a save that knew fewer.
-fn widen<const N: usize>(a: [u32; N]) -> [u32; N_SNAILS] {
+fn widen(a: &[u32]) -> [u32; N_SNAILS] {
     std::array::from_fn(|k| a.get(k).copied().unwrap_or(0))
 }
 
@@ -566,8 +619,8 @@ impl From<SnailLifeV14> for SnailLife {
         Self {
             broods: v.broods,
             film_g_m2: v.film_g_m2,
-            born: widen(v.born),
-            died: widen(v.died),
+            born: widen(v.born.as_ref()),
+            died: widen(v.died.as_ref()),
             imported_g: v.imported_g,
             exported_g: v.exported_g,
             eaten_g: v.eaten_g,
@@ -941,9 +994,15 @@ impl EcologyState {
         dt_days: f32,
     ) {
         let moon = (day / MOON_DAYS).fract();
-        let spawning_night = light_mult < 0.02 && (moon - 0.5).abs() * MOON_DAYS < 1.5;
+        let night = light_mult < 0.02;
+        let full_moon = (moon - 0.5).abs() * MOON_DAYS < 1.5;
         for species in SnailSpecies::ALL {
             let t = species.traits();
+            let into_water = match t.breeding {
+                Breeding::Spawning => night && full_moon,
+                Breeding::SpawningAnyNight => night,
+                _ => false,
+            };
             let of_kind = |s: &SnailAgent| s.species == species && s.mature() && s.condition > 0.9;
             let ready = |s: &SnailAgent| {
                 of_kind(s)
@@ -960,10 +1019,10 @@ impl EcologyState {
                         .filter(|&k| ready(&self.snails[k]) && self.snails[k].female())
                         .collect(),
                 ),
-                Breeding::Spawning if spawning_night => (0..self.snails.len())
+                _ if into_water => (0..self.snails.len())
                     .filter(|&k| ready(&self.snails[k]))
                     .partition(|&k| !self.snails[k].female()),
-                Breeding::Spawning => continue,
+                Breeding::Spawning | Breeding::SpawningAnyNight => continue,
             };
             if fathers.is_empty() || mothers.is_empty() {
                 continue;
@@ -988,7 +1047,7 @@ impl EcologyState {
                 });
                 s.rested_days = 0.0;
             }
-            if t.breeding == Breeding::Spawning {
+            if into_water {
                 // Sperm is food for the rest of the tank
                 for &k in &fathers {
                     let s = &mut self.snails[k];
@@ -1032,7 +1091,7 @@ impl EcologyState {
             let luck = (roll & 0xffff) as f32 / 65535.0;
             let expected = 2.0 * t.young * food / (food + 0.10);
             let each = t.tissue_g * t.young_scale.powi(3);
-            let room = MAX_SNAILS.saturating_sub(self.snail_count(b.species));
+            let room = t.most.saturating_sub(self.snail_count(b.species));
             let young = ((expected * luck).round() as usize)
                 .min(room)
                 .min((b.eggs_g / each) as usize);

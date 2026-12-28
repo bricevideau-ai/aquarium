@@ -7,8 +7,8 @@ use reef_kernels::chem::N_SPECIES;
 use reef_kernels::ecology::{ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::PatchMaterial;
 
-/// A tank with only the given numbers of Trochus, ceriths, Stomatella, dove snails, Nassarius and hermit
-/// crabs.
+/// A tank with only the given numbers of Trochus, ceriths, Stomatella, dove snails, Nassarius, hermit
+/// crabs and Collonista.
 fn tank<const N: usize>(snails: [usize; N]) -> ReefWorld {
     let mut cfg = TankConfig::default();
     for (species, n) in SnailSpecies::ALL.into_iter().zip(snails) {
@@ -108,7 +108,7 @@ fn snails_without_food_weaken_and_die() {
 
     keep(&mut w, 60, 0.0, 0.0);
     assert!(w.ecology.snails.is_empty(), "still alive after 85 days");
-    assert_eq!(w.telemetry().ecology.snails_died, [3, 3, 3, 3, 0, 0]);
+    assert_eq!(w.telemetry().ecology.snails_died, [3, 3, 3, 3, 0, 0, 0]);
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn what_snails_are_made_of_is_all_accounted_for() {
         "{left} g of snail out of nothing (ate {})",
         life.eaten_g
     );
-    assert_eq!(life.died, [0; 6]);
+    assert_eq!(life.died, [0; 7]);
     // Sperm of the Stomatella is all that may have left
     assert!(left < 0.05 * life.imported_g + 0.02, "{left} g lost");
     assert!(life.shell_mol > 0.0);
@@ -179,7 +179,15 @@ fn a_lone_cerith_does_not_breed() {
 
 #[test]
 fn stomatella_hide_by_day_and_graze_by_night() {
-    let mut w = tank([0, 0, 6, 0, 0]);
+    hide_by_day_and_graze_by_night(tank([0, 0, 6]));
+}
+
+#[test]
+fn collonista_hide_by_day_and_graze_by_night() {
+    hide_by_day_and_graze_by_night(tank([0, 0, 0, 0, 0, 0, 12]));
+}
+
+fn hide_by_day_and_graze_by_night(mut w: ReefWorld) {
     keep(&mut w, 1, 0.05, 0.3);
     let (mut day_g, mut night_g) = (0.0, 0.0);
     let mut in_shade = 0;
@@ -243,6 +251,21 @@ fn dove_snails_multiply_from_capsules_on_rock_and_glass() {
         // Nothing to see once the young have crawled out
         assert_eq!(b.eggs_visible(), b.days_left > 45.0 - 33.0);
     }
+}
+
+#[test]
+fn a_few_collonista_from_live_rock_become_many() {
+    let mut w = tank([0, 0, 0, 0, 0, 0, 10]);
+    keep(&mut w, 100, 0.40, 0.3);
+    let e = &w.ecology;
+    let many = e.snail_count(SnailSpecies::Collonista);
+    assert!((30..=240).contains(&many), "{many} Collonista");
+    // They stay tiny
+    let longest = e.snails.iter().map(|s| s.length_m()).fold(0.0, f32::max);
+    assert!((0.004..0.0065).contains(&longest), "{longest} m");
+    // And are gone without food
+    keep(&mut w, 40, 0.0, 0.0);
+    assert_eq!(w.ecology.snail_count(SnailSpecies::Collonista), 0);
 }
 
 #[test]

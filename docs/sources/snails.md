@@ -1,4 +1,4 @@
-# Snails: Trochus, ceriths, Stomatella, dove snails, Nassarius; hermit crabs
+# Snails: Trochus, ceriths, Stomatella, dove snails, Nassarius, Collonista; hermit crabs
 
 Code: `reef-core/src/snail_life.rs` (life, one `SnailTraits` per species), `ecology.rs` (moving and grazing), `reef-procgen/src/` (shells and bodies).
 How to read the tables: [README](README.md#how-to-read-these-pages).
@@ -37,6 +37,23 @@ No published figures were found for these, except what Trochus and ceriths eat (
 The most a Trochus or cerith eats follows from *Turbo sarmaticus*: 40 to 45 mm animals given soft algae without limit ate 8.1 to 9.5% of their dry body weight a day at 20 °C ([Foster & Hodgson 1998][turbo]). Scaled to our size (mass to the power −1/4, about 1.5 g of dry flesh against 0.12 g, itself **estimated** from shell length) and to 25.5 °C (doubling per 10 °C), that is about 24%. Their digestibility was 9 to 75%, depending on the alga. Full snails go on eating at 30% of this and pass the surplus undigested (**assumed**).
 
 Also assumed: death below 40% of the normal tissue, weakness below 70%, every other snail a female, 40% of the food sinking in pieces at 18:00 while *Nassarius* are kept, pieces crumbling within a day, and a sense of smell reaching about 45 cm.
+
+## Collonista
+
+Tiny top-shells that come with live rock. A tank starts without them. They use the same code as the other snails.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Size | 4.5 mm, at most 6 mm | up to 6 mm ([Shimek 2004][shim]); many below 3 mm ([Aquatic Community][aqco]) | hobby authors |
+| Activity | in the shade of the rock by day, on rock and glass at night | nocturnal (same); cover every surface at night ([Coral Ever After](https://coraleverafter.org/?tag=collonista)) | hobby authors |
+| Food | biofilm and diatoms, less turf | eat diatoms ([Shimek 2004][shim]) | hobby author |
+| Breeding | spawn into the water on any night, young appear after 30 days, 1 mm long | "reproduce well in aquaria" ([Shimek 2004][shim]); short drifting stage ([Aquatic Community][aqco]) | times and size **assumed** |
+
+**Estimated** from *Trochus*: 1.6 mg of dry tissue (length cubed), upkeep of 5.9% and a ration of 70% of the tissue a day (mass to the power −1/4), 14 cm² grazed a day (mass to the power 3/4).
+
+**Assumed**: 1 mm of growth a month at best, a clutch every 20 days, two surviving young a clutch, at most 240 in the tank (the others: 60 of a kind). In a tank with plenty of food, ten become over thirty within 100 days, and none lives through 40 days without food (`tests/snails.rs`).
+
+The shell (round, cream with red-brown streaks), the pale body and the white lid are drawn from descriptions, without measurements.
 
 ## How they look from below, through the glass
 
@@ -99,3 +116,5 @@ Assumed: shell of 18 mm, 0.10 g of dry tissue, at most 30% of the tissue eaten a
 [band]: https://archive.org/download/biostor-129082/biostor-129082.pdf
 [nass]: https://scholars.cityu.edu.hk/en/publications/effects-of-starvation-on-the-physiology-and-foraging-behaviour-of/
 [turbo]: https://www.sciencedirect.com/science/article/abs/pii/S0044848698003159
+[shim]: http://reefkeeping.com/issues/2004-05/rs/index.php
+[aqco]: https://www.aquaticcommunity.com/SwSnails/Collonista.php

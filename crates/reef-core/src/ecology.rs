@@ -34,7 +34,7 @@ const DECAY_SAND: f32 = 0.91;
 const RISING_S: f32 = 2.5;
 const BURYING_S: f32 = 8.0;
 
-/// Midday light (PAR) of the places *Stomatella* spends the day in.
+/// Midday light (PAR) of the places *Stomatella* and *Collonista* spend the day in.
 const HIDING_PAR: f32 = 25.0;
 
 /// Fraction of settled sand-top detritus per day carried into the pores by interfacial pore-water
@@ -127,6 +127,8 @@ pub enum SnailSpecies {
     Nassarius,
     /// Small hermit crab, on rock and sand but never on glass: grazer and scavenger.
     HermitCrab,
+    /// *Collonista*: a tiny round top-shell that comes with live rock, out at night like *Stomatella*.
+    Collonista,
 }
 
 /// Discrete macro-invertebrate grazer navigating CSR surface patch edges in 3D world space.
@@ -179,6 +181,7 @@ pub struct EcologyTelemetry {
     pub columbella_alive: usize,
     pub nassarius_alive: usize,
     pub hermit_crabs_alive: usize,
+    pub collonista_alive: usize,
     pub mean_snail_health: f32,
     /// Per species (in the order of `SnailSpecies::ALL`): mean condition (1 = well fed), and young born and
     /// deaths so far.
@@ -732,7 +735,10 @@ impl EcologyState {
             };
             spread_scent(&mut self.trochus_scent, open, baked, DECAY_T);
         }
-        if self.snail_count(SnailSpecies::Stomatella) > 0 {
+        if SnailSpecies::ALL
+            .iter()
+            .any(|&s| s.nocturnal() && self.snail_count(s) > 0)
+        {
             let open = |i: usize| {
                 let mat = PatchMaterial::from_u8(patches.material[i]);
                 self.trochus_walkable[i] && Self::is_trochus_material_allowed(mat, policy)
@@ -842,7 +848,9 @@ impl EcologyState {
                     (&self.trochus_walkable, &self.trochus_scent)
                 }
                 SnailSpecies::Cerith => (&self.cerith_walkable, &self.cerith_scent),
-                SnailSpecies::Stomatella => (&self.trochus_walkable, &self.stomatella_scent),
+                SnailSpecies::Stomatella | SnailSpecies::Collonista => {
+                    (&self.trochus_walkable, &self.stomatella_scent)
+                }
                 SnailSpecies::Nassarius => (&self.cerith_walkable, &self.nassarius_scent),
                 SnailSpecies::HermitCrab => (&self.hermit_walkable, &self.hermit_scent),
             };
@@ -876,7 +884,7 @@ impl EcologyState {
                 }
             }
             let hidden = |i: usize| {
-                snail.species == SnailSpecies::Stomatella
+                snail.species.nocturnal()
                     && self.daylight
                     && scent.get(i).is_some_and(|s| *s >= 1.0)
             };
@@ -1540,10 +1548,12 @@ impl EcologyState {
             let absorbed = self.snails[s_idx].absorbed();
             let mut total_eaten_g = 0.0_f32;
             for step_k in 0..visit_count {
-                let hiding = species == SnailSpecies::Stomatella && self.daylight;
+                let hiding = species.nocturnal() && self.daylight;
                 let at = self.snails[s_idx].patch_idx;
                 let settled = match species {
-                    SnailSpecies::Stomatella => hiding && self.stomatella_scent[at] >= 1.0,
+                    SnailSpecies::Stomatella | SnailSpecies::Collonista => {
+                        hiding && self.stomatella_scent[at] >= 1.0
+                    }
                     // Buried, or at its meal
                     SnailSpecies::Nassarius => {
                         let smell = self.nassarius_scent[at];
@@ -1572,7 +1582,7 @@ impl EcologyState {
                                 (&self.cerith_walkable, &self.nassarius_scent)
                             }
                             SnailSpecies::Cerith => (&self.cerith_walkable, &self.cerith_scent),
-                            SnailSpecies::Stomatella => {
+                            SnailSpecies::Stomatella | SnailSpecies::Collonista => {
                                 (&self.trochus_walkable, &self.stomatella_scent)
                             }
                             SnailSpecies::HermitCrab => (&self.hermit_walkable, &self.hermit_scent),
@@ -1726,7 +1736,9 @@ impl EcologyState {
                     let scent = match species {
                         SnailSpecies::Trochus | SnailSpecies::Columbella => &mut self.trochus_scent,
                         SnailSpecies::Cerith => &mut self.cerith_scent,
-                        SnailSpecies::Stomatella => &mut self.stomatella_scent,
+                        SnailSpecies::Stomatella | SnailSpecies::Collonista => {
+                            &mut self.stomatella_scent
+                        }
                         SnailSpecies::Nassarius => &mut self.nassarius_scent,
                         SnailSpecies::HermitCrab => &mut self.hermit_scent,
                     };
@@ -1956,7 +1968,7 @@ impl EcologyState {
             }
         }
 
-        let [trochus_alive, cerith_alive, stomatella_alive, columbella_alive, nassarius_alive, hermit_crabs_alive] =
+        let [trochus_alive, cerith_alive, stomatella_alive, columbella_alive, nassarius_alive, hermit_crabs_alive, collonista_alive] =
             SnailSpecies::ALL.map(|s| self.snail_count(s));
         let health_sum: f32 = self.snails.iter().map(|s| s.health).sum();
         let total_snails = self.snails.len();
@@ -1991,6 +2003,7 @@ impl EcologyState {
             columbella_alive,
             nassarius_alive,
             hermit_crabs_alive,
+            collonista_alive,
             snail_condition,
             snails_born: self.life.born,
             snails_died: self.life.died,
@@ -2204,7 +2217,7 @@ fn pick_next_snail_patch(
         // 4. Habitat preference for Trochus: favor exposed rock faces & glass walls over bare sand
         let exposed_bias = if !species.on_sand() {
             match mat {
-                PatchMaterial::LiveRock if species == SnailSpecies::Stomatella => 0.02,
+                PatchMaterial::LiveRock if species.nocturnal() => 0.02,
                 PatchMaterial::LiveRock => patches.norm_y[nb_i].clamp(-0.5, 1.0) * 0.04,
                 PatchMaterial::SandTop => -0.025,
                 _ => 0.015, // natural glass panes are great grazing walls!

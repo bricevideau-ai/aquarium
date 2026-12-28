@@ -126,6 +126,7 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
             e.columbella_alive,
             e.nassarius_alive,
             e.hermit_crabs_alive,
+            e.collonista_alive,
         ])
         .filter(|(s, n)| *n > 0 || e.snails_died[*s as usize] > 0)
         .map(|(s, n)| {

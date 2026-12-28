@@ -363,6 +363,9 @@ pub struct CleanupCrewConfig {
     /// Small hermit crabs, which graze and scavenge on rock and sand.
     #[serde(default)]
     pub hermit_crab_count: usize,
+    /// *Collonista*, tiny snails that come with live rock and multiply in the tank.
+    #[serde(default)]
+    pub collonista_count: usize,
     /// Collector urchins (*Tripneustes gratilla*), and the test diameter (m) they are put in with.
     #[serde(default)]
     pub urchin_count: usize,
@@ -399,6 +402,7 @@ impl CleanupCrewConfig {
             SnailSpecies::Columbella => self.columbella_count,
             SnailSpecies::Nassarius => self.nassarius_count,
             SnailSpecies::HermitCrab => self.hermit_crab_count,
+            SnailSpecies::Collonista => self.collonista_count,
         }
     }
 
@@ -410,6 +414,7 @@ impl CleanupCrewConfig {
             SnailSpecies::Columbella => &mut self.columbella_count,
             SnailSpecies::Nassarius => &mut self.nassarius_count,
             SnailSpecies::HermitCrab => &mut self.hermit_crab_count,
+            SnailSpecies::Collonista => &mut self.collonista_count,
         }
     }
 }
@@ -431,6 +436,7 @@ impl Default for CleanupCrewConfig {
             columbella_count: 0,
             nassarius_count: 0,
             hermit_crab_count: 0,
+            collonista_count: 0,
             urchin_count: 0,
             urchin_diameter_m: young_urchin_m(),
             cucumber_count: 0,

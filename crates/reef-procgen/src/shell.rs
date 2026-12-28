@@ -529,6 +529,76 @@ pub fn nassarius() -> ShellSpecies {
     }
 }
 
+/// *Collonista*: a tiny, round, thick-walled top-shell of a few swollen whorls under a low spire,
+/// smooth but for faint threads, cream blotched with red-brown.
+pub fn collonista() -> ShellSpecies {
+    let thread = |u: f32| SpiralCord {
+        u,
+        width: 0.16,
+        height: 0.02,
+        beads_per_turn: 0.0,
+        bead_contrast: 0.0,
+    };
+    ShellSpecies {
+        name: "Collonista",
+        form: ShellParams {
+            turns: 5.0,
+            gain_per_turn: 1.62,
+            spire_half_angle_deg: 36.0,
+            // Upper suture, round outer wall and base, columella, inner wall (hidden)
+            profile: vec![
+                [-0.55, 0.87],
+                [0.12, 0.72],
+                [0.62, 0.15],
+                [0.72, -0.65],
+                [0.40, -1.45],
+                [-0.40, -1.95],
+                [-1.25, -1.95],
+                [-1.80, -1.40],
+                [-1.90, -0.40],
+                [-1.60, 0.45],
+                [-0.95, 0.87],
+            ],
+            profile_weights: vec![2.0, 2.5, 3.0, 3.0, 2.5, 2.0, 1.2, 0.8, 0.4, 0.2, 0.2],
+            cords: [0.8, 1.4, 2.0, 2.6, 3.2, 3.8, 4.4].map(thread).to_vec(),
+            axial_ribs_per_turn: 0.0,
+            axial_rib_height: 0.0,
+            axial_rib_sharpness: 1.0,
+            axial_rib_u: [0.0, 4.0],
+            varix_every_turns: 0.0,
+            varix_height: 0.0,
+            lip_obliquity: 0.45,
+            lip_lead_u: 2.6,
+            lip_flare: 0.05,
+            wall_thickness: 0.16,
+            protoconch_turns: 1.2,
+            pillar: false,
+            size_m: 0.0045,
+            // Hundreds of them live in a tank, and none is seen from close by
+            profile_samples: 32,
+            growth_samples: 90,
+        },
+        pigment: PigmentParams {
+            diffusion: 0.8,
+            a: 0.75,
+            b: 0.08,
+            eps: 0.05,
+            pacemaker_rate: 0.003,
+            substeps: 24,
+            trail: 0.75,
+        },
+        palette: ShellPalette {
+            ground: [0.88, 0.82, 0.72],
+            ground_alt: [0.78, 0.60, 0.46],
+            pigment: [0.45, 0.20, 0.13],
+            pigment_alt: [0.33, 0.15, 0.11],
+            spiral_line_strength: 0.06,
+            pattern_u: [0.0, 5.0],
+            mottle: 0.35,
+        },
+    }
+}
+
 /// *Stomatella*: a thin glossy ear of about three whorls, the last of which is nearly the whole
 /// shell. Its surface comes from [`ear_shell`]; the form here only lays out the pigment atlas,
 /// whose columns run around the shell.
