@@ -1,8 +1,10 @@
 //! A Berlin tank: little sand, live rock, a skimmer, water changes, dosing. The garden tank with its grown
-//! corals, its water no longer held: `berlin -- days change_%_a_week salt_dkh limewater_% two_part_dkh_per_day food_g_per_day refugium_L/h`
+//! corals, its water no longer held: `berlin -- days change_%_a_week salt_dkh limewater_% two_part_dkh_per_day food_g_per_day refugium_L/h [state.reef]`: `h2s_budget` looks
+//! into the sand of the tank it leaves.
 use reef_core::refugium::RefugiumConfig;
 use reef_core::showcase::Showcase;
 use reef_core::skimmer::SkimmerConfig;
+use reef_core::snapshot::checkpoint_to_bytes;
 use reef_core::water_care::{DosingConfig, WaterChangeConfig};
 use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld};
 use reef_kernels::chem::SP_NO3;
@@ -10,6 +12,7 @@ use reef_kernels::chem::SP_NO3;
 fn main() {
     let args: Vec<f32> = std::env::args()
         .skip(1)
+        .take(7)
         .map(|x| x.parse().expect("a number"))
         .collect();
     let [days, percent, kh_dkh, limewater, two_part_dkh_per_day, food_g, refugium_lph] = args[..]
@@ -70,5 +73,8 @@ fn main() {
             w.fishes.fishes.iter().map(|f| f.condition()).fold(9.0, f32::min),
             1e3 * taken
         );
+    }
+    if let Some(path) = std::env::args().nth(8) {
+        std::fs::write(path, checkpoint_to_bytes(&w).expect("a tank")).expect("written");
     }
 }

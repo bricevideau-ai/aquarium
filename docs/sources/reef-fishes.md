@@ -45,7 +45,7 @@ Outlines and colours were measured on photographs: those of the article for the 
 
 ## What they eat in the model
 
-With more food than they can eat, a day (`tests/fish.rs`): a clownfish 0.055 g dry, an anthias 0.12 g, a cardinalfish 0.06 g, a wrasse 0.05 g. A 10 cm tang keeps its weight and grows with up to 0.5 g of nori a day, and starves within three months on the films of a small tank alone.
+With more food than they can eat, a day (`tests/fish.rs`): a clownfish 0.037 g dry, an anthias 0.08 g, a cardinalfish 0.04 g, a wrasse 0.03 g. The food of a day drifts in while the lamp is at full strength, as fishes find it by eye. A 10 cm tang keeps its weight and grows with up to 0.5 g of nori a day, and starves within three months on the films of a small tank alone.
 
 ## Open doubts
 

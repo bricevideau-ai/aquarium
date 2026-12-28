@@ -825,6 +825,15 @@ impl EcologyState {
         g
     }
 
+    /// Share of the food that drifts as crumbs; the rest sinks in pieces.
+    pub(crate) fn crumbs_share(&self) -> f32 {
+        if self.has_scavengers() {
+            1.0 - PIECES_SHARE
+        } else {
+            1.0
+        }
+    }
+
     /// Part `grams` of food into what drifts off as fine crumbs (returned) and the pieces that
     /// sink to the sand, if there is a scavenger to look for them.
     pub(crate) fn sink_pieces(&mut self, grams: f32, seed: u32) -> f32 {

@@ -82,6 +82,19 @@ impl PhotoperiodConfig {
         }
     }
 
+    /// Part of the time with the lamp at full strength that falls into `[hour, hour + duration_h]`:
+    /// adds up to 1 over a day.
+    pub fn share_of_full_light(&self, hour: f32, duration_h: f32) -> f32 {
+        let full_h = self.peak_end_h - self.peak_start_h;
+        if full_h < 0.1 {
+            return duration_h / 24.0;
+        }
+        let from = (hour - self.peak_start_h).rem_euclid(24.0);
+        // Hours of full light from the start of one until a time after it
+        let lit = |h: f32| (h / 24.0).floor() * full_h + h.rem_euclid(24.0).min(full_h);
+        (lit(from + duration_h) - lit(from)) / full_h
+    }
+
     /// Smooth cosine-ramped diurnal intensity multiplier in `[moonlight_frac, 1.0]`.
     pub fn intensity_at_hour(&self, hour: f32) -> f32 {
         let mut h = hour.rem_euclid(24.0);
@@ -263,7 +276,8 @@ impl Default for ThermalEvapConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FeedingConfig {
     /// Daily dry reef-food ration in grams/day (`0.0` = unfed cycling, `0.06..0.15` = light nano feeding,
-    /// `0.40..0.80` = heavy overfeeding stress test).
+    /// `0.40..0.80` = heavy overfeeding stress test). Given little by little while the lamp is at full
+    /// strength.
     pub daily_feed_grams: f32,
     /// Initial dissolved reactive silicate (`umol/L`) from fresh aragonite sand & glass (fuels early diatom phase).
     pub initial_silicate_umol_l: f32,

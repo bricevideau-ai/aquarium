@@ -18,17 +18,19 @@ Not modelled: small animals and spores that drift from one tank to the other, pi
 
 ## On the garden tank
 
-The [Berlin tank](water-care.md#a-berlin-tank) with 2 dKH a day dosed and no water changes, for 14 days, alone and with a refugium of 40 × 30 cm and about 30 L (`--example berlin`). 900 L/h run through it; it starts with 5 g (dry) of *Sargassum* under a lamp of 60 µmol/s, lit by night.
+The [Berlin tank](water-care.md#a-berlin-tank) with 2 dKH a day dosed and no water changes, for 14 days, alone and with a refugium of 40 × 30 cm and about 30 L (`--example berlin`). 900 L/h run through it; it starts with 5 g (dry) of *Sargassum* under a lamp of 30 µmol/s, lit by night.
+
+The tank gets 1 g of food a day.
 
 | | Alone | With refugium | The real tank ([DaniReef][dani]) |
 | --- | --- | --- | --- |
-| Nitrate, day 14 | 17.9 mg/L | 15.5 | 0.5 to 1 |
-| Phosphate, day 14 | 1.8 mg/L | 1.3 | 0.03 to 0.05 |
-| pH, mean of the last 7 days | 7.64 to 7.92 | 7.68 to 7.91 | – |
+| Nitrate, day 14 | 6.5 mg/L | 5.3 | 0.5 to 1 |
+| Phosphate, day 14 | 0.29 mg/L | 0.22 | 0.03 to 0.05 |
+| pH, mean of the last 7 days | 7.70 to 8.04 | 7.71 to 7.96 | – |
 
-- The swing of the pH gets smaller by a sixth, mostly because the nights are less acid. A keeper who measured his own tank found that a refugium lit by night does not guarantee a steady pH ([reefs.com][stab]).
-- It slows the nitrate by about 15%, far from enough. Large algae hold about 5% nitrogen when dry (Holmes-Farley, [quoted here][n5]): the 7 mmol of nitrogen that build up in the tank each day would take 2 g of new dry algae a day, and 5 g of *Sargassum* do not grow that fast.
-- So the refugium does **not** explain the low nitrate of the real tank. The food (3.1 g a day) is an assumption, and hydrogen sulfide in the sand reaches 9 mg/L in both runs, which speaks for too much waste in it. This is open.
+- The swing of the pH gets smaller by a quarter. A keeper who measured his own tank found that a refugium lit by night does not guarantee a steady pH ([reefs.com][stab]).
+- It slows the nitrate by about a fifth, not enough. Large algae hold about 5% nitrogen when dry (Holmes-Farley, [quoted here][n5]), and 5 g of *Sargassum* do not grow fast enough.
+- So the refugium does **not** explain the low nitrate of the real tank. This is open. With 3.1 g of food a day, which the tank needed when its fishes breathed twice as much, nitrate reached 17.9 mg/L alone and 15.5 with the refugium.
 
 [brs]: https://www.bulkreefsupply.com/content/post/12-things-every-reefer-should-know-about-refugiums
 [dani]: https://www.danireef.com/2023/04/19/euphyllia-on-display-in-andrea-minnellas-stunning-aquarium/

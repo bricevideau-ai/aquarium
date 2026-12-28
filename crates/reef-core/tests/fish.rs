@@ -434,10 +434,10 @@ fn a_mixed_tank_lives_on_what_it_is_said_to_need() {
     keep(&mut w, 30, 0.2);
     assert_eq!(w.fishes.fishes.len(), 9);
     for (s, about) in [
-        (FishSpecies::Clownfish, 0.05),
-        (FishSpecies::Anthias, 0.12),
-        (FishSpecies::Cardinalfish, 0.05),
-        (FishSpecies::Wrasse, 0.05),
+        (FishSpecies::Clownfish, 0.037),
+        (FishSpecies::Anthias, 0.08),
+        (FishSpecies::Cardinalfish, 0.038),
+        (FishSpecies::Wrasse, 0.03),
     ] {
         let t = w.fishes.telemetry(s);
         assert!(t.condition > 0.9, "{s:?} {t:?}");
