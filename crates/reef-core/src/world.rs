@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use reef_kernels::chem::{GUILD_NOB, N_GUILDS, N_SPECIES, SP_DOC};
+use reef_kernels::units::{HOURS_PER_DAY, SECONDS_PER_DAY, SECONDS_PER_HOUR};
 use reef_kernels::PatchMaterial;
 use reef_procgen::{bake_aquascape, AquascapeField, BakedAquascape};
 
@@ -32,6 +33,22 @@ use crate::shrimp::{Haunt, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
 use crate::thermal::{ThermalState, ThermalTelemetry};
 use crate::urchin::{Pasture, UrchinState, UrchinTelemetry};
 use crate::vec3::dist;
+
+/// Most dry food that can be asked for (g/day).
+const MOST_FEED_G_DAY: f32 = 2.5;
+/// Animals that make the polyps of a mat coral draw in when they touch it: radius (m) of a snail of scale
+/// 1, and of a shrimp and a fish relative to their length (assumed).
+const SNAIL_RADIUS_M: f32 = 0.006;
+const SHRIMP_REACH: f32 = 0.3;
+const FISH_REACH: f32 = 0.2;
+/// Share of the seaweed's embryos that a full cover of coralline crust sheds (assumed).
+const CRUST_REPELS: f32 = 0.6;
+/// A sand snail of about 2.5 cm (scale 1) ploughs a furrow about as wide as its shell aperture (m). A way
+/// shorter than the first leaves none; longer than the second, it was set down elsewhere.
+const FURROW_WIDTH_M: f32 = 0.008;
+const FURROW_DEPTH_M: f32 = 0.0025;
+const SHORTEST_TRAIL_M: f32 = 0.002;
+const LONGEST_TRAIL_M: f32 = 0.12;
 
 /// Middle and radius (m).
 type Ball = ([f32; 3], f32);
@@ -261,11 +278,12 @@ impl ReefWorld {
     }
 
     pub fn hour_of_day(&self) -> f32 {
-        (self.start_hour_of_day + (self.sim_time_s / 3600.0) as f32).rem_euclid(24.0)
+        (self.start_hour_of_day + (self.sim_time_s / SECONDS_PER_HOUR as f64) as f32)
+            .rem_euclid(HOURS_PER_DAY)
     }
 
     pub fn sim_days(&self) -> f64 {
-        self.sim_time_s / 86_400.0
+        self.sim_time_s / SECONDS_PER_DAY as f64
     }
 
     /// Take other pumps, or the same with other settings, and re-solve only the quasi-steady LBM flow
@@ -376,7 +394,7 @@ impl ReefWorld {
 
     /// Live-update the daily dry feeding rate (`g/day`) without resetting simulation state.
     pub fn set_daily_feed_grams(&mut self, grams: f32) {
-        self.config.feeding.daily_feed_grams = grams.clamp(0.0, 2.5);
+        self.config.feeding.daily_feed_grams = grams.clamp(0.0, MOST_FEED_G_DAY);
     }
 
     /// Drop an immediate pinch of reef food (`g`) into the suspended organic pool.
@@ -610,14 +628,14 @@ impl ReefWorld {
     /// `light` relative to midday.
     pub fn polyps_reach(&self, head: &crate::mat_coral::Head, light: f32) -> f32 {
         let snails = self.ecology.snails.iter().filter(|s| s.alive);
-        let snails = snails.map(|s| (s.pos, 0.006 * s.shell_scale));
+        let snails = snails.map(|s| (s.pos, SNAIL_RADIUS_M * s.shell_scale));
         let urchins = self.urchins.urchins.iter();
         let shrimps = self.shrimps.shrimps.iter();
         let fishes = self.fishes.fishes.iter();
         let near = snails
             .chain(urchins.map(|u| (u.pos, u.diameter_m)))
-            .chain(shrimps.map(|s| (s.pos, 0.3 * s.length_m)))
-            .chain(fishes.map(|f| (f.pos, 0.2 * f.length_m)))
+            .chain(shrimps.map(|s| (s.pos, SHRIMP_REACH * s.length_m)))
+            .chain(fishes.map(|f| (f.pos, FISH_REACH * f.length_m)))
             .map(|(p, r)| {
                 let d: f32 = (0..3).map(|k| (p[k] - head.anchor[k]).powi(2)).sum();
                 d.sqrt() - r - head.stalk_radius_m()
@@ -765,14 +783,14 @@ impl ReefWorld {
             &self.config.light,
             self.config.feeding,
             hour,
-            self.sim_time_s / 86_400.0,
+            self.sim_time_s / SECONDS_PER_DAY as f64,
             dt_s,
         );
         let light_now = self
             .config
             .light
             .photoperiod
-            .mean_intensity(hour, dt_s / 3600.0);
+            .mean_intensity(hour, dt_s / SECONDS_PER_HOUR);
         if !self.fishes.fishes.is_empty() {
             self.prepare_fishes();
             self.fishes.step(
@@ -859,7 +877,7 @@ impl ReefWorld {
             &self.cca,
             &self.thermal.temp_c,
             hour,
-            self.sim_time_s / 86_400.0,
+            self.sim_time_s / SECONDS_PER_DAY as f64,
             dt_s,
             &mut bulk_flux_mol,
         );
@@ -1022,7 +1040,8 @@ impl ReefWorld {
                 if taken(&self.corals.blocked) || taken(&self.mat_corals.blocked) {
                     return 0.0;
                 }
-                (1.0 - self.ecology.algae_total[i]).max(0.0) * (1.0 - 0.6 * self.cca.total_cover[i])
+                (1.0 - self.ecology.algae_total[i]).max(0.0)
+                    * (1.0 - CRUST_REPELS * self.cca.total_cover[i])
             })
             .collect();
         let missed =
@@ -1056,7 +1075,7 @@ impl ReefWorld {
         self.sim_time_s += dt_s as f64;
         let now = self.sim_time_s;
         let due = |days: f32| {
-            let every = days as f64 * 86_400.0;
+            let every = days as f64 * SECONDS_PER_DAY as f64;
             every > 0.0 && (before / every).floor() < (now / every).floor()
         };
         if due(self.config.scrape_back_glass_days) {
@@ -1093,7 +1112,7 @@ impl ReefWorld {
                 continue;
             };
             let d = ((x1 - x0).powi(2) + (z1 - z0).powi(2)).sqrt();
-            if !(0.002..0.12).contains(&d) {
+            if !(SHORTEST_TRAIL_M..LONGEST_TRAIL_M).contains(&d) {
                 continue;
             }
             let scale = self
@@ -1102,8 +1121,8 @@ impl ReefWorld {
                 .iter()
                 .find(|s| s.id == id)
                 .map_or(1.0, |s| s.shell_scale);
-            // A snail of ~2.5 cm ploughs a furrow about as wide as its shell aperture
-            self.sand.plough([x0, z0], [x1, z1], 0.008 * scale, 0.0025);
+            self.sand
+                .plough([x0, z0], [x1, z1], FURROW_WIDTH_M * scale, FURROW_DEPTH_M);
         }
     }
 
@@ -1115,7 +1134,7 @@ impl ReefWorld {
         // 1 h macro steps: operator splitting between reactions, ecology and transport keeps
         // the nitrogen cycle within ~20% of a 20-minute reference (3 h steps were ~60% off)
         let step_s = Self::MACRO_STEP_S;
-        let total_s = (days * 86_400.0).max(step_s);
+        let total_s = (days * SECONDS_PER_DAY).max(step_s);
         let n_steps = (total_s / step_s).round().max(1.0) as usize;
         let dt = total_s / n_steps as f32;
         let mut last = self.step_seconds(dt);

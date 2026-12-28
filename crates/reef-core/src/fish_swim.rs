@@ -20,6 +20,7 @@ use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
 use crate::flow::FlowFieldCache;
+use crate::random::unit_24;
 use crate::shrimp_swim::Water;
 use crate::vec3::{cross, dist, dot, normalize};
 
@@ -792,7 +793,7 @@ struct Dice(u32);
 impl Dice {
     fn roll(&mut self) -> f32 {
         self.0 = hash_u32(self.0.wrapping_add(0x9e37_79b9));
-        (self.0 >> 8) as f32 / (1u32 << 24) as f32
+        unit_24(self.0)
     }
 
     fn between(&mut self, a: f32, b: f32) -> f32 {

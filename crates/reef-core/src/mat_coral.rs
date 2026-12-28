@@ -97,7 +97,7 @@ use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
 use crate::matter::{nh3_wasting, uptake_dues, Cnp, Shortfall, Surroundings, NH3_LC50_SOFT_CORAL};
-use crate::random::roll;
+use crate::random::{roll, unit_24};
 use crate::rockwork::Moves;
 use crate::vec3::{dist, normalize};
 
@@ -1112,7 +1112,7 @@ impl Head {
         let feels = curve(self.condition().min(self.symbionts), t.by_condition);
         let shed = t.sheds.map_or(1.0, |t| {
             // All that grew from one fragment sheds together, within half a day. A new one waits
-            let share = |k: u32| (hash_u32(k) >> 8) as f32 / (1u32 << 24) as f32;
+            let share = |k: u32| unit_24(hash_u32(k));
             let phase = 0.35 + 0.6 * share(self.founder as u32 + 77);
             let day = day as f32 + 0.5 * share(self.seed) + phase * t.every;
             let since = day.rem_euclid(t.every);
@@ -2005,7 +2005,7 @@ impl MatCoralState {
                 Form::Leather(_) => (0.8 * h.crown_m()).max(h.foot_m())..1.5 * h.crown_m() + 0.02,
                 _ => t.spacing_m[0]..t.spacing_m[1],
             };
-            let chance = |i: usize| (hash_u32(seed ^ i as u32) >> 8) as f32 / (1u32 << 24) as f32;
+            let chance = |i: usize| unit_24(hash_u32(seed ^ i as u32));
             let good = |i: usize| ground.likes(i, t, 150.0) + ground.current(i, t);
             let site = if t.packs {
                 let disc = h.disc();

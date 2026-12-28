@@ -27,6 +27,7 @@
 
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM};
 use reef_kernels::granular::RHO_GRAIN;
+use reef_kernels::rates::q10_from;
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::units::{molar_mass, DAYS_PER_YEAR, SECONDS_PER_DAY};
 use reef_kernels::{idx_2d, idx_sand, PatchMaterial};
@@ -34,11 +35,11 @@ use reef_procgen::{BakedAquascape, JaubertBedConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::chemistry::BulkChemState;
-use crate::ecology::{bury_detritus_in_sand, EcologyState};
+use crate::ecology::{bury_detritus_in_sand, EcologyState, FILM_G_M2, FILM_NP};
 use crate::macroalga::MacroalgaState;
 use crate::matter::{nh3_wasting, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
 use crate::percolation::SandBedChemState;
-use crate::random::roll;
+use crate::random::{roll, unit_24};
 use crate::sandbed::SandSurface;
 
 /// Fresh mass (g) = `MASS_A * L^3`, L in cm; growth constant (1/year) and largest length (cm).
@@ -72,24 +73,56 @@ pub const PELLET_DAYS: f32 = 2.0;
 /// cucumber that finds nothing (assumed).
 const RESP: f32 = 0.09 * 24.0 / 32_000.0;
 const RESP_EXP: f32 = 0.42;
+const RESP_AT_C: f32 = 27.0;
+const RESP_Q10: f32 = 2.0;
 const RESP_STARVED: f32 = 0.5;
 /// It dies when shrunk to this share of the most it has weighed (assumed).
 const STARVED: f32 = 0.2;
+/// How much faster one that has shrunk fills out again (assumed).
+const REGAINS: f32 = 5.0;
 
 /// Distance crawled per day (m) by an 8 cm animal; goes with the square root of length (assumed:
 /// other tropical species walk 2-8 m/day).
 const CRAWL_M_PER_DAY: f32 = 2.5;
+const TYPICAL_LENGTH_M: f32 = 0.08;
 /// Width swept by the ring of tentacles, relative to the body length (assumed).
 const MOUTH_WIDTH: f32 = 0.22;
 /// Share picked up in one pass: detritus, diatoms, cyanobacteria (assumed).
 const PICK_UP: [f32; 3] = [0.8, 0.7, 0.3];
-/// Dry mass (`g/m^2` at full cover) of diatoms and cyanobacteria, as in `ecology`.
-const FILM_G_M2: [f32; 2] = [1.8, 4.2];
 /// Detritus (`g/m^2`) that attracts it half as much as a feast would (assumed).
 const TASTY_G_M2: f32 = 0.5;
+/// How much it cares for cyanobacteria, relative to other food (assumed).
+const CYANO_TASTE: f32 = 0.3;
+
+/// How it picks its way: marks for open sand ahead, for food on it, for going straight on and for chance
+/// (assumed). One that is hemmed in goes by chance alone.
+mod pick {
+    pub const OPEN: f32 = 1.2;
+    pub const FOOD: f32 = 1.5;
+    pub const AHEAD: f32 = 0.5;
+    pub const CHANCE: f32 = 0.35;
+    pub const HEMMED_IN: f32 = 10.0;
+}
+/// All in body radii: how far it keeps from others and from its own tail, where that starts behind the head,
+/// and the bends it makes when its way is barred and when it is not (assumed).
+const APART: f32 = 1.8;
+const NECK: f32 = 4.0;
+const TIGHT_BEND: f32 = 0.4;
+const WIDE_BEND: f32 = 1.6;
 
 /// Spacing of the points kept of its path (m).
 const PATH_STEP_M: f32 = 0.0025;
+
+/// Shortest and longest cucumber to buy (m), and how often a place for it is looked for.
+const LENGTHS_M: [f32; 2] = [0.04, 0.20];
+const PLACES_TRIED: usize = 4000;
+/// Pellets lie this far from the glass (m) and leave heaps this wide when they fall apart; what a cucumber
+/// that is taken out had in its gut leaves a larger one.
+const PELLET_FROM_GLASS_M: f32 = 0.003;
+const PELLET_HEAP_M: f32 = 0.004;
+const GUT_HEAP_M: f32 = 0.02;
+/// Body radius (m) to look at the sand with when no cucumber has done so yet.
+const ANY_RADIUS_M: f32 = 0.01;
 
 /// A fecal pellet: sand bound by mucus, lying on the bed.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -166,7 +199,7 @@ impl Cucumber {
     }
 
     fn crawl_m_day(&self) -> f32 {
-        CRAWL_M_PER_DAY * (self.length_m() / 0.08).sqrt()
+        CRAWL_M_PER_DAY * (self.length_m() / TYPICAL_LENGTH_M).sqrt()
     }
 
     fn random(&mut self) -> f32 {
@@ -279,7 +312,7 @@ impl CucumberState {
             }
             empty_gut(&c, sand);
         }
-        let length_m = length_m.clamp(0.04, 0.20);
+        let length_m = length_m.clamp(LENGTHS_M[0], LENGTHS_M[1]);
         while self.cucumbers.len() < count {
             self.ground.refresh(baked, sand, BODY_RADIUS * length_m);
             self.next_id += 1;
@@ -316,11 +349,10 @@ impl CucumberState {
         sand: &SandSurface,
         rng: &mut u32,
     ) -> Option<(Vec<[f32; 2]>, f32)> {
-        (0..4000).find_map(|_| {
+        (0..PLACES_TRIED).find_map(|_| {
             *rng = hash_u32(rng.wrapping_add(0x9e37_79b9));
             let cell = *rng as usize % sand.len();
-            let heading =
-                (hash_u32(*rng) >> 8) as f32 / (1u32 << 24) as f32 * std::f32::consts::TAU;
+            let heading = unit_24(hash_u32(*rng)) * std::f32::consts::TAU;
             let head = sand.cell_xz(cell % sand.nx, cell / sand.nx);
             let path: Vec<[f32; 2]> = (0..n)
                 .map(|i| {
@@ -460,8 +492,8 @@ impl CucumberState {
         let e = &tank.ecology;
         let n = e.n_patches;
         e.detritus_g_m2[i]
-            + FILM_G_M2[0] * e.algae_cover[ALGAE_DIATOM * n + i]
-            + 0.3 * FILM_G_M2[1] * e.algae_cover[ALGAE_CYANO * n + i]
+            + FILM_G_M2[ALGAE_DIATOM] * e.algae_cover[ALGAE_DIATOM * n + i]
+            + CYANO_TASTE * FILM_G_M2[ALGAE_CYANO] * e.algae_cover[ALGAE_CYANO * n + i]
     }
 
     /// Move the head by `ds` metres, or turn on the spot where it cannot go on.
@@ -476,8 +508,8 @@ impl CucumberState {
         };
         // Its own tail and other cucumbers are in the way too, unless it already lies on them
         let taken = |q: [f32; 2]| {
-            let near = |o: &[f32; 2]| dist(*o, q) < 1.8 * r && dist(*o, q) < dist(*o, c.path[0]);
-            let neck = (4.0 * r / PATH_STEP_M) as usize;
+            let near = |o: &[f32; 2]| dist(*o, q) < APART * r && dist(*o, q) < dist(*o, c.path[0]);
+            let neck = (NECK * r / PATH_STEP_M) as usize;
             others.iter().any(near) || c.path.iter().skip(neck).any(near)
         };
         let ahead = step(c.heading, 0.5 * r);
@@ -506,13 +538,13 @@ impl CucumberState {
                 }
                 let food = food / LOOK as f32;
                 let score = if free > 0 {
-                    1.2 * free as f32 / LOOK as f32
-                        + 1.5 * food / (food + TASTY_G_M2)
-                        + 0.5 * turn.cos()
-                        + 0.35 * noise
+                    pick::OPEN * free as f32 / LOOK as f32
+                        + pick::FOOD * food / (food + TASTY_G_M2)
+                        + pick::AHEAD * turn.cos()
+                        + pick::CHANCE * noise
                 } else {
                     // Hemmed in: grope about until something opens
-                    noise - 10.0
+                    noise - pick::HEMMED_IN
                 };
                 if score > best.0 {
                     best = (score, h);
@@ -522,7 +554,12 @@ impl CucumberState {
             c.since_choice_m = 0.0;
         }
         // A soft body bends within about its own width
-        let bend = ds / if blocked { 0.4 * r } else { 1.6 * r };
+        let bend = ds
+            / if blocked {
+                TIGHT_BEND * r
+            } else {
+                WIDE_BEND * r
+            };
         let off = wrap(c.target_heading - c.heading);
         c.heading = wrap(c.heading + off.clamp(-bend, bend));
         let to = [
@@ -576,14 +613,14 @@ impl CucumberState {
                 let cover = &mut e.algae_cover[a * n + i];
                 let off = *cover * part * PICK_UP[k + 1];
                 *cover -= off;
-                film += (off * FILM_G_M2[k] * area) as f64;
+                film += (off * FILM_G_M2[a] * area) as f64;
             }
             e.refresh_cover_sums(i);
             // Films are built with 70% of the detritus N and P content (see `ecology`)
             food.add(Cnp {
                 c: (detritus + film) * mol.mol_c_per_g as f64,
-                n: (detritus + 0.7 * film) * mol.mol_n_per_g as f64,
-                p: (detritus + 0.7 * film) * mol.mol_p_per_g as f64,
+                n: (detritus + FILM_NP * film) * mol.mol_n_per_g as f64,
+                p: (detritus + FILM_NP * film) * mol.mol_p_per_g as f64,
             });
         }
 
@@ -620,7 +657,7 @@ impl CucumberState {
         let n_bulk = tank.chem.bulk_dims.len();
         let head = c.head();
         let cell = self.water_cell(tank, head);
-        let q10 = 2.0_f32.powf((tank.temp_c[cell] - 27.0) / 10.0);
+        let q10 = q10_from(RESP_Q10, tank.temp_c[cell], RESP_AT_C);
         let out = 1.0 - (-(days / GUT_DAYS) as f64).exp();
 
         let mut passed = [0.0; 2];
@@ -641,7 +678,7 @@ impl CucumberState {
         let l = length_cm(c.fresh_g());
         let longer = GROWTH_PER_YEAR / DAYS_PER_YEAR * (MAX_LENGTH_CM - l).max(0.0) * days;
         // One that has shrunk may fill out again quickly
-        let regain = if c.condition() < 1.0 { 5.0 } else { 1.0 };
+        let regain = if c.condition() < 1.0 { REGAINS } else { 1.0 };
         let growth = (soft_c_mol(l + regain * longer) - c.soft.c).max(0.0);
 
         let used = Cnp {
@@ -671,7 +708,11 @@ impl CucumberState {
             let tail = c.along(c.length_m());
             let r = 0.5 * self.ground.radius_m;
             let off = [(c.random() - 0.5) * r, (c.random() - 0.5) * r];
-            let pos = clamp_to_tank([tail[0] + off[0], tail[1] + off[1]], 0.003, tank.baked);
+            let pos = clamp_to_tank(
+                [tail[0] + off[0], tail[1] + off[1]],
+                PELLET_FROM_GLASS_M,
+                tank.baked,
+            );
             self.pellets.push(Pellet {
                 pos,
                 volume_m3: pellet as f32,
@@ -703,7 +744,7 @@ impl CucumberState {
             return;
         }
         if self.ground.patch.len() != tank.sand.len() {
-            self.ground.refresh(tank.baked, tank.sand, 0.01);
+            self.ground.refresh(tank.baked, tank.sand, ANY_RADIUS_M);
         }
         let mut kept = Vec::with_capacity(self.pellets.len());
         for p in std::mem::take(&mut self.pellets) {
@@ -711,7 +752,8 @@ impl CucumberState {
                 kept.push(p);
                 continue;
             }
-            tank.sand.cast(p.pos, 0.004, p.volume_m3, p.fines_m3);
+            tank.sand
+                .cast(p.pos, PELLET_HEAP_M, p.volume_m3, p.fines_m3);
             let i = self.patch_at(tank.sand, p.pos);
             let area = tank.baked.patches.area_m2[i].max(1e-7);
             // One grain deep is enough to hide it
@@ -845,7 +887,7 @@ impl Ground {
 fn empty_gut(c: &Cucumber, sand: &mut SandSurface) {
     let tail = c.along(c.length_m());
     let [v, f]: [f64; 2] = std::array::from_fn(|k| c.gut_sand[k] + c.rectum_sand[k]);
-    sand.cast(tail, 0.02, v as f32, f as f32);
+    sand.cast(tail, GUT_HEAP_M, v as f32, f as f32);
 }
 
 fn clamp_to_tank(q: [f32; 2], room: f32, baked: &BakedAquascape) -> [f32; 2] {
