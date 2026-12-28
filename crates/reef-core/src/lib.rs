@@ -35,6 +35,7 @@ pub mod skimmer;
 pub mod snail_life;
 pub mod snapshot;
 pub mod stock;
+pub mod surface_film;
 pub mod thermal;
 pub mod urchin;
 mod vec3;

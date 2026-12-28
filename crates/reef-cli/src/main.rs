@@ -208,6 +208,9 @@ struct StockArgs {
     /// Protein skimmer: water drawn through it (L/h, 0 = none); with `--resume`, left as it is unless given.
     #[arg(long, value_name = "LPH")]
     skimmer: Option<f32>,
+    /// Surface skimmer standing in the tank, which draws in the film on the water and mixes it back (L/h, 0 = none); with `--resume`, left as it is unless given.
+    #[arg(long, value_name = "LPH")]
+    surface_skimmer: Option<f32>,
     /// Lamp: reef-led (the usual one), sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red light in µmol/s; with `--resume`, left as it is unless given.
     #[arg(long, value_parser = lamp_from_text, value_name = "LAMP")]
     lamp: Option<[f32; 5]>,
@@ -355,6 +358,9 @@ fn run_simulation(
     }
     if let Some(lph) = stock.skimmer {
         reef_core::worker::Tweak::SkimmerLph(lph).apply(&mut world);
+    }
+    if let Some(lph) = stock.surface_skimmer {
+        reef_core::worker::Tweak::SurfaceSkimmerLph(lph).apply(&mut world);
     }
     if let Some(lph) = stock.refugium {
         let (flow, light) = (FlowSolveOptions::default(), LightSolveOptions::default());

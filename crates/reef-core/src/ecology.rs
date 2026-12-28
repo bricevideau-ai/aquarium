@@ -216,6 +216,9 @@ pub struct EcologyState {
     /// catch them as they do food, but no fish eats them. Saved on its own.
     #[serde(skip)]
     pub drifting_waste_g: f32,
+    /// Film on the surface of the water (`g` dry mass), see [`crate::surface_film`]. Saved on its own.
+    #[serde(skip)]
+    pub film_g: f32,
     /// Optical shading index on underlying CCA (`0.20 * Diatom + 0.85 * Turf + 0.85 * Cyano`).
     /// Thin translucent diatom films barely shade CCA, whereas thick turf & cyano mats smother it.
     pub cca_shade_index: Vec<f32>,
@@ -408,6 +411,7 @@ impl EcologyState {
             hair_g_m2: vec![0.0_f32; n],
             mucus_c_mol: 0.0,
             drifting_waste_g: 0.0,
+            film_g: 0.0,
             cca_shade_index: vec![0.0_f32; n],
             pods_density,
             infauna_density,

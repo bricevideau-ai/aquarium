@@ -469,6 +469,7 @@ func _setup_ui() -> void:
 	_ui.nori_spin.value_changed.connect(func(v): controller.set_daily_nori_grams(v))
 	_ui.scrape_spin.value_changed.connect(func(v): controller.set_scrape_back_glass_days(v))
 	_ui.skimmer_spin.value_changed.connect(func(v): controller.set_skimmer_lph(v))
+	_ui.surface_skimmer_spin.value_changed.connect(func(v): controller.set_surface_skimmer_lph(v))
 	_ui.refugium_btn.pressed.connect(func():
 		var size := _ui.refugium_size
 		_long_job_label = controller.set_refugium(
@@ -652,6 +653,7 @@ func _rebuild_tank(with_draft := false) -> void:
 		# It starts empty and unfed
 		controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
 		controller.set_skimmer_lph(_ui.skimmer_spin.value)
+		controller.set_surface_skimmer_lph(_ui.surface_skimmer_spin.value)
 		_send_water_care()
 		_lamps.send_to_new_tank()
 		_syncs_after_build = true
@@ -660,6 +662,7 @@ func _rebuild_tank(with_draft := false) -> void:
 	controller.set_daily_nori_grams(_ui.nori_spin.value)
 	controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
 	controller.set_skimmer_lph(_ui.skimmer_spin.value)
+	controller.set_surface_skimmer_lph(_ui.surface_skimmer_spin.value)
 	_send_water_care()
 	controller.set_zoanthus_mixed(_ui.mixed_toggle.button_pressed)
 	controller.set_leather_cm(_ui.leather_spin.value)
@@ -677,6 +680,7 @@ func _settings() -> Dictionary:
 	var out := _stock_settings()
 	out[_ui.scrape_spin] = _ui.scrape_spin.value
 	out[_ui.skimmer_spin] = _ui.skimmer_spin.value
+	out[_ui.surface_skimmer_spin] = _ui.surface_skimmer_spin.value
 	out[_ui.change_spin] = _ui.change_spin.value
 	out[_ui.change_days_spin] = _ui.change_days_spin.value
 	out[_ui.salt_spin] = _ui.salt_spin.value
@@ -865,6 +869,7 @@ func _sync_controls_to_tank() -> void:
 	_ui.lime_spin.set_value_no_signal(float(s.get("limewater_percent", 0.0)))
 	_ui.two_part_spin.set_value_no_signal(float(s.get("two_part_dkh", 0.0)))
 	_ui.skimmer_spin.set_value_no_signal(float(s.get("skimmer_lph", 0.0)))
+	_ui.surface_skimmer_spin.set_value_no_signal(float(s.get("surface_skimmer_lph", 0.0)))
 	if not _stock.asked("mat"):
 		_ui.mixed_toggle.set_pressed_no_signal(bool(s.get("zoanthus_mixed", false)))
 		_ui.leather_spin.set_value_no_signal(float(s.get("leather_cm", 7.0)))

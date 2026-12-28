@@ -152,6 +152,9 @@ pub struct BulkChemState {
     pub ph: Vec<f32>,
     /// Derived open-water aragonite saturation state.
     pub omega_arag: Vec<f32>,
+    /// Share by which a film on the water slows the exchange with the air.
+    #[serde(skip)]
+    pub(crate) air_slowed: f32,
     /// Derived dissolved `[CO2*]` (`mol/m^3`) for gas exchange.
     pub co2_aq: Vec<f32>,
 
@@ -327,6 +330,7 @@ impl BulkChemState {
             conc,
             ph: vec![carb0.ph; n_bulk],
             omega_arag: vec![carb0.omega_arag; n_bulk],
+            air_slowed: 0.0,
             co2_aq: vec![carb0.co2_mol_m3; n_bulk],
             rock_patch_indices,
             rock_bulk_indices,
@@ -642,7 +646,8 @@ impl BulkChemState {
                 }
                 let agit = flow.surface_agitation_ms[idx_2d(ix, iz, nx)];
                 // Surface piston velocity k_L (m/s): stagnant ~1.5e-5, agitated ~1.5e-4 m/s
-                let k_l_o2 = (1.8e-5_f32 + 1.6e-3 * agit).clamp(1.5e-5, 4.0e-4);
+                let clean = (1.8e-5_f32 + 1.6e-3 * agit).clamp(1.5e-5, 4.0e-4);
+                let k_l_o2 = clean * (1.0 - self.air_slowed);
                 // Other gases follow the square root of their diffusivity
                 let per_s = |ratio: f32| (k_l_o2 * ratio * dx * dx) as f64;
                 let t_s = bulk_temp_c[idx];

@@ -63,6 +63,8 @@ pub enum Tweak {
     Dosing(crate::water_care::DosingConfig),
     /// Water through the skimmer (L/h), 0 for none.
     SkimmerLph(f32),
+    /// Water drawn through a surface skimmer that stands in the tank (L/h).
+    SurfaceSkimmerLph(f32),
     /// Whether pieces of *Zoanthus* put in from now on mix colour forms.
     ZoanthusMixed(bool),
     /// How wide leather corals are that are put in from now on (cm).
@@ -102,9 +104,12 @@ impl Tweak {
                 world.config.dosing = (dosing != Default::default()).then_some(dosing)
             }
             Tweak::SkimmerLph(flow_lph) => {
-                world.config.skimmer =
-                    (flow_lph > 0.0).then_some(crate::skimmer::SkimmerConfig { flow_lph })
+                world.config.skimmer = (flow_lph > 0.0).then_some(crate::skimmer::SkimmerConfig {
+                    flow_lph,
+                    overflow: true,
+                })
             }
+            Tweak::SurfaceSkimmerLph(lph) => world.config.surface_skimmer_lph = lph.max(0.0),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),
             Tweak::ScrapeBackGlassDays(days) => world.config.scrape_back_glass_days = days.max(0.0),
             Tweak::BackGlassCleaned(clean) => {

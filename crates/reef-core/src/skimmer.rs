@@ -16,6 +16,9 @@ const CAUGHT_PER_PASS: f64 = 0.20;
 pub struct SkimmerConfig {
     /// Water drawn through the skimmer (L/h).
     pub flow_lph: f32,
+    /// The water comes over an overflow, which takes the film off the surface.
+    #[serde(default)]
+    pub overflow: bool,
 }
 
 /// What the foam has carried off, and what of the water's organics would stick to bubbles.
@@ -32,7 +35,7 @@ pub struct Skimmate {
 impl ReefWorld {
     /// Skim for `dt_s`. `made_mol` is the dissolved organic carbon that got into the water in this step.
     pub(crate) fn skim(&mut self, made_mol: f64, warmth: [f32; 2], dt_s: f32) {
-        let Some(SkimmerConfig { flow_lph }) = self.config.skimmer.filter(|s| s.flow_lph > 0.0)
+        let Some(SkimmerConfig { flow_lph, .. }) = self.config.skimmer.filter(|s| s.flow_lph > 0.0)
         else {
             return;
         };

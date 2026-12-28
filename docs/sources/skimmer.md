@@ -8,6 +8,7 @@ Code: `reef-core/src/skimmer.rs`, `BulkChemState::air` in `chemistry.rs`. How to
 | Caught of that share each time the water passes | 20% | 5 to 39%, from their rates (0.007 to 0.048 per minute) on 114 L at 450 to 1500 L/h ([same][perf]) | measured, one mean for all skimmers |
 | Drifting waste caught per pass | 20% | a foam column on seawater fish tanks took out 20% of the particles an hour ([Ifremer][airl], abstract, no flow given) | **assumed** as for the dissolved organics |
 | Fish droppings | a quarter too fine to settle; pellets come down where the current lets them, the rest drifts | settling tanks missed about 20 to 31% of the feces of trout (computed from [this feeding trial][wur]) | **freshwater fish**; the currents that let waste settle are **assumed** ([chemistry](chemistry.md)) |
+| Film on the water | comes with the water over the overflow, 80% kept | – | see [surface-film.md](surface-film.md) |
 | Oxygen and CO2 | each pass brings the water that went through into balance with the air | – | **assumed** |
 | Nitrate and phosphate | not touched: neither sticks to bubbles | – | well known |
 

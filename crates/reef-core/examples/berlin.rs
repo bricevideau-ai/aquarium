@@ -26,7 +26,10 @@ fn main() {
     config.feeding.daily_feed_grams = food_g;
     // As in the beds of docs/sources/sand-bed.md
     config.bed.live_permeability_fraction = 0.2;
-    config.skimmer = Some(SkimmerConfig { flow_lph: 900.0 });
+    config.skimmer = Some(SkimmerConfig {
+        flow_lph: 900.0,
+        overflow: true,
+    });
     config.water_change = (percent > 0.0).then_some(WaterChangeConfig {
         share: 0.01 * percent,
         every_days: 7.0,

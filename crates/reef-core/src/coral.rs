@@ -114,6 +114,7 @@ use crate::macroalga::{fluid_cell, MacroalgaState};
 use crate::matter::{nh3_wasting, uptake_dues, Cnp, Shortfall, NH3_LC50_CORAL};
 use crate::random::roll;
 use crate::rockwork::Moves;
+use crate::surface_film::MUCUS_N;
 use crate::vec3::{add_scaled, cross, dist, dot, normalize, sub};
 
 /// `umol/cm^2/h` in `mol/m^2/s`.
@@ -2046,7 +2047,19 @@ impl CoralState {
             c.tissue.add(out.scaled(-1.0));
             gain.add(out.scaled(-1.0));
             self.gained.add(gain);
-            let dissolved_c = tank.ecology.shed_mucus(out.c);
+            // A healthy coral gives off solid mucus with nitrogen in it, one of thin tissue saves it
+            let n = (MUCUS_N * (area * dt_s) as f64 * healthy as f64).min(0.1 * c.tissue.n);
+            let [mucus_c, mucus_p] = tank.ecology.shed_solid_mucus(n);
+            // Its carbon comes out of the surplus, if there is enough
+            let surplus = out.c.min(mucus_c);
+            let shed = Cnp {
+                c: surplus - mucus_c,
+                n: -n,
+                p: -mucus_p,
+            };
+            c.tissue.add(shed);
+            self.gained.add(shed);
+            let dissolved_c = tank.ecology.shed_mucus(out.c - surplus);
             let mut add = |sp: usize, v: f64| flux[sp * nb + home] += v as f32;
             add(SP_DOC, dissolved_c);
             add(SP_TAN, out.n);

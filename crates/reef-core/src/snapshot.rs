@@ -49,8 +49,8 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// pumps, version 22 more than one species of fish, version 23 which parts of the stony corals are
 /// bare (in older saves none), version 24 hair algae (in older saves none),
 /// version 25 hermit crabs, and version 26 the mucus on the sand, and version 27 what the skimmer took out (in older saves
-/// none), and version 28 the refugium, a checkpoint within the checkpoint, and version 29 the drifting waste. All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 29;
+/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, and version 30 the film on the water. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 30;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -73,6 +73,7 @@ const VERSION_WITHOUT_MUCUS: u32 = 25;
 const VERSION_WITHOUT_SKIMMER: u32 = 26;
 const VERSION_WITHOUT_REFUGIUM: u32 = 27;
 const VERSION_WITHOUT_DRIFT: u32 = 28;
+const VERSION_WITHOUT_FILM: u32 = 29;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -162,6 +163,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
                 &world.skimmate,
                 &refugium,
                 &world.ecology.drifting_waste_g,
+                &world.ecology.film_g,
             ),
         ),
         &mut out,
@@ -217,7 +219,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     let mut hair: Vec<f32> = Vec::new();
     let (mut mucus_c_mol, mut skimmate) = Default::default();
     let mut refugium: Option<(f32, Vec<u8>)> = None;
-    let mut drifting_waste_g = 0.0;
+    let (mut drifting_waste_g, mut film_g) = (0.0, 0.0);
     let mut flow = ck.flow;
     let mut cca = ck.cca;
     cca.reserve_mol = vec![0.0; baked.patches.len()];
@@ -324,9 +326,14 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                                                                 .map_err(living)?;
                                                         refugium = r;
                                                         if version > VERSION_WITHOUT_DRIFT {
-                                                            drifting_waste_g =
-                                                                postcard::from_bytes(rest)
+                                                            let (g, rest) =
+                                                                postcard::take_from_bytes(rest)
                                                                     .map_err(living)?;
+                                                            drifting_waste_g = g;
+                                                            if version > VERSION_WITHOUT_FILM {
+                                                                film_g = postcard::from_bytes(rest)
+                                                                    .map_err(living)?;
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -350,6 +357,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     ecology.hair_g_m2 = hair;
     ecology.mucus_c_mol = mucus_c_mol;
     ecology.drifting_waste_g = drifting_waste_g;
+    ecology.film_g = film_g;
     ecology.set_snail_life(snails, &baked);
     ecology.refresh_walkable(&baked);
     ecology.block_patches(&corals.blocked);
