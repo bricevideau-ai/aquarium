@@ -49,4 +49,19 @@ Colonies are grown by the same rules as any other coral until they are as large 
 | Fishes: two tangs, three clownfish, three anthias, two cardinals, a wrasse | as many; which species of tang, cardinal and wrasse is [a guess](reef-fishes.md) |
 | Frag rack | left out |
 
+### How much living coral there is
+
+In the front view his bushy corals are so full that little rock shows between them. Measured colonies say how much living surface that is: for *Acropora* other than staghorns and tables 0.837 · D^2.459 cm², for *Seriatopora* 0.831 · D^2.451, for *Stylophora* 0.878 · D^2.413, for staghorns 0.838 · D^2.024, with D the largest width in cm ([Chandler et al. 2024][chan], colonies of 3 to 150 cm). Such an area comes from pictures all around a colony and misses what is hidden between the branches, so it is rather too low.
+
+| When planted | Living area | Published for the same widths |
+| --- | --- | --- |
+| All colonies of these four kinds, before they filled up | 0.70 m² | 1.43 m² |
+| Now | 1.10 m² | 1.42 m² |
+| The largest, green *Acropora*, 26 cm wide | 2200 cm² (was 1130) | 2620 cm² |
+| The largest *Seriatopora*, 23 cm wide | 1650 cm² | 1820 cm² |
+| The two small *Seriatopora* beside it | 270 cm² each | 620 to 680 cm²: **still too thin** |
+
+The first line is after 14 days in the tank. How they fill up is described with [*Acropora*](acropora.md#growth).
+
+[chan]: https://researchonline.jcu.edu.au/85059/1/Chandler%20et%20al.%202024%20Sci%20Rep.pdf "Sci. Rep. 14, read in December 2026, in part"
 [dani]: https://www.danireef.com/2023/04/19/euphyllia-on-display-in-andrea-minnellas-stunning-aquarium/ "Read in December 2026"
