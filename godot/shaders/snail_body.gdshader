@@ -98,7 +98,8 @@ void vertex() {
 	}
 	v_steps = walked / (WALK_WRAP_M / round(WALK_WRAP_M / (STEP * 2.0 * half_length)));
 	// Now and then it stops to chew
-	v_rasping = busy * smoothstep(-0.75, -0.55, sin(t * 0.21) * 0.6 + sin(t * 0.083 + 2.0) * 0.4);
+	float bout = fract(t / 23.0);
+	v_rasping = busy * smoothstep(0.0, 0.02, bout) * (1.0 - smoothstep(0.88, 0.90, bout));
 	vec3 move = vec3(0.0);
 	bool siphon = UV2.x > 0.45 && UV2.x < 0.55;
 	if (siphon) {
