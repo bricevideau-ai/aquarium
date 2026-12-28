@@ -14,8 +14,31 @@ use std::f32::consts::{FRAC_1_SQRT_2, PI};
 
 use reef_procgen::BakedAquascape;
 
-use crate::coral::{widen_base, young_branch, Colony, Node, StonySpecies, Traits};
-use crate::vec3::{cross, dist, dot, normalize, sub, V3};
+use crate::coral::{
+    widen_base, young_branch, Colony, Node, StonySpecies, Traits, GLASS_GAP_M, MOST_ROUNDS,
+    ROUND_M, SPROUT_M,
+};
+use crate::vec3::{beside, cross, dist, dot, normalize, sub, V3};
+
+/// Open tentacles stay this far under the surface (m).
+const SURFACE_GAP_M: f32 = 0.010;
+/// A tube stops when less than this lies free ahead of it (m), whatever the gap of its species.
+const LEAST_GAP_M: f32 = 0.003;
+/// Ways that a polyp may pull apart.
+const FORK_WAYS: usize = 8;
+
+/// How a tube chooses its way, relative to going straight on. By eye.
+mod steer {
+    /// Away from a point this much of its height below the foot of the colony.
+    pub const OUT: f32 = 0.22;
+    pub const BELOW: f32 = 0.6;
+    pub const UP: f32 = 0.10;
+    /// Away from other polyps, and from rock nearer than `SHY_M`.
+    pub const APART: f32 = 0.9;
+    pub const OFF_ROCK: f32 = 0.5;
+    pub const SHY_M: f32 = 0.010;
+    pub const CHANCE: f32 = 0.10;
+}
 
 /// What a species with tubes has on top of them.
 #[derive(Clone, Copy, Debug)]
@@ -334,9 +357,9 @@ fn clearance(
     others
         .min(baked.field.eval_rock_sdf(at) - r)
         .min(at[1] - baked.field.sand_height(at[0], at[2]) - r)
-        .min(tank.water_surface_y - at[1] - crown.crown_m - 0.010)
-        .min(at[0].min(tank.length_x - at[0]) - r - 0.006)
-        .min(at[2].min(tank.depth_z - at[2]) - r - 0.006)
+        .min(tank.water_surface_y - at[1] - crown.crown_m - SURFACE_GAP_M)
+        .min(at[0].min(tank.length_x - at[0]) - r - GLASS_GAP_M)
+        .min(at[2].min(tank.depth_z - at[2]) - r - GLASS_GAP_M)
 }
 
 /// Tube `i` has got longer by one step: turn it, let its polyp divide, or stop it.
@@ -353,7 +376,11 @@ fn advance(colonies: &mut [Colony], k: usize, i: usize, crowd: Crowd, baked: &Ba
         .collect();
 
     // Away from the foot of the colony, up, and off the other polyps and the rock
-    let foot = [c.anchor[0], c.anchor[1] - 0.6 * c.size_m()[0], c.anchor[2]];
+    let foot = [
+        c.anchor[0],
+        c.anchor[1] - steer::BELOW * c.size_m()[0],
+        c.anchor[2],
+    ];
     let out = normalize(sub(tip.pos, foot));
     let mut push = [0.0_f32; 3];
     for o in &others {
@@ -367,37 +394,35 @@ fn advance(colonies: &mut [Colony], k: usize, i: usize, crowd: Crowd, baked: &Ba
         }
     }
     let rock = baked.field.eval_rock_sdf(tip.pos) - tip.radius;
-    let off = 0.5 * (1.0 - rock / 0.010).clamp(0.0, 1.0);
+    let off = steer::OFF_ROCK * (1.0 - rock / steer::SHY_M).clamp(0.0, 1.0);
     let normal = baked.field.eval_rock_normal(tip.pos);
     let dir = normalize(std::array::from_fn(|a| {
-        let up = if a == 1 { 0.10 } else { 0.0 };
-        b.dir[a] + 0.22 * out[a] + up + 0.9 * push[a] + off * normal[a] + 0.10 * noise[a]
+        let up = if a == 1 { steer::UP } else { 0.0 };
+        b.dir[a]
+            + steer::OUT * out[a]
+            + up
+            + steer::APART * push[a]
+            + off * normal[a]
+            + steer::CHANCE * noise[a]
     }));
     let ahead: V3 = std::array::from_fn(|a| tip.pos[a] + t.step_m * dir[a]);
     // Near the foot the rock is still close: what counts is that it does not get closer
     let clear = |p: V3| clearance(colonies, k, p, tip.radius, crowd.near, baked);
     let free = clear(ahead);
     let full = c.node_count() >= crowd.most_nodes;
-    if full || (free < t.gap_m.min(0.003) && free <= clear(tip.pos)) {
+    if full || (free < t.gap_m.min(LEAST_GAP_M) && free <= clear(tip.pos)) {
         colonies[k].branches[i].growing = false;
         return;
     }
 
     if b.length_m() >= b.fork_at {
-        let u = normalize(cross(
-            dir,
-            if dir[1].abs() < 0.9 {
-                [0.0, 1.0, 0.0]
-            } else {
-                [1.0, 0.0, 0.0]
-            },
-        ));
+        let u = normalize(cross(dir, beside(dir)));
         let v = cross(dir, u);
         let half = calice(t).young_r();
         // Of all ways to pull apart, the one with most room for both halves
-        let (room, ways) = (0..8)
+        let (room, ways) = (0..FORK_WAYS)
             .map(|n| {
-                let a = turn + n as f32 * PI / 8.0;
+                let a = turn + n as f32 * PI / FORK_WAYS as f32;
                 let ways = [1.0, -1.0].map(|s| -> V3 {
                     normalize(std::array::from_fn(|x| {
                         t.fork.cos() * dir[x] + s * t.fork.sin() * (a.cos() * u[x] + a.sin() * v[x])
@@ -432,7 +457,7 @@ fn advance(colonies: &mut [Colony], k: usize, i: usize, crowd: Crowd, baked: &Ba
     let b = &mut colonies[k].branches[i];
     b.dir = dir;
     b.nodes.push(Node {
-        pos: std::array::from_fn(|a| tip.pos[a] + 1e-5 * dir[a]),
+        pos: std::array::from_fn(|a| tip.pos[a] + SPROUT_M * dir[a]),
         ..tip
     });
 }
@@ -446,14 +471,14 @@ pub(crate) fn plant(
     baked: &BakedAquascape,
 ) {
     let t = colonies[k].traits();
-    for _ in 0..2000 {
+    for _ in 0..MOST_ROUNDS {
         let c = &colonies[k];
         if done(c) || !c.branches.iter().any(|b| b.growing) {
             break;
         }
-        // About a fifth of a millimetre at a time on every tube
+        // `ROUND_M` at a time on every tube
         let faces: f32 = tops(c).iter().map(|o| PI * o.1.radius.powi(2)).sum();
-        let dt = 0.0002 / t.tip_max;
-        grow(colonies, k, 0.0002 * faces, dt, crowd, baked);
+        let dt = ROUND_M / t.tip_max;
+        grow(colonies, k, ROUND_M * faces, dt, crowd, baked);
     }
 }

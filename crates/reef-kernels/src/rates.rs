@@ -21,6 +21,13 @@ pub fn q10_from(q10: f32, temp_c: f32, at_c: f32) -> f32 {
     q10.powf((temp_c - at_c) / 10.0)
 }
 
+/// Rate relative to the best of a process that runs best at `best_c`, and at `exp(-1)` of that when it is
+/// `width_c` colder or warmer.
+#[inline]
+pub fn best_at(temp_c: f32, best_c: f32, width_c: f32) -> f32 {
+    (-((temp_c - best_c) / width_c).powi(2)).exp()
+}
+
 /// Limits of [`warmth_rate`]: what each degree adds, and how far from `REFERENCE_TEMP_C` that holds (C).
 const PER_DEGREE: f32 = 1.07;
 const HOLDS_WITHIN_C: f32 = 10.0;

@@ -62,6 +62,52 @@ pub const FAR_M: f32 = 0.30;
 const GRIP_M: f32 = 0.004;
 /// A stony coral keeps this from the others, to begin with (m).
 const GAP_M: f32 = 0.015;
+/// And the heads of a mat this from stony corals (m).
+const MAT_GAP_M: f32 = 0.018;
+
+/// Following a pointer (m): step outside the tank, distance at which it has met the ground, and the least step on the
+/// way there, otherwise this share of the distance to it, as those to eroded rock are not exact.
+const OUTSIDE_STEP_M: f32 = 0.004;
+const MET_M: f32 = 0.0005;
+const LEAST_STEP_M: f32 = 0.0004;
+const STEP: f32 = 0.6;
+/// Radius of the ball that stands for the crown of a head, relative to it.
+const CROWN_BALL: f32 = 0.7;
+/// Light on a spot is looked up this far off the rock and this much higher (m).
+const LIGHT_OFF_M: f32 = 0.015;
+const LIGHT_UP_M: f32 = 0.01;
+
+/// Room that a coral needs (m): to the glass, to the surface, and height at which it must be free of rock.
+struct Needs {
+    wall_m: f32,
+    headroom_m: f32,
+    tall_m: f32,
+}
+/// A colony grows wide.
+const STONY_NEEDS: Needs = Needs {
+    wall_m: 0.040,
+    headroom_m: 0.070,
+    tall_m: 0.040,
+};
+/// It stands clear of the rock, under a wide crown.
+const LEATHER_NEEDS: Needs = Needs {
+    wall_m: 0.040,
+    headroom_m: 0.080,
+    tall_m: 0.040,
+};
+/// A mat keeps to the rock.
+const MAT_NEEDS: Needs = Needs {
+    wall_m: 0.022,
+    headroom_m: 0.060,
+    tall_m: 0.022,
+};
+/// For all of them: how far off the rock that height is taken, and how far from rock it is there; distance to
+/// the pumps and to the sand (m); and how far the ground may overhang (y of its normal).
+const OFF_ROCK_M: f32 = 0.012;
+const FREE_M: f32 = 0.006;
+const PUMP_M: f32 = 0.06;
+const SAND_M: f32 = 0.010;
+const OVERHANG: f32 = -0.1;
 
 impl ReefWorld {
     /// What the ray from `from` in direction `dir` meets first, within `reach_m`.
@@ -96,17 +142,16 @@ impl ReefWorld {
                 break None;
             }
             if !inside(p) {
-                t += 0.004;
+                t += OUTSIDE_STEP_M;
                 continue;
             }
             let gap = field
                 .eval_rock_sdf(p)
                 .min(p[1] - field.sand_height(p[0], p[2]));
-            if gap < 0.0005 {
+            if gap < MET_M {
                 break Some(p);
             }
-            // Distances to eroded rock are not exact
-            t += (0.6 * gap).max(0.0004);
+            t += (STEP * gap).max(LEAST_STEP_M);
         };
         match (ground, best) {
             (Some(p), _) => Some(Target::Patch(self.patch_near(p), p)),
@@ -145,7 +190,7 @@ impl ReefWorld {
             }
             let (a, l) = (h.axis(), h.stalk_m());
             let at = std::array::from_fn(|k| h.anchor[k] + l * a[k]);
-            vec![(id, at, 0.7 * h.crown_m())]
+            vec![(id, at, CROWN_BALL * h.crown_m())]
         });
         stony.chain(mats)
     }
@@ -170,7 +215,8 @@ impl ReefWorld {
         let p = &self.baked.patches;
         let at = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
         let normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
-        let above: V3 = std::array::from_fn(|k| at[k] + 0.015 * normal[k] + [0.0, 0.01, 0.0][k]);
+        let above: V3 =
+            std::array::from_fn(|k| at[k] + LIGHT_OFF_M * normal[k] + [0.0, LIGHT_UP_M, 0.0][k]);
         let cell = {
             let d = self.light.bulk_dims;
             let (x, y, z) = d.world_to_clamped_cell(above);
@@ -207,7 +253,7 @@ impl ReefWorld {
                     Kind::Stony(_) => gap(true) < GAP_M,
                     Kind::Mat(s) => {
                         let mut heads = self.mat_corals.heads.iter();
-                        gap(true) < 0.018
+                        gap(true) < MAT_GAP_M
                             || heads.any(|h| {
                                 let apart = 0.5 * s.traits().spacing_m[0] + h.foot_m();
                                 Some(CoralId::Mat(h.seed)) != moving && dist(h.anchor, at) < apart
@@ -238,30 +284,29 @@ impl ReefWorld {
         let (p, field) = (&self.baked.patches, &self.baked.field);
         let tank = &field.tank;
         let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
-        // A colony grows wide, a mat keeps to the rock
-        let (wall, headroom, tall) = match kind {
-            Kind::Stony(_) => (0.040, 0.070, 0.040),
-            // It stands clear of the rock, under a wide crown
-            Kind::Mat(s) if matches!(s.traits().form, Form::Leather(_)) => (0.040, 0.080, 0.040),
-            _ => (0.022, 0.060, 0.022),
+        let needs = match kind {
+            Kind::Stony(_) => STONY_NEEDS,
+            Kind::Mat(s) if matches!(s.traits().form, Form::Leather(_)) => LEATHER_NEEDS,
+            _ => MAT_NEEDS,
         };
         let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
-        let over: V3 = std::array::from_fn(|k| q[k] + 0.012 * n[k] + [0.0, tall, 0.0][k]);
+        let over: V3 =
+            std::array::from_fn(|k| q[k] + OFF_ROCK_M * n[k] + [0.0, needs.tall_m, 0.0][k]);
         let side = q[0].min(tank.length_x - q[0]);
-        let pump = |c: &crate::config::PumpConfig| dist(c.position, q) < 0.06;
+        let pump = |c: &crate::config::PumpConfig| dist(c.position, q) < PUMP_M;
         if PatchMaterial::from_u8(p.material[i]) != PatchMaterial::LiveRock {
             Some(Refusal::NotOnRock)
-        } else if n[1] < -0.1 {
+        } else if n[1] < OVERHANG {
             Some(Refusal::FacesDown)
-        } else if q[1] < field.sand_height(q[0], q[2]) + 0.010 {
+        } else if q[1] < field.sand_height(q[0], q[2]) + SAND_M {
             Some(Refusal::InTheSand)
-        } else if q[1] > tank.water_surface_y - headroom {
+        } else if q[1] > tank.water_surface_y - needs.headroom_m {
             Some(Refusal::AtTheSurface)
-        } else if side.min(q[2]).min(tank.depth_z - q[2]) < wall {
+        } else if side.min(q[2]).min(tank.depth_z - q[2]) < needs.wall_m {
             Some(Refusal::AtTheGlass)
         } else if self.config.pumps.iter().any(pump) {
             Some(Refusal::AtAPump)
-        } else if field.eval_rock_sdf(over) < 0.006 {
+        } else if field.eval_rock_sdf(over) < FREE_M {
             Some(Refusal::NoRoom)
         } else {
             None

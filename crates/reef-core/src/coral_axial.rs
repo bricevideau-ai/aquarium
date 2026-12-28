@@ -14,8 +14,9 @@ use std::f32::consts::{PI, TAU};
 
 use crate::coral::{
     boxes_beside, free_among, lerp, things_near, young_branch, Bounds, Branch, Colony, Node,
+    SPROUT_M,
 };
-use crate::vec3::{cross, dist, dot, normalize, sub};
+use crate::vec3::{beside, cross, dist, dot, normalize, sub};
 
 /// The way a species grows.
 #[derive(Clone, Copy, Debug)]
@@ -56,6 +57,27 @@ const BEHIND: usize = 3;
 const UNDER_M: f32 = 0.004;
 /// Branches turn away from others nearer than this (m).
 const SHY_M: f32 = 0.013;
+/// How strongly, and how strongly from rock nearer than this (m).
+const APART: f32 = 0.25;
+const OFF_ROCK: f32 = 0.4;
+const ROCK_SHY_M: f32 = 0.012;
+/// Nearer to the axis of the colony than this (m) a limb keeps its way.
+const OVER_FOOT_M: f32 = 0.003;
+/// How much a limb of a table keeps to its own way, relative to the way outwards.
+const ASKEW: f32 = 2.0;
+/// First limbs climb at least this steeply (rad), and lean this much with the normal of the rock, more if they
+/// would run into it.
+const LEAST_CLIMB: f32 = 0.35;
+const LEANS: f32 = 0.3;
+const LEANS_OFF: f32 = 1.3;
+/// Of the gap that its species keeps, what a branch this close to its foot needs.
+const GAP_AT_FOOT: f32 = 0.3;
+/// Ways for a bud that are tried, and gaps it needs free. Room beyond the first counts no more (m); the way it
+/// likes is worth as much as the second.
+const BUD_WAYS: usize = 10;
+const BUD_ROOM: f32 = 2.0;
+const ENOUGH_ROOM_M: f32 = 0.012;
+const LIKED_WAY_M: f32 = 0.010;
 
 /// Buds keep coming on this much of the outer end of a branch (m, by eye: below it an old colony is bare
 /// stems).
@@ -76,12 +98,7 @@ pub(crate) fn pace(h: &Habit, b: &Branch) -> f32 {
 
 /// A unit vector that leans by `angle` from `axis`, turned by `turn` around it.
 fn leaning(axis: [f32; 3], angle: f32, turn: f32) -> [f32; 3] {
-    let any = if axis[1].abs() < 0.9 {
-        [0.0, 1.0, 0.0]
-    } else {
-        [1.0, 0.0, 0.0]
-    };
-    let u = normalize(cross(axis, any));
+    let u = normalize(cross(axis, beside(axis)));
     let v = cross(axis, u);
     normalize(std::array::from_fn(|a| {
         axis[a] * angle.cos() + angle.sin() * (turn.cos() * u[a] + turn.sin() * v[a])
@@ -92,7 +109,7 @@ fn leaning(axis: [f32; 3], angle: f32, turn: f32) -> [f32; 3] {
 fn outwards(h: &Habit, c: &Colony, at: [f32; 3], dir: [f32; 3]) -> [f32; 3] {
     let d = sub(at, c.anchor);
     // Right over the foot it keeps its way
-    let (x, z) = if d[0].hypot(d[2]) > 0.003 {
+    let (x, z) = if d[0].hypot(d[2]) > OVER_FOOT_M {
         (d[0], d[2])
     } else {
         (dir[0], dir[2])
@@ -101,7 +118,7 @@ fn outwards(h: &Habit, c: &Colony, at: [f32; 3], dir: [f32; 3]) -> [f32; 3] {
     // In a table it may also run askew, to fill the gaps between others
     let (x, z, l) = if h.one_layer {
         let own = dir[0].hypot(dir[2]).max(1e-6);
-        let (x, z) = (x / l + 2.0 * dir[0] / own, z / l + 2.0 * dir[2] / own);
+        let (x, z) = (x / l + ASKEW * dir[0] / own, z / l + ASKEW * dir[2] / own);
         (x, z, x.hypot(z).max(1e-6))
     } else {
         (x, z, l)
@@ -130,12 +147,12 @@ pub(crate) fn plant(colonies: &mut [Colony], k: usize, h: &Habit) {
     let nodes = stem.nodes.clone();
     for i in 0..h.limbs {
         let turn = start + (i as f32 + 0.5 * (c.random() - 0.5)) * TAU / h.limbs as f32;
-        let (sin, cos) = h.climb.max(0.35).sin_cos();
+        let (sin, cos) = h.climb.max(LEAST_CLIMB).sin_cos();
         let out = [cos * turn.cos(), sin, cos * turn.sin()];
         // On a slope they lean with the rock
         let into = dot(out, c.normal).min(0.0);
         let dir = normalize(std::array::from_fn(|a| {
-            out[a] + (0.3 - 1.3 * into) * c.normal[a]
+            out[a] + (LEANS - LEANS_OFF * into) * c.normal[a]
         }));
         // From the upper half of the stem, all around
         let from = nodes[nodes.len() - 1 - (i * 2) % (steps / 2 + 1)];
@@ -194,8 +211,8 @@ pub(crate) fn advance_tip(
     }
     let pl = dot(push, push).sqrt().max(1.0);
     let rock = baked.field.eval_rock_sdf(tip.pos);
-    let off = if rock < 0.012 {
-        0.4 * (1.0 - rock.max(0.0) / 0.012)
+    let off = if rock < ROCK_SHY_M {
+        OFF_ROCK * (1.0 - rock.max(0.0) / ROCK_SHY_M)
     } else {
         0.0
     };
@@ -206,7 +223,7 @@ pub(crate) fn advance_tip(
         ([0.0, 1.0, 0.0], h.upright)
     };
     let dir = normalize(std::array::from_fn(|a| {
-        b.dir[a] + hold * wish[a] + 0.25 * push[a] / pl + off * away[a] + h.crooked * noise[a]
+        b.dir[a] + hold * wish[a] + APART * push[a] / pl + off * away[a] + h.crooked * noise[a]
     }));
     let full = c.node_count() >= most_nodes;
     let ended = if limb {
@@ -228,7 +245,7 @@ pub(crate) fn advance_tip(
     };
     // By the foot there is always rock near
     let gap = if length < CLOSE_M {
-        0.3 * t.gap_m
+        GAP_AT_FOOT * t.gap_m
     } else {
         t.gap_m
     };
@@ -255,7 +272,7 @@ pub(crate) fn advance_tip(
     let b = &mut colonies[k].branches[i];
     b.dir = dir;
     b.nodes.push(Node {
-        pos: std::array::from_fn(|a| tip.pos[a] + 1e-5 * dir[a]),
+        pos: std::array::from_fn(|a| tip.pos[a] + SPROUT_M * dir[a]),
         ..tip
     });
 }
@@ -325,13 +342,17 @@ fn bud(
         [0.0, 1.0, 0.0]
     };
     let near = things_near(colonies, k, |j| j == i, from.pos, boxes);
-    let best = (0..10)
-        .map(|n| leaning(b.dir, h.bud_angle, start + n as f32 * TAU / 10.0))
+    let best = (0..BUD_WAYS)
+        .map(|n| leaning(b.dir, h.bud_angle, start + n as f32 * TAU / BUD_WAYS as f32))
         .map(|w| {
             let room = free_among(&near, from.pos, w, t.tip_r, baked);
-            (room, room.min(0.012) + 0.010 * dot(w, wish), w)
+            (
+                room,
+                room.min(ENOUGH_ROOM_M) + LIKED_WAY_M * dot(w, wish),
+                w,
+            )
         })
-        .filter(|(room, ..)| *room > 2.0 * t.gap_m)
+        .filter(|(room, ..)| *room > BUD_ROOM * t.gap_m)
         .max_by(|a, b| a.1.total_cmp(&b.1));
     let Some((_, _, way)) = best else {
         return;

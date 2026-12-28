@@ -85,12 +85,14 @@ impl CurrentTaste {
     }
 }
 
+/// Where to look, in units of `OFF_M`: under an overhang or next to a wall, as far out as there is water.
+const OUT: [f32; 4] = [1.0, 0.6, 0.2, 0.0];
+
 /// Speed of the water that passes a coral at `p` which grows towards `out` (m/s): mean flow,
 /// turbulence and the swing of a wave box together. For a spot on the rock, `out` is its normal.
 pub fn speed_at(flow: &FlowFieldCache, p: [f32; 3], out: [f32; 3]) -> f32 {
     let d = flow.lbm_dims;
-    // Under an overhang or next to a wall, as far out as there is water
-    let at = [1.0, 0.6, 0.2, 0.0]
+    let at = OUT
         .map(|s| std::array::from_fn(|k| p[k] + s * OFF_M * out[k]))
         .into_iter()
         .find(|q: &[f32; 3]| {
