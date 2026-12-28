@@ -27,7 +27,9 @@ Three forms, named after the light they like: pink (like *Porolithon*), purple (
 
 Photosynthesis itself does not slow down when nitrogen or alkalinity is low. Nitrogen changed the pigments a lot and the electron transport little (Johnson & Carpenter 2018), and more CO2 did not change gross photosynthesis (Briggs & Carpenter 2019). We found no measurement at the low alkalinity of a tank.
 
-The back glass can be scraped every so many days. The living part of what comes off falls on the sand and rots. The flakes of lime are not followed.
+The back glass can be scraped every so many days. The living part of the flakes falls on the sand and rots. Their lime is not followed.
+
+The panes that are kept clean are bare all the time unless a number of days between two wipes is set. Algae then grow on them, and snails graze them, until the next wipe. Diatoms, turf, cyanobacteria and biofilm come off as a fine powder that drifts in the water, where it settles, is eaten or is skimmed like other fine waste; hair algae too, except for their tough part, which sinks. That they come off as a powder is what a keeper of such tanks saw, not a measurement. All algae on a pane come off in one wipe (**assumed**).
 
 ## Diatoms, turf and cyanobacteria
 

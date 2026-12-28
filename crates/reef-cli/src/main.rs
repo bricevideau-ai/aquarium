@@ -187,6 +187,9 @@ struct StockArgs {
     /// Scrape the back glass clean every so many days (0 = never); with `--resume`, left as it is unless given.
     #[arg(long)]
     scrape_glass: Option<f32>,
+    /// Wipe the panes kept clean every so many days, and let algae grow on them in between (0 = always bare); with `--resume`, left as it is unless given.
+    #[arg(long)]
+    wipe_glass: Option<f32>,
     /// Share of the water (%) changed each time, see `--water-change-days`; 0 = none; with `--resume`, left as it is unless given.
     #[arg(long, value_name = "PERCENT")]
     water_change: Option<f32>,
@@ -337,6 +340,9 @@ fn run_simulation(
     }
     if let Some(days) = stock.scrape_glass {
         world.config.scrape_back_glass_days = days.max(0.0);
+    }
+    if let Some(days) = stock.wipe_glass {
+        world.set_wipe_glass_days(days);
     }
     if let Some(percent) = stock.water_change {
         let change = reef_core::water_care::WaterChangeConfig {

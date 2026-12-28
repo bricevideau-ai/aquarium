@@ -259,6 +259,12 @@ impl ReefController {
         self.sim.tweak(Tweak::SurfaceSkimmerLph(lph));
     }
 
+    /// Wipe the panes kept clean every so many days (0 = always bare).
+    #[func]
+    fn set_wipe_glass_days(&mut self, days: f32) {
+        self.sim.tweak(Tweak::WipeGlassDays(days));
+    }
+
     /// Scrape the back glass every so many days (0 = never).
     #[func]
     fn set_scrape_back_glass_days(&mut self, days: f32) {
@@ -446,7 +452,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `nori_g_per_day`, `stock` (as `stock_counts`), `fresh`, `sargassum`, `zoanthus_mixed`, `leather_cm`, `wavebox_mm`, `preset`, `seed`, `clean_back_glass`, `scrape_back_glass_days`,
+    /// `feed_g_per_day`, `nori_g_per_day`, `stock` (as `stock_counts`), `fresh`, `sargassum`, `zoanthus_mixed`, `leather_cm`, `wavebox_mm`, `preset`, `seed`, `clean_back_glass`, `scrape_back_glass_days`, `wipe_glass_days`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -458,6 +464,7 @@ impl ReefController {
         d.set("feed_g_per_day", cfg.feeding.daily_feed_grams);
         d.set("nori_g_per_day", cfg.feeding.nori_g_per_day);
         d.set("scrape_back_glass_days", cfg.scrape_back_glass_days);
+        d.set("wipe_glass_days", cfg.wipe_glass_days);
         let change = cfg.water_change;
         d.set(
             "water_change_percent",

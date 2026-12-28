@@ -371,6 +371,11 @@ func _parse_cmdline_args() -> void:
 					_ui.nori_spin.set_value_no_signal(float(args[i + 1]))
 					_nori_asked = true
 					i += 1
+			"--wipe-glass":
+				if i + 1 < args.size():
+					_ui.wipe_spin.set_value_no_signal(float(args[i + 1]))
+					_scrape_asked = true
+					i += 1
 			"--scrape-glass":
 				if i + 1 < args.size():
 					_ui.scrape_spin.set_value_no_signal(float(args[i + 1]))
@@ -468,6 +473,7 @@ func _setup_ui() -> void:
 			_refresh_plant())
 	_ui.nori_spin.value_changed.connect(func(v): controller.set_daily_nori_grams(v))
 	_ui.scrape_spin.value_changed.connect(func(v): controller.set_scrape_back_glass_days(v))
+	_ui.wipe_spin.value_changed.connect(func(v): controller.set_wipe_glass_days(v))
 	_ui.skimmer_spin.value_changed.connect(func(v): controller.set_skimmer_lph(v))
 	_ui.surface_skimmer_spin.value_changed.connect(func(v): controller.set_surface_skimmer_lph(v))
 	_ui.refugium_btn.pressed.connect(func():
@@ -652,6 +658,7 @@ func _rebuild_tank(with_draft := false) -> void:
 	if fresh:
 		# It starts empty and unfed
 		controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
+		controller.set_wipe_glass_days(_ui.wipe_spin.value)
 		controller.set_skimmer_lph(_ui.skimmer_spin.value)
 		controller.set_surface_skimmer_lph(_ui.surface_skimmer_spin.value)
 		_send_water_care()
@@ -661,6 +668,7 @@ func _rebuild_tank(with_draft := false) -> void:
 	controller.set_daily_feed_grams(float(_ui.feed_slider.value))
 	controller.set_daily_nori_grams(_ui.nori_spin.value)
 	controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
+	controller.set_wipe_glass_days(_ui.wipe_spin.value)
 	controller.set_skimmer_lph(_ui.skimmer_spin.value)
 	controller.set_surface_skimmer_lph(_ui.surface_skimmer_spin.value)
 	_send_water_care()
@@ -679,6 +687,7 @@ func _send_water_care() -> void:
 func _settings() -> Dictionary:
 	var out := _stock_settings()
 	out[_ui.scrape_spin] = _ui.scrape_spin.value
+	out[_ui.wipe_spin] = _ui.wipe_spin.value
 	out[_ui.skimmer_spin] = _ui.skimmer_spin.value
 	out[_ui.surface_skimmer_spin] = _ui.surface_skimmer_spin.value
 	out[_ui.change_spin] = _ui.change_spin.value
@@ -747,6 +756,7 @@ func _on_tank_ready() -> void:
 	if _scrape_asked:
 		_scrape_asked = false
 		controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
+		controller.set_wipe_glass_days(_ui.wipe_spin.value)
 	_snails.build()
 	_animals.build()
 	_corals.forget()
@@ -863,6 +873,7 @@ func _sync_controls_to_tank() -> void:
 		_ui.nori_spin.set_value_no_signal(float(s.get("nori_g_per_day", 0.0)))
 	if not _scrape_asked:
 		_ui.scrape_spin.set_value_no_signal(float(s.get("scrape_back_glass_days", 0.0)))
+		_ui.wipe_spin.set_value_no_signal(float(s.get("wipe_glass_days", 0.0)))
 	_ui.change_spin.set_value_no_signal(float(s.get("water_change_percent", 0.0)))
 	_ui.change_days_spin.set_value_no_signal(float(s.get("water_change_days", 7.0)))
 	_ui.salt_spin.set_value_no_signal(float(s.get("water_change_kh", 7.0)))

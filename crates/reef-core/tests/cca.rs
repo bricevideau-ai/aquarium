@@ -92,6 +92,44 @@ fn carbon_taken_from_the_water_is_in_the_crust_or_leaked() {
 }
 
 #[test]
+fn algae_wiped_off_the_glass_drift_in_the_water() {
+    use reef_kernels::ecology::{ALGAE_DIATOM, ALGAE_TURF};
+    let mut w = crusted_world();
+    let n = w.ecology.n_patches;
+    let front =
+        |w: &ReefWorld, i: usize| w.baked.patches.material[i] == PatchMaterial::GlassFront as u8;
+    let on_front = |w: &ReefWorld| -> f32 {
+        (0..n)
+            .filter(|&i| front(w, i))
+            .map(|i| w.ecology.algae_cover[ALGAE_DIATOM * n + i])
+            .sum()
+    };
+    w.config.wipe_glass_days = 3.0;
+    for i in 0..n {
+        if front(&w, i) {
+            w.ecology.algae_cover[ALGAE_DIATOM * n + i] = 0.5;
+            w.ecology.algae_cover[ALGAE_TURF * n + i] = 0.1;
+        }
+    }
+    // They stay on a pane that is only wiped now and then
+    w.step_seconds(3600.0);
+    assert!(on_front(&w) > 0.0);
+    let crust: f32 = w.cca.total_cover.iter().sum();
+    let on_ground: f32 = w.ecology.detritus_g_m2.iter().sum();
+    let drifting = w.ecology.drifting_waste_g;
+    // Back to a spotless pane
+    w.set_wipe_glass_days(0.0);
+    assert_eq!(on_front(&w), 0.0);
+    assert!(w.ecology.drifting_waste_g > drifting + 0.1);
+    // Only specks of young crust sink
+    let sunk = w.ecology.detritus_g_m2.iter().sum::<f32>() - on_ground;
+    assert!((0.0..0.1).contains(&sunk), "{sunk}");
+    // The back pane is not one of those kept clean
+    let left = w.cca.total_cover.iter().sum::<f32>();
+    assert!(left > 0.99 * crust, "{left} {crust}");
+}
+
+#[test]
 fn scraping_leaves_the_glass_bare_and_the_food_in_the_tank() {
     let mut w = crusted_world();
     let area: f64 = (0..w.cca.n_patches)

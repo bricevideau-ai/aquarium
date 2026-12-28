@@ -549,7 +549,7 @@ impl EcologyState {
         self.cca_shade_index[i] = (0.20 * d + 0.85 * (t + c + hair)).clamp(0.0, 1.0);
     }
 
-    /// Take the algal films off patch `i` and return what they held (`mol`).
+    /// Take the algae and the biofilm off patch `i` and return what they held (`mol`).
     pub(crate) fn scrape(&mut self, i: usize, area: f32) -> Cnp {
         let mol = self.detritus_params;
         let mut g = 0.0;
@@ -561,6 +561,8 @@ impl EcologyState {
                 as f64;
         }
         let mut held = self.take_hair(i, 1.0, area);
+        let biofilm = std::mem::take(&mut self.life.film_g_m2[i]) * area;
+        held.add(Cnp::per_gram(&mol).scaled(biofilm as f64));
         self.refresh_cover_sums(i);
         // Films are built with 70% of the detritus N and P content
         held.add(Cnp {
@@ -2019,6 +2021,17 @@ pub(crate) fn leave_waste(
 ) {
     let pellets_g = split_waste(ecology, macroalga, baked, i, m);
     ecology.detritus_g_m2[i] += pellets_g / baked.patches.area_m2[i].max(1e-6);
+}
+
+/// Let algae wiped off the glass above patch `i` drift off as a fine powder; the tough part sinks.
+pub(crate) fn cloud_water(
+    ecology: &mut EcologyState,
+    macroalga: &mut MacroalgaState,
+    baked: &BakedAquascape,
+    i: usize,
+    m: Cnp,
+) {
+    ecology.drifting_waste_g += split_waste(ecology, macroalga, baked, i, m);
 }
 
 /// Let the feces of a swimmer fall on patch `i`: the fine part drifts off, and so do pellets that the

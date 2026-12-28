@@ -3,6 +3,7 @@
 use crate::ecology::SnailSpecies;
 use crate::fish::FishSpecies;
 pub use crate::pumps::{PumpConfig, PumpSchedule};
+use reef_kernels::PatchMaterial;
 use reef_procgen::{AquascapeConfig, JaubertBedConfig, TankDimensions};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,20 @@ pub struct GlassAlgaePolicy {
     pub back: PanePolicy,
     pub left: PanePolicy,
     pub right: PanePolicy,
+}
+
+impl GlassAlgaePolicy {
+    /// Whether this is a pane of glass that is kept clean.
+    pub(crate) fn cleans(&self, material: PatchMaterial) -> bool {
+        let pane = match material {
+            PatchMaterial::LiveRock | PatchMaterial::SandTop => return false,
+            PatchMaterial::GlassFront => self.front,
+            PatchMaterial::GlassBack => self.back,
+            PatchMaterial::GlassLeft => self.left,
+            PatchMaterial::GlassRight => self.right,
+        };
+        pane == PanePolicy::Cleaned
+    }
 }
 
 impl Default for GlassAlgaePolicy {
@@ -449,6 +464,9 @@ pub struct TankConfig {
     /// Scrape a naturally kept back pane clean every so many days; 0 never does.
     #[serde(default)]
     pub scrape_back_glass_days: f32,
+    /// Wipe the panes kept clean every so many days; algae grow on them in between. 0 keeps them bare.
+    #[serde(default)]
+    pub wipe_glass_days: f32,
     #[serde(default)]
     pub feeding: FeedingConfig,
     #[serde(default)]
@@ -493,6 +511,20 @@ pub struct TankConfig {
 }
 
 impl TankConfig {
+    /// Panes that algae grow on: also those kept clean, if they are only wiped now and then.
+    pub fn grown_glass(&self) -> GlassAlgaePolicy {
+        if self.wipe_glass_days > 0.0 {
+            GlassAlgaePolicy {
+                front: PanePolicy::Natural,
+                back: PanePolicy::Natural,
+                left: PanePolicy::Natural,
+                right: PanePolicy::Natural,
+            }
+        } else {
+            self.glass_algae_policy
+        }
+    }
+
     /// Start with dry sand and fresh live rock, and nothing else in the tank: no animals, corals or
     /// *Sargassum*, and no food.
     pub fn start_fresh(&mut self) {
@@ -526,6 +558,7 @@ impl Default for TankConfig {
             thermal: ThermalEvapConfig::default(),
             glass_algae_policy: GlassAlgaePolicy::default(),
             scrape_back_glass_days: 0.0,
+            wipe_glass_days: 0.0,
             feeding: FeedingConfig::default(),
             cleanup_crew: CleanupCrewConfig::default(),
             start: StartConfig::default(),

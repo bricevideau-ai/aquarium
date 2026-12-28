@@ -58,6 +58,8 @@ pub enum Tweak {
     BackGlassCleaned(bool),
     /// Scrape the back glass every so many days (0 = never).
     ScrapeBackGlassDays(f32),
+    /// How often the panes kept clean are wiped (days, 0 keeps them bare).
+    WipeGlassDays(f32),
     WaveBox(Option<crate::wavebox::WaveBoxConfig>),
     WaterChange(crate::water_care::WaterChangeConfig),
     Dosing(crate::water_care::DosingConfig),
@@ -111,6 +113,7 @@ impl Tweak {
             }
             Tweak::SurfaceSkimmerLph(lph) => world.config.surface_skimmer_lph = lph.max(0.0),
             Tweak::WaveBox(cfg) => world.set_wavebox(cfg),
+            Tweak::WipeGlassDays(days) => world.set_wipe_glass_days(days),
             Tweak::ScrapeBackGlassDays(days) => world.config.scrape_back_glass_days = days.max(0.0),
             Tweak::BackGlassCleaned(clean) => {
                 world.config.glass_algae_policy.back = if clean {
