@@ -18,6 +18,17 @@ An oily film gathers on calm water. It slows the exchange of oxygen and CO2 with
 
 The film is one even layer: it is not drawn, and the refugium's own film stays there. Soft corals and mats give off mucus without nitrogen, as no measurement was found. Dissolved mucus holds no nitrogen in the model either; oils of the food are not counted.
 
+## What it does
+
+The demo tank with grown corals, fed 1 g a day, 900 L/h through the skimmer (`--example berlin`), days 15 to 18:
+
+| The skimmer draws from | Taken out per day | Film | Dissolved nitrogen gained per day |
+| --- | --- | --- | --- |
+| under water | 1.3 to 1.5 mmol of nitrogen | up to 160 mg/m² | 3.1 to 3.3 mmol |
+| an overflow | 1.8 to 1.9 mmol | less than 0.1 mg/m² | 3.0 to 3.1 mmol |
+
+The skimmer takes a third more, but most of that would have ended in the corals, so nitrate climbs hardly slower. The skimmer airs this tank so well that the film makes no difference to its oxygen.
+
 [kuri]: https://pmc.ncbi.nlm.nih.gov/articles/PMC6228548
 [must]: https://pmc.ncbi.nlm.nih.gov/articles/PMC7069489
 [tank]: https://pmc.ncbi.nlm.nih.gov/articles/PMC8245487
