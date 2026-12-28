@@ -52,6 +52,16 @@ Only `NH3` counts, about 5% of the ammonia at pH 8 (dissociation after Clegg & W
 
 What ammonia takes from a coral comes off and rots at once, with its nitrogen; when it dies, the rest rots like a body, but faster: `exp(-(t / 2 days)^3)` is left after `t` at 21 °C (**assumed**; keepers see skeletons bare within hours or days). So a dying coral poisons its neighbours.
 
+Single runs with a dead fish on the sand:
+
+| Tank | Ammonia, mg/L of NH3 | Nitrite, mg/L | What dies |
+| --- | --- | --- | --- |
+| Replay of a real Jaubert tank, 312 L, four soft corals, a tang of 62 g | 0.08 on day 7 | 5.0 on day 13, 0.2 on day 20 | nothing |
+| Garden tank, 215 L, full of stony corals, the same tang | 0.29 on day 6, 1.5 on day 7 | 3.8 on day 7 | stony corals on day 7, soft corals by day 9, fishes on day 10 |
+| The same, a tang of 43 g (as much per litre as in the first) | 0.23 on day 7, 0.74 on day 8 | 4.1 on day 8 | stony corals on day 8, soft corals by day 10 |
+
+The stony corals hold about twice as much nitrogen as the tang of 62 g. The first tank ran with every coral at 0.095 mg/L and dead tissue rotting 3% a day, but lost none.
+
 Nitrite does no harm in the model. In seawater the chloride keeps it out of the gills: invertebrates die at 10 to 300 mg/L of nitrogen and fishes at 100 to 1000 ([review][nitr]), far above any new tank.
 
 ## Against measured start-ups
