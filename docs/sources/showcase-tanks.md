@@ -61,6 +61,8 @@ In the front view his bushy corals are so full that little rock shows between th
 | The largest *Seriatopora*, 23 cm wide | 1650 cm² | 1820 cm² |
 | The two small *Seriatopora* beside it | 270 cm² each | 620 to 680 cm²: **still too thin** |
 
+With `held_water` off, 1 g of food and 2 dKH dosed a day, the fuller corals leave 5.7 mg/L of nitrate on day 14 instead of 6.3, and alkalinity settles at 5.0 dKH instead of 5.4. (That run had 1.0 m² of these four kinds: three of the bushes were put in later.) So the coral mass is not what keeps his nitrate at 0.5 to 1.
+
 The first line is after 14 days in the tank. How they fill up is described with [*Acropora*](acropora.md#growth).
 
 [chan]: https://researchonline.jcu.edu.au/85059/1/Chandler%20et%20al.%202024%20Sci%20Rep.pdf "Sci. Rep. 14, read in December 2026, in part"
