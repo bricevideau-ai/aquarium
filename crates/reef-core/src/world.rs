@@ -888,6 +888,7 @@ impl ReefWorld {
                     baked: &self.baked,
                     chem: &self.bulk_chem,
                     temp_c: &self.thermal.temp_c,
+                    salinity_ppt: self.thermal.current_salinity_ppt,
                     light: &self.light,
                     ecology: &mut self.ecology,
                     macroalga: &mut self.macroalga,

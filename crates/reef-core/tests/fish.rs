@@ -3,12 +3,12 @@
 use reef_core::coral::StonySpecies;
 use reef_core::fish::Waters;
 use reef_core::matter::Cnp;
-use reef_core::shrimp::RemainsOf;
+use reef_core::shrimp::{Haunt, Remains, RemainsOf};
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::{
     FishSpecies, FlowSolveOptions, LightSolveOptions, ReefWorld, ShrimpSpecies, TankConfig,
 };
-use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_O2, SP_TAN};
+use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_O2, SP_PO4, SP_TAN};
 use reef_kernels::ecology::ALGAE_TURF;
 
 /// A tank with only firefish and cleaner shrimps.
@@ -67,6 +67,7 @@ fn keep(w: &mut ReefWorld, days: usize, drifting: f32) -> Vec<f64> {
             baked: &w.baked,
             chem: &w.bulk_chem,
             temp_c: &w.thermal.temp_c,
+            salinity_ppt: w.thermal.current_salinity_ppt,
             light: &w.light,
             ecology: &mut w.ecology,
             macroalga: &mut w.macroalga,
@@ -475,4 +476,124 @@ fn scarce_food_is_shared_by_all() {
             "{s:?} gets {part:.2} times as much"
         );
     }
+}
+
+/// Set the oxygen of all water to `mg_l`.
+fn hold_o2(w: &mut ReefWorld, mg_l: f32) {
+    let nb = w.baked.bulk_dims.len();
+    w.bulk_chem.conc[SP_O2 * nb..][..nb].fill(mg_l / 32.0);
+}
+
+#[test]
+fn fishes_suffocate_where_oxygen_runs_out() {
+    let mut w = groups(0);
+    let mut short = groups(0);
+    let dead = |w: &ReefWorld| {
+        w.telemetry()
+            .fishes
+            .map(|f| f.suffocated)
+            .iter()
+            .sum::<u32>()
+    };
+    // The least that Brice's overfed tank had in the morning
+    hold_o2(&mut w, 2.8);
+    let calm = keep(&mut w, 3, 0.05);
+    assert_eq!(dead(&w), 0);
+    assert!(w.fishes.fishes.iter().all(|f| f.breathless == 0.0));
+
+    // Below what they need: they gasp, breathe less and do not eat
+    hold_o2(&mut w, 1.55);
+    let ate = w.fishes.eaten.c;
+    hold_o2(&mut short, 1.55);
+    keep(&mut w, 1, 0.05);
+    assert_eq!(w.fishes.eaten.c, ate);
+    assert!(w.telemetry().fishes[FishSpecies::Clownfish as usize].gasping > 0);
+    let flux = keep(&mut short, 1, 0.0);
+    assert!(-flux[SP_O2] < -calm[SP_O2] / 3.0);
+    assert_balanced(&w);
+
+    // No fish outlives a night in nearly dead water
+    let left = w.fishes.fishes.len();
+    hold_o2(&mut w, 0.3);
+    keep(&mut w, 1, 0.0);
+    assert!(left >= 4 && w.fishes.fishes.is_empty());
+    assert_eq!(dead(&w), 6);
+    assert_eq!(
+        w.shrimps
+            .remains
+            .iter()
+            .filter(|r| r.of.fish().is_some())
+            .count(),
+        6
+    );
+    assert_balanced(&w);
+    let back = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
+    assert_eq!(back.telemetry().fishes, w.telemetry().fishes);
+}
+
+/// A dead fish of 1 kg in water of `temp_c`, hour by hour: what it gave off after `days` (mol per
+/// species), and what is left of it.
+fn rot(w: &mut ReefWorld, temp_c: f32, days: f32) -> (Vec<f64>, Cnp) {
+    let c = 9.5;
+    let fish = Cnp {
+        c,
+        n: c / 4.4,
+        p: c / 42.0,
+    };
+    w.thermal.temp_c.fill(temp_c);
+    hold_o2(w, 6.0);
+    let top = |&i: &usize| w.baked.patches.norm_y[i] > 0.9;
+    let patch = (0..w.baked.patches.len()).find(top).unwrap();
+    w.shrimps.remains = vec![Remains {
+        of: RemainsOf::Fish(FishSpecies::YellowTang),
+        patch,
+        normal: [0.0, 1.0, 0.0],
+        heading: [1.0, 0.0, 0.0],
+        length_m: 0.3,
+        food: fish,
+        lime_mol: 0.0,
+        age: 0.0,
+    }];
+    let nb = w.baked.bulk_dims.len();
+    let mut flux = vec![0.0; N_SPECIES * nb];
+    for _ in 0..(24.0 * days) as usize {
+        let mut haunt = Haunt {
+            baked: &w.baked,
+            chem: &w.bulk_chem,
+            temp_c: &w.thermal.temp_c,
+            ecology: &mut w.ecology,
+            macroalga: &mut w.macroalga,
+        };
+        w.shrimps.step(&mut haunt, 0.0, 3600.0, &mut flux);
+    }
+    let sum = |sp: usize| flux[sp * nb..][..nb].iter().map(|v| *v as f64).sum();
+    let left = w.shrimps.remains.first().map_or(Cnp::default(), |r| r.food);
+    ((0..N_SPECIES).map(sum).collect(), left)
+}
+
+/// Sources in `docs/sources/reef-fishes.md`.
+#[test]
+fn a_dead_fish_rots_as_measured() {
+    let mut w = tank(0, 0);
+    let (all_n, all_p) = (9.5 / 4.4, 9.5 / 42.0);
+    // Carp in ponds at 21 C: three quarters of the nitrogen is in the water after 7 to 9 days
+    let (f, _) = rot(&mut w, 21.0, 8.0);
+    assert!((0.65..0.85).contains(&(f[SP_TAN] / all_n)), "{}", f[SP_TAN]);
+    // Trout at about 9 C lost 80% of it within 15 to 30 days
+    let gone = [15.0, 30.0].map(|days| rot(&mut w, 9.0, days).0[SP_TAN] / all_n);
+    assert!(gone[0] < 0.8 && gone[1] > 0.8, "{gone:?}");
+    // Carp at 18 C hardly use oxygen at first: 1.0 mg per kg and minute over the first 59 hours
+    let (f, _) = rot(&mut w, 18.0, 2.5);
+    let g_o2 = -f[SP_O2] * 32.0;
+    assert!((1.5..6.0).contains(&g_o2), "{g_o2} g per kg of fish");
+    // In a reef tank a week leaves little but bones, and those go to the litter in the end
+    let litter = w.macroalga.litter.p;
+    let (f, left) = rot(&mut w, 25.5, 8.0);
+    assert!(left.n < 0.05 * all_n && left.p > 0.45 * all_p);
+    assert!((f[SP_DIC] + f[SP_DOC] + left.c - 9.5).abs() < 1e-3);
+    let (f, _) = rot(&mut w, 25.5, 20.0);
+    assert!(w.shrimps.remains.is_empty());
+    assert!((f[SP_TAN] - all_n).abs() < 1e-3);
+    let bones = w.macroalga.litter.p - litter;
+    assert!((bones + f[SP_PO4] - all_p).abs() < 1e-3 * all_p);
 }
