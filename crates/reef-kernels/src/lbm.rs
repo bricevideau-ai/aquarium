@@ -64,6 +64,15 @@ pub const REFL_Y: [usize; Q] = [
     0, 1, 2, 4, 3, 5, 6, 9, 10, 7, 8, 11, 12, 13, 14, 18, 17, 16, 15,
 ];
 
+/// Least relaxation time: at 0.5 the viscosity is zero and the scheme unstable.
+pub const MIN_TAU: f32 = 0.5025;
+/// Fastest water the scheme is let to carry, in cells per step (the speed of sound is 0.577).
+const MAX_SPEED: f32 = 0.2;
+const MAX_SPEED_SQUARED: f32 = 0.04;
+/// Limits of the density, against start-up shocks, and of the drag of the sand per step.
+const DENSITY_LIMITS: [f32; 2] = [0.5, 1.5];
+const MAX_SAND_DRAG: f32 = 0.99;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct LbmParams {
@@ -74,6 +83,8 @@ pub struct LbmParams {
     pub _pad: f32,
 }
 
+/// Equilibrium of population `q`: the Maxwell distribution to second order in the speed, whose factors 3,
+/// 9/2 and 3/2 are `1/cs^2`, `1/(2 cs^4)` and `1/(2 cs^2)`.
 #[inline]
 pub fn feq(q: usize, rho: f32, ux: f32, uy: f32, uz: f32) -> f32 {
     let cu = CXF[q] * ux + CYF[q] * uy + CZF[q] * uz;
@@ -188,7 +199,7 @@ pub fn lbm_step_cell(
         jz += CZF[q] * fq;
     }
 
-    rho = rho.clamp(0.5, 1.5);
+    rho = rho.clamp(DENSITY_LIMITS[0], DENSITY_LIMITS[1]);
     let inv_rho = 1.0 / rho;
 
     let mut fx = force_x[idx];
@@ -201,7 +212,7 @@ pub fn lbm_step_cell(
 
     // Porous Brinkman damping in upper sand interface cells
     if kind == CellKind::PorousSand {
-        let drag = brinkman_drag[idx].clamp(0.0, 0.99);
+        let drag = brinkman_drag[idx].clamp(0.0, MAX_SAND_DRAG);
         let damp = 1.0 / (1.0 + drag);
         fx -= rho * (1.0 - damp) * ux;
         fy -= rho * (1.0 - damp) * uy;
@@ -240,8 +251,8 @@ pub fn lbm_step_cell(
 
     // Soft Mach limiter for absolute numerical robustness during startup transients
     let u_mag2 = ux * ux + uy * uy + uz * uz;
-    if u_mag2 > 0.04 {
-        let scale = 0.2 / u_mag2.sqrt();
+    if u_mag2 > MAX_SPEED_SQUARED {
+        let scale = MAX_SPEED / u_mag2.sqrt();
         ux *= scale;
         uy *= scale;
         uz *= scale;
@@ -277,7 +288,7 @@ pub fn lbm_step_cell(
     let tau0 = params.tau0;
     let disc = (tau0 * tau0 + 18.0 * core::f32::consts::SQRT_2 * cs * cs * pi_norm * inv_rho)
         .max(tau0 * tau0);
-    let tau_eff = (0.5 * (tau0 + disc.sqrt())).max(0.5025);
+    let tau_eff = (0.5 * (tau0 + disc.sqrt())).max(MIN_TAU);
     let omega = 1.0 / tau_eff;
     let nu_turb_lat = ((tau_eff - tau0) * CS2).max(0.0);
 

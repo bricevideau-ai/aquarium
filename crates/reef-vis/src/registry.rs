@@ -3,6 +3,7 @@
 use reef_core::{ReefWorld, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE};
 use reef_kernels::chem::{SP_CA, SP_H2S, SP_NO2, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
+use reef_kernels::units::{molar_mass, DKH_PER_MEQ_L};
 use reef_kernels::CellKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,7 +175,7 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             domain: FieldDomain::Bulk3D,
             range_hint: [0.0, 8.0],
             log_scale: false,
-            data: scale_bulk(SP_O2, 32.0),
+            data: scale_bulk(SP_O2, molar_mass::O2),
         },
         FieldDescriptor {
             name: "ph",
@@ -198,7 +199,7 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             domain: FieldDomain::Bulk3D,
             range_hint: [5.0, 10.0],
             log_scale: false,
-            data: scale_bulk(SP_TA, 2.8),
+            data: scale_bulk(SP_TA, DKH_PER_MEQ_L),
         },
         FieldDescriptor {
             name: "ca_mg_l",
@@ -206,7 +207,7 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             domain: FieldDomain::Bulk3D,
             range_hint: [350.0, 480.0],
             log_scale: false,
-            data: scale_bulk(SP_CA, 40.078),
+            data: scale_bulk(SP_CA, molar_mass::CA),
         },
         FieldDescriptor {
             name: "tan_mg_l",
@@ -214,7 +215,7 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             domain: FieldDomain::Bulk3D,
             range_hint: [0.0, 2.0],
             log_scale: false,
-            data: scale_bulk(SP_TAN, 14.007),
+            data: scale_bulk(SP_TAN, molar_mass::N),
         },
         FieldDescriptor {
             name: "no2_mg_l",
@@ -222,7 +223,7 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             domain: FieldDomain::Bulk3D,
             range_hint: [0.0, 2.0],
             log_scale: false,
-            data: scale_bulk(SP_NO2, 46.005),
+            data: scale_bulk(SP_NO2, molar_mass::NO2),
         },
         FieldDescriptor {
             name: "no3_mg_l",
@@ -230,7 +231,7 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             domain: FieldDomain::Bulk3D,
             range_hint: [0.0, 25.0],
             log_scale: false,
-            data: scale_bulk(SP_NO3, 62.004),
+            data: scale_bulk(SP_NO3, molar_mass::NO3),
         },
         FieldDescriptor {
             name: "po4_mg_l",
@@ -238,7 +239,7 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             domain: FieldDomain::Bulk3D,
             range_hint: [0.0, 0.5],
             log_scale: false,
-            data: scale_bulk(SP_PO4, 94.971),
+            data: scale_bulk(SP_PO4, molar_mass::PO4),
         },
         FieldDescriptor {
             name: "h2s_mg_l",
@@ -246,7 +247,7 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             domain: FieldDomain::Bulk3D,
             range_hint: [0.0, 1.0],
             log_scale: false,
-            data: scale_bulk(SP_H2S, 34.08),
+            data: scale_bulk(SP_H2S, molar_mass::H2S),
         },
         // 2.5D Jaubert sand bed + plenum hexahedral fields
         FieldDescriptor {
@@ -271,7 +272,7 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             domain: FieldDomain::Sand25D,
             range_hint: [0.0, 7.0],
             log_scale: false,
-            data: scale_sand(SP_O2, 32.0),
+            data: scale_sand(SP_O2, molar_mass::O2),
         },
         FieldDescriptor {
             name: "sand_ph",
@@ -295,7 +296,7 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             domain: FieldDomain::Sand25D,
             range_hint: [0.0, 20.0],
             log_scale: false,
-            data: scale_sand(SP_NO3, 62.004),
+            data: scale_sand(SP_NO3, molar_mass::NO3),
         },
         FieldDescriptor {
             name: "sand_h2s_mg_l",
@@ -303,7 +304,7 @@ pub fn build_field_registry(world: &ReefWorld) -> FieldRegistry {
             domain: FieldDomain::Sand25D,
             range_hint: [0.0, 2.0],
             log_scale: false,
-            data: scale_sand(SP_H2S, 34.08),
+            data: scale_sand(SP_H2S, molar_mass::H2S),
         },
         // Native Surface Nets quad patch fields (Phase 1 hydrodynamics/light + Phase 2 CCA!)
         FieldDescriptor {

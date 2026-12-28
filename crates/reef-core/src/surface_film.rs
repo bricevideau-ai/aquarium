@@ -6,10 +6,11 @@
 use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
 use crate::world::ReefWorld;
+use reef_kernels::units::{SECONDS_PER_DAY, SECONDS_PER_HOUR};
 
 /// Nitrogen that stony corals give off in solid mucus (`mol/m^2/s`): 4.2 nmol/cm^2/h by day in
 /// summer and 1.8 in winter (Kurihara et al. 2018, *Acropora tenuis*).
-pub(crate) const MUCUS_N: f64 = 3.0e-5 / 3600.0;
+pub(crate) const MUCUS_N: f64 = 3.0e-5 / SECONDS_PER_HOUR as f64;
 /// Part of that mucus that floats up before it sinks (assumed).
 pub(crate) const FLOATS: f64 = 0.5;
 /// Speed at which what drifts in the water gets to its surface and sticks there (m/s): that of oxygen,
@@ -18,7 +19,7 @@ const RISES_M_S: f32 = 1.5e-5;
 /// Water at this speed under the surface breaks up the film within an hour (m/s, assumed).
 const BREAKS_AT_M_S: f32 = 0.10;
 /// Slowest that a film goes on its own (per second): bacteria eat it within some days (assumed).
-const FADES_PER_S: f32 = 0.3 / 86_400.0;
+const FADES_PER_S: f32 = 0.3 / SECONDS_PER_DAY;
 /// A thick film slows the exchange of gases by this share (Mustaffa et al. 2020), half of it with this much
 /// film (`g/m^2`): about one layer of protein.
 const SLOWS_MOST: f32 = 0.62;
@@ -73,7 +74,7 @@ impl ReefWorld {
         self.ecology.drifting_waste_g -= risen;
         self.ecology.film_g += risen;
 
-        let drawn = |lph: f32| lph * 1e-3 / 3600.0 / (area * DRAWN_DEPTH_M).max(1e-6);
+        let drawn = |lph: f32| lph * 1e-3 / SECONDS_PER_HOUR / (area * DRAWN_DEPTH_M).max(1e-6);
         let skimmer = self.config.skimmer.filter(|s| s.overflow);
         let over = drawn(skimmer.map_or(0.0, |s| s.flow_lph));
         let back = breaks + drawn(self.config.surface_skimmer_lph);

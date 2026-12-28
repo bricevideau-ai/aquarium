@@ -10,6 +10,7 @@ use crate::matter::Cnp;
 use crate::snail_life::Water;
 use reef_kernels::chem::{SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::DetritusParams;
+use reef_kernels::units::SECONDS_PER_DAY;
 
 /// Carbon, nitrogen and phosphorus (mol) in a dry gram: a third carbon, at the 550:30:1 of seabed
 /// algae and seagrass (Atkinson & Smith 1983).
@@ -97,7 +98,8 @@ impl EcologyState {
         let fed = (din / (HALF_N + din)).min(po4 / (HALF_P + po4));
         let depth = CATCHES_M2_PER_G * h.max(SPORES_G_M2);
         let lit = par / (HALF_PAR + par) * (1.0 - (-depth).exp()) / depth;
-        let brought = SUPPLY_M_PER_S * 86_400.0 * dt_days * (din / N_PER_G).min(po4 / P_PER_G);
+        let brought =
+            SUPPLY_M_PER_S * SECONDS_PER_DAY * dt_days * (din / N_PER_G).min(po4 / P_PER_G);
         let grown = (h.max(SPORES_G_M2) * GROWTH_PER_DAY * lit * fed * dt_days).min(brought);
         let lost = |per_day: f32| h * (1.0 - (-per_day * dt_days).exp());
         let burnt = lost(UPKEEP_PER_DAY);

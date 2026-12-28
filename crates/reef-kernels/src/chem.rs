@@ -13,6 +13,10 @@
 //! - `9: DOC` (Labile Dissolved Organic Carbon, mol C/m^3)
 //! - `10: H2S` (Total Dissolved Sulfide, anoxic breakdown sentinel)
 
+use crate::rates::{inhibition, monod, q10_rate};
+use crate::seawater::{kelvin, DENSITY_F64};
+use crate::units::{SECONDS_PER_DAY, SECONDS_PER_HOUR, ZERO_CELSIUS_K};
+
 pub const N_SPECIES: usize = 11;
 
 pub const SP_O2: usize = 0;
@@ -64,25 +68,39 @@ pub struct CarbonateState {
     pub omega_arag: f32,
 }
 
+/// Where the published fits below are used: up to 315 K (42 C) or 45 C, and up to 45 ppt.
+const MAX_FIT_K: f32 = 315.0;
+const MAX_FIT_C: f32 = 45.0;
+const MAX_FIT_PPT: f32 = 45.0;
+/// The dissociation constants need some salt.
+const MIN_FIT_PPT: f32 = 5.0;
+/// Volume of a mole of oxygen at 0 C and 1 atm (L).
+const O2_L_PER_MOL: f64 = 22.3916;
+/// Salinity (ppt) for which the total boron is given.
+const STANDARD_PPT: f64 = 35.0;
+
+// The long rows of coefficients in the functions that follow are the published fits, in the order of
+// the papers named, so that they can be compared term by term.
+
 /// Weiss (1970) oxygen saturation concentration in seawater (`mol/m^3`) at `temp_c` and `salinity_ppt`.
 #[inline]
 pub fn o2_saturation_mol_m3(temp_c: f32, salinity_ppt: f32) -> f32 {
-    let tk = (temp_c + 273.15).clamp(273.15, 315.0) as f64;
+    let tk = kelvin(temp_c).clamp(ZERO_CELSIUS_K as f32, MAX_FIT_K) as f64;
     let t100 = tk * 0.01;
-    let s = salinity_ppt.clamp(0.0, 45.0) as f64;
+    let s = salinity_ppt.clamp(0.0, MAX_FIT_PPT) as f64;
     let ln_c_ml_l = -173.4292 + 249.6339 / t100 + 143.3483 * t100.ln() - 21.8492 * t100
         + s * (-0.033096 + 0.014259 * t100 - 0.0017000 * t100 * t100);
     let ml_l = ln_c_ml_l.exp();
-    // 1 mol O2 occupies 22391.6 mL at STP -> mmol/L == mol/m^3
-    (ml_l / 22.3916) as f32
+    // mmol/L == mol/m^3
+    (ml_l / O2_L_PER_MOL) as f32
 }
 
 /// Weiss (1974) Henry's-law dissolved `CO2*` equilibrium (`mol/m^3`) with room air `pco2_uatm` (e.g. 420 ppm).
 #[inline]
 pub fn co2_equilibrium_mol_m3(temp_c: f32, salinity_ppt: f32, pco2_uatm: f32) -> f32 {
-    let tk = (temp_c + 273.15).clamp(273.15, 315.0) as f64;
+    let tk = kelvin(temp_c).clamp(ZERO_CELSIUS_K as f32, MAX_FIT_K) as f64;
     let t100 = tk * 0.01;
-    let s = salinity_ppt.clamp(0.0, 45.0) as f64;
+    let s = salinity_ppt.clamp(0.0, MAX_FIT_PPT) as f64;
     let ln_k0 = -58.0931
         + 90.5069 / t100
         + 22.2940 * t100.ln()
@@ -96,7 +114,7 @@ pub fn co2_equilibrium_mol_m3(temp_c: f32, salinity_ppt: f32, pco2_uatm: f32) ->
 /// first dissociation constant of Millero (1995): about 9% at pH 7.5 and 2% at pH 8.2.
 #[inline]
 pub fn h2s_gas_fraction(ph: f32, temp_c: f32, salinity_ppt: f32) -> f32 {
-    let tk = temp_c + 273.15;
+    let tk = kelvin(temp_c);
     let ln_k1 = 225.838 + 0.3449 * salinity_ppt.max(0.0).sqrt()
         - 0.0274 * salinity_ppt
         - 13275.3 / tk
@@ -109,11 +127,11 @@ pub fn h2s_gas_fraction(ph: f32, temp_c: f32, salinity_ppt: f32) -> f32 {
 /// seawater, without a biofilm (Millero et al. 1987). Half-life ~1 day in aerated seawater.
 #[inline]
 pub fn h2s_open_water_oxidation(ph: f32, temp_c: f32, salinity_ppt: f32) -> f32 {
-    let tk = temp_c + 273.15;
+    let tk = kelvin(temp_c);
     let s = salinity_ppt.max(0.0);
     let ionic = 19.924 * s / (1000.0 - 1.005 * s);
     let log_k = 10.50 + 0.16 * ph - 3000.0 / tk + 0.44 * ionic.sqrt(); // kg / (mol h)
-    10.0_f32.powf(log_k) * 1e-3 / 3600.0
+    10.0_f32.powf(log_k) * 1e-3 / SECONDS_PER_HOUR
 }
 
 /// Molecular diffusion coefficients (`m^2/s`) at 25.5 C, 35 ppt, in species order. Boudreau (1997)
@@ -149,8 +167,8 @@ pub struct SeawaterConstants {
 /// as recommended by Dickson et al. (2007). Boron: Uppstrom (1974). Aragonite: Mucci (1983).
 #[inline]
 pub fn seawater_constants(temp_c: f32, salinity_ppt: f32) -> SeawaterConstants {
-    let t = temp_c.clamp(0.0, 45.0) as f64 + 273.15;
-    let s = salinity_ppt.clamp(5.0, 45.0) as f64;
+    let t = temp_c.clamp(0.0, MAX_FIT_C) as f64 + ZERO_CELSIUS_K;
+    let s = salinity_ppt.clamp(MIN_FIT_PPT, MAX_FIT_PPT) as f64;
     let (ln_t, rs) = (t.ln(), s.sqrt());
     let ln10 = std::f64::consts::LN_10;
     let pk1 = 3633.86 / t - 61.2172 + 9.67770 * ln_t - 0.011555 * s + 0.0001152 * s * s;
@@ -175,23 +193,37 @@ pub fn seawater_constants(temp_c: f32, salinity_ppt: f32) -> SeawaterConstants {
         k2: (-pk2 * ln10).exp(),
         kw: ln_kw.exp(),
         kb: ln_kb.exp(),
-        total_boron: 0.0004157 * s / 35.0,
+        total_boron: 0.0004157 * s / STANDARD_PPT,
         ksp_aragonite: (log_ksp * ln10).exp(),
     }
 }
+
+/// Least DIC, alkalinity and calcium (`mol/m^3`) that the solver is asked about.
+const LEAST_CARBON: f32 = 0.05;
+const LEAST_CALCIUM: f32 = 0.01;
+/// Change of DIC over which the slope is taken, as a share of it.
+const SLOPE_STEP: f32 = 0.01;
 
 /// How much `[CO2*]` changes per unit of DIC at constant alkalinity (dimensionless): ~0.1 at reef
 /// pH, near 1 in acid water. Gas exchange moves CO2, this turns it into a change of DIC.
 #[inline]
 pub fn co2_per_dic(dic: f32, ta: f32, ca: f32, temp_c: f32, salinity_ppt: f32) -> f32 {
     let co2 = |d: f32| solve_carbonate_system(d, ta, ca, temp_c, salinity_ppt).co2_mol_m3;
-    let h = 0.01 * dic.max(0.05);
+    let h = SLOPE_STEP * dic.max(LEAST_CARBON);
     ((co2(dic + h) - co2(dic - h)) / (2.0 * h)).clamp(0.0, 1.0)
 }
 
+/// Hydrogen ions (`mol/kg`) between which the solver looks, pH 10 to 5.5, and where it starts, pH 8.1.
+const H_LEAST: f64 = 1.0e-10;
+const H_MOST: f64 = 3.0e-6;
+const H_START: f64 = 8.0e-9;
+const NEWTON_STEPS: usize = 8;
+/// Error of the alkalinity (`mol/kg`) at which it stops.
+const TA_TOLERANCE: f64 = 1.0e-10;
+
 /// Fast, strictly monotone marine carbonate equilibrium solver (`f64` inner precision).
 ///
-/// Uses 6 safeguarded Newton-Raphson steps directly on `[H+]` (zero `powf` inside the loop,
+/// Uses at most `NEWTON_STEPS` safeguarded Newton-Raphson steps directly on `[H+]` (zero `powf` inside the loop,
 /// ~20x faster than pH bisection!) to compute `pH`, `[CO2*]`, `[HCO3-]`, `[CO3^2-]`, and `Omega_arag`.
 #[inline]
 pub fn solve_carbonate_system(
@@ -201,12 +233,12 @@ pub fn solve_carbonate_system(
     temp_c: f32,
     salinity_ppt: f32,
 ) -> CarbonateState {
-    const TO_MOL_KG: f64 = 1.0e-3 / 1.0233;
-    const FROM_MOL_KG: f64 = 1023.3;
+    const FROM_MOL_KG: f64 = DENSITY_F64;
+    const TO_MOL_KG: f64 = 1.0 / FROM_MOL_KG;
 
-    let dic = (dic_mol_m3.max(0.05) as f64) * TO_MOL_KG;
-    let ta = (ta_mol_m3.max(0.05) as f64) * TO_MOL_KG;
-    let ca = (ca_mol_m3.max(0.01) as f64) * TO_MOL_KG;
+    let dic = (dic_mol_m3.max(LEAST_CARBON) as f64) * TO_MOL_KG;
+    let ta = (ta_mol_m3.max(LEAST_CARBON) as f64) * TO_MOL_KG;
+    let ca = (ca_mol_m3.max(LEAST_CALCIUM) as f64) * TO_MOL_KG;
 
     let SeawaterConstants {
         k1,
@@ -217,19 +249,19 @@ pub fn solve_carbonate_system(
         ksp_aragonite: ksp_arag,
     } = seawater_constants(temp_c, salinity_ppt);
 
-    // Safeguarded Newton-Raphson directly on H+ in [1e-10, 3e-6] (pH 5.5..10.0)
-    let mut h_lo = 1.0e-10_f64;
-    let mut h_hi = 3.0e-6_f64;
-    let mut h = 8.0e-9_f64; // ~pH 8.1 initial guess
+    // Safeguarded Newton-Raphson directly on H+
+    let mut h_lo = H_LEAST;
+    let mut h_hi = H_MOST;
+    let mut h = H_START;
 
-    for _ in 0..8 {
+    for _ in 0..NEWTON_STEPS {
         let d = h * h + k1 * h + k1 * k2;
         let inv_d = 1.0 / d;
         let hb = h + kb;
         let inv_hb = 1.0 / hb;
         let ta_calc = dic * (k1 * h + 2.0 * k1 * k2) * inv_d + bt * kb * inv_hb + kw / h - h;
         let f = ta_calc - ta;
-        if f.abs() < 1.0e-10 {
+        if f.abs() < TA_TOLERANCE {
             break;
         }
         // d(TA)/dH is strictly negative everywhere!
@@ -283,12 +315,16 @@ const LOSS_DENIT: f32 = 0.015;
 /// Share of a mature population below which the rest goes dormant and dies ever more slowly (assumed).
 const DORMANT: f32 = 0.02;
 
+/// pKa of ammonium at 25 C, and how much it falls per degree.
+const NH4_PKA_25C: f32 = 9.25;
+const NH4_PKA_PER_C: f32 = 0.034;
+
 /// Share of all ammonia that is `NH3`, the form that poisons animals: about 5% at pH 8.1. The rest is
 /// `NH4+`. Dissociation constant in seawater of Clegg & Whitfield (1995) at `S = 35`, as pKa 9.25 at
 /// 25 C, falling by 0.034 per degree.
 #[inline]
 pub fn nh3_fraction(ph: f32, temp_c: f32) -> f32 {
-    1.0 / (1.0 + 10.0_f32.powf(9.25 - 0.034 * (temp_c - 25.0) - ph))
+    1.0 / (1.0 + 10.0_f32.powf(NH4_PKA_25C - NH4_PKA_PER_C * (temp_c - 25.0) - ph))
 }
 
 #[repr(C)]
@@ -338,6 +374,52 @@ impl Default for PoreReactionParams {
     }
 }
 
+/// Stoichiometry of the redox ladder. Oxygen used per mole of ammonium and nitrite oxidized, and per
+/// mole of sulfide.
+const O2_PER_NH4: f32 = 1.5;
+const O2_PER_NO2: f32 = 0.5;
+pub const O2_PER_H2S: f32 = 2.0;
+/// Organic carbon used per mole of nitrate and sulfate reduced.
+const C_PER_NO3: f32 = 1.25;
+const C_PER_SO4: f32 = 2.0;
+/// Alkalinity gained per mole of nitrate and sulfate reduced and of lime dissolved, and lost per mole of
+/// ammonium and sulfide oxidized.
+const TA_PER_DENITRIFIED: f32 = 1.0;
+const TA_PER_SULFATE_REDUCED: f32 = 2.0;
+const TA_PER_CACO3: f32 = 2.0;
+const TA_PER_NH4_OXIDIZED: f32 = 2.0;
+pub const TA_PER_H2S_OXIDIZED: f32 = 2.0;
+
+/// Half-saturation & inhibition constants (`mol/m^3`). Oxygen and nitrate: Krumins et al. 2013,
+/// table 5 (after Thullner et al. 2005 and Wang & Van Cappellen 1996); the others are assumed.
+pub const K_O2_AERO: f32 = 0.020;
+const K_O2_NIT: f32 = 0.025;
+const K_I_O2_DENIT: f32 = 0.007;
+const K_I_O2_SRB: f32 = 0.0007;
+const K_I_NO3_SRB: f32 = 0.004;
+const K_DOC: f32 = 0.030;
+const K_TAN: f32 = 0.006;
+const K_NO2: f32 = 0.005;
+const K_NO3: f32 = 0.005;
+
+/// Most that one sub-step may use up of what is there: of sulfide, and of the rest.
+const MOST_SULFIDE_USED: f32 = 0.9;
+const MOST_USED: f32 = 0.92;
+/// Demand (`mol/m^3`) too small to share out.
+const NO_DEMAND: f32 = 1e-12;
+/// Least alkalinity left (`mol/m^3`).
+const LEAST_TA: f32 = 0.10;
+
+/// Phosphate (`mol/m^3`) above which aragonite binds it, and how fast (`1/s`) (assumed).
+const PO4_BOUND_ABOVE: f32 = 0.0012;
+const PO4_BINDING_PER_S: f32 = 1.2e-5;
+
+/// Aragonite saturation below which coral sand dissolves, how its speed grows as the saturation falls,
+/// and the most (`mol/m^3`) that dissolves in one sub-step in water without any carbonate.
+const OMEGA_BIOGENIC_ONSET: f32 = 1.75;
+const DISSOLUTION_ORDER: f32 = 2.0;
+const MOST_DISSOLVED: f32 = 0.04;
+
 /// Pure single-cell marine redox ladder + aragonite dissolution + microbial guild update.
 ///
 /// Strictly positivity-preserving for all 11 chemical species and mass-conserving for C/N/Ca/TA.
@@ -351,8 +433,7 @@ pub fn step_pore_reactions_cell(
     params: &PoreReactionParams,
     dt_s: f32,
 ) -> CarbonateState {
-    // Q10 = 2.0 temperature scaling relative to 25.5 C
-    let f_t = 2.0_f32.powf((temp_c - 25.5) * 0.1).clamp(0.25, 2.5);
+    let f_t = q10_rate(temp_c);
 
     let o2 = conc[SP_O2].max(0.0);
     let tan = conc[SP_TAN].max(0.0);
@@ -361,35 +442,19 @@ pub fn step_pore_reactions_cell(
     let doc = conc[SP_DOC].max(0.0);
     let h2s = conc[SP_H2S].max(0.0);
 
-    // Half-saturation & inhibition constants (mol/m^3). Oxygen and nitrate: Krumins et al. 2013,
-    // table 5 (after Thullner et al. 2005 and Wang & Van Cappellen 1996); the others are assumed
-    const K_O2_AERO: f32 = 0.020;
-    const K_O2_NIT: f32 = 0.025;
-    const K_I_O2_DENIT: f32 = 0.007;
-    const K_I_O2_SRB: f32 = 0.0007;
-    const K_I_NO3_SRB: f32 = 0.004;
-    const K_DOC: f32 = 0.030;
-    const K_TAN: f32 = 0.006;
-    const K_NO2: f32 = 0.005;
-    const K_NO3: f32 = 0.005;
-
     let [g_aero, g_aob, g_nob, g_denit] = guilds.map(|g| g.clamp(0.0, 1.0));
 
     // Raw rates (mol / m^3 / s)
-    let r_aero = params.v_aero_max * f_t * g_aero * (o2 / (K_O2_AERO + o2)) * (doc / (K_DOC + doc));
-    let r_aob = params.v_aob_max * f_t * g_aob * (o2 / (K_O2_NIT + o2)) * (tan / (K_TAN + tan));
-    let r_nob = params.v_nob_max * f_t * g_nob * (o2 / (K_O2_NIT + o2)) * (no2 / (K_NO2 + no2));
+    let r_aero = params.v_aero_max * f_t * g_aero * monod(o2, K_O2_AERO) * monod(doc, K_DOC);
+    let r_aob = params.v_aob_max * f_t * g_aob * monod(o2, K_O2_NIT) * monod(tan, K_TAN);
+    let r_nob = params.v_nob_max * f_t * g_nob * monod(o2, K_O2_NIT) * monod(no2, K_NO2);
 
-    let inhib_o2_denit = K_I_O2_DENIT / (K_I_O2_DENIT + o2);
-    let r_denit = params.v_denit_max
-        * f_t
-        * g_denit
-        * inhib_o2_denit
-        * (no3 / (K_NO3 + no3))
-        * (doc / (K_DOC + doc));
+    let inhib_o2_denit = inhibition(o2, K_I_O2_DENIT);
+    let r_denit =
+        params.v_denit_max * f_t * g_denit * inhib_o2_denit * monod(no3, K_NO3) * monod(doc, K_DOC);
 
-    let inhib_srb = (K_I_O2_SRB / (K_I_O2_SRB + o2)) * (K_I_NO3_SRB / (K_I_NO3_SRB + no3));
-    let r_srb = params.v_srb_max * f_t * g_denit * inhib_srb * (doc / (K_DOC + doc));
+    let inhib_srb = inhibition(o2, K_I_O2_SRB) * inhibition(no3, K_I_NO3_SRB);
+    let r_srb = params.v_srb_max * f_t * g_denit * inhib_srb * monod(doc, K_DOC);
 
     let r_h2s_ox = params.k_h2s_ox * f_t * h2s * o2;
 
@@ -399,12 +464,12 @@ pub fn step_pore_reactions_cell(
     let mut d_nob = r_nob * dt_s;
     let mut d_denit = r_denit * dt_s;
     let mut d_srb = r_srb * dt_s;
-    let mut d_h2s_ox = (r_h2s_ox * dt_s).min(h2s * 0.9);
+    let mut d_h2s_ox = (r_h2s_ox * dt_s).min(h2s * MOST_SULFIDE_USED);
 
     // Cap O2 consumers proportionally if total O2 demand exceeds available O2
-    let o2_demand = d_aero + 1.5 * d_aob + 0.5 * d_nob + 2.0 * d_h2s_ox;
-    if o2_demand > o2 * 0.92 && o2_demand > 1e-12 {
-        let s = (o2 * 0.92) / o2_demand;
+    let o2_demand = d_aero + O2_PER_NH4 * d_aob + O2_PER_NO2 * d_nob + O2_PER_H2S * d_h2s_ox;
+    if o2_demand > o2 * MOST_USED && o2_demand > NO_DEMAND {
+        let s = (o2 * MOST_USED) / o2_demand;
         d_aero *= s;
         d_aob *= s;
         d_nob *= s;
@@ -412,41 +477,45 @@ pub fn step_pore_reactions_cell(
     }
 
     // Cap DOC consumers proportionally
-    let doc_demand = d_aero + 1.25 * d_denit + 2.0 * d_srb;
-    if doc_demand > doc * 0.92 && doc_demand > 1e-12 {
-        let s = (doc * 0.92) / doc_demand;
+    let doc_demand = d_aero + C_PER_NO3 * d_denit + C_PER_SO4 * d_srb;
+    if doc_demand > doc * MOST_USED && doc_demand > NO_DEMAND {
+        let s = (doc * MOST_USED) / doc_demand;
         d_aero *= s;
         d_denit *= s;
         d_srb *= s;
     }
 
     // Cap N species individually
-    d_aob = d_aob.min(tan * 0.92);
-    d_nob = d_nob.min((no2 + d_aob) * 0.92);
-    d_denit = d_denit.min((no3 + d_nob) * 0.92);
+    d_aob = d_aob.min(tan * MOST_USED);
+    d_nob = d_nob.min((no2 + d_aob) * MOST_USED);
+    d_denit = d_denit.min((no3 + d_nob) * MOST_USED);
 
     // Apply exact marine stoichiometries
     // 1. Aerobic respiration: DOC + O2 -> DIC. DOC holds no nitrogen or phosphorus: whatever releases it
     //    gives those off on its own
-    conc[SP_O2] = (conc[SP_O2] - d_aero - 1.5 * d_aob - 0.5 * d_nob - 2.0 * d_h2s_ox).max(0.0);
-    conc[SP_DOC] = (conc[SP_DOC] - d_aero - 1.25 * d_denit - 2.0 * d_srb).max(0.0);
-    conc[SP_DIC] = (conc[SP_DIC] + d_aero + 1.25 * d_denit + 2.0 * d_srb).max(0.05);
+    conc[SP_O2] =
+        (conc[SP_O2] - d_aero - O2_PER_NH4 * d_aob - O2_PER_NO2 * d_nob - O2_PER_H2S * d_h2s_ox)
+            .max(0.0);
+    conc[SP_DOC] = (conc[SP_DOC] - d_aero - C_PER_NO3 * d_denit - C_PER_SO4 * d_srb).max(0.0);
+    conc[SP_DIC] =
+        (conc[SP_DIC] + d_aero + C_PER_NO3 * d_denit + C_PER_SO4 * d_srb).max(LEAST_CARBON);
     conc[SP_TAN] = (conc[SP_TAN] - d_aob).max(0.0);
     conc[SP_NO2] = (conc[SP_NO2] + d_aob - d_nob).max(0.0);
     conc[SP_NO3] = (conc[SP_NO3] + d_nob - d_denit).max(0.0);
     // Natural aragonite phosphate adsorption buffers excess PO4 release in carbonate sand
-    let po4_ads = if params.has_aragonite > 0.5 && conc[SP_PO4] > 0.0012 {
-        (conc[SP_PO4] - 0.0012) * (1.0 - (-1.2e-5 * dt_s).exp())
+    let po4_ads = if params.has_aragonite > 0.5 && conc[SP_PO4] > PO4_BOUND_ABOVE {
+        (conc[SP_PO4] - PO4_BOUND_ABOVE) * (1.0 - (-PO4_BINDING_PER_S * dt_s).exp())
     } else {
         0.0
     };
     conc[SP_PO4] = (conc[SP_PO4] - po4_ads).max(0.0);
     conc[SP_H2S] = (conc[SP_H2S] + d_srb - d_h2s_ox).max(0.0);
 
-    // Alkalinity balance:
-    // Nitrification: -2 TA | Denitrification: +1 TA | Sulfate red: +2 TA | H2S ox: -2 TA
-    conc[SP_TA] =
-        (conc[SP_TA] - 2.0 * d_aob + 1.0 * d_denit + 2.0 * d_srb - 2.0 * d_h2s_ox).max(0.10);
+    conc[SP_TA] = (conc[SP_TA] - TA_PER_NH4_OXIDIZED * d_aob
+        + TA_PER_DENITRIFIED * d_denit
+        + TA_PER_SULFATE_REDUCED * d_srb
+        - TA_PER_H2S_OXIDIZED * d_h2s_ox)
+        .max(LEAST_TA);
 
     // 2. Spontaneous biogenic coral-sand carbonate dissolution:
     //    Natural Indo-Pacific coral sand contains biogenic high-Mg calcite (~14% MgCO3,
@@ -455,23 +524,23 @@ pub fn step_pore_reactions_cell(
     //    Omega_arag < 1.75 (pH ~7.85) and accelerating sharply below Omega_arag < 1.0.
     let mut carb =
         solve_carbonate_system(conc[SP_DIC], conc[SP_TA], conc[SP_CA], temp_c, salinity_ppt);
-    const OMEGA_BIOGENIC_ONSET: f32 = 1.75;
     if params.has_aragonite > 0.5 && carb.omega_arag < OMEGA_BIOGENIC_ONSET {
         let undersat =
             ((OMEGA_BIOGENIC_ONSET - carb.omega_arag) / OMEGA_BIOGENIC_ONSET).clamp(0.0, 1.0);
         // Smooth damped dissolution so pH/Omega equilibrates gently without overshooting
-        let d_arag = (params.k_arag_diss * f_t * undersat.powf(2.0) * dt_s).min(0.04 * undersat);
+        let d_arag = (params.k_arag_diss * f_t * undersat.powf(DISSOLUTION_ORDER) * dt_s)
+            .min(MOST_DISSOLVED * undersat);
         conc[SP_CA] += d_arag;
         conc[SP_DIC] += d_arag;
-        conc[SP_TA] += 2.0 * d_arag;
+        conc[SP_TA] += TA_PER_CACO3 * d_arag;
         carb = solve_carbonate_system(conc[SP_DIC], conc[SP_TA], conc[SP_CA], temp_c, salinity_ppt);
     }
 
     // 3. The guilds grow on what they turn over, up to what the surfaces can hold (Monod growth with
     //    a carrying capacity), and shrink without food
-    let dt_days = dt_s / 86_400.0;
-    let on_doc = doc / (K_DOC + doc);
-    let on_o2 = |k: f32| o2 / (k + o2);
+    let dt_days = dt_s / SECONDS_PER_DAY;
+    let on_doc = monod(doc, K_DOC);
+    let on_o2 = |k: f32| monod(o2, k);
     let anoxic =
         inhib_o2_denit * no3 / (K_NO3 + no3) * GROWTH_ON_NITRATE + inhib_srb * GROWTH_ON_SULFATE;
     let mut grow = |g: usize, fastest: f32, loss: f32| {

@@ -7,32 +7,39 @@
 use rayon::prelude::*;
 use reef_kernels::chem::{
     solve_carbonate_system, step_pore_reactions_cell, PoreReactionParams, D_MOL, GUILD_AERO,
-    GUILD_AOB, GUILD_DENIT, GUILD_NOB, INDO_PACIFIC_BASELINE, MAX_REACTION_SUBSTEP_S, N_GUILDS,
-    N_SPECIES, SP_CA, SP_DOC, SP_H2S, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
+    GUILD_AOB, GUILD_DENIT, GUILD_NOB, INDO_PACIFIC_BASELINE, K_O2_AERO, MAX_REACTION_SUBSTEP_S,
+    N_GUILDS, N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_H2S, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
 };
 use reef_kernels::ecology::{interfacial_mixing_ratio, DetritusParams};
+use reef_kernels::rates::q10_rate;
+use reef_kernels::scalar::OPEN_WATER_FRAC;
+use reef_kernels::seawater::{DENSITY, DYNAMIC_VISCOSITY, KINEMATIC_VISCOSITY};
+use reef_kernels::units::{DAYS_PER_YEAR, SECONDS_PER_DAY};
 use reef_kernels::{idx_2d, idx_3d, idx_sand, SandDims25D};
 use reef_procgen::{BakedAquascape, JaubertBedConfig};
 
-use crate::flow::FlowFieldCache;
+use crate::flow::{FlowFieldCache, OPEN_SAND_FRAC};
 use crate::obstruction::WaterShape;
 
-const SEAWATER_MU: f32 = 9.4e-4; // Pa*s dynamic viscosity at 25.5 C, 35 ppt
 /// Porosity of the open plenum void beneath the bottom screen.
 const PLENUM_POROSITY: f32 = 0.95;
-const SEAWATER_NU: f32 = 9.2e-7; // m^2/s
+/// Thinnest plenum the solver takes (m): a bed without one has no water moving in that layer.
+const LEAST_PLENUM_M: f32 = 0.01;
+/// Porosities of sand that the solver accepts, and shares of the clean permeability left in live sand.
+const POROSITY_LIMITS: [f32; 2] = [0.15, 0.70];
+const PERMEABILITY_LEFT: [f32; 2] = [0.001, 1.0];
 /// Porewater dispersivity in grain diameters, along and across the flow: particle Peclet numbers
 /// 0.54 and 11.9 for slow water flow through sand (Jacques & Vermeulen 1957, UCRL-8029, table 8).
 const DISPERSIVITY_ALONG: f32 = 1.86;
 const DISPERSIVITY_ACROSS: f32 = 0.084;
 /// E-folding depth (m) of turbulent mixing inside a permeable bed (Chandler et al. 2016, 55 /m).
 const TURBULENT_MIXING_DEPTH_M: f32 = 0.018;
-/// Decay of fresh detritus in the sand (1/s at 25.5 C): 8 per year in Long Island Sound sediment
+/// Decay of fresh detritus in the sand (24 per year at 25.5 C): 8 per year in Long Island Sound sediment
 /// for the most labile fraction (Westrich & Berner 1984), ~3x faster for uneaten food.
-const K_LABILE_PER_S: f32 = WASTE_DECAY_PER_DAY / 86_400.0;
-pub(crate) const WASTE_DECAY_PER_DAY: f32 = 24.0 / 365.0;
+pub(crate) const WASTE_DECAY_PER_DAY: f32 = 24.0 / DAYS_PER_YEAR;
+const K_LABILE_PER_S: f32 = WASTE_DECAY_PER_DAY / SECONDS_PER_DAY;
 /// Decay of the old organic matter that comes with live sand: 0.94 per year (same source).
-const K_AGED_PER_S: f32 = 0.94 / (365.0 * 86_400.0);
+const K_AGED_PER_S: f32 = 0.94 / (DAYS_PER_YEAR * SECONDS_PER_DAY);
 /// Carbon of fresh detritus that rots slowly instead, once the rest of it is gone: 0.16 of dead plankton
 /// against 0.50 that rots at once (Westrich & Berner 1984). The third that never rots is left out.
 const AGING_SHARE: f32 = 0.24;
@@ -49,6 +56,18 @@ const WORM_CARRYING_PER_DAY: f32 = 0.2;
 /// Mixing of solids by burrowing animals relative to their mixing of porewater. At full density it
 /// gives ~20 cm^2/yr, the worldwide mean for marine sediments (Boudreau 1994).
 const SOLID_BIOMIXING_RATIO: f32 = 0.02;
+
+/// Share of a mature population of each guild that new live sand brings (assumed).
+const LIVE_SAND_BACTERIA: [(usize, f32); N_GUILDS] = [
+    (GUILD_AERO, 0.25),
+    (GUILD_AOB, 0.08),
+    (GUILD_NOB, 0.06),
+    (GUILD_DENIT, 0.08),
+];
+/// The plenum has fewer surfaces than packed sand: how fast lime dissolves and bacteria breathe there
+/// relative to sand (assumed).
+const PLENUM_DISSOLUTION: f32 = 0.35;
+const PLENUM_BREATHING: f32 = 0.45;
 
 /// Cached quasi-steady 3D Darcy pressure & porewater velocity field inside the sand bed & plenum.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -78,18 +97,32 @@ pub struct DarcyFlowCache {
     pub max_vp_ms: f32,
 }
 
-/// Kozeny-Carman permeability `k` (`m^2`) of natural carbonate sand. The effective diameter is
-/// `0.6 d50`, fitted to the two carbonate sands of Rasheed et al. (2004): 3.75e-10 m^2 at 0.83 mm
-/// and 1.37e-11 m^2 at 0.22 mm (this gives 3.0e-10 and 2.1e-11).
+/// Effective grain diameter in the Kozeny-Carman relation, as a share of the median, fitted to the two
+/// carbonate sands of Rasheed et al. (2004): 3.75e-10 m^2 at 0.83 mm and 1.37e-11 m^2 at 0.22 mm (this
+/// gives 3.0e-10 and 2.1e-11). The least it may be (m), and the constant for packed spheres.
+const EFFECTIVE_GRAIN: f32 = 0.60;
+const LEAST_GRAIN_M: f32 = 2.0e-5;
+const KOZENY_CARMAN: f32 = 180.0;
+
+/// Kozeny-Carman permeability `k` (`m^2`) of natural carbonate sand.
 #[inline]
 pub fn kozeny_carman_permeability(grain_diameter_mm: f32, porosity: f32) -> f32 {
-    let d_eff = (grain_diameter_mm * 0.60 * 1e-3).max(2.0e-5);
-    let phi = porosity.clamp(0.15, 0.70);
-    (d_eff * d_eff * phi.powi(3)) / (180.0 * (1.0 - phi).powi(2))
+    let d_eff = (grain_diameter_mm * EFFECTIVE_GRAIN * 1e-3).max(LEAST_GRAIN_M);
+    let phi = solver_porosity(porosity);
+    (d_eff * d_eff * phi.powi(3)) / (KOZENY_CARMAN * (1.0 - phi).powi(2))
+}
+
+fn solver_porosity(porosity: f32) -> f32 {
+    let [least, most] = POROSITY_LIMITS;
+    porosity.clamp(least, most)
+}
+
+fn solver_plenum_m(bed: &JaubertBedConfig) -> f32 {
+    bed.plenum_height_m.max(LEAST_PLENUM_M)
 }
 
 /// Layers of sand above the plenum.
-const SAND_LAYERS: u32 = 18;
+pub(crate) const SAND_LAYERS: u32 = 18;
 
 /// Slope of poured sand: 35 degrees.
 const REPOSE: f32 = 0.70;
@@ -118,7 +151,7 @@ pub(crate) fn rock_cells(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<
 
 /// Whether rock keeps the water off the sand of a column.
 fn is_covered(baked: &BakedAquascape, col: usize) -> bool {
-    baked.sand_open_fraction[col] <= 0.05
+    baked.sand_open_fraction[col] <= OPEN_SAND_FRAC
 }
 
 /// The columns that share a side with column `i`.
@@ -234,7 +267,7 @@ fn sand_top_bulk_cells(
                 baked.sand_height_2d[col] + shape.sand_shift(at(ix), at(iz), baked.lbm_dims.dx);
             let mut iy = (((ys - bulk_dims.origin[1]) / bulk_dims.dx).ceil() as isize)
                 .clamp(0, bny as isize - 1) as usize;
-            while iy + 1 < bny && bulk_fluid_frac[idx_3d(ix, iy, iz, bnx, bny)] <= 0.05 {
+            while iy + 1 < bny && bulk_fluid_frac[idx_3d(ix, iy, iz, bnx, bny)] <= OPEN_WATER_FRAC {
                 iy += 1;
             }
             top_bulk_idx[col] = idx_3d(ix, iy, iz, bnx, bny);
@@ -279,10 +312,11 @@ pub(crate) fn solve_darcy_flow(
     let n_total = dims.len();
     let dx = dims.dx_horiz;
     let dy_sand = bed.layer_m(dims.n_sand_layers);
+    let [least_left, most_left] = PERMEABILITY_LEFT;
     let k_sand = kozeny_carman_permeability(bed.grain_diameter_mm, bed.porosity)
-        * bed.live_permeability_fraction.clamp(0.001, 1.0);
+        * bed.live_permeability_fraction.clamp(least_left, most_left);
     // Open gap between two plates (h^2 / 12): it equalizes the pressure sideways
-    let k_plenum = (bed.plenum_height_m.max(0.01).powi(2) / 12.0).max(k_sand);
+    let k_plenum = (solver_plenum_m(bed).powi(2) / 12.0).max(k_sand);
 
     // Layer permeabilities
     let layer_k = |k: usize| -> f32 {
@@ -294,7 +328,7 @@ pub(crate) fn solve_darcy_flow(
     };
     let layer_dy = |k: usize| -> f32 {
         if k == 0 {
-            bed.plenum_height_m.max(0.01)
+            solver_plenum_m(bed)
         } else {
             dy_sand
         }
@@ -317,25 +351,27 @@ pub(crate) fn solve_darcy_flow(
                 let idx = idx_sand(ix, k, iz, nx, nz);
                 // Horizontal faces: area dx * dyk, length dx
                 if ix + 1 < nx {
-                    g_x[idx] = kk * dyk / SEAWATER_MU as f64;
+                    g_x[idx] = kk * dyk / DYNAMIC_VISCOSITY as f64;
                 }
                 if iz + 1 < nz {
-                    g_z[idx] = kk * dyk / SEAWATER_MU as f64;
+                    g_z[idx] = kk * dyk / DYNAMIC_VISCOSITY as f64;
                 }
                 if k + 1 < n_layers {
                     let dy_mid = 0.5 * (dyk + layer_dy(k + 1) as f64);
                     let k_up = layer_k(k + 1) as f64;
                     let k_harm = 2.0 * kk * k_up / (kk + k_up);
-                    g_up[idx] = k_harm * dxd * dxd / (SEAWATER_MU as f64 * dy_mid);
+                    g_up[idx] = k_harm * dxd * dxd / (DYNAMIC_VISCOSITY as f64 * dy_mid);
                 } else {
                     let col = idx_2d(ix, iz, nx);
                     let open = baked.sand_open_fraction[col];
-                    // Rock-covered columns (open <= 0.05) stay impermeable (no-flux cap), and so
+                    // Rock-covered columns stay impermeable (no-flux cap), and so
                     // do columns under an enclosed water pocket that cannot exchange with the tank.
-                    if open > 0.05 && flow.bed_open[col] && flow.bulk_main_water[top_bulk_idx[col]]
+                    if open > OPEN_SAND_FRAC
+                        && flow.bed_open[col]
+                        && flow.bulk_main_water[top_bulk_idx[col]]
                     {
                         g_top[col] =
-                            open as f64 * kk * dxd * dxd / (SEAWATER_MU as f64 * 0.5 * dyk);
+                            open as f64 * kk * dxd * dxd / (DYNAMIC_VISCOSITY as f64 * 0.5 * dyk);
                     }
                 }
             }
@@ -474,7 +510,7 @@ pub(crate) fn solve_darcy_flow(
         let phi = if k == 0 {
             PLENUM_POROSITY
         } else {
-            bed.porosity.clamp(0.15, 0.70)
+            solver_porosity(bed.porosity)
         };
         let dyk = layer_dy(k);
         for iz in 0..nz {
@@ -643,17 +679,14 @@ impl SandBedChemState {
         }
         // Start with modest live-sand / live-rock microbial seed (matures over 2-4 weeks)
         let mut guilds = vec![0.0_f32; N_GUILDS * n];
-        for i in 0..n {
-            guilds[GUILD_AERO * n + i] = 0.25;
-            guilds[GUILD_AOB * n + i] = 0.08;
-            guilds[GUILD_NOB * n + i] = 0.06;
-            guilds[GUILD_DENIT * n + i] = 0.08;
+        for (guild, share) in LIVE_SAND_BACTERIA {
+            guilds[guild * n..(guild + 1) * n].fill(share);
         }
 
         let carb0 = solve_carbonate_system(
-            INDO_PACIFIC_BASELINE[1],
-            INDO_PACIFIC_BASELINE[2],
-            INDO_PACIFIC_BASELINE[3],
+            INDO_PACIFIC_BASELINE[SP_DIC],
+            INDO_PACIFIC_BASELINE[SP_TA],
+            INDO_PACIFIC_BASELINE[SP_CA],
             initial_temp_c,
             initial_salinity_ppt,
         );
@@ -728,7 +761,8 @@ impl SandBedChemState {
         let dy = bed.layer_m(self.dims.n_sand_layers);
         for k in 0..layers {
             let depth = ((layers - 1 - k) as f32 + 0.5) * dy;
-            let settling = SETTLING_PER_DAY * (-depth / SETTLING_DEPTH_M).exp() * dt_s / 86_400.0;
+            let settling =
+                SETTLING_PER_DAY * (-depth / SETTLING_DEPTH_M).exp() * dt_s / SECONDS_PER_DAY;
             for (g, from) in drifting.into_iter().enumerate() {
                 for share in &mut self.guilds[g * n + k * cols..g * n + (k + 1) * cols] {
                     *share += settling * from * (1.0 - *share).max(0.0);
@@ -786,10 +820,10 @@ impl SandBedChemState {
     pub fn layer_pore_volume(&self, bed: &JaubertBedConfig, k: usize) -> f32 {
         let col_area = self.dims.dx_horiz * self.dims.dx_horiz;
         if k == 0 {
-            col_area * bed.plenum_height_m.max(0.01) * PLENUM_POROSITY
+            col_area * solver_plenum_m(bed) * PLENUM_POROSITY
         } else {
             let dy_sand = bed.layer_m(self.dims.n_sand_layers);
-            col_area * dy_sand * bed.porosity.clamp(0.15, 0.70)
+            col_area * dy_sand * solver_porosity(bed.porosity)
         }
     }
 
@@ -848,14 +882,14 @@ impl SandBedChemState {
                 for ix in 0..nx {
                     let col = idx_2d(ix, iz, nx);
                     let i = idx_sand(ix, k, iz, nx, nz);
-                    let u_star = (bed_shear_pa[col].max(0.0) / 1023.3).sqrt();
+                    let u_star = (bed_shear_pa[col].max(0.0) / DENSITY).sqrt();
                     let turbulent = baked.sand_open_fraction[col]
                         * (interfacial_mixing_ratio(
                             u_star,
                             grain,
                             darcy.k_sand_m2,
                             d_ref,
-                            SEAWATER_NU,
+                            KINEMATIC_VISCOSITY,
                         ) - 1.0)
                         * d_ref
                         * reach;
@@ -876,8 +910,8 @@ impl SandBedChemState {
             horizontal,
             dx,
             dy_sand,
-            dy_plenum: bed.plenum_height_m.max(0.01),
-            porosity: bed.porosity.clamp(0.15, 0.70),
+            dy_plenum: solver_plenum_m(bed),
+            porosity: solver_porosity(bed.porosity),
             rock: self.rock.clone(),
         }
     }
@@ -940,8 +974,8 @@ impl SandBedChemState {
                 let mut rp = *reaction_params;
                 // Plenum void has less aragonite surface area than packed sand grains, still buffers gently
                 if k == 0 {
-                    rp.k_arag_diss *= 0.35;
-                    rp.v_aero_max *= 0.45;
+                    rp.k_arag_diss *= PLENUM_DISSOLUTION;
+                    rp.v_aero_max *= PLENUM_BREATHING;
                 }
                 let mut c = [0.0_f32; N_SPECIES];
                 let mut g = [0.0_f32; N_GUILDS];
@@ -958,13 +992,12 @@ impl SandBedChemState {
                 let mut carb = None;
                 for _ in 0..n_sub {
                     // Solid organic matter dissolves slowly; only then can bacteria use it
-                    let f_t = 2.0_f32
-                        .powf((sand_temp_c[sidx] - 25.5) * 0.1)
-                        .clamp(0.25, 2.5);
+                    let f_t = q10_rate(sand_temp_c[sidx]);
                     let dissolved_g = fresh * (1.0 - (-K_LABILE_PER_S * f_t * sub_dt).exp());
                     fresh -= dissolved_g;
                     let o2 = c[SP_O2].max(0.0);
-                    let oxic = AGED_ANOXIC_FACTOR + (1.0 - AGED_ANOXIC_FACTOR) * o2 / (0.020 + o2);
+                    let oxic =
+                        AGED_ANOXIC_FACTOR + (1.0 - AGED_ANOXIC_FACTOR) * o2 / (K_O2_AERO + o2);
                     let a = aged * (1.0 - (-K_AGED_PER_S * f_t * oxic * sub_dt).exp());
                     aged -= a;
                     let slow = AGING_SHARE * dissolved_g * dp.mol_c_per_g;

@@ -23,6 +23,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use reef_kernels::units::SECONDS_PER_DAY;
 use reef_kernels::{idx_2d, CellKind, GridDims3D};
 use reef_procgen::leather::{self, Leather};
 use reef_procgen::BakedAquascape;
@@ -48,7 +49,7 @@ const LEAST_CM2: f32 = 15.0;
 const LEAST_SHARE: f32 = 0.10;
 /// A new flow takes over this long after the change that asked for it (s, in the tank's time), so
 /// that a run does not depend on how fast the computer is.
-pub(crate) const TAKES_OVER_AFTER_S: f64 = 86_400.0;
+pub(crate) const TAKES_OVER_AFTER_S: f64 = SECONDS_PER_DAY as f64;
 
 /// Drag in one cell: the water loses `b_k (|u| + creep) u_k` of its speed per second along axis `k`,
 /// `u` being the flow per area of the whole cell.

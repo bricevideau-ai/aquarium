@@ -84,6 +84,7 @@ use reef_kernels::chem::{
     solve_carbonate_system, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
 };
 use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::units::{molar_mass, DAYS_PER_YEAR, SECONDS_PER_DAY, SECONDS_PER_HOUR};
 use reef_kernels::PatchMaterial;
 use reef_procgen::leather::{self, Leather, LeatherShape};
 use reef_procgen::BakedAquascape;
@@ -101,9 +102,9 @@ use crate::rockwork::Moves;
 use crate::vec3::{dist, normalize};
 
 /// `mg O2/m^2/h` in `mol/m^2/s`.
-const MG_O2_H: f32 = 1.0e-3 / 32.0 / 3600.0;
+const MG_O2_H: f32 = 1.0e-3 / molar_mass::O2 / SECONDS_PER_HOUR;
 /// `umol/cm^2/h` in `mol/m^2/s`.
-const UMOL_CM2_H: f32 = 1.0e-2 / 3600.0;
+const UMOL_CM2_H: f32 = 1.0e-2 / SECONDS_PER_HOUR;
 
 /// How the heads of a species are built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -685,7 +686,7 @@ const SARCOPHYTON: Traits = Traits {
     packs: false,
     lift_m: 0.0,
     loose_per_day: 0.0,
-    divides_per_day: 0.5 / 365.0,
+    divides_per_day: 0.5 / DAYS_PER_YEAR,
     // Assumed, above what its photosynthesis likes best on the reef
     glare_par: 450.0,
     dim_par: 40.0,
@@ -722,7 +723,7 @@ const LOBOPHYTUM: Traits = Traits {
     crown: 0.03568 / 0.0190,
     most_polyps: 500.0,
     daughter: 0.06,
-    divides_per_day: 0.10 / 365.0,
+    divides_per_day: 0.10 / DAYS_PER_YEAR,
     // Stronger light and a stronger current than *Sarcophyton* (keepers)
     dim_par: 60.0,
     current: CurrentTaste {
@@ -773,7 +774,7 @@ const SINULARIA: Traits = Traits {
     most_polyps: 500.0,
     // It splits
     daughter: 0.40,
-    divides_per_day: 0.035 / 365.0,
+    divides_per_day: 0.035 / DAYS_PER_YEAR,
     glare_par: 500.0,
     current: CurrentTaste {
         still: 0.60,
@@ -864,7 +865,7 @@ const SPRINKLED_M: f32 = 0.013;
 /// Heads of all species.
 pub const MAX_HEADS: usize = 600;
 /// Shade, room and new heads are worked out this often (s).
-const REFRESH_S: f32 = 86_400.0;
+const REFRESH_S: f32 = SECONDS_PER_DAY;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1629,7 +1630,7 @@ impl MatCoralState {
             divisions: self.divisions,
             died: self.died,
             doc_mmol: self.doc_mol as f32 * 1e3,
-            lime_g: heads().map(Head::lime_mol).sum::<f64>() as f32 * 100.09,
+            lime_g: heads().map(Head::lime_mol).sum::<f64>() as f32 * molar_mass::CACO3,
         }
     }
 
@@ -1688,7 +1689,7 @@ impl MatCoralState {
     ) {
         self.pending.clear();
         let nb = tank.chem.bulk_dims.len();
-        let days = dt_s / 86_400.0;
+        let days = dt_s / SECONDS_PER_DAY;
         if self.due_ta != 0.0 || self.due_o2 != 0.0 {
             // What the water is owed for the last step's nutrients
             let at = self.heads.first().map_or(0, |h| h.patch);
@@ -1903,7 +1904,7 @@ impl MatCoralState {
                 corals: &stony,
                 glass,
             };
-            self.spread(&ground, self.since_refresh_s / 86_400.0);
+            self.spread(&ground, self.since_refresh_s / SECONDS_PER_DAY);
             self.refresh(tank.baked);
         }
     }

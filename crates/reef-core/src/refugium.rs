@@ -11,6 +11,7 @@ use crate::light::LightSolveOptions;
 use crate::pumps::{PumpConfig, PumpSchedule};
 use crate::world::ReefWorld;
 use reef_kernels::chem::{N_SPECIES, SP_O2};
+use reef_kernels::units::SECONDS_PER_HOUR;
 
 /// How often the water of the refugium may be renewed in one of its steps, and how short these get.
 const RENEWED_PER_STEP: f64 = 1.0;
@@ -254,7 +255,7 @@ impl ReefWorld {
         };
         let volume = |w: &ReefWorld| w.bulk_chem.open_water(&w.flow, SP_O2).0.max(1e-6);
         let volumes = [volume(self), volume(&r.world)];
-        let passed_m3 = r.flow_lph as f64 * 1e-3 * dt_s as f64 / 3600.0;
+        let passed_m3 = r.flow_lph as f64 * 1e-3 * dt_s as f64 / SECONDS_PER_HOUR as f64;
         let steps = (passed_m3 / volumes[1] / RENEWED_PER_STEP)
             .ceil()
             .clamp(1.0, MOST_STEPS);

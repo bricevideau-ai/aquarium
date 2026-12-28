@@ -52,6 +52,13 @@ The sources and tables were gathered with the help of an AI model (Claude), whic
 
 We link to sources and state what we took from them. Papers are not copied here. Some links lead to a summary, with the full text behind a paywall.
 
+## Where the numbers are in the code
+
+- Every number that is a choice or a measurement should be a constant with a name, and a comment that gives its unit and where it comes from. It stands at the top of the file that uses it.
+- Those that several files share have their own place in `crates/reef-kernels/src`: `units.rs` (units, molar masses), `seawater.rs` (density, viscosity, heat) and `rates.rs` (how rates follow temperature and concentration).
+- The coefficients of published fits, such as the solubility of oxygen, stay in their formula in the order of the paper, so that they can be compared term by term.
+- `scripts/list_bare_numbers.py` counts the numbers without a name in each file, and lists them for the files you give it. The water, the sand, light and coralline have been gone through. Animals, the other corals and the shapes of things have not.
+
 ## The assumptions that matter most
 
 These have no measurement behind them, and the results depend on them:

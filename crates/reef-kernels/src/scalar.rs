@@ -31,6 +31,8 @@ pub const MAX_OFFDIAG: usize = 8;
 
 /// Cells with fluid fraction at or below this value are treated as closed.
 pub const MIN_FLUID_FRAC: f32 = 0.01;
+/// Cells with more water than this count as open water: in means, at the surface and at the glass.
+pub const OPEN_WATER_FRAC: f32 = 0.05;
 
 /// Result of an implicit solve.
 #[derive(Clone, Copy, Debug)]
@@ -97,6 +99,9 @@ pub fn for_each_face<F: FnMut(usize, f64, f64)>(
     }
 }
 
+/// Share of the longest stable step that is taken.
+const CFL: f32 = 0.9;
+
 /// Compute the maximum stable explicit timestep for advection-diffusion on the bulk grid.
 pub fn compute_stable_scalar_dt(
     dims: &GridDims3D,
@@ -138,7 +143,7 @@ pub fn compute_stable_scalar_dt(
             }
         }
     }
-    (0.9 / max_rate).min(max_dt)
+    (CFL / max_rate).min(max_dt)
 }
 
 /// Pure single-cell explicit conservative upwind advection + isotropic diffusion step.

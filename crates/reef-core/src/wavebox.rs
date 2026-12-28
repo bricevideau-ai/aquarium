@@ -18,11 +18,10 @@
 //! with damping ratio [`DAMPING_RATIO`], normalized so that `amplitude_m` is reached at resonance.
 //! Second-order effects (steady streaming, Stokes drift) are ignored.
 
+use reef_kernels::seawater::GRAVITY as G;
 use serde::{Deserialize, Serialize};
 
 use reef_procgen::TankDimensions;
-
-const G: f32 = 9.81;
 
 /// Damping ratio of the sloshing mode (wall friction, meniscus, rockwork), used only to scale the
 /// amplitude for an off-resonance drive.

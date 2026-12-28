@@ -28,6 +28,7 @@
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM};
 use reef_kernels::granular::RHO_GRAIN;
 use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::units::{molar_mass, SECONDS_PER_DAY};
 use reef_kernels::{idx_2d, idx_sand, PatchMaterial};
 use reef_procgen::{BakedAquascape, JaubertBedConfig};
 use serde::{Deserialize, Serialize};
@@ -45,7 +46,7 @@ const MASS_A: f32 = 0.0406;
 const GROWTH_PER_YEAR: f32 = 0.11;
 const MAX_LENGTH_CM: f32 = 32.4;
 /// Tissue: carbon per fresh mass (`mol/g`), molar C:N and C:P.
-const SOFT_C: f32 = 0.1355 * 0.27 / 12.011;
+const SOFT_C: f32 = 0.1355 * 0.27 / molar_mass::C;
 const MAKEUP: Makeup = Makeup {
     c_to_n: 4.53,
     c_to_p: 446.0,
@@ -397,7 +398,7 @@ impl CucumberState {
             fresh_g: largest,
             condition: self.cucumbers.iter().fold(1.0, |m, c| c.condition().min(m)),
             sand_kg: self.sand_eaten_m3 as f32 * RHO_GRAIN * (1.0 - porosity),
-            dissolved_g: self.dissolved_mol as f32 * 100.09,
+            dissolved_g: self.dissolved_mol as f32 * molar_mass::CACO3,
             pellets: self.pellets.len(),
         }
     }
@@ -417,7 +418,7 @@ impl CucumberState {
             let c = &mut animals[k];
             self.ground
                 .refresh(tank.baked, tank.sand, BODY_RADIUS * c.length_m());
-            let way = c.crawl_m_day() * dt_s / 86_400.0;
+            let way = c.crawl_m_day() * dt_s / SECONDS_PER_DAY;
             let n = (way / PATH_STEP_M).ceil().max(1.0) as usize;
             for i in 0..n {
                 self.crawl(c, way / n as f32, &others, tank);
@@ -615,7 +616,7 @@ impl CucumberState {
         dt_s: f32,
         flux: &mut [f32],
     ) {
-        let days = dt_s / 86_400.0;
+        let days = dt_s / SECONDS_PER_DAY;
         let n_bulk = tank.chem.bulk_dims.len();
         let head = c.head();
         let cell = self.water_cell(tank, head);
@@ -656,7 +657,7 @@ impl CucumberState {
         self.returned.add(waste);
         // Gut acid dissolves aragonite from the sand passing through
         let grains_kg = passed[0] * (RHO_GRAIN * (1.0 - tank.sand.porosity)) as f64;
-        let aragonite = DISSOLVED * grains_kg * 1000.0 / 100.09;
+        let aragonite = DISSOLVED * grains_kg * 1000.0 / molar_mass::CACO3_F64;
         self.dissolved_mol += aragonite;
         let mut water = Surroundings { flux, n_bulk, cell };
         water.take_up(waste, aragonite);

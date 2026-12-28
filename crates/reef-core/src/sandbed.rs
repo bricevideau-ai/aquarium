@@ -21,8 +21,9 @@
 
 use reef_kernels::granular::{
     log_law_drag, nonlinear_creep_factor, particle_biodiffusivity, slope_critical_factor,
-    TwoClassBed, RHO_W,
+    TwoClassBed, ANIMAL_REACH_M, RHO_W,
 };
+use reef_kernels::units::{SECONDS_PER_DAY, SECONDS_PER_HOUR};
 use reef_kernels::{idx_2d, idx_3d, CellKind};
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
@@ -49,9 +50,51 @@ const MIN_CLEARANCE_M: f32 = 0.006;
 /// Largest bed-height change per transport substep (m).
 const MAX_DH_PER_SUBSTEP_M: f32 = 0.0003;
 /// e-folding time for diatom films to recolonise freshly turned grains (s).
-pub const BIOFILM_REGROWTH_S: f32 = 1.5 * 86_400.0;
+pub const BIOFILM_REGROWTH_S: f32 = 1.5 * SECONDS_PER_DAY;
 /// Bed thickness turned over that counts as fully fresh (m).
 const FRESH_DH_M: f32 = 0.0005;
+/// Sand slides where it is steeper than the first angle, until it stands at the second (degrees).
+const FAILURE_DEG: f32 = 38.0;
+const REPOSE_DEG: f32 = 34.0;
+/// Thickness of the active layer in coarse grains.
+const ACTIVE_GRAINS: f32 = 2.0;
+/// The search for rock above the sand (m): where it starts, how far it goes, and its shortest step.
+const CEILING_START_M: f32 = 0.0005;
+const CEILING_REACH_M: f32 = 0.06;
+const CEILING_STEP_M: f32 = 0.0015;
+/// Room for the sand at the glass to pile up (m).
+const WALL_HEADROOM_M: f32 = 0.05;
+/// Height (m) above the sand at which the current is taken where the grid has none, the least such
+/// height, and the height at which the wave box moves the water over it.
+const USUAL_SAMPLE_M: f32 = 0.005;
+const LEAST_SAMPLE_M: f32 = 0.002;
+const WAVE_SAMPLE_M: f32 = 0.003;
+/// Shear (Pa) below which no grain moves.
+const LEAST_MOVING_PA: f32 = 0.05;
+/// Creep goes at most this much faster on a steep slope than on a gentle one.
+const MOST_CREEP: f32 = 10.0;
+/// Share of the longest stable step for the creep, and for mixing between the slices at the glass.
+const CREEP_STABILITY: f32 = 0.2;
+const MIXING_STABILITY: f32 = 0.25;
+const MAX_MIXING_STEPS: usize = 64;
+/// Passes of the avalanche: after a transport substep, and after rock was moved.
+const SLIDES_PER_SUBSTEP: usize = 200;
+const SLIDES_AFTER_ROCK: usize = 4000;
+/// Slides thinner than this (m) are left out, and substrate thinner than this is not sieved into.
+const LEAST_SLIDE_M: f32 = 1e-7;
+const LEAST_SUBSTRATE_M: f32 = 1e-4;
+/// Animals: how far out the berms of a furrow lie, in widths; the cloud of fines that a sifter spits
+/// out and the heap of a deposit feeder, in radii of the feeding spot, and the least weight of a
+/// cell in that heap.
+const BERM_WIDTHS: f32 = 1.5;
+const CLOUD_RADII: f32 = 1.5;
+const HEAP_RADII: f32 = 0.4;
+const LEAST_HEAP_WEIGHT: f32 = 0.05;
+/// Sand that comes back is spread until no more than this share is left, or this far (m).
+const LEFT_OVER: f32 = 1e-4;
+const WIDEST_CAST_M: f32 = 0.5;
+/// Bed load that counts as moving: 1 mm^2 of grains per hour (m^2/s).
+const MOBILE_M2_S: f32 = 1e-6 / SECONDS_PER_HOUR;
 /// Most transport substeps per call to [`SandSurface::step`].
 const MAX_SUBSTEPS: usize = 240;
 
@@ -189,7 +232,7 @@ impl SandSurface {
                 );
                 self.h[c] = (self.h[c] - opened[k * columns + i]).max(floor);
             }
-            self.avalanche(4000);
+            self.avalanche(SLIDES_AFTER_ROCK);
         }
     }
 
@@ -214,14 +257,14 @@ impl SandSurface {
                 let y0 = field.sand_height(x, z);
                 h0[c] = y0;
                 // March up (sphere tracing) to the first rock above the sand
-                let mut y = y0 + 0.0005;
-                while y < y0 + 0.06 {
+                let mut y = y0 + CEILING_START_M;
+                while y < y0 + CEILING_REACH_M {
                     let d = field.eval_rock_sdf([x, y, z]);
                     if d < 0.0 {
                         ceiling[c] = y;
                         break;
                     }
-                    y += d.max(0.0015);
+                    y += d.max(CEILING_STEP_M);
                 }
                 if ceiling[c] - y0 < MIN_CLEARANCE_M {
                     open[c] = false;
@@ -242,7 +285,7 @@ impl SandSurface {
             }
         }
         let max_h = h0.iter().copied().fold(base_y, f32::max);
-        let n_bins = ((max_h + 0.05 - base_y) / WALL_BIN_M).ceil() as usize;
+        let n_bins = ((max_h + WALL_HEADROOM_M - base_y) / WALL_BIN_M).ceil() as usize;
         let n_wall = wall_cells.len();
         let wall = WallStrata {
             cells: wall_cells,
@@ -259,9 +302,9 @@ impl SandSurface {
             base_y,
             d_coarse_m,
             porosity: bed.porosity,
-            tan_fail: 38f32.to_radians().tan(),
-            tan_rest: 34f32.to_radians().tan(),
-            active_m: 2.0 * d_coarse_m,
+            tan_fail: FAILURE_DEG.to_radians().tan(),
+            tan_rest: REPOSE_DEG.to_radians().tan(),
+            active_m: ACTIVE_GRAINS * d_coarse_m,
             h: h0.clone(),
             h0,
             ceiling,
@@ -269,7 +312,7 @@ impl SandSurface {
             fines_active: vec![INITIAL_FINES; n],
             fines_sub: vec![INITIAL_FINES; n],
             bed_u: vec![[0.0; 2]; n],
-            bed_z: vec![0.005; n],
+            bed_z: vec![USUAL_SAMPLE_M; n],
             level: Vec::new(),
             wave_urms: vec![0.0; n],
             db_surface: vec![0.0; n],
@@ -404,7 +447,7 @@ impl SandSurface {
                     let swing = flow.swing.as_ref().map_or(0.0, |s| s.rms_ms[li]);
                     return Some((
                         [flow.vel_x[li], flow.vel_z[li]],
-                        (yc - y_bed).max(0.002),
+                        (yc - y_bed).max(LEAST_SAMPLE_M),
                         swing,
                     ));
                 }
@@ -450,10 +493,10 @@ impl SandSurface {
                     self.bed_z[c] = zs / wsum;
                 } else {
                     self.bed_u[c] = [0.0; 2];
-                    self.bed_z[c] = 0.005;
+                    self.bed_z[c] = USUAL_SAMPLE_M;
                 }
                 let wave = flow.wave.map_or(0.0, |w| {
-                    let a = w.velocity_amplitude([x, y_bed + 0.003, z]);
+                    let a = w.velocity_amplitude([x, y_bed + WAVE_SAMPLE_M, z]);
                     (a[0] * a[0] + a[2] * a[2]).sqrt() * std::f32::consts::FRAC_1_SQRT_2
                 });
                 self.wave_urms[c] = if flow.swing.is_some() {
@@ -590,7 +633,7 @@ impl SandSurface {
             let used = self.transport_substep(remaining, min_dt);
             t += used;
             substeps += 1;
-            self.avalanche(200);
+            self.avalanche(SLIDES_PER_SUBSTEP);
         }
         self.sieve_interior(dt_s);
         self.update_wall_strata(dt_s, infauna, snail_stir, col_nx, col_nz, col_dx);
@@ -613,7 +656,7 @@ impl SandSurface {
                     continue;
                 }
                 let tau = self.bed_shear_pa(c);
-                if tau < 0.05 {
+                if tau < LEAST_MOVING_PA {
                     continue;
                 }
                 let u = self.bed_u[c];
@@ -655,7 +698,7 @@ impl SandSurface {
                 }
                 let slope = (s.h[a] - s.h[b]) / s.dx;
                 let kf = 0.5 * (s.db_surface[a] + s.db_surface[b]);
-                out[2] = kf * nonlinear_creep_factor(slope.abs(), s_c, 10.0) * slope;
+                out[2] = kf * nonlinear_creep_factor(slope.abs(), s_c, MOST_CREEP) * slope;
                 out
             };
         for k in 0..nz {
@@ -704,7 +747,7 @@ impl SandSurface {
             dt = dt.min(MAX_DH_PER_SUBSTEP_M / rate_max);
         }
         if max_k > 0.0 {
-            dt = dt.min(0.2 * dx * dx / (max_k * 10.0));
+            dt = dt.min(CREEP_STABILITY * dx * dx / (max_k * MOST_CREEP));
         }
         let dt = dt.max(min_dt).min(max_dt);
 
@@ -874,7 +917,7 @@ impl SandSurface {
                         let (hi, lo) = if diff > 0.0 { (a, b) } else { (b, a) };
                         let mut delta = 0.5 * (diff.abs() - self.tan_rest * dist);
                         delta = delta.min(self.headroom(lo));
-                        if delta <= 1e-7 {
+                        if delta <= LEAST_SLIDE_M {
                             continue;
                         }
                         let f = self.remove(hi, delta, None);
@@ -901,10 +944,10 @@ impl SandSurface {
                 continue;
             }
             let t = self.substrate_thickness(c);
-            if t <= 1e-4 {
+            if t <= LEAST_SUBSTRATE_M {
                 continue;
             }
-            let db = self.db_surface[c] * (-la / reef_kernels::granular::DB_DEPTH_M).exp();
+            let db = self.db_surface[c] * (-la / ANIMAL_REACH_M).exp();
             let v = db / self.d_coarse_m;
             let fa = self.fines_active[c];
             let fs = self.fines_sub[c];
@@ -972,8 +1015,8 @@ impl SandSurface {
             if db_max <= 0.0 {
                 continue;
             }
-            let lim = 0.25 * WALL_BIN_M * WALL_BIN_M / db_max;
-            let n_sub = ((dt_s / lim).ceil() as usize).clamp(1, 64);
+            let lim = MIXING_STABILITY * WALL_BIN_M * WALL_BIN_M / db_max;
+            let n_sub = ((dt_s / lim).ceil() as usize).clamp(1, MAX_MIXING_STEPS);
             let h_sub = dt_s / n_sub as f32;
             let mut fines: Vec<f32> = self.wall.fines[off..off + n_full].to_vec();
             let mut age: Vec<f32> = self.wall.age_s[off..off + n_full].to_vec();
@@ -982,7 +1025,7 @@ impl SandSurface {
                 let a0 = age.clone();
                 for b in 0..n_full - 1 {
                     let d = iface_db(b);
-                    let r = (d * h_sub / (WALL_BIN_M * WALL_BIN_M)).min(0.25);
+                    let r = (d * h_sub / (WALL_BIN_M * WALL_BIN_M)).min(MIXING_STABILITY);
                     let df = r * (f0[b + 1] - f0[b]);
                     let da = r * (a0[b + 1] - a0[b]);
                     fines[b] += df;
@@ -1080,7 +1123,7 @@ impl SandSurface {
                 let dh = (depth * (1.0 - (r / half).powi(2))).min((self.h[c] - floor).max(0.0));
                 fines += self.remove(c, dh, None);
                 vol += dh * a;
-            } else if r < 1.5 * width {
+            } else if r < BERM_WIDTHS * width {
                 let s = (r - half) / width;
                 berm.push((c, (1.0 - (2.0 * s - 1.0).powi(2)).max(0.0)));
             }
@@ -1159,7 +1202,7 @@ impl SandSurface {
         if fines_vol <= 0.0 {
             return 0.0;
         }
-        let r = 1.5 * radius;
+        let r = CLOUD_RADII * radius;
         let cloud: Vec<(usize, f32)> = self
             .cells_within(center[0] + carry[0], center[1] + carry[1], r)
             .into_iter()
@@ -1206,11 +1249,11 @@ impl SandSurface {
         if taken <= 0.0 {
             return 0.0;
         }
-        let r = (0.4 * radius).max(self.dx);
+        let r = (HEAP_RADII * radius).max(self.dx);
         let cast: Vec<(usize, f32)> = self
             .cells_within(center[0], center[1], r)
             .into_iter()
-            .map(|(c, d)| (c, (1.0 - d / r).max(0.05)))
+            .map(|(c, d)| (c, (1.0 - d / r).max(LEAST_HEAP_WEIGHT)))
             .collect();
         let placed = self.deposit_weighted(&cast, taken, 1.0);
         if placed < taken {
@@ -1254,7 +1297,7 @@ impl SandSurface {
         let mut left = volume;
         let mut r = radius;
         // Under a low rock there may be no room for all of it: spread it wider
-        while left > 1e-4 * volume && r < 0.5 {
+        while left > LEFT_OVER * volume && r < WIDEST_CAST_M {
             let cells: Vec<(usize, f32)> =
                 self.spot(center, r).into_iter().map(|c| (c, 1.0)).collect();
             left -= self.deposit_weighted(&cells, left, f);
@@ -1305,8 +1348,7 @@ impl SandSurface {
             let tau = self.bed_shear_pa(c);
             tau_max = tau_max.max(tau);
             let q = grains.bedload_m2_s(tau, self.fines_active[c], 1.0);
-            // 1 mm^2 of grains per hour
-            if (q[0] + q[1]) / solid > 1e-6 / 3600.0 {
+            if (q[0] + q[1]) / solid > MOBILE_M2_S {
                 mobile += 1;
             }
         }

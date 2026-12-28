@@ -4,6 +4,7 @@
 
 use crate::world::ReefWorld;
 use reef_kernels::chem::SP_DOC;
+use reef_kernels::units::SECONDS_PER_HOUR;
 
 /// Share of the dissolved organics that sticks to bubbles: skimmers take out 20 to 37% of it and
 /// then stop (Feldman et al. 2009, 2010).
@@ -49,7 +50,8 @@ impl ReefWorld {
         }
         s.skimmable_mol =
             ((s.skimmable_mol + SKIMMABLE * made_mol) * left).min(SKIMMABLE * doc_mol);
-        let passes = flow_lph as f64 * 1e-3 * dt_s as f64 / 3600.0 / water_m3.max(1e-9);
+        let passes =
+            flow_lph as f64 * 1e-3 * dt_s as f64 / SECONDS_PER_HOUR as f64 / water_m3.max(1e-9);
         let caught = 1.0 - (-CAUGHT_PER_PASS * passes).exp();
         let doc = caught * s.skimmable_mol;
         s.skimmable_mol -= doc;

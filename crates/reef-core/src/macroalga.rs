@@ -26,6 +26,7 @@
 
 use reef_kernels::chem::{SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::units::{molar_mass, SECONDS_PER_DAY, SECONDS_PER_HOUR};
 use reef_kernels::PatchMaterial;
 use reef_procgen::sargassum::leaf_density;
 use reef_procgen::BakedAquascape;
@@ -42,26 +43,34 @@ use crate::rockwork::Moves;
 use crate::vec3::dist;
 
 /// Structural carbon (`mol/g` dry): 28% of dry mass.
-const C_PER_G: f32 = 0.28 / 12.011;
+const C_PER_G: f32 = 0.28 / molar_mass::C;
 /// Tissue nitrogen (`mol/g` dry structure): no growth below, growth no longer limited above, and
 /// full. 0.6, 0.86 and 2.5% of dry mass.
-const QN: [f32; 3] = [0.0060 / 14.007, 0.0086 / 14.007, 0.025 / 14.007];
+const QN: [f32; 3] = [
+    0.0060 / molar_mass::N,
+    0.0086 / molar_mass::N,
+    0.025 / molar_mass::N,
+];
 /// Tissue phosphorus, the same three points: 0.06, 0.09 and 0.22% of dry mass.
-const QP: [f32; 3] = [0.0006 / 30.974, 0.0009 / 30.974, 0.0022 / 30.974];
+const QP: [f32; 3] = [
+    0.0006 / molar_mass::P,
+    0.0009 / molar_mass::P,
+    0.0022 / molar_mass::P,
+];
 
 /// Fastest nitrogen uptake (`mol/g/s`) and half-saturation (`mol/m^3`), measured on ammonium.
 /// Nitrate is given the same values, as in the source's own nutrient budget.
-const VMAX_N: f32 = 13.02e-6 / 3600.0;
+const VMAX_N: f32 = 13.02e-6 / SECONDS_PER_HOUR;
 const KS_N: f32 = 4.81e-3;
-const VMAX_P: f32 = 0.43e-6 / 3600.0;
+const VMAX_P: f32 = 0.43e-6 / SECONDS_PER_HOUR;
 const KS_P: f32 = 0.26e-3;
 
 /// Light-saturated gross photosynthesis at the best temperature (`mol C/g/s`), ~8.6 mg O2/g dry/h.
-const PMAX: f32 = 270.0e-6 / 3600.0;
+const PMAX: f32 = 270.0e-6 / SECONDS_PER_HOUR;
 /// Light where photosynthesis starts to saturate (`umol/m^2/s`); it is full at about 300.
 const IK: f32 = 110.0;
 /// Respiration at 25 C (`mol C/g/s`), ~1 mg O2/g dry/h.
-const RESP: f32 = 30.0e-6 / 3600.0;
+const RESP: f32 = 30.0e-6 / SECONDS_PER_HOUR;
 /// Share of that respiration kept by leaves in deep shade (assumed; shade-grown tissue respires less).
 const SHADE_RESP: f32 = 0.5;
 /// Fraction of photosynthesis leaking out as dissolved organic carbon even when growth keeps up.
@@ -472,8 +481,8 @@ impl MacroalgaState {
             dry_g: dry,
             length_cm: self.plants.iter().fold(0.0, |m, p| p.length_m().max(m)) * 100.0,
             branches: self.plants.iter().map(|p| p.branches.len()).sum(),
-            n_pct: sum(&|p| p.n_mol as f32) * 14.007 / dry * 100.0,
-            p_pct: sum(&|p| p.p_mol as f32) * 30.974 / dry * 100.0,
+            n_pct: sum(&|p| p.n_mol as f32) * molar_mass::N / dry * 100.0,
+            p_pct: sum(&|p| p.p_mol as f32) * molar_mass::P / dry * 100.0,
             growth_pct_day: sum(&|p| p.growth_per_day * p.dry_g()) / dry * 100.0,
         }
     }
@@ -625,7 +634,7 @@ impl MacroalgaState {
         let n_bulk = chem.bulk_dims.len();
         let light_mult = light_cfg
             .photoperiod
-            .mean_intensity(hour_of_day, dt_s / 3600.0);
+            .mean_intensity(hour_of_day, dt_s / SECONDS_PER_HOUR);
         let leaves: f32 = self.plants.iter().map(|p| p.structural_g()).sum();
         let mut pending = std::mem::take(&mut self.pending);
         for (k, plant) in self.plants.iter().enumerate() {
@@ -706,7 +715,7 @@ impl MacroalgaState {
 
         // Rotting leaves
         if self.litter.c + self.litter.n + self.litter.p > 0.0 {
-            let f = 1.0 - (-LITTER_DECAY as f64 * dt_s as f64 / 86_400.0).exp();
+            let f = 1.0 - (-LITTER_DECAY as f64 * dt_s as f64 / SECONDS_PER_DAY as f64).exp();
             let l = self.litter;
             self.litter = Cnp {
                 c: l.c * (1.0 - f),
@@ -759,7 +768,7 @@ impl MacroalgaState {
         if self.plants.is_empty() {
             return Vec::new();
         }
-        let days = dt_s / 86_400.0;
+        let days = dt_s / SECONDS_PER_DAY;
         self.due_mol.resize(reef_kernels::chem::N_SPECIES, 0.0);
 
         const SPECIES: [usize; 4] = [SP_DIC, SP_TAN, SP_NO3, SP_PO4];

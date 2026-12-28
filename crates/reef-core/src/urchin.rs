@@ -16,6 +16,7 @@
 use reef_kernels::chem::{SP_CA, SP_DIC, SP_MG, SP_TA};
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::units::{molar_mass, SECONDS_PER_DAY};
 use reef_kernels::PatchMaterial;
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
@@ -38,7 +39,7 @@ const GROWTH_M_PER_DAY: f32 = 0.45e-3;
 const MASS_A: f32 = 0.00075;
 const MASS_B: f32 = 2.8;
 /// Soft-tissue carbon (`mol/g` fresh), and its molar C:N and C:P (assumed, usual for echinoids).
-const SOFT_C: f32 = 0.030 / 12.011;
+const SOFT_C: f32 = 0.030 / molar_mass::C;
 const MAKEUP: Makeup = Makeup {
     c_to_n: 5.0,
     c_to_p: 120.0,
@@ -374,7 +375,7 @@ impl UrchinState {
         light_mult: f32,
         dt_s: f32,
     ) {
-        let days = dt_s / 86_400.0;
+        let days = dt_s / SECONDS_PER_DAY;
         let activity = NIGHT + (DAY - NIGHT) * light_mult.clamp(0.0, 1.0);
         // A full urchin sits still for most of the time
         let restless = 1.0 - 0.8 * u.fullness();
@@ -511,7 +512,7 @@ impl UrchinState {
 
     /// Digest, breathe, grow, excrete and defecate.
     fn metabolize(&mut self, u: &mut Urchin, tank: &mut Pasture, dt_s: f32, flux: &mut [f32]) {
-        let days = dt_s / 86_400.0;
+        let days = dt_s / SECONDS_PER_DAY;
         let n_bulk = tank.chem.bulk_dims.len();
         let cell = tank.baked.patches.bulk_cell_idx[u.patch_idx] as usize;
         let q10 = 2.0_f32.powf((tank.temp_c[cell] - 25.0) / 10.0);

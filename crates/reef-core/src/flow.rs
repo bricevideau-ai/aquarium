@@ -8,16 +8,53 @@
 //!    and sand-bed dynamic pressure gradients `P_bed(x, z)`.
 
 use rayon::prelude::*;
-use reef_kernels::lbm::{feq, lbm_init_cell, lbm_step_cell, LbmParams, CS2, Q};
+use reef_kernels::lbm::{feq, lbm_init_cell, lbm_step_cell, LbmParams, CS2, MIN_TAU, Q};
 use reef_kernels::scalar::{FaceFluxes, MIN_FLUID_FRAC};
+use reef_kernels::seawater::DENSITY;
+pub(crate) use reef_kernels::seawater::KINEMATIC_VISCOSITY as SEAWATER_NU;
+use reef_kernels::units::LPH_PER_M3_S;
 use reef_kernels::{idx_2d, idx_3d, CellKind, GridDims2D, GridDims3D};
 use reef_procgen::BakedAquascape;
 
 use crate::obstruction::WaterShape;
 use crate::pumps::{common_cycle_s, PumpConfig};
 
-const SEAWATER_RHO: f32 = 1023.3; // kg/m^3 at 25.5 C, 35 ppt
-pub(crate) const SEAWATER_NU: f32 = 9.2e-7; // m^2/s kinematic viscosity
+/// Drag of the sand on the water between its grains, per step: at the surface, what each metre of depth
+/// adds, and the most.
+const SAND_DRAG_TOP: f32 = 0.35;
+const SAND_DRAG_PER_M: f32 = 60.0;
+const SAND_DRAG_MOST: f32 = 0.96;
+/// Least size of a pump's outlet on the grid, and how far from a surface its flow is read, in cells.
+const LEAST_RESOLVED_CELLS: f32 = 1.2;
+/// Weight below which a cell gets none of a pump's thrust.
+const LEAST_THRUST: f32 = 1e-3;
+/// Fastest jet on the grid, in cells per step, and the least it is taken for (m/s).
+const JET_CELLS_PER_STEP: f32 = 0.085;
+const LEAST_JET_M_S: f32 = 0.05;
+/// Speeds and densities (lattice units) that a solve may start from.
+const START_SPEED: f32 = 0.12;
+const START_DENSITY: [f32; 2] = [0.9, 1.1];
+/// The same for the flow that the viewer runs.
+const LIVE_START_SPEED: f32 = 0.1;
+/// Least viscosity on the grid (lattice units).
+const LEAST_NU_LAT: f32 = 1e-4;
+/// Steps averaged at the end of the coarse solve.
+const COARSE_AVERAGE_STEPS: usize = 40;
+/// A run may end this share of a cycle early.
+const CYCLE_SLACK: f32 = 0.1;
+
+/// Laminar boundary layer over an element of this length (m): `1.6 sqrt(nu L / U) Sc^-1/3`, and the
+/// Schmidt number of the solutes.
+const ELEMENT_M: f32 = 0.04;
+const DBL_FACTOR: f32 = 1.6;
+const SCHMIDT: f32 = 500.0;
+/// Thinnest and thickest diffusive boundary layer (m).
+const DBL_LIMITS_M: [f32; 2] = [5.0e-5, 3.0e-3];
+/// Friction coefficient of the water over rock and glass, and over the sand.
+const FRICTION: f32 = 0.0035;
+const SAND_FRICTION: f32 = 0.004;
+/// Columns whose sand is open to the water by no more than this count as covered by rock.
+pub(crate) const OPEN_SAND_FRAC: f32 = 0.05;
 /// Yoshizawa constant relating Smagorinsky eddy viscosity to sub-grid TKE.
 const SGS_CK: f32 = 0.094;
 /// Mass-transfer gain of purely oscillatory flow over steady flow of the same speed
@@ -172,7 +209,8 @@ fn classify_grid(
                 } else if c[1] < ys {
                     cell_kind[idx] = CellKind::PorousSand as u8;
                     let depth = (ys - c[1]).max(0.0);
-                    brinkman_drag[idx] = (0.35 + depth * 60.0).clamp(0.35, 0.96);
+                    brinkman_drag[idx] = (SAND_DRAG_TOP + depth * SAND_DRAG_PER_M)
+                        .clamp(SAND_DRAG_TOP, SAND_DRAG_MOST);
                 } else if iy == ny - 1 {
                     cell_kind[idx] = CellKind::TopFreeSlip as u8;
                 } else {
@@ -213,10 +251,10 @@ fn build_pump_actuators(
         }
         let dir = pump.normalized_dir();
         // Kinematic thrust Q u0 (m^4/s^2), then in lattice units
-        let thrust = pump.flow_rate_lph / 3_600_000.0 * pump.outlet_speed_ms();
+        let thrust = pump.flow_rate_lph / LPH_PER_M3_S * pump.outlet_speed_ms();
         let thrust_lat = thrust / (u_scale * u_scale * dx * dx);
-        let rad = pump.nozzle_radius_m.max(1.2 * dx);
-        let half_len = 1.2 * dx;
+        let rad = pump.nozzle_radius_m.max(LEAST_RESOLVED_CELLS * dx);
+        let half_len = LEAST_RESOLVED_CELLS * dx;
         let start = out.len();
         let mut w_sum = 0.0_f32;
         for iz in 0..nz {
@@ -235,7 +273,7 @@ fn build_pump_actuators(
                     let axial = r[0] * dir[0] + r[1] * dir[1] + r[2] * dir[2];
                     let r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2] - axial * axial;
                     let w = (-r2 / (rad * rad) - (axial / half_len).powi(2)).exp();
-                    if w > 1e-3 {
+                    if w > LEAST_THRUST {
                         w_sum += w;
                         out.push(PumpActuatorCell {
                             idx,
@@ -305,10 +343,10 @@ fn run_lbm_grid(
             if CellKind::from_u8(cell_kind[idx]) == CellKind::SolidRockOrGlass {
                 lbm_init_cell(idx, &mut f_curr);
             } else {
-                let r = irho[idx].clamp(0.9, 1.1);
-                let ux = ivx[idx].clamp(-0.12, 0.12);
-                let uy = ivy[idx].clamp(-0.12, 0.12);
-                let uz = ivz[idx].clamp(-0.12, 0.12);
+                let r = irho[idx].clamp(START_DENSITY[0], START_DENSITY[1]);
+                let ux = ivx[idx].clamp(-START_SPEED, START_SPEED);
+                let uy = ivy[idx].clamp(-START_SPEED, START_SPEED);
+                let uz = ivz[idx].clamp(-START_SPEED, START_SPEED);
                 rho_buf[idx] = r;
                 ux_buf[idx] = ux;
                 uy_buf[idx] = uy;
@@ -531,7 +569,7 @@ impl FlowFieldCache {
     /// Near-wall speed, turbulence, wave motion, wall shear and diffusive boundary layer (DBL)
     /// thickness for every surface patch.
     ///
-    /// The DBL follows a laminar boundary layer over a ~4 cm element, `1.6 sqrt(nu L / U) Sc^-1/3`,
+    /// The DBL follows a laminar boundary layer over a ~4 cm element (`ELEMENT_M`),
     /// with `U` the RMS speed seen by the surface: the mean tangential flow, the turbulent
     /// fluctuations and the wave's oscillatory velocity combined in quadrature (mass transfer
     /// scales with the time-averaged speed, Falter et al. 2004). Oscillatory flow thins the DBL
@@ -542,14 +580,14 @@ impl FlowFieldCache {
         let (nx, ny) = (dims.nx as usize, dims.ny as usize);
         let dx = dims.dx;
         let wave = self.wave;
-        let sc_factor = 500.0_f32.powf(-1.0 / 3.0);
-        let l_char = 0.04_f32;
+        let sc_factor = SCHMIDT.powf(-1.0 / 3.0);
         let n_patches = baked.patches.len();
         self.patch_flow_speed_ms.resize(n_patches, 0.0);
         self.patch_turb_rms_ms.resize(n_patches, 0.0);
         self.patch_wave_rms_ms.resize(n_patches, 0.0);
         self.patch_wall_shear_pa.resize(n_patches, 0.0);
-        self.patch_dbl_thickness_m.resize(n_patches, 0.003);
+        self.patch_dbl_thickness_m
+            .resize(n_patches, DBL_LIMITS_M[1]);
 
         for i in 0..n_patches {
             let n = [
@@ -558,9 +596,9 @@ impl FlowFieldCache {
                 baked.patches.norm_z[i],
             ];
             let sp = [
-                baked.patches.pos_x[i] + n[0] * (1.2 * dx),
-                baked.patches.pos_y[i] + n[1] * (1.2 * dx),
-                baked.patches.pos_z[i] + n[2] * (1.2 * dx),
+                baked.patches.pos_x[i] + n[0] * (LEAST_RESOLVED_CELLS * dx),
+                baked.patches.pos_y[i] + n[1] * (LEAST_RESOLVED_CELLS * dx),
+                baked.patches.pos_z[i] + n[2] * (LEAST_RESOLVED_CELLS * dx),
             ];
             let (ix, iy, iz) = dims.world_to_clamped_cell(sp);
             let fi = idx_3d(ix, iy, iz, nx, ny);
@@ -586,11 +624,12 @@ impl FlowFieldCache {
             self.patch_flow_speed_ms[i] = ut;
             self.patch_turb_rms_ms[i] = u_turb;
             self.patch_wave_rms_ms[i] = u_wave;
-            self.patch_wall_shear_pa[i] = SEAWATER_RHO
-                * (0.0035 * u_eff * u_eff + (SEAWATER_NU + self.nu_turb[fi]) * u_eff / dx);
+            self.patch_wall_shear_pa[i] = DENSITY
+                * (FRICTION * u_eff * u_eff + (SEAWATER_NU + self.nu_turb[fi]) * u_eff / dx);
             self.patch_dbl_thickness_m[i] =
-                (1.6 * (SEAWATER_NU * l_char / u_eff.max(1e-4)).sqrt() * sc_factor / gain)
-                    .clamp(5.0e-5, 3.0e-3);
+                (DBL_FACTOR * (SEAWATER_NU * ELEMENT_M / u_eff.max(1e-4)).sqrt() * sc_factor
+                    / gain)
+                    .clamp(DBL_LIMITS_M[0], DBL_LIMITS_M[1]);
         }
     }
 
@@ -1008,18 +1047,18 @@ pub fn solve_flow(
     let dx = dims.dx;
 
     // 1. Adaptive acoustic scaling across 50..2500+ L/h
-    let mut peak_jet_u = 0.05_f32;
+    let mut peak_jet_u = LEAST_JET_M_S;
     for p in pumps {
         if p.flow_rate_lph <= 0.0 {
             continue;
         }
         // Fastest speed the grid carries: the jet once spread over the resolved outlet disc
-        let r = p.nozzle_radius_m.max(1.2 * dx);
-        let q = p.flow_rate_lph / 3_600_000.0;
+        let r = p.nozzle_radius_m.max(LEAST_RESOLVED_CELLS * dx);
+        let q = p.flow_rate_lph / LPH_PER_M3_S;
         let u_disc = (q * p.outlet_speed_ms() / (std::f32::consts::PI * r * r)).sqrt();
         peak_jet_u = peak_jet_u.max(u_disc);
     }
-    let dt_lbm = 0.085 * dx / peak_jet_u;
+    let dt_lbm = JET_CELLS_PER_STEP * dx / peak_jet_u;
     let u_scale = dx / dt_lbm; // m/s per lattice unit (same on both coarse & fine grids since dt_c = 2*dt_f!)
 
     // 2. Stage 1 (Coarse 2 cm multigrid spin-up): rapidly establish full tank recirculation
@@ -1038,9 +1077,9 @@ pub fn solve_flow(
             // Each step costs more in a tank larger than the usual one, which is followed for less long
             let larger = (n_cells as f32 / USUAL_CELLS).max(1.0);
             let patience = opts.coarse_steps as f32 * 2.0 * dt_lbm / larger;
-            // A tenth of a cycle short will do
-            let whole =
-                |s: f32| ((s / cycle - 0.1).ceil().max(1.0) * cycle / dt_lbm).round() as usize;
+            let whole = |s: f32| {
+                ((s / cycle - CYCLE_SLACK).ceil().max(1.0) * cycle / dt_lbm).round() as usize
+            };
             let run_up = if last_time.is_some() {
                 0.5 * RUN_UP
             } else {
@@ -1061,7 +1100,7 @@ pub fn solve_flow(
     } else if has_active_pump && opts.coarse_steps > 0 {
         let (cell_kind_c, drag_c) = classify_grid(baked, shape, bdims);
         let dt_c = dt_lbm * 2.0; // same acoustic velocity u_scale = dx_c / dt_c = dx_f / dt_f!
-        let nu_lat_c = (SEAWATER_NU * dt_c / (bdims.dx * bdims.dx)).max(1e-4);
+        let nu_lat_c = (SEAWATER_NU * dt_c / (bdims.dx * bdims.dx)).max(LEAST_NU_LAT);
         let params_c = LbmParams {
             dims: bdims,
             tau0: 3.0 * nu_lat_c + 0.5,
@@ -1098,8 +1137,12 @@ pub fn solve_flow(
                 .as_ref()
                 .map(|[x, y, z, r]| (&x[..], &y[..], &z[..], &r[..])),
             opts.coarse_steps,
-            40,
-            clock(dt_c, opts.coarse_steps + 40 + fine_steps / 2).as_ref(),
+            COARSE_AVERAGE_STEPS,
+            clock(
+                dt_c,
+                opts.coarse_steps + COARSE_AVERAGE_STEPS + fine_steps / 2,
+            )
+            .as_ref(),
         );
 
         // Prolongate coarse 2 cm velocity & density field onto the fine 1 cm grid (trilinear)
@@ -1137,7 +1180,7 @@ pub fn solve_flow(
     };
 
     // 3. Stage 2 (Fine 1 cm refinement & time-averaging)
-    let nu_lat0 = (SEAWATER_NU * dt_lbm / (dx * dx)).max(1e-4);
+    let nu_lat0 = (SEAWATER_NU * dt_lbm / (dx * dx)).max(LEAST_NU_LAT);
     let params_fine = LbmParams {
         dims,
         tau0: 3.0 * nu_lat0 + 0.5,
@@ -1172,7 +1215,7 @@ pub fn solve_flow(
     );
 
     // 4. Convert time-averaged lattice quantities into SI physical units
-    let p_scale = SEAWATER_RHO * CS2 * u_scale * u_scale;
+    let p_scale = DENSITY * CS2 * u_scale * u_scale;
     let nu_scale = dx * dx / dt_lbm;
 
     let mut vel_x = vec![0.0_f32; n_cells];
@@ -1182,7 +1225,7 @@ pub fn solve_flow(
     let mut pressure_pa = vec![0.0_f32; n_cells];
     let mut nu_turb = vec![0.0_f32; n_cells];
     let mut tke_m2s2 = vec![0.0_f32; n_cells];
-    let nu_floor_lat = ((0.5025 - params_fine.tau0).max(0.0)) * CS2;
+    let nu_floor_lat = ((MIN_TAU - params_fine.tau0).max(0.0)) * CS2;
 
     let mut speed_sum = 0.0_f64;
     let mut fluid_open_count = 0usize;
@@ -1338,13 +1381,13 @@ pub fn solve_flow(
                 }
             }
 
-            if p_cnt > 0 && baked.sand_open_fraction[col] > 0.05 {
+            if p_cnt > 0 && baked.sand_open_fraction[col] > OPEN_SAND_FRAC {
                 let p_mean = p_acc / p_cnt as f32;
                 let u_mean = u_bed_acc / p_cnt as f32;
                 bed_pressure_pa[col] = p_mean;
                 bed_open[col] = true;
                 bed_shear_pa[col] =
-                    SEAWATER_RHO * (0.004 * u_mean * u_mean + SEAWATER_NU * u_mean / (0.5 * dx));
+                    DENSITY * (SAND_FRICTION * u_mean * u_mean + SEAWATER_NU * u_mean / (0.5 * dx));
                 open_bed_p.push(p_mean);
             }
             if surf_cnt > 0 {
@@ -1447,7 +1490,7 @@ pub fn solve_flow(
         patch_turb_rms_ms: vec![0.0; n_patches],
         patch_wave_rms_ms: vec![0.0; n_patches],
         patch_wall_shear_pa: vec![0.0; n_patches],
-        patch_dbl_thickness_m: vec![0.003; n_patches],
+        patch_dbl_thickness_m: vec![DBL_LIMITS_M[1]; n_patches],
         wave: None,
         swing,
         mean_speed_ms,
@@ -1508,7 +1551,7 @@ pub fn live_flow_setup(
     );
     let dt_s = cache.dt_lbm_s / refine as f32;
     let u_scale = dims.dx / dt_s;
-    let nu_lat0 = (SEAWATER_NU * dt_s / (dims.dx * dims.dx)).max(1e-4);
+    let nu_lat0 = (SEAWATER_NU * dt_s / (dims.dx * dims.dx)).max(LEAST_NU_LAT);
     let tau0 = 3.0 * nu_lat0 + 0.5;
 
     let (cell_kind, brinkman_drag) = classify_grid(baked, shape, dims);
@@ -1556,9 +1599,9 @@ pub fn live_flow_setup(
                 }
                 let c = dims.cell_center(ix, iy, iz);
                 init_velocity[i] = [
-                    (sample(from_x, c) / u_scale).clamp(-0.1, 0.1),
-                    (sample(from_y, c) / u_scale).clamp(-0.1, 0.1),
-                    (sample(from_z, c) / u_scale).clamp(-0.1, 0.1),
+                    (sample(from_x, c) / u_scale).clamp(-LIVE_START_SPEED, LIVE_START_SPEED),
+                    (sample(from_y, c) / u_scale).clamp(-LIVE_START_SPEED, LIVE_START_SPEED),
+                    (sample(from_z, c) / u_scale).clamp(-LIVE_START_SPEED, LIVE_START_SPEED),
                 ];
             }
         }
