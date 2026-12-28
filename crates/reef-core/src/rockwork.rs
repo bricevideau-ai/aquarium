@@ -360,7 +360,7 @@ impl ReefWorld {
         let fresh = EcologyState::new(
             &self.baked,
             &self.light,
-            self.config.glass_algae_policy,
+            self.config.grown_glass(),
             self.config.feeding,
             self.config.cleanup_crew,
             StartConfig::default(),
@@ -384,7 +384,7 @@ impl ReefWorld {
         self.plant_riders(riders);
         self.corals_rearranged();
         self.ecology
-            .refresh_food_scent(&self.baked, &self.light, self.config.glass_algae_policy);
+            .refresh_food_scent(&self.baked, &self.light, self.config.grown_glass());
         self.ecology.refresh_morsel_scent(&self.baked);
         self.prepare_shrimps();
         self.shrimps.find_new_homes(&self.baked, &self.light);

@@ -15,7 +15,7 @@ use crate::config::TankConfig;
 use crate::coral::{CoralState, CoralTelemetry, ReefSite, StonySpecies};
 use crate::coral_tubes::crowns;
 use crate::cucumber::{CucumberState, CucumberTelemetry, SandFlat};
-use crate::ecology::{leave_waste, EcologyState, EcologyTelemetry, SnailSpecies};
+use crate::ecology::{cloud_water, leave_waste, EcologyState, EcologyTelemetry, SnailSpecies};
 use crate::fish::{FishSpecies, FishState, FishTelemetry, Waters};
 use crate::flow::{solve_flow, solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
 use crate::light::{solve_spectral_light, LightFieldCache, LightSolveOptions, N_BANDS};
@@ -167,7 +167,7 @@ impl ReefWorld {
         let ecology = EcologyState::new(
             &baked,
             &light,
-            config.glass_algae_policy,
+            config.grown_glass(),
             config.feeding,
             config.cleanup_crew,
             config.start,
@@ -393,16 +393,36 @@ impl ReefWorld {
             .set_snail_count(species, count, &self.baked, self.config.aquascape.seed);
     }
 
-    /// Scrape crusts and algae off the back glass. The living part falls to the sand below and rots;
-    /// the flakes of lime are not followed any further. Returns that lime (`mol CaCO3`).
+    /// Scrape crusts and algae off the back glass (see [`Self::clean_panes`]).
     pub fn scrape_back_glass(&mut self) -> f64 {
+        self.clean_panes(|m| m == PatchMaterial::GlassBack)
+    }
+
+    /// Wipe the panes that are kept clean (see [`Self::clean_panes`]).
+    pub fn wipe_glass(&mut self) -> f64 {
+        let policy = self.config.glass_algae_policy;
+        self.clean_panes(|m| policy.cleans(m))
+    }
+
+    /// Wipe the panes kept clean every so many days; at 0 they are wiped now and stay bare.
+    pub fn set_wipe_glass_days(&mut self, days: f32) {
+        if days <= 0.0 && self.config.wipe_glass_days > 0.0 {
+            self.wipe_glass();
+        }
+        self.config.wipe_glass_days = days.max(0.0);
+    }
+
+    /// Take crusts and algae off some panes. The algae cloud the water, where a skimmer can catch them;
+    /// flakes of crust sink to the sand below, where their living part rots. Their lime is not
+    /// followed any further. Returns that lime (`mol CaCO3`).
+    fn clean_panes(&mut self, cleaned: impl Fn(PatchMaterial) -> bool) -> f64 {
         let p = &self.baked.patches;
-        let all = |m: PatchMaterial| -> Vec<usize> {
+        let all = |wanted: &dyn Fn(PatchMaterial) -> bool| -> Vec<usize> {
             (0..p.len())
-                .filter(|&i| PatchMaterial::from_u8(p.material[i]) == m)
+                .filter(|&i| wanted(PatchMaterial::from_u8(p.material[i])))
                 .collect()
         };
-        let (glass, sand) = (all(PatchMaterial::GlassBack), all(PatchMaterial::SandTop));
+        let (glass, sand) = (all(&cleaned), all(&|m| m == PatchMaterial::SandTop));
         let mut lime = 0.0;
         for i in glass {
             let off2 =
@@ -412,16 +432,12 @@ impl ReefWorld {
                 .copied()
                 .min_by(|&a, &b| off2(a).total_cmp(&off2(b)))
                 .unwrap_or(i);
-            let (mut waste, chalk) = self.cca.scrape(i, p.area_m2[i]);
-            waste.add(self.ecology.scrape(i, p.area_m2[i]));
+            let (flakes, chalk) = self.cca.scrape(i, p.area_m2[i]);
+            let algae = self.ecology.scrape(i, p.area_m2[i]);
             lime += chalk;
-            leave_waste(
-                &mut self.ecology,
-                &mut self.macroalga,
-                &self.baked,
-                below,
-                waste,
-            );
+            let (ecology, macroalga) = (&mut self.ecology, &mut self.macroalga);
+            leave_waste(ecology, macroalga, &self.baked, below, flakes);
+            cloud_water(ecology, macroalga, &self.baked, below, algae);
         }
         lime
     }
@@ -666,7 +682,7 @@ impl ReefWorld {
     /// Advance smooth 60 FPS visual snail crawl along the `SurfacePatchGraph`.
     pub fn advance_snails_visual(&mut self, dt_real_s: f32) {
         self.ecology
-            .advance_snails_visual(&self.baked, self.config.glass_algae_policy, dt_real_s);
+            .advance_snails_visual(&self.baked, self.config.grown_glass(), dt_real_s);
         self.urchins.advance_visual(&self.baked, dt_real_s);
         let light = &self.config.light.photoperiod;
         let light_mult = light.intensity_at_hour(self.hour_of_day());
@@ -812,7 +828,7 @@ impl ReefWorld {
             &self.bulk_chem,
             &self.thermal.temp_c,
             &self.ecology.cca_shade_index,
-            self.config.glass_algae_policy,
+            self.config.grown_glass(),
             hour,
             dt_s,
             &mut bulk_flux_mol,
@@ -829,7 +845,7 @@ impl ReefWorld {
             benthic_light,
             &self.config.light,
             self.config.feeding,
-            self.config.glass_algae_policy,
+            self.config.grown_glass(),
             &self.bulk_chem,
             &mut self.sand_chem,
             &self.cca,
@@ -1012,11 +1028,18 @@ impl ReefWorld {
             }
         }
 
-        let every = self.config.scrape_back_glass_days as f64 * 86_400.0;
         let before = self.sim_time_s;
         self.sim_time_s += dt_s as f64;
-        if every > 0.0 && (before / every).floor() < (self.sim_time_s / every).floor() {
+        let now = self.sim_time_s;
+        let due = |days: f32| {
+            let every = days as f64 * 86_400.0;
+            every > 0.0 && (before / every).floor() < (now / every).floor()
+        };
+        if due(self.config.scrape_back_glass_days) {
             self.scrape_back_glass();
+        }
+        if due(self.config.wipe_glass_days) {
+            self.wipe_glass();
         }
         self.care_for_water(dt_s);
         self.step_refugium(dt_s);

@@ -56,6 +56,7 @@ var pumps_toggle := UiKit.check("Set each pump", false,
 var wavebox_toggle := UiKit.check("Wave box", false,
 	"A pump rocking the water at the tank's sloshing period (~1 s)")
 var scrape_spin := UiKit.number(365.0, 1.0, "days")
+var wipe_spin := UiKit.number(365.0, 1.0, "days")
 var change_spin := UiKit.number(100.0, 5.0, "%")
 var change_days_spin := UiKit.number(60.0, 1.0, "days")
 var salt_spin := UiKit.number(14.0, 0.5, "dKH")
@@ -305,7 +306,9 @@ func _add_care() -> void:
 	_add_refugium(page)
 	page.add_child(UiKit.heading("Glass"))
 	page.add_child(UiKit.row(["Scrape the back every", scrape_spin],
-		"Takes coralline and algae off the back glass every so many days, 0 for never.\nWhat comes off falls on the sand."))
+		"Takes coralline and algae off the back glass every so many days, 0 for never.\nThe algae come off as a powder that a skimmer can catch; flakes of coralline sink."))
+	page.add_child(UiKit.row(["Wipe the clean panes every", wipe_spin],
+		"Algae grow on them in between. 0 keeps them bare all the time."))
 	page.add_child(clean_glass_toggle)
 	page.add_child(UiKit.heading("Light"))
 	page.add_child(UiKit.row([hold_midday_toggle, night_toggle]))
