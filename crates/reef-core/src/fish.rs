@@ -8,6 +8,8 @@
 //! excretes the nitrogen and phosphorus it does not build in, and drops the rest over the ground
 //! below. It grows all its life, ever more slowly, and one that finds too little gets thin and dies.
 //!
+//! When the water holds too little oxygen it stops eating and gasps, and soon suffocates if that lasts.
+//!
 //! Skin parasites and slime build up on it, which bothers it but does no harm here; a cleaner shrimp
 //! picks them off and gets a little food from it.
 //!
@@ -19,6 +21,7 @@
 //! `docs/sources/firefish.md` and `docs/sources/reef-fishes.md` have them all.
 //! Constants marked "assumed" have no measurement of this species behind them.
 
+use reef_kernels::chem::{o2_saturation_mol_m3, SP_O2};
 use reef_kernels::ecology::{ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
@@ -42,6 +45,8 @@ type V3 = [f32; 3];
 /// Tissue: carbon per fresh mass (`mol/g`), molar C:N and, with the bones, C:P (assumed, usual for
 /// small fishes).
 const SOFT_C: f32 = 0.0095;
+/// Share of its phosphorus that sits in bones and scales.
+const BONY_P: f64 = 0.5;
 const MAKEUP: Makeup = Makeup {
     c_to_n: 4.4,
     c_to_p: 42.0,
@@ -55,6 +60,10 @@ const RESP_EXP: f32 = 0.76;
 const RESP_EV: f32 = 0.589;
 const ACTIVE: f32 = 1.27;
 const RESP_STARVED: f32 = 0.5;
+/// Deaths a day among fishes in water in which they lose their balance: they last an hour there. The
+/// rate goes with the square of the oxygen that they lack, so that half of them are dead after four
+/// days in 1.6 mg/L.
+const SUFFOCATE_PER_DAY: f32 = 24.0;
 /// How long food stays in the gut (days, assumed).
 const GUT_DAYS: f32 = 0.2;
 /// Share of dry food that fishes digest, plant eaters too (assumed).
@@ -119,6 +128,9 @@ pub struct FishTraits {
     /// Water (L) that a hungry one of 6 cm clears of food per second in full light: 1.2 for anthias
     /// in a flume (Genin et al. 2024), a little less for the others and tangs (assumed).
     search_l_s: f32,
+    /// Oxygen (share of what the water holds in air) below which it cannot breathe as much as it
+    /// needs, and at which it loses its balance.
+    pub breathes: [f32; 2],
     /// It grazes films, nori and seaweed.
     grazes: bool,
     pub shape: Shape,
@@ -136,6 +148,7 @@ const FIREFISH: FishTraits = FishTraits {
     ration: 0.045,
     digest: 0.80,
     search_l_s: 1.0,
+    breathes: [0.22, 0.08],
     grazes: false,
     shape: Shape::Firefish,
     habit: Habit::FIREFISH,
@@ -152,6 +165,7 @@ const YELLOW_TANG: FishTraits = FishTraits {
     ration: 0.070,
     digest: 0.55,
     search_l_s: 0.5,
+    breathes: [0.21, 0.11],
     grazes: true,
     shape: Shape::YellowTang,
     habit: Habit::TANG,
@@ -176,6 +190,7 @@ const CLOWNFISH: FishTraits = FishTraits {
     ration: 0.045,
     digest: 0.80,
     search_l_s: 1.0,
+    breathes: [0.25, 0.09],
     grazes: false,
     shape: Shape::Clownfish,
     habit: Habit::CLOWNFISH,
@@ -192,6 +207,7 @@ const ANTHIAS: FishTraits = FishTraits {
     ration: 0.060,
     digest: 0.80,
     search_l_s: 1.2,
+    breathes: [0.25, 0.10],
     grazes: false,
     shape: Shape::Anthias,
     habit: Habit::ANTHIAS,
@@ -208,6 +224,7 @@ const CARDINALFISH: FishTraits = FishTraits {
     ration: 0.045,
     digest: 0.80,
     search_l_s: 1.0,
+    breathes: [0.23, 0.08],
     grazes: false,
     shape: Shape::Cardinalfish,
     habit: Habit::CARDINALFISH,
@@ -225,6 +242,7 @@ const WRASSE: FishTraits = FishTraits {
     ration: 0.050,
     digest: 0.80,
     search_l_s: 1.0,
+    breathes: [0.25, 0.10],
     grazes: false,
     shape: Shape::Wrasse,
     habit: Habit::WRASSE,
@@ -278,6 +296,9 @@ pub struct Fish {
     /// The middle of its body, and where its snout points.
     pub pos: V3,
     pub nose: V3,
+    /// How short of oxygen it is: 0 = not at all, 1 = it loses its balance.
+    #[serde(skip)]
+    pub breathless: f32,
     /// What it is about in the viewer.
     #[serde(skip)]
     pub motion: Motion,
@@ -305,6 +326,9 @@ impl Fish {
 
     /// Dry food (g) that still fits in.
     fn room_g(&self, mol_c_per_g: f32) -> f32 {
+        if self.breathless > 0.0 {
+            return 0.0;
+        }
         let held = (self.gut.c + self.waste.c) as f32 / mol_c_per_g;
         let wants = ((FULL - self.condition()) / 0.1).clamp(0.1, 1.0);
         let ration =
@@ -366,6 +390,15 @@ pub struct FishTelemetry {
     pub eaten_g: f64,
     pub cleanings: u32,
     pub starved: u32,
+    pub suffocated: u32,
+    /// Those that are short of oxygen now.
+    pub gasping: usize,
+}
+
+impl FishTelemetry {
+    pub fn died(&self) -> u32 {
+        self.starved + self.suffocated
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -386,6 +419,9 @@ pub struct FishState {
     pub returned: Cnp,
     /// In the order of [`FishSpecies::ALL`]; a save from before a species existed has fewer.
     tally: Vec<Tally>,
+    /// Like `tally`; saved apart from it.
+    #[serde(skip)]
+    pub(crate) suffocated: [u32; FishSpecies::ALL.len()],
     next_id: u32,
     /// Derived from the geometry and the corals; empty until needed.
     #[serde(skip)]
@@ -413,6 +449,7 @@ impl From<FishStateV21> for FishState {
             eaten: old.eaten,
             returned: old.returned,
             tally: old.tally.to_vec(),
+            suffocated: Default::default(),
             next_id: old.next_id,
             chart: Chart::default(),
         }
@@ -425,6 +462,7 @@ pub struct Waters<'a> {
     pub flow: &'a FlowFieldCache,
     pub chem: &'a BulkChemState,
     pub temp_c: &'a [f32],
+    pub salinity_ppt: f32,
     pub light: &'a LightFieldCache,
     pub ecology: &'a mut EcologyState,
     pub macroalga: &'a mut MacroalgaState,
@@ -534,6 +572,7 @@ impl FishState {
                 itch: 0.5,
                 pos: home.places[0],
                 nose: [0.0, 0.0, 1.0],
+                breathless: 0.0,
                 home,
                 motion: Motion::default(),
                 moves: 0,
@@ -567,6 +606,8 @@ impl FishState {
             eaten_g: t.eaten_g,
             cleanings: t.cleanings,
             starved: t.starved,
+            suffocated: self.suffocated[species as usize],
+            gasping: of_kind().filter(|f| f.breathless > 0.0).count(),
         }
     }
 
@@ -624,6 +665,7 @@ impl FishState {
     pub fn step(&mut self, tank: &mut Waters, light_mult: f32, dt_s: f32, flux: &mut [f32]) {
         let days = dt_s / 86_400.0;
         let mut fishes = std::mem::take(&mut self.fishes);
+        let open_o2 = tank.chem.mean_water(tank.flow)[SP_O2];
         for f in &mut fishes {
             if dt_s >= 120.0 {
                 // Too fast for the viewer: at its place by day, in its hole at night
@@ -633,6 +675,7 @@ impl FishState {
                 f.pos = if day { f.home.places[0] } else { f.home.hole };
                 f.nose = f.home.out;
             }
+            f.breathless = breathless(f, tank, open_o2);
             if f.species.traits().grazes {
                 self.graze(f, tank, light_mult, days);
             }
@@ -642,10 +685,16 @@ impl FishState {
             self.metabolize(f, tank, days, flux);
             self.be_cleaned(f, tank, light_mult, days);
         }
-        fishes.retain(|f| {
-            let alive = f.condition() > STARVED;
+        fishes.retain_mut(|f| {
+            let risk = SUFFOCATE_PER_DAY * f.breathless.powi(2) * days;
+            let suffocates = risk > 0.0 && f.random() < 1.0 - (-risk).exp();
+            let alive = f.condition() > STARVED && !suffocates;
             if !alive {
-                self.tally(f.species).starved += 1;
+                if suffocates {
+                    self.suffocated[f.species as usize] += 1;
+                } else {
+                    self.tally(f.species).starved += 1;
+                }
                 let below = ground_below(tank.baked, f.pos, 0.5);
                 tank.shrimps.lay_out_fish(
                     f.species,
@@ -780,13 +829,13 @@ impl FishState {
 
     /// Digest, breathe, grow, excrete and defecate.
     fn metabolize(&mut self, f: &mut Fish, tank: &mut Waters, days: f32, flux: &mut [f32]) {
-        let (x, y, z) = tank.chem.bulk_dims.world_to_clamped_cell(f.pos);
-        let cell = open_cell(tank.chem, [x, y, z], tank.baked, f.home.mouth);
+        let cell = open_cell(tank.chem, f, tank.baked);
         let passed = 1.0 - (-(days / GUT_DAYS) as f64).exp();
         let fed = ((f.condition() - STARVED) / (1.0 - STARVED)).clamp(0.0, 1.0);
         let resp = (resting_mol_c_day(f.species.fresh_mass_g(f.length_m), tank.temp_c[cell])
             * ACTIVE
             * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
+            * breath_left(f)
             * days) as f64;
         let nh3 = tank.chem.nh3_mg_l(cell, tank.temp_c[cell]);
         let resp = resp + f.soft.c * nh3_wasting(nh3, NH3_LC50_FISH, STARVED, days);
@@ -894,6 +943,7 @@ impl FishState {
                 id: f.id,
                 length_m: f.length_m,
                 itch: f.itch,
+                gasps: f.breathless > 0.0,
                 habit: &f.species.traits().habit,
                 home: &f.home,
                 pos: &mut f.pos,
@@ -941,15 +991,36 @@ fn resting_mol_c_day(fresh_g: f32, temp_c: f32) -> f32 {
     REST_G_C / 12.011 * fresh_g.powf(RESP_EXP) * warmth.exp()
 }
 
+/// How short of oxygen `f` is. It leaves a corner that has less than the open water (`open_o2`,
+/// mol/m3).
+fn breathless(f: &Fish, tank: &Waters, open_o2: f32) -> f32 {
+    let cell = open_cell(tank.chem, f, tank.baked);
+    let here = tank.chem.conc[SP_O2 * tank.chem.bulk_dims.len() + cell];
+    let full = o2_saturation_mol_m3(tank.temp_c[cell], tank.salinity_ppt);
+    let [needs, falls] = f.species.traits().breathes;
+    ((needs - here.max(open_o2) / full) / (needs - falls)).max(0.0)
+}
+
+/// Share of the oxygen it needs that it still gets.
+fn breath_left(f: &Fish) -> f32 {
+    let [needs, falls] = f.species.traits().breathes;
+    (1.0 - f.breathless * (needs - falls) / needs).clamp(0.0, 1.0)
+}
+
+/// Phosphorus that comes free with `c` mol of carbon of a rotting fish. The rest stays in the bones.
+pub(crate) fn flesh_p(c: f64) -> f64 {
+    MAKEUP.tissue(c).p * (1.0 - BONY_P)
+}
+
 /// The water cell a fish breathes into: its own, unless rock fills that; then the one before its
 /// hole.
-fn open_cell(chem: &BulkChemState, at: [usize; 3], baked: &BakedAquascape, mouth: V3) -> usize {
+fn open_cell(chem: &BulkChemState, f: &Fish, baked: &BakedAquascape) -> usize {
     let dims = &chem.bulk_dims;
-    let middle = dims.cell_center(at[0], at[1], at[2]);
-    if baked.field.eval_rock_sdf(middle) > 0.004 {
-        return dims.idx(at[0], at[1], at[2]);
+    let (x, y, z) = dims.world_to_clamped_cell(f.pos);
+    if baked.field.eval_rock_sdf(dims.cell_center(x, y, z)) > 0.004 {
+        return dims.idx(x, y, z);
     }
-    let (x, y, z) = dims.world_to_clamped_cell(mouth);
+    let (x, y, z) = dims.world_to_clamped_cell(f.home.mouth);
     dims.idx(x, y, z)
 }
 

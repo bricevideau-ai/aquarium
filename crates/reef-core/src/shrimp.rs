@@ -31,6 +31,7 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
+use reef_kernels::chem::{SP_DOC, SP_O2};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
 use reef_procgen::BakedAquascape;
@@ -38,7 +39,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chemistry::BulkChemState;
 use crate::ecology::{leave_waste, EcologyState, SnailSpecies};
-use crate::fish::{Fish, FishSpecies};
+use crate::fish::{flesh_p, Fish, FishSpecies};
 use crate::fish_swim::Station;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
@@ -115,10 +116,19 @@ const HARD_PREY_LUCK: f32 = 0.35;
 /// How close it has to be to reach food (m).
 const REACH_M: f32 = 0.025;
 
-/// What a dead body or shed shell loses to rot, and its lime by dissolving (1/day, assumed).
+/// The flesh of the dead rots slowly at first, until bacteria have taken hold of it: exp(-1) of it is
+/// left after this many days at 21 C, and exp(-(t / FLESH_DAYS)^3) after `t`. Twice as fast 10 C warmer.
+/// Fitted to dead fishes in tanks and ponds, see `docs/sources/reef-fishes.md`.
+const FLESH_DAYS: f32 = 7.2;
+const FLESH_Q10: f32 = 2.0;
+/// It counts as gone after so many times that.
+const FLESH_GONE: f32 = 2.2;
+/// Oxygen (mol/m3) at which half of what rots is burnt; the rest dissolves (assumed).
+const ROT_HALF_O2: f32 = 0.02;
+/// What a shed shell loses to rot, and all remains lose of their lime by dissolving (1/day, assumed).
 const ROT_PER_DAY: f32 = 0.4;
 const DISSOLVE_PER_DAY: f32 = 0.2;
-/// Remains are gone after this time (days).
+/// A shed shell is gone after this time (days).
 const REMAINS_DAYS: f32 = 8.0;
 
 /// Outings per hour when wide awake, how far they go (m), and walking speed (body lengths per second).
@@ -233,6 +243,10 @@ impl RemainsOf {
             Self::Fish(species) => Some(species),
             Self::Molt(_) | Self::Shrimp(_) | Self::Snail => None,
         }
+    }
+
+    fn is_flesh(self) -> bool {
+        !matches!(self, Self::Molt(_))
     }
 }
 
@@ -894,29 +908,54 @@ impl ShrimpState {
             .collect()
     }
 
-    /// What lies dead falls apart.
+    /// What lies dead falls apart: shells into detritus, flesh into the water, bones into litter.
     fn rot(&mut self, tank: &mut Haunt, days: f32, flux: &mut [f32]) {
         let n_bulk = tank.chem.bulk_dims.len();
+        let dissolves = tank.ecology.detritus_params.doc_yield_frac;
         for r in &mut self.remains {
-            r.age += days;
-            let old = r.age > REMAINS_DAYS || r.food.c < 1e-7;
-            let part = |rate: f32| {
-                if old {
-                    1.0
-                } else {
-                    1.0 - (-(rate * days) as f64).exp()
-                }
-            };
-            let lost = r.food.scaled(part(ROT_PER_DAY));
-            r.food.add(lost.scaled(-1.0));
-            leave_waste(tank.ecology, tank.macroalga, tank.baked, r.patch, lost);
-            self.returned.add(lost);
-            let lime = r.lime_mol * part(DISSOLVE_PER_DAY);
-            r.lime_mol -= lime;
             let cell = tank.baked.patches.bulk_cell_idx[r.patch] as usize;
             let mut water = Surroundings { flux, n_bulk, cell };
+            let was = r.age;
+            r.age += days;
+            let part = |by: f32| (1.0 - (-by as f64).exp()).clamp(0.0, 1.0);
+            let old = if r.of.is_flesh() {
+                let pace = FLESH_Q10.powf((tank.temp_c[cell] - 21.0) / 10.0) / FLESH_DAYS;
+                let (from, to) = (was * pace, r.age * pace);
+                let mut lost = r.food.scaled(part(to.powi(3) - from.powi(3)));
+                if r.of.fish().is_some() {
+                    lost.p = flesh_p(lost.c).min(r.food.p);
+                }
+                r.food.add(lost.scaled(-1.0));
+                let o2 = tank.chem.conc[SP_O2 * n_bulk + cell].max(0.0);
+                let burnt = (1.0 - dissolves) * o2 / (o2 + ROT_HALF_O2);
+                let doc = lost.c * (1.0 - burnt as f64);
+                water.give(SP_DOC, doc);
+                let burnt = Cnp {
+                    c: lost.c - doc,
+                    ..lost
+                };
+                water.take_up(burnt, 0.0);
+                self.returned.add(lost);
+                to > FLESH_GONE
+            } else {
+                let lost = r.food.scaled(part(ROT_PER_DAY * days));
+                r.food.add(lost.scaled(-1.0));
+                leave_waste(tank.ecology, tank.macroalga, tank.baked, r.patch, lost);
+                self.returned.add(lost);
+                r.age > REMAINS_DAYS
+            };
+            let old = old || r.food.c < 1e-7;
+            let lime = r.lime_mol
+                * if old {
+                    1.0
+                } else {
+                    part(DISSOLVE_PER_DAY * days)
+                };
+            r.lime_mol -= lime;
             water.harden(-lime);
             if old {
+                leave_waste(tank.ecology, tank.macroalga, tank.baked, r.patch, r.food);
+                self.returned.add(r.food);
                 r.age = f32::MAX;
             }
         }

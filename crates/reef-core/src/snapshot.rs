@@ -49,8 +49,8 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// pumps, version 22 more than one species of fish, version 23 which parts of the stony corals are
 /// bare (in older saves none), version 24 hair algae (in older saves none),
 /// version 25 hermit crabs, and version 26 the mucus on the sand, and version 27 what the skimmer took out (in older saves
-/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, and version 30 the film on the water. All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 30;
+/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, and version 31 how many fishes suffocated. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 31;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -74,6 +74,7 @@ const VERSION_WITHOUT_SKIMMER: u32 = 26;
 const VERSION_WITHOUT_REFUGIUM: u32 = 27;
 const VERSION_WITHOUT_DRIFT: u32 = 28;
 const VERSION_WITHOUT_FILM: u32 = 29;
+const VERSION_WITHOUT_BREATH: u32 = 30;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -164,6 +165,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
                 &refugium,
                 &world.ecology.drifting_waste_g,
                 &world.ecology.film_g,
+                &world.fishes.suffocated,
             ),
         ),
         &mut out,
@@ -331,8 +333,16 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                                                                     .map_err(living)?;
                                                             drifting_waste_g = g;
                                                             if version > VERSION_WITHOUT_FILM {
-                                                                film_g = postcard::from_bytes(rest)
-                                                                    .map_err(living)?;
+                                                                let (f, rest) =
+                                                                    postcard::take_from_bytes(rest)
+                                                                        .map_err(living)?;
+                                                                film_g = f;
+                                                                if version > VERSION_WITHOUT_BREATH
+                                                                {
+                                                                    fishes.suffocated =
+                                                                        postcard::from_bytes(rest)
+                                                                            .map_err(living)?;
+                                                                }
                                                             }
                                                         }
                                                     }
