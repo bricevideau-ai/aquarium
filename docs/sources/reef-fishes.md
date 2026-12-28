@@ -57,6 +57,10 @@ A fish that has less oxygen where it is than there is in the open water is taken
 
 Whole perch in a cold lake rot more slowly, 3.2% a day ([Premke et al. 2010][pre]). On a real reef fishes eat the dead within a day (Curaçao, [abstract][scav]). Here only shrimps do, and they eat little of a large fish. Dead shrimps and killed snails rot like fishes, for want of a measurement; small bodies are likely to go faster.
 
+Check, one run each: a dead tang of 62 g in a replay of a real 310 L tank with ten fishes, on day 139. The oxygen before dawn falls from 4.9 to 3.2 mg/L on the seventh day with an oily film on the water, and from 5.5 to 4.7 mg/L with a clean surface; ammonia and ammonium reach 3 mg/L. No fish gasps. The owner of the real tank lost a large tang in it, never found the body, and saw no harm to the others.
+
+With 20 g of food at once instead, the oxygen before dawn falls to 2.6 mg/L with the film and 4.5 mg/L without. Again no fish gasps. In the real tank fishes did breathe with trouble on some mornings after too much food. Fishes breathe harder long before they are in danger (half of them show some effect at 4.4 mg/L on average, Vaquer-Sunyer & Duarte 2008), and the model does not show that yet.
+
 ## Assumed
 
 | What | Value |
