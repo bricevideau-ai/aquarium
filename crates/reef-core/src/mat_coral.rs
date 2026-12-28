@@ -95,7 +95,7 @@ use crate::current::{speed_at, CurrentTaste};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
-use crate::matter::{nh3_wasting, uptake_dues, Cnp, Shortfall, NH3_LC50_CORAL};
+use crate::matter::{nh3_wasting, uptake_dues, Cnp, Shortfall, Surroundings, NH3_LC50_SOFT_CORAL};
 use crate::random::roll;
 use crate::rockwork::Moves;
 use crate::vec3::{dist, normalize};
@@ -162,6 +162,8 @@ pub struct Traits {
     /// Bleaching starts above and below these (C).
     pub hot_c: f32,
     pub cold_c: f32,
+    /// `NH3` (mg/L) that kills half of them in four days.
+    pub nh3_lc50: f32,
     /// Polyps that beat, if they do.
     pub pulse: Option<Pulse>,
     pub lime: Option<Lime>,
@@ -268,6 +270,7 @@ const XENIA: Traits = Traits {
     // It held out to ~31 C
     hot_c: 30.5,
     cold_c: 19.0,
+    nh3_lc50: NH3_LC50_SOFT_CORAL,
     pulse: Some(Pulse {
         beats_per_min: 40.0,
         by_temp: &[
@@ -350,6 +353,7 @@ const BRIAREUM: Traits = Traits {
     // Assumed
     hot_c: 30.5,
     cold_c: 18.0,
+    nh3_lc50: NH3_LC50_SOFT_CORAL,
     pulse: None,
     lime: Some(Lime {
         // ~0.05 g/cm^2 of crust (assumed) and 7.5 polyps on each cm^2
@@ -433,6 +437,7 @@ const ZOANTHUS: Traits = Traits {
     // Assumed; it lives as far north as Kagoshima
     hot_c: 30.5,
     cold_c: 15.0,
+    nh3_lc50: NH3_LC50_SOFT_CORAL,
     pulse: None,
     lime: None,
     // It closes when touched and when it feels bad (kept in tanks; numbers assumed)
@@ -500,6 +505,7 @@ const MUSHROOM: Traits = Traits {
     clearance: 1.0e-6,
     hot_c: 30.5,
     cold_c: 20.0,
+    nh3_lc50: NH3_LC50_SOFT_CORAL,
     pulse: None,
     lime: None,
     // It draws together by night, when touched and when it feels bad
@@ -590,6 +596,7 @@ const RICORDEA: Traits = Traits {
     clearance: 1.5e-6,
     hot_c: 31.0,
     cold_c: 22.0,
+    nh3_lc50: NH3_LC50_SOFT_CORAL,
     divides_at: [11.0, 24.0],
     most_polyps: 36.0,
     // Does best at 40 to 60, so its photosynthesis is full there (saturation light assumed), and is
@@ -638,6 +645,7 @@ const SARCOPHYTON: Traits = Traits {
     hot_c: 31.0,
     // Assumed
     cold_c: 20.0,
+    nh3_lc50: NH3_LC50_SOFT_CORAL,
     pulse: None,
     lime: Some(Lime {
         // 70% of the dry mass, the rest being organic and 45% carbon
@@ -1148,6 +1156,9 @@ pub struct MatCoralState {
     pub imported: Cnp,
     pub exported: Cnp,
     pub gained: Cnp,
+    /// Tissue that has come off since it was last laid out to rot, and the surface patch it lies on.
+    #[serde(skip)]
+    pub fallen: Vec<(usize, Cnp)>,
     /// Dissolved organic carbon it has taken up (`mol`) and particles it has eaten (`g` dry).
     pub doc_mol: f64,
     pub eaten_g: f64,
@@ -1784,10 +1795,14 @@ impl MatCoralState {
 
             // Ammonia wastes the tissue
             let nh3 = tank.chem.nh3_mg_l(i, temp);
-            let lost = h.tissue.c * nh3_wasting(nh3, NH3_LC50_CORAL, HUNGRY, days);
-            gain.c -= lost;
-            flux[SP_DIC * nb + i] += lost as f32;
-            flux[SP_O2 * nb + i] -= lost as f32;
+            let lost = h.tissue.scaled(nh3_wasting(nh3, t.nh3_lc50, HUNGRY, days));
+            gain.add(lost.scaled(-1.0));
+            Surroundings {
+                flux,
+                n_bulk: nb,
+                cell: i,
+            }
+            .take_up(lost, 0.0);
 
             // Surplus carbon leaves as mucus, surplus nutrients as ammonium and phosphate
             h.tissue.add(gain);
@@ -1851,7 +1866,7 @@ impl MatCoralState {
             }
             let h = self.heads.remove(k);
             let home = tank.baked.patches.bulk_cell_idx[h.patch];
-            tank.macroalga.add_litter(h.tissue, home);
+            self.fallen.push((h.patch, h.tissue));
             // Its needles, of the most soluble kind of lime, dissolve
             let falls = h.traits().lime.is_some_and(|l| l.falls);
             let left = if falls { 0.0 } else { h.lime_mol() as f32 };
@@ -1862,7 +1877,7 @@ impl MatCoralState {
             self.died += 1;
             // The nutrients it asked for are still taken: its neighbours get them
             for r in &mut self.pending {
-                if r.head > k {
+                if r.head > k && r.head != usize::MAX {
                     r.head -= 1;
                 } else if r.head == k {
                     r.head = usize::MAX;

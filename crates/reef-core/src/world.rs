@@ -839,6 +839,13 @@ impl ReefWorld {
 
         // 2c. Phase 3: Detritus settling/mineralization, lower algae succession, microfauna
         //     bioturbation (coupling into `sand_chem.bioturbation_diff`), and grazing snails
+        // Bodies lie among the pieces of food that hermit crabs and *Nassarius* look for
+        let bodies = self.shrimps.bodies(&self.ecology.detritus_params);
+        let own = self.ecology.life.morsels.len();
+        self.ecology
+            .life
+            .morsels
+            .extend(bodies.iter().map(|(_, m)| *m));
         self.ecology.step(
             &self.baked,
             &self.config.bed,
@@ -854,6 +861,16 @@ impl ReefWorld {
             hour,
             self.sim_time_s / 86_400.0,
             dt_s,
+            &mut bulk_flux_mol,
+        );
+        let left = self.ecology.life.morsels.drain(own..own + bodies.len());
+        let bitten: Vec<_> = (bodies.iter().zip(left))
+            .map(|(&(k, was), is)| (k, was.grams - is.grams))
+            .collect();
+        self.shrimps.gnaw(
+            &bitten,
+            &self.ecology.detritus_params,
+            &self.baked,
             &mut bulk_flux_mol,
         );
 
@@ -925,6 +942,12 @@ impl ReefWorld {
             dt_s,
             &mut bulk_flux_mol,
         );
+
+        // What has died of the corals rots
+        let mats = std::mem::take(&mut self.mat_corals.fallen);
+        for (patch, tissue) in self.corals.fallen.drain(..).chain(mats) {
+            self.shrimps.lay_out_coral(tissue, patch, &self.baked);
+        }
 
         // 2c'''''. Shrimps forage, hunt, molt and breed
         if !self.shrimps.shrimps.is_empty() || !self.shrimps.remains.is_empty() {

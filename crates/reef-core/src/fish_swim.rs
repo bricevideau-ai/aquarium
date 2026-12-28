@@ -888,8 +888,6 @@ pub(crate) struct Swimmer<'a> {
     pub id: u32,
     pub length_m: f32,
     pub itch: f32,
-    /// It is short of oxygen.
-    pub gasps: bool,
     pub habit: &'static Habit,
     pub home: &'a Territory,
     pub pos: &'a mut V3,
@@ -933,11 +931,6 @@ impl Motion {
         self.clock += dt;
         self.flick_pennant(sea, dt);
         self.gape = (self.gape - 5.0 * dt).max(0.0);
-        if me.gasps {
-            // Two or three deep breaths a second, by eye
-            let breath = 0.5 + 0.5 * (std::f32::consts::TAU * 2.5 * self.clock).sin();
-            self.gape = self.gape.max(0.7 * breath);
-        }
         let near = |t: &(V3, f32)| dist(t.0, *me.pos) < t.1 + FRIGHT_M;
         if me.habit.shy && sea.threats.iter().any(near) {
             self.startle();

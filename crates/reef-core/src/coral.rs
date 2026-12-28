@@ -111,7 +111,10 @@ use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
-use crate::matter::{nh3_wasting, uptake_dues, Cnp, Shortfall, NH3_LC50_CORAL};
+use crate::matter::{
+    nh3_wasting, uptake_dues, Cnp, Shortfall, Surroundings, NH3_LC50_ACROPORA,
+    NH3_LC50_LARGE_POLYPS, NH3_LC50_PORITID,
+};
 use crate::random::roll;
 use crate::rockwork::Moves;
 use crate::surface_film::MUCUS_N;
@@ -222,6 +225,8 @@ pub struct Traits {
     /// Bleaching starts above and below these (C).
     pub hot_c: f32,
     pub cold_c: f32,
+    /// `NH3` (mg/L) that kills half of them in four days.
+    pub nh3_lc50: f32,
     /// Bulk density of the skeleton (`g/m^3`).
     pub skeleton_g_m3: f32,
     /// Share of the aragonite that goes to the tips, and the fastest these lengthen (m/s).
@@ -280,6 +285,7 @@ const STYLOPHORA: Traits = Traits {
     // Typical of Indo-Pacific reefs
     hot_c: 30.0,
     cold_c: 20.0,
+    nh3_lc50: NH3_LC50_ACROPORA,
     // Aragonite, ~11% porous
     skeleton_g_m3: 2.6e6,
     tip_share: 0.70,
@@ -326,6 +332,7 @@ const SERIATOPORA: Traits = Traits {
     // Among the first to bleach (assumed half a degree)
     hot_c: 29.5,
     cold_c: 20.0,
+    nh3_lc50: NH3_LC50_ACROPORA,
     skeleton_g_m3: 2.6e6,
     // Needles: the tip needs little, the branch behind it most
     tip_share: 0.24,
@@ -368,6 +375,7 @@ const MONTIPORA: Traits = Traits {
     },
     hot_c: 30.0,
     cold_c: 20.0,
+    nh3_lc50: NH3_LC50_ACROPORA,
     // Its skeleton is porous (assumed how much)
     skeleton_g_m3: 1.8e6,
     tip_share: 0.75,
@@ -414,6 +422,7 @@ const CAULASTREA: Traits = Traits {
     },
     hot_c: 30.0,
     cold_c: 20.0,
+    nh3_lc50: NH3_LC50_LARGE_POLYPS,
     // Assumed, like *Euphyllia*
     skeleton_g_m3: 1.44e6,
     tip_share: 0.97,
@@ -468,6 +477,7 @@ const EUPHYLLIA: Traits = Traits {
     },
     hot_c: 30.0,
     cold_c: 20.0,
+    nh3_lc50: NH3_LC50_LARGE_POLYPS,
     skeleton_g_m3: 1.44e6,
     tip_share: 0.98,
     tip_max: 0.025 * M_YEAR,
@@ -584,6 +594,7 @@ const GONIOPORA: Traits = Traits {
     // At 20 C its polyps came out to 60 to 75%, at 30 C to a third or not at all
     hot_c: 29.0,
     cold_c: 20.0,
+    nh3_lc50: NH3_LC50_PORITID,
     // Assumed: a light, porous skeleton
     skeleton_g_m3: 1.3e6,
     tip_share: 0.98,
@@ -623,6 +634,7 @@ const FAVITES: Traits = Traits {
     ik_range: [40.0, 160.0],
     hot_c: 30.5,
     cold_c: 18.0,
+    nh3_lc50: NH3_LC50_LARGE_POLYPS,
     skeleton_g_m3: 1.6e6,
     tip_max: 0.010 * M_YEAR,
     // Sweeper tentacles come out at night; how far is assumed
@@ -657,6 +669,7 @@ const LOBOPHYLLIA: Traits = Traits {
     },
     hot_c: 30.0,
     cold_c: 20.0,
+    nh3_lc50: NH3_LC50_LARGE_POLYPS,
     // Assumed
     skeleton_g_m3: 1.7e6,
     tip_share: 0.97,
@@ -713,6 +726,7 @@ const ACROPORA: Traits = Traits {
     // Among the first to bleach (assumed half a degree)
     hot_c: 29.5,
     cold_c: 20.0,
+    nh3_lc50: NH3_LC50_ACROPORA,
     // Bulk density of branch tips of *A. muricata*; older parts fill up, see [`MOST_FILLED`]
     skeleton_g_m3: 0.88e6,
     tip_share: 0.45,
@@ -1285,6 +1299,9 @@ pub struct CoralState {
     pub imported: Cnp,
     pub exported: Cnp,
     pub gained: Cnp,
+    /// Tissue that has come off since it was last laid out to rot, and the surface patch it lies on.
+    #[serde(skip)]
+    pub fallen: Vec<(usize, Cnp)>,
     /// Drifting particles eaten so far (`g` dry).
     pub eaten_g: f64,
     /// Aragonite laid down by all colonies so far (`mol`).
@@ -2029,10 +2046,14 @@ impl CoralState {
 
             // Ammonia wastes the tissue
             let nh3 = tank.chem.nh3_mg_l(home, tank.temp_c[home]);
-            let lost = c.tissue.c * nh3_wasting(nh3, NH3_LC50_CORAL, STARVED, days);
-            gain.c -= lost;
-            flux[SP_DIC * nb + home] += lost as f32;
-            flux[SP_O2 * nb + home] -= lost as f32;
+            let lost = c.tissue.scaled(nh3_wasting(nh3, t.nh3_lc50, STARVED, days));
+            gain.add(lost.scaled(-1.0));
+            Surroundings {
+                flux,
+                n_bulk: nb,
+                cell: home,
+            }
+            .take_up(lost, 0.0);
 
             // Surplus carbon leaves as mucus, surplus nutrients as ammonium and phosphate
             c.tissue.add(gain);
@@ -2075,7 +2096,7 @@ impl CoralState {
 
             // Dead tissue rots, the skeleton stays
             if (c.tissue.c as f32) < STARVED * tissue.c as f32 * area {
-                tank.macroalga.add_litter(c.tissue, home as u32);
+                self.fallen.push((c.patch, c.tissue));
                 self.gained.add(c.tissue.scaled(-1.0));
                 c.die();
                 self.died += 1;
@@ -2116,7 +2137,7 @@ impl CoralState {
                     self.died += 1;
                 }
                 if lost.c > 0.0 {
-                    tank.macroalga.add_litter(lost, home as u32);
+                    self.fallen.push((c.patch, lost));
                     self.gained.add(lost.scaled(-1.0));
                 }
             }

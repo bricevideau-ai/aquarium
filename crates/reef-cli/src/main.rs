@@ -613,9 +613,9 @@ fn run_simulation(
         for (q, species) in w.fishes.iter().zip(reef_core::FishSpecies::ALL) {
             if q.alive + q.died() as usize > 0 {
                 println!(
-                    "  {}: {} | largest {:.1} mm, {:.2} g | condition {:.2} | {:.2} g eaten, cleaned {} times, {} starved, {} suffocated, {} gasping",
+                    "  {}: {} | largest {:.1} mm, {:.2} g | condition {:.2} | {:.2} g eaten, cleaned {} times, {} starved, {} suffocated, {} breathing hard, {} gasping",
                     species.traits().name, q.alive, q.length_mm, q.fresh_g, q.condition,
-                    q.eaten_g, q.cleanings, q.starved, q.suffocated, q.gasping,
+                    q.eaten_g, q.cleanings, q.starved, q.suffocated, q.labouring, q.gasping,
                 );
             }
         }

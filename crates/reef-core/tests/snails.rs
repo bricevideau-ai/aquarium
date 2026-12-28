@@ -1,8 +1,12 @@
 //! Snails that eat, starve, grow and breed, without losing any matter on the way.
 
+use reef_core::matter::Cnp;
+use reef_core::shrimp::{Remains, RemainsOf};
 use reef_core::snail_life::STARVED;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, SnailSpecies, TankConfig};
+use reef_core::{
+    FishSpecies, FlowSolveOptions, LightSolveOptions, ReefWorld, SnailSpecies, TankConfig,
+};
 use reef_kernels::chem::N_SPECIES;
 use reef_kernels::ecology::{ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::PatchMaterial;
@@ -386,6 +390,44 @@ fn hermit_crabs_clear_hair_algae_from_rock_and_sand() {
     assert!(left < 0.5, "{left} of the hair algae left after 10 days");
     assert!(rock > 20 && sand > 20, "{rock} on rock, {sand} on sand");
     assert!(w.telemetry().ecology.snail_condition[5] > 0.95);
+}
+
+#[test]
+fn hermit_crabs_and_nassarius_gnaw_a_dead_fish() {
+    let left = |nassarius, hermits| {
+        let mut w = tank([0, 0, 0, 0, nassarius, hermits]);
+        w.set_daily_feed_grams(0.0);
+        lay_table(&mut w, 0.0, 0.0);
+        let p = &w.baked.patches;
+        let sand = |&i: &usize| {
+            PatchMaterial::from_u8(p.material[i]) == PatchMaterial::SandTop
+                && w.flow.bulk_fluid_frac[p.bulk_cell_idx[i] as usize] > 0.5
+        };
+        let patch = (0..p.len()).filter(sand).nth(100).unwrap();
+        // 4 g fresh
+        let c = 4.0 * 0.0095;
+        w.shrimps.remains.push(Remains {
+            of: RemainsOf::Fish(FishSpecies::Clownfish),
+            patch,
+            normal: [0.0, 1.0, 0.0],
+            heading: [1.0, 0.0, 0.0],
+            length_m: 0.06,
+            food: Cnp {
+                c,
+                n: c / 4.4,
+                p: c / 42.0,
+            },
+            lime_mol: 0.0,
+            age: 0.0,
+        });
+        w.step_days(2.0);
+        assert!(w.ecology.life.morsels.is_empty());
+        let kept = w.shrimps.remains.iter().map(|r| r.food.c).sum::<f64>();
+        kept / c
+    };
+    let (alone, gnawed) = (left(0, 0), left(5, 6));
+    println!("left {alone} without, {gnawed} with");
+    assert!(alone > 0.9 && gnawed < alone - 0.05, "{alone} {gnawed}");
 }
 
 #[test]

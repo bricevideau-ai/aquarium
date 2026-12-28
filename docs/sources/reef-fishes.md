@@ -41,10 +41,11 @@ Shares are of the oxygen that the water holds in contact with air, about 6.7 mg/
 | Cardinalfish | 23% and 8% | 17 to 34% and 6.7 to 11.4% in seven others (same) | same family |
 | Firefish | 22% and 8% | 18 to 26% and 6.7 to 10.4%, the goby *Amblygobius rainfordi* (same) | another goby of open sand |
 | Anthias, wrasse | 25% and 10% | 31 reef fishes: 20 to 30%, most of them untroubled until below 10% ([Nilsson & Östlund-Nilsson 2004][nil04]) | **other fishes** |
+| Breathing harder | from 70% down, 1.7 times as fast at 50% and 2.7 times when it gets short, with wider strokes and an opening mouth; drawn only | a three-spined stickleback went from 95 to 165 strokes a minute at half its oxygen (1.74 times; [Reebs][reebs], a review). Three tropical river fishes also breathed faster the less oxygen there was ([abstract][fluc]). On average half of fishes show some effect at 4.4 mg/L, about 65% (Vaquer-Sunyer & Duarte 2008) | **other fishes**; the start at 70% is assumed |
 | Time to suffocate | one hour at the second number; the rate grows with the square of what is missing, so half of them are dead after four days in about 1.6 mg/L | half of the fishes die at 1.54 mg/L on average, 77 experiments; at 2 mg/L or less they last 60 hours on average, one in ten less than an hour ([Vaquer-Sunyer & Duarte 2008][vaq]). Reef fishes took 1 to 2 hours to get from the first number to the second (Nilsson et al. 2007) | **other fishes**; the square is assumed |
 | Short of oxygen, a fish | breathes as much less as there is less, and does not eat | the first number is defined by that; not eating is assumed | – |
 
-A fish that has less oxygen where it is than there is in the open water is taken to swim out. Not modelled: gasping at the surface, where a little more oxygen is to be had, the harm that lasts after a bad night, and heat, which makes them need more (3 °C more raised the first number by 23% in a damselfish and 71% in a cardinalfish, [Nilsson et al. 2010][nil10]). Shrimps, snails and corals do not suffocate yet.
+A fish that has less oxygen where it is than there is in the open water is taken to swim out. Not modelled: fishes that eat less before they are really short (cod stop at 30%), gasping at the surface, where a little more oxygen is to be had, the harm that lasts after a bad night, and heat, which makes them need more (3 °C more raised the first number by 23% in a damselfish and 71% in a cardinalfish, [Nilsson et al. 2010][nil10]). Shrimps, snails and corals do not suffocate yet.
 
 ## Dead fishes
 
@@ -56,11 +57,11 @@ A fish that has less oxygen where it is than there is in the open water is taken
 | Phosphorus | half of it stays in the bones and then rots slowly with the litter | 40 to 50% (Kitchell et al. 1975), 40% after ten months (Parmenter & Lamarra), both in Boros et al. 2015 | other fishes |
 | Carbon | 35% dissolves, more where oxygen is short; the rest is burnt | – | assumed, as for detritus |
 
-Whole perch in a cold lake rot more slowly, 3.2% a day ([Premke et al. 2010][pre]). On a real reef fishes eat the dead within a day (Curaçao, [abstract][scav]). Here only shrimps do, and they eat little of a large fish. Dead shrimps and killed snails rot like fishes, for want of a measurement; small bodies are likely to go faster.
+Whole perch in a cold lake rot more slowly, 3.2% a day ([Premke et al. 2010][pre]). On a real reef fishes eat the dead within a day (Curaçao, [abstract][scav]). Here shrimps, hermit crabs and *Nassarius* do, as much as their appetite for other food allows: five *Nassarius* and six hermit crabs take 10% of a fish of 4 g in two days. That is little of a large fish. Large bristle worms and brittle stars, which gather at a body in many tanks, are not modelled. Dead shrimps and killed snails rot like fishes, for want of a measurement; small bodies are likely to go faster.
 
 Check, one run each: a dead tang of 62 g in a replay of a real 310 L tank with ten fishes, on day 139. The oxygen before dawn falls from 4.9 to 3.2 mg/L on the seventh day with an oily film on the water, and from 5.5 to 4.7 mg/L with a clean surface; ammonia and ammonium reach 3 mg/L. No fish gasps. The owner of the real tank lost a large tang in it, never found the body, and saw no harm to the others.
 
-With 20 g of food at once instead, the oxygen before dawn falls to 2.6 mg/L with the film and 4.5 mg/L without. Again no fish gasps. In the real tank fishes did breathe with trouble on some mornings after too much food. Fishes breathe harder long before they are in danger (half of them show some effect at 4.4 mg/L on average, Vaquer-Sunyer & Duarte 2008), and the model does not show that yet.
+With 20 g of food at once instead, the oxygen before dawn falls to 2.6 mg/L with the film and 4.5 mg/L without. Again no fish gasps. In the real tank fishes did breathe with trouble on some mornings after too much food. With the film they are now seen to breathe hard after too much food and next to the dead tang, and without it hardly at all.
 
 ## Assumed
 
@@ -101,6 +102,8 @@ With more food than they can eat, a day (`tests/fish.rs`): a clownfish 0.037 g d
 [nil10]: https://researchonline.jcu.edu.au/16140/
 [vaq]: https://pmc.ncbi.nlm.nih.gov/articles/PMC2556360
 [pera]: https://opus.lib.uts.edu.au/bitstream/10453/184609/1/thesis.pdf
+[reebs]: https://www.umoncton.ca/sites/prof.prod.umoncton.ca/files/users/user109/FMA%20low%20oxygen.pdf
+[fluc]: https://connectsci.au/mf/article/66/4/293/59692/Sublethal-effects-of-fluctuating-hypoxia-on
 [bor]: https://core.ac.uk/download/42942487.pdf
 [carp]: https://connectsci.au/mf/article/76/2/MF24183/220846/Carp-carcass-decomposition-and-water-quality
 [kil]: https://www.sciencedirect.com/science/article/abs/pii/S1568988314000535

@@ -465,11 +465,11 @@ fn heat_acid_and_hunger_slow_the_beat_and_darkness_kills() {
     assert!(t.symbionts < 0.6 && t.beats < 20.0, "{t:?}");
 
     w.light.bulk_peak_par.fill(0.0);
-    let (litter, held) = (w.macroalga.litter.c, w.mat_corals.total().c);
+    let held = w.mat_corals.total().c;
     set(&mut w, SP_DOC, 0.0);
     live(&mut w, 120, 0.0);
     assert!(w.mat_corals.heads.is_empty() && w.mat_corals.died >= 1);
-    let left = w.macroalga.litter.c - litter;
+    let left: f64 = w.mat_corals.fallen.iter().map(|(_, m)| m.c).sum();
     assert!(left > 0.0 && left < held);
 }
 
@@ -598,4 +598,16 @@ fn a_leather_coral_stands_clear_shades_the_rock_and_is_saved() {
         assert_eq!(back.config.mat_corals.leather_m, 0.12);
         assert_eq!(shade(&back), shade(&w));
     }
+}
+
+#[test]
+fn many_heads_can_die_at_once() {
+    let mut w = fast_world();
+    w.set_mat_coral(MatSpecies::Zoanthus, 1);
+    assert!(w.mat_corals.heads.len() > 2);
+    for h in &mut w.mat_corals.heads {
+        h.polyps = 1e-3;
+    }
+    live(&mut w, 1, 0.0);
+    assert!(w.mat_corals.heads.is_empty());
 }

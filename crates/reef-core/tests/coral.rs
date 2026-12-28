@@ -203,10 +203,9 @@ fn it_slows_down_in_poor_water_and_dies_in_the_dark() {
     );
 
     w.light.bulk_peak_par.fill(0.0);
-    let litter = w.macroalga.litter.c;
     live(&mut w, 200, 0.0);
     assert_eq!(w.corals.telemetry(StonySpecies::Stylophora).alive, 0);
-    assert!(w.macroalga.litter.c > litter);
+    assert!(!w.corals.fallen.is_empty());
     let grams = w.corals.telemetry(StonySpecies::Stylophora).skeleton_g;
     assert!(grams > 1.0, "the skeleton stays");
 }
@@ -611,10 +610,9 @@ fn shaded_parts_die_back_and_their_skeleton_stays() {
     let aside = |n: &Node| n.pos[0] - edge;
     let sum = |w: &ReefWorld| w.corals.total().n - w.corals.gained.n;
     let held = sum(&w);
-    let litter = w.macroalga.litter.n;
     live(&mut w, 60, 0.02);
     assert!((sum(&w) / held - 1.0).abs() < 1e-3, "matter is lost");
-    assert!(w.macroalga.litter.n > litter, "dead flesh must rot");
+    assert!(!w.corals.fallen.is_empty(), "dead flesh must rot");
     let t = w.corals.telemetry(StonySpecies::Stylophora);
     assert!(t.alive == 1 && (0.05..0.7).contains(&t.bare), "{t:?}");
     assert!(t.condition > 0.8, "the rest is well: {t:?}");
@@ -646,4 +644,35 @@ fn shaded_parts_die_back_and_their_skeleton_stays() {
     live(&mut w, 90, 0.02);
     let healed = w.corals.telemetry(StonySpecies::Stylophora).bare;
     assert!(healed < 0.8 * t.bare, "{healed} of {}", t.bare);
+}
+
+#[test]
+fn ammonia_kills_acropora_first_and_the_dead_make_more_of_it() {
+    let mut w = fast_world();
+    w.set_stony_coral(StonySpecies::Tenuis, 1);
+    w.set_stony_coral(StonySpecies::Torch, 1);
+    // 0.15 mg/L of NH3
+    set(&mut w, SP_TAN, 0.2);
+    let home = w.baked.patches.bulk_cell_idx[w.corals.colonies[0].patch] as usize;
+    let nh3 = w.bulk_chem.nh3_mg_l(home, w.thermal.temp_c[home]);
+    set(&mut w, SP_TAN, 0.2 * 0.15 / nh3);
+    let before = w.corals.total();
+    let given = live(&mut w, 3, 0.0);
+    let alive = |s| w.corals.colonies.iter().any(|c| c.alive && c.species == s);
+    assert!(!alive(StonySpecies::Tenuis) && alive(StonySpecies::Torch));
+
+    // Its nitrogen is in the water or lies there to rot
+    let fell: f64 = w.corals.fallen.iter().map(|(_, m)| m.n).sum();
+    let gone = before.n - w.corals.total().n;
+    assert!(fell > 0.0 && given[SP_TAN] > 0.0);
+    assert!((fell + given[SP_TAN] + given[SP_NO3] - gone).abs() < 0.02 * gone);
+
+    // What fell is ammonia within days
+    let tissue = w.corals.fallen.iter().map(|(_, m)| m.c).sum::<f64>();
+    w.set_stony_coral(StonySpecies::Torch, 0);
+    w.step_seconds(ReefWorld::MACRO_STEP_S);
+    let lies = |w: &ReefWorld| w.shrimps.remains.iter().map(|r| r.food.c).sum::<f64>();
+    assert!(lies(&w) > 0.9 * tissue && w.corals.fallen.is_empty());
+    w.step_days(3.0);
+    assert!(lies(&w) < 0.1 * tissue, "{} of {tissue}", lies(&w));
 }

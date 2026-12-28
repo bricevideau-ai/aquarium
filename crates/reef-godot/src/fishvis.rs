@@ -134,6 +134,7 @@ impl FishPuppet {
         fins: f32,
         flicks: i64,
         gape: f32,
+        effort: f32,
         dt: f32,
     ) -> VarDictionary {
         let drive = Drive {
@@ -145,6 +146,7 @@ impl FishPuppet {
             fins,
             flicks: flicks as u32,
             gape,
+            effort,
             dead: false,
         };
         uniforms(&self.rig.advance(&drive, dt))
