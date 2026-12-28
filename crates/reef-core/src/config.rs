@@ -480,6 +480,9 @@ pub struct TankConfig {
     /// Protein skimmer, if there is one (see [`crate::skimmer`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skimmer: Option<crate::skimmer::SkimmerConfig>,
+    /// Surface water that a surface skimmer in the tank draws in and mixes back (L/h, 0 = none).
+    #[serde(default)]
+    pub surface_skimmer_lph: f32,
     /// Second tank that shares the water (see [`crate::refugium`]). In a [`crate::ReefWorld`] it has moved
     /// to `ReefWorld::refugium`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -534,6 +537,7 @@ impl Default for TankConfig {
             water_change: None,
             dosing: None,
             skimmer: None,
+            surface_skimmer_lph: 0.0,
             refugium: None,
             showcase: None,
         }

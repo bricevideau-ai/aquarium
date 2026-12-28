@@ -7,7 +7,10 @@ fn main() {
         .collect();
     let mut c = TankConfig::default();
     c.bed.live_permeability_fraction = 0.2;
-    c.skimmer = (a[0] > 0.0).then_some(skimmer::SkimmerConfig { flow_lph: a[0] });
+    c.skimmer = (a[0] > 0.0).then_some(skimmer::SkimmerConfig {
+        flow_lph: a[0],
+        overflow: true,
+    });
     let mut w = ReefWorld::build(c, FlowSolveOptions::default(), LightSolveOptions::default());
     w.set_fishes(F::Clownfish, 2);
     w.set_daily_feed_grams(0.13);

@@ -933,6 +933,7 @@ impl ReefWorld {
 
         // 2d. Coupled water-column + sand-bed transport of all 11 species, live-rock 1D pore
         //     shells, and air-water gas exchange
+        self.slow_air();
         self.bulk_chem.step(
             &self.flow,
             &self.darcy,
@@ -988,6 +989,7 @@ impl ReefWorld {
             .sum();
         let warmth = [thermal.mean_water_temp_c, self.thermal.current_salinity_ppt];
         self.skim(made, warmth, dt_s);
+        self.step_film(dt_s);
 
         // 2g. What the reef has used up is dosed, what has built up is taken out
         if let Some(held) = &self.config.held_water {

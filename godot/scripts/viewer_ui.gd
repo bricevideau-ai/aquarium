@@ -69,6 +69,7 @@ var refugium_btn: Button
 var switch_btn: Button
 var _refugium_new := VBoxContainer.new()
 var skimmer_spin := UiKit.number(5000.0, 50.0, "L/h")
+var surface_skimmer_spin := UiKit.number(2000.0, 50.0, "L/h")
 var clean_glass_toggle := UiKit.check("Keep all glass clean", false,
 	"No coralline on the back glass at all")
 var hold_midday_toggle := UiKit.check("Hold midday", false,
@@ -298,6 +299,8 @@ func _add_care() -> void:
 		"Alkalinity dosed each day, with the calcium that corals use up along with it"))
 	page.add_child(UiKit.row(["Skimmer", skimmer_spin],
 		"Water drawn through a protein skimmer, 0 for none. Its foam carries off drifting waste and\ndissolved organics before they rot, and it airs the water."))
+	page.add_child(UiKit.row(["Surface skimmer", surface_skimmer_spin],
+		"Stands in the tank, draws in the oily film on the water and mixes it back, 0 for none.\nThe film slows the exchange of oxygen and CO2 with the air. A protein skimmer takes it too"))
 	page.add_child(wavebox_toggle)
 	_add_refugium(page)
 	page.add_child(UiKit.heading("Glass"))

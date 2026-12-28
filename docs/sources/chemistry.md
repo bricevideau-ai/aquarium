@@ -38,7 +38,7 @@ A test (`alkalinity_follows_the_charge_of_what_the_tank_takes_up_and_gives_back`
 
 | What | In the model | Published | Basis |
 | --- | --- | --- | --- |
-| O2 exchange speed | 1.8e-5 + 1.6e-3 × surface agitation, kept between 1.5e-5 and 4e-4 m/s; 8.5e-5 on average in the default tank | 4e-5 to 1.3e-4 m/s, our estimate from the pump power with the small-eddy model, coefficient about 0.4 ([Katul et al. 2018][katul]) | formula assumed, size checked |
+| O2 exchange speed, with no [film](surface-film.md) on the water | 1.8e-5 + 1.6e-3 × surface agitation, kept between 1.5e-5 and 4e-4 m/s; 8.5e-5 on average in the default tank | 4e-5 to 1.3e-4 m/s, our estimate from the pump power with the small-eddy model, coefficient about 0.4 ([Katul et al. 2018][katul]) | formula assumed, size checked |
 | CO2 exchange speed | 0.92 × that of O2 | 0.94 from Schmidt numbers of about 589 and 666 at 20 °C, exponent −1/2 ([Wanninkhof 1992][wann]) | measured |
 | H2S exchange speed | 0.88 × that of O2 | – | assumed from its diffusion |
 | CO2 of the room air | 450 ppm, constant | – | **assumed**; at 800 ppm the water settles about 0.2 pH units lower |

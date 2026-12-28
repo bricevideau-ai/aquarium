@@ -96,7 +96,10 @@ fn a_coral_keeps_atoms_and_charge() {
     let now = w.corals.total();
     let laid = w.corals.calcified_mol;
     let dropped = detritus(&w) - floor;
-    let eaten = w.corals.eaten_g - dropped;
+    // Half of the solid mucus floats up; it may eat of the half that drifts off
+    let mucus = 2.0 * w.ecology.film_g as f64;
+    assert!(mucus > 0.0);
+    let eaten = w.corals.eaten_g - dropped - mucus;
     let p = w.ecology.detritus_params;
     assert!(laid > 0.0 && eaten > 0.0);
 

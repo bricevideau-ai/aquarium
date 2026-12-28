@@ -8,6 +8,7 @@ What the simulation takes from published work, what it assumes, and where we hav
 | --- | --- |
 | Seawater, gas exchange, bacteria, sulfide, dissolution of the sand | [chemistry.md](chemistry.md) |
 | Protein skimmer | [skimmer.md](skimmer.md) |
+| Oily film on the water, nitrogen in coral mucus | [surface-film.md](surface-film.md) |
 | Water changes, limewater, two-part dosing | [water-care.md](water-care.md) |
 | Refugium | [refugium.md](refugium.md) |
 | Start-up of a new tank: growth of bacteria, die-off, ammonia | [cycling.md](cycling.md) |

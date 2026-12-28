@@ -253,6 +253,12 @@ impl ReefController {
         self.sim.tweak(Tweak::SkimmerLph(lph));
     }
 
+    /// Water drawn through a surface skimmer in the tank (L/h).
+    #[func]
+    fn set_surface_skimmer_lph(&mut self, lph: f32) {
+        self.sim.tweak(Tweak::SurfaceSkimmerLph(lph));
+    }
+
     /// Scrape the back glass every so many days (0 = never).
     #[func]
     fn set_scrape_back_glass_days(&mut self, days: f32) {
@@ -465,6 +471,7 @@ impl ReefController {
         let other = world.refugium.as_ref();
         d.set("refugium_lph", other.map_or(0.0, |r| r.flow_lph));
         d.set("is_refugium", world.is_refugium());
+        d.set("surface_skimmer_lph", cfg.surface_skimmer_lph);
         d.set("skimmer_lph", cfg.skimmer.map_or(0.0, |s| s.flow_lph));
         d.set("stock", &self.stock_counts());
         let named = |s: &reef_core::showcase::Showcase| Some(s.arg) == cfg.showcase.as_deref();
