@@ -339,3 +339,31 @@ fn mucus_on_the_sand_feeds_its_small_animals_and_dissolves() {
     let worms = |w: &ReefWorld| w.ecology.infauna_density.iter().sum::<f32>();
     assert!(worms(&with) > worms(&without));
 }
+
+/// Bacteria in open water burn what algae leak, but not what no bacteria can eat.
+#[test]
+fn bacteria_in_the_water_burn_dissolved_leftovers() {
+    let mut w = fast_world();
+    let mut rich = reef_core::snapshot::checkpoint_from_bytes(
+        &reef_core::snapshot::checkpoint_to_bytes(&w).unwrap(),
+    )
+    .unwrap();
+    let n = rich.flow.bulk_fluid_frac.len();
+    for (doc, &ff) in rich.bulk_chem.conc[SP_DOC * n..][..n]
+        .iter_mut()
+        .zip(&rich.flow.bulk_fluid_frac)
+    {
+        if ff > MIN_FLUID_FRAC {
+            *doc += 0.4;
+        }
+    }
+    let total = |w: &ReefWorld, sp| w.total_species_mol(sp);
+    let more = |rich: &ReefWorld, w: &ReefWorld, sp| total(rich, sp) - total(w, sp);
+    let given = more(&rich, &w, SP_DOC);
+    w.step_days(1.0);
+    rich.step_days(1.0);
+    let left = more(&rich, &w, SP_DOC) / given;
+    assert!((0.6..0.84).contains(&left), "{left} left after a day");
+    let carbon = more(&rich, &w, SP_DOC) + more(&rich, &w, SP_DIC);
+    assert!(more(&rich, &w, SP_DIC) > 0.0 && carbon < 1.01 * given);
+}

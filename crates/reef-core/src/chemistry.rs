@@ -7,9 +7,10 @@ use reef_kernels::chem::{
     co2_equilibrium_mol_m3, co2_per_dic, h2s_gas_fraction, h2s_open_water_oxidation, nh3_fraction,
     o2_saturation_mol_m3, solve_carbonate_system, step_pore_reactions_substepped,
     PoreReactionParams, D_MOL, GUILD_AERO, GUILD_AOB, GUILD_DENIT, GUILD_NOB,
-    INDO_PACIFIC_BASELINE, N_GUILDS, N_SPECIES, O2_PER_H2S, SP_CA, SP_DIC, SP_DOC, SP_H2S, SP_MG,
-    SP_NO2, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN, TA_PER_H2S_OXIDIZED,
+    INDO_PACIFIC_BASELINE, K_O2_AERO, N_GUILDS, N_SPECIES, O2_PER_H2S, SP_CA, SP_DIC, SP_DOC,
+    SP_H2S, SP_MG, SP_NO2, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN, TA_PER_H2S_OXIDIZED,
 };
+use reef_kernels::rates::monod;
 use reef_kernels::scalar::{
     for_each_face, solve_sparse_m_matrix, MAX_OFFDIAG, MIN_FLUID_FRAC, OPEN_WATER_FRAC,
 };
@@ -78,6 +79,12 @@ const PISTON_H2S: f32 = 0.88;
 const TRACE: f32 = 1e-6;
 const MOST_H2S_OXIDIZED: f32 = 0.5;
 const MOST_O2_USED: f32 = 0.25;
+
+/// Bacteria in open water burn dissolved organic carbon above what they cannot eat (`mol/m^3`), at this
+/// speed (1/day): a third of what algae leak is gone after two days. Sources in
+/// `docs/sources/chemistry.md`.
+const UNEATABLE_DOC: f32 = 0.060;
+const DOC_EATEN_PER_DAY: f32 = 0.2;
 
 pub const N_ROCK_SHELLS: usize = 4;
 
@@ -675,6 +682,12 @@ impl BulkChemState {
                     source_rates[SP_O2 * n_bulk + i] -= O2_PER_H2S * r_ox;
                     source_rates[SP_TA * n_bulk + i] -= TA_PER_H2S_OXIDIZED * r_ox;
                 }
+                let food = (self.conc[SP_DOC * n_bulk + i] - UNEATABLE_DOC).max(0.0);
+                let eaten = food * (1.0 - (-DOC_EATEN_PER_DAY * dt_s / SECONDS_PER_DAY).exp());
+                let burnt = (eaten * monod(o2, K_O2_AERO)).min(o2.max(0.0) * MOST_O2_USED) / dt_s;
+                source_rates[SP_DOC * n_bulk + i] -= burnt;
+                source_rates[SP_O2 * n_bulk + i] -= burnt;
+                source_rates[SP_DIC * n_bulk + i] += burnt;
             }
         }
 

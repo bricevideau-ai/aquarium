@@ -96,10 +96,15 @@ Luther et al. also found that without traces of metals the reaction is far slowe
 | Waste that worms carry | a full stock spreads 20% a day over the top 10 cm | fresh algae were 10 cm deep and more within 1.5 days ([Levin et al. 1997][levi], abstract) | depth measured, rate **assumed** |
 | Waste falling off the rock per day | 5% | – | assumed |
 | Decay of waste on surfaces | 20% per day, 35% of its carbon as dissolved organic carbon | – | assumed |
+| Dissolved organic carbon that bacteria in open water cannot eat | 60 µmol/L | 70 in reef water, of which bacteria took 2% in two days ([Nelson et al. 2013][nels]) | rounded down, as the starting water holds 60 |
+| How fast they burn the rest | 20% per day | what three algae leaked: 18 to 22% gone after two days, so 11% per day, starting with few bacteria (same); bacteria fed by *Amansia* asked for 1.8 µmol/L per hour, about 40% per day ([Haas et al. 2011][haas]) | chosen between the two |
+| What they build of it | nothing, all is burnt | growth efficiency 0.03 to 0.37, median 0.10 (Haas et al.) | simplified |
 | Composition of waste (per g dry) | 0.035 mol C, 0.0053 mol N, 0.00033 mol P | Redfield ratio | usual value |
 | Water speed effects on waste | settles below 0.008 Pa, lifts above 0.024 Pa | – | assumed |
 
 Background inputs of a freshly started tank (`BiogeochemInputConfig`: curing rock 5e-4 mol N/day fading over 7 days, organic carbon 1e-3 mol C/day, ammonium 6e-5 mol N/day, phosphate 1.5e-6 mol P/day), and the pores of the live rock (14%, in four shells), are **assumed**.
+
+Without bacteria in open water, the leftovers of hair algae on unwiped panes piled up to 650 µmol C/L (7.8 ppm) in 70 days and used up the oxygen in the sand. Total organic carbon in six reef tanks was 0.5 to 2.7 ppm, the highest in tanks without skimmer or activated carbon ([Feldman][feld]). After a meal it is back to the old value within 4 to 12 hours, faster than here, also because bacteria on rock and sand take part ([Feldman, on feeding][feldf]).
 
 ## A Jaubert bed, for comparison
 
@@ -150,3 +155,7 @@ Read: the page was opened in December 2026 and holds the number. Abstract: only 
 [walter]: https://doi.org/10.2475/ajs.290.6.601
 [schw]: https://pure.mpg.de/pubman/item/item_2485037_2/component/file_3265346/Schwermer10.pdf
 [heron]: https://doi.org/10.3354/meps309093
+[nels]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3635233
+[haas]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3220721/
+[feld]: https://reefs.com/?p=208934
+[feldf]: https://reefs.com/?p=208617
