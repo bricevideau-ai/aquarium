@@ -277,7 +277,7 @@ func _add_care() -> void:
 	_feed_value.custom_minimum_size.x = 82.0
 	page.add_child(UiKit.row(["Per day", feed_slider, _feed_value]))
 	page.add_child(UiKit.row(["Nori per day", nori_spin],
-		"Dried seaweed held on top of the rock for the grazing snails.\nWhat they leave is taken out the next day."))
+		"Dried seaweed clipped to the right pane near the surface, for tangs and snails.\nWhat they leave is taken out the next day."))
 	page.add_child(feed_pinch_btn)
 	page.add_child(UiKit.heading("Water"))
 	_flow_value.custom_minimum_size.x = 82.0

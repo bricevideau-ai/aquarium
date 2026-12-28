@@ -181,7 +181,7 @@ fn main() {
 struct StockArgs {
     #[command(flatten)]
     counts: Counts,
-    /// Dried seaweed (nori) hung in the tank for the snails (g/day); with `--resume`, left as it is unless given.
+    /// Dried seaweed (nori) clipped to the glass for snails and tangs (g/day); with `--resume`, left as it is unless given.
     #[arg(long)]
     nori: Option<f32>,
     /// Scrape the back glass clean every so many days (0 = never); with `--resume`, left as it is unless given.

@@ -12,7 +12,7 @@ use reef_kernels::PatchMaterial;
 use crate::{procvis, ReefController};
 #[godot_api(secondary)]
 impl ReefController {
-    /// Put this much nori (`g/day`) on the rock for the snails.
+    /// Put this much nori (`g/day`) on the glass, for snails and tangs.
     #[func]
     fn set_daily_nori_grams(&mut self, grams: f32) {
         self.sim.tweak(Tweak::DailyNoriGrams(grams));
@@ -92,17 +92,10 @@ impl ReefController {
         self.sim.view.as_ref().and_then(left).unwrap_or_default()
     }
 
-    /// The sheet of nori as it lies on the rock where `nori_sheet` says.
+    /// The sheet of nori as it hangs on the glass where `nori_sheet` says.
     #[func]
     fn build_nori_mesh(&self) -> Gd<ArrayMesh> {
-        let at = self.nori_sheet();
-        match &self.sim.view {
-            Some(w) => {
-                let field = &w.baked.field;
-                procvis::nori_mesh(|p| field.eval_rock_sdf(p), [at.x, at.y, at.z])
-            }
-            None => ArrayMesh::new_gd(),
-        }
+        procvis::nori_mesh()
     }
 
     /// Where the egg masses that can be seen now are: one patch index each.

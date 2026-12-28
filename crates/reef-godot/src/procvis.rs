@@ -125,67 +125,58 @@ pub fn snail_array_mesh(species: i32) -> Gd<ArrayMesh> {
     mesh
 }
 
-/// A sheet of nori, 5 by 3.5 cm, laid over the rock around `at` (its middle, the origin of the
-/// mesh): it rests on the high spots and sags between them without folding.
-pub fn nori_mesh(rock: impl Fn([f32; 3]) -> f32, at: [f32; 3]) -> Gd<ArrayMesh> {
-    const N: [usize; 2] = [40, 28];
-    const STEP: f32 = 0.05 / 40.0;
-    const RISE: f32 = 0.02;
-    const DROP: f32 = 0.03;
-    /// Clear of the drawn rock, which is a little rougher than the simulated one.
-    const CLEAR: f32 = 0.0025;
-    let w = N[0] + 1;
-    let n = w * (N[1] + 1);
-    let xz = |i: usize| {
-        let out = |k: usize, n: usize| (k as f32 - 0.5 * n as f32) * STEP;
-        [out(i % w, N[0]), out(i / w, N[1])]
-    };
-    let floor = |i: usize| {
-        let [x, z] = xz(i);
-        let mut y = RISE;
-        while y > -DROP {
-            let d = rock([at[0] + x, at[1] + y, at[2] + z]) - CLEAR;
-            if d < 0.0002 {
-                break;
-            }
-            y -= (0.5 * d).max(0.0003);
-        }
-        y.max(-DROP)
-    };
-    let floor: Vec<f32> = (0..n).map(floor).collect();
-    let mut y = floor.clone();
-    let around = |i: usize| {
-        let (c, r) = (i % w, i / w);
-        [
-            if c > 0 { i - 1 } else { i },
-            if c < N[0] { i + 1 } else { i },
-            if r > 0 { i - w } else { i },
-            if r < N[1] { i + w } else { i },
-        ]
-    };
-    for _ in 0..60 {
-        for i in 0..n {
-            let nb = around(i).map(|k| y[k]);
-            let steep = nb.iter().fold(f32::MIN, |a, b| a.max(*b)) - 1.1 * STEP;
-            let mean = 0.25 * nb.iter().sum::<f32>();
-            y[i] = floor[i].max(steep).max(0.5 * (y[i] + mean));
-        }
-    }
+/// A sheet of nori, 3.5 cm wide and 5 cm high, that hangs from a clip on the right pane. Its middle is
+/// the origin of the mesh and the pane stands towards +x. The clip has no red in its vertex colour.
+pub fn nori_mesh() -> Gd<ArrayMesh> {
+    const N: [usize; 2] = [14, 20];
+    const SIZE: [f32; 2] = [0.035, 0.05];
     let mut pm = ProcMesh::default();
-    for i in 0..n {
-        let [l, r, b, f] = around(i);
-        let [x, z] = xz(i);
-        let slope = |a: usize, b: usize, k: usize| (y[b] - y[a]) / (xz(b)[k] - xz(a)[k]);
-        let g = Vector3::new(-slope(l, r, 0), 1.0, -slope(b, f, 1)).normalized();
-        pm.positions.push([x, y[i], z]);
-        pm.normals.push([g.x, g.y, g.z]);
+    let w = N[0] + 1;
+    for i in 0..w * (N[1] + 1) {
         let uv = [(i % w) as f32 / N[0] as f32, (i / w) as f32 / N[1] as f32];
+        // Held at the top, it curls away from the glass further down
+        let (across, down) = (uv[0] - 0.5, uv[1]);
+        let out = 0.004 + 0.006 * down * down + 0.0015 * down * (9.0 * across).sin();
+        let slope = (0.012 * down + 0.0015 * (9.0 * across).sin()) / SIZE[1];
+        let lean = 0.0135 * down * (9.0 * across).cos() / SIZE[0];
+        let normal = Vector3::new(-1.0, slope, -lean).normalized();
+        pm.positions
+            .push([-out, (0.5 - down) * SIZE[1], across * SIZE[0]]);
+        pm.normals.push([normal.x, normal.y, normal.z]);
         pm.uvs.push(uv);
         pm.uv2s.push(uv);
         pm.colors.push([1.0; 4]);
         if i % w < N[0] && i / w < N[1] {
             let (a, b, c, d) = (i, i + 1, i + w, i + w + 1);
-            pm.indices.extend([a, c, b, b, c, d].map(|k| k as u32));
+            pm.indices.extend([a, b, c, b, d, c].map(|k| k as u32));
+        }
+    }
+    // The clip: a flat block that pinches the upper rim against the glass
+    let half = [0.0060, 0.005, 0.011];
+    let middle = [-0.0060, 0.5 * SIZE[1] - 0.001, 0.0];
+    for axis in 0..3 {
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+        for side in [-1.0_f32, 1.0] {
+            let first = pm.positions.len() as u32;
+            for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let mut at = middle;
+                at[axis] += side * half[axis];
+                at[u] += a * half[u];
+                at[v] += b * half[v];
+                let mut normal = [0.0; 3];
+                normal[axis] = side;
+                pm.positions.push(at);
+                pm.normals.push(normal);
+                pm.uvs.push([0.5, 0.5]);
+                pm.uv2s.push([0.5, 0.5]);
+                pm.colors.push([0.0, 1.0, 1.0, 1.0]);
+            }
+            let turn = if side > 0.0 {
+                [0, 2, 1, 0, 3, 2]
+            } else {
+                [0, 1, 2, 0, 2, 3]
+            };
+            pm.indices.extend(turn.map(|k| first + k));
         }
     }
     let mut mesh = ArrayMesh::new_gd();
