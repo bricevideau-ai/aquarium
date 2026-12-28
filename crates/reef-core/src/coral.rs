@@ -1906,8 +1906,7 @@ impl CoralState {
 
             // Drifting particles
             let part = 1.0 - (-CLEARANCE * area * dt_s / water_m3).exp();
-            let caught = tank.ecology.suspended_detritus_g * part;
-            tank.ecology.suspended_detritus_g -= caught;
+            let caught = tank.ecology.take_drifting(part);
             self.eaten_g += caught as f64;
             let mol = tank.ecology.detritus_params;
             let food = Cnp::per_gram(&mol).scaled(caught as f64 * ABSORBED);

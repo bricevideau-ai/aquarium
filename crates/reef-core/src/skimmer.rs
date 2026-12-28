@@ -53,8 +53,7 @@ impl ReefWorld {
         s.doc_mol += doc;
         self.bulk_chem
             .scale_open_water(SP_DOC, 1.0 - doc / doc_mol.max(1e-12));
-        let waste = caught as f32 * self.ecology.suspended_detritus_g;
-        self.ecology.suspended_detritus_g -= waste;
+        let waste = self.ecology.take_drifting(caught as f32);
         s.waste_g += waste as f64;
         self.bulk_chem.air(&self.flow, warmth, passes);
     }

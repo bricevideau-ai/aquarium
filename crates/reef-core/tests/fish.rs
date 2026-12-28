@@ -63,6 +63,7 @@ fn keep(w: &mut ReefWorld, days: usize, drifting: f32) -> Vec<f64> {
         let photo = &w.config.light.photoperiod;
         let light = photo.mean_intensity(w.hour_of_day(), 1.0);
         let mut waters = Waters {
+            flow: &w.flow,
             baked: &w.baked,
             chem: &w.bulk_chem,
             temp_c: &w.thermal.temp_c,

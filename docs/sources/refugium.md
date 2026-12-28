@@ -20,7 +20,7 @@ Not modelled: small animals and spores that drift from one tank to the other, pi
 
 The [Berlin tank](water-care.md#a-berlin-tank) with 2 dKH a day dosed and no water changes, for 14 days, alone and with a refugium of 40 × 30 cm and about 30 L (`--example berlin`). 900 L/h run through it; it starts with 5 g (dry) of *Sargassum* under a lamp of 30 µmol/s, lit by night.
 
-The tank gets 1 g of food a day.
+The tank gets 1 g of food a day (run before droppings could drift, which changes the nitrate alone by 0.3 mg/L).
 
 | | Alone | With refugium | The real tank ([DaniReef][dani]) |
 | --- | --- | --- | --- |

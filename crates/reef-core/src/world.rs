@@ -884,6 +884,7 @@ impl ReefWorld {
             self.prepare_fishes();
             self.fishes.step(
                 &mut Waters {
+                    flow: &self.flow,
                     baked: &self.baked,
                     chem: &self.bulk_chem,
                     temp_c: &self.thermal.temp_c,
