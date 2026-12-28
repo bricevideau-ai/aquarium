@@ -27,7 +27,7 @@ use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
 use crate::chemistry::BulkChemState;
-use crate::ecology::{leave_waste, EcologyState, FILM_G_M2};
+use crate::ecology::{drop_waste, EcologyState, FILM_G_M2};
 use crate::fish_swim::{Chart, Habit, Motion, Sea, Shelter, Station, Swimmer, Territory};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
@@ -419,6 +419,7 @@ impl From<FishStateV21> for FishState {
 /// The parts of the tank a fish lives on and gives back to.
 pub struct Waters<'a> {
     pub baked: &'a BakedAquascape,
+    pub flow: &'a FlowFieldCache,
     pub chem: &'a BulkChemState,
     pub temp_c: &'a [f32],
     pub light: &'a LightFieldCache,
@@ -818,7 +819,14 @@ impl FishState {
             spot[2] + DROP_M * near * turn.sin(),
         ];
         let below = ground_below(tank.baked, at, 0.05);
-        leave_waste(tank.ecology, tank.macroalga, tank.baked, below, feces);
+        drop_waste(
+            tank.ecology,
+            tank.macroalga,
+            tank.baked,
+            tank.flow,
+            below,
+            feces,
+        );
         self.returned.add(out);
         self.returned.add(feces);
     }

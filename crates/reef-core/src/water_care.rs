@@ -55,7 +55,7 @@ impl ReefWorld {
         for (sum, mol) in self.dosed_mol.iter_mut().zip(put_in) {
             *sum += mol;
         }
-        self.ecology.suspended_detritus_g *= 1.0 - share;
+        self.ecology.take_drifting(share);
         self.ecology.silicate_umol_l *= 1.0 - share;
     }
 

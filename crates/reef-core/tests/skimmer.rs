@@ -39,7 +39,9 @@ fn what_the_foam_carries_off_is_missing_from_the_water() {
     skimmed.config.skimmer = Some(SkimmerConfig { flow_lph: 400.0 });
     w.step_seconds(600.0);
     skimmed.step_seconds(600.0);
-    let waste = (w.ecology.suspended_detritus_g - skimmed.ecology.suspended_detritus_g) as f64;
+    let drifting =
+        |w: &ReefWorld| (w.ecology.suspended_detritus_g + w.ecology.drifting_waste_g) as f64;
+    let waste = drifting(&w) - drifting(&skimmed);
     let out = skimmed.skimmate;
     assert!(waste > 0.0 && (waste - out.waste_g).abs() < 1e-3 * waste);
     let doc = w.total_species_mol(SP_DOC) - skimmed.total_species_mol(SP_DOC);

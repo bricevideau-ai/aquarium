@@ -297,6 +297,11 @@ impl ReefWorld {
             &mut b.ecology.suspended_detritus_g,
             volumes,
         );
+        swap(
+            &mut a.ecology.drifting_waste_g,
+            &mut b.ecology.drifting_waste_g,
+            volumes,
+        );
         let unlike = (a.ecology.silicate_umol_l - b.ecology.silicate_umol_l) as f64 * swapped;
         a.ecology.silicate_umol_l -= (unlike / here) as f32;
         b.ecology.silicate_umol_l += (unlike / there) as f32;

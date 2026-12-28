@@ -1705,9 +1705,8 @@ impl MatCoralState {
             let (exchange, open) = (t.current.exchange(speed), t.current.open(speed));
 
             // Particles that stick to it
-            let caught = tank.ecology.suspended_detritus_g
-                * (1.0 - (-t.clearance * exchange * open * a_s / water_m3).exp());
-            tank.ecology.suspended_detritus_g -= caught;
+            let part = 1.0 - (-t.clearance * exchange * open * a_s / water_m3).exp();
+            let caught = tank.ecology.take_drifting(part);
             self.eaten_g += caught as f64;
             gain.add(Cnp::per_gram(&food).scaled(caught as f64 * ABSORBED));
             tank.ecology.detritus_g_m2[h.patch] +=

@@ -65,6 +65,8 @@ const MUCUS_DECAY_PER_DAY: f32 = 1.68;
 /// Fraction of the detritus lying on rock that falls off per day and ends up in the sand below,
 /// shaken loose by the flow and by grazers. An assumption: no measurement was found.
 const ROCK_SHED_PER_DAY: f32 = 0.05;
+/// Part of fish feces too fine to settle: settling tanks missed 20 to 31% of those of trout.
+const FINE_WASTE: f32 = 0.25;
 
 /// Put `grams` of detritus into one sand column, or beside the rock that fills it, spread over the sand layers with an exponential
 /// depth profile. It then decays there slowly (`SandBedChemState::react`).
@@ -194,7 +196,7 @@ pub struct EcologyState {
     pub n_patches: usize,
     pub nx: usize,
     pub nz: usize,
-    /// Suspended particulate organic matter in open water (`g` dry mass).
+    /// Food and other crumbs that drift in the open water (`g` dry mass).
     pub suspended_detritus_g: f32,
     /// Dissolved reactive silicate (`umol/L`) governing diatom blooms.
     pub silicate_umol_l: f32,
@@ -210,6 +212,10 @@ pub struct EcologyState {
     /// Solid mucus of the corals lying on the open sand, evenly (`mol C`). Saved on its own.
     #[serde(skip)]
     pub mucus_c_mol: f64,
+    /// Droppings and stirred-up waste that drift in the open water (`g` dry mass). Corals and skimmers
+    /// catch them as they do food, but no fish eats them. Saved on its own.
+    #[serde(skip)]
+    pub drifting_waste_g: f32,
     /// Optical shading index on underlying CCA (`0.20 * Diatom + 0.85 * Turf + 0.85 * Cyano`).
     /// Thin translucent diatom films barely shade CCA, whereas thick turf & cyano mats smother it.
     pub cca_shade_index: Vec<f32>,
@@ -401,6 +407,7 @@ impl EcologyState {
             algae_total,
             hair_g_m2: vec![0.0_f32; n],
             mucus_c_mol: 0.0,
+            drifting_waste_g: 0.0,
             cca_shade_index: vec![0.0_f32; n],
             pods_density,
             infauna_density,
@@ -432,6 +439,16 @@ impl EcologyState {
     #[inline]
     pub fn algae_slice(&self, kind: usize) -> &[f32] {
         &self.algae_cover[kind * self.n_patches..(kind + 1) * self.n_patches]
+    }
+
+    /// Take a `share` of all that drifts out of the water, food and waste alike. Returns the grams.
+    pub(crate) fn take_drifting(&mut self, share: f32) -> f32 {
+        let all = [&mut self.suspended_detritus_g, &mut self.drifting_waste_g];
+        all.into_iter().fold(0.0, |taken, g| {
+            let part = *g * share;
+            *g = (*g - part).max(0.0);
+            taken + part
+        })
     }
 
     /// Add an interactive feeding pinch (`grams` dry food) directly into the suspended organic pool.
@@ -1039,8 +1056,7 @@ impl EcologyState {
         // (faster settling when more quiet area exists; high-flow tanks keep more in suspension)
         let settle_rate_per_day = (sum_settle_w as f32 * 22.0).clamp(0.4, 9.0);
         let settle_frac = 1.0 - (-settle_rate_per_day * dt_days).exp();
-        let settled_total_g = self.suspended_detritus_g * settle_frac;
-        self.suspended_detritus_g = (self.suspended_detritus_g - settled_total_g).max(0.0);
+        let settled_total_g = self.take_drifting(settle_frac);
 
         if settled_total_g > 0.0 && sum_settle_w > 1e-8 {
             let inv_w = 1.0 / sum_settle_w as f32;
@@ -1056,9 +1072,8 @@ impl EcologyState {
 
         // Water-column mineralization of suspended particulates (keeps high-flow tanks mass-conserving)
         let susp_min_frac = 1.0 - (-dp.k_mineral_per_day * 1.4 * dt_days).exp();
-        let susp_min_g = self.suspended_detritus_g * susp_min_frac;
+        let susp_min_g = self.take_drifting(susp_min_frac);
         if susp_min_g > 1e-9 {
-            self.suspended_detritus_g -= susp_min_g;
             let mut fluid_cells = 0usize;
             for &ff in &flow.bulk_fluid_frac {
                 if ff > 0.25 {
@@ -1117,7 +1132,7 @@ impl EcologyState {
                     let f_res = 1.0 - (-resusp_r * dt_days).exp();
                     let moved_g = self.detritus_g_m2[i] * f_res * area;
                     self.detritus_g_m2[i] *= 1.0 - f_res;
-                    self.suspended_detritus_g += moved_g;
+                    self.drifting_waste_g += moved_g;
                 }
                 // Burial into the bed: permeable coarse sand filters settled particles into its
                 // pores (Huettel et al. 1996; Huettel & Rusch 2000) and infauna and sand snails
@@ -1910,7 +1925,7 @@ impl EcologyState {
 
         EcologyTelemetry {
             daily_feed_grams: 0.0, // Filled in by ReefWorld::telemetry_from_thermal
-            suspended_detritus_mg: self.suspended_detritus_g * 1000.0,
+            suspended_detritus_mg: (self.suspended_detritus_g + self.drifting_waste_g) * 1000.0,
             mean_detritus_g_m2: (det_sum / ba) as f32,
             silicate_umol_l: self.silicate_umol_l,
             diatom_cover_pct: (diat_sum / ba * 100.0) as f32,
@@ -1962,16 +1977,49 @@ pub(crate) fn leave_waste(
     i: usize,
     m: Cnp,
 ) {
-    let mol = ecology.detritus_params;
-    let per_g = Cnp::per_gram(&mol);
+    let pellets_g = split_waste(ecology, macroalga, baked, i, m);
+    ecology.detritus_g_m2[i] += pellets_g / baked.patches.area_m2[i].max(1e-6);
+}
+
+/// Let the feces of a swimmer fall on patch `i`: the fine part drifts off, and so do pellets that the
+/// current there does not let settle.
+pub(crate) fn drop_waste(
+    ecology: &mut EcologyState,
+    macroalga: &mut MacroalgaState,
+    baked: &BakedAquascape,
+    flow: &FlowFieldCache,
+    i: usize,
+    m: Cnp,
+) {
+    let grams = split_waste(ecology, macroalga, baked, i, m);
+    let p = &baked.patches;
+    let calm = detritus_settling_factor(
+        p.norm_y[i],
+        flow.patch_wall_shear_pa[i],
+        ecology.detritus_params.tau_deposit_pa,
+    );
+    let settles = grams * (1.0 - FINE_WASTE) * calm.clamp(0.0, 1.0);
+    ecology.detritus_g_m2[i] += settles / p.area_m2[i].max(1e-6);
+    ecology.drifting_waste_g += grams - settles;
+}
+
+/// The part of `m` that is ordinary detritus (g); the tough rest is left on patch `i`.
+fn split_waste(
+    ecology: &EcologyState,
+    macroalga: &mut MacroalgaState,
+    baked: &BakedAquascape,
+    i: usize,
+    m: Cnp,
+) -> f32 {
+    let per_g = Cnp::per_gram(&ecology.detritus_params);
     let pellets_g = (m.c / per_g.c)
         .min(m.n / per_g.n)
         .min(m.p / per_g.p)
         .max(0.0);
-    ecology.detritus_g_m2[i] += pellets_g as f32 / baked.patches.area_m2[i].max(1e-6);
     let mut rest = m;
     rest.add(per_g.scaled(-pellets_g));
     macroalga.add_litter(rest, baked.patches.bulk_cell_idx[i]);
+    pellets_g as f32
 }
 
 /// Where a hermit crab can climb: all the rock out of the sand, corners and undersides included, and
