@@ -435,7 +435,7 @@ impl ReefWorld {
             .change_spectrum(&self.baked, &old, &self.config.light.peak_flux_umol_s);
     }
 
-    /// Put this much nori (`g/day`) on the rock for the snails.
+    /// Put this much nori (`g/day`) on the glass, for snails and tangs.
     pub fn set_daily_nori_grams(&mut self, grams: f32) {
         self.config.feeding.nori_g_per_day = grams.clamp(0.0, 1.0);
     }
@@ -765,6 +765,7 @@ impl ReefWorld {
                     baked: &self.baked,
                     chem: &self.bulk_chem,
                     temp_c: &self.thermal.temp_c,
+                    salinity_ppt: self.thermal.current_salinity_ppt,
                     light: &self.light,
                     ecology: &mut self.ecology,
                     macroalga: &mut self.macroalga,

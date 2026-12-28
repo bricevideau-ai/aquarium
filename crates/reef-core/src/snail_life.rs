@@ -86,6 +86,8 @@ const MOON_DAYS: f64 = 29.53;
 const PIECES_SHARE: f32 = 0.4;
 const PIECES: usize = 8;
 pub(crate) const FEEDING_HOUR: f32 = 18.0;
+/// Water over the middle of the nori (m).
+const NORI_DEPTH_M: f32 = 0.05;
 const CRUMBLING_PER_DAY: f32 = 2.0;
 /// How close (m) to its food a *Nassarius* crawls, the reach of its proboscis when others are in
 /// the way, and the room it leaves them.
@@ -1092,20 +1094,14 @@ impl EcologyState {
         self.life.nori_in_g += self.life.nori_g as f64;
     }
 
-    /// Where the nori is held: under a rubber band on the rock, high up near the middle.
+    /// Where the nori hangs: on a clip on the right pane, just under water and nearer to the front.
     pub fn nori_patch(&self, baked: &BakedAquascape) -> Option<usize> {
-        let p = &baked.patches;
-        let middle = 0.5 * baked.field.tank.length_x;
+        let (p, tank) = (&baked.patches, &baked.field.tank);
+        let at = [tank.water_surface_y - NORI_DEPTH_M, 0.65 * tank.depth_z];
+        let off = |i: usize| (p.pos_y[i] - at[0]).hypot(p.pos_z[i] - at[1]);
         (0..self.n_patches)
-            .filter(|&i| {
-                PatchMaterial::from_u8(p.material[i]) == PatchMaterial::LiveRock
-                    && self.walkable_mask(SnailSpecies::Trochus)[i]
-                    && p.norm_y[i] > 0.6
-            })
-            .max_by(|&a, &b| {
-                let score = |i: usize| p.pos_y[i] - 0.3 * (p.pos_x[i] - middle).abs();
-                score(a).total_cmp(&score(b))
-            })
+            .filter(|&i| PatchMaterial::from_u8(p.material[i]) == PatchMaterial::GlassRight)
+            .min_by(|&a, &b| off(a).total_cmp(&off(b)))
     }
 }
 

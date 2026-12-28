@@ -619,6 +619,15 @@ impl EcologyState {
         }
     }
 
+    /// The panes that snails climb: those with algae, and the one where nori is clipped, even if it is
+    /// kept clean.
+    fn climbed(&self, mut policy: GlassAlgaePolicy) -> GlassAlgaePolicy {
+        if self.life.nori_in_g > 0.0 {
+            policy.right = PanePolicy::Natural;
+        }
+        policy
+    }
+
     /// Recompute geodesic max-decay olfactory scent fields (`trochus_scent`, `cerith_scent`)
     /// along CSR surface patch edges (~35 cm sensing radius across rock, sand & natural glass!)
     /// so snails actively climb toward green turf, diatoms, and detritus on rocks AND glass.
@@ -628,6 +637,7 @@ impl EcologyState {
         light: &LightFieldCache,
         policy: GlassAlgaePolicy,
     ) {
+        let policy = self.climbed(policy);
         let n = self.n_patches;
         let patches = &baked.patches;
         self.stomatella_scent.resize(n, 0.0);
@@ -755,6 +765,7 @@ impl EcologyState {
         baked: &BakedAquascape,
         policy: GlassAlgaePolicy,
     ) -> bool {
+        let policy = self.climbed(policy);
         let mat = PatchMaterial::from_u8(baked.patches.material[idx]);
         match species {
             SnailSpecies::Cerith | SnailSpecies::Nassarius => {
@@ -790,6 +801,15 @@ impl EcologyState {
         }
     }
 
+    /// Whether every snail that is also in `from` is still on the same edge between patches.
+    pub fn snails_are_where(&self, from: &[SnailAgent]) -> bool {
+        let on = |s: &SnailAgent| (s.patch_idx, s.target_patch_idx, s.last_patch_idx);
+        self.snails.iter().all(|s| {
+            let was = from.iter().find(|o| o.id == s.id && o.species == s.species);
+            was.is_none_or(|o| on(o) == on(s))
+        })
+    }
+
     /// Smooth real-time visual crawl along `SurfacePatchGraph` edges (called every frame at 60 FPS
     /// so snails glide visibly across the bulbous coral rocks, back glass, and coral pebbles).
     pub fn advance_snails_visual(
@@ -798,6 +818,7 @@ impl EcologyState {
         policy: GlassAlgaePolicy,
         dt_real_s: f32,
     ) {
+        let policy = self.climbed(policy);
         let dt = dt_real_s.clamp(0.0, 0.08);
         if dt <= 0.0 {
             return;
@@ -1562,7 +1583,7 @@ impl EcologyState {
                             cur_h,
                             &mut rng,
                             baked,
-                            glass_policy,
+                            self.climbed(glass_policy),
                             walk_mask,
                             scent,
                             &snail_positions,

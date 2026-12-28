@@ -4,7 +4,8 @@ extends Node3D
 ##   --screenshot <png>   save a frame and quit
 ##   --view <0|1|2|3>     0 = all species, 1 = Trochus close, 2 = Cerith close, 3 = apertures
 ##   --view <8|9>         Stomatella from above, from the side
-##   --view <10+species>  two animals of a species from the side, 20+ from the front, 30+ from above
+##   --view <10+species>  two animals of a species from the side, 20+ from the front, 30+ from above,
+##                        40+ from the side, 50+ from below, as through the glass
 
 var _shot := ""
 var _frames := -1
@@ -96,6 +97,8 @@ func _ready() -> void:
 		mmi.multimesh = mm
 		add_child(mmi)
 
+	if _view >= 50:
+		ground.visible = false
 	var cam := Camera3D.new()
 	cam.fov = 30
 	cam.near = 0.002
@@ -104,7 +107,7 @@ func _ready() -> void:
 		var row: float = [-0.025, 0.025, 0.075, 0.12, 0.165, 0.21][_view % 10]
 		var far: float = [0.9, 0.8, 1.2, 0.36, 0.75, 0.75][_view % 10]
 		var at := Vector3([-0.03, -0.03, -0.03, -0.041, -0.036, -0.016][_view % 10], 0.005 * far, row)
-		var from: Vector3 = [Vector3(-0.035, 0.018, 0.085), Vector3(0.0, 0.018, 0.095), Vector3(0.0, 0.09, 0.03), Vector3(0.06, 0.02, 0.06)][_view / 10 - 1]
+		var from: Vector3 = [Vector3(-0.035, 0.018, 0.085), Vector3(0.0, 0.018, 0.095), Vector3(0.0, 0.09, 0.03), Vector3(0.06, 0.02, 0.06), Vector3(0.0, -0.09, -0.002)][_view / 10 - 1]
 		cam.look_at_from_position(at + from * far, at)
 		return
 	match _view:

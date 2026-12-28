@@ -207,11 +207,11 @@ fn main() {
             }
         }
         for (q, species) in t.fishes.iter().zip(FishSpecies::ALL) {
-            if q.alive + q.starved as usize > 0 {
+            if q.alive + q.died() as usize > 0 {
                 println!(
-                    "      {}: {} alive, {:.1} mm, {:.2} g, condition {:.2}, {:.3} g eaten, cleaned {} times, {} starved",
+                    "      {}: {} alive, {:.1} mm, {:.2} g, condition {:.2}, {:.3} g eaten, cleaned {} times, {} starved, {} suffocated",
                     species.traits().name, q.alive, q.length_mm, q.fresh_g, q.condition,
-                    q.eaten_g, q.cleanings, q.starved,
+                    q.eaten_g, q.cleanings, q.starved, q.suffocated,
                 );
             }
         }

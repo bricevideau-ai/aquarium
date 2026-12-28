@@ -12,7 +12,7 @@ use reef_kernels::PatchMaterial;
 use crate::{procvis, ReefController};
 #[godot_api(secondary)]
 impl ReefController {
-    /// Put this much nori (`g/day`) on the rock for the snails.
+    /// Put this much nori (`g/day`) on the glass, for snails and tangs.
     #[func]
     fn set_daily_nori_grams(&mut self, grams: f32) {
         self.sim.tweak(Tweak::DailyNoriGrams(grams));
@@ -80,6 +80,20 @@ impl ReefController {
         0.5 * procvis::snail_model(species).foot_length
     }
 
+    /// The mouth of a species that grazes: how far it is ahead of the middle of the foot, and the
+    /// radius of the face around it (m). Zero for the others.
+    #[func]
+    fn snail_mouth(species: i32) -> Vector2 {
+        let [ahead, radius] = procvis::snail_model(species).mouth;
+        Vector2::new(ahead, radius)
+    }
+
+    /// How far the roots of the tentacles are ahead of the middle of the foot (m).
+    #[func]
+    fn snail_head_ahead(species: i32) -> f32 {
+        procvis::snail_model(species).head_ahead
+    }
+
     /// Where the snails' nori is and how much of it is left (g): `(x, y, z, g)`.
     #[func]
     fn nori_sheet(&self) -> Vector4 {
@@ -92,17 +106,10 @@ impl ReefController {
         self.sim.view.as_ref().and_then(left).unwrap_or_default()
     }
 
-    /// The sheet of nori as it lies on the rock where `nori_sheet` says.
+    /// The sheet of nori as it hangs on the glass where `nori_sheet` says.
     #[func]
     fn build_nori_mesh(&self) -> Gd<ArrayMesh> {
-        let at = self.nori_sheet();
-        match &self.sim.view {
-            Some(w) => {
-                let field = &w.baked.field;
-                procvis::nori_mesh(|p| field.eval_rock_sdf(p), [at.x, at.y, at.z])
-            }
-            None => ArrayMesh::new_gd(),
-        }
+        procvis::nori_mesh()
     }
 
     /// Where the egg masses that can be seen now are: one patch index each.
@@ -214,7 +221,7 @@ impl ReefController {
                 SnailSpecies::Nassarius => 0.0030,
                 SnailSpecies::HermitCrab => 0.0010,
             };
-            let lift = lift * sc.min(1.0);
+            let lift = crate::snaildrape::lift(world, foot, lift * sc.min(1.0));
             let origin = Vector3::new(
                 foot[0] + up[0] * lift,
                 foot[1] + up[1] * lift,

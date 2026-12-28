@@ -252,5 +252,7 @@ pub fn hermit_crab() -> SnailModel {
         body: build_crab(&seat),
         species,
         foot_length: 0.020,
+        mouth: [0.0; 2],
+        head_ahead: 0.0,
     }
 }
