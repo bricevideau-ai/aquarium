@@ -414,7 +414,7 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
         [0.0, 0.45 * disc, mouth_z],
         [disc, 0.45 * disc, disc],
         rot_y(0.0),
-        b.sole,
+        b.skin_side, // the shader paints the face on its underside
         region::SOLE,
         0.0,
     );
