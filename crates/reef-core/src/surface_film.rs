@@ -69,7 +69,9 @@ impl ReefWorld {
         let (area, breaks) = surface(&self.flow);
         let water_m3 = crate::ecology::water_l(&self.baked, &self.flow) * 1e-3;
         let rises = 1.0 - (-RISES_M_S * area * dt_s / water_m3).exp();
-        self.ecology.film_g += self.ecology.take_drifting(rises);
+        let risen = self.ecology.drifting_waste_g * rises;
+        self.ecology.drifting_waste_g -= risen;
+        self.ecology.film_g += risen;
 
         let drawn = |lph: f32| lph * 1e-3 / 3600.0 / (area * DRAWN_DEPTH_M).max(1e-6);
         let skimmer = self.config.skimmer.filter(|s| s.overflow);
