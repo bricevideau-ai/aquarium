@@ -38,6 +38,22 @@ The most a Trochus or cerith eats follows from *Turbo sarmaticus*: 40 to 45 mm a
 
 Also assumed: death below 40% of the normal tissue, weakness below 70%, every other snail a female, 40% of the food sinking in pieces at 18:00 while *Nassarius* are kept, pieces crumbling within a day, and a sense of smell reaching about 45 cm.
 
+## How they look from below, through the glass
+
+Code: `godot/shaders/snail_body.gdshader` and `reef-procgen/src/snail_body.rs`. Only the picture: nothing here changes what a snail eats or where it goes.
+
+| What | In the model | Seen or published | Basis |
+| --- | --- | --- | --- |
+| Muscle waves of *Trochus* and *Stomatella* | run forward, the two halves of the sole in turn | direct and ditaxic in *Monodonta labio*, forward and backward ([Kuroda et al. 2014][kuro]) | same family |
+| Length of a wave | a third of the foot | about a third in *Tegula funebralis* at normal speed (cited in [Donovan & Carefoot 1997][dono]) | relative |
+| Way made with each wave | a fifth of the foot, **estimated** | abalone: 8.7 + 2.4 × speed waves a minute, speed in shell lengths a minute (same) | relative |
+| Licks of the tongue | one in 1.15 s | about that in the project owner's video of a *Turbo* | another family, one animal |
+| Mouth | pink pit with a slit in a round pale face, which gapes ahead and closes towards the foot | two videos of *Turbo* on the glass | another family |
+| Width of the face | 36% of the foot of *Trochus* | 43 to 46% in both videos | made smaller, **assumed** |
+| Sole | pale, light shining through the edge, a fine furrow along the middle | both videos; the furrow in one of them | another family |
+
+Assumed: the colours of the mouth in all grazers, the pauses between bouts of licking, and that ceriths, dove snails and *Nassarius* show no waves.
+
 ## Hermit crabs
 
 Small Diogenidae such as *Clibanarius* and *Calcinus*, drawn after photos of *Calcinus elegans*. They use the same code as the snails.
@@ -69,9 +85,12 @@ Assumed: shell of 18 mm, 0.10 g of dry tissue, at most 30% of the tissue eaten a
 - Read: [Foster & Hodgson 1998, Consumption and apparent dry matter digestibility of six intertidal macroalgae by *Turbo sarmaticus*][turbo], Aquaculture, Tables 2 and 3
 - Abstract: [Effects of starvation on the physiology and foraging behaviour of two subtidal nassariid gastropods][nass], J. Exp. Mar. Biol. Ecol. 409, 53–61, 2011; [Houbrick 1984](https://repository.si.edu/bitstream/handle/10088/6218/sms_houbrick_1984.pdf)
 - Abstract: [Altman-Kurosaki et al. 2018, Microherbivores are significant grazers on Palau's forereefs][palau], Mar. Biol. 165, 74
+- Read in part: [Kuroda et al. 2014, Common mechanics of mode switching in locomotion of limbless and legged animals][kuro], J. R. Soc. Interface 11, 20140205; [Donovan & Carefoot 1997][dono], on the crawling of abalone, *Haliotis kamtschatkana*
 - Read in part: [Grazing activity of *Clibanarius corallinus* on epilithic algae in Australian coral reefs][coral], J. Crustac. Biol. 43, ruad044, 2023
 - Shapes, not reread: [Marine Species Identification Portal](https://ns-mollusca.linnaeus.naturalis.nl/linnaeus_ng/app/views/species/taxon.php?id=121666), [Trochidae](https://eol.org/pages/2395/articles), [*Cerithium echinatum*](https://api.eol.org/pages/52589503/articles)
 
+[kuro]: https://eprints.lib.hokudai.ac.jp/repo/huscap/all/59227/JRSocInterface_11_95_20140205.pdf
+[dono]: https://fire.biol.wwu.edu/donovan/papers/DonovanCarefoot1997.pdf
 [palau]: https://link.springer.com/article/10.1007/s00227-018-3327-x
 [coral]: https://academic.oup.com/jcb/article/43/3/ruad044/7241176
 [cann]: https://core.ac.uk/download/5094135.pdf

@@ -78,17 +78,42 @@ fn worker_matches_direct_stepping_and_keeps_tweaks() {
     assert_eq!(view.bulk_chem.conc, direct.bulk_chem.conc);
     assert!(s.last_telemetry.is_some());
 
+    // Snails crawl on in the viewer while a second is simulated, and are not set back by it...
+    let advance = |step_s| Job::Advance {
+        steps: 1,
+        step_s,
+        snails: Vec::new(),
+        urchins: Vec::new(),
+        shrimps: Vec::new(),
+        fishes: Vec::new(),
+    };
+    let places = |s: &SimSession| -> Vec<[f32; 3]> {
+        let snails = &s.view.as_ref().unwrap().ecology.snails;
+        snails.iter().map(|x| x.pos).collect()
+    };
+    s.submit(advance(1.0));
+    let before = places(&s);
+    for _ in 0..40 {
+        s.view.as_mut().unwrap().advance_snails_visual(0.05);
+    }
+    let crawled = places(&s);
+    assert_ne!(before, crawled);
+    s.wait_idle().unwrap();
+    assert_eq!(places(&s), crawled);
+    // ...but an hour of foraging takes them elsewhere
+    s.submit(advance(3600.0));
+    s.wait_idle().unwrap();
+    assert_ne!(places(&s), crawled);
+
     // Save and load through the worker.
     let path = std::env::temp_dir().join(format!("reef_worker_{}.reef", std::process::id()));
+    let saved = s.view.as_ref().unwrap().bulk_chem.conc.clone();
     s.submit(Job::Save(path.clone()));
     s.submit(Job::Load(path.clone()));
     let ev = s.wait_idle().unwrap();
     let _ = std::fs::remove_file(&path);
     assert!(ev.iter().all(|e| e.error.is_none()), "{ev:?}");
-    assert_eq!(
-        s.view.as_ref().unwrap().bulk_chem.conc,
-        direct.bulk_chem.conc
-    );
+    assert_eq!(s.view.as_ref().unwrap().bulk_chem.conc, saved);
 }
 
 #[test]

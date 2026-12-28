@@ -205,6 +205,9 @@ pub struct JobResult {
     pub error: Option<String>,
     /// The job stopped early because a newer build or load was requested.
     pub cancelled: bool,
+    /// The steps were too short for the simulation to move the snails itself: they are where the
+    /// viewer had them when it handed in the job.
+    pub snails_stayed: bool,
 }
 
 enum Msg {
@@ -357,6 +360,7 @@ fn worker_loop(
                             telemetry: None,
                             error: None,
                             cancelled: false,
+                            snails_stayed: false,
                         };
                         if tx.send(followed).is_err() {
                             return;
@@ -444,6 +448,7 @@ fn run_job(
         telemetry: None,
         error: None,
         cancelled: false,
+        snails_stayed: false,
     };
     let no_tank = || Some("No tank initialized".to_string());
     // Step `n` times, stopping early if a newer build or load cancels the job.
@@ -521,6 +526,7 @@ fn run_job(
                     w.shrimps.adopt_motion(&shrimps);
                     w.fishes.adopt_motion(&fishes);
                     run_steps(w, steps, step_s.max(0.1), &mut result);
+                    result.snails_stayed = w.ecology.snails_are_where(&snails);
                 }
                 None => result.error = no_tank(),
             }
@@ -711,6 +717,9 @@ impl SimSession {
             if let (JobKind::Advanced, Some(old)) = (r.kind, &self.view) {
                 w.shrimps.adopt_motion(&old.shrimps.shrimps);
                 w.fishes.adopt_motion(&old.fishes.fishes);
+                if r.snails_stayed {
+                    w.ecology.adopt_snail_motion(&old.ecology.snails);
+                }
             }
             match (r.kind, &mut self.view) {
                 (JobKind::FlowFollowed, Some(view)) => view.take_flow_of(*w),
