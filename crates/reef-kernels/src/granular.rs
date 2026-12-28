@@ -11,7 +11,7 @@
 //! - Negrini et al. (1999) / Benenati & Brosilow (1962), porosity near a flat wall.
 
 use crate::ecology::{MOST_ANIMALS, MOST_SNAILS};
-use crate::units::SECONDS_PER_DAY;
+use crate::units::{DAYS_PER_YEAR, SECONDS_PER_DAY};
 
 pub use crate::seawater::{DENSITY as RHO_W, GRAVITY as G, KINEMATIC_VISCOSITY as NU_W};
 
@@ -20,7 +20,7 @@ pub const KAPPA: f32 = 0.41;
 /// Coral-aragonite grain density (kg/m^3): between calcareous sand (2.65) and aragonite (2.94).
 pub const RHO_GRAIN: f32 = 2700.0;
 /// Global mean particle biodiffusivity of marine sediments, 20 cm^2/yr (Teal et al. 2008), m^2/s.
-pub const DB_REF_M2_S: f32 = 20.0e-4 / (365.25 * SECONDS_PER_DAY);
+pub const DB_REF_M2_S: f32 = 20.0e-4 / (DAYS_PER_YEAR * SECONDS_PER_DAY);
 /// Depth (m) at which small burrowing animals mix the sand and its porewater `1/e` as much as at the
 /// top, and the same for sand snails.
 pub const ANIMAL_REACH_M: f32 = 0.022;

@@ -24,6 +24,7 @@
 use reef_kernels::chem::{o2_saturation_mol_m3, SP_O2};
 use reef_kernels::ecology::{ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::units::{molar_mass, DAYS_PER_YEAR};
 use reef_kernels::PatchMaterial;
 use reef_procgen::fish_rig::{place, seen_from, Drive, Shape};
 use reef_procgen::BakedAquascape;
@@ -873,8 +874,8 @@ impl FishState {
         // A well-filled fish gets longer
         let filled = ((f.condition() - 1.0) / 0.05).clamp(0.0, 1.0);
         let left = (f.species.traits().max_m - f.length_m).max(0.0);
-        f.length_m +=
-            left * (1.0 - (-f.species.traits().growth_per_year / 365.0 * days * filled).exp());
+        f.length_m += left
+            * (1.0 - (-f.species.traits().growth_per_year / DAYS_PER_YEAR * days * filled).exp());
 
         // A roaming fish leaves them anywhere
         let spot = match f.species.traits().habit.shelter {
@@ -1003,7 +1004,7 @@ impl FishState {
 fn resting_mol_c_day(fresh_g: f32, temp_c: f32) -> f32 {
     const BOLTZMANN_EV: f32 = 8.617e-5;
     let warmth = RESP_EV / BOLTZMANN_EV * (1.0 / 293.15 - 1.0 / (temp_c + 273.15));
-    REST_G_C / 12.011 * fresh_g.powf(RESP_EXP) * warmth.exp()
+    REST_G_C / molar_mass::C * fresh_g.powf(RESP_EXP) * warmth.exp()
 }
 
 /// Oxygen in the water that `f` breathes, as a share of what it holds in air. It leaves a corner that

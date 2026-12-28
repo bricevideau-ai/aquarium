@@ -13,7 +13,9 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 | Pumps | two of 400 L/h, nozzle 12 mm wide, 8.3 tank volumes per hour | Nozzle as on a small pump ([Maxi-Jet 400](https://bulkreefsupply.com/maxi-jet-powerhead-400.html)) | design choice |
 | Still layer on surfaces | 1.6 √(ν L/U) Sc^(−1/3), with L = 4 cm and Sc = 500 | laminar boundary layer; mass transfer on reefs follows the time-averaged speed ([Falter et al. 2004][falt]) | form published, **L assumed** |
 | Extra transfer in waves | up to 1.4 times | 1.3 to 1.4 on a reef flat (Falter et al.); 1.6 to 2.9 inside branching corals ([Reidenbach et al. 2006][reid]) | the low end was chosen |
-| Drag on walls | coefficient 0.0035 | – | assumed |
+| Drag on glass | coefficient 0.0035, plus the viscous stress, for the speed 1.2 cm from the pane | law of the wall for a smooth surface, u+ = ln(y+)/0.41 + 5.1 ([CFD Online][wall]) | stays within 30% of that law from 1 to 20 cm/s (a test checks it) |
+| Drag on rock | as on glass | – | **assumed**, and probably low: rock is rougher than glass. The grid carries bumps of a centimetre and more. For finer ones we found no measurement, and the shear at which waste settles and cyanobacteria grow was chosen with this drag |
+| Drag on sand | log law over the grains, for the height at which the speed is read | see [sand-bed.md](sand-bed.md) | the same rule for moving grains and for the mixing of porewater |
 
 ## Pumps that come and go
 
@@ -112,6 +114,7 @@ In 37 cm of water the weakening hardly matters: the red band loses about 12%, th
 [hoss1]: https://www.biorxiv.org/content/10.1101/839902v1.full
 [hoss2]: https://www.mdpi.com/2311-5521/5/3/153
 
+[wall]: https://cfd-online.com/Wiki/Log_law
 [falt]: https://data-ww3.ifremer.fr/BIB/Falter_etal_LO2004.pdf
 [reid]: https://reidenbach.evsc.virginia.edu/files/reidenbach/files/reidenbach_et_al_2006_wave_morphology.pdf
 [tunz]: https://cdn.shopify.com/s/files/1/0486/6372/4197/files/gebrauchsanleitung-und-ersatzteilliste-tunze-wavebox-6208.pdf

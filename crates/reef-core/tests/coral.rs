@@ -137,7 +137,8 @@ fn it_grows_a_round_branching_colony_that_never_touches_itself() {
     let t = w.corals.telemetry(StonySpecies::Stylophora);
     assert_eq!(t.alive, 1);
     // Tips of this species lengthen 15 to 35 mm a year
-    let mm_year = (t.height_cm - young.height_cm) * 10.0 * 365.0 / 180.0;
+    let mm_year =
+        (t.height_cm - young.height_cm) * 10.0 * reef_kernels::units::DAYS_PER_YEAR / 180.0;
     assert!((8.0..40.0).contains(&mm_year), "{mm_year} mm/year");
     assert!(t.branches > 2 * young.branches, "{} branches", t.branches);
     // Measured in the light: 1.5 to 3.5 mg/cm^2/day
@@ -277,7 +278,8 @@ fn hystrix_grows_thin_tapering_branches() {
     let t = w.corals.telemetry(StonySpecies::Seriatopora);
     assert_eq!(t.alive, 1);
     assert_eq!(w.corals.telemetry(StonySpecies::Stylophora).alive, 0);
-    let mm_year = (t.height_cm - young.height_cm) * 10.0 * 365.0 / 180.0;
+    let mm_year =
+        (t.height_cm - young.height_cm) * 10.0 * reef_kernels::units::DAYS_PER_YEAR / 180.0;
     println!("{young:?}\n{t:?}\n{mm_year} mm/year");
     assert!((10.0..60.0).contains(&mm_year), "{mm_year} mm/year");
     assert!(t.branches > 2 * young.branches, "{} branches", t.branches);
@@ -307,7 +309,8 @@ fn montipora_grows_a_scroll_of_thin_plates() {
     let t = w.corals.telemetry(StonySpecies::Montipora);
     println!("{young:?}\n{t:?}");
     assert_eq!(t.alive, 1);
-    let mm_year = 0.5 * (t.width_cm - young.width_cm) * 10.0 * 365.0 / 180.0;
+    let mm_year =
+        0.5 * (t.width_cm - young.width_cm) * 10.0 * reef_kernels::units::DAYS_PER_YEAR / 180.0;
     assert!(
         (10.0..60.0).contains(&mm_year),
         "rim moves {mm_year} mm/year"
@@ -346,7 +349,8 @@ fn acropora_grow_as_fast_as_published_each_in_its_own_shape() {
         stream(&mut w, 0.20);
         live(&mut w, 180, 0.02);
         let t = w.corals.telemetry(species);
-        let wider = 0.5 * (t.width_cm - young.width_cm) * 10.0 * 365.0 / 180.0;
+        let wider =
+            0.5 * (t.width_cm - young.width_cm) * 10.0 * reef_kernels::units::DAYS_PER_YEAR / 180.0;
         println!("{species:?}: rim {wider} mm/year\n  {young:?}\n  {t:?}");
         assert!(t.alive == 1 && t.condition > 0.7 && t.symbionts > 0.7);
         assert!(mm_year.contains(&wider), "{species:?}: {wider} mm/year");

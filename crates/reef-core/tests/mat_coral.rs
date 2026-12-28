@@ -528,7 +528,7 @@ fn leather(species: MatSpecies, cm: f32, days: usize, speed: f32) -> (ReefWorld,
     set(&mut w, SP_DOC, 0.1);
     stream(&mut w, speed);
     live(&mut w, days, 0.02);
-    let wider = (wide(&w) - before) * 365.0 / days as f32;
+    let wider = (wide(&w) - before) * reef_kernels::units::DAYS_PER_YEAR / days as f32;
     (w, wider)
 }
 

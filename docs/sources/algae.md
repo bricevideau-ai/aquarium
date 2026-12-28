@@ -33,16 +33,22 @@ The panes that are kept clean are bare all the time unless a number of days betw
 
 ## Diatoms, turf and cyanobacteria
 
-Everything here is **assumed**, except how fast diatoms grow: cultures of mud-flat diatoms left outdoors divided 1.8 to 2.8 times a day in early summer ([Admiraal & Peletier 1980][admi], Table 1), and the model takes the lower end, 1.25 per day. The rules follow what aquarium keepers see: diatoms bloom while there is silicate, turf wants light and nutrients, cyanobacteria like still, dirty places and need no nitrate.
+Everything here is **assumed**, except light, treated below the table, and how fast diatoms grow: cultures of mud-flat diatoms left outdoors divided 1.8 to 2.8 times a day in early summer ([Admiraal & Peletier 1980][admi], Table 1), and the model takes the lower end, 1.25 per day. The rules follow what aquarium keepers see: diatoms bloom while there is silicate, turf wants light and nutrients, cyanobacteria like still, dirty places and need no nitrate.
 
 | What | Diatoms | Turf | Cyanobacteria |
 | --- | --- | --- | --- |
 | Fastest growth (per day) | 1.25 | 0.46 | 0.52 |
-| Light at half speed (µmol/m²/s) | 28 | 70 | 18 |
+| Light at half speed (µmol/m²/s), for growth and for oxygen | 28 | 70 | 18 |
 | Nitrogen at half speed (µmol/L) | 4 | 18 | none needed |
 | Phosphate at half speed (µmol/L) | 0.12 | 0.45 | 0.28 |
 | Special | silicate, half at 4.5 µmol/L | more red light helps | half speed at 0.0032 Pa of shear; waste helps |
 | Dry mass at full cover (g/m²) | 1.8 | 7.5 | 4.2 |
+
+Growth lives on photosynthesis, so both follow the same light. The numbers are chosen to lie within what was measured on relatives, which is where they are fully supplied, not at half speed:
+
+- **Turf:** growth of *Ulva lactuca* is saturated at 55 µmol/m²/s, and eight small green algae grew best at 18 to 175 ([Taylor et al. 2001][taylor], who quote Sand-Jensen 1988 for *Ulva*). No light curve of a reef turf could be opened (Carpenter 1985 would have some).
+- **Cyanobacteria:** photosynthesis of *Phormidium corallyticum*, from sick corals, is full from 28 µmol/m²/s ([Richardson & Kuta 2003][rich]). *Lyngbya majuscula* grew fastest at 20 and 45, and little at 110 and more ([Franco et al.][franco]). The model has no such harm from strong light.
+- **Diatoms:** nothing was looked for.
 
 ## Hair algae
 
@@ -122,8 +128,12 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 - Read in December 2026 for the crusts: [Briggs & Carpenter 2019][briggs], Sci. Rep. 9; [Johnson & Carpenter 2018][john]; [Comeau et al. 2013][com], PLoS ONE
 - Abstract: [Nguyen et al. 2020][nguy], J. Appl. Phycol. 32, 2583–2597; Schaffelke & Klumpp 1998b, [Mar. Ecol. Prog. Ser. 170, 95–105](https://int-res.com/abstracts/meps/v170/p95-105); [Kendrick & Walker 1995][kw], J. Exp. Mar. Biol. Ecol. 192, 273–288; [Boller & Carrington 2006][bol], J. Exp. Biol. 209, 1894–1903
 - Tables or text read by a page reader in December 2026: [*Ulva* in bays][teich], [Hawaiian bloom algae][hawaii], [algal turf scrubbers][adey]. Not opened: Atkinson & Smith 1983, Limnol. Oceanogr. 28, 568–574
+- Tables or text read by a page reader in December 2026, for the light of turf and cyanobacteria: [Taylor et al. 2001][taylor], Bot. Mar.; [Richardson & Kuta 2003][rich], FEMS Microbiol. Ecol. 43, 287–298; [Franco et al.][franco], Publiscience 4(1). Not opened: Carpenter 1985, Limnol. Oceanogr. 30, 784–793
 - Not reread: [Ito 2023][ito], Kagoshima University
 
+[taylor]: https://biomar.fciencias.unam.mx/Sobretiros/informacion2019/1LITERATURANUTRIENTESBAJOANALISIS/1CARPETASSINDATOS-130/Blooms-13/2001.%20Taylor%20etal.%20Preliminary%E2%80%A6algae%20culture%E2%80%A6%20nutrients%20etc.%20Bot.%20Mar.%202001.pdf
+[rich]: https://academic.oup.com/femsec/article/43/3/287/479598
+[franco]: https://publiscience.org/wp-content/uploads/2021/08/Effect-of-different-irradiance-levels-on-the-growth-of-Lyngbya-majuscula.pdf
 [chis00]: https://biomar.fciencias.unam.mx/Sobretiros/Informacion%20algas/Algas/alfabetico/c/Calcification%20by%20crustose%20coralline.......Limn.%20_%20Ocean.%202000.pdf
 [chis03]: https://doi.org/10.4319/lo.2003.48.4.1376
 [sk]: https://marineagronomy.org/sites/default/files/Schaffelke%20Sargassum%20growth.pdf

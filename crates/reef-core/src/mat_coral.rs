@@ -609,7 +609,7 @@ const RICORDEA: Traits = Traits {
 };
 
 const fn mg_c_g(per_g: f32, g_per_cm2: f32) -> f32 {
-    per_g * g_per_cm2 * 1.0e-3 / 12.0 * 1.0e4
+    per_g * g_per_cm2 * 1.0e-3 / molar_mass::C * 1.0e4
 }
 
 /// *Sarcophyton glaucum*, the toadstool; sources at the top of this file.

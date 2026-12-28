@@ -6,7 +6,8 @@
 pub const SECONDS_PER_HOUR: f32 = 3600.0;
 pub const SECONDS_PER_DAY: f32 = 86_400.0;
 pub const HOURS_PER_DAY: f32 = 24.0;
-pub const DAYS_PER_YEAR: f32 = 365.0;
+/// The Julian year, to which rates per year are taken to refer.
+pub const DAYS_PER_YEAR: f32 = 365.25;
 /// Litres per hour in one cubic metre per second.
 pub const LPH_PER_M3_S: f32 = 3_600_000.0;
 /// Litres in a cubic metre, which is also grams in a kilogram and millimetres in a metre.

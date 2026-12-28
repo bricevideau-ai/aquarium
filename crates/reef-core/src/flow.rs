@@ -8,6 +8,7 @@
 //!    and sand-bed dynamic pressure gradients `P_bed(x, z)`.
 
 use rayon::prelude::*;
+use reef_kernels::granular::log_law_drag;
 use reef_kernels::lbm::{feq, lbm_init_cell, lbm_step_cell, LbmParams, CS2, MIN_TAU, Q};
 use reef_kernels::scalar::{FaceFluxes, MIN_FLUID_FRAC};
 use reef_kernels::seawater::DENSITY;
@@ -50,9 +51,10 @@ const DBL_FACTOR: f32 = 1.6;
 const SCHMIDT: f32 = 500.0;
 /// Thinnest and thickest diffusive boundary layer (m).
 const DBL_LIMITS_M: [f32; 2] = [5.0e-5, 3.0e-3];
-/// Friction coefficient of the water over rock and glass, and over the sand.
+/// Friction coefficient of the water over glass and rock, for the speed 1 to 2 cm from them. With the
+/// viscous stress added, it stays within 30% of the law of the wall for a smooth surface from 1 to
+/// 20 cm/s (see the tests). Sand has the drag of its grains instead (`granular::log_law_drag`).
 const FRICTION: f32 = 0.0035;
-const SAND_FRICTION: f32 = 0.004;
 /// Columns whose sand is open to the water by no more than this count as covered by rock.
 pub(crate) const OPEN_SAND_FRAC: f32 = 0.05;
 /// Yoshizawa constant relating Smagorinsky eddy viscosity to sub-grid TKE.
@@ -1345,6 +1347,7 @@ pub fn solve_flow(
     let mut bed_open = vec![false; n_cols];
     let mut surface_agitation_ms = vec![0.0_f32; n_cols];
     let mut open_bed_p = Vec::with_capacity(n_cols);
+    let grain_m = baked.field.bed.grain_diameter_mm * 1e-3;
 
     for cz in 0..bnz {
         for cx in 0..bnx {
@@ -1353,6 +1356,9 @@ pub fn solve_flow(
             let ys = baked.sand_height_2d[col] + shape.sand_shift(c[0], c[1], dx);
             let iy_bed =
                 (((ys - dims.origin[1]) / dx).ceil() as isize).clamp(0, ny as isize - 1) as usize;
+
+            // The water is read in the first cell whose floor is on or above the sand
+            let above_bed = dims.origin[1] + (iy_bed as f32 + 0.5) * dx - ys;
 
             let mut p_acc = 0.0_f32;
             let mut u_bed_acc = 0.0_f32;
@@ -1386,8 +1392,7 @@ pub fn solve_flow(
                 let u_mean = u_bed_acc / p_cnt as f32;
                 bed_pressure_pa[col] = p_mean;
                 bed_open[col] = true;
-                bed_shear_pa[col] =
-                    DENSITY * (SAND_FRICTION * u_mean * u_mean + SEAWATER_NU * u_mean / (0.5 * dx));
+                bed_shear_pa[col] = DENSITY * log_law_drag(above_bed, grain_m) * u_mean * u_mean;
                 open_bed_p.push(p_mean);
             }
             if surf_cnt > 0 {
@@ -1625,6 +1630,31 @@ pub fn live_flow_setup(
 #[cfg(test)]
 mod live_tests {
     use super::*;
+
+    /// Speed over friction speed at `y_plus` from a smooth wall: Reichardt's curve, which is `y+` at the
+    /// wall and the usual `ln(y+) / 0.41 + 5.1` away from it.
+    fn smooth_wall(y_plus: f32) -> f32 {
+        (1.0 + 0.41 * y_plus).ln() / 0.41
+            + 7.3 * (1.0 - (-y_plus / 11.0).exp() - y_plus / 11.0 * (-y_plus / 3.0).exp())
+    }
+
+    #[test]
+    fn drag_on_glass_follows_the_law_of_the_wall() {
+        let dx = 0.01;
+        for u in [0.01_f32, 0.02, 0.05, 0.1, 0.2] {
+            let model = FRICTION + SEAWATER_NU / (u * dx);
+            let mut u_star = 0.05 * u;
+            for _ in 0..100 {
+                let y_plus = u_star * LEAST_RESOLVED_CELLS * dx / SEAWATER_NU;
+                u_star = 0.5 * (u_star + u / smooth_wall(y_plus));
+            }
+            let law = (u_star / u).powi(2);
+            assert!(
+                (model / law - 1.0).abs() < 0.3,
+                "{u} m/s: {model}, law {law}"
+            );
+        }
+    }
 
     #[test]
     fn live_setup_keeps_lattice_velocity_scale() {
