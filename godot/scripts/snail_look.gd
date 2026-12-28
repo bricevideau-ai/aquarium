@@ -9,6 +9,7 @@ const SHELL := [
 	{"nacreous_interior": false, "apex_wear": 0.35, "fouling_strength": 0.35, "gloss": 0.6, "white_lip": 0.9},
 	{"nacreous_interior": false, "apex_wear": 0.2, "fouling_strength": 0.05, "gloss": 0.9},
 	{"nacreous_interior": false, "apex_wear": 0.8, "fouling_strength": 1.0, "least_fouling": 0.6, "gloss": 0.0},
+	{"nacreous_interior": true, "apex_wear": 0.15, "fouling_strength": 0.2, "gloss": 0.7},
 ]
 const BODY := [
 	{"rings_on_head": 1.0, "blotches": 0.5, "blotch_color": Color(0.10, 0.07, 0.10), "speckle_amount": 0.35, "pedal_waves": 1.0},
@@ -17,6 +18,7 @@ const BODY := [
 	{"blotches": 0.55, "blotch_color": Color(0.20, 0.15, 0.12), "speckle_color": Color(1.0, 0.98, 0.9), "speckle_amount": 1.0},
 	{"blotches": 0.30, "blotch_color": Color(0.45, 0.42, 0.38), "speckle_color": Color(0.20, 0.19, 0.18), "speckle_amount": 1.0},
 	{},
+	{"blotches": 0.35, "blotch_color": Color(0.22, 0.16, 0.10), "speckle_amount": 0.3},
 ]
 const HERMIT_CRAB := 5
 

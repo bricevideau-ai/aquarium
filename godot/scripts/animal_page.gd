@@ -22,6 +22,7 @@ const NOTES: Dictionary = {
 	"--stomatella": "Under the rock by day",
 	"--columbella": "Rock and glass, breeds fast",
 	"--nassarius": "Buried until it smells food",
+	"--collonista": "Tiny, under the rock by day",
 }
 
 var _stock: TankStock

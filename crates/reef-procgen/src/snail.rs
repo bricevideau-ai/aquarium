@@ -5,7 +5,8 @@
 use crate::hermit::hermit_crab;
 use crate::proc_mesh::*;
 use crate::shell::{
-    cerith, columbella, ear_shell, grow_shell, nassarius, stomatella, trochus, ShellSpecies,
+    cerith, collonista, columbella, ear_shell, grow_shell, nassarius, stomatella, trochus,
+    ShellSpecies,
 };
 use crate::snail_body::{Anatomy, Seat};
 use std::f32::consts::{PI, TAU};
@@ -167,6 +168,40 @@ fn columbella_animal() -> (Anatomy, Posture) {
         lean: 1.46,
         mouth_facing: [0.10, -1.0, 0.1],
         clearance: 0.0010,
+        forward: 0.0004,
+    };
+    (body, posture)
+}
+
+/// *Collonista*: a pale short foot under a shell as wide as it is long, thin tentacles, and a chalky
+/// white lid.
+fn collonista_animal() -> (Anatomy, Posture) {
+    let body = Anatomy {
+        foot: [0.0042, 0.0025, 0.0007],
+        foot_widest: 0.32,
+        tail: 1.1,
+        foot_horns: 0.0,
+        tail_cirri: 0.0,
+        head: [0.0, 0.0010, 0.0023],
+        head_radius: 0.00042,
+        snout: [0.0008, 0.00040, 0.00040],
+        mouth_disc: 0.0005,
+        tentacle_length: 0.0020,
+        tentacle_radius: 0.00009,
+        eye_stalk: 0.0003,
+        stalked_eyes: true,
+        epipodial: 3,
+        siphon: [0.0, 0.0],
+        operculum_radius: 0.0008,
+        skin: [0.36, 0.33, 0.24],
+        skin_side: [0.46, 0.42, 0.32],
+        sole: [0.60, 0.55, 0.45],
+        operculum: [0.80, 0.78, 0.72],
+    };
+    let posture = Posture {
+        lean: 0.75,
+        mouth_facing: [0.3, -1.0, 0.4],
+        clearance: 0.0003,
         forward: 0.0004,
     };
     (body, posture)
@@ -595,6 +630,10 @@ pub fn nassarius_snail() -> SnailModel {
     build_snail(nassarius(), nassarius_animal())
 }
 
+pub fn collonista_snail() -> SnailModel {
+    build_snail(collonista(), collonista_animal())
+}
+
 /// The ear shell lies flat on the front half of the animal.
 pub fn stomatella_snail() -> SnailModel {
     let (species, body) = (stomatella(), stomatella_body());
@@ -616,13 +655,14 @@ pub fn stomatella_snail() -> SnailModel {
 }
 
 /// All species, in the order of `reef_core::SnailSpecies::ALL`.
-pub const SNAILS: [fn() -> SnailModel; 6] = [
+pub const SNAILS: [fn() -> SnailModel; 7] = [
     trochus_snail,
     cerith_snail,
     stomatella_snail,
     columbella_snail,
     nassarius_snail,
     hermit_crab,
+    collonista_snail,
 ];
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ use reef_procgen::proc_mesh::{add, cross, dot, length, normalize, scale3, sub};
 const LINKS: usize = 9;
 const MIDDLE: usize = LINKS / 2;
 /// Rows of the texture: the most snails of one kind.
-const ROWS: usize = reef_core::snail_life::MAX_SNAILS;
+const ROWS: usize = reef_core::snail_life::MAX_TINY_SNAILS;
 /// A body is laid afresh every so many frames, and eases into its new shape.
 const EVERY: u32 = 3;
 const EASE: f32 = 0.35;

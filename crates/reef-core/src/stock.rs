@@ -7,7 +7,7 @@ use crate::ecology::SnailSpecies;
 use crate::fish::FishSpecies;
 use crate::mat_coral::MatSpecies;
 use crate::shrimp::ShrimpSpecies;
-use crate::snail_life::MAX_SNAILS;
+use crate::snail_life::{MAX_SNAILS, MAX_TINY_SNAILS};
 use crate::world::ReefWorld;
 
 /// An animal or coral, and the part of the model that runs it.
@@ -38,7 +38,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 43] = [
+pub const STOCK: [Entry; 44] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -86,6 +86,14 @@ pub const STOCK: [Entry; 43] = [
         label: "Hermit crabs",
         tip: "Small crabs that live in empty snail shells. They pluck hair algae and turf from rock\nand sand, and come for leftovers and dead animals.",
         most: MAX_SNAILS,
+    },
+    Entry {
+        kind: Kind::Snail(SnailSpecies::Collonista),
+        arg: "collonista",
+        help: "*Collonista*, tiny snails that come with live rock and multiply",
+        label: "Collonista",
+        tip: "Round snails of up to 6 mm that ride in on live rock. They hide by day, eat the films\non rock and glass at night, and multiply on their own.",
+        most: MAX_TINY_SNAILS,
     },
     Entry {
         kind: Kind::Urchin,
