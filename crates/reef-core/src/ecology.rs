@@ -983,7 +983,7 @@ impl EcologyState {
 
     /// Give the food of this step. What the fishes leave of it goes to everything else: call it before
     /// they feed, and [`Self::step`] after.
-    pub(crate) fn feed(
+    pub fn feed(
         &mut self,
         baked: &BakedAquascape,
         flow: &FlowFieldCache,
