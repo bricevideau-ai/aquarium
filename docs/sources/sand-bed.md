@@ -14,7 +14,7 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 | Permeability of clean sand | Kozeny-Carman with 0.6 × the grain size | 3.75e-10 m² at 0.829 mm (ours 3.0e-10) and 1.37e-11 at 0.221 mm (ours 2.1e-11), [Rasheed et al. 2004][rash] | fitted to these two. The same paper has a third sand of 0.838 mm at 1.22e-10, **three times tighter than ours** |
 | Permeability of a live bed | 5% of clean sand | Fed sand columns clogged up to 1000-fold (Taylor & Jaffé 1990, shown by [Brovelli et al.][brov]) | **fitted**, so that the plenum keeps Jaubert's 0.5 to 1.5 mg/L oxygen with the default pumps. It decides how much water crosses the bed, and nobody has measured it in an aquarium |
 | Smearing of solutes by the flow | 1.86 grain diameters along it, 0.084 across | Péclet numbers 0.538 and 11.9 ([Jacques & Vermeulen 1957][jacq], table 8) | measured |
-| Turbulence reaching into the bed | 5e-4 Re\* Pe_K^1.2 times molecular diffusion, above a threshold of 2000 | [O'Connor & Harvey 2008][oconn] | published fit; the paper's summary does not show the equation, so its numbers should be checked |
+| Turbulence reaching into the bed | 5e-4 Re\* Pe_K^1.2 times molecular diffusion, above a threshold of 2000 | [O'Connor & Harvey 2008][oconn] | published fit, numbers checked in [a paper that quotes it][voer]. It is meant for a roughness of about three grain diameters; we use one (**assumed**), which gives less mixing. That paper, too, measured less than the fit gives |
 | Depth it fades over | 1.8 cm | exponential, 55 per m ([Chandler et al. 2016][chan]) | the summary confirms the exponential shape, not the 55 |
 | Mixing of porewater by small animals and snails | 3.2e-9 and 4.5e-9 m²/s at the surface | – | assumed, of a usual size |
 | Water that worms pump through their burrows | 130 L/m² a day for a full stock, fading over 5 cm | 131 L/m² a day on average below the tide and 204 between the tides in the Eastern Scheldt, very uneven ([Biogeosciences 17, 1701][scheldt]). Tracer reached 10 cm within 3 days in Baltic sand ([Powilleit & Forster 2018][powi]) | measured in fine sand and mud; that a full stock pumps this much and the 5 cm are **assumed** |
@@ -45,7 +45,7 @@ What a rock fills within the bed holds no sand, water, waste or bacteria. A rock
 | Slope at which it fails, slope after | 38°, 34° | Peak friction of calcareous sand 35 to 42° (Wei et al.); dry sand rests at about 34° | 4° gap assumed |
 | Stress that starts to move a grain | Soulsby & Whitehouse curve: 2.8 Pa coarse, 0.21 Pa lone fines | [Apsley's lecture notes][apsl] | published fit |
 | Transport by the flow | Wilcock & Crowe surface-based model for mixed sizes | [Wilcock & Crowe 2003][wc] | published fit, made for river gravel. A test compares it with [Wong & Parker 2006][wp] |
-| Drag of the flow on the bed | log law, roughness 2.5 grain diameters | Nikuradse | usual value |
+| Drag of the flow on the bed, for moving grains and for the mixing above | log law, roughness 2.5 grain diameters | Nikuradse | usual value |
 | Creep of gentle slopes | flux = K ∇h / (1 − (∇h/S)²) | [Roering et al. 1999][roer], made for hillslopes | form published; **K set equal to the mixing by animals is assumed** |
 | Mixed top layer | 7 mm, two coarse grains | Hirano's active layer, limits in [Blom & Parker 2004][blom] | assumed |
 | Fines sinking when the sand is stirred | mixing rate divided by the grain size; stops where fines fill 35% | – | assumed |
@@ -77,6 +77,7 @@ Animals that dig in other ways (worms that carry fines up, as in [Rhoads & Stanl
 [jaub]: http://www.jaubert-microcean.com/BEST_MICROCEAN_fr/MICROCEAN_files/Proceedings%20CHS%202007.pdf
 [toon]: https://reefs.com/?p=209014
 [rash]: https://doi.org/10.1016/j.ecss.2003.08.013
+[voer]: https://pmc.ncbi.nlm.nih.gov/articles/PMC4999055/
 [brov]: https://infoscience.epfl.ch/record/128616/files/CloggingEMS.pdf
 [jacq]: https://www.osti.gov/servlets/purl/4336744
 [oconn]: https://pubs.usgs.gov/publication/70032307

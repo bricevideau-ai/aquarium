@@ -28,7 +28,7 @@
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM};
 use reef_kernels::granular::RHO_GRAIN;
 use reef_kernels::sdf_math::hash_u32;
-use reef_kernels::units::{molar_mass, SECONDS_PER_DAY};
+use reef_kernels::units::{molar_mass, DAYS_PER_YEAR, SECONDS_PER_DAY};
 use reef_kernels::{idx_2d, idx_sand, PatchMaterial};
 use reef_procgen::{BakedAquascape, JaubertBedConfig};
 use serde::{Deserialize, Serialize};
@@ -639,7 +639,7 @@ impl CucumberState {
         let nh3 = tank.chem.nh3_mg_l(cell, tank.temp_c[cell]);
         let resp = resp + c.soft.c * nh3_wasting(nh3, NH3_LC50_INVERTEBRATE, STARVED, days);
         let l = length_cm(c.fresh_g());
-        let longer = GROWTH_PER_YEAR / 365.25 * (MAX_LENGTH_CM - l).max(0.0) * days;
+        let longer = GROWTH_PER_YEAR / DAYS_PER_YEAR * (MAX_LENGTH_CM - l).max(0.0) * days;
         // One that has shrunk may fill out again quickly
         let regain = if c.condition() < 1.0 { 5.0 } else { 1.0 };
         let growth = (soft_c_mol(l + regain * longer) - c.soft.c).max(0.0);

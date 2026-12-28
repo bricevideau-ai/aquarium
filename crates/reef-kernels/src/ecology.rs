@@ -104,6 +104,7 @@ const DBL_HALF_M: f32 = 0.0020;
 mod diatoms {
     pub const GROWTH_PER_DAY: f32 = 1.25;
     pub const LEAST_LIGHT: f32 = 4.0;
+    /// For growth and for photosynthesis.
     pub const HALF_LIGHT: f32 = 28.0;
     /// `umol/L`.
     pub const HALF_SILICATE: f32 = 4.5;
@@ -122,12 +123,13 @@ mod diatoms {
     pub const MOST_WASHED_OFF: f32 = 0.18;
     /// Photosynthesis and respiration at full cover (`mol O2/m^2/day`).
     pub const PHOTOSYNTHESIS: f32 = 0.14;
-    pub const HALF_LIGHT_O2: f32 = 28.0;
     pub const RESPIRATION: f32 = 0.028;
 }
 mod turf {
     pub const GROWTH_PER_DAY: f32 = 0.46;
     pub const LEAST_LIGHT: f32 = 12.0;
+    /// For growth and for photosynthesis, which feeds it. Small green algae grow best at 18 to 175
+    /// (Taylor et al. 2001).
     pub const HALF_LIGHT: f32 = 70.0;
     /// Growth in light without red, and what red light adds.
     pub const WITHOUT_RED: f32 = 0.78;
@@ -142,12 +144,13 @@ mod turf {
     pub const LOSS_STARVED: f32 = 0.020;
     /// Photosynthesis and respiration at full cover (`mol O2/m^2/day`).
     pub const PHOTOSYNTHESIS: f32 = 0.26;
-    pub const HALF_LIGHT_O2: f32 = 65.0;
     pub const RESPIRATION: f32 = 0.042;
 }
 mod cyano {
     pub const GROWTH_PER_DAY: f32 = 0.52;
     pub const LEAST_LIGHT: f32 = 3.0;
+    /// For growth and for photosynthesis, which feeds it. *Phormidium* from corals makes the most from 28
+    /// up (Richardson & Kuta 2003), and *Lyngbya* grows best at 20 to 45.
     pub const HALF_LIGHT: f32 = 18.0;
     /// Shear that halves growth.
     pub const HALF_SHEAR_PA: f32 = 0.0032;
@@ -168,7 +171,6 @@ mod cyano {
     pub const LOSS_PEELED: f32 = 0.45;
     /// Photosynthesis and respiration at full cover (`mol O2/m^2/day`).
     pub const PHOTOSYNTHESIS: f32 = 0.18;
-    pub const HALF_LIGHT_O2: f32 = 22.0;
     pub const RESPIRATION: f32 = 0.035;
 }
 
@@ -276,17 +278,12 @@ pub fn eval_patch_algae_rates(
     let net_o2 = |fastest: f32, half: f32, burnt: f32| fastest * monod(inst_par, half) - burnt;
     let p_diat = net_o2(
         diatoms::PHOTOSYNTHESIS,
-        diatoms::HALF_LIGHT_O2,
+        diatoms::HALF_LIGHT,
         diatoms::RESPIRATION,
     ) * f_temp
         * f_dbl;
-    let p_turf =
-        net_o2(turf::PHOTOSYNTHESIS, turf::HALF_LIGHT_O2, turf::RESPIRATION) * f_temp * f_dbl;
-    let p_cyano = net_o2(
-        cyano::PHOTOSYNTHESIS,
-        cyano::HALF_LIGHT_O2,
-        cyano::RESPIRATION,
-    ) * f_temp;
+    let p_turf = net_o2(turf::PHOTOSYNTHESIS, turf::HALF_LIGHT, turf::RESPIRATION) * f_temp * f_dbl;
+    let p_cyano = net_o2(cyano::PHOTOSYNTHESIS, cyano::HALF_LIGHT, cyano::RESPIRATION) * f_temp;
 
     PatchAlgaeRates {
         growth_per_day: [g_diat, g_turf, g_cyano],
