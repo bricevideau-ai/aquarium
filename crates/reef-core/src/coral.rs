@@ -1013,7 +1013,12 @@ impl Branch {
     }
 
     pub fn length_m(&self) -> f32 {
-        self.nodes
+        self.length_from(0)
+    }
+
+    /// Length from point `at` to the tip.
+    pub(crate) fn length_from(&self, at: usize) -> f32 {
+        self.nodes[at..]
             .windows(2)
             .map(|w| dist(w[0].pos, w[1].pos))
             .sum()
@@ -2385,6 +2390,9 @@ impl CoralState {
     }
 }
 
+/// Rounds in which an old colony of *Acropora* fills up with branchlets.
+const FILL_ROUNDS: usize = 4;
+
 /// Let the last of the colonies, a bare stub, grow to `size` by the same rules as in the tank.
 fn grow_up(all: &mut [Colony], size: Size, baked: &BakedAquascape) {
     let last = all.len() - 1;
@@ -2425,16 +2433,33 @@ fn grow_up(all: &mut [Colony], size: Size, baked: &BakedAquascape) {
             if let Some(habit) = &t.habit {
                 coral_axial::plant(all, last, habit);
             }
-            for _ in 0..2000 {
-                let b = &all[last].branches;
-                if done(&all[last]) || !b.iter().any(|b| b.growing) {
-                    break;
+            type Done<'a> = &'a dyn Fn(&Colony) -> bool;
+            let lengthen = |all: &mut [Colony], done: Done, within: Option<[f32; 2]>| {
+                for _ in 0..2000 {
+                    let b = &all[last].branches;
+                    if done(&all[last]) || !b.iter().any(|b| b.growing) {
+                        break;
+                    }
+                    // A fifth of a millimetre at a time on every tip, thickening the rest in proportion
+                    let tips = b.iter().filter(|b| b.growing).count() as f32;
+                    let volume = tips * 0.0002 * PI * t.tip_r * t.tip_r / t.tip_share;
+                    let (dt, most) = (0.0002 / t.tip_max, size.most_nodes);
+                    grow(all, last, volume, dt, most, baked);
+                    if let Some(shape) = within {
+                        coral_axial::stay_within(&mut all[last], shape);
+                    }
                 }
-                // A fifth of a millimetre at a time on every tip, thickening the rest in proportion
-                let tips = b.iter().filter(|b| b.growing).count() as f32;
-                let volume = tips * 0.0002 * PI * t.tip_r * t.tip_r / t.tip_share;
-                let (dt, most) = (0.0002 / t.tip_max, size.most_nodes);
-                grow(all, last, volume, dt, most, baked);
+            };
+            lengthen(all, &done, None);
+            if let (Some(habit), false) = (&t.habit, young) {
+                let shape = all[last].size_m();
+                for _ in 0..FILL_ROUNDS {
+                    let beyond = beyond(&all[last].branches);
+                    if coral_axial::fill_in(all, last, habit, &beyond, baked) == 0 {
+                        break;
+                    }
+                    lengthen(all, &|_| false, Some(shape));
+                }
             }
         }
     }
@@ -2640,28 +2665,26 @@ fn grow(
     if moved.is_empty() {
         return;
     }
-    // Of the others only: this one grows meanwhile
-    let everywhere = || Bounds([f32::MIN; 3], [f32::MAX; 3]);
-    let boxes: Vec<Bounds> = (colonies.iter().enumerate())
-        .map(|(j, c)| if j == k { everywhere() } else { Bounds::of(c) })
-        .collect();
+    let boxes = boxes_beside(colonies, k);
     for i in moved {
         match &t.habit {
-            Some(habit) => coral_axial::advance_tip(colonies, k, i, habit, most_nodes, baked),
+            Some(habit) => {
+                coral_axial::advance_tip(colonies, k, i, habit, most_nodes, &boxes, baked)
+            }
             None => advance_tip(colonies, k, i, most_nodes, &boxes, baked),
         }
     }
 }
 
 /// What a tip may run into: place and radius, with the room it leaves around another colony (m).
-type Thing = ([f32; 3], f32);
+pub(crate) type Thing = ([f32; 3], f32);
 
 /// How far ahead a tip looks (m).
 const LOOK_M: f32 = 0.03;
 
 /// Points of the colonies that a tip of colony `k` at `at` may run into. Nodes
 /// that `skip` (by branch) names are not in the way.
-fn things_near(
+pub(crate) fn things_near(
     colonies: &[Colony],
     k: usize,
     skip: impl Fn(usize) -> bool,
@@ -2686,8 +2709,16 @@ fn things_near(
     out
 }
 
+/// Boxes around the colonies. That of `k` has no end, as it grows meanwhile.
+pub(crate) fn boxes_beside(colonies: &[Colony], k: usize) -> Vec<Bounds> {
+    let everywhere = || Bounds([f32::MIN; 3], [f32::MAX; 3]);
+    (colonies.iter().enumerate())
+        .map(|(j, c)| if j == k { everywhere() } else { Bounds::of(c) })
+        .collect()
+}
+
 /// Box around the points of a colony.
-struct Bounds([f32; 3], [f32; 3]);
+pub(crate) struct Bounds([f32; 3], [f32; 3]);
 
 impl Bounds {
     fn of(c: &Colony) -> Self {
@@ -2726,7 +2757,13 @@ pub(crate) fn free_way(
 }
 
 /// [`free_way`] among the things that are `near`.
-fn free_among(near: &[Thing], at: [f32; 3], dir: [f32; 3], r: f32, baked: &BakedAquascape) -> f32 {
+pub(crate) fn free_among(
+    near: &[Thing],
+    at: [f32; 3],
+    dir: [f32; 3],
+    r: f32,
+    baked: &BakedAquascape,
+) -> f32 {
     let mut gap = f32::MAX;
     for (pos, thick) in near {
         let d = [pos[0] - at[0], pos[1] - at[1], pos[2] - at[2]];

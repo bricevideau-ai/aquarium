@@ -12,7 +12,9 @@
 use reef_procgen::BakedAquascape;
 use std::f32::consts::{PI, TAU};
 
-use crate::coral::{free_way, lerp, young_branch, Branch, Colony, Node};
+use crate::coral::{
+    boxes_beside, free_among, lerp, things_near, young_branch, Bounds, Branch, Colony, Node,
+};
 use crate::vec3::{cross, dist, dot, normalize, sub};
 
 /// The way a species grows.
@@ -54,6 +56,10 @@ const BEHIND: usize = 3;
 const UNDER_M: f32 = 0.004;
 /// Branches turn away from others nearer than this (m).
 const SHY_M: f32 = 0.013;
+
+/// Buds keep coming on this much of the outer end of a branch (m, by eye: below it an old colony is bare
+/// stems).
+const FILLS_M: f32 = 0.05;
 
 fn is_limb(b: &Branch) -> bool {
     b.fork_at == NEVER
@@ -149,6 +155,7 @@ pub(crate) fn advance_tip(
     i: usize,
     h: &Habit,
     most_nodes: usize,
+    boxes: &[Bounds],
     baked: &BakedAquascape,
 ) {
     let noise: [f32; 3] = std::array::from_fn(|_| colonies[k].random() - 0.5);
@@ -225,7 +232,8 @@ pub(crate) fn advance_tip(
     } else {
         t.gap_m
     };
-    if full || ended || free_way(colonies, k, |j| kin[j], tip.pos, dir, tip.radius, baked) < gap {
+    let near = things_near(colonies, k, |j| kin[j], tip.pos, boxes);
+    if full || ended || free_among(&near, tip.pos, dir, tip.radius, baked) < gap {
         colonies[k].branches[i].growing = false;
         return;
     }
@@ -239,7 +247,8 @@ pub(crate) fn advance_tip(
         };
         for &(every, to_limb) in buds {
             if colonies[k].random() < t.step_m / every {
-                bud(colonies, k, i, to_limb, h, baked);
+                let at = behind(&colonies[k].branches[i]);
+                bud(colonies, k, [i, at], to_limb, h, boxes, baked);
             }
         }
     }
@@ -251,23 +260,75 @@ pub(crate) fn advance_tip(
     });
 }
 
-/// A new branch a little behind the tip of branch `i`, on the side with room and in the way that
-/// its kind likes, if there is any.
-fn bud(colonies: &mut [Colony], k: usize, i: usize, limb: bool, h: &Habit, baked: &BakedAquascape) {
+/// The point of a growing branch that a bud comes out of.
+fn behind(b: &Branch) -> usize {
+    b.nodes.len() - 1 - BEHIND
+}
+
+/// What years do to a colony that has reached its size: its limbs end, and branchlets bud from the outer
+/// part of every branch, where the light still comes, until there is no room for more. Gives the number
+/// of new ones, still to be grown.
+pub(crate) fn fill_in(
+    colonies: &mut [Colony],
+    k: usize,
+    h: &Habit,
+    beyond: &[f32],
+    baked: &BakedAquascape,
+) -> usize {
+    let before = colonies[k].branches.len();
+    let boxes = boxes_beside(colonies, k);
+    for b in &mut colonies[k].branches {
+        b.growing = false;
+    }
+    for (i, &end) in beyond.iter().enumerate().take(before) {
+        let points = colonies[k].branches[i].nodes.len();
+        for at in 1..points.saturating_sub(BEHIND) {
+            let way = end + colonies[k].branches[i].length_from(at);
+            if way < FILLS_M {
+                bud(colonies, k, [i, at], false, h, &boxes, baked);
+            }
+        }
+    }
+    colonies[k].branches.len() - before
+}
+
+/// Stop the branches of an old colony that reach out of its shape, half an ellipsoid of this height and
+/// width (m) over its foot.
+pub(crate) fn stay_within(c: &mut Colony, [high, wide]: [f32; 2]) {
+    let foot = c.anchor;
+    for b in c.branches.iter_mut().filter(|b| b.growing) {
+        let d = sub(b.tip().pos, foot);
+        let out = (d[0].hypot(d[2]) / (0.5 * wide)).powi(2) + (d[1] / high).powi(2);
+        b.growing = out < 1.0;
+    }
+}
+
+/// A new branch at point `at` of branch `i`, on the side with room and in the way that its kind likes,
+/// if there is any.
+fn bud(
+    colonies: &mut [Colony],
+    k: usize,
+    [i, at]: [usize; 2],
+    limb: bool,
+    h: &Habit,
+    boxes: &[Bounds],
+    baked: &BakedAquascape,
+) {
     let start = colonies[k].random() * PI;
     let c = &colonies[k];
     let t = c.traits();
     let b = &c.branches[i];
-    let from = b.nodes[b.nodes.len() - 1 - BEHIND];
+    let from = b.nodes[at];
     let wish = if limb {
         outwards(h, c, from.pos, b.dir)
     } else {
         [0.0, 1.0, 0.0]
     };
+    let near = things_near(colonies, k, |j| j == i, from.pos, boxes);
     let best = (0..10)
         .map(|n| leaning(b.dir, h.bud_angle, start + n as f32 * TAU / 10.0))
         .map(|w| {
-            let room = free_way(colonies, k, |j| j == i, from.pos, w, t.tip_r, baked);
+            let room = free_among(&near, from.pos, w, t.tip_r, baked);
             (room, room.min(0.012) + 0.010 * dot(w, wish), w)
         })
         .filter(|(room, ..)| *room > 2.0 * t.gap_m)

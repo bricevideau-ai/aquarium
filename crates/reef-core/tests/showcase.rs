@@ -1,6 +1,6 @@
 //! Tanks laid out after real ones: every coral takes, as large as asked, and the water stays put.
 
-use reef_core::coral::Colony;
+use reef_core::coral::{Colony, StonySpecies};
 use reef_core::showcase::{Grown, SHOWCASES};
 use reef_core::{FlowSolveOptions, HeldWater, LightSolveOptions, ReefWorld, TankConfig};
 
@@ -49,7 +49,29 @@ fn every_coral_of_a_showcase_grows_to_its_size() {
         assert!(small.is_empty(), "{small:#?}");
         assert!(colonies.next().is_none());
         assert!(!world.mat_corals.heads.is_empty());
+        let (ours, published) = living_area(&world.corals.colonies);
+        let share = ours / published;
+        assert!((0.6..1.3).contains(&share), "{share} of the published area");
     }
+}
+
+/// Living area (cm^2) of the *Acropora* wider than 12 cm, and that of colonies as wide after Chandler et
+/// al. 2024 ("Acropora, other").
+fn living_area(colonies: &[Colony]) -> (f32, f32) {
+    let bushy = [StonySpecies::Tenuis, StonySpecies::Humilis];
+    let mut sum = (0.0, 0.0);
+    for c in colonies.iter().filter(|c| bushy.contains(&c.species)) {
+        let at: Vec<[f32; 3]> = c.nodes().map(|n| n.pos).collect();
+        let across = at
+            .iter()
+            .flat_map(|a| at.iter().map(|b| (a[0] - b[0]).hypot(a[2] - b[2])))
+            .fold(0.0, f32::max);
+        if across > 0.12 {
+            sum.0 += 1e4 * c.area_m2();
+            sum.1 += 0.837 * (100.0 * across).powf(2.459);
+        }
+    }
+    sum
 }
 
 #[test]

@@ -35,6 +35,7 @@ A branch of *Acropora* is led by one polyp, the axial one, at its tip. Side bran
 | *A. humilis*, tips | at most 25 mm a year; rim came to 19 | area grew a third as fast as that of *A. hyacinthus* in a nursery ([study][nurs]) | set by eye below the others |
 | Thickness of branches | staghorn 9, *A. tenuis* 5 to 6, table 6, *A. humilis* 12 mm | *A. humilis* 8 to 24 mm ([van der Meij & Visser 2011][humi]) | *A. humilis*: this species; the others by eye |
 | Shape | how steep the limbs are, how far apart buds sit, how long branchlets get | arborescent, corymbose, tabular and digitate (all sources) | **by eye** |
+| Colonies put in full-grown | branchlets bud from the outer 5 cm of every branch until no more fit, within the height and width the colony has reached | living area for a given width ([Chandler et al. 2024][chan]): ours have about 0.8 of it, and had 0.4 without this | the area is published, the 5 cm **by eye** |
 | Table | one layer: a limb stops when another passes over or under it | – | assumed |
 
 "Came to" is a colony of 3.5 cm in the default tank for 180 days, at 20 cm/s, 20 µmol/L nitrate and constant water.
@@ -65,6 +66,7 @@ The staghorn grew from 4.8 to 8.4 cm wide between days 30 and 120, the table fro
 
 ## Open doubts
 
+- Colonies that grow in the tank bud only behind their tips. When they are old they stay thinner than the published area for their width; only those put in full-grown fill up.
 - Respiration, above all, and lime in the dark. Any light curve for one of the four would help.
 - Not modelled: too much light, branches that fuse, breakage (how staghorns spread), spawning, stinging, waves shaping the colony, loss of tissue when alkalinity swings.
 
@@ -74,6 +76,7 @@ The staghorn grew from 4.8 to 8.4 cm wide between days 30 and 120, the table fro
 - Opened, but not the part with the measurements of the species: [Zool. J. Linn. Soc. 202, zlad062][brid]
 - Not opened: Stimson 1985
 
+[chan]: https://researchonline.jcu.edu.au/85059/1/Chandler%20et%20al.%202024%20Sci%20Rep.pdf
 [venn]: https://link.springer.com/10.1038/s41598-018-38168-0
 [kuri]: https://peerj.com/articles/5728/
 [ande]: https://link.springer.com/10.1038/s41598-017-03085-1
