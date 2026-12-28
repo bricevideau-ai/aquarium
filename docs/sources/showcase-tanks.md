@@ -20,7 +20,7 @@ Shown by [DaniReef, 19 April 2023][dani]. The numbers come from the article; pla
 | Sand | 2 cm of coral sand on the floor | a thin layer, for its looks | measured; depth by eye |
 | Rock | 26 pieces, and small stones under the corals in front | about 30 kg | shape by eye |
 | Coralline on the rock | 70 to 90 % from the first day | rocks purple all over | by eye |
-| Food | 2.5 g of dry food and 0.6 g of nori a day | many fishes, fed daily | **assumed**: with 1 g the fishes keep their weight, but *Caulastrea* gets thin (0.87 of its normal tissue after 14 days) |
+| Food | 0.6 g of dry food a day, no nori | many fishes, fed daily | **assumed**: about what the fishes need to keep their weight in the model; keepers often need no nori for their tangs |
 
 The model has no space for a bed that lies on the glass, so 3 mm of water stay under the sand.
 

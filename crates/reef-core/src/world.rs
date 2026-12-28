@@ -741,7 +741,42 @@ impl ReefWorld {
         self.sand_chem
             .settle_bacteria(&self.config.bed, self.bulk_chem.mean_bacteria(true), dt_s);
 
-        // 2a'. The macroalga asks for its carbon and nutrients, and shades what grows below it
+        // 2a'. The tank is fed. Fishes snap up the food before the corals, the skimmer or the sand get
+        //     to it; they grow and visit the cleaner shrimps
+        self.ecology.feed(
+            &self.baked,
+            &self.flow,
+            &self.config.light,
+            self.config.feeding,
+            hour,
+            self.sim_time_s / 86_400.0,
+            dt_s,
+        );
+        let light_now = self
+            .config
+            .light
+            .photoperiod
+            .mean_intensity(hour, dt_s / 3600.0);
+        if !self.fishes.fishes.is_empty() {
+            self.prepare_fishes();
+            self.fishes.step(
+                &mut Waters {
+                    flow: &self.flow,
+                    baked: &self.baked,
+                    chem: &self.bulk_chem,
+                    temp_c: &self.thermal.temp_c,
+                    light: &self.light,
+                    ecology: &mut self.ecology,
+                    macroalga: &mut self.macroalga,
+                    shrimps: &mut self.shrimps,
+                },
+                light_now,
+                dt_s,
+                &mut bulk_flux_mol,
+            );
+        }
+
+        // 2a''. The macroalga asks for its carbon and nutrients, and shades what grows below it
         self.macroalga.step(
             &self.flow,
             &self.light,
@@ -806,11 +841,6 @@ impl ReefWorld {
         );
 
         // 2c'. Corals feed, calcify and grow
-        let light_now = self
-            .config
-            .light
-            .photoperiod
-            .mean_intensity(hour, dt_s / 3600.0);
         let corals_were = (self.corals.revision, self.mat_corals.revision);
         let mut site = ReefSite {
             baked: &self.baked,
@@ -878,26 +908,6 @@ impl ReefWorld {
             dt_s,
             &mut bulk_flux_mol,
         );
-
-        // 2c''''. Fishes feed, grow and visit the cleaner shrimps
-        if !self.fishes.fishes.is_empty() {
-            self.prepare_fishes();
-            self.fishes.step(
-                &mut Waters {
-                    flow: &self.flow,
-                    baked: &self.baked,
-                    chem: &self.bulk_chem,
-                    temp_c: &self.thermal.temp_c,
-                    light: &self.light,
-                    ecology: &mut self.ecology,
-                    macroalga: &mut self.macroalga,
-                    shrimps: &mut self.shrimps,
-                },
-                light_now,
-                dt_s,
-                &mut bulk_flux_mol,
-            );
-        }
 
         // 2c'''''. Shrimps forage, hunt, molt and breed
         if !self.shrimps.shrimps.is_empty() || !self.shrimps.remains.is_empty() {
