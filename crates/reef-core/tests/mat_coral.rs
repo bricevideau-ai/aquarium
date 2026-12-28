@@ -599,3 +599,15 @@ fn a_leather_coral_stands_clear_shades_the_rock_and_is_saved() {
         assert_eq!(shade(&back), shade(&w));
     }
 }
+
+#[test]
+fn many_heads_can_die_at_once() {
+    let mut w = fast_world();
+    w.set_mat_coral(MatSpecies::Zoanthus, 1);
+    assert!(w.mat_corals.heads.len() > 2);
+    for h in &mut w.mat_corals.heads {
+        h.polyps = 1e-3;
+    }
+    live(&mut w, 1, 0.0);
+    assert!(w.mat_corals.heads.is_empty());
+}

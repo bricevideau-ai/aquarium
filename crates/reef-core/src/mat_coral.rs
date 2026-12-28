@@ -1877,7 +1877,7 @@ impl MatCoralState {
             self.died += 1;
             // The nutrients it asked for are still taken: its neighbours get them
             for r in &mut self.pending {
-                if r.head > k {
+                if r.head > k && r.head != usize::MAX {
                     r.head -= 1;
                 } else if r.head == k {
                     r.head = usize::MAX;
