@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use reef_core::ReefWorld;
 use reef_kernels::chem::SP_H2S;
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
+use reef_kernels::units::molar_mass;
 use reef_kernels::{idx_2d, idx_sand, PatchMaterial};
 
 use crate::flowvis::next_rand;
@@ -258,7 +259,7 @@ fn glass_pebbles(
         let ys = field.sand_height(x, z);
         let f = ((y - plenum_y) / (ys - plenum_y).max(1e-3)).clamp(0.0, 0.999);
         let k = 1 + (f * sd.n_sand_layers as f32) as usize;
-        let h2s_mg = h2s_s[idx_sand(ix, k, iz, snx, snz)] * 34.08;
+        let h2s_mg = h2s_s[idx_sand(ix, k, iz, snx, snz)] * molar_mass::H2S;
         ((h2s_mg - 0.50).max(0.0) / 2.2).clamp(0.0, 0.92)
     };
     // Pour a loose lattice of grains into the band against the glass, let them settle under

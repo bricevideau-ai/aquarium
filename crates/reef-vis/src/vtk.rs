@@ -6,6 +6,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 use reef_core::ReefWorld;
+use reef_kernels::units::molar_mass;
 use reef_kernels::{idx_2d, idx_sand, GridDims3D};
 
 use crate::registry::{build_field_registry, pack_vec3_masked, FieldDomain, FieldRegistry};
@@ -305,11 +306,11 @@ fn write_sand_vtu(path: &Path, world: &ReefWorld) -> io::Result<()> {
                 zone_cells.push(if k == 0 { 0.0 } else { 1.0 });
                 open_cells.push(world.baked.sand_open_fraction[col]);
                 pbed_cells.push(world.flow.bed_pressure_pa[col]);
-                o2_cells.push(o2_s[sidx] * 32.0);
+                o2_cells.push(o2_s[sidx] * molar_mass::O2);
                 ph_cells.push(world.sand_chem.ph[sidx]);
                 omega_cells.push(world.sand_chem.omega_arag[sidx]);
-                no3_cells.push(no3_s[sidx] * 62.004);
-                h2s_cells.push(h2s_s[sidx] * 34.08);
+                no3_cells.push(no3_s[sidx] * molar_mass::NO3);
+                h2s_cells.push(h2s_s[sidx] * molar_mass::H2S);
                 vp_cells.push(world.darcy.vp_mag[sidx]);
             }
         }

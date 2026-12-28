@@ -7,6 +7,7 @@ use godot::prelude::*;
 use reef_core::ReefWorld;
 use reef_kernels::chem::{SP_H2S, SP_NO3, SP_O2};
 use reef_kernels::idx_sand;
+use reef_kernels::units::molar_mass;
 
 use crate::paint::{colormap_viridis, cross3, normalize3};
 use crate::{sandvis, section, ReefController};
@@ -386,12 +387,12 @@ impl ReefController {
 /// 1e-9 m^2/s), or `(O2, H2S)` in mg/L for the natural look.
 fn sand_view_value(world: &ReefWorld, bed_mode: i32, sidx: usize) -> [f32; 2] {
     let sc = &world.sand_chem;
-    let o2_mg = || sc.species_slice(SP_O2)[sidx] * 32.0;
-    let h2s_mg = || sc.species_slice(SP_H2S)[sidx] * 34.08;
+    let o2_mg = || sc.species_slice(SP_O2)[sidx] * molar_mass::O2;
+    let h2s_mg = || sc.species_slice(SP_H2S)[sidx] * molar_mass::H2S;
     match bed_mode {
         1 => [o2_mg(), 0.0],
         2 => [sc.ph[sidx], 0.0],
-        3 => [sc.species_slice(SP_NO3)[sidx] * 62.004, 0.0],
+        3 => [sc.species_slice(SP_NO3)[sidx] * molar_mass::NO3, 0.0],
         4 => [h2s_mg(), 0.0],
         5 => [sc.bioturbation_diff[sidx] * 1e9, 0.0],
         _ => [o2_mg(), h2s_mg()],

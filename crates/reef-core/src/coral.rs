@@ -93,6 +93,7 @@ use reef_kernels::chem::{
     solve_carbonate_system, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
 };
 use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::units::{molar_mass, DAYS_PER_YEAR, SECONDS_PER_DAY, SECONDS_PER_HOUR};
 use reef_kernels::PatchMaterial;
 use reef_procgen::config::{RockArchetype, RockPiece};
 use reef_procgen::{bake_aquascape, AquascapeField, BakedAquascape};
@@ -118,7 +119,7 @@ use crate::surface_film::MUCUS_N;
 use crate::vec3::{add_scaled, cross, dist, dot, normalize, sub};
 
 /// `umol/cm^2/h` in `mol/m^2/s`.
-const UMOL_CM2_H: f32 = 1.0e-2 / 3600.0;
+const UMOL_CM2_H: f32 = 1.0e-2 / SECONDS_PER_HOUR;
 
 /// Bicarbonate half-saturation (`mol/m^3`): doubling 2 mM speeds calcification up by ~28%.
 const K_HCO3: f32 = 1.55;
@@ -135,7 +136,7 @@ const STARVED: f32 = 0.25;
 
 /// Water strained of particles (m^3 per m^2 of coral and s): 10 mL/cm^2/h, which gives the
 /// measured nitrogen intake at 7 ug/L of particulate nitrogen (assumed for reef water).
-const CLEARANCE: f32 = 0.10 / 3600.0;
+const CLEARANCE: f32 = 0.10 / SECONDS_PER_HOUR;
 /// Share of the food that is absorbed (assumed); the rest is dropped as waste.
 const ABSORBED: f64 = 0.70;
 /// Fastest uptake and half-saturation (`mol/m^3`) of ammonium, nitrate and phosphate. Assumed,
@@ -147,7 +148,7 @@ const UPTAKE: [(f32, f32); 3] = [
 ];
 
 /// Molar mass (`g/mol`).
-const CACO3_G: f32 = 100.09;
+const CACO3_G: f32 = molar_mass::CACO3;
 /// A tip keeps this much more from other colonies than from its own (m).
 const COLONY_GAP_M: f32 = 0.007;
 /// Thickness of the crust that grips the rock (m).
@@ -185,7 +186,7 @@ pub const MAX_COLONIES: usize = 4;
 pub(crate) const MAX_NODES: usize = 6000;
 pub(crate) const MAX_NODES_GROWN: usize = 40_000;
 /// Shade, reach and resting places are worked out again this often (s).
-const REFRESH_S: f32 = 86_400.0;
+const REFRESH_S: f32 = SECONDS_PER_DAY;
 /// Colonies are put in at least this far from each other and from a Sargassum (m).
 const SPACING_M: f32 = 0.10;
 
@@ -257,7 +258,7 @@ pub struct Traits {
     pub polyp_m: f32,
 }
 
-const M_YEAR: f32 = 1.0 / 365.0 / 86_400.0;
+const M_YEAR: f32 = 1.0 / DAYS_PER_YEAR / SECONDS_PER_DAY;
 
 /// *Stylophora pistillata*; sources at the top of this file.
 const STYLOPHORA: Traits = Traits {
@@ -1837,7 +1838,7 @@ impl CoralState {
                 / area.max(1e-9)
                 * CACO3_G
                 * 1e3
-                * 86_400.0
+                * SECONDS_PER_DAY
                 * 1e-4,
             condition: low(Colony::condition),
             symbionts: low(|c| c.symbionts),
@@ -1888,7 +1889,7 @@ impl CoralState {
             return;
         }
         let nb = tank.chem.bulk_dims.len();
-        let days = dt_s / 86_400.0;
+        let days = dt_s / SECONDS_PER_DAY;
         let water_m3 =
             tank.flow.bulk_fluid_frac.iter().sum::<f32>() * tank.chem.bulk_dims.dx.powi(3);
         let mut colonies = std::mem::take(&mut self.colonies);
@@ -2099,7 +2100,7 @@ impl CoralState {
         self.colonies = colonies;
         self.since_refresh_s += dt_s;
         if self.since_refresh_s >= REFRESH_S - 1.0 {
-            let days = self.since_refresh_s / 86_400.0;
+            let days = self.since_refresh_s / SECONDS_PER_DAY;
             self.refresh(tank.baked);
             let day = day_of(tank.photoperiod);
             for c in &mut self.colonies {

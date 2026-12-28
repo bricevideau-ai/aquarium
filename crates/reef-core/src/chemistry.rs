@@ -7,10 +7,22 @@ use reef_kernels::chem::{
     co2_equilibrium_mol_m3, co2_per_dic, h2s_gas_fraction, h2s_open_water_oxidation, nh3_fraction,
     o2_saturation_mol_m3, solve_carbonate_system, step_pore_reactions_substepped,
     PoreReactionParams, D_MOL, GUILD_AERO, GUILD_AOB, GUILD_DENIT, GUILD_NOB,
-    INDO_PACIFIC_BASELINE, N_GUILDS, N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_H2S, SP_MG, SP_NO2,
-    SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
+    INDO_PACIFIC_BASELINE, N_GUILDS, N_SPECIES, O2_PER_H2S, SP_CA, SP_DIC, SP_DOC, SP_H2S, SP_MG,
+    SP_NO2, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN, TA_PER_H2S_OXIDIZED,
 };
-use reef_kernels::scalar::{for_each_face, solve_sparse_m_matrix, MAX_OFFDIAG, MIN_FLUID_FRAC};
+use reef_kernels::scalar::{
+    for_each_face, solve_sparse_m_matrix, MAX_OFFDIAG, MIN_FLUID_FRAC, OPEN_WATER_FRAC,
+};
+use reef_kernels::seawater::TURBULENT_PRANDTL;
+use reef_kernels::units::{molar_mass, DKH_PER_MEQ_L, SECONDS_PER_DAY, SECONDS_PER_HOUR};
+use reef_kernels::{idx_2d, idx_3d, idx_sand, GridDims3D, PatchMaterial};
+use reef_procgen::{BakedAquascape, JaubertBedConfig};
+
+use crate::config::{HeldWater, TankConfig};
+use crate::flow::FlowFieldCache;
+use crate::percolation::{DarcyFlowCache, SandBedChemState};
+use crate::rockwork::Moves;
+use crate::thermal::fill_opened;
 
 /// Krylov iteration limit and relative residual tolerance for the implicit bulk solute transport.
 const IMPLICIT_MAX_SWEEPS: usize = 200;
@@ -25,14 +37,47 @@ const ROCK_NITRIFICATION: f32 = 5.5;
 const ROCK_NITRIFIERS: [f32; 2] = [0.5, 0.4];
 /// Effective porosity of the live-rock pore shells.
 const ROCK_POROSITY: f32 = 0.14;
-use reef_kernels::{idx_2d, idx_3d, idx_sand, GridDims3D, PatchMaterial};
-use reef_procgen::{BakedAquascape, JaubertBedConfig};
+/// Speed of the other reactions in rock relative to sand (assumed): breathing, denitrification, sulfate
+/// reduction and dissolution.
+const ROCK_BREATHING: f32 = 0.40;
+const ROCK_DENITRIFICATION: f32 = 0.45;
+const ROCK_SULFATE_REDUCTION: f32 = 0.20;
+const ROCK_DISSOLUTION: f32 = 0.25;
+/// Share of a mature population of decomposers and of denitrifiers on good live rock (assumed).
+const ROCK_DECOMPOSERS: f32 = 0.40;
+const ROCK_DENITRIFIERS: f32 = 0.10;
+/// Effective diffusivity in the pores of the rock (`m^2/s`).
+const ROCK_DIFFUSIVITY: f32 = 4.5e-10;
+/// Thinnest rock (m) that has pores to speak of, and the depths between which they are followed.
+const LEAST_ROCK_M: f32 = 0.005;
+const PORE_DEPTH_M: [f32; 2] = [0.008, 0.045];
+/// Diffusivity (`m^2/s`) of a solute through the still layer of water on the rock, the thinnest such
+/// layer (m) and the fastest exchange (m/s).
+const DBL_DIFFUSIVITY: f32 = 1.6e-9;
+const THINNEST_DBL_M: f32 = 1e-4;
+const FASTEST_EXCHANGE_M_S: f32 = 0.002;
+/// Diffusivity (`m^2/s`) of solutes in still open water, where turbulence does nearly all the mixing.
+const STILL_WATER_DIFFUSIVITY: f32 = 2.0e-9;
 
-use crate::config::{HeldWater, TankConfig};
-use crate::flow::FlowFieldCache;
-use crate::percolation::{DarcyFlowCache, SandBedChemState};
-use crate::rockwork::Moves;
-use crate::thermal::fill_opened;
+/// Days in which the die-off of new live rock fades to `1/e`, and how much more organic carbon than
+/// usual comes with it at first.
+const CURING_DAYS: f32 = 7.0;
+const CURING_DOC: f32 = 1.5;
+
+/// Speed at which oxygen crosses the surface of the water (m/s): when still, what the current at the
+/// surface adds per m/s, and the limits.
+const PISTON_STILL_M_S: f32 = 1.8e-5;
+const PISTON_PER_CURRENT: f32 = 1.6e-3;
+const PISTON_LIMITS_M_S: [f32; 2] = [1.5e-5, 4.0e-4];
+/// Speed of CO2 and H2S relative to oxygen: the square root of the ratio of their diffusivities.
+const PISTON_CO2: f32 = 0.92;
+const PISTON_H2S: f32 = 0.88;
+
+/// Least sulfide and oxygen (`mol/m^3`) that react in open water, and the most of each that one step
+/// takes.
+const TRACE: f32 = 1e-6;
+const MOST_H2S_OXIDIZED: f32 = 0.5;
+const MOST_O2_USED: f32 = 0.25;
 
 pub const N_ROCK_SHELLS: usize = 4;
 
@@ -84,6 +129,12 @@ pub struct BulkChemTelemetry {
     pub plenum_ph: f32,
     pub plenum_no3_mg_l: f32,
     pub sand_max_h2s_mg_l: f32,
+}
+
+/// How deep (m) the pores of rock `depth_m` thick are followed.
+fn pore_depth_m(depth_m: f32) -> f32 {
+    let [least, most] = PORE_DEPTH_M;
+    depth_m.clamp(least, most)
 }
 
 /// Sparse M-matrix under assembly for the coupled water-column + sand transport solve:
@@ -191,11 +242,11 @@ impl HeldWater {
     /// Species and concentration (`mol/m^3`) of what is held.
     fn mol_m3(&self) -> [(usize, f32); 5] {
         [
-            (SP_TA, self.alk_dkh / 2.8),
-            (SP_CA, self.ca_mg_l / 40.078),
-            (SP_MG, self.mg_mg_l / 24.305),
-            (SP_NO3, self.no3_mg_l / 62.004),
-            (SP_PO4, self.po4_mg_l / 94.971),
+            (SP_TA, self.alk_dkh / DKH_PER_MEQ_L),
+            (SP_CA, self.ca_mg_l / molar_mass::CA),
+            (SP_MG, self.mg_mg_l / molar_mass::MG),
+            (SP_NO3, self.no3_mg_l / molar_mass::NO3),
+            (SP_PO4, self.po4_mg_l / molar_mass::PO4),
         ]
     }
 }
@@ -298,7 +349,7 @@ impl BulkChemState {
         let mut rock_depths = Vec::new();
         for i in 0..baked.patches.len() {
             if PatchMaterial::from_u8(baked.patches.material[i]) == PatchMaterial::LiveRock
-                && baked.patches.rock_depth_m[i] >= 0.005
+                && baked.patches.rock_depth_m[i] >= LEAST_ROCK_M
             {
                 rock_patch_indices.push(i);
                 rock_bulk_indices.push(baked.patches.bulk_cell_idx[i] as usize);
@@ -315,10 +366,10 @@ impl BulkChemState {
                 rock_conc[c_off..c_off + N_SPECIES].copy_from_slice(&INDO_PACIFIC_BASELINE);
                 let g_off = (ri * N_ROCK_SHELLS + sh) * N_GUILDS;
                 // Live rock brings healthy starter nitrifier & heterotroph biofilm
-                rock_guilds[g_off + GUILD_AERO] = 0.40;
+                rock_guilds[g_off + GUILD_AERO] = ROCK_DECOMPOSERS;
                 rock_guilds[g_off + GUILD_AOB] = ROCK_NITRIFIERS[0];
                 rock_guilds[g_off + GUILD_NOB] = ROCK_NITRIFIERS[1];
-                rock_guilds[g_off + GUILD_DENIT] = 0.10;
+                rock_guilds[g_off + GUILD_DENIT] = ROCK_DENITRIFIERS;
                 for g in &mut rock_guilds[g_off..g_off + N_GUILDS] {
                     *g *= cfg.start.rock_bacteria;
                 }
@@ -376,7 +427,9 @@ impl BulkChemState {
     /// `NH3` (mg/L) in a water cell: the form of ammonia that poisons.
     pub fn nh3_mg_l(&self, cell: usize, temp_c: f32) -> f32 {
         let n = self.bulk_dims.len();
-        self.conc[SP_TAN * n + cell].max(0.0) * nh3_fraction(self.ph[cell], temp_c) * 17.03
+        self.conc[SP_TAN * n + cell].max(0.0)
+            * nh3_fraction(self.ph[cell], temp_c)
+            * molar_mass::NH3
     }
 
     /// Mean concentrations (mol/m^3) in the open water.
@@ -402,7 +455,7 @@ impl BulkChemState {
             }
         }
         for ri in 0..self.rock_patch_indices.len() {
-            let dr = self.rock_depths[ri].clamp(0.008, 0.045) / N_ROCK_SHELLS as f32;
+            let dr = pore_depth_m(self.rock_depths[ri]) / N_ROCK_SHELLS as f32;
             let v = (self.rock_areas[ri] * dr * ROCK_POROSITY) as f64;
             for sh in 0..N_ROCK_SHELLS {
                 total += self.rock_conc[(ri * N_ROCK_SHELLS + sh) * N_SPECIES + sp] as f64 * v;
@@ -444,14 +497,13 @@ impl BulkChemState {
         // 1. Live-rock 4-shell radial diffusion & redox biofiltration (parallel across rock patches)
         let n_rock = self.rock_patch_indices.len();
         let rock_porosity = ROCK_POROSITY;
-        let d_rock = 4.5e-10_f32; // effective diffusivity in porous coral limestone (m^2/s)
         let rock_params = PoreReactionParams {
-            v_aero_max: self.reaction_params.v_aero_max * 0.40,
+            v_aero_max: self.reaction_params.v_aero_max * ROCK_BREATHING,
             v_aob_max: self.reaction_params.v_aob_max * ROCK_NITRIFICATION,
             v_nob_max: self.reaction_params.v_nob_max * ROCK_NITRIFICATION,
-            v_denit_max: self.reaction_params.v_denit_max * 0.45,
-            v_srb_max: self.reaction_params.v_srb_max * 0.20,
-            k_arag_diss: self.reaction_params.k_arag_diss * 0.25,
+            v_denit_max: self.reaction_params.v_denit_max * ROCK_DENITRIFICATION,
+            v_srb_max: self.reaction_params.v_srb_max * ROCK_SULFATE_REDUCTION,
+            k_arag_diss: self.reaction_params.k_arag_diss * ROCK_DISSOLUTION,
             ..self.reaction_params
         };
 
@@ -466,9 +518,9 @@ impl BulkChemState {
                 let p_idx = self.rock_patch_indices[ri];
                 let b_idx = self.rock_bulk_indices[ri];
                 let area = self.rock_areas[ri];
-                let depth = self.rock_depths[ri].clamp(0.008, 0.045);
+                let depth = pore_depth_m(self.rock_depths[ri]);
                 let dr = depth / N_ROCK_SHELLS as f32;
-                let dbl = flow.patch_dbl_thickness_m[p_idx].max(1e-4);
+                let dbl = flow.patch_dbl_thickness_m[p_idx].max(THINNEST_DBL_M);
                 let temp = bulk_temp_c[b_idx];
 
                 let mut flux_to_water = [0.0_f32; N_SPECIES];
@@ -483,8 +535,8 @@ impl BulkChemState {
                     // Implicit 4-shell radial diffusion per species (coupled to bulk water through DBL)
                     for sp in 0..N_SPECIES {
                         let c_w = self.conc[sp * n_bulk + b_idx].max(0.0);
-                        let k_dbl = (1.6e-9 / dbl).min(0.002); // m/s DBL mass transfer velocity
-                        let k_int = d_rock / (dr * dr);
+                        let k_dbl = (DBL_DIFFUSIVITY / dbl).min(FASTEST_EXCHANGE_M_S);
+                        let k_int = ROCK_DIFFUSIVITY / (dr * dr);
 
                         let mut mass_before = 0.0_f32;
                         let mut a = [0.0_f32; N_ROCK_SHELLS];
@@ -590,18 +642,20 @@ impl BulkChemState {
         let total_fluid_vol: f32 = flow
             .bulk_fluid_frac
             .iter()
-            .filter(|&&ff| ff > 0.01)
+            .filter(|&&ff| ff > MIN_FLUID_FRAC)
             .map(|&ff| ff * cell_vol)
             .sum::<f32>()
             .max(1e-4);
-        let sim_days = (sim_time_s / 86_400.0) as f32;
-        let curing_decay = (-sim_days / 7.0).exp();
+        let sim_days = (sim_time_s / SECONDS_PER_DAY as f64) as f32;
+        let curing_decay = (-sim_days / CURING_DAYS).exp();
         let tan_rate_vol = (self.input_cfg.ambient_tan_mol_per_day
             + self.input_cfg.curing_tan_mol_per_day * curing_decay)
-            / (86_400.0 * total_fluid_vol);
-        let doc_rate_vol = (self.input_cfg.ambient_doc_mol_per_day * (1.0 + 1.5 * curing_decay))
-            / (86_400.0 * total_fluid_vol);
-        let po4_rate_vol = self.input_cfg.ambient_po4_mol_per_day / (86_400.0 * total_fluid_vol);
+            / (SECONDS_PER_DAY * total_fluid_vol);
+        let doc_rate_vol = (self.input_cfg.ambient_doc_mol_per_day
+            * (1.0 + CURING_DOC * curing_decay))
+            / (SECONDS_PER_DAY * total_fluid_vol);
+        let po4_rate_vol =
+            self.input_cfg.ambient_po4_mol_per_day / (SECONDS_PER_DAY * total_fluid_vol);
 
         for i in 0..n_bulk {
             if flow.bulk_fluid_frac[i] > MIN_FLUID_FRAC {
@@ -612,14 +666,14 @@ impl BulkChemState {
                 // Open-water abiotic/microbial sulfide oxidation if any H2S leaks out of sand
                 let h2s = self.conc[SP_H2S * n_bulk + i];
                 let o2 = self.conc[SP_O2 * n_bulk + i];
-                if h2s > 1e-6 && o2 > 1e-6 {
+                if h2s > TRACE && o2 > TRACE {
                     let k_ox = h2s_open_water_oxidation(self.ph[i], bulk_temp_c[i], salinity_ppt);
                     let r_ox = (k_ox * h2s * o2)
-                        .min(h2s * 0.5 / dt_s)
-                        .min(o2 * 0.25 / dt_s);
+                        .min(h2s * MOST_H2S_OXIDIZED / dt_s)
+                        .min(o2 * MOST_O2_USED / dt_s);
                     source_rates[SP_H2S * n_bulk + i] -= r_ox;
-                    source_rates[SP_O2 * n_bulk + i] -= 2.0 * r_ox;
-                    source_rates[SP_TA * n_bulk + i] -= 2.0 * r_ox;
+                    source_rates[SP_O2 * n_bulk + i] -= O2_PER_H2S * r_ox;
+                    source_rates[SP_TA * n_bulk + i] -= TA_PER_H2S_OXIDIZED * r_ox;
                 }
             }
         }
@@ -641,14 +695,13 @@ impl BulkChemState {
         for iz in 0..nz {
             for ix in 0..nx {
                 let idx = idx_3d(ix, ny - 1, iz, nx, ny);
-                if flow.bulk_fluid_frac[idx] <= 0.05 {
+                if flow.bulk_fluid_frac[idx] <= OPEN_WATER_FRAC {
                     continue;
                 }
                 let agit = flow.surface_agitation_ms[idx_2d(ix, iz, nx)];
-                // Surface piston velocity k_L (m/s): stagnant ~1.5e-5, agitated ~1.5e-4 m/s
-                let clean = (1.8e-5_f32 + 1.6e-3 * agit).clamp(1.5e-5, 4.0e-4);
+                let [slowest, fastest] = PISTON_LIMITS_M_S;
+                let clean = (PISTON_STILL_M_S + PISTON_PER_CURRENT * agit).clamp(slowest, fastest);
                 let k_l_o2 = clean * (1.0 - self.air_slowed);
-                // Other gases follow the square root of their diffusivity
                 let per_s = |ratio: f32| (k_l_o2 * ratio * dx * dx) as f64;
                 let t_s = bulk_temp_c[idx];
 
@@ -661,14 +714,14 @@ impl BulkChemState {
                 let per_dic = co2_per_dic(c(SP_DIC), c(SP_TA), c(SP_CA), t_s, salinity_ppt) as f64;
                 let co2_eq =
                     co2_equilibrium_mol_m3(t_s, salinity_ppt, self.input_cfg.room_pco2_uatm);
-                let k_co2 = per_s(0.92);
+                let k_co2 = per_s(PISTON_CO2);
                 air_out[AIR_CO2][idx] = k_co2 * per_dic;
                 air_in[AIR_CO2][idx] =
                     k_co2 * ((co2_eq - self.co2_aq[idx]) as f64 + per_dic * c(SP_DIC) as f64);
 
                 // Only molecular H2S can leave, not HS-. Room air holds none, and it is soluble
                 // enough only for the water side to limit the flux.
-                air_out[AIR_H2S][idx] = per_s(0.88)
+                air_out[AIR_H2S][idx] = per_s(PISTON_H2S)
                     * h2s_gas_fraction(self.ph[idx], bulk_temp_c[idx], salinity_ppt) as f64;
             }
         }
@@ -677,7 +730,7 @@ impl BulkChemState {
         let diffusivity: Vec<f32> = flow
             .bulk_nu_turb
             .iter()
-            .map(|&nt| 2.0e-9 + nt / 0.85)
+            .map(|&nt| STILL_WATER_DIFFUSIVITY + nt / TURBULENT_PRANDTL)
             .collect();
 
         // Worms swap porewater for tank water through their burrows
@@ -882,7 +935,7 @@ impl BulkChemState {
         let ph_omega_co2: Vec<(f32, f32, f32)> = (0..n_bulk)
             .into_par_iter()
             .map(|i| {
-                if flow.bulk_fluid_frac[i] <= 0.01 {
+                if flow.bulk_fluid_frac[i] <= MIN_FLUID_FRAC {
                     return (self.ph[i], self.omega_arag[i], self.co2_aq[i]);
                 }
                 let c = solve_carbonate_system(
@@ -943,7 +996,7 @@ impl BulkChemState {
             }
         }
 
-        let passes = SKIMMED_PER_H as f64 * dt_s as f64 / 3600.0;
+        let passes = SKIMMED_PER_H as f64 * dt_s as f64 / SECONDS_PER_HOUR as f64;
         for (sum, mol) in put_in
             .iter_mut()
             .zip(self.air(flow, [temp_c, salinity_ppt], passes))
@@ -1043,7 +1096,7 @@ impl BulkChemState {
 
         for i in 0..n {
             let ff = flow.bulk_fluid_frac[i];
-            if ff > 0.05 {
+            if ff > OPEN_WATER_FRAC {
                 let w = ff as f64;
                 w_sum += w;
                 ph_sum += self.ph[i] as f64 * w;
@@ -1057,22 +1110,22 @@ impl BulkChemState {
         let mean = |s: usize| (sums[s] * inv) as f32;
 
         BulkChemTelemetry {
-            o2_mg_l: mean(SP_O2) * 32.0,
+            o2_mg_l: mean(SP_O2) * molar_mass::O2,
             ph: (ph_sum * inv) as f32,
             omega_arag: (om_sum * inv) as f32,
-            ta_dkh: mean(SP_TA) * 2.8, // 1 meq/L == 2.8 dKH
-            ca_mg_l: mean(SP_CA) * 40.078,
-            mg_mg_l: mean(SP_MG) * 24.305,
-            tan_mg_l: mean(SP_TAN) * 14.007, // mg/L as N
-            no2_mg_l: mean(SP_NO2) * 46.005, // mg/L as NO2-
-            no3_mg_l: mean(SP_NO3) * 62.004, // mg/L as NO3-
-            po4_mg_l: mean(SP_PO4) * 94.971, // mg/L as PO4^3-
-            doc_mg_l: mean(SP_DOC) * 12.011,
-            h2s_mg_l: mean(SP_H2S) * 34.08,
-            plenum_o2_mg_l: sand_stats.0 * 32.0,
+            ta_dkh: mean(SP_TA) * DKH_PER_MEQ_L,
+            ca_mg_l: mean(SP_CA) * molar_mass::CA,
+            mg_mg_l: mean(SP_MG) * molar_mass::MG,
+            tan_mg_l: mean(SP_TAN) * molar_mass::N, // mg/L as N
+            no2_mg_l: mean(SP_NO2) * molar_mass::NO2, // mg/L as NO2-
+            no3_mg_l: mean(SP_NO3) * molar_mass::NO3, // mg/L as NO3-
+            po4_mg_l: mean(SP_PO4) * molar_mass::PO4, // mg/L as PO4^3-
+            doc_mg_l: mean(SP_DOC) * molar_mass::C,
+            h2s_mg_l: mean(SP_H2S) * molar_mass::H2S,
+            plenum_o2_mg_l: sand_stats.0 * molar_mass::O2,
             plenum_ph: sand_stats.1,
-            plenum_no3_mg_l: sand_stats.2 * 62.004,
-            sand_max_h2s_mg_l: sand_stats.3 * 34.08,
+            plenum_no3_mg_l: sand_stats.2 * molar_mass::NO3,
+            sand_max_h2s_mg_l: sand_stats.3 * molar_mass::H2S,
         }
     }
 }

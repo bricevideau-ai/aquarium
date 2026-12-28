@@ -6,7 +6,10 @@
 //! - `2`: Cryptic Burgundy (`Mesophyllum / Peyssonnelia`-like): shaded overhangs & arch undersides, `opt PAR ~22`
 
 use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_MG, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use reef_kernels::rates::monod;
 use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::seawater::REFERENCE_TEMP_C;
+use reef_kernels::units::{SECONDS_PER_DAY, SECONDS_PER_HOUR};
 use reef_kernels::PatchMaterial;
 use reef_procgen::BakedAquascape;
 
@@ -46,6 +49,97 @@ const RESERVE_MAX: f32 = 0.06;
 /// Inorganic nitrogen that halves growth (`mol/m^3`). Lime growth rose 1.9 and 2.3 times when 7 umol/L
 /// was raised to 20 and 23 (Johnson & Carpenter 2018), which gives 19 and 27.
 const K_DIN: f32 = 0.019;
+/// Phosphate that halves growth (`mol/m^3`, assumed).
+const K_PO4: f32 = 0.00008;
+/// How far from the reference temperature (C) crusts grow at `1/e` of their best (assumed).
+const TEMP_WIDTH_C: f32 = 4.2;
+/// Growth through the still layer of water on a crust: the part that does not need the water to move,
+/// the part that does, and the thickness (m) of the layer that halves the second (assumed).
+const DBL_FREE: f32 = 0.35;
+const DBL_BOUND: f32 = 0.65;
+const DBL_HALF_M: f32 = 0.0018;
+/// Aragonite saturation at which crusts stop growing: 100 umol/kg carbonate and 1000 bicarbonate (Comeau
+/// et al. 2013). How much more it takes for full growth, and the most growth (both assumed).
+const OMEGA_ONSET: f32 = 1.6;
+const OMEGA_RANGE: f32 = 1.75;
+const OMEGA_MOST: f32 = 1.15;
+/// Phosphate (`mol/m^3`) that halves calcification: about 0.5 mg/L (assumed).
+const PO4_HALVES_LIME: f32 = 0.0055;
+
+/// What film algae on a crust take: its light, down to the least that is left, and the room it could
+/// spread to, as shares at full cover of algae (assumed).
+const SHADE_OF_ALGAE: f32 = 0.72;
+const LEAST_LIT: f32 = 0.12;
+const ROOM_OF_ALGAE: f32 = 0.65;
+/// Cover of algae above which they harm the crust below, and how much (assumed).
+const SMOTHERED_ABOVE: f32 = 0.65;
+const SMOTHERING: f32 = 0.45;
+
+/// Light, weighted by colour, below which nothing grows (`umol/m^2/s`).
+const LEAST_PUR: f32 = 1.5;
+/// Edges spread where there is this much room, the crust grows this fast (per day), and the neighbours
+/// have this much cover together.
+const SPREAD_ROOM: f32 = 0.01;
+const SPREAD_GROWTH: f32 = 0.002;
+const SPREAD_COVER: f32 = 0.05;
+/// Spores: how many come from a square metre of crust, relative to the most that count, and the part of
+/// a day's growth that a patch gains from them. They settle on patches with less cover than this, more
+/// room, and faster growth (per day), and only on this share of all patches (all assumed).
+const SPORES_PER_M2: f32 = 6.0;
+const SPORE_GAIN: f32 = 0.032;
+const SPORES_BELOW_COVER: f32 = 0.02;
+const SPORES_ABOVE_ROOM: f32 = 0.5;
+const SPORES_ABOVE_GROWTH: f32 = 0.006;
+const LEAST_SPORES: f32 = 0.01;
+const SPORE_PATCHES: f32 = 0.22;
+/// Cover too thin to follow: for photosynthesis, for bleaching and thickness, and for whether growth has
+/// to wait for sugars.
+const LEAST_LIVING: f32 = 0.005;
+const LEAST_CRUST: f32 = 0.01;
+const LEAST_PAYING: f32 = 0.05;
+
+/// Thickness (mm) that a mole of lime per m2 adds, and the most.
+const MM_PER_MOL_M2: f32 = 0.04;
+const MAX_THICKNESS_MM: f32 = 2.5;
+/// Stress per day (assumed): where the aragonite saturation is below this, where it is colder or warmer
+/// than this (C), and the weight of bleaching. Stress under `LEAST_STRESS` lets health recover instead.
+const CORROSIVE_OMEGA: f32 = 1.1;
+const CORROSION: f32 = 0.35;
+const COMFORT_C: [f32; 2] = [20.5, 29.0];
+const HEAT_STRESS: f32 = 0.4;
+const BLEACHING: f32 = 0.6;
+const LEAST_STRESS: f32 = 0.05;
+const RECOVERY_PER_DAY: f32 = 0.15;
+const LEAST_HEALTH: f32 = 0.05;
+
+/// Calcium and magnesium in a mole of lime: the usual high-magnesium calcite.
+const CA_PER_LIME: f32 = 0.88;
+const MG_PER_LIME: f32 = 0.12;
+/// Nitrogen and phosphorus in new crust per mole of lime (Redfield), and the alkalinity it takes: 2
+/// for the lime, less what taking up nitrate and phosphate gives back.
+const N_PER_LIME: f32 = 0.04;
+const P_PER_LIME: f32 = 0.0025;
+const TA_PER_LIME: f32 = 2.00 - N_PER_LIME - P_PER_LIME;
+
+/// Crust on the rock of a new tank: this percentage of patches have flecks, whose cover is at least the
+/// first of these and varies by the second. Pink ones above the first light (`umol/m^2/s`), purple ones above the second, else burgundy.
+const FLECKED_PCT: u32 = 5;
+const FLECK_COVER: [f32; 2] = [0.04, 0.06];
+const FLECK_LIGHT: [f32; 2] = [95.0, 32.0];
+const FLECK_MM: f32 = 0.08;
+const FLECK_HEALTH: f32 = 0.95;
+/// Cover of rock that has been in a tank for years: the least, and by how much it varies.
+const OLD_COVER: [f32; 2] = [0.70, 0.20];
+const OLD_MM: f32 = 1.0;
+/// Tells the random numbers of one patch from those of the next.
+const PATCH_SALT: u32 = 1_664_525;
+const SPORE_SALT: u32 = 2_654_435_761;
+const MORPH_SALT: u32 = 97;
+
+/// Photosynthesis at `x` times the best light, relative to that at the best light (Steele 1962).
+fn steele(x: f32) -> f32 {
+    (x * (1.0 - x).exp()).clamp(0.0, 1.0)
+}
 
 struct CcaMorphSpec {
     /// Optimal daily-peak PUR (`umol/m^2/s`) for Steele P-I curve.
@@ -143,13 +237,13 @@ impl CcaState {
             let pur = light.peak_patch_par[i].max(1.0);
             let suits = |m: usize| (-(pur / MORPH_SPECS[m].opt_pur).ln().powi(2)).exp();
             let sum: f32 = (0..N_CCA_MORPHS).map(suits).sum();
-            let h = hash_u32((i as u32).wrapping_mul(1_664_525) ^ (seed as u32));
-            let all = 0.70 + 0.20 * (h & 0xff) as f32 / 255.0;
+            let h = hash_u32((i as u32).wrapping_mul(PATCH_SALT) ^ (seed as u32));
+            let all = OLD_COVER[0] + OLD_COVER[1] * (h & 0xff) as f32 / 255.0;
             for m in 0..N_CCA_MORPHS {
                 self.cover[m * n + i] = all * suits(m) / sum.max(1e-6);
             }
             self.total_cover[i] = all;
-            self.thickness_mm[i] = 1.0;
+            self.thickness_mm[i] = OLD_MM;
             self.health[i] = 1.0;
         }
     }
@@ -166,22 +260,21 @@ impl CcaState {
             if PatchMaterial::from_u8(baked.patches.material[i]) != PatchMaterial::LiveRock {
                 continue;
             }
-            let h = hash_u32((i as u32).wrapping_mul(1_664_525) ^ (seed as u32));
-            // ~5% of live rock patches start with tiny dormant coralline starter flecks
-            if (h % 100) < 5 {
+            let h = hash_u32((i as u32).wrapping_mul(PATCH_SALT) ^ (seed as u32));
+            if h % 100 < FLECKED_PCT {
                 let par = light.peak_patch_par[i];
-                let morph = if par > 95.0 {
+                let morph = if par > FLECK_LIGHT[0] {
                     CCA_PINK
-                } else if par > 32.0 {
+                } else if par > FLECK_LIGHT[1] {
                     CCA_PURPLE
                 } else {
                     CCA_BURGUNDY
                 };
-                let c0 = 0.04 + ((h >> 8) & 0xff) as f32 / 255.0 * 0.06;
+                let c0 = FLECK_COVER[0] + ((h >> 8) & 0xff) as f32 / 255.0 * FLECK_COVER[1];
                 cover[morph * n + i] = c0;
                 total_cover[i] = c0;
-                thickness_mm[i] = 0.08;
-                health[i] = 0.95;
+                thickness_mm[i] = FLECK_MM;
+                health[i] = FLECK_HEALTH;
             }
         }
 
@@ -232,10 +325,10 @@ impl CcaState {
     ) {
         let n = self.n_patches;
         let n_bulk = chem.bulk_dims.len();
-        let dt_days = dt_s / 86_400.0;
+        let dt_days = dt_s / SECONDS_PER_DAY;
         let light_mult = light_cfg
             .photoperiod
-            .mean_intensity(hour_of_day, dt_s / 3600.0);
+            .mean_intensity(hour_of_day, dt_s / SECONDS_PER_HOUR);
 
         // Compute current tank-wide spore source strength per morphotype
         let mut spore_pool = [0.0_f32; N_CCA_MORPHS];
@@ -244,7 +337,7 @@ impl CcaState {
             for i in 0..n {
                 acc += (self.cover[m * n + i] * self.health[i] * baked.patches.area_m2[i]) as f64;
             }
-            spore_pool[m] = (acc as f32 * 6.0).min(1.0);
+            spore_pool[m] = (acc as f32 * SPORES_PER_M2).min(1.0);
         }
 
         let prev_cover = self.cover.clone();
@@ -272,23 +365,20 @@ impl CcaState {
             let dbl = flow.patch_dbl_thickness_m[i];
 
             // 1. Environmental growth factors shared across morphotypes
-            // Temperature: Gaussian peak around 25.5 C (Indo-Pacific)
-            let dt_opt = (temp - 25.5) / 4.2;
+            let dt_opt = (temp - REFERENCE_TEMP_C) / TEMP_WIDTH_C;
             let f_temp = (-dt_opt * dt_opt).exp();
 
             // Flow / DBL mass transfer limitation: gentle Jaubert circulation still supports
             // steady CCA growth while moderate flow accelerates calcification further.
-            let f_flow = 0.35 + 0.65 / (1.0 + dbl / 0.0018);
+            let f_flow = DBL_FREE + DBL_BOUND / (1.0 + dbl / DBL_HALF_M);
 
-            // Calcification saturation + real-world phosphate inhibition above ~0.4 mg/L.
-            // No net growth at 100 umol/kg carbonate and 1000 bicarbonate, an aragonite saturation
-            // of 1.6 (Comeau et al. 2013)
-            let f_omega = ((omega - 1.6) / 1.75).clamp(0.0, 1.15);
-            let f_po4_inhib = 1.0 / (1.0 + (po4 / 0.0055).powi(2));
+            // Calcification saturation + real-world phosphate inhibition
+            let f_omega = ((omega - OMEGA_ONSET) / OMEGA_RANGE).clamp(0.0, OMEGA_MOST);
+            let f_po4_inhib = 1.0 / (1.0 + (po4 / PO4_HALVES_LIME).powi(2));
             let f_calc = f_omega * f_po4_inhib;
 
             // Monod nutrient uptake (needs trace DIN & PO4)
-            let f_nut = (din / (K_DIN + din)) * (po4 / (0.00008 + po4));
+            let f_nut = monod(din, K_DIN) * monod(po4, K_PO4);
 
             // Compute peak-day PUR per morphotype (for growth niche) and instantaneous PUR (for diurnal O2/DIC)
             let mut peak_pur = [0.0_f32; N_CCA_MORPHS];
@@ -307,16 +397,16 @@ impl CcaState {
                 .unwrap_or(0.0)
                 .clamp(0.0, 1.0);
             // Lower algae (turf / cyano mats) compete for benthic space & shade calcifying CCA
-            let algal_shade = (1.0 - 0.72 * algae_cov).clamp(0.12, 1.0);
-            let free_space = (1.0 - tot_prev - 0.65 * algae_cov).clamp(0.0, 1.0);
+            let algal_shade = (1.0 - SHADE_OF_ALGAE * algae_cov).clamp(LEAST_LIT, 1.0);
+            let free_space = (1.0 - tot_prev - ROOM_OF_ALGAE * algae_cov).clamp(0.0, 1.0);
             let is_glass = mat != PatchMaterial::LiveRock;
 
             let mut patch_calc_mol = 0.0_f32;
             // Photosynthesis and respiration over the step (`mol C`)
             let (mut fixed, mut burnt) = (0.0_f32, 0.0_f32);
             let mut growth = [0.0_f32; N_CCA_MORPHS];
-            let mut bleach_stress = if algae_cov > 0.65 {
-                (algae_cov - 0.65) * 0.45
+            let mut bleach_stress = if algae_cov > SMOTHERED_ABOVE {
+                (algae_cov - SMOTHERED_ABOVE) * SMOTHERING
             } else {
                 0.0
             };
@@ -326,15 +416,10 @@ impl CcaState {
                 let c_m = prev_cover[m * n + i];
                 let pur_peak = peak_pur[m];
 
-                // Steele P-I curve with photoinhibition: (I/I_opt) * exp(1 - I/I_opt)
                 let x = (pur_peak / spec.opt_pur.max(1.0)).clamp(0.0, 5.0);
-                let f_light = if pur_peak < 1.5 {
-                    0.0
-                } else {
-                    (x * (1.0 - x).exp()).clamp(0.0, 1.0)
-                };
+                let f_light = if pur_peak < LEAST_PUR { 0.0 } else { steele(x) };
 
-                if c_m > 0.01 && pur_peak > spec.bleach_pur {
+                if c_m > LEAST_CRUST && pur_peak > spec.bleach_pur {
                     bleach_stress += ((pur_peak - spec.bleach_pur) / spec.bleach_pur) * c_m;
                 }
 
@@ -352,7 +437,7 @@ impl CcaState {
                 let mut dc = c_m * g_rate * free_space * dt_days;
 
                 // B. Radial vegetative margin spread from CSR neighbors
-                if free_space > 0.01 && g_rate > 0.002 {
+                if free_space > SPREAD_ROOM && g_rate > SPREAD_GROWTH {
                     let mut nbr_cover_sum = 0.0_f32;
                     let mut nbr_cnt = 0u32;
                     for &nb in baked.patches.neighbors(i) {
@@ -363,26 +448,30 @@ impl CcaState {
                             nbr_cnt += 1;
                         }
                     }
-                    if nbr_cnt > 0 && nbr_cover_sum > 0.05 {
+                    if nbr_cnt > 0 && nbr_cover_sum > SPREAD_COVER {
                         let nbr_mean = nbr_cover_sum / nbr_cnt as f32;
                         dc += spec.spread_rate * nbr_mean * g_rate * free_space * dt_days;
                     }
                 }
 
                 // C. Waterborne spore settlement onto bare suitable patches (including natural back glass!)
-                if c_m < 0.02 && free_space > 0.5 && g_rate > 0.006 && spore_pool[m] > 0.01 {
-                    let h = hash_u32((i as u32).wrapping_mul(265_443_5761) ^ (m as u32 * 97));
+                if c_m < SPORES_BELOW_COVER
+                    && free_space > SPORES_ABOVE_ROOM
+                    && g_rate > SPORES_ABOVE_GROWTH
+                    && spore_pool[m] > LEAST_SPORES
+                {
+                    let h = hash_u32((i as u32).wrapping_mul(SPORE_SALT) ^ (m as u32 * MORPH_SALT));
                     let patch_bias = (h & 0xffff) as f32 / 65535.0;
-                    if patch_bias < 0.22 {
-                        dc += 0.032 * spore_pool[m] * g_rate * dt_days;
+                    if patch_bias < SPORE_PATCHES {
+                        dc += SPORE_GAIN * spore_pool[m] * g_rate * dt_days;
                     }
                 }
 
                 growth[m] = dc.min(1.0 - c_m);
 
-                if c_m > 0.005 {
+                if c_m > LEAST_LIVING {
                     let inst_x = ((pur_peak * light_mult) / spec.opt_pur.max(1.0)).clamp(0.0, 4.0);
-                    let f_inst = (inst_x * (1.0 - inst_x).exp()).clamp(0.0, 1.0);
+                    let f_inst = steele(inst_x);
                     let living = c_m * area * f_flow * f_temp * self.health[i] * dt_days;
                     fixed += PHOTOSYNTHESIS * f_inst * living;
                     burnt += RESPIRATION * f_light.max(LEAST_RESPIRATION) * living;
@@ -397,7 +486,7 @@ impl CcaState {
             let budget = (held + fixed - leaked - burnt).max(0.0);
             let tissue = TISSUE.c as f32 * area;
             let wanted = growth.iter().sum::<f32>() * tissue;
-            let paid = if wanted > budget && tot_prev > 0.05 {
+            let paid = if wanted > budget && tot_prev > LEAST_PAYING {
                 budget / wanted
             } else {
                 1.0
@@ -426,31 +515,40 @@ impl CcaState {
             self.total_cover[i] = clamped_sum;
 
             // Update crust thickness & physiological health (bleaching under high PAR / low Omega / high temp)
-            if clamped_sum > 0.01 {
-                self.thickness_mm[i] =
-                    (self.thickness_mm[i] + patch_calc_mol / area.max(1e-6) * 0.04).min(2.5);
-                let chem_stress = if omega < 1.1 { 0.35 } else { 0.0 }
-                    + if temp > 29.0 || temp < 20.5 { 0.4 } else { 0.0 };
-                let total_stress = bleach_stress * 0.6 + chem_stress;
-                if total_stress > 0.05 {
-                    self.health[i] = (self.health[i] - total_stress * dt_days).clamp(0.05, 1.0);
+            if clamped_sum > LEAST_CRUST {
+                self.thickness_mm[i] = (self.thickness_mm[i]
+                    + patch_calc_mol / area.max(1e-6) * MM_PER_MOL_M2)
+                    .min(MAX_THICKNESS_MM);
+                let [too_cold, too_warm] = COMFORT_C;
+                let chem_stress = if omega < CORROSIVE_OMEGA {
+                    CORROSION
                 } else {
-                    self.health[i] = (self.health[i] + 0.15 * dt_days).clamp(0.05, 1.0);
+                    0.0
+                } + if temp > too_warm || temp < too_cold {
+                    HEAT_STRESS
+                } else {
+                    0.0
+                };
+                let total_stress = bleach_stress * BLEACHING + chem_stress;
+                if total_stress > LEAST_STRESS {
+                    self.health[i] =
+                        (self.health[i] - total_stress * dt_days).clamp(LEAST_HEALTH, 1.0);
+                } else {
+                    self.health[i] =
+                        (self.health[i] + RECOVERY_PER_DAY * dt_days).clamp(LEAST_HEALTH, 1.0);
                 }
             }
 
             // Two-way biogeochemical coupling to adjacent bulk water cell
             if patch_calc_mol > 0.0 {
                 self.cumulative_calcification_mol += patch_calc_mol as f64;
-                // High-Mg calcite (~88% Ca, 12% Mg): consumes 1 DIC and 2 TA per mol CaCO3
-                out_bulk_flux_mol[SP_CA * n_bulk + bidx] -= 0.88 * patch_calc_mol;
-                out_bulk_flux_mol[SP_MG * n_bulk + bidx] -= 0.12 * patch_calc_mol;
-                out_bulk_flux_mol[SP_DIC * n_bulk + bidx] -= 1.00 * patch_calc_mol;
-                // (and the nitrate and phosphate taken up below give 1 TA per mol)
-                out_bulk_flux_mol[SP_TA * n_bulk + bidx] -= (2.00 - 0.04 - 0.0025) * patch_calc_mol;
-                // Redfield tissue N & P assimilation
-                out_bulk_flux_mol[SP_NO3 * n_bulk + bidx] -= 0.04 * patch_calc_mol;
-                out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] -= 0.0025 * patch_calc_mol;
+                // Lime takes 1 DIC and 2 TA per mol
+                out_bulk_flux_mol[SP_CA * n_bulk + bidx] -= CA_PER_LIME * patch_calc_mol;
+                out_bulk_flux_mol[SP_MG * n_bulk + bidx] -= MG_PER_LIME * patch_calc_mol;
+                out_bulk_flux_mol[SP_DIC * n_bulk + bidx] -= patch_calc_mol;
+                out_bulk_flux_mol[SP_TA * n_bulk + bidx] -= TA_PER_LIME * patch_calc_mol;
+                out_bulk_flux_mol[SP_NO3 * n_bulk + bidx] -= N_PER_LIME * patch_calc_mol;
+                out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] -= P_PER_LIME * patch_calc_mol;
             }
             if patch_photo_mol.abs() > 1e-12 {
                 // Photosynthesis: +O2, -DIC (night respiration: -O2, +DIC) -> drives diurnal pH & O2 swings!
@@ -488,7 +586,7 @@ impl CcaState {
         for i in 0..n {
             let area = baked.patches.area_m2[i] as f64;
             let tot = self.total_cover[i] as f64;
-            if tot > 0.01 {
+            if tot > LEAST_CRUST as f64 {
                 health_sum += self.health[i] as f64 * tot * area;
                 health_w += tot * area;
             }

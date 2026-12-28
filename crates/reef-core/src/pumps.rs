@@ -1,5 +1,6 @@
 //! Pumps: where each stands, how it runs over time, and all of them together.
 
+use reef_kernels::units::LPH_PER_M3_S;
 use serde::{Deserialize, Serialize};
 
 use crate::config::TankConfig;
@@ -350,7 +351,7 @@ impl PumpConfig {
     /// Mean water speed through the outlet (`m/s`).
     pub fn outlet_speed_ms(&self) -> f32 {
         let r = self.nozzle_radius_m.max(0.004);
-        self.flow_rate_lph.max(0.0) / 3_600_000.0 / (std::f32::consts::PI * r * r)
+        self.flow_rate_lph.max(0.0) / LPH_PER_M3_S / (std::f32::consts::PI * r * r)
     }
 
     pub fn normalized_dir(&self) -> [f32; 3] {

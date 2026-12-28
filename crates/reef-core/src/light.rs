@@ -9,7 +9,8 @@
 //! - Sphere-traced live-rock shadowing and 1-bounce diffuse indirect illumination (white aragonite sand bounce!)
 
 use rayon::prelude::*;
-use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::scalar::MIN_FLUID_FRAC;
+use reef_kernels::sdf_math::{hash_f32, hash_u32};
 use reef_kernels::{GridDims3D, PatchMaterial};
 use reef_procgen::{AquascapeField, BakedAquascape};
 
@@ -21,7 +22,50 @@ pub const N_BANDS: usize = 5;
 /// Oligotrophic Indo-Pacific Case-1 seawater diffuse attenuation coefficients `K_d(lambda)` in `m^-1`.
 pub const BAND_KD_OLIGOTROPHIC: [f32; N_BANDS] = [0.020, 0.017, 0.025, 0.065, 0.350];
 
-const N_WATER: f32 = 1.338; // refractive index of 35 ppt seawater
+/// Refractive index of 35 ppt seawater.
+const N_WATER: f32 = 1.338;
+/// The glass reflects all light that meets it at a grazing angle, as the air is behind it: beyond 48.6
+/// degrees from straight on, less what the pane absorbs. Of the rest it reflects little.
+const TIR_COS: f32 = 0.66;
+const TIR_REFLECTED: f32 = 0.88;
+const PARTLY_REFLECTED: f32 = 0.08;
+/// The lamp and its four images in the panes.
+const N_EMITTERS: usize = 5;
+/// Light that comes in flatter than this (cosine to straight up) is left out.
+const LEAST_UPWARD: f32 = 0.05;
+/// Cosines of the edge of the beam, and exponents of the beam, that a lamp can have.
+const BEAM_EDGE_COS: [f32; 2] = [0.1, 0.99];
+const BEAM_EXPONENT: [f32; 2] = [1.0, 16.0];
+/// How far ripples tilt the surface: when still, what the mean current at the surface adds per m/s, and
+/// the most.
+const RIPPLES_STILL: f32 = 0.04;
+const RIPPLES_PER_CURRENT: f32 = 0.8;
+const RIPPLES_MOST: f32 = 0.25;
+/// Least red light in the blue to red ratio (`umol/m^2/s`).
+const LEAST_RED: f32 = 0.05;
+/// Samples of the lamp at the place where a bounced ray lands.
+const SAMPLES_AFTER_BOUNCE: u32 = 4;
+
+/// Rays marched from a surface to the lamp (m): where they start, how near the rock counts as a hit, and
+/// the shortest step; and how many steps they take.
+const SHADOW_START_M: f32 = 0.006;
+const SHADOW_HIT_M: f32 = 0.0015;
+const SHADOW_STEP_M: f32 = 0.004;
+const SHADOW_STEPS: usize = 48;
+/// The same for rays that look for the next surface, with how far they go, and how near a pane they end.
+const BOUNCE_START_M: f32 = 0.007;
+const BOUNCE_HIT_M: f32 = 0.002;
+const BOUNCE_STEP_M: f32 = 0.005;
+const BOUNCE_STEPS: usize = 56;
+const BOUNCE_REACH_M: f32 = 0.65;
+const BOUNCE_WALL_M: f32 = 0.001;
+/// How far off sand, rock and patches the light there is taken, so that the surface does not shade itself.
+const OFF_SAND_M: f32 = 0.002;
+const OFF_ROCK_M: f32 = 0.003;
+const OFF_PATCH_M: f32 = 0.002;
+/// Tell the random numbers of one patch or cell from those of the next.
+const PATCH_SALT: u32 = 747_796_405;
+const CELL_SALT: u32 = 1_597_334_677;
 
 #[derive(Clone, Copy, Debug)]
 pub struct LightSolveOptions {
@@ -58,7 +102,7 @@ pub struct LightFieldCache {
     pub peak_patch_band: Vec<f32>,
     /// Per-patch peak total PAR (`sum_b peak_patch_band`, `umol/m^2/s`).
     pub peak_patch_par: Vec<f32>,
-    /// Per-patch Blue-to-Red spectral ratio `(band1 + band2) / max(band4, 1e-3)`.
+    /// Per-patch Blue-to-Red spectral ratio `(band1 + band2) / max(band4, 0.05)`.
     pub patch_blue_red_ratio: Vec<f32>,
     /// Coarse `2 cm` volumetric scalar PAR at peak midday (`X -> Y -> Z`).
     pub bulk_peak_par: Vec<f32>,
@@ -119,7 +163,7 @@ impl LightFieldCache {
             let bands: [f32; N_BANDS] = std::array::from_fn(|b| self.peak_patch_band[b * n + i]);
             let par = bands.iter().sum::<f32>();
             self.peak_patch_par[i] = par;
-            self.patch_blue_red_ratio[i] = (bands[1] + bands[2]) / bands[4].max(0.05);
+            self.patch_blue_red_ratio[i] = (bands[1] + bands[2]) / bands[4].max(LEAST_RED);
             let mean = match PatchMaterial::from_u8(baked.patches.material[i]) {
                 PatchMaterial::LiveRock => &mut rock,
                 PatchMaterial::SandTop => &mut sand,
@@ -152,7 +196,7 @@ impl LightFieldCache {
 #[inline]
 fn rng_f32(state: &mut u32) -> f32 {
     *state = hash_u32(state.wrapping_add(0x9e37_79b9));
-    (*state & 0x00ff_ffff) as f32 * (1.0 / 16_777_216.0)
+    hash_f32(*state)
 }
 
 #[inline]
@@ -198,25 +242,31 @@ fn eval_direct_nee(
     let panel_w = fixture.panel_size_xz[0];
     let panel_d = fixture.panel_size_xz[1];
     let panel_area = (panel_w * panel_d).max(1e-4);
+    let [narrow, wide] = BEAM_EDGE_COS;
     let cos_beam_edge = fixture
         .beam_half_angle_deg
         .to_radians()
         .cos()
-        .clamp(0.1, 0.99);
+        .clamp(narrow, wide);
     // Beam intensity normalization: peak intensity I_0 = Phi / (pi * (1 - cos^2(theta_beam)))
     // Using Lambertian-like cosine lobe cos^m(theta) where m fits beam half-angle.
-    let beam_exp = (-std::f32::consts::LN_2 / cos_beam_edge.ln()).clamp(1.0, 16.0);
+    let [flattest, sharpest] = BEAM_EXPONENT;
+    let beam_exp = (-std::f32::consts::LN_2 / cos_beam_edge.ln()).clamp(flattest, sharpest);
     let flux_norm = (beam_exp + 1.0) / (2.0 * std::f32::consts::PI * panel_area);
 
     // Virtual mirror emitters across the 4 interior glass walls for glass TIR reflections
-    let mirrors: [(f32, f32, f32, f32, bool); 5] = [
+    let mirrors: [(f32, f32, f32, f32, bool); N_EMITTERS] = [
         (1.0, 0.0, 1.0, 0.0, false),                 // direct overhead emitter
         (-1.0, 0.0, 1.0, 0.0, true),                 // mirror X = 0
         (-1.0, 2.0 * tank.length_x, 1.0, 0.0, true), // mirror X = Lx
         (1.0, 0.0, -1.0, 0.0, true),                 // mirror Z = 0
         (1.0, 0.0, -1.0, 2.0 * tank.depth_z, true),  // mirror Z = Lz
     ];
-    let n_emitters = if opts.include_glass_tir { 5 } else { 1 };
+    let n_emitters = if opts.include_glass_tir {
+        N_EMITTERS
+    } else {
+        1
+    };
 
     let mut acc = [0.0_f32; N_BANDS];
     let inv_s = 1.0 / samples.max(1) as f32;
@@ -240,7 +290,7 @@ fn eval_direct_nee(
             }
             let dist = dist2.sqrt();
             let dir = [to_light[0] / dist, to_light[1] / dist, to_light[2] / dist];
-            if dir[1] <= 0.05 {
+            if dir[1] <= LEAST_UPWARD {
                 continue;
             }
 
@@ -257,7 +307,7 @@ fn eval_direct_nee(
 
             // Approximate Snell-refracted underwater path distance from p to water surface
             let d_water = (y_surf - p[1]) / dir[1];
-            // Check if mirror path hits glass wall below water surface and satisfies TIR critical angle (~48.6 deg)
+            // Check if mirror path hits glass wall below water surface and is reflected there
             let mut tir_factor = 1.0_f32;
             if *is_mirror {
                 // Grazing angle against glass normal -> high reflectance above critical angle
@@ -266,12 +316,11 @@ fn eval_direct_nee(
                 } else {
                     dir[2].abs()
                 };
-                // Water-air critical cos(48.6 deg) ~ 0.66 -> TIR when cos_glass < 0.66
-                if cos_glass < 0.66 {
-                    tir_factor = 0.88; // internal reflection minus slight glass absorption
+                tir_factor = if cos_glass < TIR_COS {
+                    TIR_REFLECTED
                 } else {
-                    tir_factor = 0.08; // partial Fresnel reflection
-                }
+                    PARTLY_REFLECTED
+                };
             }
 
             // Sphere-trace underwater ray against rock SDF (only inside tank bounds)
@@ -290,7 +339,7 @@ fn eval_direct_nee(
             // Rippled surface normal perturbation for Fresnel + Snell transmittance
             let jx = (rng_f32(rng) - 0.5) * surface_ripple_sigma;
             let jz = (rng_f32(rng) - 0.5) * surface_ripple_sigma;
-            let cos_air = (dir[1] + jx * dir[0] + jz * dir[2]).clamp(0.05, 1.0);
+            let cos_air = (dir[1] + jx * dir[0] + jz * dir[2]).clamp(LEAST_UPWARD, 1.0);
             let transmittance = (1.0 - fresnel_air_water(cos_air)).max(0.0);
 
             // Fixture angular beam falloff
@@ -332,8 +381,8 @@ fn is_occluded_by_rock(
     dir: [f32; 3],
     max_t: f32,
 ) -> bool {
-    let mut t = 0.006_f32;
-    for _ in 0..48 {
+    let mut t = SHADOW_START_M;
+    for _ in 0..SHADOW_STEPS {
         if t >= max_t {
             return false;
         }
@@ -343,10 +392,10 @@ fn is_occluded_by_rock(
             origin[2] + dir[2] * t,
         ];
         let d = field.eval_rock_sdf(p);
-        if d < 0.0015 {
+        if d < SHADOW_HIT_M {
             return true;
         }
-        t += d.max(0.004);
+        t += d.max(SHADOW_STEP_M);
     }
     false
 }
@@ -365,11 +414,10 @@ fn trace_underwater_ray(
     opts: &LightSolveOptions,
 ) -> Option<BounceHit> {
     let tank = field.tank;
-    let mut t = 0.007_f32;
-    let max_t = 0.65_f32;
+    let mut t = BOUNCE_START_M;
 
-    for _ in 0..56 {
-        if t > max_t {
+    for _ in 0..BOUNCE_STEPS {
+        if t > BOUNCE_REACH_M {
             return None;
         }
         let p = [
@@ -380,19 +428,19 @@ fn trace_underwater_ray(
         if p[1] >= tank.water_surface_y {
             return None;
         }
-        if p[0] <= 0.001
-            || p[0] >= tank.length_x - 0.001
-            || p[2] <= 0.001
-            || p[2] >= tank.depth_z - 0.001
+        if p[0] <= BOUNCE_WALL_M
+            || p[0] >= tank.length_x - BOUNCE_WALL_M
+            || p[2] <= BOUNCE_WALL_M
+            || p[2] >= tank.depth_z - BOUNCE_WALL_M
         {
             return None; // glass wall (handled by TIR in direct NEE)
         }
 
         let ys = field.sand_height(p[0], p[2]);
         let d_sand = p[1] - ys;
-        if d_sand <= 0.002 {
+        if d_sand <= BOUNCE_HIT_M {
             return Some(BounceHit {
-                pos: [p[0], ys + 0.002, p[2]],
+                pos: [p[0], ys + OFF_SAND_M, p[2]],
                 normal: [0.0, 1.0, 0.0],
                 albedo: opts.sand_albedo,
                 dist: t,
@@ -400,13 +448,13 @@ fn trace_underwater_ray(
         }
 
         let d_rock = field.eval_rock_sdf(p);
-        if d_rock <= 0.002 {
+        if d_rock <= BOUNCE_HIT_M {
             let n = field.eval_rock_normal(p);
             return Some(BounceHit {
                 pos: [
-                    p[0] + n[0] * 0.003,
-                    p[1] + n[1] * 0.003,
-                    p[2] + n[2] * 0.003,
+                    p[0] + n[0] * OFF_ROCK_M,
+                    p[1] + n[1] * OFF_ROCK_M,
+                    p[2] + n[2] * OFF_ROCK_M,
                 ],
                 normal: n,
                 albedo: opts.rock_albedo,
@@ -414,7 +462,7 @@ fn trace_underwater_ray(
             });
         }
 
-        t += d_rock.min(d_sand).max(0.005);
+        t += d_rock.min(d_sand).max(BOUNCE_STEP_M);
     }
     None
 }
@@ -460,22 +508,23 @@ pub fn solve_spectral_light(
     let n_patches = baked.patches.len();
     let mean_surf_agitation = flow.surface_agitation_ms.iter().copied().sum::<f32>()
         / flow.surface_agitation_ms.len().max(1) as f32;
-    let ripple_sigma = (0.04 + mean_surf_agitation * 0.8).clamp(0.04, 0.25);
+    let ripple_sigma = (RIPPLES_STILL + mean_surf_agitation * RIPPLES_PER_CURRENT)
+        .clamp(RIPPLES_STILL, RIPPLES_MOST);
 
     // Parallel backward Monte Carlo gathering per surface patch
     let patch_results: Vec<[f32; N_BANDS]> = (0..n_patches)
         .into_par_iter()
         .map(|i| {
-            let mut rng = hash_u32((i as u32).wrapping_mul(747_796_405) ^ opts.seed);
+            let mut rng = hash_u32((i as u32).wrapping_mul(PATCH_SALT) ^ opts.seed);
             let n = [
                 baked.patches.norm_x[i],
                 baked.patches.norm_y[i],
                 baked.patches.norm_z[i],
             ];
             let p = [
-                baked.patches.pos_x[i] + n[0] * 0.002,
-                baked.patches.pos_y[i] + n[1] * 0.002,
-                baked.patches.pos_z[i] + n[2] * 0.002,
+                baked.patches.pos_x[i] + n[0] * OFF_PATCH_M,
+                baked.patches.pos_y[i] + n[1] * OFF_PATCH_M,
+                baked.patches.pos_z[i] + n[2] * OFF_PATCH_M,
             ];
 
             // 1. Direct illumination from overhead LED + glass TIR
@@ -504,7 +553,7 @@ pub fn solve_spectral_light(
                             fixture,
                             &opts,
                             ripple_sigma,
-                            4,
+                            SAMPLES_AFTER_BOUNCE,
                             &mut rng,
                         );
                         for b in 0..N_BANDS {
@@ -536,14 +585,14 @@ pub fn solve_spectral_light(
     let bulk_peak_par: Vec<f32> = (0..bdims.len())
         .into_par_iter()
         .map(|idx| {
-            if flow.bulk_fluid_frac[idx] <= 0.01 {
+            if flow.bulk_fluid_frac[idx] <= MIN_FLUID_FRAC {
                 return 0.0;
             }
             let ix = idx % bnx;
             let iy = (idx / bnx) % bny;
             let iz = idx / (bnx * bny);
             let p = bdims.cell_center(ix, iy, iz);
-            let mut rng = hash_u32((idx as u32).wrapping_mul(1_597_334_677) ^ opts.seed);
+            let mut rng = hash_u32((idx as u32).wrapping_mul(CELL_SALT) ^ opts.seed);
             let bands = eval_direct_nee(
                 p,
                 None,

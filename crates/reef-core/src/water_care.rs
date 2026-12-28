@@ -6,6 +6,7 @@ use crate::world::ReefWorld;
 use reef_kernels::chem::{
     INDO_PACIFIC_BASELINE, N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_NO2, SP_NO3, SP_PO4, SP_TA, SP_TAN,
 };
+use reef_kernels::units::SECONDS_PER_DAY;
 
 /// Alkalinity of one dKH (mol/m^3).
 const DKH: f32 = 0.357;
@@ -61,7 +62,7 @@ impl ReefWorld {
 
     /// The keeper's work of a step of `dt_s`, at the end of it.
     pub(crate) fn care_for_water(&mut self, dt_s: f32) {
-        let days = dt_s as f64 / 86_400.0;
+        let days = dt_s as f64 / SECONDS_PER_DAY as f64;
         if let Some(dosing) = self.config.dosing {
             let water_m3 = self.bulk_chem.open_water(&self.flow, SP_TA).0;
             let two_part = (dosing.two_part_dkh_per_day.max(0.0) * DKH) as f64 * water_m3 * days;
@@ -82,7 +83,7 @@ impl ReefWorld {
             }
         }
         if let Some(change) = self.config.water_change {
-            let every = change.every_days as f64 * 86_400.0;
+            let every = change.every_days as f64 * SECONDS_PER_DAY as f64;
             let before = self.sim_time_s - dt_s as f64;
             if every > 0.0 && (before / every).floor() < (self.sim_time_s / every).floor() {
                 self.change_water(change.share, change.kh_dkh);
