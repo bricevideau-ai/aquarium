@@ -981,6 +981,44 @@ impl EcologyState {
         }
     }
 
+    /// Give the food of this step. What the fishes leave of it goes to everything else: call it before
+    /// they feed, and [`Self::step`] after.
+    pub fn feed(
+        &mut self,
+        baked: &BakedAquascape,
+        flow: &FlowFieldCache,
+        light_cfg: &LightFixtureConfig,
+        feeding: FeedingConfig,
+        hour_of_day: f32,
+        day: f64,
+        dt_s: f32,
+    ) {
+        let dt_days = dt_s / 86_400.0;
+        if dt_days <= 0.0 {
+            return;
+        }
+        self.crumble_morsels(dt_days);
+        // Crumbs drift in while the fishes can see them, pieces that sink come at one hour of the day
+        let meal = feeding.daily_feed_grams.max(0.0);
+        let crumbs = meal * self.crumbs_share();
+        let dt_h = 24.0 * dt_days;
+        let mut feed_g = crumbs * light_cfg.photoperiod.share_of_full_light(hour_of_day, dt_h);
+        let mut sunk_g = 0.0;
+        if meal > crumbs && (FEEDING_HOUR - hour_of_day).rem_euclid(24.0) < dt_h {
+            feed_g += meal - crumbs;
+            // Pieces that find no sand stay in the water
+            sunk_g = meal - self.sink_pieces(meal, day.floor() as u32 ^ 0x5eed);
+        }
+        if feed_g > 0.0 {
+            self.suspended_detritus_g += feed_g - sunk_g;
+            self.cumulative_feed_g += feed_g as f64;
+            // Trace food silicate replenishment
+            self.silicate_umol_l = (self.silicate_umol_l
+                + feed_g * FOOD_SILICATE_UMOL_PER_G / water_l(baked, flow))
+            .min(40.0);
+        }
+    }
+
     /// Advance Phase 3 detritus transport & mineralization, lower algae succession,
     /// microfauna/meiofauna bioturbation, and discrete snail grazing/excretion by `dt_s`.
     #[allow(clippy::too_many_arguments)]
@@ -1014,30 +1052,7 @@ impl EcologyState {
         let dp = self.detritus_params;
         let patches = &baked.patches;
 
-        // ------------------------------------------------------------------
-        // 1. Feeding input -> Suspended Particulate Organic Matter (SPOM)
-        // ------------------------------------------------------------------
-        self.crumble_morsels(dt_days);
-        // Crumbs drift in while the fishes can see them, pieces that sink come at one hour of the day
-        let meal = feeding.daily_feed_grams.max(0.0);
-        let crumbs = meal * self.crumbs_share();
-        let dt_h = 24.0 * dt_days;
-        let mut feed_g = crumbs * light_cfg.photoperiod.share_of_full_light(hour_of_day, dt_h);
-        let mut sunk_g = 0.0;
-        if meal > crumbs && (FEEDING_HOUR - hour_of_day).rem_euclid(24.0) < dt_h {
-            feed_g += meal - crumbs;
-            // Pieces that find no sand stay in the water
-            sunk_g = meal - self.sink_pieces(meal, day.floor() as u32 ^ 0x5eed);
-        }
-        if feed_g > 0.0 {
-            self.suspended_detritus_g += feed_g - sunk_g;
-            self.cumulative_feed_g += feed_g as f64;
-            // Trace food silicate replenishment
-            self.silicate_umol_l = (self.silicate_umol_l
-                + feed_g * FOOD_SILICATE_UMOL_PER_G / water_l(baked, flow))
-            .min(40.0);
-        }
-
+        // 1. What drifts settles where the water is calm
         // Compute shear-weighted settling capacities across upward-facing patches
         let mut settle_w = vec![0.0_f32; n];
         let mut sum_settle_w = 0.0_f64;
