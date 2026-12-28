@@ -59,7 +59,7 @@ The **shape** of these reactions is standard for sediment models. Their **maximu
 | Organic carbon, ammonium, nitrite at half speed | 30, 6, 5 µmol/L | – | assumed |
 | Effect of temperature | doubles per 10 °C | – | assumed, usual value |
 | How the four bacterial groups grow, die and spread | see [cycling.md](cycling.md) | | |
-| N and P set free per C respired | 0.015 and 0.0004 | – | assumed |
+| N and P set free per C respired | none: dissolved organic carbon holds none here, what releases it gives them off on its own | – | keeps the books straight |
 
 ## Sulfide
 

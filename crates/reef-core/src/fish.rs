@@ -27,7 +27,7 @@ use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
 use crate::chemistry::BulkChemState;
-use crate::ecology::{drop_waste, EcologyState, FILM_G_M2};
+use crate::ecology::{drop_waste, water_l, EcologyState, FILM_G_M2};
 use crate::fish_swim::{Chart, Habit, Motion, Sea, Shelter, Station, Swimmer, Territory};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
@@ -57,6 +57,8 @@ const ACTIVE: f32 = 1.27;
 const RESP_STARVED: f32 = 0.5;
 /// How long food stays in the gut (days, assumed).
 const GUT_DAYS: f32 = 0.2;
+/// Share of dry food that fishes digest, plant eaters too (assumed).
+const DIET_DIGESTED: f64 = 0.80;
 /// Rock and glass that a grazer of 10 cm can go over per day (m2), and the share of the diatoms and
 /// turf that it takes off with its bites (assumed).
 const GRAZED_M2: f32 = 0.6;
@@ -111,11 +113,12 @@ pub struct FishTraits {
     pub growth_per_year: f32,
     /// Most it eats per day (g dry at 1 g fresh, with the exponent of its respiration; assumed).
     ration: f32,
-    /// Share of its food that it digests (assumed; usual for flesh and prepared food, or algae).
+    /// Share that it digests of what it grazes or catches itself (assumed; [`DIET_DIGESTED`] of dry
+    /// food, much less of algae).
     digest: f64,
-    /// Share of the food drifting in the tank that a hungry one of 6 cm snaps up per day of full
-    /// light (assumed: a firefish sees and takes a crumb within an hour or so).
-    catch_per_day: f32,
+    /// Water (L) that a hungry one of 6 cm clears of food per second in full light: 1.2 for anthias
+    /// in a flume (Genin et al. 2024), a little less for the others and tangs (assumed).
+    search_l_s: f32,
     /// It grazes films, nori and seaweed.
     grazes: bool,
     pub shape: Shape,
@@ -132,7 +135,7 @@ const FIREFISH: FishTraits = FishTraits {
     growth_per_year: 1.2,
     ration: 0.045,
     digest: 0.80,
-    catch_per_day: 24.0,
+    search_l_s: 1.0,
     grazes: false,
     shape: Shape::Firefish,
     habit: Habit::FIREFISH,
@@ -148,7 +151,7 @@ const YELLOW_TANG: FishTraits = FishTraits {
     growth_per_year: 0.5,
     ration: 0.070,
     digest: 0.55,
-    catch_per_day: 12.0,
+    search_l_s: 0.5,
     grazes: true,
     shape: Shape::YellowTang,
     habit: Habit::TANG,
@@ -172,7 +175,7 @@ const CLOWNFISH: FishTraits = FishTraits {
     growth_per_year: 0.8,
     ration: 0.045,
     digest: 0.80,
-    catch_per_day: 24.0,
+    search_l_s: 1.0,
     grazes: false,
     shape: Shape::Clownfish,
     habit: Habit::CLOWNFISH,
@@ -188,7 +191,7 @@ const ANTHIAS: FishTraits = FishTraits {
     growth_per_year: 0.5,
     ration: 0.060,
     digest: 0.80,
-    catch_per_day: 30.0,
+    search_l_s: 1.2,
     grazes: false,
     shape: Shape::Anthias,
     habit: Habit::ANTHIAS,
@@ -204,7 +207,7 @@ const CARDINALFISH: FishTraits = FishTraits {
     growth_per_year: 0.8,
     ration: 0.045,
     digest: 0.80,
-    catch_per_day: 24.0,
+    search_l_s: 1.0,
     grazes: false,
     shape: Shape::Cardinalfish,
     habit: Habit::CARDINALFISH,
@@ -221,7 +224,7 @@ const WRASSE: FishTraits = FishTraits {
     growth_per_year: 0.6,
     ration: 0.050,
     digest: 0.80,
-    catch_per_day: 24.0,
+    search_l_s: 1.0,
     grazes: false,
     shape: Shape::Wrasse,
     habit: Habit::WRASSE,
@@ -665,10 +668,15 @@ impl FishState {
         // They hunt by eye
         let sight = (light_mult / 0.3).clamp(0.0, 1.0);
         let mol = tank.ecology.detritus_params;
+        let seconds = days * 86_400.0;
+        let water_l = water_l(tank.baked, tank.flow);
         let mut hungry: Vec<(usize, f32)> = (fishes.iter().enumerate())
             .map(|(i, f)| {
                 let size = (f.length_m / 0.06).powi(2);
-                (i, f.species.traits().catch_per_day * sight * size * days)
+                (
+                    i,
+                    f.species.traits().search_l_s * sight * size * seconds / water_l,
+                )
             })
             .collect();
         // What the full ones leave goes to the others
@@ -684,14 +692,13 @@ impl FishState {
                 let f = &mut fishes[i];
                 let g = (drifting * part * catch).min(f.room_g(mol.mol_c_per_g));
                 tank.ecology.suspended_detritus_g -= g;
-                self.swallow(f, Cnp::of_food(g, &mol), g);
+                self.swallow(f, Cnp::of_food(g, &mol), g, DIET_DIGESTED);
             }
             hungry = if full.is_empty() { Vec::new() } else { rest };
         }
     }
 
-    fn swallow(&mut self, f: &mut Fish, m: Cnp, dry_g: f32) {
-        let digest = f.species.traits().digest;
+    fn swallow(&mut self, f: &mut Fish, m: Cnp, dry_g: f32, digest: f64) {
         self.eaten.add(m);
         self.tally(f.species).eaten_g += dry_g as f64;
         f.gut.add(m.scaled(digest));
@@ -707,11 +714,12 @@ impl FishState {
         if sight * room <= 0.0 {
             return;
         }
+        let digest = f.species.traits().digest;
         let nori = &mut tank.ecology.life.nori_g;
         let g = (*nori * (1.0 - (-24.0 * sight * days).exp())).min(room);
         *nori -= g;
         room -= g;
-        self.swallow(f, Cnp::of_food(g, &mol), g);
+        self.swallow(f, Cnp::of_food(g, &mol), g, digest);
 
         let p = &tank.baked.patches;
         let n = p.len();
@@ -759,7 +767,7 @@ impl FishState {
             e.refresh_cover_sums(i);
         }
         room -= dry as f32;
-        self.swallow(f, food, dry as f32);
+        self.swallow(f, food, dry as f32, digest);
 
         // Tough fronds only when it is still hungry, a bite here and there
         let tank_mid = [0.5 * tank.baked.field.tank.length_x, 0.0, 0.0];
@@ -767,7 +775,7 @@ impl FishState {
         let got = tank
             .macroalga
             .browse(tank_mid, 10.0, bite, tank.baked, tank.light);
-        self.swallow(f, got, got.c as f32 / mol.mol_c_per_g);
+        self.swallow(f, got, got.c as f32 / mol.mol_c_per_g, digest);
     }
 
     /// Digest, breathe, grow, excrete and defecate.

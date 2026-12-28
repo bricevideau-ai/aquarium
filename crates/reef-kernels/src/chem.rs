@@ -426,11 +426,12 @@ pub fn step_pore_reactions_cell(
     d_denit = d_denit.min((no3 + d_nob) * 0.92);
 
     // Apply exact marine stoichiometries
-    // 1. Aerobic respiration: DOC + O2 -> DIC + net oligotrophic N mineralization (~2% net DIN release)
+    // 1. Aerobic respiration: DOC + O2 -> DIC. DOC holds no nitrogen or phosphorus: whatever releases it
+    //    gives those off on its own
     conc[SP_O2] = (conc[SP_O2] - d_aero - 1.5 * d_aob - 0.5 * d_nob - 2.0 * d_h2s_ox).max(0.0);
     conc[SP_DOC] = (conc[SP_DOC] - d_aero - 1.25 * d_denit - 2.0 * d_srb).max(0.0);
     conc[SP_DIC] = (conc[SP_DIC] + d_aero + 1.25 * d_denit + 2.0 * d_srb).max(0.05);
-    conc[SP_TAN] = (conc[SP_TAN] - d_aob + d_aero * 0.015).max(0.0);
+    conc[SP_TAN] = (conc[SP_TAN] - d_aob).max(0.0);
     conc[SP_NO2] = (conc[SP_NO2] + d_aob - d_nob).max(0.0);
     conc[SP_NO3] = (conc[SP_NO3] + d_nob - d_denit).max(0.0);
     // Natural aragonite phosphate adsorption buffers excess PO4 release in carbonate sand
@@ -439,16 +440,13 @@ pub fn step_pore_reactions_cell(
     } else {
         0.0
     };
-    conc[SP_PO4] = (conc[SP_PO4] + (d_aero + 1.25 * d_denit) * 0.0004 - po4_ads).max(0.0);
+    conc[SP_PO4] = (conc[SP_PO4] - po4_ads).max(0.0);
     conc[SP_H2S] = (conc[SP_H2S] + d_srb - d_h2s_ox).max(0.0);
 
     // Alkalinity balance:
     // Nitrification: -2 TA | Denitrification: +1 TA | Sulfate red: +2 TA | H2S ox: -2 TA
-    // Ammonium released: +1 TA | Phosphate released: -1 TA (Wolf-Gladrow et al. 2007)
-    let released = d_aero * 0.015 - (d_aero + 1.25 * d_denit) * 0.0004;
-    conc[SP_TA] = (conc[SP_TA] - 2.0 * d_aob + 1.0 * d_denit + 2.0 * d_srb - 2.0 * d_h2s_ox
-        + released)
-        .max(0.10);
+    conc[SP_TA] =
+        (conc[SP_TA] - 2.0 * d_aob + 1.0 * d_denit + 2.0 * d_srb - 2.0 * d_h2s_ox).max(0.10);
 
     // 2. Spontaneous biogenic coral-sand carbonate dissolution:
     //    Natural Indo-Pacific coral sand contains biogenic high-Mg calcite (~14% MgCO3,

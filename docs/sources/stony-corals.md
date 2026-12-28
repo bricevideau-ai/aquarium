@@ -14,7 +14,7 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 | Photosynthesis, fastest gross | 1.40 µmol O2/cm²/h | 14.13 µg C/cm²/h at 150 µmol/m²/s, i.e. 1.18 µmol C ([Ezzat et al. 2015][ezza]). **But** [Houlbrèque et al. 2004][houl1] measured only 0.20 in starved and 0.57 in fed corals | this species, high end |
 | Respiration | 0.45 µmol O2/cm²/h | 0.43 to 0.44 (Houlbrèque et al. 2004) | this species |
 | Tissue | 1.0 mol C/m² (1.2 mg C/cm²) | 0.97 mg protein per cm² ([Tambutté et al. 2015][tamb]) | estimated from the protein; C:N 8.5 and C:P 200 assumed |
-| Food | strains 10 mL/cm²/h, absorbs 70% | plankton 1.2 and dissolved nitrogen 1.55 ng N per polyp and hour ([Houlbrèque et al. 2004][houl2]) | set to match; absorbed share assumed |
+| Food | strains 10 mL/cm²/h, absorbs 70% | plankton 1.2 and dissolved nitrogen 1.55 ng N per polyp and hour ([Houlbrèque et al. 2004][houl2]). For live *Artemia*, the rates of [Saper et al. 2023][saper] work out at about 14 mL/cm²/h for *Acropora millepora* and 4 for *Pocillopora acuta* | set to match; absorbed share assumed. Fishes get at the food first, so corals live mostly on droppings and leftovers |
 | Nutrient uptake | half-saturation 4, 3, 0.8 µmol/L for ammonium, nitrate, phosphate | – | assumed |
 | Skeleton | 2.6 g/cm³, about 11% porous | 8.28 and 15.57% porous in shallow and deep colonies ([Kramer et al. 2022][kram]; its text is not consistent about which is which) | this species |
 | Shape | tips fork, keep clear of each other, colony round | [Shaish & Rinkevich 2009][sh09], [Shaish et al. 2007][sh07], Rinkevich & Loya 1983 (not opened) | this species; angles and distances assumed |
@@ -121,3 +121,4 @@ Brightness and colour forms are chosen by eye.
 [bess]: https://link.springer.com/10.1038/s41598-017-11783-z
 [fibr]: https://cris.haifa.ac.il/en/publications/coral-illumination-through-an-optic-glass-fiber-incorporation-of-/
 [favi]: https://cris.haifa.ac.il/en/publications/oriented-intra-colonial-transport-of-sup14supc-labeled-materials-/
+[saper]: https://link.springer.com/article/10.1007/s00338-023-02397-1

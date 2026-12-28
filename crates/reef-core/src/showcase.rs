@@ -282,8 +282,8 @@ fn euphyllia_garden() -> TankConfig {
             right: clean,
         },
         feeding: FeedingConfig {
-            daily_feed_grams: 2.5,
-            nori_g_per_day: 0.6,
+            daily_feed_grams: 0.6,
+            nori_g_per_day: 0.0,
             ..Default::default()
         },
         cleanup_crew: CleanupCrewConfig {

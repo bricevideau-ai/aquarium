@@ -21,6 +21,7 @@ The six species are those of [Andrea Minnella's reef][dani], which this project 
 | Anthias, *Pseudanthias squamipinnis*: largest size | 15 cm | males 15 cm, females 7 cm ([FishBase][an]) | this species |
 | – mass | 0.01862 × length^2.96 | the same (FishBase) | this species |
 | – company and food | a group in the current, one purple male with a long third spine; eats what drifts by | harems that feed on zooplankton (FishBase) | this species |
+| – food caught | a hungry one of 6 cm clears 1.2 L/s of water | takes 40–50% of the prey that a current of 3 cm/s brings through a 0.3 × 0.3 m flume, about 10% at 15 cm/s ([Genin et al. 2024][gen24]); we work out 1.1–1.4 L/s from this | this species, live *Artemia* of 0.6 mm; crumbs of dry food assumed as easy to see |
 | Cardinalfish, *Pterapogon kauderni*: largest size | 8.6 cm | 8.6 cm ([FishBase][bc]) | this species |
 | – mass | 0.02399 × length^2.91 | the same (FishBase) | this species |
 | – company and food | a small group before its shelter by day | groups of about nine over long-spined urchins, active by day, mostly copepods ([Wikipedia][bcw]) | this species; here it shelters among rocks |
@@ -35,9 +36,9 @@ Outlines and colours were measured on photographs: those of the article for the 
 | --- | --- |
 | Length when bought | tangs 10 cm; clownfish 6.5 cm, the others 5.1 cm; anthias 8.5 cm, the others 6.8 cm; cardinalfish and wrasse 5.5 cm |
 | Mass of the wrasse | 0.012 × length^3; no measurement found |
-| Food digested | 80%, by tangs 55% |
+| Food digested | 80%; 55% of the algae and nori that tangs eat |
 | Most eaten a day at 1 g of fish, × mass^0.76 | tangs 70 mg, anthias 60 mg, wrasse 50 mg, clownfish and cardinalfish 45 mg dry |
-| Drifting food found per day of full light, for a 6 cm fish | anthias 30 times, tangs 12 times, the others 24 times what drifts |
+| Water cleared of food by the other fishes of 6 cm, in full light | tangs 0.5 L/s, the others 1 L/s; more with length squared |
 | Rock and glass grazed | 0.6 m² a day by a tang of 10 cm, which takes half of the diatoms and 80% of the turf it goes over |
 | Growth when well fed | 0.5 to 0.8 per year towards the largest size |
 | Which corals stand in for the anemone | torch, hammer and frogspawn first, then toadstool and *Xenia*; without them the clownfish sleep among the rocks. Keepers tell of all of these; no study was looked up |
@@ -71,3 +72,4 @@ With more food than they can eat, a day (`tests/fish.rs`): a clownfish 0.037 g d
 [per]: https://pmc.ncbi.nlm.nih.gov/articles/PMC7735264
 [inat]: https://www.inaturalist.org
 [dani]: https://www.danireef.com/2023/04/19/euphyllia-on-display-in-andrea-minnellas-stunning-aquarium/
+[gen24]: https://www.frontiersin.org/articles/10.3389/fmars.2024.1330477/full

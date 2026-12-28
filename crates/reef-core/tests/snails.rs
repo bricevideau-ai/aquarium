@@ -54,6 +54,15 @@ fn lay_table(w: &mut ReefWorld, film: f32, detritus: f32) {
 fn live(w: &mut ReefWorld, hours: f32) {
     let mut flux = vec![0.0; N_SPECIES * w.baked.bulk_dims.len()];
     let (hour, day) = (w.hour_of_day(), w.sim_days());
+    w.ecology.feed(
+        &w.baked,
+        &w.flow,
+        &w.config.light,
+        w.config.feeding,
+        hour,
+        day,
+        hours * 3600.0,
+    );
     w.ecology.step(
         &w.baked,
         &w.config.bed,
