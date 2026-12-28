@@ -10,21 +10,29 @@
 //! - Teal et al. (2008), global bioturbation intensity `D_b ~ 20 cm^2/yr`, Aquat. Biol. 2.
 //! - Negrini et al. (1999) / Benenati & Brosilow (1962), porosity near a flat wall.
 
-/// Gravity (m/s^2).
-pub const G: f32 = 9.81;
+use crate::ecology::{MOST_ANIMALS, MOST_SNAILS};
+use crate::units::SECONDS_PER_DAY;
+
+pub use crate::seawater::{DENSITY as RHO_W, GRAVITY as G, KINEMATIC_VISCOSITY as NU_W};
+
 /// von Karman constant.
 pub const KAPPA: f32 = 0.41;
-/// Seawater density (kg/m^3) at 25.5 C, 35 ppt.
-pub const RHO_W: f32 = 1023.3;
-/// Seawater kinematic viscosity (m^2/s).
-pub const NU_W: f32 = 9.2e-7;
 /// Coral-aragonite grain density (kg/m^3): between calcareous sand (2.65) and aragonite (2.94).
 pub const RHO_GRAIN: f32 = 2700.0;
 /// Global mean particle biodiffusivity of marine sediments, 20 cm^2/yr (Teal et al. 2008), m^2/s.
-pub const DB_REF_M2_S: f32 = 20.0e-4 / (365.25 * 86_400.0);
-/// e-folding depth (m) of particle biodiffusion below the surface (matches the existing
-/// meiofauna profile for solutes).
-pub const DB_DEPTH_M: f32 = 0.022;
+pub const DB_REF_M2_S: f32 = 20.0e-4 / (365.25 * SECONDS_PER_DAY);
+/// Depth (m) at which small burrowing animals mix the sand and its porewater `1/e` as much as at the
+/// top, and the same for sand snails.
+pub const ANIMAL_REACH_M: f32 = 0.022;
+pub const SNAIL_REACH_M: f32 = 0.012;
+/// Nikuradse roughness of a bed in grain diameters, and the height at which the log law gives no flow
+/// as a share of that roughness.
+const ROUGHNESS_GRAINS: f32 = 2.5;
+const ROUGHNESS_PER_Z0: f32 = 30.0;
+/// How fast porosity falls away from a flat wall, per grain diameter (non-spherical grains).
+const WALL_PACKING: f32 = 8.0;
+/// A slope never makes the critical stress less than this share of that on a flat bed.
+const LEAST_CRITICAL: f32 = 0.05;
 
 /// Submerged specific gravity `s - 1` of the grains.
 #[inline]
@@ -55,7 +63,7 @@ pub fn critical_stress_pa(d_m: f32) -> f32 {
 /// a bed of Nikuradse roughness `k_s = 2.5 d50` (`z0 = k_s / 30`).
 #[inline]
 pub fn log_law_drag(z_m: f32, d50_m: f32) -> f32 {
-    let z0 = 2.5 * d50_m / 30.0;
+    let z0 = ROUGHNESS_GRAINS * d50_m / ROUGHNESS_PER_Z0;
     let z = z_m.max(3.0 * z0);
     let l = (z / z0).ln();
     (KAPPA / l).powi(2)
@@ -120,7 +128,7 @@ impl TwoClassBed {
         let tr = self.reference_stress_pa(f);
         let u_star = (tau_pa / RHO_W).sqrt();
         let scale = u_star.powi(3) / (submerged_sg() * G);
-        let cs = crit_scale.max(0.05);
+        let cs = crit_scale.max(LEAST_CRITICAL);
         [
             wilcock_crowe_w_star(tau_pa / (tr[0] * cs)) * (1.0 - f) * scale,
             wilcock_crowe_w_star(tau_pa / (tr[1] * cs)) * f * scale,
@@ -141,9 +149,9 @@ pub fn wong_parker_m2_s(tau_pa: f32, d_m: f32) -> f32 {
 pub fn slope_critical_factor(tan_s: f32, tan_n: f32, tan_phi: f32) -> f32 {
     let phi = tan_phi.atan();
     let bs = tan_s.atan();
-    let along = ((phi + bs).sin() / phi.sin()).max(0.05);
+    let along = ((phi + bs).sin() / phi.sin()).max(LEAST_CRITICAL);
     let bn = tan_n.atan();
-    let across = (bn.cos() * (1.0 - (tan_n * tan_n) / (tan_phi * tan_phi))).max(0.05);
+    let across = (bn.cos() * (1.0 - (tan_n * tan_n) / (tan_phi * tan_phi))).max(LEAST_CRITICAL);
     along * across
 }
 
@@ -162,21 +170,21 @@ pub fn particle_biodiffusivity(infauna: f32, snail_stir: f32, depth_m: f32) -> f
     if depth_m < 0.0 {
         return 0.0;
     }
-    let inf = infauna.clamp(0.0, 1.5) * (-depth_m / DB_DEPTH_M).exp();
-    let snl = snail_stir.clamp(0.0, 2.0) * (-depth_m / 0.012).exp();
+    let inf = infauna.clamp(0.0, MOST_ANIMALS) * (-depth_m / ANIMAL_REACH_M).exp();
+    let snl = snail_stir.clamp(0.0, MOST_SNAILS) * (-depth_m / SNAIL_REACH_M).exp();
     DB_REF_M2_S * (inf + snl)
 }
 
 /// Porosity at distance `y_m` from a flat glass wall in a packing of grains of size `d_m` with
-/// bulk porosity `eps_b`: `eps_b + (1 - eps_b) exp(-g y / d)`, `g = 8` for non-spherical grains.
+/// bulk porosity `eps_b`: `eps_b + (1 - eps_b) exp(-g y / d)`, `g = 8` (`WALL_PACKING`) for non-spherical grains.
 #[inline]
 pub fn wall_porosity(y_m: f32, d_m: f32, eps_b: f32) -> f32 {
-    eps_b + (1.0 - eps_b) * (-8.0 * y_m.max(0.0) / d_m).exp()
+    eps_b + (1.0 - eps_b) * (-WALL_PACKING * y_m.max(0.0) / d_m).exp()
 }
 
 /// Mean porosity over the first grain diameter next to a wall.
 pub fn wall_zone_mean_porosity(eps_b: f32) -> f32 {
-    eps_b + (1.0 - eps_b) * (1.0 - (-8.0f32).exp()) / 8.0
+    eps_b + (1.0 - eps_b) * (1.0 - (-WALL_PACKING).exp()) / WALL_PACKING
 }
 
 #[cfg(test)]
