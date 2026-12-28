@@ -11,9 +11,9 @@ const SHELL := [
 	{"nacreous_interior": false, "apex_wear": 0.8, "fouling_strength": 1.0, "least_fouling": 0.6, "gloss": 0.0},
 ]
 const BODY := [
-	{"rings_on_head": 1.0, "blotches": 0.5, "blotch_color": Color(0.10, 0.07, 0.10), "speckle_amount": 0.35},
+	{"rings_on_head": 1.0, "blotches": 0.5, "blotch_color": Color(0.10, 0.07, 0.10), "speckle_amount": 0.35, "pedal_waves": 1.0},
 	{"blotches": 0.75, "blotch_color": Color(0.25, 0.14, 0.12), "speckle_color": Color(0.95, 0.85, 0.80), "speckle_amount": 0.9},
-	{"colour_spread": 1.0},
+	{"colour_spread": 1.0, "pedal_waves": 1.0},
 	{"blotches": 0.55, "blotch_color": Color(0.20, 0.15, 0.12), "speckle_color": Color(1.0, 0.98, 0.9), "speckle_amount": 1.0},
 	{"blotches": 0.30, "blotch_color": Color(0.45, 0.42, 0.38), "speckle_color": Color(0.20, 0.19, 0.18), "speckle_amount": 1.0},
 	{},
@@ -29,3 +29,5 @@ static func dress(species: int, shell: ShaderMaterial, body: ShaderMaterial) -> 
 	for key: String in BODY[species]:
 		body.set_shader_parameter(key, BODY[species][key])
 	body.set_shader_parameter("half_length", ReefController.snail_half_length(species))
+	body.set_shader_parameter("head_ahead", ReefController.snail_head_ahead(species) / ReefController.snail_half_length(species))
+	body.set_shader_parameter("mouth", ReefController.snail_mouth(species))

@@ -26,6 +26,9 @@ pub struct Anatomy {
     pub head_radius: f32,
     /// Snout: length, radius at its root, radius at its tip.
     pub snout: V3,
+    /// Radius of the round face at the end of the snout, pressed on the ground, with the mouth in its
+    /// middle (0 = none). `snail_body.gdshader` draws and moves the mouth.
+    pub mouth_disc: f32,
     pub tentacle_length: f32,
     pub tentacle_radius: f32,
     /// Eye stalks beside the tentacles: length. Without stalks the eyes sit on a swelling that
@@ -82,7 +85,42 @@ fn cone(p: V3, a: V3, b: V3, ra: f32, rb: f32) -> f32 {
     length(sub(p, add(a, scale3(ab, t)))) - lerp(ra, rb, t)
 }
 
+/// Upright cylinder around `c` with rounded edges: radius `r`, half the height `h`.
+fn puck(p: V3, c: V3, r: f32, h: f32) -> f32 {
+    let round = 0.8 * h;
+    let out = [
+        (p[0] - c[0]).hypot(p[2] - c[2]) - (r - round),
+        (p[1] - c[1]).abs() - (h - round),
+    ];
+    out[0].max(0.0).hypot(out[1].max(0.0)) + out[0].max(out[1]).min(0.0) - round
+}
+
 impl Anatomy {
+    /// Middle of the mouth (how far ahead of the middle of the foot) and radius of its face.
+    pub fn mouth(&self) -> [f32; 2] {
+        if self.mouth_disc > 0.0 {
+            [self.head[2] + self.snout[0], self.mouth_disc]
+        } else {
+            [0.0; 2]
+        }
+    }
+
+    /// How far the roots of the tentacles are ahead of the middle of the foot.
+    pub fn head_ahead(&self) -> f32 {
+        self.head[2] + 0.35 * self.head_radius
+    }
+
+    /// How thick the foot is at `p`, seen from below: 0 at its edge, 1 where no light comes through.
+    fn thickness(&self, p: V3) -> f32 {
+        let half = 0.5 * self.foot[0];
+        if p[2] > half {
+            return 1.0;
+        }
+        let inside = (self.half_width((0.5 * p[2] / half + 0.5).clamp(0.0, 1.0)) - p[0].abs())
+            .min(half - p[2].abs());
+        smoothstep(0.0, 0.42 * self.foot[1], inside)
+    }
+
     /// Half the width of the foot at `t` (0 = tail, 1 = front end).
     fn half_width(&self, t: f32) -> f32 {
         let wide = 1.0 - self.foot_widest;
@@ -152,22 +190,25 @@ impl Anatomy {
         // Snout, bent down to the ground, with a lip at its end
         let [reach, wide, tip] = self.snout;
         let bend = add(self.head, [0.0, -0.10 * reach, 0.55 * reach]);
-        let end = [
-            0.0,
-            (self.head[1] - 0.62 * reach).max(1.05 * tip),
-            self.head[2] + reach,
-        ];
+        let disc = self.mouth_disc;
+        let low = if disc > 0.0 {
+            0.5 * disc
+        } else {
+            (self.head[1] - 0.62 * reach).max(1.05 * tip)
+        };
+        let end = [0.0, low, self.head[2] + reach];
         let mut snout = cone(p, self.head, bend, wide, 0.5 * (wide + tip));
         snout = smooth_min(
             snout,
             cone(p, bend, end, 0.5 * (wide + tip), tip),
             0.6 * wide,
         );
-        snout = smooth_min(
-            snout,
-            ellipsoid(p, end, [1.25 * tip, 0.8 * tip, 0.7 * tip]),
-            0.5 * tip,
-        );
+        let lips = if disc > 0.0 {
+            puck(p, [0.0, 0.30 * disc, end[2]], disc, 0.36 * disc)
+        } else {
+            ellipsoid(p, end, [1.25 * tip, 0.8 * tip, 0.7 * tip])
+        };
+        snout = smooth_min(snout, lips, 0.5 * tip);
         d = smooth_min(d, snout, 0.6 * k);
         // Roots of the tentacles, and eye stalks
         let t = self.tentacle(1.0);
@@ -441,7 +482,9 @@ impl Anatomy {
             .max(seat.mouth[1] + 2.2 * seat.mouth_radius)
             .max(thick)
             + 3.0 * cell;
-        let front = (0.5 * len).max(self.head[2] + self.snout[0] + self.head_radius) + 3.0 * cell;
+        let front = (0.5 * len)
+            .max(self.head[2] + self.snout[0] + self.head_radius.max(self.mouth_disc))
+            + 3.0 * cell;
         let lo = [-hw, -3.0 * cell, -0.5 * len - 3.0 * cell];
         let dims =
             [2.0 * hw, top + 3.0 * cell, front - lo[2]].map(|v| (v / cell).ceil() as usize + 1);
@@ -537,15 +580,23 @@ impl Anatomy {
         mesh
     }
 
-    fn push_skin(&self, mesh: &mut ProcMesh, p: V3, seat: &Seat, cell: f32) {
+    fn push_skin(&self, mesh: &mut ProcMesh, mut p: V3, seat: &Seat, cell: f32) {
         let e = 0.7 * cell;
-        let slope = |k: usize| {
-            let (mut a, mut b) = (p, p);
-            a[k] += e;
-            b[k] -= e;
-            self.distance(a, seat) - self.distance(b, seat)
+        let normal = |p: V3| {
+            let slope = |k: usize| {
+                let (mut a, mut b) = (p, p);
+                a[k] += e;
+                b[k] -= e;
+                self.distance(a, seat) - self.distance(b, seat)
+            };
+            normalize([slope(0), slope(1), slope(2)])
         };
-        let n = normalize([slope(0), slope(1), slope(2)]);
+        // Onto the skin, or the thin edge of the foot comes out jagged
+        for _ in 0..2 {
+            let off = self.distance(p, seat).clamp(-0.5 * cell, 0.5 * cell);
+            p = sub(p, scale3(normal(p), off));
+        }
+        let n = normal(p);
         let under = n[1] < -0.6 && p[1] < 0.10 * self.foot[2];
         let back = smoothstep(0.10, 0.75, p[1] / self.foot[2]) * smoothstep(-0.5, 0.4, n[1]);
         let [c0, c1, c2] = if under {
@@ -555,6 +606,6 @@ impl Anatomy {
         };
         let reg = if under { region::SOLE } else { region::SKIN };
         let uv = [p[2] / self.foot[0] + 0.5, p[1] / self.foot[2]];
-        mesh.push_vertex(p, n, uv, [reg, back], [c0, c1, c2, 1.0]);
+        mesh.push_vertex(p, n, uv, [reg, back], [c0, c1, c2, self.thickness(p)]);
     }
 }
