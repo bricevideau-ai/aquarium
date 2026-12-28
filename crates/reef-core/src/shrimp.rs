@@ -47,8 +47,10 @@ use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_INVER
 use crate::random::roll;
 use crate::rockwork::Moves;
 use crate::shrimp_swim::{Swim, Water};
+use crate::snail_life::Morsel;
 use crate::urchin::Urchin;
 use crate::vec3::{cross, dist, normalize, tangent};
+use reef_kernels::ecology::DetritusParams;
 
 /// Fresh mass (g) = `MASS_A * L^3`, L in cm from the eyes to the end of the tail (assumed, usual for
 /// slender shrimps).
@@ -120,6 +122,8 @@ const REACH_M: f32 = 0.025;
 /// left after this many days at 21 C, and exp(-(t / FLESH_DAYS)^3) after `t`. Twice as fast 10 C warmer.
 /// Fitted to dead fishes in tanks and ponds, see `docs/sources/reef-fishes.md`.
 const FLESH_DAYS: f32 = 7.2;
+/// The thin skin of a coral, laid bare on all sides, goes faster (assumed).
+const CORAL_DAYS: f32 = 2.0;
 const FLESH_Q10: f32 = 2.0;
 /// It counts as gone after so many times that.
 const FLESH_GONE: f32 = 2.2;
@@ -234,6 +238,8 @@ pub enum RemainsOf {
     Firefish,
     /// A dead fish.
     Fish(FishSpecies),
+    /// Tissue of a dead coral.
+    Coral,
 }
 
 impl RemainsOf {
@@ -241,7 +247,15 @@ impl RemainsOf {
         match self {
             Self::Firefish => Some(FishSpecies::Firefish),
             Self::Fish(species) => Some(species),
-            Self::Molt(_) | Self::Shrimp(_) | Self::Snail => None,
+            Self::Molt(_) | Self::Shrimp(_) | Self::Snail | Self::Coral => None,
+        }
+    }
+
+    /// Days until exp(-1) of its flesh is left at 21 C.
+    fn rots_in_days(self) -> f32 {
+        match self {
+            Self::Coral => CORAL_DAYS,
+            _ => FLESH_DAYS,
         }
     }
 
@@ -874,6 +888,68 @@ impl ShrimpState {
         });
     }
 
+    /// The dead that others can eat, as pieces of food, and which of the remains each is.
+    pub(crate) fn bodies(&self, food: &DetritusParams) -> Vec<(usize, Morsel)> {
+        let grams = |r: &Remains| r.food.c as f32 / food.mol_c_per_g;
+        (self.remains.iter().enumerate())
+            .filter(|(_, r)| r.of.is_flesh() && grams(r) > 1e-4)
+            .map(|(k, r)| {
+                let (patch, grams) = (r.patch, grams(r));
+                (k, Morsel { patch, grams })
+            })
+            .collect()
+    }
+
+    /// Hermit crabs and *Nassarius* have eaten so many grams of some bodies. Flesh holds more
+    /// nitrogen than they are made of: the surplus goes into the water.
+    pub(crate) fn gnaw(
+        &mut self,
+        bitten: &[(usize, f32)],
+        food: &DetritusParams,
+        baked: &BakedAquascape,
+        flux: &mut [f32],
+    ) {
+        for &(k, grams) in bitten.iter().filter(|b| b.1 > 0.0) {
+            let r = &mut self.remains[k];
+            let kept = Cnp::of_food(grams, food);
+            let bite = r.food.scaled((kept.c / r.food.c).min(1.0));
+            r.food.add(bite.scaled(-1.0));
+            self.returned.add(bite);
+            let mut water = Surroundings {
+                flux,
+                n_bulk: baked.bulk_dims.len(),
+                cell: baked.patches.bulk_cell_idx[r.patch] as usize,
+            };
+            let surplus = Cnp {
+                c: 0.0,
+                n: bite.n - kept.n,
+                p: bite.p - kept.p,
+            };
+            water.take_up(surplus, 0.0);
+        }
+    }
+
+    /// Tissue of a coral has come off and lies on surface patch `patch`.
+    pub(crate) fn lay_out_coral(&mut self, tissue: Cnp, patch: usize, baked: &BakedAquascape) {
+        self.eaten.add(tissue);
+        let same = |r: &&mut Remains| r.of == RemainsOf::Coral && r.patch == patch && r.age < 0.5;
+        if let Some(r) = self.remains.iter_mut().find(same) {
+            r.food.add(tissue);
+            return;
+        }
+        let p = &baked.patches;
+        self.remains.push(Remains {
+            of: RemainsOf::Coral,
+            patch,
+            normal: [p.norm_x[patch], p.norm_y[patch], p.norm_z[patch]],
+            heading: [1.0, 0.0, 0.0],
+            length_m: 0.01,
+            food: tissue,
+            lime_mol: 0.0,
+            age: 0.0,
+        });
+    }
+
     /// Let a cleaner shrimp, chosen by `pick` (0..1), eat `slime` off a fish. Returns whether there
     /// is one that can.
     pub(crate) fn clean(&mut self, slime: Cnp, pick: f32) -> bool {
@@ -919,7 +995,7 @@ impl ShrimpState {
             r.age += days;
             let part = |by: f32| (1.0 - (-by as f64).exp()).clamp(0.0, 1.0);
             let old = if r.of.is_flesh() {
-                let pace = FLESH_Q10.powf((tank.temp_c[cell] - 21.0) / 10.0) / FLESH_DAYS;
+                let pace = FLESH_Q10.powf((tank.temp_c[cell] - 21.0) / 10.0) / r.of.rots_in_days();
                 let (from, to) = (was * pace, r.age * pace);
                 let mut lost = r.food.scaled(part(to.powi(3) - from.powi(3)));
                 if r.of.fish().is_some() {

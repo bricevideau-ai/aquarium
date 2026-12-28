@@ -86,7 +86,10 @@ impl Makeup {
 /// `docs/sources/cycling.md`; no value was found for grown snails, urchins and sea cucumbers.
 pub(crate) const NH3_LC50_FISH: f32 = 1.5;
 pub(crate) const NH3_LC50_INVERTEBRATE: f32 = 1.0;
-pub(crate) const NH3_LC50_CORAL: f32 = 0.095;
+pub(crate) const NH3_LC50_ACROPORA: f32 = 0.095;
+pub(crate) const NH3_LC50_PORITID: f32 = 0.12;
+pub(crate) const NH3_LC50_LARGE_POLYPS: f32 = 0.165;
+pub(crate) const NH3_LC50_SOFT_CORAL: f32 = 0.34;
 
 /// Days of exposure behind those values.
 const LC50_DAYS: f32 = 4.0;
@@ -220,8 +223,8 @@ mod tests {
     #[test]
     fn ammonia_kills_by_dose() {
         // At the LC50, after the four days it was measured over
-        let left = |c: f32, days: f32| 1.0 - nh3_wasting(c, NH3_LC50_CORAL, 0.4, days);
-        assert!((left(NH3_LC50_CORAL, 4.0) - 0.4).abs() < 1e-5);
+        let left = |c: f32, days: f32| 1.0 - nh3_wasting(c, NH3_LC50_ACROPORA, 0.4, days);
+        assert!((left(NH3_LC50_ACROPORA, 4.0) - 0.4).abs() < 1e-5);
         // Corals waste away in a new tank that fishes would survive
         assert!(left(0.07, 10.0) < 0.35);
         assert!(nh3_harm_per_day(0.07, NH3_LC50_FISH) < 1e-3);

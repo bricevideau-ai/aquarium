@@ -45,7 +45,12 @@ Only `NH3` counts, about 5% of the ammonia at pH 8 (dissociation after Clegg & W
 | --- | --- | --- | --- |
 | Fishes | 1.5 | 0.52 to 2.93 in five species, four days ([table][ammo]) | other species |
 | Snails, shrimps, urchins, sea cucumbers | 1.0 | shrimps and small crustaceans 0.64 to 1.66 ([table][ammo], [grass shrimp][gras]), oyster 11.8 | shrimps measured; nothing found for grown snails, urchins and sea cucumbers |
-| Corals | 0.095 | *Acropora formosa* 0.095 in ten days; larvae of *A. palmata* 0.055 to 0.074 in two ([Woodley, NOAA][wood]) | one species, taken as four days for all |
+| Branching and plating stony corals | 0.095 | *Acropora formosa* 0.095 in ten days (regrowth of tissue); larvae of *A. palmata* 0.055 to 0.074 in two ([Woodley, NOAA][wood]) | one species, taken as four days for all |
+| *Goniopora* | 0.12 | at 33 °C, half of *Porites* die in two days at 1.26 times what kills half of *Acropora* ([2019][turb]) | relative, by that ratio |
+| Euphyllias, brain corals and other large polyps | 0.165 | *Turbinaria* 1.74 times *Acropora*, same test; keepers call Euphyllias robust | **assumed**: that ratio, none of them was measured |
+| Soft corals, mushrooms, *Zoanthus* | 0.34 | *Xenia umbellata* 0.28 mg/L of nitrogen in four days ([Bussanelo et al. 2024][xeni]) | one species, taken for all |
+
+What ammonia takes from a coral comes off and rots at once, with its nitrogen; when it dies, the rest rots like a body, but faster: `exp(-(t / 2 days)^3)` is left after `t` at 21 °C (**assumed**; keepers see skeletons bare within hours or days). So a dying coral poisons its neighbours.
 
 Nitrite does no harm in the model. In seawater the chloride keeps it out of the gills: invertebrates die at 10 to 300 mg/L of nitrogen and fishes at 100 to 1000 ([review][nitr]), far above any new tank.
 
@@ -103,6 +108,8 @@ Read, at least the part with the numbers, in December 2026: all that are linked,
 [rubb]: https://int-res.com/articles/meps_oa/m386p071.pdf
 [ammo]: https://vtechworks.lib.vt.edu/server/api/core/bitstreams/bf5b5e05-628d-4e20-a0f0-46849bfdcf33/content
 [gras]: https://vtechworks.lib.vt.edu/server/api/core/bitstreams/b64a817c-68f0-4ef9-a960-f8206b8f74b2/content
+[turb]: https://www.e3s-conferences.org/articles/e3sconf/pdf/2019/19/e3sconf_cgeee2018_01002.pdf
+[xeni]: https://periodicos.ufc.br/arquivosdecienciadomar/article/view/92219
 [wood]: https://cdn.coastalscience.noaa.gov/sdi-f-and-ecp-program-review/19_KSB_5_Ammonia_Corals_Urchins_Woodley.pdf
 [nitr]: https://www.globalseafood.org/?p=32150
 [hova]: https://pmc.ncbi.nlm.nih.gov/articles/PMC124703

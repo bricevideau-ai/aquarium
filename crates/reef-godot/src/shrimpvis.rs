@@ -127,7 +127,9 @@ impl Troupe {
             let (species, state) = match r.of {
                 RemainsOf::Molt(s) => (s, 1_i64),
                 RemainsOf::Shrimp(s) => (s, 2),
-                RemainsOf::Snail | RemainsOf::Firefish | RemainsOf::Fish(_) => continue,
+                RemainsOf::Snail | RemainsOf::Firefish | RemainsOf::Fish(_) | RemainsOf::Coral => {
+                    continue
+                }
             };
             let p = &w.baked.patches;
             let i = r.patch;

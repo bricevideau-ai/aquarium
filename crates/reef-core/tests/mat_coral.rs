@@ -465,11 +465,11 @@ fn heat_acid_and_hunger_slow_the_beat_and_darkness_kills() {
     assert!(t.symbionts < 0.6 && t.beats < 20.0, "{t:?}");
 
     w.light.bulk_peak_par.fill(0.0);
-    let (litter, held) = (w.macroalga.litter.c, w.mat_corals.total().c);
+    let held = w.mat_corals.total().c;
     set(&mut w, SP_DOC, 0.0);
     live(&mut w, 120, 0.0);
     assert!(w.mat_corals.heads.is_empty() && w.mat_corals.died >= 1);
-    let left = w.macroalga.litter.c - litter;
+    let left: f64 = w.mat_corals.fallen.iter().map(|(_, m)| m.c).sum();
     assert!(left > 0.0 && left < held);
 }
 
