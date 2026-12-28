@@ -24,20 +24,22 @@
 use reef_kernels::chem::{o2_saturation_mol_m3, SP_O2};
 use reef_kernels::ecology::{ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::sdf_math::hash_u32;
-use reef_kernels::units::{molar_mass, DAYS_PER_YEAR};
+use reef_kernels::units::{molar_mass, DAYS_PER_YEAR, SECONDS_PER_DAY, ZERO_CELSIUS_K};
 use reef_kernels::PatchMaterial;
 use reef_procgen::fish_rig::{place, seen_from, Drive, Shape};
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
 use crate::chemistry::BulkChemState;
-use crate::ecology::{drop_waste, water_l, EcologyState, FILM_G_M2};
+use crate::ecology::{
+    drop_waste, water_l, EcologyState, DAYLIGHT, FILM_G_M2, FILM_NP, LONGEST_FRAME_S, VIEWER_STEP_S,
+};
 use crate::fish_swim::{Chart, Habit, Motion, Sea, Shelter, Station, Swimmer, Territory};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
 use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_FISH};
-use crate::random::roll;
+use crate::random::{roll, unit_24};
 use crate::shrimp::ShrimpState;
 use crate::shrimp_swim::Water;
 
@@ -77,10 +79,30 @@ const DIET_DIGESTED: f64 = 0.80;
 /// turf that it takes off with its bites (assumed).
 const GRAZED_M2: f32 = 0.6;
 const BITTEN: [f32; 2] = [0.5, 0.8];
+/// Lengths (m) that the grazed area and the water searched for food hold for; both go with the square.
+const GRAZER_M: f32 = 0.10;
+const HUNTER_M: f32 = 0.06;
+/// Light, relative to midday, from which they see their food as well as they can (assumed).
+const SEES_WELL: f32 = 0.3;
+/// How often a day all the nori would be eaten, and the seaweed gone over, by a fish that never gets full
+/// (assumed). Of what it still has room for it takes this share as seaweed.
+const NORI_PER_DAY: f32 = 24.0;
+const SEAWEED_PER_DAY: f32 = 24.0;
+const SEAWEED_SHARE: f32 = 0.5;
+/// It finds seaweed anywhere in the tank (m).
+const ANYWHERE_M: f32 = 10.0;
 
 /// Tissue relative to a normal fish of its length: the most it stores, and where it dies (assumed).
 const FULL: f32 = 1.2;
 const STARVED: f32 = 0.5;
+/// How far below `FULL` its appetite starts to fall, and what is left of it (assumed). It gets longer
+/// once it weighs more than normal, at full speed with this much more.
+const APPETITE_RANGE: f32 = 0.1;
+const LEAST_APPETITE: f32 = 0.1;
+const WELL_FILLED: f32 = 0.05;
+/// Fishes on sale differ in length: the shortest, and what chance adds.
+const ON_SALE: f32 = 0.95;
+const ON_SALE_RANGE: f32 = 0.10;
 
 /// Parasites and slime come back within about this time (days); how often a cleaner picks them off,
 /// what it leaves, and the share of the tissue that it takes as slime (assumed).
@@ -90,6 +112,18 @@ const ITCH_LEFT: f32 = 0.3;
 const SLIME: f64 = 0.0004;
 /// Its droppings fall to the ground within this distance (m).
 const DROP_M: f32 = 0.14;
+/// The nearest they fall, relative to that, and what chance adds.
+const DROP_NEAR: f32 = 0.3;
+const DROP_RANGE: f32 = 0.7;
+/// Ground counts as below them if it is no farther aside than this (m) and this level (y of the normal).
+/// Of several such places the highest is hit: a drop weighs this much against the way aside.
+const DROP_ASIDE_M: f32 = 0.05;
+const LEVEL: f32 = 0.3;
+const DROP_WEIGHT: f32 = 0.2;
+/// Room (m) between the middle of a cell and the rock for its water to be open.
+const OPEN_WATER_M: f32 = 0.004;
+/// Longest step (s) of the motion in the viewer, short enough for darts.
+const DART_STEP_S: f32 = 0.017;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FishSpecies {
@@ -338,7 +372,7 @@ impl Fish {
             return 0.0;
         }
         let held = (self.gut.c + self.waste.c) as f32 / mol_c_per_g;
-        let wants = ((FULL - self.condition()) / 0.1).clamp(0.1, 1.0);
+        let wants = ((FULL - self.condition()) / APPETITE_RANGE).clamp(LEAST_APPETITE, 1.0);
         let ration =
             self.species.traits().ration * self.species.fresh_mass_g(self.length_m).powf(RESP_EXP);
         (ration * GUT_DAYS * wants - held).max(0.0)
@@ -559,13 +593,13 @@ impl FishState {
         while self.count(species) < count.min(species.traits().most) {
             self.next_id += 1;
             let rng = hash_u32(seed as u32 ^ self.next_id.wrapping_mul(0x4f1b_bcdd));
-            let spread = (rng >> 8) as f32 / (1u32 << 24) as f32;
+            let spread = unit_24(rng);
             let rank = if self.count(species) == 0 {
                 1.0
             } else {
                 species.traits().follower
             };
-            let length_m = species.traits().stock_m * (0.95 + 0.10 * spread) * rank;
+            let length_m = species.traits().stock_m * (ON_SALE + ON_SALE_RANGE * spread) * rank;
             let Some(home) = self.home_for(species, length_m, self.next_id, rng, baked, flow)
             else {
                 break;
@@ -677,15 +711,15 @@ impl FishState {
 
     /// Feed, digest, grow, and visit the cleaners. Adds to `flux` (`sp * n_bulk + cell`, mol).
     pub fn step(&mut self, tank: &mut Waters, light_mult: f32, dt_s: f32, flux: &mut [f32]) {
-        let days = dt_s / 86_400.0;
+        let days = dt_s / SECONDS_PER_DAY;
         let mut fishes = std::mem::take(&mut self.fishes);
         let open_o2 = tank.chem.mean_water(tank.flow)[SP_O2];
         for f in &mut fishes {
-            if dt_s >= 120.0 {
+            if dt_s >= VIEWER_STEP_S {
                 // Too fast for the viewer: at its place by day, in its hole at night
                 f.moves = f.moves.wrapping_add(1);
                 f.motion = Motion::default();
-                let day = light_mult > 0.05;
+                let day = light_mult > DAYLIGHT;
                 f.pos = if day { f.home.places[0] } else { f.home.hole };
                 f.nose = f.home.out;
             }
@@ -732,13 +766,13 @@ impl FishState {
     /// place in the list.
     fn feed(&mut self, fishes: &mut [Fish], tank: &mut Waters, light_mult: f32, days: f32) {
         // They hunt by eye
-        let sight = (light_mult / 0.3).clamp(0.0, 1.0);
+        let sight = (light_mult / SEES_WELL).clamp(0.0, 1.0);
         let mol = tank.ecology.detritus_params;
-        let seconds = days * 86_400.0;
+        let seconds = days * SECONDS_PER_DAY;
         let water_l = water_l(tank.baked, tank.flow);
         let mut hungry: Vec<(usize, f32)> = (fishes.iter().enumerate())
             .map(|(i, f)| {
-                let size = (f.length_m / 0.06).powi(2);
+                let size = (f.length_m / HUNTER_M).powi(2);
                 (
                     i,
                     f.species.traits().search_l_s * sight * size * seconds / water_l,
@@ -774,7 +808,7 @@ impl FishState {
     /// Nori first, then the diatoms and turf on all rock and glass it can get its mouth to, and then
     /// seaweed.
     fn graze(&mut self, f: &mut Fish, tank: &mut Waters, light_mult: f32, days: f32) {
-        let sight = (light_mult / 0.3).clamp(0.0, 1.0);
+        let sight = (light_mult / SEES_WELL).clamp(0.0, 1.0);
         let mol = tank.ecology.detritus_params;
         let mut room = f.room_g(mol.mol_c_per_g);
         if sight * room <= 0.0 {
@@ -782,7 +816,7 @@ impl FishState {
         }
         let digest = f.species.traits().digest;
         let nori = &mut tank.ecology.life.nori_g;
-        let g = (*nori * (1.0 - (-24.0 * sight * days).exp())).min(room);
+        let g = (*nori * (1.0 - (-NORI_PER_DAY * sight * days).exp())).min(room);
         *nori -= g;
         room -= g;
         self.swallow(f, Cnp::of_food(g, &mol), g, digest);
@@ -800,7 +834,7 @@ impl FishState {
         };
         let pasture: Vec<usize> = (0..n).filter(within).collect();
         let area: f32 = pasture.iter().map(|&i| p.area_m2[i]).sum();
-        let gone_over = GRAZED_M2 * (f.length_m / 0.10).powi(2) * sight * days;
+        let gone_over = GRAZED_M2 * (f.length_m / GRAZER_M).powi(2) * sight * days;
         let part = 1.0 - (-gone_over / area.max(1e-6)).exp();
         let e = &mut *tank.ecology;
         let offered: f32 = pasture
@@ -824,8 +858,8 @@ impl FishState {
                 // Films are built with 70% of the detritus N and P content (see `ecology`)
                 food.add(Cnp {
                     c: g * mol.mol_c_per_g as f64,
-                    n: g * 0.7 * mol.mol_n_per_g as f64,
-                    p: g * 0.7 * mol.mol_p_per_g as f64,
+                    n: g * FILM_NP * mol.mol_n_per_g as f64,
+                    p: g * FILM_NP * mol.mol_p_per_g as f64,
                 });
             }
             dry += (e.hair_g_m2[i] * BITTEN[1] * share * p.area_m2[i]) as f64;
@@ -837,10 +871,10 @@ impl FishState {
 
         // Tough fronds only when it is still hungry, a bite here and there
         let tank_mid = [0.5 * tank.baked.field.tank.length_x, 0.0, 0.0];
-        let bite = 0.5 * room.max(0.0) * (1.0 - (-24.0 * sight * days).exp());
+        let bite = SEAWEED_SHARE * room.max(0.0) * (1.0 - (-SEAWEED_PER_DAY * sight * days).exp());
         let got = tank
             .macroalga
-            .browse(tank_mid, 10.0, bite, tank.baked, tank.light);
+            .browse(tank_mid, ANYWHERE_M, bite, tank.baked, tank.light);
         self.swallow(f, got, got.c as f32 / mol.mol_c_per_g, digest);
     }
 
@@ -872,7 +906,7 @@ impl FishState {
         water.take_up(out, 0.0);
 
         // A well-filled fish gets longer
-        let filled = ((f.condition() - 1.0) / 0.05).clamp(0.0, 1.0);
+        let filled = ((f.condition() - 1.0) / WELL_FILLED).clamp(0.0, 1.0);
         let left = (f.species.traits().max_m - f.length_m).max(0.0);
         f.length_m += left
             * (1.0 - (-f.species.traits().growth_per_year / DAYS_PER_YEAR * days * filled).exp());
@@ -885,14 +919,14 @@ impl FishState {
                 f.home.places[((any * n as f32) as usize).min(n - 1)]
             }
         };
-        let near = 0.3 + 0.7 * f.random();
+        let near = DROP_NEAR + DROP_RANGE * f.random();
         let turn = std::f32::consts::TAU * f.random();
         let at = [
             spot[0] + DROP_M * near * turn.cos(),
             spot[1],
             spot[2] + DROP_M * near * turn.sin(),
         ];
-        let below = ground_below(tank.baked, at, 0.05);
+        let below = ground_below(tank.baked, at, DROP_ASIDE_M);
         drop_waste(
             tank.ecology,
             tank.macroalga,
@@ -933,7 +967,7 @@ impl FishState {
         water: &Water,
         dt_real_s: f32,
     ) {
-        let dt = dt_real_s.clamp(0.0, 0.08);
+        let dt = dt_real_s.clamp(0.0, LONGEST_FRAME_S);
         if !self.chart.is_drawn() || dt == 0.0 {
             return;
         }
@@ -966,7 +1000,7 @@ impl FishState {
                 nose: &mut f.nose,
             };
             // Small steps, for the darts
-            let n = (dt / 0.017).ceil().max(1.0) as usize;
+            let n = (dt / DART_STEP_S).ceil().max(1.0) as usize;
             for _ in 0..n {
                 f.motion.advance(&mut me, &sea, dt / n as f32);
             }
@@ -1003,7 +1037,9 @@ impl FishState {
 /// Carbon breathed out by a resting reef fish (`mol/day`).
 fn resting_mol_c_day(fresh_g: f32, temp_c: f32) -> f32 {
     const BOLTZMANN_EV: f32 = 8.617e-5;
-    let warmth = RESP_EV / BOLTZMANN_EV * (1.0 / 293.15 - 1.0 / (temp_c + 273.15));
+    const ZERO_C: f32 = ZERO_CELSIUS_K as f32;
+    const MEASURED_AT_K: f32 = 293.15;
+    let warmth = RESP_EV / BOLTZMANN_EV * (1.0 / MEASURED_AT_K - 1.0 / (temp_c + ZERO_C));
     REST_G_C / molar_mass::C * fresh_g.powf(RESP_EXP) * warmth.exp()
 }
 
@@ -1032,7 +1068,7 @@ pub(crate) fn flesh_p(c: f64) -> f64 {
 fn open_cell(chem: &BulkChemState, f: &Fish, baked: &BakedAquascape) -> usize {
     let dims = &chem.bulk_dims;
     let (x, y, z) = dims.world_to_clamped_cell(f.pos);
-    if baked.field.eval_rock_sdf(dims.cell_center(x, y, z)) > 0.004 {
+    if baked.field.eval_rock_sdf(dims.cell_center(x, y, z)) > OPEN_WATER_M {
         return dims.idx(x, y, z);
     }
     let (x, y, z) = dims.world_to_clamped_cell(f.home.mouth);
@@ -1047,12 +1083,12 @@ fn ground_below(baked: &BakedAquascape, p: V3, wide: f32) -> usize {
         let aside = (q.pos_x[i] - p[0]).hypot(q.pos_z[i] - p[2]);
         let drop = p[1] - q.pos_y[i];
         let over = if drop < 0.0 { 1.0 } else { 0.0 };
-        over + aside + 0.2 * drop.abs() + if aside > wide { 1.0 } else { 0.0 }
+        over + aside + DROP_WEIGHT * drop.abs() + if aside > wide { 1.0 } else { 0.0 }
     };
     (0..q.len())
         .filter(|&i| {
             let m = PatchMaterial::from_u8(q.material[i]);
-            matches!(m, PatchMaterial::LiveRock | PatchMaterial::SandTop) && q.norm_y[i] > 0.3
+            matches!(m, PatchMaterial::LiveRock | PatchMaterial::SandTop) && q.norm_y[i] > LEVEL
         })
         .map(|i| (score(i), i))
         .min_by(|a, b| a.0.total_cmp(&b.0))

@@ -32,19 +32,23 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use reef_kernels::chem::{SP_DOC, SP_O2};
+use reef_kernels::rates::q10_from;
 use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::units::{SECONDS_PER_DAY, SECONDS_PER_HOUR};
 use reef_kernels::PatchMaterial;
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
 use crate::chemistry::BulkChemState;
-use crate::ecology::{leave_waste, EcologyState, SnailSpecies};
+use crate::ecology::{
+    leave_waste, EcologyState, SnailSpecies, DAYLIGHT, LONGEST_FRAME_S, VIEWER_STEP_S,
+};
 use crate::fish::{flesh_p, Fish, FishSpecies};
 use crate::fish_swim::Station;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
 use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
-use crate::random::roll;
+use crate::random::{roll, unit_24, unit_8};
 use crate::rockwork::Moves;
 use crate::shrimp_swim::{Swim, Water};
 use crate::snail_life::Morsel;
@@ -70,6 +74,7 @@ const SHED: f64 = 0.06;
 /// starves (assumed).
 const RESP: f32 = 0.40 * 24.0 / 32_000.0;
 const RESP_EXP: f32 = 0.832;
+const RESP_AT_C: f32 = 25.0;
 const RESP_Q10: f32 = 3.0;
 const RESP_STARVED: f32 = 0.4;
 /// Most it eats per day (g dry at 1 g fresh, with the same exponent) and how long food stays in the
@@ -83,6 +88,9 @@ const DIGEST_FLESH: f64 = 0.85;
 /// Share of the food drifting in the tank that a wide-awake 45 mm shrimp gets hold of per day
 /// (assumed).
 const CATCH_PER_DAY: f32 = 3.0;
+const TYPICAL_LENGTH_M: f32 = 0.045;
+/// How awake food in the water keeps one that hides (assumed).
+const WOKEN_BY_FOOD: f32 = 0.4;
 /// Share of the detritus it picks off a patch in passing (assumed).
 const PICK: f32 = 0.5;
 
@@ -90,33 +98,69 @@ const PICK: f32 = 0.5;
 /// (assumed).
 const FULL: f32 = 1.25;
 const STARVED: f32 = 0.5;
+/// How far below `FULL` its appetite starts to fall, and what is left of it (assumed).
+const APPETITE_RANGE: f32 = 0.1;
+const LEAST_APPETITE: f32 = 0.15;
 
 /// Days between molts and until eggs hatch at 28 C, for a 45 mm animal; twice as long 10 C cooler
 /// (assumed). Small ones molt more often.
 const MOLT_DAYS: f32 = 15.0;
 const HATCH_DAYS: f32 = 13.0;
+const MOLT_AT_C: f32 = 28.0;
+const MOLT_Q10: f32 = 2.0;
+/// Shortest animal that this holds for, relative to 45 mm, and the condition needed to molt (assumed).
+const LEAST_MOLT_SIZE: f32 = 0.3;
+const FIT_TO_MOLT: f32 = 0.7;
+/// A new shrimp molted so many days ago, and is this far on its way to the next molt, with what chance adds.
+const BOUGHT_SINCE_MOLT: f32 = 5.0;
+const BOUGHT_MOLT: f32 = 0.2;
+const BOUGHT_MOLT_RANGE: f32 = 0.6;
+/// Shrimps on sale differ in length: the shortest, and what chance adds.
+const ON_SALE: f32 = 0.94;
+const ON_SALE_RANGE: f32 = 0.12;
 /// Longest step in length at one molt (assumed).
 const MOLT_STEP: f32 = 0.06;
 /// How long the new shell stays soft, and how fast it takes up lime (days, assumed).
 const SOFT_DAYS: f32 = 1.0;
 const HARDENING_DAYS: f32 = 0.7;
+/// How active it is until then, relative to its usual self (assumed).
+const SOFT_ACTIVITY: f32 = 0.1;
+/// It takes up no lime below this aragonite saturation, and does so at full speed this far above it
+/// (assumed).
+const LEAST_SHELL_OMEGA: f32 = 0.8;
+const SHELL_OMEGA_RANGE: f32 = 0.7;
 /// Chance that a crowd of a pair-living species kills one that has just molted (assumed).
 const KILLED_AT_MOLT: f32 = 0.5;
 /// Eggs of a 42.9 mm shrimp, how that grows with its length, and their share of the soft tissue.
 const EGGS: f32 = 1144.0;
+const EGGS_AT_M: f32 = 0.0429;
 const EGGS_EXP: f32 = 3.6;
 const ROE: f64 = 0.08;
+/// Part of what it has to spare that goes into roe at once, and the least roe worth laying, relative to a
+/// full load (assumed).
+const TO_ROE: f64 = 0.5;
+const LEAST_ROE: f64 = 0.3;
 
 /// Times a day a hungry shrimp sets out to catch a *Stomatella*, and the part of it when it is well
 /// fed (assumed).
 const HUNTS_PER_DAY: f32 = 0.25;
 const HUNTS_FED: f32 = 0.2;
+/// Condition from which it is well fed, and how far below that it is as hungry as it gets.
+const WELL_FED: f32 = 1.1;
+const HUNGRY_WITHIN: f32 = 0.3;
 /// It easily overpowers a snail up to this share of its own length; a larger one often gets away
 /// (assumed).
 const EASY_PREY: f32 = 0.30;
 const HARD_PREY_LUCK: f32 = 0.35;
 /// How close it has to be to reach food (m).
 const REACH_M: f32 = 0.025;
+/// It walks up closer than that before it stops, relative to it.
+const WALKS_UP: f32 = 0.7;
+/// Time (s) in which it has cleaned the place where it stands.
+const FEEDS_HERE_S: f32 = 20.0;
+/// Food that is not worth the way: carbon (mol), and dry mass (g) for the snails.
+const CRUMB_MOL_C: f64 = 1e-7;
+const CRUMB_G: f32 = 1e-4;
 
 /// The flesh of the dead rots slowly at first, until bacteria have taken hold of it: exp(-1) of it is
 /// left after this many days at 21 C, and exp(-(t / FLESH_DAYS)^3) after `t`. Twice as fast 10 C warmer.
@@ -124,6 +168,7 @@ const REACH_M: f32 = 0.025;
 const FLESH_DAYS: f32 = 7.2;
 /// The thin skin of a coral, laid bare on all sides, goes faster (assumed).
 const CORAL_DAYS: f32 = 2.0;
+const FLESH_AT_C: f32 = 21.0;
 const FLESH_Q10: f32 = 2.0;
 /// It counts as gone after so many times that.
 const FLESH_GONE: f32 = 2.2;
@@ -134,25 +179,92 @@ const ROT_PER_DAY: f32 = 0.4;
 const DISSOLVE_PER_DAY: f32 = 0.2;
 /// A shed shell is gone after this time (days).
 const REMAINS_DAYS: f32 = 8.0;
+/// Size that the remains of a snail and of a coral are drawn with (m).
+const SCRAPS_M: f32 = 0.01;
 
 /// Outings per hour when wide awake, how far they go (m), and walking speed (body lengths per second).
 const TRIPS_PER_HOUR: f32 = 6.0;
 const TRIP_M: f32 = 0.22;
 const WALK_LENGTHS_S: f32 = 0.35;
 const TURN_RAD_S: f32 = 2.2;
+/// Most outings in one step of the simulation. Slowest pace while it turns, relative to its walk. The way
+/// (m) over which it takes on the slope of the next patch, and how near its middle counts as there.
+const MOST_OUTINGS: f32 = 24.0;
+const TURNING_PACE: f32 = 0.1;
+const LEANS_OVER_M: f32 = 0.012;
+const THERE_M: f32 = 0.002;
+/// Farther than this from its patch (m) it is off the ground.
+const ADRIFT_M: f32 = 0.02;
+/// How much of its old heading is left after one patch.
+const KEEPS_HEADING: f32 = 0.4;
+/// Rests (s) at home, away from it and after a swim: at least half of the first two, and up to twice
+/// (`RESTS`); after a swim, at least the first and up to the second more (by eye).
+const REST_HOME_S: f32 = 25.0;
+const REST_AWAY_S: f32 = 6.0;
+const RESTS: [f32; 2] = [0.5, 1.5];
+const REST_SWUM_S: [f32; 2] = [2.0, 6.0];
 /// It may swim to a place this far off (m), this often if it could walk straight there and if it
 /// would have to walk round (assumed).
 const SWIM_FROM_M: f32 = 0.06;
 const SWIM_ALONG: f32 = 0.3;
 const SWIM_ROUND: f32 = 0.85;
+/// A way this many times as long as the straight line goes round.
+const ROUND: f32 = 1.6;
+/// Coming down it tries this many places, spread over the nearest so many.
+const LANDINGS: usize = 40;
+const LANDINGS_AMONG: usize = 400;
 /// How soon it flicks away from something that scares it (1/s, assumed).
 const FRIGHTS_PER_S: f32 = 2.0;
+/// How near a shrimp of another kind may come, in body lengths (assumed).
+const TOO_CLOSE: f32 = 0.4;
 /// How long a cleaner stays on a fish (s, assumed), and over which part of it it roams (body lengths
 /// from the snout).
 const CLEANING_S: [f32; 2] = [14.0, 30.0];
 const ROAMS: [f32; 2] = [0.27, 0.47];
+/// How soon it sets out to a fish that asks (1/s), how fast it goes to and fro on it (rad/s) and how firmly it
+/// follows it (1/s; all by eye).
+const DECIDES_PER_S: f32 = 0.6;
+const ROAMS_RAD_S: f32 = 0.30;
+const CLINGS_PER_S: f32 = 5.0;
 /// Light (PAR) below which a patch counts as a hideout.
 const DARK_PAR: f32 = 25.0;
+
+/// Room for a shrimp (m): its body is this high over the ground, that far from the rock and the sand, from
+/// the panes and from the surface.
+mod room {
+    pub const LEGS_M: f32 = 0.014;
+    pub const ROCK_M: f32 = 0.009;
+    pub const SAND_M: f32 = 0.008;
+    pub const GLASS_M: f32 = 0.012;
+    pub const SURFACE_M: f32 = 0.02;
+}
+
+/// How a shrimp picks its home: marks for the right light, for a place that faces the front and is near it, for
+/// its own kind close by, and for chance (by eye).
+mod home {
+    /// Light (PAR) of the half-shaded ledge of a cleaner.
+    pub const LEDGE_PAR: f32 = 45.0;
+    /// The worst that wrong light counts, for one that hides and for a cleaner.
+    pub const TOO_BRIGHT: f32 = 2.0;
+    pub const WRONG_LIGHT: f32 = 1.5;
+    /// Facing the front, for one that hides and for a cleaner, and being near it.
+    pub const HIDDEN_FACING: f32 = 0.3;
+    pub const FACING: f32 = 0.7;
+    pub const FORWARD: f32 = 0.8;
+    /// Best distance to its own kind (m), and the least to any (m) with the mark that it costs.
+    pub const KIN_M: f32 = 0.05;
+    pub const APART_M: f32 = 0.035;
+    pub const CROWDED: f32 = 5.0;
+    pub const CHANCE: f32 = 0.3;
+    /// Steepest ground (y of its normal): it may cling to a wall, but does not hang.
+    pub const LEVEL: f32 = 0.1;
+}
+
+/// What it does by day, relative to the night, below which it counts as hiding.
+const HIDES_BELOW: f32 = 0.3;
+/// Ways are searched up to this far (m); ground without room counts as so many times as far.
+const FARTHEST_M: f32 = 0.8;
+const NO_ROOM: f32 = 25.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ShrimpSpecies {
@@ -213,7 +325,7 @@ impl ShrimpSpecies {
 
     /// Whether it spends the day hidden.
     fn hides(self) -> bool {
-        self.traits().by_day < 0.3
+        self.traits().by_day < HIDES_BELOW
     }
 }
 
@@ -359,7 +471,7 @@ impl Shrimp {
     /// Dry food (g) that still fits in the gut.
     fn room_g(&self, mol_c_per_g: f32) -> f32 {
         let held = (self.gut.c + self.waste.c) as f32 / mol_c_per_g;
-        let wants = ((FULL - self.condition()) / 0.1).clamp(0.15, 1.0);
+        let wants = ((FULL - self.condition()) / APPETITE_RANGE).clamp(LEAST_APPETITE, 1.0);
         (self.ration_g_day() * GUT_DAYS * wants - held).max(0.0)
     }
 
@@ -388,7 +500,7 @@ impl Shrimp {
         let day = light_mult.clamp(0.0, 1.0);
         let awake = 1.0 + (self.species.traits().by_day - 1.0) * day;
         if self.shell_is_soft() {
-            0.1 * awake
+            SOFT_ACTIVITY * awake
         } else {
             awake
         }
@@ -404,7 +516,7 @@ impl Shrimp {
         let l = dist(dir, [0.0; 3]).max(1e-6);
         self.heading = tangent(
             self.normal,
-            std::array::from_fn(|k| 0.4 * self.heading[k] + dir[k] / l),
+            std::array::from_fn(|k| KEEPS_HEADING * self.heading[k] + dir[k] / l),
         );
     }
 }
@@ -541,8 +653,8 @@ impl ShrimpState {
                 break;
             };
             rng = hash_u32(rng ^ 0x5bd1_e995);
-            let spread = (rng >> 8) as f32 / (1u32 << 24) as f32;
-            let length_m = species.traits().stock_m * (0.94 + 0.12 * spread);
+            let spread = unit_24(rng);
+            let length_m = species.traits().stock_m * (ON_SALE + ON_SALE_RANGE * spread);
             let soft = MAKEUP.tissue(soft_c_mol(length_m) as f64);
             self.imported.add(soft);
             let mut s = Shrimp {
@@ -555,9 +667,9 @@ impl ShrimpState {
                 waste: Cnp::default(),
                 shell_mol: (fresh_mass_g(length_m) * SHELL_LIME) as f64,
                 clutch: None,
-                since_molt: 5.0,
+                since_molt: BOUGHT_SINCE_MOLT,
                 // Not all in step
-                molt: 0.2 + 0.6 * ((rng & 0xff) as f32 / 255.0),
+                molt: BOUGHT_MOLT + BOUGHT_MOLT_RANGE * unit_8(rng),
                 hunting: false,
                 home,
                 patch_idx: home,
@@ -640,17 +752,17 @@ impl ShrimpState {
             .map(|i| {
                 let on = at(baked, i);
                 let over: [f32; 3] = [
-                    on[0] + 0.014 * p.norm_x[i],
-                    on[1] + 0.014 * p.norm_y[i],
-                    on[2] + 0.014 * p.norm_z[i],
+                    on[0] + room::LEGS_M * p.norm_x[i],
+                    on[1] + room::LEGS_M * p.norm_y[i],
+                    on[2] + room::LEGS_M * p.norm_z[i],
                 ];
-                let inside = |v: f32, max: f32| v > 0.012 && v < max - 0.012;
+                let inside = |v: f32, max: f32| v > room::GLASS_M && v < max - room::GLASS_M;
                 matches!(
                     PatchMaterial::from_u8(p.material[i]),
                     PatchMaterial::LiveRock | PatchMaterial::SandTop
-                ) && baked.field.eval_rock_sdf(over) > 0.009
-                    && over[1] > baked.field.sand_height(over[0], over[2]) + 0.008
-                    && over[1] < tank.water_surface_y - 0.02
+                ) && baked.field.eval_rock_sdf(over) > room::ROCK_M
+                    && over[1] > baked.field.sand_height(over[0], over[2]) + room::SAND_M
+                    && over[1] < tank.water_surface_y - room::SURFACE_M
                     && inside(over[0], tank.length_x)
                     && inside(over[2], tank.depth_z)
             })
@@ -679,30 +791,33 @@ impl ShrimpState {
             let q = at(baked, i);
             let par = light.peak_patch_par[i];
             let shade = if species.hides() {
-                1.0 - (par / DARK_PAR).min(2.0)
+                1.0 - (par / DARK_PAR).min(home::TOO_BRIGHT)
             } else {
-                1.0 - ((par - 45.0) / 45.0).abs().min(1.5)
+                1.0 - ((par - home::LEDGE_PAR) / home::LEDGE_PAR)
+                    .abs()
+                    .min(home::WRONG_LIGHT)
             };
             let sight = if species.hides() {
-                0.3 * p.norm_z[i]
+                home::HIDDEN_FACING * p.norm_z[i]
             } else {
-                0.7 * p.norm_z[i] + 0.8 * q[2] / depth
+                home::FACING * p.norm_z[i] + home::FORWARD * q[2] / depth
             };
             let near = kin
                 .iter()
                 .map(|k| dist(*k, q))
                 .reduce(f32::min)
-                .map_or(0.0, |d| -(d - 0.05).abs() / 0.05);
-            let room = others.iter().all(|o| dist(*o, q) > 0.035);
+                .map_or(0.0, |d| -(d - home::KIN_M).abs() / home::KIN_M);
+            let room = others.iter().all(|o| dist(*o, q) > home::APART_M);
             let h = hash_u32(rng ^ i as u32) & 0xffff;
-            shade + sight + near + 0.3 * h as f32 / 65_535.0 - if room { 0.0 } else { 5.0 }
+            shade + sight + near + home::CHANCE * h as f32 / u16::MAX as f32
+                - if room { 0.0 } else { home::CROWDED }
         };
         (0..p.len())
             .filter(|&i| {
                 self.walkable[i]
                     && PatchMaterial::from_u8(p.material[i]) == PatchMaterial::LiveRock
                     // Stands or clings to a wall, but does not hang
-                    && p.norm_y[i] > 0.1
+                    && p.norm_y[i] > home::LEVEL
             })
             .map(|i| (score(i), i))
             .max_by(|a, b| a.0.total_cmp(&b.0))
@@ -717,7 +832,6 @@ impl ShrimpState {
         baked: &BakedAquascape,
         there: impl Fn(usize) -> bool,
     ) -> Option<Vec<u32>> {
-        const FARTHEST: f32 = 0.8;
         let p = &baked.patches;
         let mut best = vec![f32::MAX; p.len()];
         let mut came = vec![u32::MAX; p.len()];
@@ -743,12 +857,12 @@ impl ShrimpState {
             for (k, &nb) in p.neighbors(i).iter().enumerate() {
                 let n = nb as usize;
                 // Where something has grown over it, it still finds its way out
-                let step = p.nbr_dist_m[first + k] * if self.walkable[n] { 1.0 } else { 25.0 };
+                let step = p.nbr_dist_m[first + k] * if self.walkable[n] { 1.0 } else { NO_ROOM };
                 if !self.walkable[n] && self.walkable[i] {
                     continue;
                 }
                 let to = d + step;
-                if to < best[n] - 1e-6 && to < FARTHEST {
+                if to < best[n] - 1e-6 && to < FARTHEST_M {
                     best[n] = to;
                     came[n] = i as u32;
                     open.push((Reverse((to * 1e6) as u32), nb));
@@ -768,7 +882,7 @@ impl ShrimpState {
     ) {
         s.route.clear();
         let here = s.pos;
-        let near = |i: usize, q: [f32; 3]| dist(at(baked, i), q) < 0.7 * REACH_M;
+        let near = |i: usize, q: [f32; 3]| dist(at(baked, i), q) < WALKS_UP * REACH_M;
         let resting = s.shell_is_soft() || s.random() > s.activity(light_mult);
         if !resting && s.hunting {
             let prey = ecology
@@ -788,7 +902,7 @@ impl ShrimpState {
             let meal = self
                 .remains
                 .iter()
-                .filter(|r| r.food.c > 1e-7)
+                .filter(|r| r.food.c > CRUMB_MOL_C)
                 .map(|r| at(baked, r.patch))
                 .min_by(|a, b| dist(*a, here).total_cmp(&dist(*b, here)));
             if let Some(way) =
@@ -826,7 +940,7 @@ impl ShrimpState {
 
     /// Forage, digest, molt and breed. Adds to `flux` (`sp * n_bulk + cell`, mol).
     pub fn step(&mut self, tank: &mut Haunt, light_mult: f32, dt_s: f32, flux: &mut [f32]) {
-        let days = dt_s / 86_400.0;
+        let days = dt_s / SECONDS_PER_DAY;
         self.rot(tank, days, flux);
         if self.shrimps.is_empty() {
             return;
@@ -836,7 +950,7 @@ impl ShrimpState {
             self.forage(s, tank, light_mult, dt_s);
             self.metabolize(s, tank, days, flux);
         }
-        let night = light_mult < 0.05;
+        let night = light_mult < DAYLIGHT;
         self.molt_and_breed(&mut shrimps, tank, night, days);
         shrimps.retain(|s| {
             let alive = s.condition() > STARVED;
@@ -892,7 +1006,7 @@ impl ShrimpState {
     pub(crate) fn bodies(&self, food: &DetritusParams) -> Vec<(usize, Morsel)> {
         let grams = |r: &Remains| r.food.c as f32 / food.mol_c_per_g;
         (self.remains.iter().enumerate())
-            .filter(|(_, r)| r.of.is_flesh() && grams(r) > 1e-4)
+            .filter(|(_, r)| r.of.is_flesh() && grams(r) > CRUMB_G)
             .map(|(k, r)| {
                 let (patch, grams) = (r.patch, grams(r));
                 (k, Morsel { patch, grams })
@@ -943,7 +1057,7 @@ impl ShrimpState {
             patch,
             normal: [p.norm_x[patch], p.norm_y[patch], p.norm_z[patch]],
             heading: [1.0, 0.0, 0.0],
-            length_m: 0.01,
+            length_m: SCRAPS_M,
             food: tissue,
             lime_mol: 0.0,
             age: 0.0,
@@ -995,7 +1109,7 @@ impl ShrimpState {
             r.age += days;
             let part = |by: f32| (1.0 - (-by as f64).exp()).clamp(0.0, 1.0);
             let old = if r.of.is_flesh() {
-                let pace = FLESH_Q10.powf((tank.temp_c[cell] - 21.0) / 10.0) / r.of.rots_in_days();
+                let pace = q10_from(FLESH_Q10, tank.temp_c[cell], FLESH_AT_C) / r.of.rots_in_days();
                 let (from, to) = (was * pace, r.age * pace);
                 let mut lost = r.food.scaled(part(to.powi(3) - from.powi(3)));
                 if r.of.fish().is_some() {
@@ -1020,7 +1134,7 @@ impl ShrimpState {
                 self.returned.add(lost);
                 r.age > REMAINS_DAYS
             };
-            let old = old || r.food.c < 1e-7;
+            let old = old || r.food.c < CRUMB_MOL_C;
             let lime = r.lime_mol
                 * if old {
                     1.0
@@ -1039,26 +1153,26 @@ impl ShrimpState {
     }
 
     fn forage(&mut self, s: &mut Shrimp, tank: &mut Haunt, light_mult: f32, dt_s: f32) {
-        let days = dt_s / 86_400.0;
+        let days = dt_s / SECONDS_PER_DAY;
         let g_c = tank.ecology.detritus_params.mol_c_per_g;
         let awake = s.activity(light_mult);
         if !s.hunting && !s.shell_is_soft() {
-            let hunger = ((1.1 - s.condition()) / 0.3).clamp(0.0, 1.0);
+            let hunger = ((WELL_FED - s.condition()) / HUNGRY_WITHIN).clamp(0.0, 1.0);
             let rate = HUNTS_PER_DAY * awake * (HUNTS_FED + (1.0 - HUNTS_FED) * hunger);
             s.hunting = s.random() < 1.0 - (-rate * days).exp();
         }
 
         // Food in the water brings out even one that hides, but it catches less of it
-        let size = (s.length_m / 0.045).powi(2);
-        let reach = CATCH_PER_DAY * size * awake.max(0.4) * days;
+        let size = (s.length_m / TYPICAL_LENGTH_M).powi(2);
+        let reach = CATCH_PER_DAY * size * awake.max(WOKEN_BY_FOOD) * days;
         let drifting = &mut tank.ecology.suspended_detritus_g;
         let g = (*drifting * (1.0 - (-reach).exp())).min(s.room_g(g_c));
         *drifting -= g;
         self.swallow_grams(s, g, DIGEST_DRIFT, tank);
 
-        if dt_s < 120.0 {
+        if dt_s < VIEWER_STEP_S {
             // The viewer walks it at frame rate; here it feeds where it stands
-            self.feed_here(s, tank, (dt_s / 20.0).min(1.0));
+            self.feed_here(s, tank, (dt_s / FEEDS_HERE_S).min(1.0));
             return;
         }
         s.client = None;
@@ -1066,8 +1180,8 @@ impl ShrimpState {
         if s.swim.take().is_some() || (s.route.is_empty() && adrift(s, tank.baked)) {
             s.stand_on(s.patch_idx, tank.baked);
         }
-        let outings = TRIPS_PER_HOUR * dt_s / 3600.0;
-        let n = outings.clamp(1.0, 24.0) as usize;
+        let outings = TRIPS_PER_HOUR * dt_s / SECONDS_PER_HOUR;
+        let n = outings.clamp(1.0, MOST_OUTINGS) as usize;
         for _ in 0..n {
             self.set_out(s, tank.baked, tank.ecology, light_mult);
             while let Some(next) = s.route.pop() {
@@ -1114,7 +1228,7 @@ impl ShrimpState {
         let meal = self
             .remains
             .iter_mut()
-            .filter(|r| r.food.c > 1e-7)
+            .filter(|r| r.food.c > CRUMB_MOL_C)
             .find(|r| dist(at(tank.baked, r.patch), here) < REACH_M);
         if let Some(r) = meal {
             let bite = r.food.scaled((room_c * share as f64 / r.food.c).min(1.0));
@@ -1141,7 +1255,7 @@ impl ShrimpState {
             patch,
             normal: s.normal,
             heading: s.heading,
-            length_m: 0.01,
+            length_m: SCRAPS_M,
             food: flesh,
             lime_mol: 0.0,
             age: 0.0,
@@ -1152,7 +1266,7 @@ impl ShrimpState {
     fn metabolize(&mut self, s: &mut Shrimp, tank: &mut Haunt, days: f32, flux: &mut [f32]) {
         let cell = tank.baked.patches.bulk_cell_idx[s.patch_idx] as usize;
         let passed = 1.0 - (-(days / GUT_DAYS) as f64).exp();
-        let q10 = RESP_Q10.powf((tank.temp_c[cell] - 25.0) / 10.0);
+        let q10 = q10_from(RESP_Q10, tank.temp_c[cell], RESP_AT_C);
         let fed = ((s.condition() - STARVED) / (1.0 - STARVED)).clamp(0.0, 1.0);
         let resp = (RESP
             * s.fresh_g().powf(RESP_EXP)
@@ -1179,12 +1293,13 @@ impl ShrimpState {
         // Eggs ripen on what it has to spare
         if s.mature() && s.soft.c > normal {
             let room = (ROE * normal - s.roe.c).max(0.0);
-            let roe = MAKEUP.tissue((0.5 * (s.soft.c - normal)).min(room));
+            let roe = MAKEUP.tissue((TO_ROE * (s.soft.c - normal)).min(room));
             s.roe.add(roe);
             s.soft.add(roe.scaled(-1.0));
         }
 
-        let omega = ((tank.chem.omega_arag[cell] - 0.8) / 0.7).clamp(0.0, 1.0);
+        let omega =
+            ((tank.chem.omega_arag[cell] - LEAST_SHELL_OMEGA) / SHELL_OMEGA_RANGE).clamp(0.0, 1.0);
         let missing = (s.fresh_g() * SHELL_LIME) as f64 - s.shell_mol;
         let lime = missing.max(0.0) * (1.0 - (-days / HARDENING_DAYS).exp() as f64) * omega as f64;
         s.shell_mol += lime;
@@ -1216,9 +1331,10 @@ impl ShrimpState {
                 .any(|(_, o)| o.mature() && o.since_molt > SOFT_DAYS);
             let s = &mut shrimps[k];
             let cell = tank.baked.patches.bulk_cell_idx[s.patch_idx] as usize;
-            let warmth = 2.0_f32.powf((tank.temp_c[cell] - 28.0) / 10.0);
+            let warmth = q10_from(MOLT_Q10, tank.temp_c[cell], MOLT_AT_C);
             s.since_molt += days;
-            s.molt += days * warmth / (MOLT_DAYS * (s.length_m / 0.045).max(0.3));
+            s.molt +=
+                days * warmth / (MOLT_DAYS * (s.length_m / TYPICAL_LENGTH_M).max(LEAST_MOLT_SIZE));
 
             if let Some(c) = &mut s.clutch {
                 c.ripe += days * warmth / HATCH_DAYS;
@@ -1238,7 +1354,7 @@ impl ShrimpState {
                 }
                 continue;
             }
-            if s.molt < 1.0 || !night || s.condition() < 0.7 {
+            if s.molt < 1.0 || !night || s.condition() < FIT_TO_MOLT {
                 continue;
             }
 
@@ -1269,9 +1385,9 @@ impl ShrimpState {
                 dead.push(k);
                 continue;
             }
-            if mate && s.mature() && s.roe.c > 0.3 * ROE * soft_c_mol(s.length_m) as f64 {
+            if mate && s.mature() && s.roe.c > LEAST_ROE * ROE * soft_c_mol(s.length_m) as f64 {
                 let full = s.roe.c / (ROE * soft_c_mol(s.length_m) as f64);
-                let eggs = EGGS * (s.length_m / 0.0429).powf(EGGS_EXP) * (full as f32).min(1.0);
+                let eggs = EGGS * (s.length_m / EGGS_AT_M).powf(EGGS_EXP) * (full as f32).min(1.0);
                 s.clutch = Some(Clutch {
                     eggs: eggs as u32,
                     tissue: std::mem::take(&mut s.roe),
@@ -1295,7 +1411,7 @@ impl ShrimpState {
         fishes: &[Fish],
         dt_real_s: f32,
     ) {
-        let dt = dt_real_s.clamp(0.0, 0.08);
+        let dt = dt_real_s.clamp(0.0, LONGEST_FRAME_S);
         if self.walkable.len() != baked.patches.len() {
             return;
         }
@@ -1324,7 +1440,7 @@ impl ShrimpState {
                     let i = s.patch_idx;
                     s.normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
                     s.heading = tangent(s.normal, s.heading);
-                    s.pause_s = 2.0 + 6.0 * s.random();
+                    s.pause_s = REST_SWUM_S[0] + REST_SWUM_S[1] * s.random();
                 }
                 continue;
             }
@@ -1341,7 +1457,7 @@ impl ShrimpState {
                 .map(|u| u.pos)
                 .chain(
                     strange
-                        .filter(|o| dist(o.1, s.pos) < 0.4 * s.length_m)
+                        .filter(|o| dist(o.1, s.pos) < TOO_CLOSE * s.length_m)
                         .map(|o| o.1),
                 )
                 .next();
@@ -1356,8 +1472,12 @@ impl ShrimpState {
                 if s.pause_s <= 0.0 {
                     self.set_out(s, baked, ecology, light_mult);
                     // It rests at home, and picks about for a while elsewhere
-                    let long = if s.route.is_empty() { 25.0 } else { 6.0 };
-                    s.pause_s = long * (0.5 + 1.5 * s.random());
+                    let long = if s.route.is_empty() {
+                        REST_HOME_S
+                    } else {
+                        REST_AWAY_S
+                    };
+                    s.pause_s = long * (RESTS[0] + RESTS[1] * s.random());
                     self.maybe_swim(s, &water);
                 }
                 continue;
@@ -1373,13 +1493,13 @@ impl ShrimpState {
             let side = cross(s.normal, s.heading);
             let off = (0..3).map(|k| want[k] * side[k]).sum::<f32>().atan2(facing);
             let turn = off.clamp(-TURN_RAD_S * dt, TURN_RAD_S * dt);
-            let speed = WALK_LENGTHS_S * s.length_m * facing.clamp(0.1, 1.0);
+            let speed = WALK_LENGTHS_S * s.length_m * facing.clamp(TURNING_PACE, 1.0);
             let step = (speed * dt).min(left);
             for k in 0..3 {
                 s.pos[k] += dir[k] / left.max(1e-6) * step;
             }
             let n = [p.norm_x[next], p.norm_y[next], p.norm_z[next]];
-            let ease = (step / 0.012).min(1.0);
+            let ease = (step / LEANS_OVER_M).min(1.0);
             s.normal = normalize(std::array::from_fn(|k| {
                 s.normal[k] + (n[k] - s.normal[k]) * ease
             }));
@@ -1387,7 +1507,7 @@ impl ShrimpState {
                 s.normal,
                 std::array::from_fn(|k| s.heading[k] * turn.cos() + side[k] * turn.sin()),
             );
-            if left - step < 0.002 {
+            if left - step < THERE_M {
                 s.patch_idx = next;
                 s.route.pop();
             }
@@ -1404,7 +1524,7 @@ impl ShrimpState {
                 return false;
             };
             // It takes a moment to make up its mind
-            if s.random() > 1.0 - (-0.6 * dt).exp() {
+            if s.random() > 1.0 - (-DECIDES_PER_S * dt).exp() {
                 return false;
             }
             // The near flank, or else the other
@@ -1443,9 +1563,9 @@ impl ShrimpState {
         }
         // Slowly to and fro along the flank
         let clock = c.clock + dt;
-        let pass = 0.5 - 0.5 * (0.30 * clock).cos();
+        let pass = 0.5 - 0.5 * (ROAMS_RAD_S * clock).cos();
         let (to, normal, along) = f.holdfast(ROAMS[0] + (ROAMS[1] - ROAMS[0]) * pass, c.side);
-        let ease = 1.0 - (-5.0 * dt).exp();
+        let ease = 1.0 - (-CLINGS_PER_S * dt).exp();
         s.pos = std::array::from_fn(|k| s.pos[k] + (to[k] - s.pos[k]) * ease);
         s.normal = normalize(std::array::from_fn(|k| {
             s.normal[k] + (normal[k] - s.normal[k]) * ease
@@ -1490,7 +1610,7 @@ impl ShrimpState {
             walk += dist(q, next);
             q = next;
         }
-        let keen = if walk > 1.6 * gap {
+        let keen = if walk > ROUND * gap {
             SWIM_ROUND
         } else {
             SWIM_ALONG
@@ -1519,7 +1639,10 @@ impl ShrimpState {
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         let bound = s.patch_idx;
-        let some = near.iter().step_by(near.len().min(400) / 40 + 1).take(40);
+        let some = near
+            .iter()
+            .step_by(near.len().min(LANDINGS_AMONG) / LANDINGS + 1)
+            .take(LANDINGS);
         let goals = std::iter::once(bound).chain(some.map(|n| n.1));
         let found = goals
             .filter(|&i| self.walkable[i])
@@ -1555,7 +1678,7 @@ impl ShrimpState {
 
 /// Whether it is off the ground it is said to stand on.
 fn adrift(s: &Shrimp, baked: &BakedAquascape) -> bool {
-    dist(s.pos, at(baked, s.patch_idx)) > 0.02
+    dist(s.pos, at(baked, s.patch_idx)) > ADRIFT_M
 }
 
 fn startle(s: &mut Shrimp, water: &Water, from: [f32; 3]) {

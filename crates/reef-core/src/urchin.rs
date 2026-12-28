@@ -15,6 +15,7 @@
 
 use reef_kernels::chem::{SP_CA, SP_DIC, SP_MG, SP_TA};
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
+use reef_kernels::rates::q10_from;
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::units::{molar_mass, SECONDS_PER_DAY};
 use reef_kernels::PatchMaterial;
@@ -23,11 +24,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::cca::{CcaState, FILM_CACO3, N_CCA_MORPHS, TISSUE};
 use crate::chemistry::BulkChemState;
-use crate::ecology::{leave_waste, EcologyState, FILM_G_M2};
+use crate::ecology::{
+    leave_waste, EcologyState, FILM_G_M2, FILM_NP, LONGEST_FRAME_S, VIEWER_STEP_S,
+};
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
 use crate::matter::{nh3_wasting, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
-use crate::random::roll;
+use crate::random::{roll, unit_16};
 use crate::rockwork::Moves;
 use crate::vec3::{cross, dist, normalize, tangent};
 
@@ -47,9 +50,14 @@ const MAKEUP: Makeup = Makeup {
 /// Test and spines: share of fresh mass that is calcite, and its magnesium.
 const SKELETON: f32 = 0.30;
 const SKELETON_MG: f32 = 0.12;
+/// Molar mass of calcite (g/mol), rounded.
+const CALCITE_G_MOL: f32 = 100.0;
 /// Respiration of a feeding urchin at 25 C (`mol C/day` at 1 g fresh, times mass^0.75; assumed),
 /// and the part left when it starves.
 const RESP: f32 = 0.07 * 24.0 / 32_000.0;
+const RESP_EXP: f32 = 0.75;
+const RESP_AT_C: f32 = 25.0;
+const RESP_Q10: f32 = 2.0;
 const RESP_STARVED: f32 = 0.4;
 /// Most food taken per day (`g` dry at 1 g fresh, times mass^0.6; assumed: ~5% of a small
 /// urchin's fresh mass). The gut holds half a day of it.
@@ -60,6 +68,13 @@ const GUT_DAYS: f32 = 0.5;
 const ABSORB: [f64; 3] = [0.65, 0.75, 0.60];
 /// Below this share of its normal soft tissue an urchin dies.
 const STARVED: f32 = 0.35;
+/// How far above that its breathing slows down for want of food (assumed).
+const FASTING_RANGE: f32 = 0.5;
+/// It lengthens from this share of its normal soft tissue on, at full speed with this much more, and
+/// stores up to `STORES` times the normal. Its skeleton grows from aragonite saturation 1 to 2 (assumed).
+const GROWS_FROM: f32 = 0.85;
+const GROWS_RANGE: f32 = 0.15;
+const STORES: f64 = 1.05;
 
 /// Distance walked per day (m) by a 6 cm urchin; goes with the square root of size. It is most
 /// active at night.
@@ -68,6 +83,23 @@ const NIGHT: f32 = 1.5;
 const DAY: f32 = 0.5;
 /// Glide speed while walking in real time (m/s), same size.
 const GLIDE_M_S: f32 = 0.0006;
+/// Size that both speeds hold for (m).
+const TYPICAL_DIAMETER_M: f32 = 0.06;
+/// How much less a full urchin walks (assumed).
+const RESTS_WHEN_FULL: f32 = 0.8;
+/// How much faster than its daily ration a hungry one fills its gut, and how full it stops scraping
+/// (assumed).
+const HASTE: f32 = 4.0;
+const SATED: f32 = 0.98;
+/// Longest walk (m) still to go once it has found fronds to eat.
+const LINGERS_M: f32 = 0.02;
+/// Shortest path worth scraping (m), and the least that one step counts for.
+const LEAST_SCRAPE_M: f32 = 1e-4;
+const LEAST_STEP_M: f32 = 0.001;
+/// Patches whose centres are this far outside the trail (m) may still reach into it.
+const PATCH_MARGIN_M: f32 = 0.014;
+/// Spacing of the trail's points, relative to half its width.
+const TRAIL_SPACING: f32 = 0.35;
 /// Leaves within reach that attract an urchin fully (g dry), looked for this close to a holdfast (m).
 const GOOD_BITE_G: f32 = 0.05;
 const PLANT_SMELL_M: f32 = 0.10;
@@ -89,6 +121,63 @@ const SCENT_FADE: f32 = 0.93;
 
 /// Trail points older than this are forgotten (days).
 const TRAIL_DAYS: f32 = 60.0;
+
+/// What draws an urchin on, relative to a full cover of the thing itself: seaweed, films (hair algae
+/// and turf, diatoms, cyanobacteria) and coralline crust (assumed).
+mod smell {
+    pub const PLANT: f32 = 1.5;
+    pub const HAIR: f32 = 0.8;
+    pub const TURF: f32 = 0.8;
+    pub const DIATOMS: f32 = 0.5;
+    pub const CYANO: f32 = 0.05;
+    pub const CRUST: f32 = 0.35;
+    /// How many patches far it is spread.
+    pub const PATCHES: usize = 40;
+}
+
+/// How it picks the next patch: marks for the strength of the smell and for the way it comes from when
+/// hungry, for going straight on, for chance, for not turning back and for having room (assumed).
+mod pick {
+    pub const SMELL: f32 = 0.9;
+    pub const UPWIND: f32 = 0.2;
+    pub const AHEAD: f32 = 0.16;
+    pub const CHANCE: f32 = 0.20;
+    pub const BACK: f32 = 0.3;
+    pub const ROOM: f32 = 0.5;
+    /// It keeps this far from others, in diameters.
+    pub const APART: f32 = 1.5;
+}
+
+/// Where its round body fits. All but the last three relative to its diameter; the test is flatter than a
+/// ball, so its centre sits lower than half of that.
+mod room {
+    pub const CENTRE_HEIGHT: f32 = 0.4;
+    pub const CLEARANCE: f32 = 0.35;
+    /// Bumps shorter than this do not tilt it.
+    pub const RIDES_OVER: f32 = 0.35;
+    /// How far, relative to its trail, it may be pushed off a patch and still clean it.
+    pub const PUSHED_OFF: f32 = 0.4;
+    /// How near a wall comes to its centre, relative to its radius.
+    pub const TOUCHES: f32 = 0.9;
+    /// How far under the sand a patch may lie (m).
+    pub const BURIED_M: f32 = 0.004;
+    /// Its size is rounded up to one in so many parts of a metre.
+    pub const CLASSES_PER_M: f32 = 500.0;
+}
+
+/// A new urchin: at least this large (m), at most this share of the largest, on ground at least this
+/// level (y of the normal) and this far from a plant (m).
+const LEAST_DIAMETER_M: f32 = 0.01;
+const MOST_OF_MAX: f32 = 0.9;
+const LEVEL: f32 = 0.3;
+const FROM_PLANT_M: f32 = 0.10;
+/// Shortest way between two patches (m), and how far from its middle a patch of glass is crossed, relative
+/// to its width.
+const LEAST_EDGE_M: f32 = 0.002;
+const WANDERS: f32 = 0.8;
+/// How much of its old heading is left after one patch.
+const KEEPS_HEADING: f32 = 0.6;
+const TURNS: f32 = 0.4;
 
 /// A bare spot left behind.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -142,7 +231,9 @@ impl Urchin {
     }
 
     fn centre(&self) -> [f32; 3] {
-        std::array::from_fn(|k| self.pos[k] + 0.4 * self.diameter_m * self.normal[k])
+        std::array::from_fn(|k| {
+            self.pos[k] + room::CENTRE_HEIGHT * self.diameter_m * self.normal[k]
+        })
     }
 
     fn random(&mut self) -> f32 {
@@ -150,7 +241,7 @@ impl Urchin {
     }
 
     fn size_factor(&self) -> f32 {
-        (self.diameter_m / 0.06).sqrt()
+        (self.diameter_m / TYPICAL_DIAMETER_M).sqrt()
     }
 }
 
@@ -256,7 +347,7 @@ impl UrchinState {
         if self.urchins.len() >= count {
             return;
         }
-        let diameter_m = diameter_m.clamp(0.01, 0.9 * MAX_DIAMETER_M);
+        let diameter_m = diameter_m.clamp(LEAST_DIAMETER_M, MOST_OF_MAX * MAX_DIAMETER_M);
         self.refresh_walkable(baked, diameter_m);
         let p = &baked.patches;
         let at = |i: usize| [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
@@ -265,11 +356,11 @@ impl UrchinState {
             .filter(|&i| {
                 self.walkable[i]
                     && PatchMaterial::from_u8(p.material[i]) == PatchMaterial::LiveRock
-                    && p.norm_y[i] > 0.3
+                    && p.norm_y[i] > LEVEL
                     && macroalga
                         .plants
                         .iter()
-                        .all(|m| dist(m.anchor, at(i)) > 0.10)
+                        .all(|m| dist(m.anchor, at(i)) > FROM_PLANT_M)
             })
             .collect();
         while self.urchins.len() < count && !sites.is_empty() {
@@ -291,7 +382,7 @@ impl UrchinState {
                 diameter_m,
                 soft,
                 gut: Cnp::default(),
-                skeleton_mol: (fresh_mass_g(diameter_m) * SKELETON / 100.0) as f64,
+                skeleton_mol: (fresh_mass_g(diameter_m) * SKELETON / CALCITE_G_MOL) as f64,
                 walk_left_m: 0.0,
                 scraped_to: at(i),
                 rng,
@@ -378,12 +469,12 @@ impl UrchinState {
         let days = dt_s / SECONDS_PER_DAY;
         let activity = NIGHT + (DAY - NIGHT) * light_mult.clamp(0.0, 1.0);
         // A full urchin sits still for most of the time
-        let restless = 1.0 - 0.8 * u.fullness();
+        let restless = 1.0 - RESTS_WHEN_FULL * u.fullness();
         // A hungry urchin fills its gut in a few hours
-        let mut bite_g = 4.0 * u.intake_g_day() * activity * days;
+        let mut bite_g = HASTE * u.intake_g_day() * activity * days;
 
         // Short steps: the viewer walks it at frame rate, here it eats along that way
-        let walk = dt_s >= 120.0;
+        let walk = dt_s >= VIEWER_STEP_S;
         if walk {
             u.walk_left_m += WALK_M_PER_DAY * u.size_factor() * activity * restless * days;
         }
@@ -403,11 +494,11 @@ impl UrchinState {
                 if bite_g > 1e-6 && room - g > 1e-6 {
                     // Hardly anything left here
                 } else {
-                    u.walk_left_m = u.walk_left_m.min(0.02);
+                    u.walk_left_m = u.walk_left_m.min(LINGERS_M);
                 }
             }
             let moved = dist(u.pos, u.scraped_to);
-            if moved > 1e-4 && u.fullness() < 0.98 {
+            if moved > LEAST_SCRAPE_M && u.fullness() < SATED {
                 self.scrape(u, moved, tank, day);
             }
             u.scraped_to = u.pos;
@@ -422,7 +513,7 @@ impl UrchinState {
                 break;
             }
             step_to(u, next, tank.baked);
-            u.walk_left_m -= dist(start, u.pos).max(0.001);
+            u.walk_left_m -= dist(start, u.pos).max(LEAST_STEP_M);
         }
     }
 
@@ -432,7 +523,7 @@ impl UrchinState {
         let p = &tank.baked.patches;
         let n = p.len();
         let half = 0.5 * TRAIL_WIDTH * u.diameter_m;
-        let near = patches_within(p, u.patch_idx, half + 0.014);
+        let near = patches_within(p, u.patch_idx, half + PATCH_MARGIN_M);
         let side = cross(u.normal, u.heading);
         const SAMPLES: usize = 40;
         let mut hits: Vec<(usize, f32)> = Vec::new();
@@ -474,8 +565,8 @@ impl UrchinState {
                 // Films are built with 70% of the detritus N and P content (see `ecology`)
                 food.add(Cnp {
                     c: g * mol.mol_c_per_g as f64,
-                    n: g * 0.7 * mol.mol_n_per_g as f64,
-                    p: g * 0.7 * mol.mol_p_per_g as f64,
+                    n: g * FILM_NP * mol.mol_n_per_g as f64,
+                    p: g * FILM_NP * mol.mol_p_per_g as f64,
                 });
             }
             food.add(tank.ecology.take_hair(i, part * SCRAPE[1], area));
@@ -504,7 +595,7 @@ impl UrchinState {
             && self
                 .trail
                 .last()
-                .is_none_or(|t| dist(t.pos, u.pos) > 0.35 * half)
+                .is_none_or(|t| dist(t.pos, u.pos) > TRAIL_SPACING * half)
         {
             self.trail.push(mark);
         }
@@ -515,7 +606,7 @@ impl UrchinState {
         let days = dt_s / SECONDS_PER_DAY;
         let n_bulk = tank.chem.bulk_dims.len();
         let cell = tank.baked.patches.bulk_cell_idx[u.patch_idx] as usize;
-        let q10 = 2.0_f32.powf((tank.temp_c[cell] - 25.0) / 10.0);
+        let q10 = q10_from(RESP_Q10, tank.temp_c[cell], RESP_AT_C);
         let omega = tank.chem.omega_arag[cell];
 
         let digested = u.gut.scaled(1.0 - (-(days / GUT_DAYS) as f64).exp());
@@ -523,19 +614,19 @@ impl UrchinState {
 
         let fed = u
             .fullness()
-            .max(((u.condition() - STARVED) / 0.5).clamp(0.0, 1.0));
+            .max(((u.condition() - STARVED) / FASTING_RANGE).clamp(0.0, 1.0));
         let resp = (RESP
-            * u.fresh_g().powf(0.75)
+            * u.fresh_g().powf(RESP_EXP)
             * q10
             * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
             * days) as f64;
         let nh3 = tank.chem.nh3_mg_l(cell, tank.temp_c[cell]);
         let resp = resp + u.soft.c * nh3_wasting(nh3, NH3_LC50_INVERTEBRATE, STARVED, days);
         // A well-fed urchin lengthens; a thin one first puts flesh back on
-        let ready =
-            ((u.condition() - 0.85) / 0.15).clamp(0.0, 1.0) * ((omega - 1.0) / 1.0).clamp(0.0, 1.0);
+        let ready = ((u.condition() - GROWS_FROM) / GROWS_RANGE).clamp(0.0, 1.0)
+            * (omega - 1.0).clamp(0.0, 1.0);
         let longer = GROWTH_M_PER_DAY * (1.0 - u.diameter_m / MAX_DIAMETER_M).max(0.0) * days;
-        let wanted = (1.05 * soft_c_mol(u.diameter_m + longer) as f64 - u.soft.c).max(0.0) + resp;
+        let wanted = (STORES * soft_c_mol(u.diameter_m + longer) as f64 - u.soft.c).max(0.0) + resp;
 
         let used = Cnp {
             c: (ABSORB[0] * digested.c).min(wanted),
@@ -552,7 +643,7 @@ impl UrchinState {
         // Test and spines
         let before = fresh_mass_g(u.diameter_m);
         u.diameter_m += longer * ready;
-        let calcite = ((fresh_mass_g(u.diameter_m) - before) * SKELETON / 100.0) as f64;
+        let calcite = ((fresh_mass_g(u.diameter_m) - before) * SKELETON / CALCITE_G_MOL) as f64;
         u.skeleton_mol += calcite;
         water.give(SP_CA, -calcite * (1.0 - SKELETON_MG as f64));
         water.give(SP_MG, -calcite * SKELETON_MG as f64);
@@ -580,18 +671,20 @@ impl UrchinState {
             let ahead: f32 = (0..3).map(|k| (q[k] - u.pos[k]) / d * u.heading[k]).sum();
             let crowd: f32 = others
                 .iter()
-                .map(|o| (1.0 - dist(*o, q) / (1.5 * u.diameter_m)).max(0.0))
+                .map(|o| (1.0 - dist(*o, q) / (pick::APART * u.diameter_m)).max(0.0))
                 .sum();
             // Even a faint smell shows the way: what counts is which side it is stronger on
             let nearer =
                 ((self.scent[i].max(1e-6) / here).ln() / -SCENT_FADE.ln()).clamp(-1.0, 1.0);
-            let mut score = hunger * (0.9 * self.scent[i] + 0.2 * nearer) + 0.16 * ahead - crowd
-                + 0.20 * u.random();
+            let mut score = hunger * (pick::SMELL * self.scent[i] + pick::UPWIND * nearer)
+                + pick::AHEAD * ahead
+                - crowd
+                + pick::CHANCE * u.random();
             if i == u.last_patch_idx {
-                score -= 0.3;
+                score -= pick::BACK;
             }
             if self.walkable[i] {
-                score += 0.5;
+                score += pick::ROOM;
             }
             if score > best.0 {
                 best = (score, i);
@@ -618,7 +711,7 @@ impl UrchinState {
                     .iter()
                     .any(|m| dist(m.anchor, q) < PLANT_SMELL_M);
                 let plant = if near_plant {
-                    let up = 0.4 * self.walkable_for_m;
+                    let up = room::CENTRE_HEIGHT * self.walkable_for_m;
                     let centre = [
                         q[0] + up * p.norm_x[i],
                         q[1] + up * p.norm_y[i],
@@ -631,14 +724,14 @@ impl UrchinState {
                 } else {
                     0.0
                 };
-                let films = 0.8 * (1.0 - e.light_under_hair(i))
-                    + 0.8 * e.algae_cover[ALGAE_TURF * n + i]
-                    + 0.5 * e.algae_cover[ALGAE_DIATOM * n + i]
-                    + 0.05 * e.algae_cover[ALGAE_CYANO * n + i];
-                1.5 * plant + films + 0.35 * tank.cca.total_cover[i]
+                let films = smell::HAIR * (1.0 - e.light_under_hair(i))
+                    + smell::TURF * e.algae_cover[ALGAE_TURF * n + i]
+                    + smell::DIATOMS * e.algae_cover[ALGAE_DIATOM * n + i]
+                    + smell::CYANO * e.algae_cover[ALGAE_CYANO * n + i];
+                smell::PLANT * plant + films + smell::CRUST * tank.cca.total_cover[i]
             })
             .collect();
-        for _ in 0..40 {
+        for _ in 0..smell::PATCHES {
             let old = self.scent.clone();
             for i in 0..n {
                 if self.walkable[i] {
@@ -665,14 +758,14 @@ impl UrchinState {
     fn refresh_walkable(&mut self, baked: &BakedAquascape, diameter_m: f32) {
         let n = baked.patches.len();
         // In 2 mm classes, so that a reloaded tank finds the same
-        let diameter_m = (diameter_m * 500.0).ceil() / 500.0;
+        let diameter_m = (diameter_m * room::CLASSES_PER_M).ceil() / room::CLASSES_PER_M;
         if self.walkable.len() == n && diameter_m == self.walkable_for_m {
             return;
         }
         self.walkable_for_m = diameter_m;
         let p = &baked.patches;
         let tank = &baked.field.tank;
-        let clear = 0.35 * diameter_m;
+        let clear = room::CLEARANCE * diameter_m;
         (self.walkable, self.corner) = (0..n)
             .map(|i| {
                 let on = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
@@ -680,20 +773,23 @@ impl UrchinState {
                 let q = fit(on, norm, diameter_m, baked);
                 let centre: [f32; 3] = std::array::from_fn(|k| q[k] + 0.5 * diameter_m * norm[k]);
                 let walkable = on[1] < tank.water_surface_y - 0.5 * diameter_m
-                    && on[1] > baked.field.sand_height(on[0], on[2]) - 0.004
+                    && on[1] > baked.field.sand_height(on[0], on[2]) - room::BURIED_M
                     && baked.field.eval_rock_sdf(centre) > clear
                     && self
                         .obstacles
                         .iter()
                         .all(|(o, r)| dist(*o, centre) > r + 0.5 * diameter_m);
-                (walkable, dist(q, on) > 0.4 * TRAIL_WIDTH * diameter_m)
+                (
+                    walkable,
+                    dist(q, on) > room::PUSHED_OFF * TRAIL_WIDTH * diameter_m,
+                )
             })
             .unzip();
     }
 
     /// Frame-rate walk for the viewer, on its own copy of the tank.
     pub fn advance_visual(&mut self, baked: &BakedAquascape, dt_real_s: f32) {
-        let dt = dt_real_s.clamp(0.0, 0.08);
+        let dt = dt_real_s.clamp(0.0, LONGEST_FRAME_S);
         if self.walkable.len() != baked.patches.len() || self.scent.len() != self.walkable.len() {
             return;
         }
@@ -715,14 +811,14 @@ impl UrchinState {
             let p = &baked.patches;
             let facing = |i: usize| [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
             let (pa, pb) = (crossing(u, a, baked), crossing(u, b, baked));
-            let len = dist(pa, pb).max(0.002);
-            let speed = GLIDE_M_S * u.size_factor() * (1.0 - 0.8 * u.fullness());
+            let len = dist(pa, pb).max(LEAST_EDGE_M);
+            let speed = GLIDE_M_S * u.size_factor() * (1.0 - RESTS_WHEN_FULL * u.fullness());
             u.edge_progress = (u.edge_progress + speed * dt / len).min(1.0);
             let t = u.edge_progress;
             let (na, nb) = (facing(a), facing(b));
             u.pos = std::array::from_fn(|k| pa[k] + (pb[k] - pa[k]) * t);
             // It rides over bumps rather than following each of them
-            let ease = (speed * dt / (0.35 * u.diameter_m)).min(1.0);
+            let ease = (speed * dt / (room::RIDES_OVER * u.diameter_m)).min(1.0);
             let want: [f32; 3] = std::array::from_fn(|k| na[k] + (nb[k] - na[k]) * t);
             u.normal = normalize(std::array::from_fn(|k| {
                 u.normal[k] + (want[k] - u.normal[k]) * ease
@@ -764,11 +860,11 @@ fn fit(q: [f32; 3], n: [f32; 3], diameter_m: f32, baked: &BakedAquascape) -> [f3
     let tank = &baked.field.tank;
     let r = 0.5 * diameter_m;
     let c: [f32; 3] = std::array::from_fn(|k| q[k] + r * n[k]);
-    let room = 0.9 * r;
-    let x = c[0].clamp(room, tank.length_x - room);
-    let z = c[2].clamp(room, tank.depth_z - room);
+    let off = room::TOUCHES * r;
+    let x = c[0].clamp(off, tank.length_x - off);
+    let z = c[2].clamp(off, tank.depth_z - off);
     let y = c[1]
-        .max(baked.field.sand_height(x, z) + room)
+        .max(baked.field.sand_height(x, z) + off)
         .min(tank.water_surface_y - r);
     let slid = [x, y, z];
     std::array::from_fn(|k| q[k] + slid[k] - c[k])
@@ -789,9 +885,9 @@ fn crossing(u: &Urchin, i: usize, baked: &BakedAquascape) -> [f32; 3] {
     let side = tangent(n, [1.0, 0.0, 1.0]);
     let up = cross(n, side);
     let h = hash_u32(i as u32 ^ u.id.wrapping_mul(0x9e37_79b9));
-    let reach = 0.8 * p.area_m2[i].sqrt();
-    let a = reach * ((h & 0xffff) as f32 / 65_535.0 - 0.5);
-    let b = reach * ((h >> 16) as f32 / 65_535.0 - 0.5);
+    let reach = WANDERS * p.area_m2[i].sqrt();
+    let a = reach * (unit_16(h) - 0.5);
+    let b = reach * (unit_16(h >> 16) - 0.5);
     for k in 0..3 {
         q[k] += a * side[k] + b * up[k];
     }
@@ -812,7 +908,7 @@ fn step_to(u: &mut Urchin, next: usize, baked: &BakedAquascape) {
     let l = dist(dir, [0.0; 3]).max(1e-6);
     u.heading = tangent(
         u.normal,
-        std::array::from_fn(|k| 0.6 * u.heading[k] + 0.4 * dir[k] / l),
+        std::array::from_fn(|k| KEEPS_HEADING * u.heading[k] + TURNS * dir[k] / l),
     );
 }
 

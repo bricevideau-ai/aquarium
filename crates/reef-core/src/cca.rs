@@ -18,6 +18,7 @@ use crate::config::{GlassAlgaePolicy, LightFixtureConfig, PanePolicy};
 use crate::flow::FlowFieldCache;
 use crate::light::{LightFieldCache, N_BANDS};
 use crate::matter::Cnp;
+use crate::random::{unit_16, unit_8};
 use crate::rockwork::Moves;
 
 pub const N_CCA_MORPHS: usize = 3;
@@ -270,7 +271,7 @@ impl CcaState {
                 } else {
                     CCA_BURGUNDY
                 };
-                let c0 = FLECK_COVER[0] + ((h >> 8) & 0xff) as f32 / 255.0 * FLECK_COVER[1];
+                let c0 = FLECK_COVER[0] + unit_8(h >> 8) * FLECK_COVER[1];
                 cover[morph * n + i] = c0;
                 total_cover[i] = c0;
                 thickness_mm[i] = FLECK_MM;
@@ -461,7 +462,7 @@ impl CcaState {
                     && spore_pool[m] > LEAST_SPORES
                 {
                     let h = hash_u32((i as u32).wrapping_mul(SPORE_SALT) ^ (m as u32 * MORPH_SALT));
-                    let patch_bias = (h & 0xffff) as f32 / 65535.0;
+                    let patch_bias = unit_16(h);
                     if patch_bias < SPORE_PATCHES {
                         dc += SPORE_GAIN * spore_pool[m] * g_rate * dt_days;
                     }

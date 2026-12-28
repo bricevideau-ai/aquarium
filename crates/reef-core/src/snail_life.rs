@@ -25,15 +25,16 @@
 use crate::hair_algae::detritus_per_g;
 use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::{DetritusParams, ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
+use reef_kernels::rates::{monod, warmth_rate};
 use reef_kernels::sdf_math::hash_u32;
+use reef_kernels::units::{molar_mass, HOURS_PER_DAY};
 use reef_kernels::PatchMaterial;
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
-use crate::ecology::{ammonium_share, EcologyState, SnailAgent, SnailSpecies};
+use crate::ecology::{ammonium_share, EcologyState, SnailAgent, SnailSpecies, FILM_G_M2};
+use crate::random::unit_16;
 
-/// Dry mass (`g/m^2`) of a full cover of diatoms, turf and cyanobacteria.
-pub const ALGAE_G_M2: [f32; 3] = [1.8, 7.5, 4.2];
 /// The thin film of bacteria and single-celled algae on every hard surface, coralline crust
 /// included, is what rock grazers live on where no turf is left. It is too thin to be seen or to
 /// shade anything, but grows back fast: up to two or three doublings a day in full light. In the shade its
@@ -98,7 +99,54 @@ const PROBOSCIS_M: f32 = 0.032;
 const ELBOW_M: f32 = 0.018;
 /// Weakest smell of food that brings a buried *Nassarius* out; a piece itself has 1.
 const FAINTEST_SMELL: f32 = 0.012;
-const CACO3_G_PER_MOL: f32 = 100.09;
+/// What is left of the smell where a piece has just been eaten up.
+const SMELL_LINGERS: f32 = 0.35;
+/// Pieces smaller than this fall apart (g).
+const LEAST_PIECE_G: f32 = 1e-5;
+
+/// A *Nassarius* comes out for a meal below the first condition, or the second once it is out, and at
+/// night without a smell below the third (assumed).
+const COMES_OUT_BELOW: f32 = 1.1;
+const STAYS_OUT_BELOW: f32 = 1.2;
+const SEARCHES_BELOW: f32 = 0.9;
+/// Upkeep per mass goes with this power of the length: mass to the power -1/4, as in most animals. Down
+/// to the smallest size.
+const PACE_EXP: f32 = -0.75;
+const LEAST_SCALE: f32 = 0.05;
+/// How far below `FULL` a snail is as hungry as it gets.
+const HUNGRY_WITHIN: f32 = 0.15;
+/// Upkeep of a snail about to starve, relative to a well-fed one, and what food adds (assumed).
+const THRIFTY: f32 = 0.4;
+const NOT_THRIFTY: f32 = 0.6;
+/// No shell is laid down below this alkalinity (meq/L), and it is at full speed this far above it
+/// (assumed).
+const LEAST_SHELL_TA: f32 = 0.8;
+const SHELL_TA_RANGE: f32 = 0.7;
+/// Health below which a snail is dead.
+const DEAD_HEALTH: f32 = 0.05;
+
+/// Least film a patch grows back from (`g/m^2`), and its molar N:P (Redfield).
+const FILM_SEED_G_M2: f32 = 0.01;
+const FILM_N_TO_P: f32 = 16.0;
+/// Animals in the sand from which it counts as settled, with its algae.
+const SETTLED_INFAUNA: f32 = 0.1;
+
+/// Snails spawn when the lamp gives less than this share of its full light, and the moon is full for so
+/// many days before and after the middle of its cycle.
+const SPAWNING_DARK: f32 = 0.02;
+const FULL_MOON_DAYS: f64 = 1.5;
+/// Condition a parent needs, and how much of its clutch has to be ripe.
+const FIT_TO_BREED: f32 = 0.9;
+const RIPE: f32 = 0.95;
+/// Most steeply overhanging place for eggs (y of its normal).
+const LAYING_OVERHANG: f32 = -0.3;
+/// Food (`g/m^2`) at which half of the young make it (assumed). Those that crawl out of eggs start
+/// within the square root of this from them (`m^2`), or else on one of the nearest patches.
+const YOUNG_HALF_FOOD_G_M2: f32 = 0.10;
+const NURSERY_M2: f32 = 0.0025;
+const NURSERY_PATCHES: usize = 20;
+/// How far to the front the nori hangs, relative to the depth of the tank.
+const NORI_FORWARD: f32 = 0.65;
 
 /// How a species multiplies.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -412,18 +460,23 @@ impl SnailAgent {
     /// Whether a *Nassarius* that smells food of strength `smell` is up on the sand: it comes out
     /// for a meal, and at night when it is hungry.
     pub(crate) fn stays_up(&self, smell: f32, daylight: bool) -> bool {
-        let filled = if self.emerged > 0.5 { 1.2 } else { 1.1 };
-        (smell > FAINTEST_SMELL && self.condition < filled) || (!daylight && self.condition < 0.9)
+        let filled = if self.emerged > 0.5 {
+            STAYS_OUT_BELOW
+        } else {
+            COMES_OUT_BELOW
+        };
+        (smell > FAINTEST_SMELL && self.condition < filled)
+            || (!daylight && self.condition < SEARCHES_BELOW)
     }
 
     /// Smaller animals burn and eat more for their mass.
     fn pace(&self) -> f32 {
-        self.shell_scale.max(0.05).powf(-0.75)
+        self.shell_scale.max(LEAST_SCALE).powf(PACE_EXP)
     }
 
     /// From 1 when it is hungry to 0 when it is full.
     fn hunger(&self) -> f32 {
-        ((FULL - self.condition) / 0.15).clamp(0.0, 1.0)
+        ((FULL - self.condition) / HUNGRY_WITHIN).clamp(0.0, 1.0)
     }
 
     /// The least a snail eats, as a share of its ration: grazers do not stop when they are full.
@@ -511,7 +564,9 @@ fn laying_site(from: usize, baked: &BakedAquascape) -> usize {
     };
     (0..p.len())
         .filter(|&i| PatchMaterial::from_u8(p.material[i]) != PatchMaterial::SandTop)
-        .filter(|&i| p.pos_y[i] > p.pos_y[from] + 0.5 * LAYING_HEIGHT_M && p.norm_y[i] > -0.3)
+        .filter(|&i| {
+            p.pos_y[i] > p.pos_y[from] + 0.5 * LAYING_HEIGHT_M && p.norm_y[i] > LAYING_OVERHANG
+        })
         .min_by(|&a, &b| d2(a).total_cmp(&d2(b)))
         .unwrap_or(from)
 }
@@ -696,7 +751,9 @@ impl EcologyState {
         self.life.film_g_m2 = (0..self.n_patches)
             .map(|i| match PatchMaterial::from_u8(material[i]) {
                 PatchMaterial::LiveRock => FILM_START_G_M2,
-                PatchMaterial::SandTop if self.infauna_density.iter().any(|&d| d > 0.1) => {
+                PatchMaterial::SandTop
+                    if self.infauna_density.iter().any(|&d| d > SETTLED_INFAUNA) =>
+                {
                     SAND_ALGAE_SETTLED_G_M2
                 }
                 _ => 0.0,
@@ -716,9 +773,9 @@ impl EcologyState {
         dt_days: f32,
         water: &mut Water,
     ) {
-        let f = self.life.film_g_m2[i].max(0.01);
+        let f = self.life.film_g_m2[i].max(FILM_SEED_G_M2);
         let din = tan + no3;
-        let fed = (din / (FILM_HALF_N + din)).min(po4 / (FILM_HALF_N / 16.0 + po4));
+        let fed = monod(din, FILM_HALF_N).min(monod(po4, FILM_HALF_N / FILM_N_TO_P));
         let room = f * (1.0 - f / FILM_FULL_G_M2).max(0.0) * fed.max(0.0) * dt_days;
         let on_light = FILM_GROWTH_PER_DAY * par / (FILM_HALF_PAR + par) * room;
         let doc = doc.max(0.0);
@@ -744,12 +801,13 @@ impl EcologyState {
         dt_days: f32,
         water: &mut Water,
     ) -> (f32, f32) {
-        let f = self.life.film_g_m2[i].max(0.01);
+        let f = self.life.film_g_m2[i].max(FILM_SEED_G_M2);
         let din = tan + no3;
-        let fed = (din / (FILM_HALF_N + din)).min(po4 / (FILM_HALF_N / 16.0 + po4));
-        let made = SAND_ALGAE_O2_PER_HOUR * 24.0 * dt_days * f / (SAND_ALGAE_HALF_G_M2 + f) * par
-            / (SAND_ALGAE_HALF_PAR + par)
-            * (1.0 - SAND_ALGAE_BREATH);
+        let fed = monod(din, FILM_HALF_N).min(monod(po4, FILM_HALF_N / FILM_N_TO_P));
+        let made =
+            SAND_ALGAE_O2_PER_HOUR * HOURS_PER_DAY * dt_days * f / (SAND_ALGAE_HALF_G_M2 + f) * par
+                / (SAND_ALGAE_HALF_PAR + par)
+                * (1.0 - SAND_ALGAE_BREATH);
         let c_per_g = water.stoich.mol_c_per_g;
         let grown = made / c_per_g * (1.0 - f / SAND_ALGAE_FULL_G_M2).max(0.0) * fed.max(0.0);
         let sugar = made - grown * c_per_g;
@@ -831,8 +889,9 @@ impl EcologyState {
         let mut tissue = s.condition * healthy + absorbed;
 
         // A hungry snail lives slower
-        let thrift = 0.4 + 0.6 * ((s.condition - STARVED) / (1.0 - STARVED)).clamp(0.0, 1.0);
-        let q10 = 1.07_f32.powf((day.temp_c - 25.5).clamp(-10.0, 10.0));
+        let thrift =
+            THRIFTY + NOT_THRIFTY * ((s.condition - STARVED) / (1.0 - STARVED)).clamp(0.0, 1.0);
+        let q10 = warmth_rate(day.temp_c);
         let burnt = (t.upkeep_per_day * healthy * s.pace() * thrift * q10 * dt).min(tissue);
         tissue -= burnt;
         water.respire(day.cell, burnt);
@@ -854,12 +913,12 @@ impl EcologyState {
         }
         if spare > 0.0 && s.shell_scale < t.max_scale {
             // No shell without lime in the water
-            let lime = ((day.ta - 0.8) / 0.7).clamp(0.0, 1.0);
+            let lime = ((day.ta - LEAST_SHELL_TA) / SHELL_TA_RANGE).clamp(0.0, 1.0);
             let slowing = 1.0 - (s.shell_scale / t.max_scale).powi(3);
             let most = s.shell_scale + t.growth_m_per_day * dt * lime * slowing / t.length_m;
             let filled = (tissue / t.tissue_g).cbrt();
             let grown = filled.min(most).min(t.max_scale).max(s.shell_scale);
-            let mol = t.shell_g * (grown.powi(3) - s.shell_scale.powi(3)) / CACO3_G_PER_MOL;
+            let mol = t.shell_g * (grown.powi(3) - s.shell_scale.powi(3)) / molar_mass::CACO3;
             water.calcify(day.cell, mol);
             self.life.shell_mol += mol as f64;
             s.shell_scale = grown;
@@ -921,7 +980,11 @@ impl EcologyState {
         };
         let mut lost = 0.0;
         self.life.morsels.retain_mut(|m| {
-            let left = if m.grams > 1e-5 { m.grams * stay } else { 0.0 };
+            let left = if m.grams > LEAST_PIECE_G {
+                m.grams * stay
+            } else {
+                0.0
+            };
             lost += m.grams - left;
             m.grams = left;
             left > 0.0
@@ -942,7 +1005,7 @@ impl EcologyState {
                 eaten += bite;
                 if m.grams <= 0.0 {
                     // Eaten up: on to the next, if they still smell one
-                    self.nassarius_scent[m.patch] *= 0.35;
+                    self.nassarius_scent[m.patch] *= SMELL_LINGERS;
                 }
             }
         }
@@ -957,7 +1020,7 @@ impl EcologyState {
         let mut bodies: Vec<([f32; 3], f32)> = Vec::new();
         let died = &mut self.life.died;
         self.snails.retain(|s| {
-            let lives = s.condition > STARVED && s.health > 0.05;
+            let lives = s.condition > STARVED && s.health > DEAD_HEALTH;
             if !lives {
                 let grams = s.condition * s.healthy_tissue_g() + s.eggs_g;
                 if scavenged {
@@ -994,8 +1057,8 @@ impl EcologyState {
         dt_days: f32,
     ) {
         let moon = (day / MOON_DAYS).fract();
-        let night = light_mult < 0.02;
-        let full_moon = (moon - 0.5).abs() * MOON_DAYS < 1.5;
+        let night = light_mult < SPAWNING_DARK;
+        let full_moon = (moon - 0.5).abs() * MOON_DAYS < FULL_MOON_DAYS;
         for species in SnailSpecies::ALL {
             let t = species.traits();
             let into_water = match t.breeding {
@@ -1003,10 +1066,11 @@ impl EcologyState {
                 Breeding::SpawningAnyNight => night,
                 _ => false,
             };
-            let of_kind = |s: &SnailAgent| s.species == species && s.mature() && s.condition > 0.9;
+            let of_kind =
+                |s: &SnailAgent| s.species == species && s.mature() && s.condition > FIT_TO_BREED;
             let ready = |s: &SnailAgent| {
                 of_kind(s)
-                    && s.eggs_g >= 0.95 * t.clutch * s.healthy_tissue_g()
+                    && s.eggs_g >= RIPE * t.clutch * s.healthy_tissue_g()
                     && s.rested_days >= t.rest_days
             };
             let (fathers, mothers): (Vec<usize>, Vec<usize>) = match t.breeding {
@@ -1088,8 +1152,8 @@ impl EcologyState {
         if !homes.is_empty() {
             let food = homes.iter().map(|&i| self.food_g_m2(i)).sum::<f32>() / homes.len() as f32;
             let roll = hash_u32(self.next_snail_id ^ (b.patch as u32).wrapping_mul(0x9e37_79b9));
-            let luck = (roll & 0xffff) as f32 / 65535.0;
-            let expected = 2.0 * t.young * food / (food + 0.10);
+            let luck = unit_16(roll);
+            let expected = 2.0 * t.young * food / (food + YOUNG_HALF_FOOD_G_M2);
             let each = t.tissue_g * t.young_scale.powi(3);
             let room = t.most.saturating_sub(self.snail_count(b.species));
             let young = ((expected * luck).round() as usize)
@@ -1103,12 +1167,15 @@ impl EcologyState {
                         (p.pos_x[i] - p.pos_x[b.patch]).powi(2)
                             + (p.pos_z[i] - p.pos_z[b.patch]).powi(2)
                     };
-                    let mut near: Vec<usize> =
-                        homes.iter().copied().filter(|&i| d2(i) < 0.0025).collect();
+                    let mut near: Vec<usize> = homes
+                        .iter()
+                        .copied()
+                        .filter(|&i| d2(i) < NURSERY_M2)
+                        .collect();
                     if near.is_empty() {
                         near = homes.clone();
                         near.sort_by(|&a, &b| d2(a).total_cmp(&d2(b)));
-                        near.truncate(20);
+                        near.truncate(NURSERY_PATCHES);
                     }
                     let from = &near;
                     from[hash_u32(roll ^ (k as u32 + 1)) as usize % from.len()]
@@ -1134,7 +1201,7 @@ impl EcologyState {
         let n = self.n_patches;
         [ALGAE_DIATOM, ALGAE_TURF, ALGAE_CYANO]
             .iter()
-            .map(|&a| self.algae_cover[a * n + i] * ALGAE_G_M2[a])
+            .map(|&a| self.algae_cover[a * n + i] * FILM_G_M2[a])
             .sum::<f32>()
             + self.detritus_g_m2[i]
             + self.film_in_reach(i)
@@ -1156,7 +1223,10 @@ impl EcologyState {
     /// Where the nori hangs: on a clip on the right pane, just under water and nearer to the front.
     pub fn nori_patch(&self, baked: &BakedAquascape) -> Option<usize> {
         let (p, tank) = (&baked.patches, &baked.field.tank);
-        let at = [tank.water_surface_y - NORI_DEPTH_M, 0.65 * tank.depth_z];
+        let at = [
+            tank.water_surface_y - NORI_DEPTH_M,
+            NORI_FORWARD * tank.depth_z,
+        ];
         let off = |i: usize| (p.pos_y[i] - at[0]).hypot(p.pos_z[i] - at[1]);
         (0..self.n_patches)
             .filter(|&i| PatchMaterial::from_u8(p.material[i]) == PatchMaterial::GlassRight)

@@ -10,20 +10,22 @@ use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::{idx_2d, idx_sand, PatchMaterial};
 use reef_procgen::{BakedAquascape, JaubertBedConfig};
 
+use reef_kernels::rates::{monod, warmth_rate};
+use reef_kernels::units::{molar_mass, HOURS_PER_DAY, SECONDS_PER_DAY, SECONDS_PER_HOUR};
+
 use crate::cca::CcaState;
 use crate::chemistry::BulkChemState;
 use crate::config::{
     CleanupCrewConfig, FeedingConfig, GlassAlgaePolicy, LightFixtureConfig, PanePolicy, StartConfig,
 };
-use crate::flow::FlowFieldCache;
+use crate::flow::{FlowFieldCache, OPEN_SAND_FRAC};
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
 use crate::matter::{nh3_harm_per_day, Cnp, NH3_LC50_INVERTEBRATE};
 use crate::percolation::{SandBedChemState, WASTE_DECAY_PER_DAY};
+use crate::random::{unit_16, unit_8};
 use crate::rockwork::Moves;
-use crate::snail_life::{
-    meal_at, Day, SnailLife, Water, ALGAE_G_M2, FEEDING_HOUR, N_SNAILS, STARVED, WEAK,
-};
+use crate::snail_life::{meal_at, Day, SnailLife, Water, FEEDING_HOUR, N_SNAILS, STARVED, WEAK};
 
 /// Fastest turn of a crawling snail on screen (rad/s, about 60 degrees). Assumed.
 const SNAIL_TURN_RAD_PER_S: f32 = 1.0;
@@ -67,6 +69,275 @@ const MUCUS_DECAY_PER_DAY: f32 = 1.68;
 const ROCK_SHED_PER_DAY: f32 = 0.05;
 /// Part of fish feces too fine to settle: settling tanks missed 20 to 31% of those of trout.
 const FINE_WASTE: f32 = 0.25;
+
+/// Waste lying on a surface (`g/m^2`): no more than this stays.
+const MOST_WASTE_G_M2: f32 = 25.0;
+/// Settling of what drifts (per day) for each square metre of calm ground, and its limits (assumed).
+const SETTLING_PER_M2: f32 = 22.0;
+const SETTLING_PER_DAY: [f32; 2] = [0.4, 9.0];
+/// Waste rots this much faster while it drifts, and up to this much more where small crustaceans are
+/// many (assumed).
+const DRIFTING_ROTS: f32 = 1.4;
+const PODS_HELP_ROT: f32 = 0.85;
+/// Cells with more water than this take up what rots in the open water.
+const ROT_WATER_FRAC: f32 = 0.25;
+/// Grain size (mm) for which `BURIAL_FILTRATION_PER_DAY` is given, and the limits of what other sizes
+/// change.
+const FILTRATION_GRAIN_MM: f32 = 2.0;
+const FILTRATION_LIMITS: [f32; 2] = [0.2, 2.0];
+
+/// Share of the phosphate from rotting waste that rock and sand bind at once, and the phosphate in the
+/// water (`mol/m^3`) that halves it (after Millero et al. 2001; numbers assumed).
+const PO4_BOUND: f32 = 0.60;
+const PO4_BOUND_HALF: f32 = 0.003;
+/// Phosphate that rock and sand take from the water: above this (`mol/m^3`), up to this much more, at
+/// this speed (m/day) (assumed).
+const PO4_TAKEN_ABOVE: f32 = 0.00035;
+const PO4_TAKEN_MOST: f32 = 0.0020;
+const PO4_TAKEN_M_PER_DAY: f32 = 0.018;
+
+/// How films, turf and cyanobacteria spread. All assumed.
+mod spreading {
+    /// Share of the ground under coralline crust that is closed to diatoms, and to the others.
+    pub const CRUST_STOPS_DIATOMS: f32 = 0.70;
+    pub const CRUST_STOPS_OTHERS: f32 = 0.30;
+    /// Room and growth per day from which they spread from neighbours, whose covers add up to at least
+    /// this.
+    pub const LEAST_ROOM: f32 = 0.02;
+    pub const LEAST_GROWTH: f32 = 0.015;
+    pub const LEAST_NEIGHBOURS: f32 = 0.02;
+    /// How well diatoms, turf and cyanobacteria do it. Mats of the last creep fast.
+    pub const FROM_NEIGHBOURS: [f32; 3] = [0.45, 0.55, 0.70];
+    /// Spores settle where there is less cover than this, more room and faster growth, on this share of
+    /// the patches, and count as this much cover.
+    pub const SPORES_BELOW: f32 = 0.03;
+    pub const SPORES_ROOM: f32 = 0.30;
+    pub const SPORES_GROWTH: f32 = 0.035;
+    pub const SPORES_PATCHES: f32 = 0.30;
+    pub const SPORES: f32 = 0.035;
+    /// What small crustaceans eat of each (per day) where they are as many as can be.
+    pub const EATEN_BY_PODS: [f32; 3] = [0.18, 0.025, 0.01];
+}
+/// Silicon in a dry gram of diatoms (mol): about as much as nitrogen.
+const SI_PER_G: f32 = 0.0055;
+/// Part of dead algae that stays as waste where they grew (assumed).
+const DEAD_ALGAE_LEFT: f32 = 0.65;
+/// Films hold this much of the nitrogen and phosphorus of waste, per gram (assumed).
+pub(crate) const FILM_NP: f64 = 0.7;
+/// Cover too thin to count for the oxygen it makes.
+const LEAST_COVER: f32 = 0.005;
+/// How much of the light a full cover of diatoms, and of the others, takes from coralline crust.
+const DIATOM_SHADE: f32 = 0.20;
+const TURF_SHADE: f32 = 0.85;
+/// Silicate in the water (`umol/L`): what dissolves from the sand per day (assumed), and its limits.
+const SILICATE_PER_DAY: f32 = 0.08;
+const LEAST_SILICATE: f32 = 0.15;
+const MOST_SILICATE: f32 = 40.0;
+/// Most food that one pinch gives (g).
+const MOST_PINCH_G: f32 = 5.0;
+
+/// Copepods and other small crustaceans on rock and sand, relative to as many as can be. All assumed.
+mod pods {
+    /// Food: a gram of waste per m2, and a full cover of diatoms. The most that counts, and what gives
+    /// half of the greatest number.
+    pub const WASTE: f32 = 0.5;
+    pub const DIATOMS: f32 = 1.4;
+    pub const MOST_FOOD: f32 = 2.0;
+    pub const HALF_FOOD: f32 = 0.45;
+    /// How many there are without food, and what food adds.
+    pub const UNFED: f32 = 0.10;
+    pub const FED: f32 = 0.85;
+    /// Shelter on sand relative to rock, and the shear (Pa) that halves their number.
+    pub const ON_SAND: f32 = 0.55;
+    pub const HALF_SHEAR_PA: f32 = 0.015;
+    /// Oxygen and sulfide (`mol/m^3`) that halve it.
+    pub const HALF_O2: f32 = 0.06;
+    pub const HALF_H2S: f32 = 0.005;
+    /// How fast their number follows (per day), and the most of the way it goes in one step.
+    pub const PER_DAY: f32 = 0.22;
+    pub const MOST_PER_STEP: f32 = 0.6;
+    pub const LEAST: f32 = 0.01;
+}
+
+/// Worms and other small animals in the sand, relative to a full stock. Assumed, save what is said
+/// above of their growth and pumping.
+mod infauna {
+    /// How many come with live sand.
+    pub const START: f32 = 0.18;
+    /// Oxygen and sulfide (mg/L) that halve what the sand can feed.
+    pub const HALF_O2_MG_L: f32 = 1.4;
+    pub const HALF_H2S_MG_L: f32 = 0.25;
+    /// Grain size (mm) that suits them, and the limits of what other sizes change.
+    pub const GRAIN_MM: f32 = 2.2;
+    pub const GRAIN_LIMITS: [f32; 2] = [0.20, 1.25];
+    /// Food (`g/m^2`) as `(FOOD_LOW + food) / (FOOD_HIGH + food)`; that where no sand is seen; and what
+    /// a full cover of diatoms counts for.
+    pub const FOOD_LOW: f32 = 0.25;
+    pub const FOOD_HIGH: f32 = 0.65;
+    pub const FOOD_UNSEEN: f32 = 0.15;
+    pub const DIATOMS: f32 = 1.5;
+    /// The fewest that stay, and how fast they die back to what the sand can feed, or under rock (per day).
+    pub const LEAST: f32 = 0.02;
+    pub const DECLINE_PER_DAY: f32 = 0.14;
+    pub const BURIED_PER_DAY: f32 = 0.2;
+}
+
+/// Films, waste and small crustaceans on the rock and sand of a new tank: the least, and by how much
+/// they vary from patch to patch. All assumed.
+mod start {
+    pub const ROCK_WASTE_G_M2: [f32; 2] = [0.08, 0.12];
+    pub const ROCK_PODS: [f32; 2] = [0.14, 0.12];
+    pub const SAND_WASTE_G_M2: [f32; 2] = [0.05, 0.08];
+    pub const SAND_PODS: [f32; 2] = [0.06, 0.05];
+    /// Share of the patches with a little of an alga, and how much.
+    pub const ROCK_WITH_DIATOMS: f32 = 0.08;
+    pub const SAND_WITH_DIATOMS: f32 = 0.06;
+    pub const DIATOMS: f32 = 0.015;
+    /// Turf starts on rock patches whose chance is above this.
+    pub const ROCK_WITH_TURF_ABOVE: f32 = 0.94;
+    pub const TURF: f32 = 0.010;
+    /// Crumbs in the water (g).
+    pub const DRIFTING_G: f32 = 0.015;
+}
+/// Columns with more open sand than this start with animals, and count in the mean shown.
+const SEEDED_SAND_FRAC: f32 = 0.10;
+
+/// How strongly each food draws the grazers. A full cover of an alga counts by the first numbers, a
+/// gram of waste per m2 by `WASTE`, up to `MOST_WASTE`. All assumed.
+mod smell {
+    pub const TROCHUS_DIATOMS: f32 = 1.9;
+    pub const TROCHUS_TURF: f32 = 3.2;
+    pub const TROCHUS_CYANO: f32 = 0.35;
+    pub const STOMATELLA_DIATOMS: f32 = 1.9;
+    pub const STOMATELLA_TURF: f32 = 2.6;
+    pub const STOMATELLA_CYANO: f32 = 0.8;
+    pub const CLIMBER_WASTE: f32 = 0.05;
+    pub const CLIMBER_MOST_WASTE: f32 = 0.05;
+    /// Food on sand draws the climbers less than that on rock and glass.
+    pub const CLIMBER_ON_SAND: f32 = 0.22;
+    pub const CERITH_DIATOMS: f32 = 2.4;
+    pub const CERITH_HAIR: f32 = 1.5;
+    pub const CERITH_CYANO: f32 = 1.25;
+    pub const CERITH_WASTE: f32 = 0.55;
+    pub const CERITH_MOST_WASTE: f32 = 1.8;
+    pub const HERMIT_TURF: f32 = 2.4;
+    pub const HERMIT_WASTE: f32 = 0.3;
+    pub const HERMIT_MOST_WASTE: f32 = 1.0;
+    pub const HERMIT_FILM: f32 = 0.5;
+    pub const HERMIT_MORSEL: f32 = 2.0;
+    pub const NORI: f32 = 1.5;
+    /// Bright rock and glass draw Trochus a little by themselves, in full from this light on
+    /// (`umol/m^2/s`).
+    pub const BRIGHT_PAR: f32 = 180.0;
+    pub const BRIGHT_ROCK: f32 = 0.04;
+    pub const BRIGHT_GLASS: f32 = 0.025;
+    /// What is left of the smell of a patch that has just been grazed.
+    pub const GRAZED: f32 = 0.35;
+    /// How much is left one patch further, for climbers and hermit crabs.
+    pub const DECAY: f32 = 0.93;
+}
+
+/// How snails choose the next patch: the scores of its smell, of going straight on, of chance, of
+/// going back, and of company within `CROWD_M2` (m2: 3 cm, squared). All assumed.
+mod wander {
+    pub const SMELL: f32 = 3.5;
+    pub const STRAIGHT: f32 = 0.055;
+    pub const CHANCE: f32 = 0.045;
+    pub const BACK: f32 = -0.18;
+    pub const CROWD_M2: f32 = 0.0009;
+    pub const CROWD: f32 = 0.45;
+    /// They mind company less at a feast, which is a smell stronger than this.
+    pub const CROWD_AT_FEAST: f32 = 0.08;
+    pub const FEAST: f32 = 1.01;
+    /// Likes and dislikes of the climbers. Rock counts by how far it faces up, at least `LEAST_UP`.
+    pub const ROCK_AT_NIGHT: f32 = 0.02;
+    pub const ROCK_FACING_UP: f32 = 0.04;
+    pub const LEAST_UP: f32 = -0.5;
+    pub const SAND: f32 = -0.025;
+    pub const GLASS: f32 = 0.015;
+}
+
+/// Speed of a crawling snail (m/s) when weak, and what health adds; the lowest size and share of the
+/// speed while it turns that count.
+const CRAWL_M_S: f32 = 0.0028;
+const CRAWL_HEALTHY_M_S: f32 = 0.0018;
+const LEAST_CRAWL_SIZE: f32 = 0.3;
+const TURNING_CRAWL: f32 = 0.15;
+/// Longest time (s) that one picture moves the animals on.
+pub(crate) const LONGEST_FRAME_S: f32 = 0.08;
+/// Shortest way between patches (m), and how far out of the sand a *Nassarius* starts to crawl.
+const LEAST_EDGE_M: f32 = 0.004;
+const OUT_ENOUGH: f32 = 0.9;
+/// Steps shorter than this (s) are for the viewer, which moves the animals from picture to picture.
+pub(crate) const VIEWER_STEP_S: f32 = 120.0;
+/// Time per hop of a snail in longer steps (s), and the most hops in one.
+const HOP_S: f32 = 600.0;
+const MOST_HOPS: usize = 20;
+/// Sand that a snail has stirred settles at this pace (per day). What one snail adds, and the most.
+const STIR_FADES_PER_DAY: f32 = 2.0;
+const STIR: f32 = 0.45;
+const MOST_STIR: f32 = 1.6;
+/// Appetite and stirring of a dying snail, and what health adds.
+const VIGOUR_WEAK: f32 = 0.35;
+const VIGOUR_HEALTHY: f32 = 0.65;
+/// It is day while the lamp gives more than this share of its full light.
+pub(crate) const DAYLIGHT: f32 = 0.05;
+/// Snails this close to the nori eat it (m), up to so many times their usual pace.
+const NORI_REACH_M: f32 = 0.03;
+const NORI_PACE: f32 = 4.0;
+/// Most of a patch that is cleared in one visit.
+const MOST_CLEARED: f32 = 0.92;
+/// Size of a bought snail relative to a grown one: the least, and by how much it varies.
+const BOUGHT_SIZE: [f32; 2] = [0.86, 0.30];
+const BOUGHT_HEALTH: f32 = 0.96;
+/// Bought snails are put on rock that faces up at least this much.
+const PLACED_FACING_UP: f32 = 0.05;
+
+/// What harms snails, in health lost per day. All assumed, but for ammonia (see [`crate::matter`]).
+mod harm {
+    /// Water colder or warmer than this (C).
+    pub const COMFORT_C: [f32; 2] = [21.0, 29.5];
+    pub const HEAT: f32 = 0.25;
+    /// Oxygen below this (mg/L), for each mg/L.
+    pub const O2_BELOW_MG_L: f32 = 3.5;
+    pub const PER_O2: f32 = 0.18;
+    /// Sulfide above this (mg/L), for each mg/L.
+    pub const H2S_ABOVE_MG_L: f32 = 0.15;
+    pub const PER_H2S: f32 = 0.8;
+    /// Less than this lets them recover, at this pace when well fed.
+    pub const BEARABLE: f32 = 0.02;
+    pub const RECOVERY_PER_DAY: f32 = 0.12;
+    /// Hunger alone does not bring health below this.
+    pub const HUNGRY: f32 = 0.10;
+}
+/// Algae prefer ammonium to nitrate by this factor (assumed).
+const AMMONIUM_PREFERENCE: f32 = 5.0;
+/// Passes that carry a smell on, and so the farthest it goes, in patches.
+const SMELL_PASSES: usize = 48;
+
+/// Room a crawler needs (m). Trochus and the other climbers: a point this far out of the rock must be
+/// this far from other rock and from sand, and the patch itself this far above the sand.
+mod room {
+    pub const CLIMBER_OUT_M: f32 = 0.010;
+    pub const CLIMBER_CLEAR_M: f32 = 0.003;
+    pub const CLIMBER_ABOVE_SAND_M: f32 = 0.005;
+    /// The underside of an overhang that is flatter than this is out of reach.
+    pub const LOWEST_NORMAL: f32 = -0.95;
+    /// On sand: height at which rock must be at least this far off, for climbers and for sand snails.
+    pub const CLIMBER_OVER_SAND_M: [f32; 2] = [0.012, 0.004];
+    pub const DIGGER_OVER_SAND_M: [f32; 2] = [0.014, 0.010];
+    /// Distance kept from the glass, and from the surface of the water.
+    pub const GLASS_M: f32 = 0.003;
+    pub const DIGGER_GLASS_M: f32 = 0.005;
+    pub const SURFACE_M: f32 = 0.004;
+}
+/// Tell the random numbers of one patch, snail or alga from those of the next.
+const PATCH_SALT: u32 = 1_664_525;
+const START_SALT: u32 = 73;
+const SNAIL_SALT: u32 = 2_654_435_761;
+const NTH_SALT: u32 = 97;
+const SPORE_SALT: u32 = 747_796_405;
+const ALGA_SALT: u32 = 313;
 
 /// Put `grams` of detritus into one sand column, or beside the rock that fills it, spread over the sand layers with an exponential
 /// depth profile. It then decays there slowly (`SandBedChemState::react`).
@@ -346,28 +617,31 @@ impl EcologyState {
         for i in 0..n {
             let mat = PatchMaterial::from_u8(baked.patches.material[i]);
 
-            let h = hash_u32((i as u32).wrapping_mul(1_664_525) ^ (seed as u32).wrapping_add(73));
-            let r = (h & 0xffff) as f32 / 65535.0;
+            let h = hash_u32(
+                (i as u32).wrapping_mul(PATCH_SALT) ^ (seed as u32).wrapping_add(START_SALT),
+            );
+            let r = unit_16(h);
+            let vary = |[least, more]: [f32; 2]| least + more * r;
             match mat {
                 PatchMaterial::LiveRock => {
                     // Live rock brings starter dormant algal spores, trace biofilm, and cryptic pods
-                    detritus_g_m2[i] = 0.08 + 0.12 * r;
-                    pods_density[i] = 0.14 + 0.12 * r;
-                    if r < 0.08 {
-                        algae_cover[ALGAE_DIATOM * n + i] = 0.015;
-                        algae_total[i] += 0.015;
+                    detritus_g_m2[i] = vary(start::ROCK_WASTE_G_M2);
+                    pods_density[i] = vary(start::ROCK_PODS);
+                    if r < start::ROCK_WITH_DIATOMS {
+                        algae_cover[ALGAE_DIATOM * n + i] = start::DIATOMS;
+                        algae_total[i] += start::DIATOMS;
                     }
-                    if r > 0.94 {
-                        algae_cover[ALGAE_TURF * n + i] = 0.010;
-                        algae_total[i] += 0.010;
+                    if r > start::ROCK_WITH_TURF_ABOVE {
+                        algae_cover[ALGAE_TURF * n + i] = start::TURF;
+                        algae_total[i] += start::TURF;
                     }
                 }
                 PatchMaterial::SandTop => {
-                    detritus_g_m2[i] = 0.05 + 0.08 * r;
-                    pods_density[i] = 0.06 + 0.05 * r;
-                    if r < 0.06 {
-                        algae_cover[ALGAE_DIATOM * n + i] = 0.015;
-                        algae_total[i] += 0.015;
+                    detritus_g_m2[i] = vary(start::SAND_WASTE_G_M2);
+                    pods_density[i] = vary(start::SAND_PODS);
+                    if r < start::SAND_WITH_DIATOMS {
+                        algae_cover[ALGAE_DIATOM * n + i] = start::DIATOMS;
+                        algae_total[i] += start::DIATOMS;
                     }
                 }
                 _ => {}
@@ -397,8 +671,8 @@ impl EcologyState {
         // Seed modest starter live-sand meiofauna in open sand columns
         let mut infauna_density = vec![0.0_f32; nx * nz];
         for col in 0..(nx * nz) {
-            if baked.sand_open_fraction[col] > 0.10 {
-                infauna_density[col] = if start.live_sand { 0.18 } else { 0.0 };
+            if baked.sand_open_fraction[col] > SEEDED_SAND_FRAC {
+                infauna_density[col] = if start.live_sand { infauna::START } else { 0.0 };
             }
         }
 
@@ -406,7 +680,7 @@ impl EcologyState {
             n_patches: n,
             nx,
             nz,
-            suspended_detritus_g: 0.015,
+            suspended_detritus_g: start::DRIFTING_G,
             silicate_umol_l: feeding.initial_silicate_umol_l.max(0.0),
             detritus_g_m2,
             algae_cover,
@@ -460,11 +734,11 @@ impl EcologyState {
 
     /// Add an interactive feeding pinch (`grams` dry food) directly into the suspended organic pool.
     pub fn add_feed_pinch(&mut self, grams: f32, water_l: f32) {
-        let g = grams.clamp(0.0, 5.0);
+        let g = grams.clamp(0.0, MOST_PINCH_G);
         self.suspended_detritus_g += self.sink_pieces(g, self.next_snail_id ^ g.to_bits());
         self.cumulative_feed_g += g as f64;
         self.silicate_umol_l =
-            (self.silicate_umol_l + g * FOOD_SILICATE_UMOL_PER_G / water_l).min(40.0);
+            (self.silicate_umol_l + g * FOOD_SILICATE_UMOL_PER_G / water_l).min(MOST_SILICATE);
     }
 
     /// Put grown snails of a species in, or take the last ones out, until there are `target`.
@@ -488,7 +762,7 @@ impl EcologyState {
                     && if species.on_sand() {
                         mat == PatchMaterial::SandTop
                     } else {
-                        mat == PatchMaterial::LiveRock && baked.patches.norm_y[i] > 0.05
+                        mat == PatchMaterial::LiveRock && baked.patches.norm_y[i] > PLACED_FACING_UP
                     }
             })
             .collect();
@@ -497,12 +771,12 @@ impl EcologyState {
         }
         for k in 0..missing {
             let h = hash_u32(
-                self.next_snail_id.wrapping_mul(2_654_435_761)
+                self.next_snail_id.wrapping_mul(SNAIL_SALT)
                     ^ (seed as u32)
-                    ^ ((k as u32).wrapping_mul(97)),
+                    ^ ((k as u32).wrapping_mul(NTH_SALT)),
             );
             let at = candidates[(h as usize) % candidates.len()];
-            let scale = 0.86 + ((h >> 8) & 0xff) as f32 / 255.0 * 0.30;
+            let scale = BOUGHT_SIZE[0] + unit_8(h >> 8) * BOUGHT_SIZE[1];
             self.add_snail(species, at, scale, baked, h);
             let s = self.snails.last().expect("just added");
             self.life.imported_g += s.healthy_tissue_g() as f64;
@@ -532,7 +806,7 @@ impl EcologyState {
             heading: tangent_from_normal(normal, h),
             shell_scale,
             condition: 1.0,
-            health: 0.96,
+            health: BOUGHT_HEALTH,
             alive: true,
             rng_state: h ^ 0x9e37_79b9,
             eggs_g: 0.0,
@@ -549,7 +823,7 @@ impl EcologyState {
             [ALGAE_DIATOM, ALGAE_TURF, ALGAE_CYANO].map(|a| self.algae_cover[a * n + i]);
         self.algae_total[i] = (d + t + c).min(1.0);
         let hair = 1.0 - self.light_under_hair(i);
-        self.cca_shade_index[i] = (0.20 * d + 0.85 * (t + c + hair)).clamp(0.0, 1.0);
+        self.cca_shade_index[i] = (DIATOM_SHADE * d + TURF_SHADE * (t + c + hair)).clamp(0.0, 1.0);
     }
 
     /// Take the algae and the biofilm off patch `i` and return what they held (`mol`).
@@ -567,11 +841,10 @@ impl EcologyState {
         let biofilm = std::mem::take(&mut self.life.film_g_m2[i]) * area;
         held.add(Cnp::per_gram(&mol).scaled(biofilm as f64));
         self.refresh_cover_sums(i);
-        // Films are built with 70% of the detritus N and P content
         held.add(Cnp {
             c: g * mol.mol_c_per_g as f64,
-            n: g * 0.7 * mol.mol_n_per_g as f64,
-            p: g * 0.7 * mol.mol_p_per_g as f64,
+            n: g * FILM_NP * mol.mol_n_per_g as f64,
+            p: g * FILM_NP * mol.mol_p_per_g as f64,
         });
         held
     }
@@ -651,14 +924,16 @@ impl EcologyState {
         // 1. Seed direct food concentrations on walkable exposed surfaces
         for i in 0..n {
             // A thick stand of hair algae smells like a full cover of turf
-            let hair = (self.hair_g_m2[i] / ALGAE_G_M2[ALGAE_TURF]).min(1.0);
+            let hair = (self.hair_g_m2[i] / FILM_G_M2[ALGAE_TURF]).min(1.0);
             let mat = PatchMaterial::from_u8(patches.material[i]);
             let t_ok = self.trochus_walkable[i] && Self::is_trochus_material_allowed(mat, policy);
             let c_ok = self.cerith_walkable[i] && mat == PatchMaterial::SandTop;
             self.hermit_scent[i] = if self.hermit_walkable[i] {
                 let d = self.algae_cover[ALGAE_DIATOM * n + i];
                 let t = self.algae_cover[ALGAE_TURF * n + i] + hair;
-                t * 2.4 + d + (self.detritus_g_m2[i] * 0.3).min(1.0) + 0.5 * self.film_in_reach(i)
+                let litter =
+                    (self.detritus_g_m2[i] * smell::HERMIT_WASTE).min(smell::HERMIT_MOST_WASTE);
+                t * smell::HERMIT_TURF + d + litter + smell::HERMIT_FILM * self.film_in_reach(i)
             } else {
                 0.0
             };
@@ -669,24 +944,33 @@ impl EcologyState {
                 let c = self.algae_cover[ALGAE_CYANO * n + i];
                 // Trochus love grazing biofilms off rocks & glass; they cross sand mainly as a bridge
                 let substrate_w = if mat == PatchMaterial::SandTop {
-                    0.22
+                    smell::CLIMBER_ON_SAND
                 } else {
                     1.0
                 };
+                let bright = (light.peak_patch_par[i] / smell::BRIGHT_PAR).clamp(0.0, 1.0);
                 let lit_bias = if mat == PatchMaterial::LiveRock {
-                    (light.peak_patch_par[i] / 180.0).clamp(0.0, 1.0)
-                        * patches.norm_y[i].clamp(0.0, 1.0)
-                        * 0.04
+                    bright * patches.norm_y[i].clamp(0.0, 1.0) * smell::BRIGHT_ROCK
                 } else if mat != PatchMaterial::SandTop {
-                    (light.peak_patch_par[i] / 180.0).clamp(0.0, 1.0) * 0.025
+                    bright * smell::BRIGHT_GLASS
                 } else {
                     0.0
                 };
-                let litter = (self.detritus_g_m2[i] * 0.05).min(0.05) + self.film_in_reach(i);
-                self.trochus_scent[i] =
-                    (t * 3.2 + d * 1.9 + c * 0.35 + litter) * substrate_w + lit_bias;
+                let litter = (self.detritus_g_m2[i] * smell::CLIMBER_WASTE)
+                    .min(smell::CLIMBER_MOST_WASTE)
+                    + self.film_in_reach(i);
+                self.trochus_scent[i] = (t * smell::TROCHUS_TURF
+                    + d * smell::TROCHUS_DIATOMS
+                    + c * smell::TROCHUS_CYANO
+                    + litter)
+                    * substrate_w
+                    + lit_bias;
                 self.stomatella_scent[i] = if !self.daylight {
-                    (t * 2.6 + d * 1.9 + c * 0.8 + litter) * substrate_w
+                    (t * smell::STOMATELLA_TURF
+                        + d * smell::STOMATELLA_DIATOMS
+                        + c * smell::STOMATELLA_CYANO
+                        + litter)
+                        * substrate_w
                 } else if light.peak_patch_par[i] < HIDING_PAR && mat == PatchMaterial::LiveRock {
                     1.0
                 } else {
@@ -700,8 +984,12 @@ impl EcologyState {
             if c_ok {
                 let d = self.algae_cover[ALGAE_DIATOM * n + i];
                 let c = self.algae_cover[ALGAE_CYANO * n + i];
-                let det = (self.detritus_g_m2[i] * 0.55).min(1.8);
-                self.cerith_scent[i] = d * 2.4 + hair * 1.5 + c * 1.25 + det;
+                let det =
+                    (self.detritus_g_m2[i] * smell::CERITH_WASTE).min(smell::CERITH_MOST_WASTE);
+                self.cerith_scent[i] = d * smell::CERITH_DIATOMS
+                    + hair * smell::CERITH_HAIR
+                    + c * smell::CERITH_CYANO
+                    + det;
             } else {
                 self.cerith_scent[i] = 0.0;
             }
@@ -709,31 +997,30 @@ impl EcologyState {
 
         if self.life.nori_g > 1e-5 {
             if let Some(i) = self.nori_patch(baked) {
-                self.trochus_scent[i] += 1.5;
+                self.trochus_scent[i] += smell::NORI;
                 if !self.daylight {
-                    self.stomatella_scent[i] += 1.5;
+                    self.stomatella_scent[i] += smell::NORI;
                 }
             }
         }
 
         if self.snail_count(SnailSpecies::HermitCrab) > 0 {
             for m in &self.life.morsels {
-                self.hermit_scent[m.patch] += 2.0;
+                self.hermit_scent[m.patch] += smell::HERMIT_MORSEL;
             }
             let open = |i: usize| self.hermit_walkable[i];
-            spread_scent(&mut self.hermit_scent, open, baked, 0.93);
+            spread_scent(&mut self.hermit_scent, open, baked, smell::DECAY);
         }
 
         // 2. 48 geodesic max-decay CSR passes (~32-38 cm range so Trochus smell algae on back glass
         //    from the live rock, cross the sand bed, and climb right up the glass!)
-        const DECAY_T: f32 = 0.93;
         if self.snail_count(SnailSpecies::Trochus) + self.snail_count(SnailSpecies::Columbella) > 0
         {
             let open = |i: usize| {
                 let mat = PatchMaterial::from_u8(patches.material[i]);
                 self.trochus_walkable[i] && Self::is_trochus_material_allowed(mat, policy)
             };
-            spread_scent(&mut self.trochus_scent, open, baked, DECAY_T);
+            spread_scent(&mut self.trochus_scent, open, baked, smell::DECAY);
         }
         if SnailSpecies::ALL
             .iter()
@@ -743,7 +1030,7 @@ impl EcologyState {
                 let mat = PatchMaterial::from_u8(patches.material[i]);
                 self.trochus_walkable[i] && Self::is_trochus_material_allowed(mat, policy)
             };
-            spread_scent(&mut self.stomatella_scent, open, baked, DECAY_T);
+            spread_scent(&mut self.stomatella_scent, open, baked, smell::DECAY);
         }
         if self.snail_count(SnailSpecies::Cerith) > 0 {
             let open = |i: usize| self.cerith_walkable[i];
@@ -827,7 +1114,7 @@ impl EcologyState {
         dt_real_s: f32,
     ) {
         let policy = self.climbed(policy);
-        let dt = dt_real_s.clamp(0.0, 0.08);
+        let dt = dt_real_s.clamp(0.0, LONGEST_FRAME_S);
         if dt <= 0.0 {
             return;
         }
@@ -858,7 +1145,7 @@ impl EcologyState {
                 let up = snail.stays_up(scent[snail.patch_idx], self.daylight);
                 let change = if up { dt / RISING_S } else { -dt / BURYING_S };
                 snail.emerged = (snail.emerged + change).clamp(0.0, 1.0);
-                if !up || snail.emerged < 0.9 {
+                if !up || snail.emerged < OUT_ENOUGH {
                     continue;
                 }
                 let food = meal_at(
@@ -902,11 +1189,11 @@ impl EcologyState {
                 + (pb_cur[1] - pa_cur[1]).powi(2)
                 + (pb_cur[2] - pa_cur[2]).powi(2))
             .sqrt()
-            .max(0.004);
+            .max(LEAST_EDGE_M);
             // Consistent physical crawl speed (~3.5 mm/s) across 5mm rock, 1cm sand & 2cm glass patches
-            let speed_m_s = (0.0028 + 0.0018 * snail.health)
+            let speed_m_s = (CRAWL_M_S + CRAWL_HEALTHY_M_S * snail.health)
                 * snail.species.traits().speed
-                * snail.shell_scale.clamp(0.3, 1.0);
+                * snail.shell_scale.clamp(LEAST_CRAWL_SIZE, 1.0);
             let speed_patches_s = speed_m_s / edge_len_m;
 
             if snail.target_patch_idx == snail.patch_idx {
@@ -933,7 +1220,7 @@ impl EcologyState {
             let ahead: f32 = (0..3)
                 .map(|k| snail.heading[k] * (pb_cur[k] - pa_cur[k]) / edge_len_m)
                 .sum();
-            snail.edge_progress += speed_patches_s * dt * ahead.clamp(0.15, 1.0);
+            snail.edge_progress += speed_patches_s * dt * ahead.clamp(TURNING_CRAWL, 1.0);
             if snail.edge_progress >= 1.0 {
                 snail.edge_progress -= 1.0;
                 snail.last_patch_idx = snail.patch_idx;
@@ -1024,7 +1311,7 @@ impl EcologyState {
         day: f64,
         dt_s: f32,
     ) {
-        let dt_days = dt_s / 86_400.0;
+        let dt_days = dt_s / SECONDS_PER_DAY;
         if dt_days <= 0.0 {
             return;
         }
@@ -1032,10 +1319,10 @@ impl EcologyState {
         // Crumbs drift in while the fishes can see them, pieces that sink come at one hour of the day
         let meal = feeding.daily_feed_grams.max(0.0);
         let crumbs = meal * self.crumbs_share();
-        let dt_h = 24.0 * dt_days;
+        let dt_h = HOURS_PER_DAY * dt_days;
         let mut feed_g = crumbs * light_cfg.photoperiod.share_of_full_light(hour_of_day, dt_h);
         let mut sunk_g = 0.0;
-        if meal > crumbs && (FEEDING_HOUR - hour_of_day).rem_euclid(24.0) < dt_h {
+        if meal > crumbs && (FEEDING_HOUR - hour_of_day).rem_euclid(HOURS_PER_DAY) < dt_h {
             feed_g += meal - crumbs;
             // Pieces that find no sand stay in the water
             sunk_g = meal - self.sink_pieces(meal, day.floor() as u32 ^ 0x5eed);
@@ -1046,7 +1333,7 @@ impl EcologyState {
             // Trace food silicate replenishment
             self.silicate_umol_l = (self.silicate_umol_l
                 + feed_g * FOOD_SILICATE_UMOL_PER_G / water_l(baked, flow))
-            .min(40.0);
+            .min(MOST_SILICATE);
         }
     }
 
@@ -1073,13 +1360,13 @@ impl EcologyState {
     ) {
         let n = self.n_patches;
         let n_bulk = chem.bulk_dims.len();
-        let dt_days = (dt_s / 86_400.0).max(0.0);
+        let dt_days = (dt_s / SECONDS_PER_DAY).max(0.0);
         if dt_days <= 0.0 {
             return;
         }
         let light_mult = light_cfg
             .photoperiod
-            .mean_intensity(hour_of_day, dt_s / 3600.0);
+            .mean_intensity(hour_of_day, dt_s / SECONDS_PER_HOUR);
         let dp = self.detritus_params;
         let patches = &baked.patches;
 
@@ -1104,7 +1391,8 @@ impl EcologyState {
 
         // Exponential settling from suspended pool onto low-shear patches
         // (faster settling when more quiet area exists; high-flow tanks keep more in suspension)
-        let settle_rate_per_day = (sum_settle_w as f32 * 22.0).clamp(0.4, 9.0);
+        let [slowest, fastest] = SETTLING_PER_DAY;
+        let settle_rate_per_day = (sum_settle_w as f32 * SETTLING_PER_M2).clamp(slowest, fastest);
         let settle_frac = 1.0 - (-settle_rate_per_day * dt_days).exp();
         let settled_total_g = self.take_drifting(settle_frac);
 
@@ -1115,18 +1403,19 @@ impl EcologyState {
                 if w > 0.0 {
                     let area = patches.area_m2[i].max(1e-6);
                     let mass_i = settled_total_g * (w * inv_w);
-                    self.detritus_g_m2[i] = (self.detritus_g_m2[i] + mass_i / area).min(25.0);
+                    self.detritus_g_m2[i] =
+                        (self.detritus_g_m2[i] + mass_i / area).min(MOST_WASTE_G_M2);
                 }
             }
         }
 
         // Water-column mineralization of suspended particulates (keeps high-flow tanks mass-conserving)
-        let susp_min_frac = 1.0 - (-dp.k_mineral_per_day * 1.4 * dt_days).exp();
+        let susp_min_frac = 1.0 - (-dp.k_mineral_per_day * DRIFTING_ROTS * dt_days).exp();
         let susp_min_g = self.take_drifting(susp_min_frac);
         if susp_min_g > 1e-9 {
             let mut fluid_cells = 0usize;
             for &ff in &flow.bulk_fluid_frac {
-                if ff > 0.25 {
+                if ff > ROT_WATER_FRAC {
                     fluid_cells += 1;
                 }
             }
@@ -1137,7 +1426,7 @@ impl EcologyState {
                 let d_tan = per_cell * dp.mol_n_per_g;
                 let d_po4 = per_cell * dp.mol_p_per_g;
                 for (bidx, &ff) in flow.bulk_fluid_frac.iter().enumerate() {
-                    if ff > 0.25 {
+                    if ff > ROT_WATER_FRAC {
                         out_bulk_flux_mol[SP_DOC * n_bulk + bidx] += d_doc;
                         out_bulk_flux_mol[SP_DIC * n_bulk + bidx] += d_dic;
                         out_bulk_flux_mol[SP_O2 * n_bulk + bidx] -= d_dic;
@@ -1195,7 +1484,8 @@ impl EcologyState {
                     as usize;
                 let bury_r = if mat == PatchMaterial::SandTop {
                     let col = idx_2d(ix, iz, self.nx);
-                    let f_grain = (bed.grain_diameter_mm / 2.0).clamp(0.2, 2.0);
+                    let [least, most] = FILTRATION_LIMITS;
+                    let f_grain = (bed.grain_diameter_mm / FILTRATION_GRAIN_MM).clamp(least, most);
                     BURIAL_FILTRATION_PER_DAY * f_grain
                         + BURIAL_BIOTURBATION_PER_DAY
                             * (self.infauna_density[col] + self.snail_stir[col].min(1.0))
@@ -1210,8 +1500,8 @@ impl EcologyState {
                     self.detritus_g_m2[i] *= 1.0 - f_bury;
                     bury_detritus_in_sand(sand_chem, bed, ix, iz, bury_g);
                 }
-                let q10_t = 1.07_f32.powf((temp - 25.5).clamp(-10.0, 10.0));
-                let pod_boost = 1.0 + 0.85 * self.pods_density[i];
+                let q10_t = warmth_rate(temp);
+                let pod_boost = 1.0 + PODS_HELP_ROT * self.pods_density[i];
                 let min_r = dp.k_mineral_per_day * q10_t * pod_boost;
                 let f_min = 1.0 - (-min_r * dt_days).exp();
                 let min_g = self.detritus_g_m2[i] * f_min * area;
@@ -1224,7 +1514,7 @@ impl EcologyState {
                 // remineralized PO4 (Millero et al. 2001), saturating under heavy overfeeding
                 let arag_p_bind = if matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop)
                 {
-                    0.60 / (1.0 + (po4 / 0.003).powi(2))
+                    PO4_BOUND / (1.0 + (po4 / PO4_BOUND_HALF).powi(2))
                 } else {
                     0.0
                 };
@@ -1241,9 +1531,11 @@ impl EcologyState {
 
             // Reversible CaCO3-aragonite phosphate surface sorption (keeps lightly fed Jaubert
             // reefs oligotrophic at ~0.03-0.08 mg/L PO4; saturates cleanly under heavy overfeeding!)
-            if matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) && po4 > 0.00035 {
-                let excess_p = (po4 - 0.00035).min(0.0020);
-                let p_adsorb = area * excess_p * 0.018 * dt_days;
+            if matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop)
+                && po4 > PO4_TAKEN_ABOVE
+            {
+                let excess_p = (po4 - PO4_TAKEN_ABOVE).min(PO4_TAKEN_MOST);
+                let p_adsorb = area * excess_p * PO4_TAKEN_M_PER_DAY * dt_days;
                 out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] -= p_adsorb;
             }
 
@@ -1301,8 +1593,10 @@ impl EcologyState {
                 + prev_algae[ALGAE_CYANO * n + i];
             // Healthy dense CCA resists colonization somewhat, while bare rock/sand is wide open;
             // vigorous turf & cyano can partially overgrow CCA under eutrophication!
-            let open_space_diat = (1.0 - prev_alg_sum - 0.70 * cca_c).clamp(0.0, 1.0);
-            let open_space_overgrow = (1.0 - prev_alg_sum - 0.30 * cca_c).clamp(0.0, 1.0);
+            let open_space_diat =
+                (1.0 - prev_alg_sum - spreading::CRUST_STOPS_DIATOMS * cca_c).clamp(0.0, 1.0);
+            let open_space_overgrow =
+                (1.0 - prev_alg_sum - spreading::CRUST_STOPS_OTHERS * cca_c).clamp(0.0, 1.0);
 
             let mut patch_o2_mol = 0.0_f32;
             let mut patch_biomass_growth_g = 0.0_f32;
@@ -1321,7 +1615,7 @@ impl EcologyState {
                 let mut dc = c_a * g * space * dt_days;
 
                 // CSR neighbor vegetative/mat spread
-                if space > 0.02 && g > 0.015 {
+                if space > spreading::LEAST_ROOM && g > spreading::LEAST_GROWTH {
                     let mut nbr_sum = 0.0_f32;
                     let mut nbr_cnt = 0u32;
                     for &nb in patches.neighbors(i) {
@@ -1331,55 +1625,51 @@ impl EcologyState {
                             nbr_cnt += 1;
                         }
                     }
-                    if nbr_cnt > 0 && nbr_sum > 0.02 {
-                        let spread_k = match a {
-                            ALGAE_DIATOM => 0.45,
-                            ALGAE_TURF => 0.55,
-                            _ => 0.70, // cyano mats creep rapidly across stagnant patches
-                        };
-                        dc += spread_k * (nbr_sum / nbr_cnt as f32) * g * space * dt_days;
+                    if nbr_cnt > 0 && nbr_sum > spreading::LEAST_NEIGHBOURS {
+                        dc += spreading::FROM_NEIGHBOURS[a]
+                            * (nbr_sum / nbr_cnt as f32)
+                            * g
+                            * space
+                            * dt_days;
                     }
                 }
 
                 // Waterborne spore/filament colonization when local niche is strongly favorable
-                if c_a < 0.03 && space > 0.30 && g > 0.035 {
-                    let h = hash_u32((i as u32).wrapping_mul(747_796_405) ^ ((a as u32) * 313));
-                    let seed_bias = (h & 0xffff) as f32 / 65535.0;
-                    if seed_bias < 0.30 {
-                        dc += 0.035 * g * space * dt_days;
+                if c_a < spreading::SPORES_BELOW
+                    && space > spreading::SPORES_ROOM
+                    && g > spreading::SPORES_GROWTH
+                {
+                    let h =
+                        hash_u32((i as u32).wrapping_mul(SPORE_SALT) ^ ((a as u32) * ALGA_SALT));
+                    if unit_16(h) < spreading::SPORES_PATCHES {
+                        dc += spreading::SPORES * g * space * dt_days;
                     }
                 }
 
                 // Natural senescence + microfauna grazing on diatoms
-                let pod_graze = if a == ALGAE_DIATOM {
-                    0.18 * self.pods_density[i]
-                } else if a == ALGAE_TURF {
-                    0.025 * self.pods_density[i]
-                } else {
-                    0.01 * self.pods_density[i]
-                };
+                let pod_graze = spreading::EATEN_BY_PODS[a] * self.pods_density[i];
                 let loss_dc = c_a * (l + pod_graze) * dt_days;
                 let net_dc = dc - loss_dc;
                 let new_c = (c_a + net_dc).clamp(0.0, 1.0);
                 next_algae[a * n + i] = new_c;
 
                 // Biomass density per 100% cover (`g dry mass / m^2`)
-                let dry_g_per_m2 = ALGAE_G_M2[a];
+                let dry_g_per_m2 = FILM_G_M2[a];
                 if dc > 0.0 {
                     let dg = dc * area * dry_g_per_m2;
                     patch_biomass_growth_g += dg;
                     if a == ALGAE_DIATOM {
-                        // Diatom opal frustule stoichiometry (~1:1 Si:N molar -> ~0.0055 mol Si / g)
-                        total_diatom_si_uptake_mol += (dg * 0.0055) as f64;
+                        total_diatom_si_uptake_mol += (dg * SI_PER_G) as f64;
                     }
                 }
                 if loss_dc > 0.0 && matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop)
                 {
-                    // Senesced algae returns ~65% to local benthic detritus
-                    self.detritus_g_m2[i] =
-                        (self.detritus_g_m2[i] + loss_dc * dry_g_per_m2 * 0.65).min(25.0);
+                    // Dead algae become waste
+                    self.detritus_g_m2[i] = (self.detritus_g_m2[i]
+                        + loss_dc * dry_g_per_m2 * DEAD_ALGAE_LEFT)
+                        .min(MOST_WASTE_G_M2);
                 }
-                if c_a > 0.005 {
+                if c_a > LEAST_COVER {
                     patch_o2_mol += c_a * area * rates.net_o2_mol_m2_day[a] * dt_days;
                 }
             }
@@ -1395,10 +1685,10 @@ impl EcologyState {
                 }
             }
             self.algae_total[i] = sum_a.min(1.0);
-            self.cca_shade_index[i] = (0.20 * next_algae[ALGAE_DIATOM * n + i]
-                + 0.85 * next_algae[ALGAE_TURF * n + i]
-                + 0.85 * next_algae[ALGAE_CYANO * n + i]
-                + 0.85 * (1.0 - under_hair))
+            self.cca_shade_index[i] = (DIATOM_SHADE * next_algae[ALGAE_DIATOM * n + i]
+                + TURF_SHADE * next_algae[ALGAE_TURF * n + i]
+                + TURF_SHADE * next_algae[ALGAE_CYANO * n + i]
+                + TURF_SHADE * (1.0 - under_hair))
                 .clamp(0.0, 1.0);
 
             // Couple lower algae photosynthesis & Redfield nutrient assimilation into bulk chemistry
@@ -1407,8 +1697,8 @@ impl EcologyState {
                 out_bulk_flux_mol[SP_DIC * n_bulk + bidx] -= patch_o2_mol;
             }
             if patch_biomass_growth_g > 1e-9 {
-                let n_req = patch_biomass_growth_g * dp.mol_n_per_g * 0.70;
-                let p_req = patch_biomass_growth_g * dp.mol_p_per_g * 0.70;
+                let n_req = patch_biomass_growth_g * dp.mol_n_per_g * FILM_NP as f32;
+                let p_req = patch_biomass_growth_g * dp.mol_p_per_g * FILM_NP as f32;
                 let as_tan = n_req * ammonium_share(tan, din - tan);
                 out_bulk_flux_mol[SP_TAN * n_bulk + bidx] -= as_tan;
                 out_bulk_flux_mol[SP_NO3 * n_bulk + bidx] -= n_req - as_tan;
@@ -1457,19 +1747,22 @@ impl EcologyState {
 
             // 2c. Epiphytic Microfauna (Copepods & Amphipods)
             if matches!(mat, PatchMaterial::LiveRock | PatchMaterial::SandTop) {
-                let food = (self.detritus_g_m2[i] * 0.5 + next_algae[ALGAE_DIATOM * n + i] * 1.4)
-                    .clamp(0.0, 2.0);
+                let food = (self.detritus_g_m2[i] * pods::WASTE
+                    + next_algae[ALGAE_DIATOM * n + i] * pods::DIATOMS)
+                    .clamp(0.0, pods::MOST_FOOD);
                 let shelter = if mat == PatchMaterial::LiveRock {
                     1.0
                 } else {
-                    0.55
-                } / (1.0 + (shear / 0.015).powi(2));
-                let env_ok = (o2 / (0.06 + o2)) / (1.0 + (h2s / 0.005).powi(2));
-                let target_pods = (0.10 + 0.85 * (food / (0.45 + food))) * shelter * env_ok;
+                    pods::ON_SAND
+                } / (1.0 + (shear / pods::HALF_SHEAR_PA).powi(2));
+                let env_ok = monod(o2, pods::HALF_O2) / (1.0 + (h2s / pods::HALF_H2S).powi(2));
+                let target_pods =
+                    (pods::UNFED + pods::FED * monod(food, pods::HALF_FOOD)) * shelter * env_ok;
                 let p_cur = self.pods_density[i];
-                let p_rate = 0.22 * dt_days;
-                self.pods_density[i] =
-                    (p_cur + (target_pods - p_cur) * p_rate.min(0.6)).clamp(0.01, 1.0);
+                let p_rate = pods::PER_DAY * dt_days;
+                self.pods_density[i] = (p_cur
+                    + (target_pods - p_cur) * p_rate.min(pods::MOST_PER_STEP))
+                .clamp(pods::LEAST, 1.0);
 
                 if mat == PatchMaterial::SandTop {
                     let ix = ((patches.pos_x[i] / dx_b).floor() as isize)
@@ -1479,7 +1772,7 @@ impl EcologyState {
                     let col = idx_2d(ix, iz, self.nx);
                     col_sand_food[col] += self.detritus_g_m2[i]
                         + self.life.film_g_m2[i]
-                        + next_algae[ALGAE_DIATOM * n + i] * 1.5;
+                        + next_algae[ALGAE_DIATOM * n + i] * infauna::DIATOMS;
                     col_sand_o2[col] += o2;
                     col_sand_cnt[col] += 1;
                 }
@@ -1489,15 +1782,15 @@ impl EcologyState {
 
         // Update dissolved reactive silicate
         let si_drop_umol_l = total_diatom_si_uptake_mol as f32 * 1e6 / water_l(baked, flow);
-        // Gentle slow baseline dissolution/recycling (~0.08 umol/L/day) so trace diatoms can still exist
-        self.silicate_umol_l =
-            (self.silicate_umol_l - si_drop_umol_l + 0.08 * dt_days).clamp(0.15, 40.0);
+        // A little dissolves from the sand, so that a few diatoms can always live
+        self.silicate_umol_l = (self.silicate_umol_l - si_drop_umol_l + SILICATE_PER_DAY * dt_days)
+            .clamp(LEAST_SILICATE, MOST_SILICATE);
 
         // ------------------------------------------------------------------
         // 3. Discrete Grazing Snails (Geodesic Chemotaxis, Multi-Hop Grazing & Sand Stirring)
         // ------------------------------------------------------------------
         // Refresh geodesic olfactory scent fields so snails lock directly onto growing algae & detritus!
-        self.daylight = light_mult > 0.05;
+        self.daylight = light_mult > DAYLIGHT;
         self.hang_nori(feeding.nori_g_per_day, day);
         self.refresh_food_scent(baked, light, glass_policy);
         let nori_at = self.nori_patch(baked);
@@ -1508,14 +1801,14 @@ impl EcologyState {
         };
 
         // Decay previous sand-snail bioturbation stir impulse (~12h relaxation)
-        let stir_decay = (-dt_days * 2.0).exp();
+        let stir_decay = (-dt_days * STIR_FADES_PER_DAY).exp();
         for s in &mut self.snail_stir {
             *s *= stir_decay;
         }
 
         // Compute tank-average environmental stress for snail vigor
-        let mut hops_per_step = ((dt_s / 600.0).round() as usize).clamp(1, 20);
-        if dt_s < 120.0 {
+        let mut hops_per_step = ((dt_s / HOP_S).round() as usize).clamp(1, MOST_HOPS);
+        if dt_s < VIEWER_STEP_S {
             hops_per_step = 0; // Real-time 60 FPS crawl handled visually; still graze current patch!
         }
 
@@ -1534,8 +1827,8 @@ impl EcologyState {
             let snail_id = self.snails[s_idx].id;
             let bidx0 = patches.bulk_cell_idx[self.snails[s_idx].patch_idx] as usize;
             let temp = bulk_temp_c[bidx0];
-            let o2_mg_l = chem.conc[SP_O2 * n_bulk + bidx0] * 32.0;
-            let h2s_mg_l = chem.conc[SP_H2S * n_bulk + bidx0] * 34.08;
+            let o2_mg_l = chem.conc[SP_O2 * n_bulk + bidx0] * molar_mass::O2;
+            let h2s_mg_l = chem.conc[SP_H2S * n_bulk + bidx0] * molar_mass::H2S;
 
             let traits = species.traits();
             let health = self.snails[s_idx].health;
@@ -1635,10 +1928,10 @@ impl EcologyState {
                         let d2 = (patches.pos_x[p] - patches.pos_x[at]).powi(2)
                             + (patches.pos_y[p] - patches.pos_y[at]).powi(2)
                             + (patches.pos_z[p] - patches.pos_z[at]).powi(2);
-                        at_nori = d2 < 0.03_f32.powi(2);
+                        at_nori = d2 < NORI_REACH_M.powi(2);
                         if at_nori {
                             let bite = wants_g
-                                .min(4.0 * appetite_g / visit_count as f32)
+                                .min(NORI_PACE * appetite_g / visit_count as f32)
                                 .clamp(0.0, self.life.nori_g);
                             self.life.nori_g -= bite;
                             wants_g -= bite;
@@ -1676,8 +1969,8 @@ impl EcologyState {
 
                 // A small snail clears its share of what a grown one does
                 let scale = self.snails[s_idx].shell_scale;
-                let max_clear_m2 =
-                    traits.graze_m2_per_day * (0.35 + 0.65 * health) * scale * scale * sub_dt_days;
+                let vigour = VIGOUR_WEAK + VIGOUR_HEALTHY * health;
+                let max_clear_m2 = traits.graze_m2_per_day * vigour * scale * scale * sub_dt_days;
                 let clear_per_patch = max_clear_m2 / n_targets as f32;
 
                 let hair_food = crate::hair_algae::detritus_per_g(&dp);
@@ -1687,7 +1980,7 @@ impl EcologyState {
                 let mut offered_g = 0.0_f32;
                 for (bite, &tp) in bites.iter_mut().zip(&graze_targets[..n_targets]) {
                     let tp_area = patches.area_m2[tp].max(1e-6);
-                    let frac_cap = (clear_per_patch / tp_area).clamp(0.0, 0.92);
+                    let frac_cap = (clear_per_patch / tp_area).clamp(0.0, MOST_CLEARED);
                     let pit = tp != p
                         && !self.is_patch_walkable_checked(species, tp, baked, glass_policy);
                     for (a, b) in bite.iter_mut().enumerate() {
@@ -1699,7 +1992,7 @@ impl EcologyState {
                             3 => self.detritus_g_m2[tp],
                             4 => self.film_in_reach(tp),
                             5 => self.hair_g_m2[tp] * hair_food,
-                            _ => self.algae_cover[a * n + tp] * ALGAE_G_M2[a],
+                            _ => self.algae_cover[a * n + tp] * FILM_G_M2[a],
                         };
                         offered_g += *b * g_m2 * tp_area;
                     }
@@ -1712,7 +2005,7 @@ impl EcologyState {
                         let cover = &mut self.algae_cover[a * n + tp];
                         let gone = *cover * bite[a] * share;
                         *cover -= gone;
-                        eaten_here_g += gone * ALGAE_G_M2[a] * tp_area;
+                        eaten_here_g += gone * FILM_G_M2[a] * tp_area;
                         self.cumulative_grazed_m2 += (gone * tp_area) as f64;
                     }
                     let gone = self.detritus_g_m2[tp] * bite[3] * share;
@@ -1743,7 +2036,7 @@ impl EcologyState {
                         SnailSpecies::HermitCrab => &mut self.hermit_scent,
                     };
                     if !at_nori && species != SnailSpecies::Nassarius {
-                        scent[tp] *= 0.35;
+                        scent[tp] *= smell::GRAZED;
                     }
                 }
                 total_eaten_g += eaten_here_g;
@@ -1760,8 +2053,8 @@ impl EcologyState {
                         .clamp(0, self.nz as isize - 1) as usize;
                     let col = idx_2d(ix, iz, self.nx);
                     self.snail_stir[col] = (self.snail_stir[col]
-                        + 0.45 * (0.35 + 0.65 * health) * scale * scale / traits.strides as f32)
-                        .min(1.6);
+                        + STIR * vigour * scale * scale / traits.strides as f32)
+                        .min(MOST_STIR);
                 }
             }
 
@@ -1790,24 +2083,26 @@ impl EcologyState {
             );
             let snail = &mut self.snails[s_idx];
             let mut stress = 0.0_f32;
-            if temp < 21.0 || temp > 29.5 {
-                stress += 0.25;
+            let [too_cold, too_warm] = harm::COMFORT_C;
+            if temp < too_cold || temp > too_warm {
+                stress += harm::HEAT;
             }
-            if o2_mg_l < 3.5 {
-                stress += (3.5 - o2_mg_l) * 0.18;
+            if o2_mg_l < harm::O2_BELOW_MG_L {
+                stress += (harm::O2_BELOW_MG_L - o2_mg_l) * harm::PER_O2;
             }
             stress += nh3_harm_per_day(chem.nh3_mg_l(bidx0, temp), NH3_LC50_INVERTEBRATE);
-            if h2s_mg_l > 0.15 {
-                stress += (h2s_mg_l - 0.15) * 0.8;
+            if h2s_mg_l > harm::H2S_ABOVE_MG_L {
+                stress += (h2s_mg_l - harm::H2S_ABOVE_MG_L) * harm::PER_H2S;
             }
-            if stress > 0.02 {
+            if stress > harm::BEARABLE {
                 snail.health = (snail.health - stress * dt_days).clamp(0.0, 1.0);
             } else {
-                snail.health = (snail.health + 0.12 * snail.condition * dt_days).clamp(0.0, 1.0);
+                snail.health = (snail.health + harm::RECOVERY_PER_DAY * snail.condition * dt_days)
+                    .clamp(0.0, 1.0);
             }
             // Hunger weakens it, whatever the water is like
             let strength = (snail.condition - STARVED) / (WEAK - STARVED);
-            snail.health = snail.health.min(strength.clamp(0.10, 1.0));
+            snail.health = snail.health.min(strength.clamp(harm::HUNGRY, 1.0));
         }
         self.bury_dead_snails(baked);
         self.breed_snails(baked, light_mult, day, dt_days);
@@ -1823,7 +2118,11 @@ impl EcologyState {
 
         // Mucus on the sand turns into dissolved matter within a day. The small animals eat it as it
         // comes, so it counts as the store of waste that would yield as much food a day.
-        let open_sand: f32 = baked.sand_open_fraction.iter().filter(|&&o| o > 0.05).sum();
+        let open_sand: f32 = baked
+            .sand_open_fraction
+            .iter()
+            .filter(|&&o| o > OPEN_SAND_FRAC)
+            .sum();
         let mucus_c = if open_sand > 0.0 {
             self.mucus_c_mol * (1.0 - (-MUCUS_DECAY_PER_DAY * dt_days).exp()) as f64
         } else {
@@ -1837,21 +2136,21 @@ impl EcologyState {
             for ix in 0..self.nx {
                 let col = idx_2d(ix, iz, self.nx);
                 let open = baked.sand_open_fraction[col];
-                if open <= 0.05 {
-                    self.infauna_density[col] *= (-0.2 * dt_days).exp();
+                if open <= OPEN_SAND_FRAC {
+                    self.infauna_density[col] *= (-infauna::BURIED_PER_DAY * dt_days).exp();
                 } else {
                     let s_top = idx_sand(ix, sub_k, iz, self.nx, self.nz);
                     // Worms breathe the tank water that they pump down their burrows
                     let o2_mg_l = if col_sand_cnt[col] > 0 {
-                        col_sand_o2[col] / col_sand_cnt[col] as f32 * 32.0
+                        col_sand_o2[col] / col_sand_cnt[col] as f32 * molar_mass::O2
                     } else {
-                        sand_chem.conc[SP_O2 * n_sand + s_top] * 32.0
+                        sand_chem.conc[SP_O2 * n_sand + s_top] * molar_mass::O2
                     };
-                    let h2s_mg_l = sand_chem.conc[SP_H2S * n_sand + s_top] * 34.08;
+                    let h2s_mg_l = sand_chem.conc[SP_H2S * n_sand + s_top] * molar_mass::H2S;
                     let food = if col_sand_cnt[col] > 0 {
                         col_sand_food[col] / col_sand_cnt[col] as f32
                     } else {
-                        0.15
+                        infauna::FOOD_UNSEEN
                     };
                     // Waste in the sand feeds them as well
                     let area = sand_chem.dims.dx_horiz * sand_chem.dims.dx_horiz;
@@ -1865,18 +2164,20 @@ impl EcologyState {
                     }
                     let food = food + (buried + mucus_c * as_waste_g) / area;
                     // Meiofauna thrive in well-oxygenated coarse sand with organic food; die back if H2S rises!
-                    let f_o2 = (o2_mg_l / (1.4 + o2_mg_l)).clamp(0.0, 1.0);
-                    let f_tox = 1.0 / (1.0 + (h2s_mg_l / 0.25).powi(2));
-                    let f_grain = (bed.grain_diameter_mm / 2.2).clamp(0.20, 1.25);
-                    let f_food = (0.25 + food) / (0.65 + food);
-                    let target_inf = (open * f_o2 * f_tox * f_grain * f_food).clamp(0.02, 1.0);
+                    let f_o2 = monod(o2_mg_l, infauna::HALF_O2_MG_L).clamp(0.0, 1.0);
+                    let f_tox = 1.0 / (1.0 + (h2s_mg_l / infauna::HALF_H2S_MG_L).powi(2));
+                    let [least, most] = infauna::GRAIN_LIMITS;
+                    let f_grain = (bed.grain_diameter_mm / infauna::GRAIN_MM).clamp(least, most);
+                    let f_food = (infauna::FOOD_LOW + food) / (infauna::FOOD_HIGH + food);
+                    let target_inf =
+                        (open * f_o2 * f_tox * f_grain * f_food).clamp(infauna::LEAST, 1.0);
                     // They multiply up to what the sand can feed, from the few that drift over
                     // from the rock (rates assumed)
                     let cur = self.infauna_density[col].max(INFAUNA_DRIFTING);
                     let gained = if cur < target_inf {
                         INFAUNA_GROWTH_PER_DAY * cur * (1.0 - cur / target_inf)
                     } else {
-                        0.14 * (target_inf - cur)
+                        infauna::DECLINE_PER_DAY * (target_inf - cur)
                     };
                     self.infauna_density[col] = (cur + gained * dt_days).clamp(0.0, 1.0);
                 }
@@ -1888,11 +2189,12 @@ impl EcologyState {
                 let reach = |k: usize| (-depth(k) / WORM_PUMPING_DEPTH_M).exp();
                 let all: f32 = (1..n_layers).map(reach).sum();
                 let area = sand_chem.dims.dx_horiz * sand_chem.dims.dx_horiz;
-                let pumped = WORM_PUMPING_M_PER_DAY * self.infauna_density[col] * area / 86_400.0;
+                let pumped =
+                    WORM_PUMPING_M_PER_DAY * self.infauna_density[col] * area / SECONDS_PER_DAY;
                 sand_chem.burrow_flow.resize(n_sand, 0.0);
                 for k in 1..n_layers {
                     let i = idx_sand(ix, k, iz, self.nx, self.nz);
-                    sand_chem.burrow_flow[i] = if open > 0.05 && !sand_chem.rock[i] {
+                    sand_chem.burrow_flow[i] = if open > OPEN_SAND_FRAC && !sand_chem.rock[i] {
                         pumped * reach(k) / all
                     } else {
                         0.0
@@ -1948,7 +2250,7 @@ impl EcologyState {
         let mut inf_sum = 0.0_f64;
         let mut open_cols = 0usize;
         for (col, &open) in baked.sand_open_fraction.iter().enumerate() {
-            if open > 0.10 {
+            if open > SEEDED_SAND_FRAC {
                 inf_sum += self.infauna_density[col] as f64;
                 open_cols += 1;
             }
@@ -2016,10 +2318,9 @@ impl EcologyState {
     }
 }
 
-/// Share of the nitrogen algae take up as ammonium, which they prefer to nitrate (the factor of 5 is
-/// assumed).
+/// Share of the nitrogen algae take up as ammonium, which they prefer to nitrate.
 pub(crate) fn ammonium_share(tan: f32, no3: f32) -> f32 {
-    let tan = 5.0 * tan.max(0.0);
+    let tan = AMMONIUM_PREFERENCE * tan.max(0.0);
     tan / (tan + no3.max(0.0)).max(1e-9)
 }
 
@@ -2093,12 +2394,12 @@ fn split_waste(
 fn hermit_ground(baked: &BakedAquascape) -> Vec<bool> {
     let p = &baked.patches;
     let tank = &baked.field.tank;
-    let inside = |at: f32, end: f32| at > 0.003 && at < end - 0.003;
+    let inside = |at: f32, end: f32| at > room::GLASS_M && at < end - room::GLASS_M;
     (0..p.len())
         .map(|i| match PatchMaterial::from_u8(p.material[i]) {
             PatchMaterial::LiveRock => {
                 p.pos_y[i] > baked.field.sand_height(p.pos_x[i], p.pos_z[i])
-                    && p.pos_y[i] < tank.water_surface_y - 0.004
+                    && p.pos_y[i] < tank.water_surface_y - room::SURFACE_M
             }
             PatchMaterial::SandTop => {
                 inside(p.pos_x[i], tank.length_x) && inside(p.pos_z[i], tank.depth_z)
@@ -2109,7 +2410,7 @@ fn hermit_ground(baked: &BakedAquascape) -> Vec<bool> {
 }
 
 /// Let `scent` spread over the `open` patches: each smells of its strongest neighbour, times `decay`
-/// per patch, up to 48 patches away.
+/// per patch, up to `SMELL_PASSES` patches away.
 fn spread_scent(
     scent: &mut Vec<f32>,
     open: impl Fn(usize) -> bool,
@@ -2118,7 +2419,7 @@ fn spread_scent(
 ) {
     let open: Vec<bool> = (0..scent.len()).map(open).collect();
     let mut next = scent.clone();
-    for _ in 0..48 {
+    for _ in 0..SMELL_PASSES {
         let mut changed = false;
         for i in (0..scent.len()).filter(|&i| open[i]) {
             let mut best = scent[i];
@@ -2182,10 +2483,10 @@ fn pick_next_snail_patch(
         fallback = nb_i;
 
         *rng = hash_u32(rng.wrapping_add(0x9e37_79b9) ^ (nb_i as u32));
-        let jitter = (*rng & 0xffff) as f32 / 65535.0;
+        let jitter = unit_16(*rng);
 
         // 1. Geodesic olfactory scent gradient (dominates foraging within ~18 cm!)
-        let food_scent = scent[nb_i] * 3.5;
+        let food_scent = scent[nb_i] * wander::SMELL;
 
         // 2. Smooth forward momentum so snails glide gracefully instead of dithering
         let dx = patches.pos_x[nb_i] - cx;
@@ -2193,12 +2494,16 @@ fn pick_next_snail_patch(
         let dz = patches.pos_z[nb_i] - cz;
         let dlen = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-5);
         let align = (dx * heading[0] + dy * heading[1] + dz * heading[2]) / dlen;
-        let momentum = align * 0.055;
+        let momentum = align * wander::STRAIGHT;
 
         // 3. Soft personal-space repulsion so multiple snails fan out across separate algae patches
         // They put up with company at a feast, such as a sheet of nori
-        let feast = !species.on_sand() && scent[nb_i] > 1.01;
-        let elbow_room = if feast { 0.08 } else { 0.45 };
+        let feast = !species.on_sand() && scent[nb_i] > wander::FEAST;
+        let elbow_room = if feast {
+            wander::CROWD_AT_FEAST
+        } else {
+            wander::CROWD
+        };
         let mut crowd_pen = 0.0_f32;
         for &(op, oid) in other_snails {
             if oid == snail_id {
@@ -2208,27 +2513,32 @@ fn pick_next_snail_patch(
             let ry = patches.pos_y[nb_i] - op[1];
             let rz = patches.pos_z[nb_i] - op[2];
             let dist2 = rx * rx + ry * ry + rz * rz;
-            if dist2 < 0.0009 {
-                // within 3 cm of another snail
-                crowd_pen -= (1.0 - (dist2 / 0.0009)) * elbow_room;
+            if dist2 < wander::CROWD_M2 {
+                crowd_pen -= (1.0 - (dist2 / wander::CROWD_M2)) * elbow_room;
             }
         }
 
         // 4. Habitat preference for Trochus: favor exposed rock faces & glass walls over bare sand
         let exposed_bias = if !species.on_sand() {
             match mat {
-                PatchMaterial::LiveRock if species.nocturnal() => 0.02,
-                PatchMaterial::LiveRock => patches.norm_y[nb_i].clamp(-0.5, 1.0) * 0.04,
-                PatchMaterial::SandTop => -0.025,
-                _ => 0.015, // natural glass panes are great grazing walls!
+                PatchMaterial::LiveRock if species.nocturnal() => wander::ROCK_AT_NIGHT,
+                PatchMaterial::LiveRock => {
+                    patches.norm_y[nb_i].clamp(wander::LEAST_UP, 1.0) * wander::ROCK_FACING_UP
+                }
+                PatchMaterial::SandTop => wander::SAND,
+                _ => wander::GLASS,
             }
         } else {
             0.0
         };
 
-        let backtrack_pen = if nb_i == last { -0.18 } else { 0.0 };
-        let score =
-            food_scent + momentum + crowd_pen + exposed_bias + 0.045 * jitter + backtrack_pen;
+        let backtrack_pen = if nb_i == last { wander::BACK } else { 0.0 };
+        let score = food_scent
+            + momentum
+            + crowd_pen
+            + exposed_bias
+            + wander::CHANCE * jitter
+            + backtrack_pen;
         if score > best_score {
             best_score = score;
             best_idx = nb_i;
@@ -2244,7 +2554,7 @@ fn pick_next_snail_patch(
 
 #[inline]
 fn tangent_from_normal(n: [f32; 3], seed: u32) -> [f32; 3] {
-    let ang = (seed & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
+    let ang = unit_16(seed) * std::f32::consts::TAU;
     let ref_v = if n[1].abs() < 0.9 {
         [0.0, 1.0, 0.0]
     } else {
@@ -2297,34 +2607,34 @@ fn walkable_masks(baked: &BakedAquascape) -> (Vec<bool>, Vec<bool>) {
                     baked.patches.norm_z[i],
                 ];
                 let q = [
-                    px + nrm[0] * 0.010,
-                    py + nrm[1] * 0.010,
-                    pz + nrm[2] * 0.010,
+                    px + nrm[0] * room::CLIMBER_OUT_M,
+                    py + nrm[1] * room::CLIMBER_OUT_M,
+                    pz + nrm[2] * room::CLIMBER_OUT_M,
                 ];
-                let room = baked.field.eval_rock_sdf(q) > 0.003
-                    && q[1] > baked.field.sand_height(q[0], q[2]) + 0.003;
-                trochus_walkable[i] = room && py > ys + 0.005 && ny > -0.95;
+                let fits = baked.field.eval_rock_sdf(q) > room::CLIMBER_CLEAR_M
+                    && q[1] > baked.field.sand_height(q[0], q[2]) + room::CLIMBER_CLEAR_M;
+                trochus_walkable[i] =
+                    fits && py > ys + room::CLIMBER_ABOVE_SAND_M && ny > room::LOWEST_NORMAL;
             }
             PatchMaterial::SandTop => {
-                let rock_clear = baked.field.eval_rock_sdf([px, py + 0.012, pz]) > 0.004;
-                trochus_walkable[i] = rock_clear
-                    && px > 0.003
-                    && px < baked.field.tank.length_x - 0.003
-                    && pz > 0.003
-                    && pz < baked.field.tank.depth_z - 0.003;
-                let cerith_clear = baked.field.eval_rock_sdf([px, py + 0.014, pz]) > 0.010;
+                let clear =
+                    |[up, off]: [f32; 2]| baked.field.eval_rock_sdf([px, py + up, pz]) > off;
+                let from_glass = |far: f32| {
+                    px > far
+                        && px < baked.field.tank.length_x - far
+                        && pz > far
+                        && pz < baked.field.tank.depth_z - far
+                };
+                trochus_walkable[i] = clear(room::CLIMBER_OVER_SAND_M) && from_glass(room::GLASS_M);
                 // Sand snails crawl right up to the glass (patch centres sit 1 cm from it)
-                let inside_walls = px > 0.005
-                    && px < baked.field.tank.length_x - 0.005
-                    && pz > 0.005
-                    && pz < baked.field.tank.depth_z - 0.005;
-                cerith_walkable[i] = cerith_clear && inside_walls;
+                cerith_walkable[i] =
+                    clear(room::DIGGER_OVER_SAND_M) && from_glass(room::DIGGER_GLASS_M);
             }
             PatchMaterial::GlassBack
             | PatchMaterial::GlassFront
             | PatchMaterial::GlassLeft
             | PatchMaterial::GlassRight => {
-                trochus_walkable[i] = py > ys + 0.003 && py < water_top - 0.004;
+                trochus_walkable[i] = py > ys + room::GLASS_M && py < water_top - room::SURFACE_M;
             }
         }
     }

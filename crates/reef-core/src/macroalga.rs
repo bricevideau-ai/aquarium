@@ -38,7 +38,7 @@ use crate::config::{LightFixtureConfig, PumpConfig};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::matter::Cnp;
-use crate::random::roll;
+use crate::random::{roll, unit_16};
 use crate::rockwork::Moves;
 use crate::vec3::dist;
 
@@ -375,7 +375,7 @@ fn leaf_transfer(speed_ms: f32, diffusivity: f32) -> f32 {
 }
 
 fn unit(seed: u32, k: u32) -> f32 {
-    (hash_u32(seed ^ k.wrapping_mul(0x9e37_79b9)) & 0xffff) as f32 / 65535.0
+    unit_16(hash_u32(seed ^ k.wrapping_mul(0x9e37_79b9)))
 }
 
 impl MacroalgaState {
