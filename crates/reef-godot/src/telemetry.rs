@@ -174,14 +174,18 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
             )
         })
         .collect();
+    let counted = |n: usize, what: &str| match n {
+        0 => String::new(),
+        n => format!(", {n} {what}"),
+    };
     let fishes: String = wt
         .fishes
         .iter()
         .zip(FishSpecies::ALL)
-        .filter(|(q, _)| q.alive + q.starved as usize > 0)
+        .filter(|(q, _)| q.alive + q.died() as usize > 0)
         .map(|(q, s)| {
             format!(
-                "\n{}: {}, largest {:.0} mm, {:.1} g, condition {:.0}% | {:.2} g eaten, cleaned {} times, {} starved",
+                "\n{}: {}, largest {:.0} mm, {:.1} g, condition {:.0}% | {:.2} g eaten, cleaned {} times{}{}{}",
                 s.traits().name,
                 q.alive,
                 q.length_mm,
@@ -189,7 +193,9 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
                 q.condition * 100.0,
                 q.eaten_g,
                 q.cleanings,
-                q.starved,
+                counted(q.starved as usize, "starved"),
+                counted(q.suffocated as usize, "suffocated"),
+                counted(q.gasping, "gasping for oxygen"),
             )
         })
         .collect();

@@ -1,7 +1,7 @@
 # Tangs, clownfish, anthias, cardinalfish and wrasse
 
 Code: `reef-core/src/fish.rs` (life), `fish_swim.rs` (movement), `reef-procgen/src/fish_plan.rs` and `fish_rig.rs` (bodies), `godot/shaders/*_colours.gdshaderinc` (colours).
-How to read the tables: [README](README.md#how-to-read-these-pages). Respiration, tissue and cleaning are those of the [firefish](firefish.md).
+How to read the tables: [README](README.md#how-to-read-these-pages). Respiration, tissue and cleaning are those of the [firefish](firefish.md); what is said below about too little oxygen and about dead fishes holds for the firefish too.
 
 The six species are those of [Andrea Minnella's reef][dani], which this project copies: 1 yellow tang, 1 purple tang, 3 clownfish, 3 anthias, 2 cardinalfish and 1 wrasse. The article does not say how large they are.
 
@@ -29,6 +29,38 @@ The six species are those of [Andrea Minnella's reef][dani], which this project 
 | – behaviour | alone, in and out of the rocks, picks at them | shy, among coral branches, small crustaceans (FishBase) | this species |
 
 Outlines and colours were measured on photographs: those of the article for the yellow tang and the anthias, a film of clownfish for these, and observations on [iNaturalist][inat] for the cardinalfish and the wrasse. None of them is in this repository.
+
+## Too little oxygen
+
+Shares are of the oxygen that the water holds in contact with air, about 6.7 mg/L in a reef tank at 25.5 °C. A fish needs the first number to breathe as much as it wants, and loses its balance at the second.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Tangs | 21% and 11% | 21% and 11.0%, *Acanthurus grammoptilus*, young ([Nilsson et al. 2007][nil07], 28 to 30 °C) | same family |
+| Clownfish | 25% and 9% | 19 to 33% and 5.6 to 12.5% in seven other damselfishes (same) | same family |
+| Cardinalfish | 23% and 8% | 17 to 34% and 6.7 to 11.4% in seven others (same) | same family |
+| Firefish | 22% and 8% | 18 to 26% and 6.7 to 10.4%, the goby *Amblygobius rainfordi* (same) | another goby of open sand |
+| Anthias, wrasse | 25% and 10% | 31 reef fishes: 20 to 30%, most of them untroubled until below 10% ([Nilsson & Östlund-Nilsson 2004][nil04]) | **other fishes** |
+| Time to suffocate | one hour at the second number; the rate grows with the square of what is missing, so half of them are dead after four days in about 1.6 mg/L | half of the fishes die at 1.54 mg/L on average, 77 experiments; at 2 mg/L or less they last 60 hours on average, one in ten less than an hour ([Vaquer-Sunyer & Duarte 2008][vaq]). Reef fishes took 1 to 2 hours to get from the first number to the second (Nilsson et al. 2007) | **other fishes**; the square is assumed |
+| Short of oxygen, a fish | breathes as much less as there is less, and does not eat | the first number is defined by that; not eating is assumed | – |
+
+A fish that has less oxygen where it is than there is in the open water is taken to swim out. Not modelled: gasping at the surface, where a little more oxygen is to be had, the harm that lasts after a bad night, and heat, which makes them need more (3 °C more raised the first number by 23% in a damselfish and 71% in a cardinalfish, [Nilsson et al. 2010][nil10]). Shrimps, snails and corals do not suffocate yet.
+
+## Dead fishes
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Pace | exp(−(t / 7.2 days)³) of the flesh is left at 21 °C, and it goes twice as fast 10 °C warmer: half is gone after 4.6 days at 25.5 °C | about three quarters of the nitrogen of carp was in the water of ponds after 7 to 14 days at 20 to 26 °C ([Pera][pera], our estimate from the rise in nitrogen per kg of fish, with 27 g N per kg); trout lost 80% of it within 15 to 30 days at 4 to 14 °C (Parmenter & Lamarra 1991, in [Boros et al. 2015][bor]) | **fitted** to both |
+| Slow start | as above | carp took up only 1.0 mg of oxygen per kg and minute over the first 59 hours at 18 °C, 0.5 at 12 °C ([carp in tanks, 2025][carp]); that is 3.6 g/kg in those 59 hours, against 4.3 g in the model | check; not fitted to it |
+| Nitrogen | all of it as ammonia | mostly ammonium ([Killberg-Thoreson et al. 2014][kil]) | this process; the dissolved organic part is left out |
+| Phosphorus | half of it stays in the bones and then rots slowly with the litter | 40 to 50% (Kitchell et al. 1975), 40% after ten months (Parmenter & Lamarra), both in Boros et al. 2015 | other fishes |
+| Carbon | 35% dissolves, more where oxygen is short; the rest is burnt | – | assumed, as for detritus |
+
+Whole perch in a cold lake rot more slowly, 3.2% a day ([Premke et al. 2010][pre]). On a real reef fishes eat the dead within a day (Curaçao, [abstract][scav]). Here only shrimps do, and they eat little of a large fish. Dead shrimps and killed snails rot like fishes, for want of a measurement; small bodies are likely to go faster.
+
+Check, one run each: a dead tang of 62 g in a replay of a real 310 L tank with ten fishes, on day 139. The oxygen before dawn falls from 4.9 to 3.2 mg/L on the seventh day with an oily film on the water, and from 5.5 to 4.7 mg/L with a clean surface; ammonia and ammonium reach 3 mg/L. No fish gasps. The owner of the real tank lost a large tang in it, never found the body, and saw no harm to the others.
+
+With 20 g of food at once instead, the oxygen before dawn falls to 2.6 mg/L with the film and 4.5 mg/L without. Again no fish gasps. In the real tank fishes did breathe with trouble on some mornings after too much food. Fishes breathe harder long before they are in danger (half of them show some effect at 4.4 mg/L on average, Vaquer-Sunyer & Duarte 2008), and the model does not show that yet.
 
 ## Assumed
 
@@ -58,9 +90,22 @@ With more food than they can eat, a day (`tests/fish.rs`): a clownfish 0.037 g d
 
 ## References
 
+- Read in December 2026: [Nilsson et al. 2007][nil07] (table 1), J. Exp. Biol. 210, 1673; [Vaquer-Sunyer & Duarte 2008][vaq] (table 1), PNAS 105; [Boros et al. 2015][bor]; [Premke et al. 2010][pre]; [carp in tanks][carp], Mar. Freshw. Res. 76, MF24183; [Pera][pera], thesis, in part
+- Abstract: [Nilsson & Östlund-Nilsson 2004][nil04]; [Nilsson et al. 2010][nil10]; [Killberg-Thoreson et al. 2014][kil]; [scavenging in Curaçao][scav], Mar. Freshw. Res. 62, 510
+
 - Read in December 2026: FishBase, [yellow tang][yt], [purple tang][pt], [clownfish][cf], [anthias][an], [cardinalfish][bc], [wrasse][sw]; [Fishes of Australia][foa]; [Wikipedia, Banggai cardinalfish][bcw]; [danireef.com, Andrea Minnella's aquarium][dani]
 - [Perevolotsky et al. 2020][per] film *Z. xanthurum* closing its mouth on filaments and tearing them off with a flick of the head. The flick is not drawn.
 
+[nil04]: https://pmc.ncbi.nlm.nih.gov/articles/PMC1810002
+[nil07]: https://journals.biologists.com/jeb/article/210/10/1673/9478/Tribute-to-P-L-Lutz-respiratory-ecophysiology-of
+[nil10]: https://researchonline.jcu.edu.au/16140/
+[vaq]: https://pmc.ncbi.nlm.nih.gov/articles/PMC2556360
+[pera]: https://opus.lib.uts.edu.au/bitstream/10453/184609/1/thesis.pdf
+[bor]: https://core.ac.uk/download/42942487.pdf
+[carp]: https://connectsci.au/mf/article/76/2/MF24183/220846/Carp-carcass-decomposition-and-water-quality
+[kil]: https://www.sciencedirect.com/science/article/abs/pii/S1568988314000535
+[pre]: https://www.limnology-journal.org/articles/limn/pdf/2010/03/limn10017.pdf
+[scav]: https://publish.csiro.au/mf/MF10194
 [yt]: https://www.fishbase.se/summary/6018
 [pt]: https://www.fishbase.se/summary/12023
 [cf]: https://www.fishbase.se/summary/6509

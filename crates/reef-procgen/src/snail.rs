@@ -39,6 +39,22 @@ pub struct BodyParams {
     pub shell_embed: f32,
     /// Forward offset of the aperture centre relative to the foot centre (m).
     pub shell_z: f32,
+    /// Radius of the face around the mouth.
+    pub mouth_disc: f32,
+}
+
+impl BodyParams {
+    /// See [`SnailModel::mouth`]: just ahead of the foot.
+    fn mouth(&self) -> [f32; 2] {
+        [
+            0.5 * self.foot_length + 1.25 * self.mouth_disc,
+            self.mouth_disc,
+        ]
+    }
+
+    fn head_ahead(&self) -> f32 {
+        0.39 * self.foot_length
+    }
 }
 
 /// How a coiled shell is carried.
@@ -65,7 +81,8 @@ fn trochus_animal() -> (Anatomy, Posture) {
         tail_cirri: 0.0,
         head: [0.0, 0.0049, 0.0118],
         head_radius: 0.0021,
-        snout: [0.0036, 0.0016, 0.0013],
+        snout: [0.0042, 0.0020, 0.0020],
+        mouth_disc: 0.0026,
         tentacle_length: 0.0105,
         tentacle_radius: 0.00044,
         eye_stalk: 0.0016,
@@ -75,7 +92,7 @@ fn trochus_animal() -> (Anatomy, Posture) {
         operculum_radius: 0.0042,
         skin: [0.030, 0.027, 0.024],
         skin_side: [0.13, 0.125, 0.085],
-        sole: [0.55, 0.48, 0.36],
+        sole: [0.66, 0.56, 0.43],
         operculum: [0.20, 0.11, 0.04],
     };
     let posture = Posture {
@@ -99,6 +116,7 @@ fn cerith_animal() -> (Anatomy, Posture) {
         head: [0.0, 0.0030, 0.0062],
         head_radius: 0.00135,
         snout: [0.0046, 0.00115, 0.00105],
+        mouth_disc: 0.0012,
         tentacle_length: 0.0062,
         tentacle_radius: 0.00026,
         eye_stalk: 0.0011,
@@ -132,6 +150,7 @@ fn columbella_animal() -> (Anatomy, Posture) {
         head: [0.0, 0.0024, 0.0068],
         head_radius: 0.00085,
         snout: [0.0011, 0.00070, 0.00055],
+        mouth_disc: 0.0,
         tentacle_length: 0.0042,
         tentacle_radius: 0.00020,
         eye_stalk: 0.0011,
@@ -165,6 +184,7 @@ fn nassarius_animal() -> (Anatomy, Posture) {
         head: [0.0, 0.0034, 0.0098],
         head_radius: 0.0014,
         snout: [0.0016, 0.0011, 0.0009],
+        mouth_disc: 0.0,
         tentacle_length: 0.0075,
         tentacle_radius: 0.00034,
         eye_stalk: 0.0022,
@@ -203,6 +223,7 @@ pub fn stomatella_body() -> BodyParams {
         epipodial_reach: 0.5,
         shell_embed: 0.42,
         shell_z: 0.0014,
+        mouth_disc: 0.0013,
     }
 }
 
@@ -351,14 +372,16 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
             n,
             [t, s * 0.5 + 0.5],
             [reg, dorsal],
-            [col[0], col[1], col[2], 1.0],
+            // Light comes through the thin edge of the foot
+            [col[0], col[1], col[2], smoothstep(0.05, 0.75, -s)],
         );
     }
     grid_indices(&mut mesh, base, rows + 1, segs, true);
 
-    let head_z = half_l * 0.78;
+    let head_z = b.head_ahead();
     let head_y = top_y[(rows as f32 * 0.9) as usize] * 0.85;
-    // Snout: short stout tube forward and down
+    // Snout: short stout tube forward and down to the ground, where the face with the mouth is
+    let [mouth_z, disc] = b.mouth();
     let snout = [
         [
             0.0,
@@ -370,16 +393,30 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
             head_y + b.foot_height * 0.18,
             head_z + b.foot_length * 0.04,
         ],
-        [0.0, head_y * 0.75, head_z + b.foot_length * 0.10],
+        [
+            0.0,
+            head_y * 0.75,
+            0.5 * (head_z + b.foot_length * 0.04 + mouth_z),
+        ],
+        [0.0, 0.5 * disc, mouth_z],
     ];
     let sr = b.foot_width * 0.14;
     push_tube(
         &mut mesh,
         &snout,
-        &[sr * 1.1, sr, sr * 0.55],
+        &[sr * 1.1, sr, sr * 0.85, 0.7 * disc],
         b.skin_side,
         region::SKIN,
         12,
+    );
+    push_ellipsoid(
+        &mut mesh,
+        [0.0, 0.45 * disc, mouth_z],
+        [disc, 0.45 * disc, disc],
+        rot_y(0.0),
+        b.skin_side, // the shader paints the face on its underside
+        region::SOLE,
+        0.0,
     );
     // Cephalic tentacles with eyes on short stalks at their outer base
     for side in [-1.0f32, 1.0] {
@@ -463,6 +500,11 @@ pub struct SnailModel {
     pub body: ProcMesh,
     pub species: ShellSpecies,
     pub foot_length: f32,
+    /// How far the mouth is ahead of the middle of the foot, and the radius of the face around it (m);
+    /// zero if it does not graze.
+    pub mouth: [f32; 2],
+    /// The same for the roots of its tentacles, from where on the head turns from side to side.
+    pub head_ahead: f32,
 }
 
 /// Grow the shell of a species and turn it into its posture. Also returns where its mouth is.
@@ -532,6 +574,8 @@ fn build_snail(species: ShellSpecies, (body, posture): (Anatomy, Posture)) -> Sn
         body: body.build(&seat),
         species,
         foot_length: body.foot[0],
+        mouth: body.mouth(),
+        head_ahead: body.head_ahead(),
     }
 }
 
@@ -566,6 +610,8 @@ pub fn stomatella_snail() -> SnailModel {
         body: build_body(&body),
         species,
         foot_length: body.foot_length,
+        mouth: body.mouth(),
+        head_ahead: body.head_ahead(),
     }
 }
 

@@ -27,6 +27,10 @@ const DIGGING_TILT: f32 = 0.45;
 /// The distance walked starts again at zero after this many metres (whole strides of
 /// `hermit_crab.gdshader`).
 const WALK_WRAP_M: f32 = 0.7;
+/// How fast a snail starts to rasp once it moves, and stops at rest (share of the way in a frame).
+const BUSY_EASE: f32 = 0.03;
+/// How far the foot is drawn off a pane (m): only clear of what is painted on the glass.
+const OFF_GLASS_M: f32 = 0.0003;
 
 type V3 = [f32; 3];
 
@@ -42,6 +46,8 @@ struct Lie {
     /// Where it was last, and how far it has walked since it was first seen (lengths of scale 1).
     pos: V3,
     walked: f32,
+    /// Whether it is about (1) or rests (0), easing from one to the other.
+    busy: f32,
 }
 
 #[derive(Default)]
@@ -57,13 +63,26 @@ pub fn half_length(species: SnailSpecies) -> f32 {
 
 /// Distance (m) to the nearest rock, sand or pane.
 pub fn ground(w: &ReefWorld, p: V3) -> f32 {
+    to_rough(w, p).min(to_glass(w, p))
+}
+
+fn to_glass(w: &ReefWorld, p: V3) -> f32 {
+    let tank = &w.baked.field.tank;
+    let x = p[0].min(tank.length_x - p[0]);
+    x.min(p[2]).min(tank.depth_z - p[2])
+}
+
+fn to_rough(w: &ReefWorld, p: V3) -> f32 {
     let field = &w.baked.field;
-    let walls = p[0]
-        .min(field.tank.length_x - p[0])
-        .min(p[2])
-        .min(field.tank.depth_z - p[2]);
     let sand = p[1] - field.sand_height(p[0], p[2]);
-    field.eval_rock_sdf(p).min(sand).min(walls)
+    field.eval_rock_sdf(p).min(sand)
+}
+
+/// How far to draw a foot off the ground at `p`: `rough` (m) on rock and sand, whose drawn surface
+/// is bumpier than the simulated one, but close to the glass, through which one sees it.
+pub fn lift(w: &ReefWorld, p: V3, rough: f32) -> f32 {
+    let glass = ((to_rough(w, p) - to_glass(w, p) - 0.002) / 0.006).clamp(0.0, 1.0);
+    rough + (OFF_GLASS_M.min(rough) - rough) * glass
 }
 
 /// Bring `p` onto the ground; returns it with the direction away from the ground there.
@@ -192,6 +211,12 @@ impl Drapes {
                 l.walked + length(sub(s.pos, l.pos)).min(0.02) / scale
             });
             pixels[row * LINKS * 2 * 4 + 7] = walked % WALK_WRAP_M;
+            // A snail that sits still does not rasp
+            let busy = known.as_ref().map_or(1.0, |l| {
+                let goal = f32::from(length(sub(s.pos, l.pos)) > 1e-7);
+                l.busy + BUSY_EASE * (goal - l.busy)
+            });
+            pixels[row * LINKS * 2 * 4 + 11] = busy;
             for (k, (p, n)) in links.iter().enumerate() {
                 let i = (row * LINKS * 2 + 2 * k) * 4;
                 pixels[i..i + 3].copy_from_slice(&[p[0], p[1] - sink, p[2]]);
@@ -219,6 +244,7 @@ impl Drapes {
                 age,
                 pos: s.pos,
                 walked,
+                busy,
             };
             self.lies.insert(s.id, lie);
         }

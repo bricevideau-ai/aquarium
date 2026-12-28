@@ -803,6 +803,15 @@ impl EcologyState {
         }
     }
 
+    /// Whether every snail that is also in `from` is still on the same edge between patches.
+    pub fn snails_are_where(&self, from: &[SnailAgent]) -> bool {
+        let on = |s: &SnailAgent| (s.patch_idx, s.target_patch_idx, s.last_patch_idx);
+        self.snails.iter().all(|s| {
+            let was = from.iter().find(|o| o.id == s.id && o.species == s.species);
+            was.is_none_or(|o| on(o) == on(s))
+        })
+    }
+
     /// Smooth real-time visual crawl along `SurfacePatchGraph` edges (called every frame at 60 FPS
     /// so snails glide visibly across the bulbous coral rocks, back glass, and coral pebbles).
     pub fn advance_snails_visual(
