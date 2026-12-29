@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use rayon::prelude::*;
 use reef_kernels::sdf_math::{quat_inv_rotate, quat_rotate};
 
-use crate::aquascape::{AquascapeField, SplitMix64};
+use crate::aquascape::{AquascapeField, SplitMix64, BUMPS_M, CLUSTERS, SEED_BITS};
 use crate::proc_mesh::ProcMesh;
 use crate::{AquascapeConfig, JaubertBedConfig, RockArchetype, RockPiece, TankDimensions};
 
@@ -33,8 +33,50 @@ const PRESSES: usize = 5;
 const BALANCE_M: f32 = 0.008;
 /// Deeper than this in other rock, a rock is fixed to it (m).
 const FIXED_M: f32 = 0.012;
-/// Seeds of 63 bits can be written as TOML.
-const SEED_BITS: u64 = 0x7fff_ffff_ffff_ffff;
+/// A rock on the plenum stands on the screen, not in it: this share of `BED_IN_M` above it.
+const ON_SCREEN: f32 = 0.8;
+/// Rocks of one kind differ in size by up to this factor to either side.
+const SIZES: [f32; 2] = [0.9, 1.1];
+/// The first rock of a tank is this much larger than others, and stands this much deeper in the sand (m).
+const FIRST_LARGER: f32 = 1.2;
+const FIRST_DEEPER_M: f32 = 0.012;
+/// A rock falls by this share of what is free below it, since distances to rough rock are not exact, and at least by
+/// this (m) in each of so many steps.
+const FALL: f32 = 0.8;
+const FALL_M: f32 = 0.0015;
+const FALLS: usize = 200;
+/// A rock that stands in others is lifted in at most so many steps of this height (m).
+const LIFT_M: f32 = 0.004;
+const LIFTS: usize = 120;
+/// Points of a rock this near to others or to the sand carry it (m). Whether it tips is looked up in so many
+/// directions.
+const CARRIES_M: f32 = 0.003;
+const TIP_WAYS: usize = 24;
+/// It slides off in at most so many steps of this length (m). If a step takes it nowhere (less than the next, in
+/// m), it turns by this much (rad).
+const SLIDE_M: f32 = 0.006;
+const SLIDES: usize = 80;
+const NOWHERE_M: f32 = 1e-3;
+const SLIDE_TURN: f32 = 0.35;
+/// Half-size of a rock along its thinnest axis at least, and along its longest at most (m).
+const SMALLEST_M: f32 = 0.010;
+const LARGEST_M: f32 = 0.16;
+/// Room for a new rock is looked for at so many places along the tank and across, turned to so many sides over half
+/// a turn, with every third of its points. If there is none, it shrinks by this factor, at most so many times.
+const SPOTS: [usize; 2] = [15, 10];
+const TURNS: usize = 8;
+const EVERY: usize = 3;
+const SHRINK: f32 = 0.85;
+const SHRINKS: usize = 4;
+/// In the glass: nearer to it than this (m).
+const IN_GLASS_M: f32 = 0.004;
+/// Whether a rock would be cut away is looked up below its surface: at this share of the way out from its middle,
+/// where it is at least this deep (m).
+const INNER: f32 = 0.7;
+const INNER_M: f32 = 0.002;
+/// A ray meets a rock at this distance from it (m), and goes on by this share of what is free around it.
+const HIT_M: f32 = 0.001;
+const RAY: f32 = 0.7;
 
 /// What is wrong with the way a rock lies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +117,7 @@ fn at_home(piece: &RockPiece) -> RockPiece {
 
 /// How far a rock can reach from its middle (m), with its bumps.
 fn reach(piece: &RockPiece) -> f32 {
-    piece.scale.iter().map(|s| s * s).sum::<f32>().sqrt() + 0.03
+    piece.scale.iter().map(|s| s * s).sum::<f32>().sqrt() + BUMPS_M
 }
 
 fn turned(by: [f32; 4], q: [f32; 4]) -> [f32; 4] {
@@ -202,7 +244,7 @@ fn shaped(archetype: RockArchetype, rng: &mut SplitMix64) -> RockPiece {
         archetype,
         position: [0.0; 3],
         rotation: [0.0, s, 0.0, c],
-        scale: scale.map(|v| v * rng.range(0.9, 1.1)),
+        scale: scale.map(|v| v * rng.range(SIZES[0], SIZES[1])),
         cavity_strength,
         strata_bias,
         cluster_id: 1,
@@ -268,8 +310,7 @@ impl Arrangement {
         if self.poured {
             self.sand.sand_height(x, z)
         } else {
-            // It stands on the screen, not in it
-            self.bed.plenum_height_m + 0.8 * BED_IN_M
+            self.bed.plenum_height_m + ON_SCREEN * BED_IN_M
         }
     }
 
@@ -279,7 +320,7 @@ impl Arrangement {
         let middle = [0.5 * tank.length_x, 0.5 * tank.depth_z];
         let mut piece = shaped(RockArchetype::Boulder, &mut rng);
         piece.position = [middle[0], tank.water_surface_y, middle[1]];
-        piece.scale = piece.scale.map(|s| 1.2 * s);
+        piece.scale = piece.scale.map(|s| FIRST_LARGER * s);
         let one = AquascapeConfig {
             pieces: vec![piece],
             max_sand_coverage: 1.0,
@@ -287,8 +328,7 @@ impl Arrangement {
         };
         let mut all = Self::new(tank, bed, &one);
         all.slide(all.pieces[0].id, middle[0], middle[1]);
-        // Firmly into the sand
-        all.pieces[0].position[1] -= 0.012;
+        all.pieces[0].position[1] -= FIRST_DEEPER_M;
         all
     }
 
@@ -405,13 +445,12 @@ impl Arrangement {
     /// Let a group fall from where it is until it lies on something, a little way in. Rock that it only
     /// brushes against on its way does not hold it.
     fn fall(&mut self, group: &[usize], others: &[usize]) {
-        for _ in 0..200 {
+        for _ in 0..FALLS {
             let gap = self.clearance(group, others);
             if gap < -BED_IN_M {
                 break;
             }
-            // Distances to rough rock are not exact
-            self.shift(group, [0.0, -(0.8 * gap).max(0.0015), 0.0]);
+            self.shift(group, [0.0, -(FALL * gap).max(FALL_M), 0.0]);
         }
     }
 
@@ -419,11 +458,11 @@ impl Arrangement {
     /// until it lies on something.
     fn rest(&mut self, group: &[usize], deep: f32) {
         let others = self.others(group);
-        for _ in 0..120 {
+        for _ in 0..LIFTS {
             if self.clearance(group, &others) >= -deep {
                 break;
             }
-            self.shift(group, [0.0, 0.004, 0.0]);
+            self.shift(group, [0.0, LIFT_M, 0.0]);
         }
         self.fall(group, &others);
     }
@@ -434,7 +473,9 @@ impl Arrangement {
         let points: Vec<V3> = group.iter().flat_map(|&k| self.surface(k)).collect();
         let held: Vec<V3> = points
             .into_par_iter()
-            .filter(|&q| q[1] - self.ground(q[0], q[2]) < 0.003 || self.gap(&others, q) < 0.003)
+            .filter(|&q| {
+                q[1] - self.ground(q[0], q[2]) < CARRIES_M || self.gap(&others, q) < CARRIES_M
+            })
             .collect();
         let (mut middle, mut mass) = ([0.0; 2], 0.0);
         for &k in group {
@@ -445,8 +486,8 @@ impl Arrangement {
             mass += m;
         }
         let middle = middle.map(|x| x / mass);
-        (0..24)
-            .map(|k| (k as f32 / 24.0 * std::f32::consts::TAU).sin_cos())
+        (0..TIP_WAYS)
+            .map(|k| (k as f32 / TIP_WAYS as f32 * std::f32::consts::TAU).sin_cos())
             .map(|(s, c)| {
                 let ahead = held
                     .iter()
@@ -462,19 +503,19 @@ impl Arrangement {
     /// Let a group that is only laid down slide off what does not carry it, until it lies in balance.
     /// One that is pressed deeper into other rock is taken to be fixed there.
     fn slide_off(&mut self, group: &[usize]) {
-        for _ in 0..80 {
+        for _ in 0..SLIDES {
             if self.depth(group) > FIXED_M {
                 return;
             }
             let Some(way) = self.tips(group) else { return };
             let before = self.pieces[group[0]].position;
-            self.shift(group, [0.006 * way[0], 0.0, 0.006 * way[1]]);
+            self.shift(group, [SLIDE_M * way[0], 0.0, SLIDE_M * way[1]]);
             self.keep_in(group);
             self.rest(group, BED_IN_M);
             let now = self.pieces[group[0]].position;
-            if (0..3).all(|a| (now[a] - before[a]).abs() < 1e-3) {
+            if (0..3).all(|a| (now[a] - before[a]).abs() < NOWHERE_M) {
                 // The glass is in the way: see whether there is room for it the other way round
-                self.turn(self.pieces[group[0]].id, [0.0, 1.0, 0.0], 0.35);
+                self.turn(self.pieces[group[0]].id, [0.0, 1.0, 0.0], SLIDE_TURN);
             }
         }
     }
@@ -548,7 +589,7 @@ impl Arrangement {
         let p = &mut self.pieces[k];
         let largest = p.scale.iter().fold(0.0_f32, |a, &b| a.max(b));
         let smallest = p.scale.iter().fold(f32::MAX, |a, &b| a.min(b));
-        let factor = factor.clamp(0.010 / smallest, 0.16 / largest);
+        let factor = factor.clamp(SMALLEST_M / smallest, LARGEST_M / largest);
         p.scale = p.scale.map(|s| s * factor);
         self.sample();
         self.keep_in(&[k]);
@@ -573,16 +614,21 @@ impl Arrangement {
         let start = self.pieces[k].clone();
         let ground = self.ground(0.5 * self.tank.length_x, 0.5 * self.tank.depth_z);
         let mut best = (f32::MIN, start.clone());
-        for turn in 0..8 {
-            let (s, c) = (turn as f32 * 0.5 * std::f32::consts::FRAC_PI_8).sin_cos();
+        for turn in 0..TURNS {
+            let (s, c) = (turn as f32 * 0.5 * (std::f32::consts::PI / TURNS as f32)).sin_cos();
             self.pieces[k].rotation = turned([0.0, s, 0.0, c], start.rotation);
             let points: Vec<V3> = {
                 self.pieces[k].position = [0.0; 3];
                 self.surface(k).collect()
             };
             let (lo, hi) = self.bounds(k);
-            let spots: Vec<V3> = (0..15 * 10)
-                .map(|n| [(n % 15) as f32 / 14.0, (n / 15) as f32 / 9.0])
+            let spots: Vec<V3> = (0..SPOTS[0] * SPOTS[1])
+                .map(|n| {
+                    [
+                        (n % SPOTS[0]) as f32 / (SPOTS[0] - 1) as f32,
+                        (n / SPOTS[0]) as f32 / (SPOTS[1] - 1) as f32,
+                    ]
+                })
                 .map(|[u, v]| {
                     let along = |t: f32, a: usize, size: f32| {
                         let (from, to) = (GLASS_GAP_M - lo[a], size - GLASS_GAP_M - hi[a]);
@@ -598,7 +644,7 @@ impl Arrangement {
                 .map(|&spot| {
                     let gap = points
                         .iter()
-                        .step_by(3)
+                        .step_by(EVERY)
                         .map(|&q| self.gap(&others, at(spot, q)))
                         .fold(f32::MAX, f32::min);
                     (gap, spot)
@@ -635,17 +681,17 @@ impl Arrangement {
         self.pieces.push(RockPiece {
             id,
             // Not fused with the rocks it touches
-            cluster_id: (id % 8) as u16,
+            cluster_id: (id % CLUSTERS as u32) as u16,
             ..piece
         });
         // Where there is not enough room, a smaller one has to do
-        for _ in 0..4 {
+        for _ in 0..SHRINKS {
             self.sample();
             if self.seek_room(id) > 0.0 {
                 break;
             }
             if let Some(p) = self.pieces.last_mut() {
-                p.scale = p.scale.map(|s| 0.85 * s);
+                p.scale = p.scale.map(|s| SHRINK * s);
             }
         }
         self.sample();
@@ -730,7 +776,7 @@ impl Arrangement {
                 .min(lo[2])
                 .min(self.tank.length_x - hi[0])
                 .min(self.tank.depth_z - hi[2]);
-            if glass < 0.004 {
+            if glass < IN_GLASS_M {
                 faults.push((p.id, Fault::InTheGlass));
             }
         }
@@ -746,10 +792,10 @@ impl Arrangement {
                     .1
                     .iter()
                     .map(|q| {
-                        let v = quat_rotate(p.rotation, q.map(|x| 0.7 * x));
+                        let v = quat_rotate(p.rotation, q.map(|x| INNER * x));
                         std::array::from_fn(|a| v[a] + p.position[a])
                     })
-                    .filter(|q| AquascapeField::eval_piece_sdf(p, *q) < -0.002)
+                    .filter(|q| AquascapeField::eval_piece_sdf(p, *q) < -INNER_M)
                     .collect();
                 let cut = inner.iter().filter(|q| field.eval_rock_sdf(**q) > 0.0);
                 2 * cut.count() > inner.len()
@@ -766,7 +812,7 @@ impl Arrangement {
         while t < reach_m {
             let q: V3 = std::array::from_fn(|a| from[a] + t * dir[a] / l);
             let gap = self.gap(&all, q);
-            if gap < 0.001 {
+            if gap < HIT_M {
                 let near = |k: &usize| AquascapeField::eval_piece_sdf(&self.pieces[*k], q);
                 let k = all
                     .iter()
@@ -774,7 +820,7 @@ impl Arrangement {
                     .min_by(|a, b| near(a).total_cmp(&near(b)))?;
                 return Some((self.pieces[k].id, q));
             }
-            t += (0.7 * gap).max(0.001);
+            t += (RAY * gap).max(HIT_M);
         }
         None
     }

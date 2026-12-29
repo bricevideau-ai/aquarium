@@ -47,10 +47,16 @@ pub struct JaubertBedConfig {
     pub mid_screen_depth_m: Option<f32>,
 }
 
+/// A gap under the sand lower than this is no plenum (m).
+const LEAST_PLENUM_M: f32 = 0.005;
+/// Rock that is this far above the plenum or lower is not meshed (m), or this share of the bed if that is less.
+const BURIED_M: f32 = 0.05;
+const BURIED_SHARE: f32 = 0.6;
+
 impl JaubertBedConfig {
     /// Whether there is water below the sand.
     pub fn has_plenum(&self) -> bool {
-        self.plenum_height_m >= 0.005
+        self.plenum_height_m >= LEAST_PLENUM_M
     }
 
     /// Height of each of the `layers` that the sand is worked out in (m).
@@ -60,7 +66,7 @@ impl JaubertBedConfig {
 
     /// Height above the plenum from which rock is meshed: what lies deeper is well under the sand (m).
     pub fn buried_m(&self) -> f32 {
-        0.05_f32.min(0.6 * self.sand_mean_depth_m)
+        BURIED_M.min(BURIED_SHARE * self.sand_mean_depth_m)
     }
 }
 
