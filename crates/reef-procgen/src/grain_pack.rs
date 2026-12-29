@@ -64,8 +64,14 @@ pub fn settle(grains: &mut [Grain], dom: &PackDomain, substeps: usize, dt: f32) 
     let mut built_at: Vec<[f32; 3]> = grains.iter().map(|g| g.pos).collect();
     // Neighbour-list skin (m)
     const SKIN: f32 = 0.0015;
-    let g = 9.81_f32;
+    let g = GRAVITY;
+    // Gravity (m/s^2)
+    const GRAVITY: f32 = 9.81;
     const ROCK_NEAR_M: f32 = 0.008;
+    // Passes over the contacts in the last substep, so that no grain ends up inside another
+    const LAST_ITERS: usize = 40;
+    // Step for the slope of the distance to the rock (m)
+    const SLOPE_M: f32 = 0.0005;
     // Friction: tangential slip at a contact is cut by this fraction per substep
     const FRICTION: f32 = 0.6;
     const ITERS: usize = 4;
@@ -145,7 +151,11 @@ pub fn settle(grains: &mut [Grain], dom: &PackDomain, substeps: usize, dt: f32) 
                 .for_each(|(b, g)| *b = g.pos);
         }
         // Grain contacts, Gauss-Seidel, a few passes with the walls between
-        let passes = if step + 1 == substeps { 40 } else { ITERS };
+        let passes = if step + 1 == substeps {
+            LAST_ITERS
+        } else {
+            ITERS
+        };
         for pass in 0..passes {
             let fr = if pass == 0 { FRICTION } else { 0.0 };
             for &(i, j) in &pairs {
@@ -213,7 +223,7 @@ pub fn settle(grains: &mut [Grain], dom: &PackDomain, substeps: usize, dt: f32) 
                 if rock_d[i] >= reach {
                     return None;
                 }
-                let e = 0.0005;
+                let e = SLOPE_M;
                 let p = gr.pos;
                 let f = |q: [f32; 3]| (dom.rock_sdf)(q);
                 let gx = f([p[0] + e, p[1], p[2]]) - f([p[0] - e, p[1], p[2]]);
