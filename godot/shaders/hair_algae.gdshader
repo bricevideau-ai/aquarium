@@ -8,6 +8,7 @@ render_mode cull_disabled, depth_draw_never;
 
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
+#include "res://shaders/noise.gdshaderinc"
 
 varying vec3 v_world_pos;
 varying float v_caustic;
@@ -20,12 +21,6 @@ varying flat vec2 v_size;
 
 const float THREADS = 9.0;
 const float THREAD_M = 0.00022;
-
-float hash21(vec2 p) {
-	vec3 q = fract(vec3(p.xyx) * 0.1031);
-	q += dot(q, q.yzx + 33.33);
-	return fract((q.x + q.y) * q.z);
-}
 
 // Part of a pixel `px` wide at `x` that a thread from at - w to at + w covers (in cells)
 float covers(float x, float px, float at, float w) {

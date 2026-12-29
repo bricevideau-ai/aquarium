@@ -11,6 +11,7 @@ uniform float half_length = 0.010;
 
 #include "res://shaders/snail_drape.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
+#include "res://shaders/noise.gdshaderinc"
 
 // Way walked in a full cycle of the legs (m); 100 of them are WALK_WRAP_M in snaildrape.rs
 const float STRIDE = 0.007;
@@ -18,12 +19,6 @@ const float LIFT = 0.0013;
 
 varying vec3 v_local;
 varying vec3 v_world_pos;
-
-float hash31(vec3 p) {
-	p = fract(p * 0.1031);
-	p += dot(p, p.yzx + 33.33);
-	return fract((p.x + p.y) * p.z);
-}
 
 // Where a foot is in its step: on the ground it stays where it is while the body moves on, then it
 // is lifted and carried forward

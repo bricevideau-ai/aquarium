@@ -43,6 +43,8 @@ const float WALK_WRAP_M = 0.7;
 const float SHINES_THROUGH = 0.30;
 
 #include "res://shaders/snail_drape.gdshaderinc"
+#include "res://shaders/section_cut.gdshaderinc"
+#include "res://shaders/noise.gdshaderinc"
 
 varying vec3 v_local;
 varying vec3 v_world_pos;
@@ -52,24 +54,6 @@ varying flat float v_steps;
 varying flat float v_rasping;
 // Height above the middle of the animal, in half lengths: on a pane the light comes from that side
 varying float v_high;
-
-float hash31(vec3 p) {
-	p = fract(p * 0.1031);
-	p += dot(p, p.yzx + 33.33);
-	return fract((p.x + p.y) * p.z);
-}
-
-float noise3(vec3 x) {
-	vec3 i = floor(x);
-	vec3 f = fract(x);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x),
-	               mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x), f.y),
-	           mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x),
-	               mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
-}
-
-#include "res://shaders/section_cut.gdshaderinc"
 
 void vertex() {
 	v_local = VERTEX;

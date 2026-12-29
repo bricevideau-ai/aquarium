@@ -7,6 +7,7 @@ render_mode cull_disabled, depth_draw_opaque;
 
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
+#include "res://shaders/noise.gdshaderinc"
 
 uniform sampler2D nodes_rest : filter_nearest, repeat_disable;
 uniform sampler2D nodes_now : filter_nearest, repeat_disable;
@@ -24,20 +25,6 @@ float hash11(float p) {
 	p = fract(p * 0.1031);
 	p *= p + 33.33;
 	return fract(p * (p + p));
-}
-
-float hash21(vec2 p) {
-	vec3 q = fract(vec3(p.xyx) * 0.1031);
-	q += dot(q, q.yzx + 33.33);
-	return fract((q.x + q.y) * q.z);
-}
-
-float noise2(vec2 x) {
-	vec2 i = floor(x);
-	vec2 f = fract(x);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash21(i), hash21(i + vec2(1, 0)), f.x),
-	           mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), f.x), f.y);
 }
 
 vec3 node(sampler2D nodes, int i, int b) {
