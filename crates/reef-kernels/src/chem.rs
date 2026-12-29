@@ -412,13 +412,15 @@ const NO_DEMAND: f32 = 1e-12;
 const LEAST_TA: f32 = 0.10;
 
 /// Phosphate that lime grains can hold (`mol/kg`), and how much of it is dissolved around them
-/// (`mol/m^3`) when they are half full at `PH_OF_GRAINS`. Carbonate mud of Florida Bay holds 2.4e-3 and
-/// takes 3.4 L/g while nearly empty; coarse grains are assumed to hold a tenth.
-const PO4_ON_GRAINS: f32 = 2.4e-4;
-const PO4_HALF_FULL: f32 = 7.0e-4;
+/// (`mol/m^3`) when they are half full at `PH_OF_GRAINS`. In seawater, fine sediments of Florida Bay
+/// hold 1.0e-2 and are half full at 0.041 (Millero et al. 2001); coarse grains are assumed to hold a
+/// fifth of that.
+const PO4_ON_GRAINS: f32 = 2.0e-3;
+const PO4_HALF_FULL: f32 = 0.041;
 const PH_OF_GRAINS: f32 = 8.1;
-/// Lime holds phosphate best at this pH (Holmes-Farley).
-const PH_HOLDS_BEST: f32 = 8.4;
+/// From this pH on aragonite in seawater holds hardly any more (Millero et al. 2001, figure 11: most at
+/// 8.6, less again at 9).
+const PH_HOLDS_BEST: f32 = 8.35;
 /// How fast it goes on and off: 80% comes loose within a day in clean water (Millero et al. 2001).
 const PO4_EXCHANGE_PER_S: f32 = 1.86e-5;
 /// Last two dissociation constants of phosphoric acid in seawater (total scale, 25 C, salinity 35).
@@ -441,7 +443,8 @@ impl PhosphateOnGrains {
         }
     }
 
-    /// Share of phosphate that is `PO4^3-`, the form that calcium on the grains holds.
+    /// Share of phosphate that is `PO4^3-`. What aragonite in seawater holds goes with it from pH 7.35
+    /// to 8.3.
     fn holdable(ph: f32) -> f32 {
         let h = 10.0_f32.powf(PK3_PO4 - ph);
         1.0 / (1.0 + h * (1.0 + 10.0_f32.powf(PK2_PO4 - ph)))
@@ -799,8 +802,17 @@ mod tests {
         water = poor;
         grains.exchange(&mut water, &mut held, 8.1, 3_600.0);
         assert!(water > poor && (water + held - before).abs() < 1e-6);
-        // Acid sand lets go, more alkaline water than lime likes best does not hold more
-        let at = |ph| grains.settled(rich, ph);
-        assert!(at(7.6) < 0.8 * at(8.1) && at(8.4) > at(8.1) && at(9.0) == at(8.4));
+        // Aragonite in seawater, against pH 8.1: held per dissolved phosphate, read off figure 11 of
+        // Millero et al. 2001 (2 g/L in 4 umol/L)
+        let at = |ph| grains.settled(1.0e-5, ph) / grains.settled(1.0e-5, 8.1);
+        for (ph, measured) in [
+            (7.35, 0.18),
+            (7.5, 0.27),
+            (7.8, 0.55),
+            (8.0, 0.84),
+            (8.5, 1.53),
+        ] {
+            assert!((at(ph) / measured - 1.0).abs() < 0.3, "pH {ph}: {}", at(ph));
+        }
     }
 }
