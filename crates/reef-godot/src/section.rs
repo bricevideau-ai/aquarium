@@ -7,6 +7,7 @@ use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::ArrayMesh;
 use godot::prelude::*;
 
+use crate::paint::{DEPTH_UV_M, FINES_FULL};
 use reef_core::sandbed::WALL_BIN_M;
 use reef_core::ReefWorld;
 use reef_kernels::idx_2d;
@@ -222,6 +223,15 @@ impl Soup {
     }
 }
 
+/// Half the thickness of the screen under the sand where it is cut (m).
+const SCREEN_HALF_M: f32 = 0.0012;
+/// What must cover something else stands this much in front of it (m).
+const HAIR_M: f32 = 0.0003;
+/// The cut rock stops this far above the sand (m).
+const ROCK_TUCK_M: f32 = 0.002;
+/// Inside the bed there is no record of how old the sand is: plain grey.
+const NO_RECORD: Color = Color::from_rgb(0.22, 0.22, 0.22);
+
 /// The sand and plenum cut by `plane`. `bed_mode` is the sand view as in
 /// `build_tank_hardware_and_bed_mesh`; `sand_color(x, y, z)` and `plenum_color(x, z)` give its
 /// chemistry colours.
@@ -271,13 +281,13 @@ pub fn sand_face(
         let depth = (top - y).max(0.0);
         let fines = fines_at(c, depth);
         let col = match bed_mode {
-            6 => crate::paint::colormap_viridis((fines / 0.08).clamp(0.0, 1.0)),
-            7 => Color::from_rgb(0.22, 0.22, 0.22),
+            6 => crate::paint::colormap_viridis((fines / FINES_FULL).clamp(0.0, 1.0)),
+            7 => NO_RECORD,
             _ => sand_color(p[0], y, p[2]),
         };
         (
             Color::from_rgba(col.r, col.g, col.b, 0.0),
-            Vector2::new(depth / 0.1, fines),
+            Vector2::new(depth / DEPTH_UV_M, fines),
         )
     };
     for j in 0..n_cells {
@@ -324,12 +334,12 @@ pub fn sand_face(
     }
     // The screen between plenum and sand, a hair in front of both
     let front = SectionPlane {
-        pos: plane.pos + plane.sign * 0.0003,
+        pos: plane.pos + plane.sign * HAIR_M,
         ..*plane
     };
-    let screen = Color::from_rgb(0.24, 0.30, 0.36);
+    let screen = crate::bedvis::SCREEN_COLOR;
     let (u0, u1) = (EDGE_INSET_M, len - EDGE_INSET_M);
-    let (y0, y1) = (s.base_y - 0.0012, s.base_y + 0.0012);
+    let (y0, y1) = (s.base_y - SCREEN_HALF_M, s.base_y + SCREEN_HALF_M);
     soup.quad(
         &front,
         TAG_PLAIN,
@@ -350,12 +360,12 @@ pub fn rock_face(world: &ReefWorld, rock: &ProcMesh, plane: &SectionPlane) -> Gd
     let field = &world.baked.field;
     let ground = |u: f32| {
         let p = plane.point(u, 0.0);
-        field.sand_height(p[0], p[2]) + 0.002
+        field.sand_height(p[0], p[2]) + ROCK_TUCK_M
     };
     let mut soup = Soup::default();
     // The rock reaches a little into the sand: there the sand face covers it
     let back = &SectionPlane {
-        pos: plane.pos - plane.sign * 0.0003,
+        pos: plane.pos - plane.sign * HAIR_M,
         ..*plane
     };
     let white = Color::from_rgb(1.0, 1.0, 1.0);

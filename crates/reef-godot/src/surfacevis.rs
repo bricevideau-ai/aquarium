@@ -9,14 +9,21 @@ use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::PatchMaterial;
 use reef_vis::build_field_registry;
 
-use crate::paint::colormap_viridis;
+use crate::paint::{colormap_viridis, to_byte, FINE_ROCK, MATERIALS};
 use crate::{plantvis, procvis, sandvis, urchinvis, ReefController};
+/// Light (umol photons/m^2/s) that the shaders take as full.
+const BRIGHT_PAR: f32 = 210.0;
+/// Detritus (g/m^2) that covers the ground.
+pub(crate) const COVERING_G_M2: f32 = 3.0;
+/// Where trails take nearly all of a patch of glass, its cover is not raised by more than 1 over this.
+const LEAST_LEFT: f32 = 0.15;
+
 #[godot_api(secondary)]
 impl ReefController {
     /// Build the live rock, sand top, and back-glass `ArrayMesh` with rich shader channels:
     /// - `COLOR`: smooth vertex-blended albedo (Natural + live 3-morphotype CCA) or Viridis overlay
     /// - `UV`: `(material_id / 5.0, cca_total)` for procedural triplanar limestone/sand/CCA PBR shading
-    /// - `UV2`: `(peak_par / 220.0, cca_health)` for shadow-masked underwater caustics & bleaching
+    /// - `UV2`: `(peak_par / 210, cca_health)` for shadow-masked underwater caustics & bleaching
     #[func]
     fn build_surface_mesh(
         &self,
@@ -68,7 +75,7 @@ impl ReefController {
         let trail = urchinvis::TrailMask::new(world);
         let undo = |i: usize| match (&trail, PatchMaterial::from_u8(patches.material[i])) {
             (Some(t), PatchMaterial::GlassBack) => {
-                1.0 / (1.0 - t.share(patches.pos_x[i], patches.pos_y[i])).max(0.15)
+                1.0 / (1.0 - t.share(patches.pos_x[i], patches.pos_y[i])).max(LEAST_LEFT)
             }
             _ => 1.0,
         };
@@ -76,13 +83,13 @@ impl ReefController {
         for p_idx in 0..n_p {
             let k = undo(p_idx);
             patch_cca[p_idx] = (world.cca.total_cover[p_idx] * k).clamp(0.0, 1.0);
-            patch_par_n[p_idx] = (world.light.peak_patch_par[p_idx] / 210.0).clamp(0.0, 1.5);
+            patch_par_n[p_idx] = (world.light.peak_patch_par[p_idx] / BRIGHT_PAR).clamp(0.0, 1.5);
             patch_health[p_idx] = world.cca.health[p_idx].clamp(0.0, 1.0);
             patch_eco[p_idx] = [
                 (diat_s[p_idx] * k).clamp(0.0, 1.0),
                 (turf_s[p_idx] * k).clamp(0.0, 1.0),
                 (cyano_s[p_idx] * k).clamp(0.0, 1.0),
-                (world.ecology.detritus_g_m2[p_idx] / 3.0).clamp(0.0, 1.0),
+                (world.ecology.detritus_g_m2[p_idx] / COVERING_G_M2).clamp(0.0, 1.0),
             ];
 
             if let Some(field) = field_opt {
@@ -218,7 +225,7 @@ impl ReefController {
                 _ => {}
             }
 
-            let mat_norm = (mat as u8) as f32 / 5.0;
+            let mat_norm = (mat as u8) as f32 / MATERIALS;
             let tri_corners = [q[0], q[1], q[2], q[0], q[2], q[3]];
             for &vi in &tri_corners {
                 let u = vi as usize;
@@ -248,16 +255,16 @@ impl ReefController {
                     patch_eco[p_idx]
                 };
                 for c in eco4 {
-                    custom0.push((c.clamp(0.0, 1.0) * 255.0).round() as u8);
+                    custom0.push(to_byte(c));
                 }
                 custom1.extend_array(&PackedByteArray::from(&[255u8, 255, 255, 255][..]));
             }
         }
 
         if let Some(vr) = visual.as_ref().filter(|_| !self.draft.shown) {
-            // Fine eroded rock: material code 0.6 tells the shader the geometry already carries
+            // Fine eroded rock: the material code tells the shader the geometry already carries
             // the relief (no vertex displacement).
-            let mat_code = 0.6 / 5.0;
+            let mat_code = FINE_ROCK / MATERIALS;
             for t in 0..vr.mesh.indices.len() / 3 {
                 // Godot front faces are clockwise
                 for &vi in &[
@@ -276,9 +283,9 @@ impl ReefController {
                     uvs.push(Vector2::new(mat_code, v_cca[u]));
                     uv2s.push(Vector2::new(v_par[u], v_hlth[u]));
                     for c in v_eco[u] {
-                        custom0.push((c.clamp(0.0, 1.0) * 255.0).round() as u8);
+                        custom0.push(to_byte(c));
                     }
-                    let ao = (vr.mesh.colors[vi][0].clamp(0.0, 1.0) * 255.0).round() as u8;
+                    let ao = to_byte(vr.mesh.colors[vi][0]);
                     for b in [ao, 0, 0, 255] {
                         custom1.push(b);
                     }

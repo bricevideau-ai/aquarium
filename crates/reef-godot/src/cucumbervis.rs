@@ -6,6 +6,8 @@ use reef_core::cucumber::PELLET_DAYS;
 use reef_core::ReefWorld;
 use reef_kernels::sdf_math::hash_u32;
 
+use crate::paint::unit_8;
+
 /// Points along the body passed to `cucumber.gdshader`.
 const SPINE: usize = 17;
 
@@ -28,6 +30,8 @@ pub fn poses(world: Option<&ReefWorld>) -> VarArray {
     let Some(world) = world else {
         return out;
     };
+    /// Its skin lies this far above the sand (m).
+    const LIFT_M: f32 = 0.0005;
     for c in &world.cucumbers.cucumbers {
         let length = c.length_m();
         let at: Vec<[f32; 2]> = (0..SPINE)
@@ -42,7 +46,7 @@ pub fn poses(world: Option<&ReefWorld>) -> VarArray {
                 .map(|q| world.sand.height_at(q[0], q[1]))
                 .sum::<f32>()
                 / near.len() as f32;
-            let y = mean.max(world.sand.height_at(q[0], q[1]) - 0.0005) + 0.0005;
+            let y = mean.max(world.sand.height_at(q[0], q[1]) - LIFT_M) + LIFT_M;
             spine.push(Vector4::new(q[0], y, q[1], 0.0));
         }
         let mut d = VarDictionary::new();
@@ -65,19 +69,25 @@ pub fn place_pellets(world: Option<&ReefWorld>, mm: &mut Gd<MultiMesh>) {
     let Some(world) = world else {
         return;
     };
+    /// Volume of the sausage in `pellet_mesh`, in radii cubed, and how deep it lies in the sand (radii).
+    const VOLUME: f32 = 8.2;
+    const SUNK: f32 = 0.15;
+    /// Its look goes by its place, to 0.01 mm.
+    const PLACES_PER_M: f32 = 1e5;
     let today = world.sim_days() as f32;
     for (i, p) in pellets.iter().enumerate() {
-        // Volume of the sausage in `pellet_mesh`: about 8.2 r^3
-        let r = (p.volume_m3 / 8.2).cbrt();
-        let h = hash_u32((p.pos[0] * 1e5) as u32 ^ ((p.pos[1] * 1e5) as u32).rotate_left(16));
-        let random = |k: u32| ((h >> k) & 0xff) as f32 / 255.0;
+        let r = (p.volume_m3 / VOLUME).cbrt();
+        let h = hash_u32(
+            (p.pos[0] * PLACES_PER_M) as u32 ^ ((p.pos[1] * PLACES_PER_M) as u32).rotate_left(16),
+        );
+        let random = |k: u32| unit_8(h >> k);
         let up = world.sand.normal_at(p.pos[0], p.pos[1]);
         let up = Vector3::new(up[0], up[1], up[2]);
         let turn = random(0) * std::f32::consts::TAU;
         let along = Vector3::new(turn.cos(), 0.0, turn.sin());
         let along = (along - up * along.dot(up)).normalized();
         let basis = Basis::from_cols(along * r, up * r, along.cross(up) * r);
-        let y = world.sand.height_at(p.pos[0], p.pos[1]) - 0.15 * r;
+        let y = world.sand.height_at(p.pos[0], p.pos[1]) - SUNK * r;
         mm.set_instance_transform(
             i as i32,
             Transform3D::new(basis, Vector3::new(p.pos[0], y, p.pos[1])),

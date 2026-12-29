@@ -9,6 +9,8 @@ use reef_core::{ReefWorld, ShrimpSpecies};
 use reef_procgen::fish_rig::seen_from;
 use reef_procgen::shrimp_rig::{Drive, Rig};
 
+use crate::paint::{own_number, LONGEST_FRAME_S};
+
 pub fn mesh() -> Gd<ArrayMesh> {
     let mut mesh = ArrayMesh::new_gd();
     crate::procvis::add_proc_surface(&mut mesh, &reef_procgen::shrimp::shrimp_mesh(1));
@@ -32,25 +34,32 @@ pub(crate) fn packed(bones: &[[f32; 8]]) -> PackedVector4Array {
 /// fish, hungry ones about twice as much (measured for *Urocaridella*, Becker et al. 2005); the
 /// shares themselves are assumed. Peppermint shrimps do not advertise.
 fn dance_share(s: &Shrimp, light_mult: f32, asked: bool) -> f32 {
+    /// With a client in sight.
+    const IN_SIGHT: f32 = 0.95;
+    /// No dance under this share of the light of noon.
+    const DARK: f32 = 0.1;
+    /// Missing condition at which one is as hungry as can be.
+    const HUNGRY: f32 = 0.25;
     let keen = match s.species {
         ShrimpSpecies::Amboinensis => 0.30,
         ShrimpSpecies::Debelius => 0.08,
         ShrimpSpecies::Wurdemanni => 0.0,
     };
-    if !s.route.is_empty() || s.shell_is_soft() || light_mult < 0.1 {
+    if !s.route.is_empty() || s.shell_is_soft() || light_mult < DARK {
         return 0.0;
     }
     if asked {
-        // A client in sight
-        return 0.95;
+        return IN_SIGHT;
     }
-    let hunger = ((1.0 - s.condition()) / 0.25).clamp(0.0, 1.0);
+    let hunger = ((1.0 - s.condition()) / HUNGRY).clamp(0.0, 1.0);
     keen * (1.0 + hunger)
 }
 
 /// Bouts of some ten seconds that take up `share` of the time.
 fn in_bout(clock: f32, share: f32) -> bool {
-    let wave = 0.5 * ((clock * 0.23).sin() + (clock * 0.143 + 1.0).sin());
+    /// Two waves (rad/s, 27 and 44 s long) that do not repeat together.
+    const WAVES: [f32; 2] = [0.23, 0.143];
+    let wave = 0.5 * ((clock * WAVES[0]).sin() + (clock * WAVES[1] + 1.0).sin());
     // The sum of two such waves is spread nearly evenly between -1 and 1
     share > 0.0 && wave > 1.0 - 2.0 * share
 }
@@ -69,6 +78,8 @@ impl Troupe {
         let Some(w) = world else {
             return out;
         };
+        /// Eggs that fill the space under the tail.
+        const FULL_BROOD: f32 = 1000.0;
         let ground = |p| crate::snaildrape::ground(w, p);
         let light = w
             .config
@@ -104,7 +115,7 @@ impl Troupe {
                     && in_bout(rig.time, dance_share(s, light, asked)),
                 brooding: s.clutch.is_some(),
             };
-            let bones = rig.advance(&drive, &underfoot, dt.clamp(0.0, 0.08));
+            let bones = rig.advance(&drive, &underfoot, dt.clamp(0.0, LONGEST_FRAME_S));
             let mut d = VarDictionary::new();
             d.set("bones", &packed(&bones));
             d.set("species", s.species as i64);
@@ -112,13 +123,10 @@ impl Troupe {
             let eggs = s
                 .clutch
                 .as_ref()
-                .map_or(0.0, |c| (c.eggs as f32 / 1000.0).min(1.0));
+                .map_or(0.0, |c| (c.eggs as f32 / FULL_BROOD).min(1.0));
             d.set("eggs", eggs);
             d.set("ripe", s.clutch.as_ref().map_or(0.0, |c| c.ripe));
-            d.set(
-                "seed",
-                (s.id.wrapping_mul(2_654_435_761) >> 20) as f32 / 4096.0,
-            );
+            d.set("seed", own_number(s.id));
             d.set("state", 0_i64);
             d.set("age", 0.0_f32);
             out.push(&d.to_variant());

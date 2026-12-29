@@ -10,17 +10,29 @@ use reef_core::{common_cycle_s, read_pumps, PumpConfig, PumpSchedule, TankConfig
 
 use crate::{rockdraft, ReefController};
 
+/// Width of an outlet in millimetres for each metre of its radius.
+const MM_WIDE: f32 = 2000.0;
+/// Period (s) that the panel offers for a pump that has none yet; it is on for half of it.
+const PERIOD_S: f32 = 20.0;
+
 pub fn dict(p: &PumpConfig) -> VarDictionary {
     let mut d = VarDictionary::new();
     d.set("name", p.name.as_str());
     d.set("position", Vector3::from_array(p.position));
     d.set("aim", Vector3::from_array(p.normalized_dir()));
     d.set("flow_lph", p.flow_rate_lph);
-    d.set("nozzle_mm", 2000.0 * p.nozzle_radius_m);
+    d.set("nozzle_mm", MM_WIDE * p.nozzle_radius_m);
     d.set("cone_deg", p.cone_half_angle_deg);
     d.set("power_w", p.power_w);
     let (mode, start_s, period_s, on_s, ramp_s, low) = match p.schedule {
-        PumpSchedule::Steady => ("steady", 0.0, 20.0, 10.0, PumpSchedule::RAMP_S, 0.0),
+        PumpSchedule::Steady => (
+            "steady",
+            0.0,
+            PERIOD_S,
+            0.5 * PERIOD_S,
+            PumpSchedule::RAMP_S,
+            0.0,
+        ),
         PumpSchedule::Square {
             start_s,
             period_s,
@@ -66,7 +78,7 @@ fn pump(d: &VarDictionary) -> PumpConfig {
     };
     let (start_s, period_s, low) = (
         number("start_s", 0.0),
-        number("period_s", 20.0),
+        number("period_s", PERIOD_S),
         number("low", 0.0),
     );
     PumpConfig {
@@ -74,7 +86,7 @@ fn pump(d: &VarDictionary) -> PumpConfig {
         position: vector("position", usual.position),
         aim_dir: vector("aim", usual.aim_dir),
         flow_rate_lph: number("flow_lph", usual.flow_rate_lph),
-        nozzle_radius_m: number("nozzle_mm", 2000.0 * usual.nozzle_radius_m) / 2000.0,
+        nozzle_radius_m: number("nozzle_mm", MM_WIDE * usual.nozzle_radius_m) / MM_WIDE,
         cone_half_angle_deg: number("cone_deg", usual.cone_half_angle_deg),
         power_w: number("power_w", usual.power_w),
         pipe: d.get("pipe").is_some_and(|v| v.to()),
@@ -169,9 +181,12 @@ impl ReefController {
     /// turns), `cycle_s` after which all do the same again (0 if steady) and `fault` (empty if none).
     #[func]
     fn judge_pumps(&self, pumps: VarArray) -> VarDictionary {
+        const LITERS_PER_M3: f32 = 1000.0;
+        /// A pump needs this much room around its place (m).
+        const ROOM_M: f32 = 0.01;
         let tank = self.tank_with(&pumps);
         let size = &tank.dimensions;
-        let liters = 1000.0 * size.length_x * size.depth_z * size.height_y;
+        let liters = LITERS_PER_M3 * size.length_x * size.depth_z * size.height_y;
         let flow = tank.total_flow_lph();
         let mut d = VarDictionary::new();
         d.set("flow_lph", flow);
@@ -182,7 +197,7 @@ impl ReefController {
             let field = &w.baked.field;
             tank.pumps
                 .iter()
-                .position(|p| field.eval_rock_sdf(p.position) < 0.01)
+                .position(|p| field.eval_rock_sdf(p.position) < ROOM_M)
         });
         let fault = match in_rock {
             Some(i) => format!("Pump {} is in the rock", i + 1),

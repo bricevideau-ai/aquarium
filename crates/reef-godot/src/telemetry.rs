@@ -133,8 +133,8 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
             let k = s as usize;
             let fed = match e.snail_condition[k] {
                 _ if n == 0 => "none left",
-                c if c < 0.7 => "starving",
-                c if c < 0.9 => "hungry",
+                c if c < STARVING => "starving",
+                c if c < HUNGRY => "hungry",
                 _ => "well fed",
             };
             let (born, died) = (e.snails_born[k], e.snails_died[k]);
@@ -214,7 +214,7 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     );
     let s = format!(
         "Day {:.1} (Clock {:05.2}h) | T: {:.2} C | O2: {:.2} mg/L | pH: {:.2} | Alk: {:.2} dKH | Ca: {:.0} mg/L\nTAN: {:.3} | NO2: {:.3} | NO3: {:.2} | PO4: {:.3} | Si: {:.1} uM\nPlenum O2: {:.2} mg/L | Plenum pH: {:.2} | Sand H2S: {:.3} | Bioturb: {:.2}e-9{}\nCCA Rock: {:.1}% (Pink {:.1}% | Purple {:.1}% | Burg {:.1}%) | Back Glass: {:.1}%\nFeed: {:.2} g/d | Det: {:.2} g/m2 | Diat: {:.1}% Turf: {:.1}% Hair: {:.1} g/m2 Cyano: {:.1}% | Pods: {:.2} | Snails: {}{}{}{}{}{}{}{}{}{}{}",
-        t.sim_time_s / 86_400.0,
+        t.sim_time_s / SECONDS_PER_DAY as f64,
         t.hour_of_day,
         t.mean_water_temp_c,
         c.o2_mg_l,
@@ -257,6 +257,11 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     );
     GString::from(&s)
 }
+use reef_kernels::units::SECONDS_PER_DAY;
+
+/// Mean condition of a kind of snail (1 = well fed) under which the panel calls them starving, or hungry.
+const STARVING: f32 = 0.7;
+const HUNGRY: f32 = 0.9;
 
 pub(crate) fn format_summary(world: &ReefWorld) -> String {
     let flow_lph = world.config.total_flow_lph();

@@ -191,7 +191,10 @@ impl ReefController {
         let (t, lamp) = (&world.config.dimensions, &world.config.light);
         d.set("size", Vector3::new(t.length_x, t.height_y, t.depth_z));
         d.set("water_y", t.water_surface_y);
-        procvis::SEEN_FROM_AFAR.store(t.length_x > 0.9, std::sync::atomic::Ordering::Relaxed);
+        procvis::SEEN_FROM_AFAR.store(
+            t.length_x > procvis::WIDE_TANK_M,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let [x, z] = lamp.center_xz;
         d.set("lamp_center", Vector3::new(x, lamp.mount_y_m, z));
         let [wide, deep] = lamp.panel_size_xz;
@@ -446,7 +449,7 @@ impl ReefController {
     #[func]
     fn get_tank_clock(&self) -> Vector2 {
         match self.sim.view.as_ref() {
-            Some(world) => Vector2::new((world.sim_time_s / 86_400.0) as f32, world.hour_of_day()),
+            Some(world) => Vector2::new((world.sim_days()) as f32, world.hour_of_day()),
             None => Vector2::ZERO,
         }
     }

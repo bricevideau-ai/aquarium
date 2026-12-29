@@ -117,8 +117,8 @@ const STORE_G_PER_MOL_C: f32 = 30.0;
 
 /// Dry mass of a branch of length `L` cm: `0.035 L (1 + L/20)`, i.e. the source's 0.23 g fresh/cm
 /// (15% dry) for short shoots, bushier as side branches fill in.
-const BRANCH_G_PER_CM: f32 = 0.035;
-const BUSHY_LEN_CM: f32 = 20.0;
+pub const BRANCH_G_PER_CM: f32 = 0.035;
+pub const BUSHY_LEN_CM: f32 = 20.0;
 pub const MAX_BRANCHES: usize = 12;
 /// A branch no longer lengthens beyond this (m); it only gets bushier.
 const MAX_BRANCH_M: f32 = 0.60;

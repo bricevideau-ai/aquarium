@@ -18,6 +18,7 @@ use reef_kernels::PatchMaterial;
 use reef_procgen::arrange::{rock_mesh, Arrangement, Fault};
 use reef_procgen::{AquascapeField, JaubertBedConfig, RockArchetype, RockPiece};
 
+use crate::paint::{FINE_ROCK, MATERIALS};
 use crate::ReefController;
 
 /// Layout of a new tank that is one live rock.
@@ -191,10 +192,14 @@ impl ReefController {
     /// on it.
     #[func]
     fn draft_pour(&mut self, depth_cm: f32, grain_mm: f32) {
+        /// What one may pour.
+        const DEPTH_CM: [f32; 2] = [2.0, 15.0];
+        const GRAIN_MM: [f32; 2] = [0.2, 6.0];
+        const M_PER_CM: f32 = 0.01;
         self.draft.step(|a| {
             let bed = JaubertBedConfig {
-                sand_mean_depth_m: depth_cm.clamp(2.0, 15.0) * 0.01,
-                grain_diameter_mm: grain_mm.clamp(0.2, 6.0),
+                sand_mean_depth_m: depth_cm.clamp(DEPTH_CM[0], DEPTH_CM[1]) * M_PER_CM,
+                grain_diameter_mm: grain_mm.clamp(GRAIN_MM[0], GRAIN_MM[1]),
                 ..a.bed().1.clone()
             };
             a.lay_bed(true, bed);
@@ -309,12 +314,14 @@ impl ReefController {
             PackedColorArray::from(grown.as_slice()).to_variant(),
         );
         // Rock whose relief is in its mesh; well lit and healthy
-        let uv = vec![Vector2::new(0.6 / 5.0, 0.0); n];
+        let uv = vec![Vector2::new(FINE_ROCK / MATERIALS, 0.0); n];
         set(
             ArrayType::TEX_UV,
             PackedVector2Array::from(uv.as_slice()).to_variant(),
         );
-        let uv2 = vec![Vector2::new(0.6, 1.0); n];
+        /// Light as a share of full.
+        const WELL_LIT: f32 = 0.6;
+        let uv2 = vec![Vector2::new(WELL_LIT, 1.0); n];
         set(
             ArrayType::TEX_UV2,
             PackedVector2Array::from(uv2.as_slice()).to_variant(),

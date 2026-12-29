@@ -7,6 +7,7 @@ use reef_core::ReefWorld;
 use reef_kernels::PatchMaterial;
 use reef_procgen::proc_mesh::ProcMesh;
 
+use crate::paint::{mixed, SPREAD};
 use crate::{procvis, ReefController};
 
 /// Tufts per square metre where the stand is closed, and the most drawn in a tank.
@@ -22,31 +23,36 @@ const JOINTS: usize = 5;
 /// Height (m) of a stand of `g` dry grams per square metre: 1 cm at 2, 3 cm at 13 and 8 cm at 55, guessed
 /// from photographs of a real bloom.
 fn height_m(g: f32) -> f32 {
-    0.0052 * g.max(0.0).powf(0.68)
+    const AT_1_G_M: f32 = 0.0052;
+    const TALLER: f32 = 0.68;
+    AT_1_G_M * g.max(0.0).powf(TALLER)
 }
 
 /// A stand is not a lawn: thick clumps of a few centimetres with thin places between them. How much
 /// grows at `p` against the mean, 0.2 to 1.8.
 fn tufty(p: Vector3) -> f32 {
+    // Three waves a few centimetres long (rad/m), across each other
     let wave = |a: f32, b: f32, c: f32| (p.x * a + p.y * b + p.z * c).sin();
     let sum = wave(130.0, 40.0, 57.0) + wave(-71.0, 90.0, 149.0) + wave(211.0, 160.0, -97.0);
     (1.0 + 0.45 * sum).clamp(0.2, 1.8)
 }
 
+/// The next number in `0..1` from `state` (xorshift, Marsaglia 2003), by its upper 24 bits.
 fn random(state: &mut u32) -> f32 {
     *state ^= *state << 13;
     *state ^= *state >> 17;
     *state ^= *state << 5;
-    (*state >> 8) as f32 / 16_777_216.0
+    (*state >> 8) as f32 / (1 << 24) as f32
 }
 
-/// One tuft of height 1 around the origin: strips that lean apart. UV = (across 0..1, along 0..1),
+/// One tuft of height 1 (drawn by eye) around the origin: strips that lean apart. UV = (across 0..1, along 0..1),
 /// UV2.x = a random number per strip.
 fn tuft() -> ProcMesh {
     let mut m = ProcMesh::default();
     let mut rng = 0x7a31_55c1;
     for _ in 0..STRIPS {
         let turn = random(&mut rng) * std::f32::consts::TAU;
+        // Where it stands, how far it leans out, and its height
         let foot = 0.3 * random(&mut rng).sqrt();
         let (fx, fz) = (foot * turn.cos(), foot * turn.sin());
         let lean = 0.05 + 0.55 * random(&mut rng);
@@ -154,14 +160,16 @@ fn grounds(world: &ReefWorld, rock: Option<&procvis::VisualRock>, back: bool) ->
 
 /// Changes when the tufts should be drawn again.
 fn revision(world: &ReefWorld) -> i64 {
+    /// Steps for each factor e in mass: 5% each. The thinnest that shows has a positive number.
+    const STEPS_PER_E: f32 = 20.0;
+    const ABOVE_BARE: i64 = 100;
     world.ecology.hair_g_m2.iter().fold(0_i64, |h, &g| {
-        // 5% steps in mass
         let step = if g < BARE_G_M2 {
             0
         } else {
-            (g.ln() * 20.0).round() as i64 + 100
+            (g.ln() * STEPS_PER_E).round() as i64 + ABOVE_BARE
         };
-        h.wrapping_mul(1_000_003).wrapping_add(step)
+        mixed(h, step)
     })
 }
 
@@ -194,9 +202,23 @@ impl ReefController {
             .sum();
         let thinned = (MOST_TUFTS / (TUFTS_PER_M2 * covered).max(1.0)).min(1.0);
 
+        /// A constant of MurmurHash2, so that the first triangle does not start at 1.
+        const START: u32 = 0x5bd1_e995;
+        /// How much they turn up to the light, and each its own way, against the ground they stand on.
+        const UPWARDS: f32 = 0.4;
+        const ASTRAY: f32 = 0.4;
+        /// Height of a tuft against the stand: least, and how much more at most.
+        const VARIES: [f32; 2] = [0.6, 0.8];
+        /// Least width of a tuft (m), and how much wider it is at most in a thinned stand.
+        const NARROWEST_M: f32 = 0.008;
+        const WIDENED: f32 = 1.8;
+        /// Rooted this deep (m).
+        const ROOTED_M: f32 = 0.0006;
+        /// Mass (g/m^2) that is drawn as a full green.
+        const GREENEST_G_M2: f32 = 40.0;
         let mut tufts: Vec<(Transform3D, Color)> = Vec::new();
         for (k, s) in ground.iter().enumerate() {
-            let mut rng = (k as u32).wrapping_mul(0x9e37_79b9) ^ 0x5bd1_e995 | 1;
+            let mut rng = (k as u32).wrapping_mul(SPREAD) ^ START | 1;
             random(&mut rng);
             let mut left = area(s) * TUFTS_PER_M2;
             while left > 0.0 {
@@ -218,20 +240,20 @@ impl ReefController {
                 let normal = (s.n[0] * w[0] + s.n[1] * w[1] + s.n[2] * w[2]).normalized_or_zero();
                 // They stand off the surface and turn up to the light
                 let way = Vector3::new(yaw - 0.5, 0.0, b - 0.5);
-                let up = (normal + Vector3::UP * 0.4 + way * 0.4).normalized_or_zero();
+                let up = (normal + Vector3::UP * UPWARDS + way * ASTRAY).normalized_or_zero();
                 if up == Vector3::ZERO {
                     continue;
                 }
                 let side = up
                     .cross(Vector3::new(yaw - 0.5, 0.31, id - 0.5))
                     .normalized_or_zero();
-                let tall = height_m(g * tufty(at)) * (0.6 + 0.8 * id);
+                let tall = height_m(g * tufty(at)) * (VARIES[0] + VARIES[1] * id);
                 // Tufts of a thinned stand are wider, so it stays closed
-                let wide = tall.max(0.008) * thinned.sqrt().recip().min(1.8);
+                let wide = tall.max(NARROWEST_M) * thinned.sqrt().recip().min(WIDENED);
                 let basis = Basis::from_cols(side * wide, up * tall, side.cross(up) * wide);
                 tufts.push((
-                    Transform3D::new(basis, at - normal * 0.0006),
-                    Color::from_rgba(id, (g / 40.0).min(1.0), tall, wide),
+                    Transform3D::new(basis, at - normal * ROOTED_M),
+                    Color::from_rgba(id, (g / GREENEST_G_M2).min(1.0), tall, wide),
                 ));
             }
         }
