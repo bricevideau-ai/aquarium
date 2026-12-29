@@ -9,6 +9,7 @@ use reef_core::{ReefWorld, SnailSpecies};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
 
+use crate::paint::unit_8;
 use crate::{procvis, ReefController};
 #[godot_api(secondary)]
 impl ReefController {
@@ -163,9 +164,11 @@ impl ReefController {
         let Some(w) = &self.sim.view else {
             return PackedInt32Array::new();
         };
+        /// Steps in width, for each cube root of a gram.
+        const STEPS: f32 = 40.0;
         let pieces = w.ecology.life.morsels.iter();
         pieces
-            .flat_map(|m| [m.patch as i32, (40.0 * m.grams.cbrt()) as i32])
+            .flat_map(|m| [m.patch as i32, (STEPS * m.grams.cbrt()) as i32])
             .collect()
     }
 
@@ -187,12 +190,28 @@ impl ReefController {
     }
 }
 
+/// How far (m) the foot of a snail of usual size is drawn above rock and sand, whose drawn knobs and pebbles stand
+/// out from the ground of the simulation (by eye).
+fn rough_m(species: SnailSpecies) -> f32 {
+    match species {
+        SnailSpecies::Trochus => 0.0022,
+        SnailSpecies::Cerith => 0.0036,
+        SnailSpecies::Stomatella => 0.0014,
+        SnailSpecies::Columbella => 0.0014,
+        SnailSpecies::Nassarius => 0.0030,
+        SnailSpecies::HermitCrab => 0.0010,
+        SnailSpecies::Collonista => 0.0006,
+    }
+}
+
 impl ReefController {
     pub(crate) fn populate_snail_multimesh(
         &mut self,
         mm: &mut Gd<MultiMesh>,
         species: SnailSpecies,
     ) {
+        /// Two odd numbers that scramble the number of the animal.
+        const SCRAMBLE: [u32; 2] = [0x2c1b_3c6d, 0x51ed_270b];
         let Some(world) = self.sim.view.as_ref() else {
             mm.set_instance_count(0);
             return;
@@ -212,17 +231,7 @@ impl ReefController {
                 Vector3::new(up[0] * sc, up[1] * sc, up[2] * sc),
                 Vector3::new(fwd_orth[0] * sc, fwd_orth[1] * sc, fwd_orth[2] * sc),
             );
-            // Lift slightly above rock bulb displacement / 3D sand pebbles so snails sit cleanly on top
-            let lift = match species {
-                SnailSpecies::Trochus => 0.0022,
-                SnailSpecies::Cerith => 0.0036,
-                SnailSpecies::Stomatella => 0.0014,
-                SnailSpecies::Columbella => 0.0014,
-                SnailSpecies::Nassarius => 0.0030,
-                SnailSpecies::HermitCrab => 0.0010,
-                SnailSpecies::Collonista => 0.0006,
-            };
-            let lift = crate::snaildrape::lift(world, foot, lift * sc.min(1.0));
+            let lift = crate::snaildrape::lift(world, foot, rough_m(species) * sc.min(1.0));
             let origin = Vector3::new(
                 foot[0] + up[0] * lift,
                 foot[1] + up[1] * lift,
@@ -230,10 +239,10 @@ impl ReefController {
             );
             mm.set_instance_transform(i as i32, Transform3D::new(basis, origin));
             // Per-individual look: pigment variant, colour jitter, algal fouling of the shell
-            let h = hash_u32(s.id.wrapping_mul(0x2c1b_3c6d) ^ 0x51ed_270b);
+            let h = hash_u32(s.id.wrapping_mul(SCRAMBLE[0]) ^ SCRAMBLE[1]);
             let variant = (h % procvis::SHELL_VARIANTS as u32) as f32;
-            let jitter = ((h >> 8) & 0xff) as f32 / 255.0;
-            let fouling = ((h >> 16) & 0xff) as f32 / 255.0;
+            let jitter = unit_8(h >> 8);
+            let fouling = unit_8(h >> 16);
             mm.set_instance_custom_data(
                 i as i32,
                 Color::from_rgba(variant, jitter, fouling, s.health),

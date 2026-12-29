@@ -5,6 +5,7 @@ use godot::classes::mesh::{ArrayCustomFormat, ArrayFormat, ArrayType, PrimitiveT
 use godot::classes::ArrayMesh;
 use godot::prelude::*;
 
+use crate::paint::{to_byte, DEPTH_UV_M, FINES_FULL, MATERIALS};
 use reef_core::sandbed::{SandSurface, WALL_BIN_M};
 use reef_core::ReefWorld;
 use reef_kernels::{idx_2d, PatchMaterial};
@@ -18,6 +19,12 @@ pub struct PatchChannels<'a> {
     pub eco: &'a [[f32; 4]],
 }
 
+/// Size of a bin of sand patches, and how many of them away a patch still counts.
+const BIN_M: f32 = 0.01;
+const BINS_AWAY: isize = 3;
+/// Keeps the weight of a patch right at the place finite (m^2): the square of 5 mm.
+const NEAR_M2: f32 = 2.5e-5;
+
 /// Sand patches binned on a `1 cm` grid for smooth lookups.
 struct PatchBins {
     nx: usize,
@@ -29,7 +36,7 @@ struct PatchBins {
 impl PatchBins {
     fn new(world: &ReefWorld) -> Self {
         let tank = world.config.dimensions;
-        let h = 0.01;
+        let h = BIN_M;
         let nx = (tank.length_x / h).ceil() as usize;
         let nz = (tank.depth_z / h).ceil() as usize;
         let mut bins = vec![Vec::new(); nx * nz];
@@ -51,7 +58,7 @@ impl PatchBins {
         let p = &world.baked.patches;
         let bx = (x / self.h) as isize;
         let bz = (z / self.h) as isize;
-        for r in 1..4isize {
+        for r in 1..=BINS_AWAY {
             for dz in -r..=r {
                 for dx in -r..=r {
                     let (ix, iz) = (bx + dx, bz + dz);
@@ -62,7 +69,7 @@ impl PatchBins {
                         let pi = pi as usize;
                         let d2 = (p.pos_x[pi] - x).powi(2) + (p.pos_z[pi] - z).powi(2);
                         if d2 < (r as f32 * self.h).powi(2) {
-                            out.push((pi, 1.0 / (d2 + 2.5e-5)));
+                            out.push((pi, 1.0 / (d2 + NEAR_M2)));
                         }
                     }
                 }
@@ -109,10 +116,8 @@ fn node_value(s: &SandSurface, f: &[f32], i: usize, k: usize) -> f32 {
     sum / n
 }
 
-/// Add the sand top surface (indexed triangles on the heightfield nodes) to `mesh`, with the
-/// same shader channels as the rest of the reef surface. `CUSTOM1` is
-/// `(1, fines, fresh, 1)`: the surface fines fraction (x4, saturating) and how freshly the
-/// grains were turned over.
+/// The height in the bed goes into `UV.y` in shares of this (m).
+const HEIGHT_UV_M: f32 = 0.12;
 /// How far the sand top mesh dips at the glass, below the top of the cutaway (m).
 const GLASS_RIM_DROP_M: f32 = 0.003;
 /// How far inside the glass the textured cutaway is drawn: behind the real pebbles packed
@@ -130,14 +135,23 @@ fn cutaway_inset(data_cutaway: bool) -> f32 {
     }
 }
 
+/// Add the sand top surface (indexed triangles on the heightfield nodes) to `mesh`, with the
+/// same shader channels as the rest of the reef surface. `CUSTOM1` is
+/// `(1, fines, fresh, 1)`: the surface fines fraction (x4, saturating) and how freshly the
+/// grains were turned over.
 pub fn add_sand_top_surface(
     mesh: &mut Gd<ArrayMesh>,
     world: &ReefWorld,
     ch: &PatchChannels,
     data_cutaway: bool,
 ) {
-    // The sand top mesh ends just behind the cutaway
-    let rim_inset = cutaway_inset(data_cutaway) + 0.0005;
+    /// The sand top mesh ends this far behind the cutaway (m).
+    const BEHIND_M: f32 = 0.0005;
+    /// Light where no sand patch is near.
+    const UNKNOWN_LIGHT: f32 = 0.3;
+    /// The shader sees four times the share of fines.
+    const FINES_X: f32 = 4.0;
+    let rim_inset = cutaway_inset(data_cutaway) + BEHIND_M;
     let s = &world.sand;
     let (nnx, nnz) = (s.nx + 1, s.nz + 1);
     let bins = PatchBins::new(world);
@@ -149,7 +163,7 @@ pub fn add_sand_top_surface(
     let mut custom0 = PackedByteArray::new();
     let mut custom1 = PackedByteArray::new();
     let mut w = Vec::new();
-    let mat_norm = (PatchMaterial::SandTop as u8) as f32 / 5.0;
+    let mat_norm = (PatchMaterial::SandTop as u8) as f32 / MATERIALS;
     let mut hn = vec![0.0f32; nnx * nnz];
     for k in 0..nnz {
         for i in 0..nnx {
@@ -161,7 +175,6 @@ pub fn add_sand_top_surface(
             }
         }
     }
-    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let tank = world.config.dimensions;
     for k in 0..nnz {
         for i in 0..nnx {
@@ -204,18 +217,18 @@ pub fn add_sand_top_surface(
                 par *= inv;
                 hl *= inv;
             } else {
-                par = 0.3;
+                par = UNKNOWN_LIGHT;
                 hl = 1.0;
             }
             colors.push(Color::from_rgb(col[0], col[1], col[2]));
             uvs.push(Vector2::new(mat_norm, cca));
             uv2s.push(Vector2::new(par, hl));
             for c in eco {
-                custom0.push(to_u8(c));
+                custom0.push(to_byte(c));
             }
             let fines = node_value(s, &s.fines_active, i, k);
             let fresh = node_value(s, &s.fresh, i, k);
-            for b in [255u8, to_u8(fines * 4.0), to_u8(fresh), 255] {
+            for b in [255u8, to_byte(fines * FINES_X), to_byte(fresh), 255] {
                 custom1.push(b);
             }
         }
@@ -374,7 +387,7 @@ pub fn push_wall_strata(
                 let age_n = 1.0 - (-age[b] / AGE_SCALE_S).exp();
                 let f = fines[b];
                 let cc = match bed_mode {
-                    6 => crate::paint::colormap_viridis((f / 0.08).clamp(0.0, 1.0)),
+                    6 => crate::paint::colormap_viridis((f / FINES_FULL).clamp(0.0, 1.0)),
                     7 => crate::paint::colormap_viridis(age_n),
                     _ => chem_color(wx, ym, wz),
                 };
@@ -390,8 +403,8 @@ pub fn push_wall_strata(
                     verts.push(p);
                     norms.push(n);
                     colors.push(col);
-                    uvs.push(Vector2::new(0.0, (ym - s.base_y) / 0.12));
-                    uv2s.push(Vector2::new(depth.max(0.0) / 0.1, f));
+                    uvs.push(Vector2::new(0.0, (ym - s.base_y) / HEIGHT_UV_M));
+                    uv2s.push(Vector2::new(depth.max(0.0) / DEPTH_UV_M, f));
                 }
             }
         }

@@ -7,7 +7,7 @@ use reef_core::ReefWorld;
 use reef_kernels::sdf_math::hash_u32;
 use reef_procgen::proc_mesh::smoothstep;
 
-use crate::paint::{cross3, normalize3};
+use crate::paint::{cross3, normalize3, to_byte, unit_8};
 
 /// Pixel of the trail image (m), and how long the glass takes to grow over again (days).
 const PIXEL_M: f32 = 0.002;
@@ -24,6 +24,20 @@ pub fn place(world: Option<&ReefWorld>, mm: &mut Gd<MultiMesh>) {
         mm.set_instance_count(0);
         return;
     };
+    /// Its feet hold it this far off the rock's knobs (m).
+    const LIFT_M: f32 = 0.001;
+    /// White, orange-tipped and orange animals occur side by side: how orange each fourth of them is.
+    const ORANGE: [f32; 4] = [0.45, 0.0, 0.95, 0.25];
+    /// Length of the spines, in shares of that in the mesh: of one up to 2 cm wide, how much shorter those of a
+    /// grown one are, and over what growth (m).
+    const YOUNG_SPINES: f32 = 1.25;
+    const SHORTER: f32 = 0.3;
+    const YOUNG_M: f32 = 0.02;
+    const GROWS_M: f32 = 0.05;
+    /// How far the feet search about: in the dark, and how much less by day.
+    const FEET: [f32; 2] = [1.5, 0.5];
+    /// Scramble the number of the animal (constants of MurmurHash2 and SHA-256).
+    const SCRAMBLE: [u32; 2] = [0x5bd1_e995, 0x3c6e_f372];
     let urchins = &world.urchins.urchins;
     if mm.get_instance_count() != urchins.len() as i32 {
         mm.set_instance_count(urchins.len() as i32);
@@ -39,24 +53,20 @@ pub fn place(world: Option<&ReefWorld>, mm: &mut Gd<MultiMesh>) {
         let fwd = cross3(right, up);
         let d = u.diameter_m;
         let axis = |a: [f32; 3]| Vector3::new(a[0] * d, a[1] * d, a[2] * d);
-        // Its feet hold it a little off the rock's knobs
-        let lift = 0.001;
         let at = Vector3::new(
-            u.pos[0] + lift * up[0],
-            u.pos[1] + lift * up[1],
-            u.pos[2] + lift * up[2],
+            u.pos[0] + LIFT_M * up[0],
+            u.pos[1] + LIFT_M * up[1],
+            u.pos[2] + LIFT_M * up[2],
         );
         let basis = Basis::from_cols(axis(right), axis(up), axis(fwd));
         mm.set_instance_transform(i as i32, Transform3D::new(basis, at));
-        let h = hash_u32(u.id.wrapping_mul(0x5bd1_e995) ^ 0x3c6e_f372);
-        // White, orange-tipped and orange animals occur side by side
-        let orange = [0.45, 0.0, 0.95, 0.25][(h % 4) as usize];
-        // Young ones have longer spines for their size; the feet search about in the dark
-        let spines = 1.25 - 0.3 * ((d - 0.02) / 0.05).clamp(0.0, 1.0);
-        let random = ((h >> 8) & 0xff) as f32 / 255.0;
+        let h = hash_u32(u.id.wrapping_mul(SCRAMBLE[0]) ^ SCRAMBLE[1]);
+        let orange = ORANGE[h as usize % ORANGE.len()];
+        let spines = YOUNG_SPINES - SHORTER * ((d - YOUNG_M) / GROWS_M).clamp(0.0, 1.0);
+        let random = unit_8(h >> 8);
         mm.set_instance_custom_data(
             i as i32,
-            Color::from_rgba(orange, random, spines, 1.5 - 0.5 * day),
+            Color::from_rgba(orange, random, spines, FEET[0] - FEET[1] * day),
         );
     }
 }
@@ -70,13 +80,18 @@ pub struct TrailMask {
 
 impl TrailMask {
     pub fn new(world: &ReefWorld) -> Option<Self> {
+        /// What is this near to the back glass is on it; two spots of one trail are not further apart, and between
+        /// them the other urchins have made fewer than so many (m, m, count).
+        const GLASS_M: f32 = 0.006;
+        const NEXT_DOOR_M: f32 = 0.03;
+        const LOOK_BACK: usize = 8;
         let tank = &world.baked.field.tank;
         let nx = (tank.length_x / PIXEL_M).round() as usize;
         let ny = (tank.water_surface_y / PIXEL_M).round() as usize;
         let today = world.sim_days() as f32;
         let mut bare = vec![0.0_f32; nx * ny];
         let mut any = false;
-        let on_glass = |z: f32| z < 0.006;
+        let on_glass = |z: f32| z < GLASS_M;
         let trail = &world.urchins.trail;
         for (k, t) in trail.iter().enumerate() {
             let fresh = 1.0 - (today - t.day) / REGROWN_DAYS;
@@ -88,10 +103,10 @@ impl TrailMask {
             let from = trail[..k]
                 .iter()
                 .rev()
-                .take(8)
+                .take(LOOK_BACK)
                 .find(|f| {
                     let d2: f32 = (0..3).map(|a| (f.pos[a] - t.pos[a]).powi(2)).sum();
-                    on_glass(f.pos[2]) && d2.sqrt() < 0.03
+                    on_glass(f.pos[2]) && d2.sqrt() < NEXT_DOOR_M
                 })
                 .unwrap_or(t);
             let (a, b, r) = (from.pos, t.pos, t.radius_m);
@@ -121,14 +136,17 @@ impl TrailMask {
 
     /// Share of the 2 cm patch of glass around `(x, y)` that is drawn bare (as `reef_surface`).
     pub fn share(&self, x: f32, y: f32) -> f32 {
+        const HALF_M: f32 = 0.01;
+        /// From not bare to bare, the same numbers as in the shader.
+        const EDGE: [f32; 2] = [0.05, 0.55];
         let range = |c: f32, n: usize| {
-            let lo = ((c - 0.01) / PIXEL_M).round().max(0.0) as usize;
-            lo..(((c + 0.01) / PIXEL_M).round().max(0.0) as usize).min(n)
+            let lo = ((c - HALF_M) / PIXEL_M).round().max(0.0) as usize;
+            lo..(((c + HALF_M) / PIXEL_M).round().max(0.0) as usize).min(n)
         };
         let (mut sum, mut count) = (0.0, 0.0);
         for iy in range(y, self.ny) {
             for ix in range(x, self.nx) {
-                sum += smoothstep(0.05, 0.55, self.bare[iy * self.nx + ix]);
+                sum += smoothstep(EDGE[0], EDGE[1], self.bare[iy * self.nx + ix]);
                 count += 1.0;
             }
         }
@@ -138,7 +156,7 @@ impl TrailMask {
 
 pub fn trail_image(world: &ReefWorld) -> Option<Gd<Image>> {
     let m = TrailMask::new(world)?;
-    let bytes: Vec<u8> = m.bare.iter().map(|v| (v * 255.0).round() as u8).collect();
+    let bytes: Vec<u8> = m.bare.iter().map(|v| to_byte(*v)).collect();
     Image::create_from_data(
         m.nx as i32,
         m.ny as i32,

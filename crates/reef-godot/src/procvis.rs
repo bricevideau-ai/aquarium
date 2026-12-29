@@ -10,15 +10,18 @@ use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{ArrayMesh, Image, ImageTexture, ImporterMesh};
 use godot::prelude::*;
 
-use reef_kernels::sdf_math::hash_u32;
-use reef_procgen::proc_mesh::{add, cross, normalize, scale3, sub, ProcMesh};
+use reef_procgen::proc_mesh::{add, cross, normalize, not_along, scale3, sub, ProcMesh};
 use reef_procgen::shell::shell_albedo_atlas;
 use reef_procgen::snail::{SnailModel, SNAILS};
 use reef_procgen::visual_rock::VisualRockOptions;
 
+use crate::paint::numbered;
+
 /// Whether the tank on screen is so wide that one looks at it from two metres or more: its meshes then
 /// get coarser versions for the distance. The usual tank keeps every triangle.
 pub static SEEN_FROM_AFAR: AtomicBool = AtomicBool::new(false);
+/// Length of a tank from which on it is (m).
+pub const WIDE_TANK_M: f32 = 0.9;
 /// Meshes up to this size are left as they are.
 const FEW_TRIANGLES: usize = 2500;
 
@@ -35,6 +38,7 @@ pub fn snail_model(species: i32) -> &'static SnailModel {
 }
 
 fn shell_atlas(species: i32) -> &'static Vec<u8> {
+    const SEED: u32 = 0x5eed_0000;
     static ATLASES: [OnceLock<Vec<u8>>; SNAILS.len()] = [const { OnceLock::new() }; SNAILS.len()];
     ATLASES[species.clamp(0, SNAILS.len() as i32 - 1) as usize].get_or_init(|| {
         let m = snail_model(species);
@@ -43,7 +47,7 @@ fn shell_atlas(species: i32) -> &'static Vec<u8> {
             SHELL_TEX_W,
             SHELL_TEX_H,
             SHELL_VARIANTS,
-            0x5eed_0000 + species as u32,
+            SEED + species as u32,
         )
     })
 }
@@ -60,10 +64,13 @@ pub fn add_still_surface(mesh: &mut Gd<ArrayMesh>, pm: &ProcMesh) {
     if !SEEN_FROM_AFAR.load(Relaxed) || pm.indices.len() <= 3 * FEW_TRIANGLES {
         return add_proc_surface(mesh, pm);
     }
+    /// Corners flatter than the first are merged, sharper than the second keep both normals (degrees).
+    const MERGED_DEG: f32 = 60.0;
+    const SPLIT_DEG: f32 = 25.0;
     // With coarser index lists for Godot to choose from by the size on screen
     let mut detailed = ImporterMesh::new_gd();
     detailed.add_surface(PrimitiveType::TRIANGLES, &surface_arrays(pm));
-    detailed.generate_lods(60.0, 25.0, &VarArray::new());
+    detailed.generate_lods(MERGED_DEG, SPLIT_DEG, &VarArray::new());
     detailed.get_mesh_ex().base_mesh(&*mesh).done();
 }
 
@@ -130,15 +137,27 @@ pub fn snail_array_mesh(species: i32) -> Gd<ArrayMesh> {
 pub fn nori_mesh() -> Gd<ArrayMesh> {
     const N: [usize; 2] = [14, 20];
     const SIZE: [f32; 2] = [0.035, 0.05];
+    // How far it hangs from the glass (m): at the clip, how much more at the lower end, and the height of its waves
+    // there, with their number across the sheet (rad)
+    const HELD_M: f32 = 0.004;
+    const CURLS_M: f32 = 0.006;
+    const WAVE_M: f32 = 0.0015;
+    const WAVES: f32 = 9.0;
+    // Slopes of the same: 2 CURLS_M and WAVE_M WAVES
+    const CURL_SLOPE_M: f32 = 0.012;
+    const WAVE_SLOPE_M: f32 = 0.0135;
+    // Half the size of the clip, and its middle (m)
+    const CLIP_M: [f32; 3] = [0.0060, 0.005, 0.011];
+    const CLIP_AT_M: [f32; 3] = [-0.0060, 0.5 * SIZE[1] - 0.001, 0.0];
     let mut pm = ProcMesh::default();
     let w = N[0] + 1;
     for i in 0..w * (N[1] + 1) {
         let uv = [(i % w) as f32 / N[0] as f32, (i / w) as f32 / N[1] as f32];
         // Held at the top, it curls away from the glass further down
         let (across, down) = (uv[0] - 0.5, uv[1]);
-        let out = 0.004 + 0.006 * down * down + 0.0015 * down * (9.0 * across).sin();
-        let slope = (0.012 * down + 0.0015 * (9.0 * across).sin()) / SIZE[1];
-        let lean = 0.0135 * down * (9.0 * across).cos() / SIZE[0];
+        let out = HELD_M + CURLS_M * down * down + WAVE_M * down * (WAVES * across).sin();
+        let slope = (CURL_SLOPE_M * down + WAVE_M * (WAVES * across).sin()) / SIZE[1];
+        let lean = WAVE_SLOPE_M * down * (WAVES * across).cos() / SIZE[0];
         let normal = Vector3::new(-1.0, slope, -lean).normalized();
         pm.positions
             .push([-out, (0.5 - down) * SIZE[1], across * SIZE[0]]);
@@ -152,17 +171,15 @@ pub fn nori_mesh() -> Gd<ArrayMesh> {
         }
     }
     // The clip: a flat block that pinches the upper rim against the glass
-    let half = [0.0060, 0.005, 0.011];
-    let middle = [-0.0060, 0.5 * SIZE[1] - 0.001, 0.0];
     for axis in 0..3 {
         let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
         for side in [-1.0_f32, 1.0] {
             let first = pm.positions.len() as u32;
             for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                let mut at = middle;
-                at[axis] += side * half[axis];
-                at[u] += a * half[u];
-                at[v] += b * half[v];
+                let mut at = CLIP_AT_M;
+                at[axis] += side * CLIP_M[axis];
+                at[u] += a * CLIP_M[u];
+                at[v] += b * CLIP_M[v];
                 let mut normal = [0.0; 3];
                 normal[axis] = side;
                 pm.positions.push(at);
@@ -200,6 +217,24 @@ pub fn egg_strings(rock: impl Fn([f32; 3]) -> f32, at: &[EggSite]) -> ProcMesh {
     const RADIUS: f32 = 0.00035;
     const SIDES: usize = 6;
     const PER_ROW: usize = 24;
+    /// Each lies turned within this range (rad), and has 11 to 18 rows this far apart (m).
+    const TURNED: f32 = 1.6;
+    const ROWS: [f32; 2] = [11.0, 7.0];
+    const ROW_M: f32 = 0.00095;
+    /// Width of a row: least, and how much more at most (m).
+    const WIDE_M: [f32; 2] = [0.0035, 0.0035];
+    /// Three waves that keep the rows from being straight and even: height (m) and turns per row (rad); the last
+    /// runs along the row, over this length per radian (m).
+    const SHIFTED: (f32, f32) = (0.0010, 0.9);
+    const UNEVEN: (f32, f32) = (0.00022, 5.1);
+    const BENT: (f32, f32) = (0.0009, 0.35);
+    const BENT_OVER_M: f32 = 0.006;
+    /// It starts this far above the rock (m); its middle comes to lie so many radii above rock and glass.
+    const ABOVE_M: f32 = 0.006;
+    const ON_ROCK: f32 = 1.2;
+    const ON_GLASS: f32 = 0.6;
+    /// Points over which each end is rounded off.
+    const ROUNDED: f32 = 3.0;
     let mut pm = ProcMesh::default();
     for &EggSite {
         pos,
@@ -208,47 +243,34 @@ pub fn egg_strings(rock: impl Fn([f32; 3]) -> f32, at: &[EggSite]) -> ProcMesh {
         seed,
     } in at
     {
-        let roll =
-            |k: u32| (hash_u32(seed ^ k.wrapping_mul(0x9e37_79b9)) & 0xffff) as f32 / 65535.0;
-        let up = normalize(normal);
-        let aside = if up[1].abs() > 0.9 {
-            [1.0, 0.0, 0.0]
-        } else {
-            [0.0, 1.0, 0.0]
-        };
-        let u = normalize(cross(aside, up));
-        let v = cross(up, u);
-        let turn = (roll(1) - 0.5) * 1.6;
+        let roll = |k: u32| numbered(seed, k);
+        let (u, v, up) = frame_on(normal);
+        let turn = (roll(1) - 0.5) * TURNED;
         let (sin, cos) = turn.sin_cos();
-        let rows = 11 + (roll(2) * 7.0) as usize;
+        let rows = ROWS[0] as usize + (roll(2) * ROWS[1]) as usize;
         let n = rows * PER_ROW;
         let line: Vec<[f32; 3]> = (0..=n)
             .map(|i| {
                 let t = i as f32 / PER_ROW as f32;
                 let row = t.floor() as u32;
                 let f = t.fract();
-                let half = |k: u32| 0.0035 + 0.0035 * roll(10 + k);
+                let half = |k: u32| WIDE_M[0] + WIDE_M[1] * roll(10 + k);
                 let width = half(row) + (half(row + 1) - half(row)) * f;
                 let swing = (std::f32::consts::PI * t).cos();
                 // Rounded at the turns, straight between them
                 let x = width * (1.5 * swing).clamp(-1.0, 1.0).mul_add(0.5, 0.5 * swing)
-                    + 0.0010 * (t * 0.9 + 6.0 * roll(3)).sin();
-                let y = (t - 0.5 * rows as f32) * 0.00095
-                    + 0.00022 * (t * 5.1).sin()
-                    + 0.0009 * (x / 0.006 + 6.0 * roll(4) + 0.35 * t).sin();
+                    + SHIFTED.0 * (t * SHIFTED.1 + 6.0 * roll(3)).sin();
+                let y = (t - 0.5 * rows as f32) * ROW_M
+                    + UNEVEN.0 * (t * UNEVEN.1).sin()
+                    + BENT.0 * (x / BENT_OVER_M + 6.0 * roll(4) + BENT.1 * t).sin();
                 let (a, b) = (x * cos - y * sin, x * sin + y * cos);
                 let mut p = add(pos, add(scale3(u, a), scale3(v, b)));
                 if on_rock {
                     // Down onto the rock, from a little above it
-                    p = add(p, scale3(up, 0.006));
-                    for _ in 0..40 {
-                        p = add(
-                            p,
-                            scale3(up, -0.4 * (rock(p) - 1.2 * RADIUS).clamp(-0.002, 0.002)),
-                        );
-                    }
+                    p = add(p, scale3(up, ABOVE_M));
+                    p = down_to(|p| rock(p) - ON_ROCK * RADIUS, p, up);
                 } else {
-                    p = add(p, scale3(up, 0.6 * RADIUS));
+                    p = add(p, scale3(up, ON_GLASS * RADIUS));
                 }
                 p
             })
@@ -258,7 +280,7 @@ pub fn egg_strings(rock: impl Fn([f32; 3]) -> f32, at: &[EggSite]) -> ProcMesh {
             let ahead = normalize(sub(line[(i + 1).min(n)], line[i.max(1) - 1]));
             let side = normalize(cross(ahead, up));
             let top = cross(side, ahead);
-            let end = (i.min(n - i) as f32 / 3.0).min(1.0).sqrt();
+            let end = (i.min(n - i) as f32 / ROUNDED).min(1.0).sqrt();
             for k in 0..SIDES {
                 let (s, c) = (k as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
                 let normal = add(scale3(side, c), scale3(top, s));
@@ -279,6 +301,17 @@ pub fn egg_strings(rock: impl Fn([f32; 3]) -> f32, at: &[EggSite]) -> ProcMesh {
     pm
 }
 
+/// Move `p` along `up` until `height` over the ground is nothing, in small steps: the distance to rock is not exact.
+fn down_to(height: impl Fn([f32; 3]) -> f32, mut p: [f32; 3], up: [f32; 3]) -> [f32; 3] {
+    const STEPS: usize = 40;
+    const SHARE: f32 = 0.4;
+    const MOST_M: f32 = 0.002;
+    for _ in 0..STEPS {
+        p = add(p, scale3(up, -SHARE * height(p).clamp(-MOST_M, MOST_M)));
+    }
+    p
+}
+
 /// Clear domes about 3 mm wide with three to nine white eggs on their floor, a few near each other
 /// at each place, as dove snails glue them down. `UV2.x` is -2 for an egg and -1 for the skin.
 pub fn push_capsules(pm: &mut ProcMesh, rock: impl Fn([f32; 3]) -> f32 + Copy, at: &[EggSite]) {
@@ -295,18 +328,43 @@ pub fn push_capsules(pm: &mut ProcMesh, rock: impl Fn([f32; 3]) -> f32 + Copy, a
         [0.0, 1.86],
     ];
     const SIDES: u32 = 20;
+    const M_PER_MM: f32 = 0.001;
+    /// Two to six at a place, each in a fifth of the circle and off its middle by up to this share of a turn.
+    const FEWEST: u32 = 2;
+    const MORE: f32 = 4.99;
+    const PLACES: f32 = 5.0;
+    const OFF: f32 = 0.10;
+    /// Distance to the first of them: least, and how much more at most (m).
+    const APART_M: [f32; 2] = [0.0050, 0.0025];
+    /// Size against the outline: least, and how much more at most; length and width of the oval.
+    const SIZE: [f32; 2] = [0.85, 0.3];
+    const LONG: f32 = 1.08;
+    const WIDE: f32 = 0.94;
+    /// Three to nine eggs, laid by so many tries within this radius, their middles this far apart (mm).
+    const FEWEST_EGGS: u32 = 3;
+    const MORE_EGGS: f32 = 6.99;
+    const TRIES: u32 = 60;
+    const FLOOR: f32 = 0.92;
+    const EGGS_APART: f32 = 0.40;
+    /// Radius of an egg: least, and how much more at most, and the floor under it (mm).
+    const EGG: [f32; 2] = [0.20, 0.04];
+    const FLOOR_THICK: f32 = 0.12;
+    /// Numbers of the rolls of one capsule are this far from those of the next, for its eggs.
+    const ROLLS: u32 = 97;
+    /// Marks in `UV2.x` for the shader.
+    const IS_EGG: [f32; 2] = [-2.0, 0.0];
+    const IS_SKIN: [f32; 2] = [-1.0, 0.0];
     for site in at {
-        let roll =
-            |k: u32| (hash_u32(site.seed ^ k.wrapping_mul(0x9e37_79b9)) & 0xffff) as f32 / 65535.0;
+        let roll = |k: u32| numbered(site.seed, k);
         let (u, v, up) = frame_on(site.normal);
-        let count = 2 + (roll(1) * 4.99) as u32;
+        let count = FEWEST + (roll(1) * MORE) as u32;
         for c in 0..count {
             // Neighbours set apart, one or two widths between them
-            let turn = std::f32::consts::TAU * (c as f32 / 5.0 + 0.10 * roll(20 + c) + roll(2));
+            let turn = std::f32::consts::TAU * (c as f32 / PLACES + OFF * roll(20 + c) + roll(2));
             let far = if c == 0 {
                 0.0
             } else {
-                0.0050 + 0.0025 * roll(30 + c)
+                APART_M[0] + APART_M[1] * roll(30 + c)
             };
             let mut p = add(
                 site.pos,
@@ -322,23 +380,23 @@ pub fn push_capsules(pm: &mut ProcMesh, rock: impl Fn([f32; 3]) -> f32 + Copy, a
             let n = normalize(n);
             let a = normalize(cross(cross(n, long), n));
             let b = cross(n, a);
-            let size = 0.001 * (0.85 + 0.3 * roll(40 + c));
+            let size = M_PER_MM * (SIZE[0] + SIZE[1] * roll(40 + c));
             let place = |x: f32, y: f32, z: f32| {
-                let flat = add(scale3(a, 1.08 * x * size), scale3(b, 0.94 * z * size));
+                let flat = add(scale3(a, LONG * x * size), scale3(b, WIDE * z * size));
                 add(p, add(flat, scale3(n, y * size)))
             };
             // Eggs first, lying loosely on the floor: the clear skin is drawn over them
-            let eggs = 3 + (6.99 * roll(50 + c)) as u32;
+            let eggs = FEWEST_EGGS + (MORE_EGGS * roll(50 + c)) as u32;
             let mut laid: Vec<[f32; 2]> = Vec::new();
-            for k in 0..60 {
-                let r = 0.92 * roll(100 + 97 * c + 2 * k).sqrt();
-                let (sin, cos) = (std::f32::consts::TAU * roll(101 + 97 * c + 2 * k)).sin_cos();
+            for k in 0..TRIES {
+                let r = FLOOR * roll(100 + ROLLS * c + 2 * k).sqrt();
+                let (sin, cos) = (std::f32::consts::TAU * roll(101 + ROLLS * c + 2 * k)).sin_cos();
                 let spot = [r * cos, r * sin];
-                let free = |q: &[f32; 2]| (q[0] - spot[0]).hypot(q[1] - spot[1]) > 0.40;
+                let free = |q: &[f32; 2]| (q[0] - spot[0]).hypot(q[1] - spot[1]) > EGGS_APART;
                 if laid.iter().all(free) {
-                    let ball = 0.20 + 0.04 * roll(300 + 97 * c + k);
-                    let at = place(spot[0], ball + 0.12, spot[1]);
-                    push_ball(pm, at, ball * size, [-2.0, 0.0]);
+                    let ball = EGG[0] + EGG[1] * roll(300 + ROLLS * c + k);
+                    let at = place(spot[0], ball + FLOOR_THICK, spot[1]);
+                    push_ball(pm, at, ball * size, IS_EGG);
                     laid.push(spot);
                     if laid.len() as u32 == eggs {
                         break;
@@ -354,8 +412,11 @@ pub fn push_capsules(pm: &mut ProcMesh, rock: impl Fn([f32; 3]) -> f32 + Copy, a
                     let (s, co) = (k as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
                     let side = add(scale3(a, co * out), scale3(b, s * out));
                     let normal = normalize(add(side, scale3(n, rise.max(1e-3))));
-                    let uv = [k as f32 / SIDES as f32, i as f32 / 8.0];
-                    pm.push_vertex(place(r * co, *y, r * s), normal, uv, [-1.0, 0.0], [1.0; 4]);
+                    let uv = [
+                        k as f32 / SIDES as f32,
+                        i as f32 / (OUTLINE.len() - 1) as f32,
+                    ];
+                    pm.push_vertex(place(r * co, *y, r * s), normal, uv, IS_SKIN, [1.0; 4]);
                 }
             }
             for i in 0..OUTLINE.len() as u32 - 1 {
@@ -372,29 +433,25 @@ pub fn push_capsules(pm: &mut ProcMesh, rock: impl Fn([f32; 3]) -> f32 + Copy, a
 /// Two directions along the ground and the one away from it.
 fn frame_on(normal: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
     let up = normalize(normal);
-    let aside = if up[1].abs() > 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let u = normalize(cross(aside, up));
+    let u = normalize(cross(not_along(up), up));
     (u, cross(up, u), up)
 }
 
 /// The spot on the rock below `p`, seen along `up`, and the direction away from the rock there.
 fn onto_rock(rock: impl Fn([f32; 3]) -> f32, p: [f32; 3], up: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     const E: f32 = 0.0015;
-    let mut p = add(p, scale3(up, 0.005));
-    for _ in 0..40 {
-        p = add(p, scale3(up, -0.4 * rock(p).clamp(-0.002, 0.002)));
-    }
+    /// It starts this far above (m).
+    const ABOVE_M: f32 = 0.005;
+    /// Keeps the direction where the rock has none.
+    const NONE: f32 = 1e-5;
+    let p = down_to(&rock, add(p, scale3(up, ABOVE_M)), up);
     let slope = |k: usize| {
         let (mut a, mut b) = (p, p);
         a[k] += E;
         b[k] -= E;
         rock(a) - rock(b)
     };
-    let n = add([slope(0), slope(1), slope(2)], scale3(up, 1e-5));
+    let n = add([slope(0), slope(1), slope(2)], scale3(up, NONE));
     (p, normalize(n))
 }
 
@@ -423,43 +480,63 @@ fn push_ball(pm: &mut ProcMesh, at: [f32; 3], r: f32, uv2: [f32; 2]) {
 pub fn morsels(at: &[([f32; 3], f32, u32)]) -> ProcMesh {
     const RINGS: u32 = 14;
     const SIDES: u32 = 10;
+    /// Volume (m^3) of a gram of dry food, four fifths of it water; and of the strip, in radii cubed: a cylinder five
+    /// times as long as thick, less its thin tail. The least radius (m).
+    const M3_PER_G: f32 = 5.0e-6;
+    const VOLUME: f32 = 8.0;
+    const LEAST_M: f32 = 3e-4;
+    /// Length in radii; how far it is curled: least, and how much more at most (rad).
+    const LENGTH: f32 = 9.0;
+    const CURLED: [f32; 2] = [1.2, 1.6];
+    /// Brings the middle of the arc near the place.
+    const CENTRED: f32 = 0.8;
+    /// Thickness along it: how blunt its ends are (exponent), how thick in front, and how much thinner at the tail.
+    const BLUNT: f32 = 0.35;
+    const FRONT: f32 = 1.15;
+    const TAPER: f32 = 0.55;
+    /// Depth and number of the notches between the segments.
+    const NOTCHED: f32 = 0.10;
+    const SEGMENTS: f32 = 6.0;
+    /// Pebbles on which it lies (m).
+    const PEBBLES_M: f32 = 0.0025;
+    /// Shrimp meat, linear RGB, and how bright each ring is: least, and how much more at most.
+    const PINK: [f32; 3] = [0.62, 0.34, 0.24];
+    const TONES: [f32; 2] = [0.85, 0.3];
     let mut pm = ProcMesh::default();
     for &(pos, grams, seed) in at {
-        let roll =
-            |k: u32| (hash_u32(seed ^ k.wrapping_mul(0x9e37_79b9)) & 0xffff) as f32 / 65535.0;
-        // Four fifths of it is water; five times as long as thick
-        let radius = (5.0e-6 * grams / (std::f32::consts::PI * 8.0))
+        let roll = |k: u32| numbered(seed, k);
+        let radius = (M3_PER_G * grams / (std::f32::consts::PI * VOLUME))
             .cbrt()
-            .max(3e-4);
-        let bow = 1.2 + 1.6 * roll(1);
+            .max(LEAST_M);
+        let bow = CURLED[0] + CURLED[1] * roll(1);
         let (sin, cos) = (std::f32::consts::TAU * roll(2)).sin_cos();
-        let long = 9.0 * radius;
+        let long = LENGTH * radius;
         let base = pm.positions.len() as u32;
         for i in 0..=RINGS {
             let t = i as f32 / RINGS as f32;
             let turn = bow * (t - 0.5);
             let (s, c) = turn.sin_cos();
-            let (x, z) = (long / bow * s, long / bow * (c - 0.8));
+            let (x, z) = (long / bow * s, long / bow * (c - CENTRED));
             // Thick in front, thin at the tail, notched between the segments
-            let thick = (4.0 * t * (1.0 - t)).powf(0.35) * (1.15 - 0.55 * t);
-            let notch = 1.0 - 0.10 * (t * 6.0 * std::f32::consts::TAU).cos().max(0.0);
+            let thick = (4.0 * t * (1.0 - t)).powf(BLUNT) * (FRONT - TAPER * t);
+            let notch = 1.0 - NOTCHED * (t * SEGMENTS * std::f32::consts::TAU).cos().max(0.0);
             let r = radius * thick * notch;
             for k in 0..SIDES {
                 let (sy, cr) = (k as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
                 let local = [cr * s, sy, cr * c];
                 let q = [
                     x + r * local[0],
-                    0.0025 + radius + r * local[1],
+                    PEBBLES_M + radius + r * local[1],
                     z + r * local[2],
                 ];
                 let spin = |v: [f32; 3]| [v[0] * cos - v[2] * sin, v[1], v[0] * sin + v[2] * cos];
-                let tone = 0.85 + 0.3 * roll(10 + i);
+                let tone = TONES[0] + TONES[1] * roll(10 + i);
                 pm.push_vertex(
                     add(pos, spin(q)),
                     spin(local),
                     [t, k as f32 / SIDES as f32],
                     [0.0; 2],
-                    [0.62 * tone, 0.34 * tone, 0.24 * tone, 1.0],
+                    [PINK[0] * tone, PINK[1] * tone, PINK[2] * tone, 1.0],
                 );
             }
         }
@@ -508,8 +585,11 @@ pub struct VisualRock {
 
 /// How finely the rock is drawn: a wide tank holds several times as much of it, seen from further off.
 pub fn rock_options(baked: &reef_procgen::BakedAquascape) -> VisualRockOptions {
+    /// Longest tank (m) that gets the finest cells, and how much wider they are at most.
+    const NEAR_M: f32 = 0.75;
+    const COARSEST: f32 = 1.6;
     let usual = VisualRockOptions::default();
-    let by = (baked.field.tank.length_x / 0.75).clamp(1.0, 1.6);
+    let by = (baked.field.tank.length_x / NEAR_M).clamp(1.0, COARSEST);
     VisualRockOptions {
         cell_m: usual.cell_m * by,
         ..usual
@@ -521,13 +601,15 @@ pub fn build_visual_rock(baked: &reef_procgen::BakedAquascape) -> VisualRock {
     use reef_kernels::PatchMaterial;
     use reef_procgen::visual_rock::build_visual_rock_mesh;
     let mesh = build_visual_rock_mesh(&baked.field, &rock_options(baked));
-    // Spatial hash of the simulation's live-rock vertices (6 mm buckets)
-    let cell = 0.006f32;
+    /// Size of a bucket of the spatial hash of the simulation's live-rock vertices (m), and how many of them away a
+    /// vertex is looked for.
+    const BUCKET_M: f32 = 0.006;
+    const AWAY: i32 = 3;
     let key = |p: [f32; 3]| {
         (
-            (p[0] / cell).floor() as i32,
-            (p[1] / cell).floor() as i32,
-            (p[2] / cell).floor() as i32,
+            (p[0] / BUCKET_M).floor() as i32,
+            (p[1] / BUCKET_M).floor() as i32,
+            (p[2] / BUCKET_M).floor() as i32,
         )
     };
     let mut is_rock = vec![false; baked.mesh.positions.len()];
@@ -551,7 +633,7 @@ pub fn build_visual_rock(baked: &reef_procgen::BakedAquascape) -> VisualRock {
         .map(|p| {
             let (cx, cy, cz) = key(*p);
             let mut best = (f32::MAX, 0u32);
-            for r in 1..=3 {
+            for r in 1..=AWAY {
                 for dz in -r..=r {
                     for dy in -r..=r {
                         for dx in -r..=r {

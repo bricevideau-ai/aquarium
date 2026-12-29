@@ -11,11 +11,18 @@ use reef_core::{FlowSolveOptions, LiveFlowSetup, ReefWorld};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::{idx_3d, CellKind};
 
-use crate::paint::{colormap_viridis, cross3, normalize3};
+use crate::paint::{beside, colormap_viridis, cross3, normalize3, to_byte, SPREAD};
 use crate::ReefController;
 
 /// Fixed physical speed scale (m/s) for flow arrows & streamlines.
 const FLOW_VIS_REF_SPEED_MS: f32 = 0.16;
+/// Slower water than this has no arrow, and ends a streamline.
+const STILL_MS: f32 = 0.0015;
+/// Shortest arrow, and how much longer the longest is (m); length and half width of its head against that, and
+/// brightness of its tail against the tip (RGB).
+const ARROW_M: [f32; 2] = [0.008, 0.036];
+const HEAD: [f32; 2] = [0.30, 0.16];
+const TAIL_DARK: [f32; 3] = [0.45, 0.45, 0.55];
 const N_FLOW_PARTICLES: usize = 420;
 
 /// Which shape of the tank the live water knows, and a newer one on its way.
@@ -35,7 +42,7 @@ struct ShapeBytes {
 impl ShapeBytes {
     fn of(s: &LiveFlowSetup) -> Self {
         let cell = |i: usize| {
-            let drag = (s.brinkman_drag[i].clamp(0.0, 1.0) * 255.0).round() as u32;
+            let drag = to_byte(s.brinkman_drag[i]) as u32;
             let word = s.cell_kind[i] as u32 | (s.actuator_pump[i] as u32) << 8 | drag << 16;
             word.to_le_bytes()
         };
@@ -169,18 +176,34 @@ impl ReefController {
     /// Return surface agitation scale (`0..1`) for driving animated water-surface ripple intensity.
     #[func]
     fn get_surface_agitation_norm(&self) -> f32 {
+        /// Speed under the surface that counts as 1, and the limits; before there is a tank, `USUAL`.
+        const BRISK_MS: f32 = 0.06;
+        const CALMEST: f32 = 0.12;
+        const WILDEST: f32 = 1.5;
+        const USUAL: f32 = 0.25;
         let Some(world) = self.sim.view.as_ref() else {
-            return 0.25;
+            return USUAL;
         };
         let mean_agit = world.flow.surface_agitation_ms.iter().copied().sum::<f32>()
             / world.flow.surface_agitation_ms.len().max(1) as f32;
-        (mean_agit / 0.06).clamp(0.12, 1.5)
+        (mean_agit / BRISK_MS).clamp(CALMEST, WILDEST)
     }
 
     /// Advect 420 real-time marine-snow / micro-bubble tracer particles through the cached 3D LBM
     /// velocity field (with subtle LES turbulent jitter) and return their current `PackedVector3Array`.
     #[func]
     fn advance_flow_particles(&mut self, dt_real_s: f32) -> PackedVector3Array {
+        /// Longest time (s) that they drift in one go.
+        const LONGEST_S: f32 = 0.05;
+        /// The eddies that the flow leaves out shake a particle by the root of `SHAKE` times their viscosity
+        /// (m/s), within these limits.
+        const SHAKE: f32 = 25.0;
+        const SHAKEN_MS: [f32; 2] = [0.001, 0.015];
+        /// A particle this near to the glass, or to sand and surface, starts anew elsewhere (m), as does this share
+        /// of the others in each frame.
+        const AT_GLASS_M: f32 = 0.01;
+        const AT_SAND_M: f32 = 0.008;
+        const RENEWED: f32 = 0.003;
         let mut out = PackedVector3Array::new();
         let Some(world) = self.sim.view.as_ref() else {
             return out;
@@ -190,7 +213,7 @@ impl ReefController {
         let ny = dims.ny as usize;
         let tank = world.config.dimensions;
         // True 1x real-time physical advection matching the cached 3D LBM velocity field
-        let dt = dt_real_s.clamp(0.0, 0.05);
+        let dt = dt_real_s.clamp(0.0, LONGEST_S);
 
         for p in &mut self.particle_pos {
             let mut respawn = false;
@@ -203,7 +226,9 @@ impl ReefController {
                     let vx = world.flow.vel_x[idx];
                     let vy = world.flow.vel_y[idx];
                     let vz = world.flow.vel_z[idx];
-                    let jitter = (world.flow.nu_turb[idx] * 25.0).sqrt().clamp(0.001, 0.015);
+                    let jitter = (world.flow.nu_turb[idx] * SHAKE)
+                        .sqrt()
+                        .clamp(SHAKEN_MS[0], SHAKEN_MS[1]);
                     let jx = (next_rand(&mut self.particle_rng) - 0.5) * jitter;
                     let jy = (next_rand(&mut self.particle_rng) - 0.5) * jitter;
                     let jz = (next_rand(&mut self.particle_rng) - 0.5) * jitter;
@@ -215,12 +240,12 @@ impl ReefController {
                         p[0].clamp(0.0, tank.length_x),
                         p[2].clamp(0.0, tank.depth_z),
                     );
-                    if p[0] <= 0.01
-                        || p[0] >= tank.length_x - 0.01
-                        || p[2] <= 0.01
-                        || p[2] >= tank.depth_z - 0.01
-                        || p[1] <= ys + 0.008
-                        || p[1] >= tank.water_surface_y - 0.008
+                    if p[0] <= AT_GLASS_M
+                        || p[0] >= tank.length_x - AT_GLASS_M
+                        || p[2] <= AT_GLASS_M
+                        || p[2] >= tank.depth_z - AT_GLASS_M
+                        || p[1] <= ys + AT_SAND_M
+                        || p[1] >= tank.water_surface_y - AT_SAND_M
                     {
                         respawn = true;
                     }
@@ -229,7 +254,7 @@ impl ReefController {
                 respawn = true;
             }
 
-            if respawn || next_rand(&mut self.particle_rng) < 0.003 {
+            if respawn || next_rand(&mut self.particle_rng) < RENEWED {
                 *p = random_fluid_point(world, &mut self.particle_rng);
             }
             out.push(Vector3::new(p[0], p[1], p[2]));
@@ -260,7 +285,7 @@ impl ReefController {
                         continue;
                     }
                     let vm = world.flow.vel_mag[idx];
-                    if vm < 0.0015 {
+                    if vm < STILL_MS {
                         continue;
                     }
                     let c = dims.cell_center(ix, iy, iz);
@@ -271,7 +296,7 @@ impl ReefController {
                     ];
                     let norm_v = (vm / FLOW_VIS_REF_SPEED_MS).clamp(0.0, 1.0);
                     let visual_t = norm_v.sqrt();
-                    let len = 0.008 + visual_t * 0.036;
+                    let len = ARROW_M[0] + visual_t * ARROW_M[1];
                     let tip = [
                         c[0] + dir[0] * len,
                         c[1] + dir[1] * len,
@@ -279,21 +304,20 @@ impl ReefController {
                     ];
 
                     let col = colormap_viridis(visual_t);
-                    let tail_col = Color::from_rgb(col.r * 0.45, col.g * 0.45, col.b * 0.55);
+                    let tail_col = Color::from_rgb(
+                        col.r * TAIL_DARK[0],
+                        col.g * TAIL_DARK[1],
+                        col.b * TAIL_DARK[2],
+                    );
 
                     verts.push(Vector3::new(c[0], c[1], c[2]));
                     verts.push(Vector3::new(tip[0], tip[1], tip[2]));
                     colors.push(tail_col);
                     colors.push(col);
 
-                    let up = if dir[1].abs() < 0.85 {
-                        [0.0, 1.0, 0.0]
-                    } else {
-                        [1.0, 0.0, 0.0]
-                    };
-                    let side = normalize3(cross3(dir, up));
-                    let head_back = len * 0.30;
-                    let head_w = len * 0.16;
+                    let side = normalize3(cross3(dir, beside(dir)));
+                    let head_back = len * HEAD[0];
+                    let head_w = len * HEAD[1];
                     for s in [-1.0_f32, 1.0_f32] {
                         let fin = [
                             tip[0] - dir[0] * head_back + side[0] * head_w * s,
@@ -328,6 +352,20 @@ impl ReefController {
             return mesh;
         };
 
+        // Lines start at every pump: this far ahead of it, one in the middle and more on a ring around that (m)
+        const AHEAD_M: f32 = 0.055;
+        const RING_M: f32 = 0.010;
+        const ON_RING: usize = 6;
+        // And all over the tank: shares of its length, and heights and depths (m)
+        const ACROSS: [f32; 4] = [0.22, 0.42, 0.62, 0.82];
+        const HEIGHTS_M: [f32; 3] = [0.15, 0.23, 0.31];
+        const DEPTHS_M: [f32; 3] = [0.10, 0.20, 0.30];
+        // Longest line; one that has gone `LEAVES` steps ends where it comes this near to a pump
+        const STEP_M: f32 = 0.009;
+        const STEPS: usize = 110;
+        const LEAVES: usize = 10;
+        const ENDS_M: f32 = 0.032;
+
         let dims = world.flow.lbm_dims;
         let nx = dims.nx as usize;
         let ny = dims.ny as usize;
@@ -337,31 +375,26 @@ impl ReefController {
         for pump in &world.config.pumps {
             let p = pump.position;
             let d = pump.normalized_dir();
-            let up = if d[1].abs() < 0.85 {
-                [0.0, 1.0, 0.0]
-            } else {
-                [1.0, 0.0, 0.0]
-            };
-            let u_ax = normalize3(cross3(d, up));
+            let u_ax = normalize3(cross3(d, beside(d)));
             let v_ax = cross3(d, u_ax);
-            for ring in [0.0_f32, 0.010] {
-                let n_ang = if ring == 0.0 { 1 } else { 6 };
+            for ring in [0.0_f32, RING_M] {
+                let n_ang = if ring == 0.0 { 1 } else { ON_RING };
                 for k in 0..n_ang {
                     let ang = k as f32 / n_ang as f32 * std::f32::consts::TAU;
                     let sx =
-                        p[0] + d[0] * 0.055 + (u_ax[0] * ang.cos() + v_ax[0] * ang.sin()) * ring;
+                        p[0] + d[0] * AHEAD_M + (u_ax[0] * ang.cos() + v_ax[0] * ang.sin()) * ring;
                     let sy =
-                        p[1] + d[1] * 0.055 + (u_ax[1] * ang.cos() + v_ax[1] * ang.sin()) * ring;
+                        p[1] + d[1] * AHEAD_M + (u_ax[1] * ang.cos() + v_ax[1] * ang.sin()) * ring;
                     let sz =
-                        p[2] + d[2] * 0.055 + (u_ax[2] * ang.cos() + v_ax[2] * ang.sin()) * ring;
+                        p[2] + d[2] * AHEAD_M + (u_ax[2] * ang.cos() + v_ax[2] * ang.sin()) * ring;
                     seeds.push([sx, sy, sz]);
                 }
             }
         }
 
-        for &fx in &[0.22_f32, 0.42, 0.62, 0.82] {
-            for &fy in &[0.15_f32, 0.23, 0.31] {
-                for &fz in &[0.10_f32, 0.20, 0.30] {
+        for &fx in &ACROSS {
+            for &fy in &HEIGHTS_M {
+                for &fz in &DEPTHS_M {
                     seeds.push([fx * world.config.dimensions.length_x, fy, fz]);
                 }
             }
@@ -415,24 +448,24 @@ impl ReefController {
 
         let mut verts = PackedVector3Array::new();
         let mut colors = PackedColorArray::new();
-        let ds = 0.009_f32;
+        let ds = STEP_M;
 
         for seed in seeds {
             let mut p = seed;
-            for step in 0..110 {
-                if step > 10
+            for step in 0..STEPS {
+                if step > LEAVES
                     && world.config.pumps.iter().any(|pm| {
                         let dx = p[0] - pm.position[0];
                         let dy = p[1] - pm.position[1];
                         let dz = p[2] - pm.position[2];
-                        dx * dx + dy * dy + dz * dz < 0.032 * 0.032
+                        dx * dx + dy * dy + dz * dz < ENDS_M * ENDS_M
                     })
                 {
                     break;
                 }
                 let Some(v1) = sample_vel(p) else { break };
                 let s1 = (v1[0] * v1[0] + v1[1] * v1[1] + v1[2] * v1[2]).sqrt();
-                if s1 < 0.0015 {
+                if s1 < STILL_MS {
                     break;
                 }
                 let mid = [
@@ -442,7 +475,7 @@ impl ReefController {
                 ];
                 let Some(v2) = sample_vel(mid) else { break };
                 let s2 = (v2[0] * v2[0] + v2[1] * v2[1] + v2[2] * v2[2]).sqrt();
-                if s2 < 0.0015 {
+                if s2 < STILL_MS {
                     break;
                 }
                 let p_next = [
@@ -487,21 +520,31 @@ impl ReefController {
     }
 }
 
+/// The next number in `0..1` from `state`, by the lower 24 bits of its hash.
 pub(crate) fn next_rand(state: &mut u32) -> f32 {
-    *state = hash_u32(state.wrapping_add(0x9e37_79b9));
-    (*state & 0x00ff_ffff) as f32 * (1.0 / 16_777_216.0)
+    *state = hash_u32(state.wrapping_add(SPREAD));
+    (*state & 0x00ff_ffff) as f32 * (1.0 / (1 << 24) as f32)
 }
 
+/// A random place in open water.
 fn random_fluid_point(world: &ReefWorld, rng: &mut u32) -> [f32; 3] {
+    /// Distance from the glass, and from sand and surface (m); in shallow water it is anywhere in this much.
+    const OFF_GLASS_M: f32 = 0.02;
+    const OFF_SAND_M: f32 = 0.015;
+    const SHALLOW_M: f32 = 0.02;
+    /// After so many tries that hit rock, a place that is open in the usual tank.
+    const TRIES: usize = 24;
+    const OPEN: [f32; 3] = [0.30, 0.28, 0.20];
     let tank = world.config.dimensions;
     let dims = world.flow.lbm_dims;
     let nx = dims.nx as usize;
     let ny = dims.ny as usize;
-    for _ in 0..24 {
-        let x = 0.02 + next_rand(rng) * (tank.length_x - 0.04);
-        let z = 0.02 + next_rand(rng) * (tank.depth_z - 0.04);
+    for _ in 0..TRIES {
+        let x = OFF_GLASS_M + next_rand(rng) * (tank.length_x - 2.0 * OFF_GLASS_M);
+        let z = OFF_GLASS_M + next_rand(rng) * (tank.depth_z - 2.0 * OFF_GLASS_M);
         let ys = world.sand.height_at(x, z);
-        let y = ys + 0.015 + next_rand(rng) * (tank.water_surface_y - ys - 0.03).max(0.02);
+        let room = tank.water_surface_y - ys - 2.0 * OFF_SAND_M;
+        let y = ys + OFF_SAND_M + next_rand(rng) * room.max(SHALLOW_M);
         if let Some((ix, iy, iz)) = dims.world_to_cell([x, y, z]) {
             if CellKind::from_u8(world.flow.cell_kind[idx_3d(ix, iy, iz, nx, ny)])
                 == CellKind::Fluid
@@ -510,7 +553,7 @@ fn random_fluid_point(world: &ReefWorld, rng: &mut u32) -> [f32; 3] {
             }
         }
     }
-    [0.30, 0.28, 0.20]
+    OPEN
 }
 
 /// A standing wave as a Dictionary for the viewer (`amplitude_m`, `k`, `omega`, `along_z`,

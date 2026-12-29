@@ -8,6 +8,8 @@ use reef_core::ReefWorld;
 use reef_procgen::fish;
 use reef_procgen::fish_rig::{Drive, Pose, Rig, Shape};
 
+use crate::paint::{own_number, LONGEST_FRAME_S};
+
 /// A fish of the shape with this number: surface 0 is the body with its eyes, surface 1 the fins.
 pub fn mesh(shape: i64) -> Gd<ArrayMesh> {
     let (body, fins) = match shape_of(shape).plan() {
@@ -51,23 +53,27 @@ impl School {
         let Some(w) = world else {
             return out;
         };
+        /// Share of the light of noon under which the night colours come.
+        const DUSK: f32 = 0.12;
+        /// A dead one lies on its side: how far it leans (rad), and how high its middle is (body lengths).
+        const ON_SIDE: f32 = 1.45;
+        const MIDDLE: f32 = 0.05;
+        /// How pale death makes it at once; each day adds 1, up to 1.
+        const PALE: f32 = 0.4;
         let light = &w.config.light.photoperiod;
         let light = light.intensity_at_hour(w.hour_of_day());
-        let night = 1.0 - (light / 0.12).clamp(0.0, 1.0);
+        let night = 1.0 - (light / DUSK).clamp(0.0, 1.0);
         self.rigs
             .retain(|id, _| w.fishes.fishes.iter().any(|f| f.id == *id));
         for f in &w.fishes.fishes {
             let rig = self.rigs.entry(f.id).or_insert_with(|| Rig::new(f.id));
             let drive = f.drive();
-            let mut d = uniforms(&rig.advance(&drive, dt.clamp(0.0, 0.08)));
+            let mut d = uniforms(&rig.advance(&drive, dt.clamp(0.0, LONGEST_FRAME_S)));
             d.set("species", drive.shape as i64);
             d.set("night", night);
             d.set("leads", if w.fishes.leads(f) { 1.0_f32 } else { 0.0 });
             d.set("body_length", f.length_m);
-            d.set(
-                "seed",
-                (f.id.wrapping_mul(2_654_435_761) >> 20) as f32 / 4096.0,
-            );
+            d.set("seed", own_number(f.id));
             d.set("dead", 0.0_f32);
             out.push(&d.to_variant());
         }
@@ -77,18 +83,17 @@ impl School {
             };
             let p = &w.baked.patches;
             let i = r.patch;
-            let lift = 0.05 * r.length_m;
+            let lift = MIDDLE * r.length_m;
             let shape = species.traits().shape;
             let drive = Drive {
                 shape,
-                // On its side
                 pos: [
                     p.pos_x[i] + lift * r.normal[0],
                     p.pos_y[i] + lift * r.normal[1],
                     p.pos_z[i] + lift * r.normal[2],
                 ],
                 nose: r.heading,
-                lean: 1.45,
+                lean: ON_SIDE,
                 length_m: r.length_m,
                 dead: true,
                 ..Default::default()
@@ -99,7 +104,7 @@ impl School {
             d.set("leads", 0.0_f32);
             d.set("body_length", r.length_m);
             d.set("seed", 0.5_f32);
-            d.set("dead", (0.4 + r.age).min(1.0));
+            d.set("dead", (PALE + r.age).min(1.0));
             out.push(&d.to_variant());
         }
         out

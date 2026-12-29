@@ -9,7 +9,7 @@ use reef_kernels::chem::{SP_H2S, SP_NO3, SP_O2};
 use reef_kernels::idx_sand;
 use reef_kernels::units::molar_mass;
 
-use crate::paint::{colormap_viridis, cross3, normalize3};
+use crate::paint::{beside, colormap_viridis, cross3, normalize3};
 use crate::{sandvis, section, ReefController};
 
 /// Ends of the logarithmic H2S colour scale (mg/L). Traces and sulfidic pockets differ by
@@ -102,8 +102,8 @@ impl ReefController {
 
         // uv.x tag: 0.0 = coarse aragonite sand, 0.5 = plenum water void, 1.0 = hardware/screen
         for &(iz, z, nz_dir) in &[
-            (nz - 1, tank.depth_z - 0.001, 1.0_f32),
-            (0, 0.001, -1.0_f32),
+            (nz - 1, tank.depth_z - INSET_M, 1.0_f32),
+            (0, INSET_M, -1.0_f32),
         ] {
             for k in 0..1 {
                 let uv_tag =
@@ -132,8 +132,8 @@ impl ReefController {
         }
 
         for &(ix, x, nx_dir) in &[
-            (0, 0.001, -1.0_f32),
-            (nx - 1, tank.length_x - 0.001, 1.0_f32),
+            (0, INSET_M, -1.0_f32),
+            (nx - 1, tank.length_x - INSET_M, 1.0_f32),
         ] {
             for k in 0..1 {
                 let uv_tag =
@@ -162,19 +162,19 @@ impl ReefController {
         }
 
         // Fiberglass mesh screen divider accent line at Y = plenum_y on all 4 sides
-        let screen_col = Color::from_rgb(0.24, 0.30, 0.36);
-        let py0 = plenum_y - 0.0018;
-        let py1 = plenum_y + 0.0018;
+        let screen_col = SCREEN_COLOR;
+        let py0 = plenum_y - SCREEN_HALF_M;
+        let py1 = plenum_y + SCREEN_HALF_M;
         let hw_uv = Vector2::new(1.0, 0.5);
         push_quad(
             &mut verts,
             &mut norms,
             &mut colors,
             &mut uvs,
-            [0.0, py0, tank.depth_z - 0.0004],
-            [tank.length_x, py0, tank.depth_z - 0.0004],
-            [tank.length_x, py1, tank.depth_z - 0.0004],
-            [0.0, py1, tank.depth_z - 0.0004],
+            [0.0, py0, tank.depth_z - SCREEN_INSET_M],
+            [tank.length_x, py0, tank.depth_z - SCREEN_INSET_M],
+            [tank.length_x, py1, tank.depth_z - SCREEN_INSET_M],
+            [0.0, py1, tank.depth_z - SCREEN_INSET_M],
             [0.0, 0.0, 1.0],
             screen_col,
             hw_uv,
@@ -184,10 +184,10 @@ impl ReefController {
             &mut norms,
             &mut colors,
             &mut uvs,
-            [tank.length_x - 0.0004, py0, 0.0],
-            [tank.length_x - 0.0004, py0, tank.depth_z],
-            [tank.length_x - 0.0004, py1, tank.depth_z],
-            [tank.length_x - 0.0004, py1, 0.0],
+            [tank.length_x - SCREEN_INSET_M, py0, 0.0],
+            [tank.length_x - SCREEN_INSET_M, py0, tank.depth_z],
+            [tank.length_x - SCREEN_INSET_M, py1, tank.depth_z],
+            [tank.length_x - SCREEN_INSET_M, py1, 0.0],
             [1.0, 0.0, 0.0],
             screen_col,
             hw_uv,
@@ -197,23 +197,16 @@ impl ReefController {
         for pump in &world.config.pumps {
             let p = pump.position;
             let d = pump.normalized_dir();
+            let along = |m: f32| [p[0] + d[0] * m, p[1] + d[1] * m, p[2] + d[2] * m];
             push_cylinder_uv(
                 &mut verts,
                 &mut norms,
                 &mut colors,
                 &mut uvs,
-                [
-                    p[0] - d[0] * 0.028,
-                    p[1] - d[1] * 0.028,
-                    p[2] - d[2] * 0.028,
-                ],
-                [
-                    p[0] + d[0] * 0.015,
-                    p[1] + d[1] * 0.015,
-                    p[2] + d[2] * 0.015,
-                ],
-                pump.nozzle_radius_m.max(0.015),
-                Color::from_rgb(0.11, 0.13, 0.16),
+                along(-pump_body::BACK_M),
+                along(pump_body::FRONT_M),
+                pump.nozzle_radius_m.max(pump_body::RADIUS_M),
+                pump_body::COLOR,
                 hw_uv,
             );
             push_cylinder_uv(
@@ -221,18 +214,10 @@ impl ReefController {
                 &mut norms,
                 &mut colors,
                 &mut uvs,
-                [
-                    p[0] + d[0] * 0.015,
-                    p[1] + d[1] * 0.015,
-                    p[2] + d[2] * 0.015,
-                ],
-                [
-                    p[0] + d[0] * 0.022,
-                    p[1] + d[1] * 0.022,
-                    p[2] + d[2] * 0.022,
-                ],
-                pump.nozzle_radius_m.max(0.013) * 0.86,
-                Color::from_rgb(0.18, 0.72, 0.88),
+                along(pump_body::FRONT_M),
+                along(pump_body::NOZZLE_M),
+                pump.nozzle_radius_m.max(pump_body::NOZZLE_RADIUS_M) * pump_body::OPENING,
+                pump_body::NOZZLE_COLOR,
                 hw_uv,
             );
             // Magnetic mount stem to the nearest pane
@@ -240,12 +225,12 @@ impl ReefController {
             let gap = |k: usize| p[k].min(far[k] - p[k]);
             let k = if gap(0) <= gap(2) { 0 } else { 2 };
             let mut body = p;
-            body[k] -= d[k] * 0.015;
+            body[k] -= d[k] * pump_body::STEM_AT_M;
             let mut wall = p;
             wall[k] = if p[k] < 0.5 * far[k] {
-                0.002
+                pump_body::OFF_PANE_M
             } else {
-                far[k] - 0.002
+                far[k] - pump_body::OFF_PANE_M
             };
             push_cylinder_uv(
                 &mut verts,
@@ -254,8 +239,8 @@ impl ReefController {
                 &mut uvs,
                 wall,
                 body,
-                0.006,
-                Color::from_rgb(0.08, 0.09, 0.11),
+                pump_body::STEM_RADIUS_M,
+                pump_body::STEM_COLOR,
                 hw_uv,
             );
         }
@@ -263,23 +248,27 @@ impl ReefController {
         // Submersible glass heater rod with warm amber coil glow tip when heating
         let hp = world.config.thermal.heater_pos;
         let heater_col = if world.thermal.heater_on {
-            Color::from_rgb(0.75, 0.28, 0.12)
+            heater::ON_COLOR
         } else {
-            Color::from_rgb(0.14, 0.16, 0.19)
+            heater::OFF_COLOR
         };
         push_cylinder_uv(
             &mut verts,
             &mut norms,
             &mut colors,
             &mut uvs,
-            [hp[0], (hp[1] - 0.08).max(plenum_y + 0.10), hp[2]],
             [
                 hp[0],
-                (hp[1] + 0.08).min(tank.water_surface_y - 0.01),
+                (hp[1] - heater::HALF_M).max(plenum_y + heater::OVER_PLENUM_M[0]),
                 hp[2],
             ],
-            0.009,
-            Color::from_rgb(0.12, 0.13, 0.15),
+            [
+                hp[0],
+                (hp[1] + heater::HALF_M).min(tank.water_surface_y - heater::UNDER_WATER_M),
+                hp[2],
+            ],
+            heater::RADIUS_M,
+            heater::ROD_COLOR,
             hw_uv,
         );
         push_cylinder_uv(
@@ -287,9 +276,17 @@ impl ReefController {
             &mut norms,
             &mut colors,
             &mut uvs,
-            [hp[0], (hp[1] - 0.055).max(plenum_y + 0.11), hp[2]],
-            [hp[0], (hp[1] - 0.015).max(plenum_y + 0.14), hp[2]],
-            0.0096,
+            [
+                hp[0],
+                (hp[1] - heater::COIL_M[0]).max(plenum_y + heater::OVER_PLENUM_M[1]),
+                hp[2],
+            ],
+            [
+                hp[0],
+                (hp[1] - heater::COIL_M[1]).max(plenum_y + heater::OVER_PLENUM_M[2]),
+                hp[2],
+            ],
+            heater::COIL_RADIUS_M,
             heater_col,
             hw_uv,
         );
@@ -383,6 +380,77 @@ impl ReefController {
     }
 }
 
+/// The sides of the plenum are drawn this far inside the glass (m).
+const INSET_M: f32 = 0.001;
+/// The screen between plenum and sand: colour, half its thickness and distance from the glass (m).
+pub(crate) const SCREEN_COLOR: Color = Color::from_rgb(0.24, 0.30, 0.36);
+const SCREEN_HALF_M: f32 = 0.0018;
+const SCREEN_INSET_M: f32 = 0.0004;
+const CYLINDER_SIDES: usize = 12;
+/// Diffusivities are shown in 1e-9 m^2/s.
+const NM2_PER_M2: f32 = 1e9;
+
+/// The housing of a pump around the point where its jet starts, by eye (m, along the jet; linear RGB).
+mod pump_body {
+    use godot::prelude::Color;
+    pub const BACK_M: f32 = 0.028;
+    pub const FRONT_M: f32 = 0.015;
+    /// End of the nozzle.
+    pub const NOZZLE_M: f32 = 0.022;
+    /// Least radius of the housing and of the nozzle, whose opening is this share of it.
+    pub const RADIUS_M: f32 = 0.015;
+    pub const NOZZLE_RADIUS_M: f32 = 0.013;
+    pub const OPENING: f32 = 0.86;
+    /// The magnetic mount: a stem from here on the housing to this far from the pane.
+    pub const STEM_AT_M: f32 = 0.015;
+    pub const STEM_RADIUS_M: f32 = 0.006;
+    pub const OFF_PANE_M: f32 = 0.002;
+    pub const COLOR: Color = Color::from_rgb(0.11, 0.13, 0.16);
+    pub const NOZZLE_COLOR: Color = Color::from_rgb(0.18, 0.72, 0.88);
+    pub const STEM_COLOR: Color = Color::from_rgb(0.08, 0.09, 0.11);
+}
+
+/// The heater, a glass rod 16 cm long, by eye (m; linear RGB).
+mod heater {
+    use godot::prelude::Color;
+    pub const HALF_M: f32 = 0.08;
+    pub const RADIUS_M: f32 = 0.009;
+    /// The coil shows from here to here below its middle, a hair outside the glass.
+    pub const COIL_M: [f32; 2] = [0.055, 0.015];
+    pub const COIL_RADIUS_M: f32 = 0.0096;
+    /// In a low tank: least height over the screen of the end of the rod and the two ends of the coil, and depth of
+    /// its top under the water.
+    pub const OVER_PLENUM_M: [f32; 3] = [0.10, 0.11, 0.14];
+    pub const UNDER_WATER_M: f32 = 0.01;
+    pub const ROD_COLOR: Color = Color::from_rgb(0.12, 0.13, 0.15);
+    pub const ON_COLOR: Color = Color::from_rgb(0.75, 0.28, 0.12);
+    pub const OFF_COLOR: Color = Color::from_rgb(0.14, 0.16, 0.19);
+}
+
+/// Ends of the colour scales of the sand views. `godot/scripts/overlay_legend.gd` must say the same.
+mod view {
+    pub const O2_MG_L: f32 = 7.0;
+    /// Lowest pH, and how far the scale reaches above it.
+    pub const PH: [f32; 2] = [7.1, 1.2];
+    pub const NO3_MG_L: f32 = 15.0;
+    /// 1e-9 m^2/s.
+    pub const MIXING: f32 = 5.0;
+    /// Natural look: sand with this much oxygen has its full colour.
+    pub const OXIC_MG_L: f32 = 6.5;
+    /// The water of the plenum darkens from this much sulfide (mg/L) over the next so many, at most by this share.
+    pub const PLENUM_H2S_MG_L: [f32; 2] = [0.3, 1.5];
+    pub const PLENUM_DARKEST: f32 = 0.8;
+    pub const PLENUM_COLOR: [f32; 3] = [0.012, 0.052, 0.105];
+}
+
+/// How black sulfide (mg/L) stains the sand, 0 to 0.92: iron sulfide shows from some 0.5 mg/L on, by eye.
+pub(crate) fn sulfide_stain(h2s_mg_l: f32) -> f32 {
+    const FROM_MG_L: f32 = 0.50;
+    const OVER_MG_L: f32 = 2.2;
+    const BLACKEST: f32 = 0.92;
+    ((h2s_mg_l - FROM_MG_L).max(0.0) / OVER_MG_L).clamp(0.0, BLACKEST)
+}
+
 /// What the sand view `bed_mode` shows of sand cell `sidx`: the overlay's value (mg/L, pH or
 /// 1e-9 m^2/s), or `(O2, H2S)` in mg/L for the natural look.
 fn sand_view_value(world: &ReefWorld, bed_mode: i32, sidx: usize) -> [f32; 2] {
@@ -394,7 +462,7 @@ fn sand_view_value(world: &ReefWorld, bed_mode: i32, sidx: usize) -> [f32; 2] {
         2 => [sc.ph[sidx], 0.0],
         3 => [sc.species_slice(SP_NO3)[sidx] * molar_mass::NO3, 0.0],
         4 => [h2s_mg(), 0.0],
-        5 => [sc.bioturbation_diff[sidx] * 1e9, 0.0],
+        5 => [sc.bioturbation_diff[sidx] * NM2_PER_M2, 0.0],
         _ => [o2_mg(), h2s_mg()],
     }
 }
@@ -402,23 +470,26 @@ fn sand_view_value(world: &ReefWorld, bed_mode: i32, sidx: usize) -> [f32; 2] {
 /// Colour of a [`sand_view_value`] in layer `k` (0 = plenum) of `n_layers`.
 fn sand_view_color(v: [f32; 2], bed_mode: i32, k: usize, n_layers: usize) -> Color {
     match bed_mode {
-        1 => colormap_viridis((v[0] / 7.0).clamp(0.0, 1.0)),
-        2 => colormap_viridis(((v[0] - 7.1) / 1.2).clamp(0.0, 1.0)),
-        3 => colormap_viridis((v[0] / 15.0).clamp(0.0, 1.0)),
+        1 => colormap_viridis((v[0] / view::O2_MG_L).clamp(0.0, 1.0)),
+        2 => colormap_viridis(((v[0] - view::PH[0]) / view::PH[1]).clamp(0.0, 1.0)),
+        3 => colormap_viridis((v[0] / view::NO3_MG_L).clamp(0.0, 1.0)),
         4 => {
             let [lo, hi] = H2S_VIEW_RANGE_MG_L;
             colormap_viridis((v[0].max(lo) / lo).ln() / (hi / lo).ln())
         }
-        5 => colormap_viridis((v[0] / 5.0).clamp(0.0, 1.0)),
+        5 => colormap_viridis((v[0] / view::MIXING).clamp(0.0, 1.0)),
         _ if k == 0 => {
-            let s_dark = 1.0 - ((v[1] - 0.3).max(0.0) / 1.5).clamp(0.0, 0.8);
-            Color::from_rgb(0.012 * s_dark, 0.052 * s_dark, 0.105 * s_dark)
+            let s_dark = 1.0
+                - ((v[1] - view::PLENUM_H2S_MG_L[0]).max(0.0) / view::PLENUM_H2S_MG_L[1])
+                    .clamp(0.0, view::PLENUM_DARKEST);
+            let [r, g, b] = view::PLENUM_COLOR.map(|c| c * s_dark);
+            Color::from_rgb(r, g, b)
         }
         _ => {
             // Pass (ox_frac, h2s_stain, depth_frac) directly to sand_cutaway.gdshader
             // so polydisperse biogenic coral rubble renders at full procedural fidelity!
-            let ox = (v[0] / 6.5).clamp(0.0, 1.0);
-            let stain = ((v[1] - 0.50).max(0.0) / 2.2).clamp(0.0, 0.92);
+            let ox = (v[0] / view::OXIC_MG_L).clamp(0.0, 1.0);
+            let stain = sulfide_stain(v[1]);
             Color::from_rgb(ox, stain, 1.0 - (k as f32 / n_layers.max(1) as f32))
         }
     }
@@ -437,14 +508,9 @@ fn push_cylinder_uv(
     uv_tag: Vector2,
 ) {
     let axis = normalize3([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
-    let up = if axis[1].abs() < 0.85 {
-        [0.0, 1.0, 0.0]
-    } else {
-        [1.0, 0.0, 0.0]
-    };
-    let u = normalize3(cross3(axis, up));
+    let u = normalize3(cross3(axis, beside(axis)));
     let v = cross3(axis, u);
-    let segs = 12usize;
+    let segs = CYLINDER_SIDES;
     for i in 0..segs {
         let a0 = i as f32 / segs as f32 * std::f32::consts::TAU;
         let a1 = (i + 1) as f32 / segs as f32 * std::f32::consts::TAU;

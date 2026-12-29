@@ -13,6 +13,9 @@ use reef_procgen::proc_mesh::{add, cross, dot, length, normalize, scale3, sub};
 /// Points along a body from tail to head, the middle one under the shell.
 const LINKS: usize = 9;
 const MIDDLE: usize = LINKS / 2;
+/// Two pixels of four numbers for each point: its place and its up. The fourth numbers of the first three pixels
+/// tell how deep the shell is, how far it has walked, and whether it is busy.
+const NUMBERS: usize = 8;
 /// Rows of the texture: the most snails of one kind.
 const ROWS: usize = reef_core::snail_life::MAX_TINY_SNAILS;
 /// A body is laid afresh every so many frames, and eases into its new shape.
@@ -81,15 +84,23 @@ fn to_rough(w: &ReefWorld, p: V3) -> f32 {
 /// How far to draw a foot off the ground at `p`: `rough` (m) on rock and sand, whose drawn surface
 /// is bumpier than the simulated one, but close to the glass, through which one sees it.
 pub fn lift(w: &ReefWorld, p: V3, rough: f32) -> f32 {
-    let glass = ((to_rough(w, p) - to_glass(w, p) - 0.002) / 0.006).clamp(0.0, 1.0);
+    /// Glass counts once it is nearer than the rest by the first, and alone from the second further on (m).
+    const NEARER_M: [f32; 2] = [0.002, 0.006];
+    let glass = ((to_rough(w, p) - to_glass(w, p) - NEARER_M[0]) / NEARER_M[1]).clamp(0.0, 1.0);
     rough + (OFF_GLASS_M.min(rough) - rough) * glass
 }
 
 /// Bring `p` onto the ground; returns it with the direction away from the ground there.
 fn settle(w: &ReefWorld, mut p: V3, up: V3) -> (V3, V3) {
     const E: f32 = 0.002;
+    /// Rounds, the share of the way down in each, and the most (m): the distance to rock is not exact.
+    const ROUNDS: usize = 3;
+    const SHARE: f32 = 0.8;
+    const MOST_M: f32 = 0.004;
+    /// With less difference over `2 E` than this (m), the ground has no direction.
+    const FLAT: f32 = 1e-6;
     let mut n = up;
-    for _ in 0..3 {
+    for _ in 0..ROUNDS {
         let d = |k: usize| {
             let (mut a, mut b) = (p, p);
             a[k] += E;
@@ -97,10 +108,10 @@ fn settle(w: &ReefWorld, mut p: V3, up: V3) -> (V3, V3) {
             ground(w, a) - ground(w, b)
         };
         let g = [d(0), d(1), d(2)];
-        if length(g) > 1e-6 {
+        if length(g) > FLAT {
             n = normalize(g);
         }
-        p = sub(p, scale3(n, 0.8 * ground(w, p).clamp(-0.004, 0.004)));
+        p = sub(p, scale3(n, SHARE * ground(w, p).clamp(-MOST_M, MOST_M)));
     }
     (p, n)
 }
@@ -111,6 +122,12 @@ fn along(v: V3, n: V3) -> V3 {
 }
 
 fn lay(w: &ReefWorld, s: &SnailAgent, step: f32) -> ([(V3, V3); LINKS], V3) {
+    /// How far one link follows the ground against the one before it.
+    const BENDS: f32 = 0.8;
+    /// Rounds of evening out.
+    const SMOOTHED: usize = 2;
+    /// How firmly the shell holds the body square to it: under its middle, and one link before and after.
+    const GRIP: [f32; 2] = [0.9, 0.6];
     let (mid, up) = settle(w, s.pos, s.normal);
     let ahead = along(s.heading, up);
     let mut at = [(mid, up); LINKS];
@@ -119,7 +136,7 @@ fn lay(w: &ReefWorld, s: &SnailAgent, step: f32) -> ([(V3, V3); LINKS], V3) {
         for k in 1..=MIDDLE as isize {
             let (q, m) = settle(w, add(p, scale3(f, step)), n);
             // Soft, but not a hinge
-            n = normalize(add(n, scale3(m, 0.8)));
+            n = normalize(add(n, scale3(m, BENDS)));
             f = along(sub(q, p), n);
             p = q;
             at[(MIDDLE as isize + way * k) as usize] = (p, n);
@@ -128,7 +145,7 @@ fn lay(w: &ReefWorld, s: &SnailAgent, step: f32) -> ([(V3, V3); LINKS], V3) {
     // Muscle evens out the small bumps
     let mix = |a: V3, b: V3, c: V3| scale3(add(add(a, c), scale3(b, 2.0)), 0.25);
     let mut soft = at;
-    for _ in 0..2 {
+    for _ in 0..SMOOTHED {
         let from = soft;
         for k in 1..LINKS - 1 {
             let [a, b, c] = [from[k - 1], from[k], from[k + 1]];
@@ -139,7 +156,11 @@ fn lay(w: &ReefWorld, s: &SnailAgent, step: f32) -> ([(V3, V3); LINKS], V3) {
     // stays square to it
     let rest = soft[MIDDLE - 2..=MIDDLE + 2].iter();
     let normal = normalize(rest.fold([0.0; 3], |sum, (_, n)| add(sum, *n)));
-    for (k, grip) in [(MIDDLE - 1, 0.6), (MIDDLE, 0.9), (MIDDLE + 1, 0.6)] {
+    for (k, grip) in [
+        (MIDDLE - 1, GRIP[1]),
+        (MIDDLE, GRIP[0]),
+        (MIDDLE + 1, GRIP[1]),
+    ] {
         let free = soft[k].1;
         soft[k].1 = normalize(add(free, scale3(sub(normal, free), grip)));
     }
@@ -159,8 +180,13 @@ impl Drapes {
         species: SnailSpecies,
         snails: &[&SnailAgent],
     ) -> Vec<[V3; 4]> {
+        /// More than this between two frames is not a walk (m), and less than this is a rest.
+        const JUMP_M: f32 = 0.02;
+        const STILL_M: f32 = 1e-7;
+        /// Width of a snail that lives on sand, against its length.
+        const WIDE: f32 = 0.4;
         let half = half_length(species);
-        let mut pixels = vec![0.0_f32; ROWS * LINKS * 2 * 4];
+        let mut pixels = vec![0.0_f32; ROWS * LINKS * NUMBERS];
         let mut seats = Vec::with_capacity(snails.len());
         for (row, s) in snails.iter().enumerate().take(ROWS) {
             let scale = s.shell_scale;
@@ -205,20 +231,20 @@ impl Drapes {
             let out = out + (goal - out).clamp(-RISE, RISE);
             let deep = BURIED_M * (1.0 - out);
             // The siphon stretches by as much as the shell is under the sand
-            pixels[row * LINKS * 2 * 4 + 3] = deep;
+            pixels[row * LINKS * NUMBERS + 3] = deep;
             // Legs keep step with the ground
             let walked = known.as_ref().map_or(0.0, |l| {
-                l.walked + length(sub(s.pos, l.pos)).min(0.02) / scale
+                l.walked + length(sub(s.pos, l.pos)).min(JUMP_M) / scale
             });
-            pixels[row * LINKS * 2 * 4 + 7] = walked % WALK_WRAP_M;
+            pixels[row * LINKS * NUMBERS + 7] = walked % WALK_WRAP_M;
             // A snail that sits still does not rasp
             let busy = known.as_ref().map_or(1.0, |l| {
-                let goal = f32::from(length(sub(s.pos, l.pos)) > 1e-7);
+                let goal = f32::from(length(sub(s.pos, l.pos)) > STILL_M);
                 l.busy + BUSY_EASE * (goal - l.busy)
             });
-            pixels[row * LINKS * 2 * 4 + 11] = busy;
+            pixels[row * LINKS * NUMBERS + 11] = busy;
             for (k, (p, n)) in links.iter().enumerate() {
-                let i = (row * LINKS * 2 + 2 * k) * 4;
+                let i = row * LINKS * NUMBERS + NUMBERS * k;
                 pixels[i..i + 3].copy_from_slice(&[p[0], p[1] - sink, p[2]]);
                 pixels[i + 4..i + 7].copy_from_slice(n);
             }
@@ -231,7 +257,7 @@ impl Drapes {
                 // Beside the glass, not through it
                 let tank = &w.baked.field.tank;
                 for (k, most) in [(0, tank.length_x), (2, tank.depth_z)] {
-                    let room = half * fwd[k].abs() + 0.4 * half * right[k].abs();
+                    let room = half * fwd[k].abs() + WIDE * half * right[k].abs();
                     foot[k] = foot[k].clamp(room * scale, most - room * scale);
                 }
             }
