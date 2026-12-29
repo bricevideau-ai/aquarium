@@ -227,6 +227,78 @@ pub fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     ]
 }
 
+/// Turn from one organ to the next that spreads them most evenly, as in a sunflower (rad; the golden angle,
+/// 137.5 degrees), and the same as part of a full turn.
+pub const GOLDEN_ANGLE: f32 = 2.399_963;
+pub const GOLDEN_TURN: f32 = 0.381_966;
+/// Its multiples, without the whole numbers, spread evenly over 0..1 (the golden ratio less 1).
+pub const GOLDEN_SHARE: f32 = 0.618_034;
+
+/// An axis that is not along the unit vector `n`, to start a frame from.
+pub fn not_along(n: [f32; 3]) -> [f32; 3] {
+    const ALONG: f32 = 0.9;
+    if n[1].abs() < ALONG {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    }
+}
+
+/// Place `t` (0..1) along a curve that leaves `from` towards `knee` and arrives at `to` from there (a
+/// quadratic Bezier curve).
+pub fn bow(from: [f32; 3], knee: [f32; 3], to: [f32; 3], t: f32) -> [f32; 3] {
+    let u = 1.0 - t;
+    add(
+        add(scale3(from, u * u), scale3(knee, 2.0 * u * t)),
+        scale3(to, t * t),
+    )
+}
+
+/// Two unit vectors square to `dir` and to each other, for the ring of a round organ that points that way.
+pub fn across(dir: [f32; 3]) -> [[f32; 3]; 2] {
+    const UPRIGHT: f32 = 0.8;
+    let beside = if dir[1].abs() < UPRIGHT {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let a = normalize(cross(dir, beside));
+    [a, cross(dir, a)]
+}
+
+/// Smooth curve through `at` (cubic Hermite).
+pub fn profile(s: f32, at: &[(f32, f32)]) -> f32 {
+    let k = at
+        .iter()
+        .rposition(|p| p.0 <= s)
+        .unwrap_or(0)
+        .min(at.len() - 2);
+    let (a, b) = (at[k], at[k + 1]);
+    let slope = |i: usize| {
+        let (lo, hi) = (at[i.saturating_sub(1)], at[(i + 1).min(at.len() - 1)]);
+        (hi.1 - lo.1) / (hi.0 - lo.0)
+    };
+    let h = b.0 - a.0;
+    let t = ((s - a.0) / h).clamp(0.0, 1.0);
+    let (t2, t3) = (t * t, t * t * t);
+    (2.0 * t3 - 3.0 * t2 + 1.0) * a.1
+        + (t3 - 2.0 * t2 + t) * h * slope(k)
+        + (3.0 * t2 - 2.0 * t3) * b.1
+        + (t3 - t2) * h * slope(k + 1)
+}
+
+/// The way in which `distance` grows at `p`, not of length one.
+pub fn uphill(distance: &dyn Fn([f32; 3]) -> f32, p: [f32; 3]) -> [f32; 3] {
+    /// Step to either side: skims over the finest pits of the rock (m).
+    const STEP_M: f32 = 0.0015;
+    std::array::from_fn(|k| {
+        let (mut a, mut b) = (p, p);
+        a[k] += STEP_M;
+        b[k] -= STEP_M;
+        distance(a) - distance(b)
+    })
+}
+
 /// Regular grid of vertices (`rows x cols`, row-major) to triangles. `wrap_cols` closes each row
 /// into a loop. Orientation follows the vertex normals.
 pub fn grid_indices(mesh: &mut ProcMesh, base: u32, rows: usize, cols: usize, wrap_cols: bool) {
@@ -278,6 +350,7 @@ pub fn grid_normals(
 
 /// Unit icosphere with `subdiv` midpoint subdivisions (indexed; normals = positions).
 pub fn icosphere(subdiv: usize) -> ProcMesh {
+    // The corners and faces of an icosahedron, from three rectangles in the golden ratio
     let phi = (1.0 + 5.0f32.sqrt()) * 0.5;
     let mut pos: Vec<[f32; 3]> = [
         [-1.0, phi, 0.0],

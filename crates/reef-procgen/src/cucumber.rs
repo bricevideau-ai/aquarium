@@ -3,6 +3,9 @@
 //! belly and a ring of twenty mop-like tentacles around a mouth that faces the ground. Also the
 //! pellets of sand it leaves behind.
 //!
+//! Lengths are in body lengths and angles in rad. The numbers left in the formulas draw the folds, the sag of the
+//! sides and the pads of the tentacles, by eye.
+//!
 //! The body is 1 long and lies straight: the head at `z = 0`, the tail at `z = -1`, the sole at
 //! `y = 0`. The shader bends it along the animal's path. Channels:
 //! - `uv2s`: `(part, place along the organ 0..1)`, `part` = one of `PART_*`.
@@ -12,7 +15,7 @@
 
 use crate::aquascape::SplitMix64;
 use crate::proc_mesh::{
-    add, cross, grid_indices, grid_normals, icosphere, normalize, scale3, smoothstep, ProcMesh,
+    across, add, grid_indices, grid_normals, icosphere, normalize, scale3, smoothstep, ProcMesh,
 };
 use std::f32::consts::{PI, TAU};
 
@@ -24,8 +27,39 @@ pub const PART_TENTACLE: u32 = 3;
 /// Greatest radius; `reef_core::cucumber::BODY_RADIUS` keeps the same distance from rock.
 const RADIUS: f32 = 0.125;
 const TENTACLES: usize = 20;
-/// Bare spots along each side of the back.
+/// Lobes on the pad of each; how far the pads of every other tentacle reach, and the lobes of a pad.
+const LOBES: usize = 11;
+const PADS_REACH: [f32; 2] = [0.092, 0.066];
+const LOBES_REACH: [f32; 2] = [0.019, 0.012];
+/// Radii of a tentacle at root, knee and pad, and of a lobe along its length.
+const TENTACLE_R: [f32; 3] = [0.0085, 0.0062, 0.0070];
+const LOBE_R: [f32; 4] = [0.0045, 0.0034, 0.0026, 0.0002];
+/// How far behind the front end the mouth is, and its height against the greatest radius.
+const MOUTH_BACK: f32 = 0.035;
+const MOUTH_HIGH: f32 = 0.45;
+/// The head and the tail are rounded over these lengths.
+const HEAD_ROUND: f32 = 0.12;
+const TAIL_ROUND: f32 = 0.16;
+/// Bare spots along each side of the back: how many, where the first is and how far on the last, how far down the
+/// side (angle from the top), and their radius.
 const SPOTS: usize = 7;
+const SPOTS_FROM: f32 = 0.13;
+const SPOTS_OVER: f32 = 0.76;
+const SPOTS_ANGLE: f32 = 0.62;
+const SPOT_R: f32 = 0.030;
+/// Angle from the top at which the coat of sand thins out, and where the bare sole begins.
+const SOLE_FROM: [f32; 2] = [1.9, 2.4];
+/// Places where a grain may stick, and radius of the smallest; the few coarsest are three times as large.
+const GRAINS: usize = 8200;
+const GRAIN_R: f32 = 0.0019;
+const COARSER: f32 = 2.0;
+/// Papillae on the back and tube feet under the belly: how many, shortest and longest, and radius.
+const PAPILLAE: usize = 200;
+const PAPILLA_LEN: [f32; 2] = [0.004, 0.009];
+const PAPILLA_R: f32 = 0.0032;
+const FEET: usize = 440;
+const FOOT_LEN: [f32; 2] = [0.012, 0.024];
+const FOOT_R: f32 = 0.0030;
 
 /// Radius of the body at `s` (0 = head, 1 = tail) relative to the greatest.
 fn girth(s: f32) -> f32 {
@@ -33,7 +67,9 @@ fn girth(s: f32) -> f32 {
         let t = (d / len).clamp(0.0, 1.0);
         (1.0 - (1.0 - t).powi(2)).sqrt()
     };
-    end(s, 0.12) * end(1.0 - s, 0.16) * (0.90 + 0.10 * (PI * (s * 1.1 - 0.05)).sin().max(0.0))
+    end(s, HEAD_ROUND)
+        * end(1.0 - s, TAIL_ROUND)
+        * (0.90 + 0.10 * (PI * (s * 1.1 - 0.05)).sin().max(0.0))
 }
 
 /// Skin at `s` along the body and angle `a` (0 = top, pi = sole), with its folds.
@@ -60,12 +96,13 @@ fn skin_at(s: f32, a: f32) -> [f32; 3] {
 
 /// How bare of sand the skin is there: round spots in two rows, and the sole.
 fn bare(s: f32, a: f32) -> f32 {
-    let mut b = smoothstep(1.9, 2.4, a.abs());
+    let mut b = smoothstep(SOLE_FROM[0], SOLE_FROM[1], a.abs());
     for k in 0..SPOTS {
-        let c = 0.13 + 0.76 * k as f32 / (SPOTS - 1) as f32;
-        let d = ((s - c) / 0.030).hypot((a.abs() - 0.62) * RADIUS / 0.030);
+        let c = SPOTS_FROM + SPOTS_OVER * k as f32 / (SPOTS - 1) as f32;
+        let d = ((s - c) / SPOT_R).hypot((a.abs() - SPOTS_ANGLE) * RADIUS / SPOT_R);
         b = b.max(1.0 - smoothstep(0.75, 1.15, d));
     }
+    // And both ends
     b.max(1.0 - smoothstep(0.02, 0.07, s))
         .max(1.0 - smoothstep(0.0, 0.03, 1.0 - s))
 }
@@ -115,15 +152,7 @@ fn organ(
     let dir = normalize(std::array::from_fn(|k| {
         rings[rings.len() - 1].0[k] - rings[0].0[k]
     }));
-    let a = normalize(cross(
-        dir,
-        if dir[1].abs() < 0.8 {
-            [0.0, 1.0, 0.0]
-        } else {
-            [1.0, 0.0, 0.0]
-        },
-    ));
-    let b = cross(dir, a);
+    let [a, b] = across(dir);
     let start = m.vertex_count() as u32;
     for (i, &(c, r)) in rings.iter().enumerate() {
         for k in 0..sides {
@@ -174,7 +203,7 @@ pub fn cucumber_mesh(seed: u64) -> ProcMesh {
     grid_indices(&mut m, 0, ROWS, COLS, true);
 
     // The coat of sand, patchy as mucus holds it
-    for _ in 0..8200 {
+    for _ in 0..GRAINS {
         let s = rng.range(0.03, 0.985);
         let a = rng.range(-2.25, 2.25);
         let patchy =
@@ -184,13 +213,13 @@ pub fn cucumber_mesh(seed: u64) -> ProcMesh {
         }
         let p = skin_at(s, a);
         // Mostly fine sand, some coarser bits
-        let r = 0.0019 * (1.0 + 2.0 * rng.next_f32().powi(5));
+        let r = GRAIN_R * (1.0 + COARSER * rng.next_f32().powi(5));
         push_grain(&mut m, &mut rng, p, r, seat(p), bare(s, a));
     }
 
     // Papillae scattered over the back, tube feet crowded under the belly
-    for i in 0..640 {
-        let sole = i >= 200;
+    for i in 0..PAPILLAE + FEET {
+        let sole = i >= PAPILLAE;
         let s = rng.range(0.06, 0.96);
         let side = if rng.next_f32() < 0.5 { -1.0 } else { 1.0 };
         let a = side
@@ -202,13 +231,14 @@ pub fn cucumber_mesh(seed: u64) -> ProcMesh {
         let p = skin_at(s, a);
         let out = normalize([a.sin(), a.cos().max(-0.35), rng.range(-0.3, 0.3)]);
         let (len, w) = if sole {
-            (rng.range(0.012, 0.024), 0.0030)
+            (rng.range(FOOT_LEN[0], FOOT_LEN[1]), FOOT_R)
         } else {
-            (rng.range(0.004, 0.009), 0.0032)
+            (rng.range(PAPILLA_LEN[0], PAPILLA_LEN[1]), PAPILLA_R)
         };
         let tip = add(p, scale3(out, len));
         let tip = [tip[0], if sole { 0.0015 } else { tip[1] }, tip[2]];
         let half: [f32; 3] = std::array::from_fn(|k| 0.5 * (p[k] + tip[k]) + 0.15 * len * out[k]);
+        // Tube feet end in a sucker, papillae in a point
         let foot = if sole { 1.5 } else { 0.5 };
         organ(
             &mut m,
@@ -226,10 +256,10 @@ pub fn cucumber_mesh(seed: u64) -> ProcMesh {
     }
 
     // Tentacles: a stalk each, spreading into a lobed pad that dabs at the sand
-    let mouth = [0.0, 0.45 * RADIUS, -0.035];
+    let mouth = [0.0, MOUTH_HIGH * RADIUS, -MOUTH_BACK];
     for i in 0..TENTACLES {
         let ang = TAU * (i as f32 + rng.range(-0.2, 0.2)) / TENTACLES as f32;
-        let reach = if i % 2 == 0 { 0.092 } else { 0.066 } * rng.range(0.88, 1.12);
+        let reach = PADS_REACH[i % 2] * rng.range(0.88, 1.12);
         let pad = [
             mouth[0] + 1.05 * reach * ang.sin(),
             0.009 + rng.range(0.0, 0.004),
@@ -244,15 +274,19 @@ pub fn cucumber_mesh(seed: u64) -> ProcMesh {
         let id = rng.next_f32();
         organ(
             &mut m,
-            &[(root, 0.0085), (knee, 0.0062), (pad, 0.0070)],
+            &[
+                (root, TENTACLE_R[0]),
+                (knee, TENTACLE_R[1]),
+                (pad, TENTACLE_R[2]),
+            ],
             7,
             PART_TENTACLE,
             id,
             seat(root),
         );
-        for l in 0..11 {
-            let la = TAU * l as f32 / 11.0 + rng.range(-0.2, 0.2);
-            let far = if l % 2 == 0 { 0.019 } else { 0.012 } * rng.range(0.85, 1.15);
+        for l in 0..LOBES {
+            let la = TAU * l as f32 / LOBES as f32 + rng.range(-0.2, 0.2);
+            let far = LOBES_REACH[l % 2] * rng.range(0.85, 1.15);
             let tip = [
                 pad[0] + far * la.sin(),
                 rng.range(0.001, 0.006),
@@ -265,7 +299,12 @@ pub fn cucumber_mesh(seed: u64) -> ProcMesh {
             ];
             organ(
                 &mut m,
-                &[(pad, 0.0045), (mid, 0.0034), (tip, 0.0026), (tip, 0.0002)],
+                &[
+                    (pad, LOBE_R[0]),
+                    (mid, LOBE_R[1]),
+                    (tip, LOBE_R[2]),
+                    (tip, LOBE_R[3]),
+                ],
                 5,
                 PART_TENTACLE,
                 id,
@@ -280,19 +319,31 @@ pub fn cucumber_mesh(seed: u64) -> ProcMesh {
 pub fn pellet_mesh(seed: u64) -> ProcMesh {
     let mut rng = SplitMix64::new(seed);
     let mut m = ProcMesh::default();
+    /// Half its length, how much it narrows to the ends, and how far these are bent aside, against its radius.
     const HALF: f32 = 1.45;
+    const NARROWER: f32 = 0.45;
+    const BENT: f32 = 0.35;
+    /// Radius of the core in which the grains sit; the ends are closed.
+    const CORE_R: f32 = 0.78;
+    const RINGS: usize = 9;
+    const SIDES: usize = 10;
+    /// Grains on it, how far from its middle line they sit, and their radius.
+    const PACKED: usize = 330;
+    const PACKED_AT: [f32; 2] = [0.72, 0.92];
+    const PACKED_R: [f32; 2] = [0.10, 0.24];
     // Grains packed over its surface; a dark core closes the gaps
     let at = |t: f32, a: f32, r: f32| {
         let x = HALF * t;
-        let r = r * (1.0 - 0.45 * t.abs().powi(4));
-        [x, 1.0 + r * a.cos(), r * a.sin() + 0.35 * t * t - 0.15]
+        let r = r * (1.0 - NARROWER * t.abs().powi(4));
+        [x, 1.0 + r * a.cos(), r * a.sin() + BENT * t * t - 0.15]
     };
     let start = m.vertex_count() as u32;
-    for i in 0..9 {
-        let t = i as f32 / 4.0 - 1.0;
-        for k in 0..10 {
-            let a = TAU * k as f32 / 10.0;
-            let r = if i == 0 || i == 8 { 0.05 } else { 0.78 };
+    for i in 0..RINGS {
+        let t = 2.0 * i as f32 / (RINGS - 1) as f32 - 1.0;
+        for k in 0..SIDES {
+            let a = TAU * k as f32 / SIDES as f32;
+            let end = i == 0 || i == RINGS - 1;
+            let r = if end { 0.05 } else { CORE_R };
             m.push_vertex(
                 at(t, a, r),
                 [0.0, a.cos(), a.sin()],
@@ -302,14 +353,14 @@ pub fn pellet_mesh(seed: u64) -> ProcMesh {
             );
         }
     }
-    grid_indices(&mut m, start, 9, 10, true);
-    for _ in 0..330 {
+    grid_indices(&mut m, start, RINGS, SIDES, true);
+    for _ in 0..PACKED {
         let p = at(
             rng.range(-1.0, 1.0),
             rng.range(0.0, TAU),
-            rng.range(0.72, 0.92),
+            rng.range(PACKED_AT[0], PACKED_AT[1]),
         );
-        let r = rng.range(0.10, 0.24);
+        let r = rng.range(PACKED_R[0], PACKED_R[1]);
         push_grain(&mut m, &mut rng, p, r, [0.5, 0.0, 0.0, 1.0], 0.0);
     }
     m

@@ -3,17 +3,75 @@
 //! per species, see [`crate::polyp`].
 //!
 //! Vertex channels: `uv` = ([`PART_STALK`], height 0..1), `uv2` = (angle / turn, 0).
+//!
+//! Counts, sizes and proportions that can be compared with a living one have a name. The numbers left in
+//! the formulas draw its curves and set how much one part differs from the next, all by eye.
 
 use std::f32::consts::TAU;
 
 use reef_kernels::sdf_math::{hash3, hash_f32};
 
 use crate::proc_mesh::{
-    add, cross, dot, length, lerp, normalize, scale3, smoothstep, sub, ProcMesh,
+    add, bow, cross, dot, length, lerp, normalize, not_along, scale3, smoothstep, sub, uphill,
+    ProcMesh, GOLDEN_ANGLE, GOLDEN_TURN,
 };
 
 /// Parts of a polyp are numbered below this.
 pub const PART_STALK: f32 = 4.0;
+
+/// Place of the knee of a stalk, that leaves the rock at a right angle and turns to the light, along it.
+pub(crate) const KNEE: f32 = 0.45;
+/// A foot this near to rock stands on it, others on glass (m).
+pub(crate) const ON_ROCK_M: f32 = 0.010;
+
+/// The stalk and crown, by eye.
+mod head {
+    /// How deep the foot sits in rock, and on glass (m).
+    pub const SUNK_M: f32 = 0.010;
+    pub const ON_GLASS_M: f32 = 0.0005;
+    /// A stalk that bends less than this (area between its two legs, in squares of its length) is straight.
+    pub const STRAIGHT: f32 = 0.02;
+    /// Height of the dome of the crown, in radii of the stalk.
+    pub const DOME: f32 = 0.95;
+    /// Share of the rings that go to the stalk, and to the dome.
+    pub const STALK: f32 = 0.62;
+    pub const REST: f32 = 0.38;
+    /// How much wider the stalk is where it meets the rock.
+    pub const FOOT: f32 = 0.32;
+    /// Height on the drawing at the top of the dome, where 1 is the end of the stalk.
+    pub const HIGH: f32 = 1.25;
+    /// Polyps reach from the top of the dome down to this angle (rad), a little under its rim.
+    pub const POLAR: f32 = 1.72;
+    /// They are rooted in the skin, at this share of its distance from the middle.
+    pub const ROOT: f32 = 0.96;
+    /// Size of the polyps in the middle and at the rim, where the young ones are.
+    pub const SIZES: [f32; 2] = [1.05, 0.72];
+}
+
+/// The pads of crust, by eye.
+mod crust {
+    /// Sides and rings of a pad, and of one that is mostly hidden below its only polyp.
+    pub const GRID: (usize, usize) = (30, 11);
+    pub const GRID_OF_ONE: (usize, usize) = (16, 6);
+    /// How much of the way it was going a pad keeps against the way out of the rock.
+    pub const KEEPS: f32 = 0.6;
+    /// Steps onto the rock, how much of the distance each covers, and at most (m).
+    pub const STEPS: usize = 6;
+    pub const COVERS: f32 = 0.6;
+    pub const STEP_M: f32 = 0.002;
+    /// Power that brings the rings closer together at the rim.
+    pub const RINGS: f32 = 0.8;
+    /// How much the skin is shaded as if it were as even as the rock.
+    pub const SMOOTH: f32 = 0.4;
+    /// Polyps stand up to here, on the way from the middle (0) to the rim (1).
+    pub const OUT_TO: f32 = 0.90;
+    /// How much they look up, against straight off the crust.
+    pub const TO_LIGHT: f32 = 0.45;
+    /// How deep they are rooted (m).
+    pub const ROOT_M: f32 = 0.0004;
+    /// Size of the polyps in the middle and at the rim, where the young ones are.
+    pub const SIZES: [f32; 2] = [1.05, 0.78];
+}
 
 pub struct HeadShape {
     pub seed: u32,
@@ -43,12 +101,7 @@ pub struct Polyp {
 
 /// Any two directions square to `n` and each other.
 pub(crate) fn frame(n: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let a = if n[1].abs() < 0.9 {
-        [0.0, 1.0, 0.0]
-    } else {
-        [1.0, 0.0, 0.0]
-    };
-    let u = normalize(cross(a, n));
+    let u = normalize(cross(not_along(n), n));
     (u, cross(n, u))
 }
 
@@ -61,21 +114,15 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
     let rand = |k: i32| hash_f32(hash3(k, 17, 5, shape.seed));
     // The stalk leaves the rock at a right angle and turns to the light
     // Its end lies well inside the rock, whose drawn surface is pitted; not so on glass
-    let deep = if rock(shape.anchor).abs() < 0.010 {
-        0.010
+    let deep = if rock(shape.anchor).abs() < ON_ROCK_M {
+        head::SUNK_M
     } else {
-        0.0005
+        head::ON_GLASS_M
     };
     let foot = add(shape.anchor, scale3(shape.normal, -deep));
-    let knee = add(shape.anchor, scale3(shape.normal, 0.45 * l));
+    let knee = add(shape.anchor, scale3(shape.normal, KNEE * l));
     let top = add(shape.anchor, scale3(shape.axis, l));
-    let centre = |t: f32| {
-        let u = 1.0 - t;
-        add(
-            add(scale3(foot, u * u), scale3(knee, 2.0 * u * t)),
-            scale3(top, t * t),
-        )
-    };
+    let centre = |t: f32| bow(foot, knee, top, t);
     let way = |t: f32| {
         normalize(add(
             scale3(sub(knee, foot), 1.0 - t),
@@ -86,22 +133,22 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
     // the skin does not twist
     let across = {
         let c = cross(sub(knee, foot), sub(top, knee));
-        if length(c) > 0.02 * l * l {
+        if length(c) > head::STRAIGHT * l * l {
             normalize(c)
         } else {
             frame(way(0.5)).0
         }
     };
     // Crown: a dome wider than the stalk
-    let (crown_r, crown_h) = (shape.crown * r0, 0.95 * r0);
-    // Along the profile: up the stalk to s = 0.62, then over the dome
+    let (crown_r, crown_h) = (shape.crown * r0, head::DOME * r0);
+    // Along the profile: up the stalk to s = `STALK`, then over the dome
     let profile = |s: f32| -> (f32, f32, f32) {
-        if s < 0.62 {
-            let t = s / 0.62;
+        if s < head::STALK {
+            let t = s / head::STALK;
             let flare = (shape.crown - 1.0) * smoothstep(0.55, 1.0, t);
             (t, r0 * (1.0 + flare - 0.06 * (t * 5.0).sin()), 0.0)
         } else {
-            let a = (s - 0.62) / 0.38 * 0.25 * TAU;
+            let a = (s - head::STALK) / head::REST * 0.25 * TAU;
             (1.0, crown_r * a.cos(), crown_h * a.sin())
         }
     };
@@ -122,7 +169,7 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
         };
         // It widens where it meets the rock
         let grip = 1.0 - smoothstep(-0.002, 0.007, rock(at(r)));
-        at(r * (1.0 + 0.32 * grip * (1.0 - smoothstep(0.3, 0.6, t))))
+        at(r * (1.0 + head::FOOT * grip * (1.0 - smoothstep(0.3, 0.6, t))))
     };
     let mut m = ProcMesh::default();
     for i in 0..=RINGS {
@@ -130,6 +177,7 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
         for j in 0..=SIDES {
             let turn = j as f32 / SIDES as f32;
             let p = point(s, turn);
+            // Step along and round it for the slope
             let e = 0.004;
             let ds = sub(
                 point((s + e).min(0.9998), turn),
@@ -140,8 +188,8 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
             if dot(n, sub(p, centre(profile(s).0 * 0.98))) < 0.0 {
                 n = scale3(n, -1.0);
             }
-            let h = (profile(s).0 + 0.25 * profile(s).2 / crown_h).min(1.25);
-            m.push_vertex(p, n, [PART_STALK, h / 1.25], [turn, 0.0], [1.0; 4]);
+            let h = (profile(s).0 + 0.25 * profile(s).2 / crown_h).min(head::HIGH);
+            m.push_vertex(p, n, [PART_STALK, h / head::HIGH], [turn, 0.0], [1.0; 4]);
         }
     }
     let w = SIDES as u32 + 1;
@@ -161,13 +209,13 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
         .map(|i| {
             let r = |k: i32| hash_f32(hash3(i as i32, k, 91, shape.seed));
             let f = ((i as f32 + 0.5) / n as f32).sqrt();
-            let polar = 1.72 * f + 0.08 * (r(1) - 0.5);
-            let turn = i as f32 * 2.399_963 + 0.35 * (r(2) - 0.5);
+            let polar = head::POLAR * f + 0.08 * (r(1) - 0.5);
+            let turn = i as f32 * GOLDEN_ANGLE + 0.35 * (r(2) - 0.5);
             let side = add(scale3(u, turn.cos()), scale3(v, turn.sin()));
             let (sin, cos) = polar.sin_cos();
             let on = add(
-                add(top, scale3(up, crown_h * cos.max(-0.35) * 0.96)),
-                scale3(side, crown_r * sin * 0.96),
+                add(top, scale3(up, crown_h * cos.max(-0.35) * head::ROOT)),
+                scale3(side, crown_r * sin * head::ROOT),
             );
             // The outer ones lean out, and look up a little
             let look = normalize(add(
@@ -177,7 +225,9 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
             Polyp {
                 pos: on,
                 normal: look,
-                size: shape.size * lerp(1.05, 0.72, f.powi(3)) * (0.86 + 0.24 * r(4)),
+                size: shape.size
+                    * lerp(head::SIZES[0], head::SIZES[1], f.powi(3))
+                    * (0.86 + 0.24 * r(4)),
                 height: (0.92 + 0.08 * cos).clamp(0.8, 1.0),
                 random: r(5),
             }
@@ -190,10 +240,13 @@ pub fn head_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh
 /// on it. Its thin rim ends inside the rock or the next pad, so that pads make one lumpy skin.
 /// `rock` is the distance to the rock (m); on glass (far from any rock) the pad is flat.
 pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMesh, Vec<Polyp>) {
-    // The skin under a single polyp is small and mostly hidden
-    let (sides, rings) = if shape.polyps == 1 { (16, 6) } else { (30, 11) };
+    let (sides, rings) = if shape.polyps == 1 {
+        crust::GRID_OF_ONE
+    } else {
+        crust::GRID
+    };
     let rand = |k: i32| hash_f32(hash3(k, 23, 7, shape.seed));
-    let on_rock = rock(shape.anchor).abs() < 0.010;
+    let on_rock = rock(shape.anchor).abs() < ON_ROCK_M;
     let (u, v) = frame(shape.normal);
     // The rim is not round: where `turn` points, relative to `radius`
     let rim = |turn: f32| {
@@ -204,27 +257,22 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
     };
     // The way out of the rock, skimming over its finest pits; `was` where there is none
     let out_of = |p: [f32; 3], was: [f32; 3]| -> [f32; 3] {
-        let d = |k: usize| {
-            let (mut a, mut b) = (p, p);
-            a[k] += 0.0015;
-            b[k] -= 0.0015;
-            rock(a) - rock(b)
-        };
-        let g = [d(0), d(1), d(2)];
+        let g = uphill(rock, p);
         if length(g) < 1e-7 {
             return was;
         }
-        normalize(add(normalize(g), scale3(was, 0.6)))
+        normalize(add(normalize(g), scale3(was, crust::KEEPS)))
     };
     let onto = |mut p: [f32; 3], n: [f32; 3]| {
         // The distance to a rough rock grows up to twice as fast as the way
-        for _ in 0..6 {
-            p = sub(p, scale3(n, (0.6 * rock(p)).clamp(-0.002, 0.002)));
+        for _ in 0..crust::STEPS {
+            let step = (crust::COVERS * rock(p)).clamp(-crust::STEP_M, crust::STEP_M);
+            p = sub(p, scale3(n, step));
         }
         p
     };
     // Rings lie closer at the rim, where it curves down
-    let ring = |i: usize| (i as f32 / rings as f32).powf(0.8);
+    let ring = |i: usize| (i as f32 / rings as f32).powf(crust::RINGS);
     // Creep outwards from the middle along the rock, whichever way it turns
     let w = sides + 1;
     let mut ground = vec![([0.0; 3], shape.normal); (rings + 1) * w];
@@ -283,7 +331,7 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
             let n = normalize(cross(dr, dt));
             let up = ground[i * w + j].1;
             // Where the rock folds it onto itself, the way out of the rock
-            m.normals[i * w + j] = normalize(add(n, scale3(up, 0.4)));
+            m.normals[i * w + j] = normalize(add(n, scale3(up, crust::SMOOTH)));
             if dot(n, up) < 0.0 {
                 m.normals[i * w + j] = up;
             }
@@ -302,13 +350,16 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
     let polyps = (0..count)
         .map(|i| {
             let r = |k: i32| hash_f32(hash3(i as i32, k, 57, shape.seed));
-            let f = 0.90 * ((i as f32 + 0.5) / count as f32).sqrt();
-            let turn = (i as f32 * 0.381_966 + 0.05 * (r(1) - 0.5) + rand(6)).fract();
+            let f = crust::OUT_TO * ((i as f32 + 0.5) / count as f32).sqrt();
+            let turn = (i as f32 * GOLDEN_TURN + 0.05 * (r(1) - 0.5) + rand(6)).fract();
             let f = (f + 0.07 * (r(2) - 0.5)).clamp(0.02, 0.92);
             // A single one stands in the middle
             let f = if count == 1 { 0.02 } else { f };
             // Between the four vertices around it
-            let (a, b) = (f.powf(1.25) * rings as f32, turn * sides as f32);
+            let (a, b) = (
+                f.powf(1.0 / crust::RINGS) * rings as f32,
+                turn * sides as f32,
+            );
             let (i, j) = ((a as usize).min(rings - 1), (b as usize).min(sides - 1));
             let (a, b) = (a - i as f32, b - j as f32);
             let mix = |of: &[[f32; 3]]| {
@@ -319,7 +370,7 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
             let up = normalize(mix(&m.normals));
             // Off the crust and up to the light, no two alike
             let look = normalize(add(
-                add(up, [0.0, 0.45, 0.0]),
+                add(up, [0.0, crust::TO_LIGHT, 0.0]),
                 [0.30 * (r(3) - 0.5), 0.0, 0.30 * (r(4) - 0.5)],
             ));
             let look = if count == 1 {
@@ -329,13 +380,13 @@ pub fn crust_mesh(shape: &HeadShape, rock: &dyn Fn([f32; 3]) -> f32) -> (ProcMes
                 look
             };
             Polyp {
-                pos: sub(mix(&m.positions), scale3(up, 0.0004)),
+                pos: sub(mix(&m.positions), scale3(up, crust::ROOT_M)),
                 normal: look,
                 // The young ones stand at the rim
                 size: if count == 1 {
                     shape.size * (0.95 + 0.12 * r(5))
                 } else {
-                    lerp(1.05, 0.78, f * f) * (0.80 + 0.36 * r(5))
+                    lerp(crust::SIZES[0], crust::SIZES[1], f * f) * (0.80 + 0.36 * r(5))
                 },
                 height: 1.0,
                 random: r(6),

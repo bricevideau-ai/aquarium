@@ -34,6 +34,12 @@ pub const ZOANTHUS: ZoanthidShape = ZoanthidShape {
     each_row: 26,
 };
 
+/// Radius of the column (mm), and from where along it it widens to the disc (by eye).
+const COLUMN_MM: f32 = 2.3;
+const WIDENS: f32 = 0.55;
+/// Part of its length by which its foot is sunk into the mat.
+const SUNK: f32 = 0.04;
+
 /// One polyp. `detail`: 2 = seen close by, 1 = thin tentacles, 0 = flat ones, for a view from afar.
 pub fn zoanthid_mesh(shape: &ZoanthidShape, detail: usize) -> ProcMesh {
     let mut m = ProcMesh::default();
@@ -54,11 +60,18 @@ pub fn zoanthid_mesh(shape: &ZoanthidShape, detail: usize) -> ProcMesh {
     let column: Vec<u32> = (0..=up)
         .map(|i| {
             let s = i as f32 / up as f32;
-            let r = lerp(2.3, shape.disc, smoothstep(0.55, 1.0, s));
-            ring(r, shape.body * (1.04 * s - 0.04), [1.0, 0.0], PART_BODY, s)
+            let r = lerp(COLUMN_MM, shape.disc, smoothstep(WIDENS, 1.0, s));
+            ring(
+                r,
+                shape.body * ((1.0 + SUNK) * s - SUNK),
+                [1.0, 0.0],
+                PART_BODY,
+                s,
+            )
         })
         .collect();
     strips.extend(column.windows(2).map(|w| (w[0], w[1])));
+    // Rings of the disc from the rim (0) to the mouth (1), closer together around the mouth
     let across: &[f32] = match detail {
         0 => &[0.0, 0.7, 0.999],
         1 => &[0.0, 0.3, 0.6, 0.85, 0.999],
@@ -94,11 +107,13 @@ fn tentacle(m: &mut ProcMesh, shape: &ZoanthidShape, detail: usize, turn: f32, r
     let mut rings: Vec<(f32, f32)> = (0..=along)
         .map(|i| {
             let s = i as f32 / along as f32 * (1.0 - round);
+            // It bulges by a sixth
             (s, shape.tentacle_r * (0.88 + 0.16 * (PI * s).sin()))
         })
         .collect();
     let last = rings[along].1;
     rings.extend((1..=cap).map(|i| {
+        // The last ring stops a little before the tip, so that it is not a point
         let a = i as f32 / (cap as f32 + 0.15) * FRAC_PI_2;
         (1.0 - round + round * a.sin(), last * a.cos())
     }));

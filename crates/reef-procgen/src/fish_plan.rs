@@ -4,17 +4,23 @@
 //! The yellow tang and the lyretail anthias are measured on side views of living animals, the
 //! clownfish on a film; `docs/sources/reef-fishes.md` says which numbers are published.
 //!
+//! What sets a species apart is in its [`Plan`]. The numbers in the mesh builder draw the folds of the skin
+//! (lips, gill cover, eye socket) and the bow of the fin rays alike for all, by eye.
+//!
 //! All lengths are shares of the whole length, from the snout (`s` = 0) to the end of the tail
 //! (`s` = 1); heights are above the line from the snout to the middle of the tail.
 
-use crate::fish::{bones, fin, profile, FRONT, PECTORAL_BONES, PELVIC_BONES, SPINE};
+use crate::fish::{
+    blunt, bones, distance_to, fin, from_mouth, half_way, link_bones, FRONT, PECTORAL_BONES,
+    PELVIC_BONES,
+};
 use crate::fish::{
     PART_ANAL, PART_BODY, PART_CAUDAL, PART_DORSAL1, PART_DORSAL2, PART_EYE, PART_PECTORAL,
     PART_PELVIC,
 };
 use crate::proc_mesh::{
-    add, grid_indices, grid_normals, icosphere, lerp, normalize, rot_z, scale3, smoothstep,
-    ProcMesh,
+    add, grid_indices, grid_normals, icosphere, lerp, normalize, profile, rot_z, scale3,
+    smoothstep, ProcMesh,
 };
 use crate::proc_mesh::{mat_vec, sub};
 use std::f32::consts::PI;
@@ -79,7 +85,8 @@ pub struct Plan {
 impl Plan {
     /// The blunt snout starts like a ball.
     fn round(s: f32) -> f32 {
-        (1.0 - (1.0 - (s / 0.02).clamp(0.0, 1.0)).powi(2)).sqrt()
+        const BLUNT: f32 = 0.02;
+        blunt(s, BLUNT)
     }
 
     pub fn top(&self, s: f32) -> f32 {
@@ -108,8 +115,17 @@ impl Plan {
         let side = if right { 1.0 } else { -1.0 };
         let [s, y] = f.root;
         let y = y * self.tall;
-        let root = [side * (self.breadth(s, y) - 0.004).max(0.004), y, FRONT - s];
-        let reach = 0.42 * f.long;
+        /// Rooted this far under the skin, and at least this far from the middle.
+        const ROOTED: f32 = 0.004;
+        const APART: f32 = 0.004;
+        /// Place of the second joint along the fin.
+        const HALF_WAY: f32 = 0.42;
+        let root = [
+            side * (self.breadth(s, y) - ROOTED).max(APART),
+            y,
+            FRONT - s,
+        ];
+        let reach = HALF_WAY * f.long;
         let mid = [
             side * reach * f.out,
             -reach * f.down.sin(),
@@ -119,38 +135,19 @@ impl Plan {
     }
 
     fn spine_bones(&self, s: f32, jaw: f32) -> [f32; 4] {
-        let x = (s - self.neck) / self.link + 1.0;
-        if x < 0.5 {
-            return bones(0, 0, 0.0, jaw);
-        }
-        let k = (x as usize).min(SPINE - 1);
-        let t = (x - k as f32).clamp(0.0, 1.0);
-        if t < 0.5 {
-            bones(k, k.saturating_sub(1), 0.5 - t, jaw)
-        } else {
-            bones(k, (k + 1).min(SPINE - 1), t - 0.5, jaw)
-        }
-    }
-
-    /// Distance from the cleft of the mouth and which side of it (positive below).
-    fn behind_mouth(&self, s: f32, y: f32) -> (f32, f32) {
-        let a = [0.0, self.snout];
-        let d = [self.mouth[0], self.mouth[1] - self.snout];
-        let q = [s - a[0], y - a[1]];
-        let l2 = d[0] * d[0] + d[1] * d[1];
-        let t = ((q[0] * d[0] + q[1] * d[1]) / l2).clamp(0.0, 1.0);
-        let off = (q[0] - t * d[0]).hypot(q[1] - t * d[1]);
-        (off, (q[0] * d[1] - q[1] * d[0]) / l2.sqrt())
+        link_bones(s, self.neck, self.link, jaw)
     }
 
     fn body(&self, m: &mut ProcMesh) {
         const COLS: usize = 96;
-        let head = 0.36;
+        // Rings closest together at the snout, close over the rest of the head
+        const SNOUT_TO: f32 = 0.05;
+        const HEAD_TO: f32 = 0.36;
         let mut rows: Vec<f32> = (1..=30)
-            .map(|i| 0.05 * (i as f32 / 30.0).powf(1.5))
+            .map(|i| SNOUT_TO * (i as f32 / 30.0).powf(1.5))
             .collect();
-        rows.extend((1..=84).map(|i| 0.05 + (head - 0.05) * i as f32 / 84.0));
-        rows.extend((1..=56).map(|i| head + (self.end - head) * i as f32 / 56.0));
+        rows.extend((1..=84).map(|i| SNOUT_TO + (HEAD_TO - SNOUT_TO) * i as f32 / 84.0));
+        rows.extend((1..=56).map(|i| HEAD_TO + (self.end - HEAD_TO) * i as f32 / 56.0));
         let [gill_s, gill_y, gill_lo, gill_hi] = self.gill;
         let mut pos = Vec::new();
         for &s in &rows {
@@ -161,8 +158,9 @@ impl Plan {
                 let (sin, cos) = (u * PI).sin_cos();
                 let x = w * sin.signum() * sin.abs().powf(self.keel);
                 let y = mid + half * cos;
-                // Pinched in at the lips, behind the gill cover and around the eye
-                let (off, below) = self.behind_mouth(s, y);
+                // Pinched in at the lips, behind the hind edge of the gill cover (a bow) and in a ring around
+                // the eye; depths and widths by eye
+                let (off, below) = from_mouth(self.snout, self.mouth, s, y);
                 let lips = 0.0040 * (-(off / 0.0022).powi(2)).exp()
                     - 0.0014 * (-((off - 0.0056) / 0.0032).powi(2)).exp();
                 let back = s - (gill_s - 4.0 * (y - gill_y).powi(2));
@@ -181,6 +179,7 @@ impl Plan {
                 let d = normalize([x / w.max(1e-4), 0.5 * (y - mid) / half.max(1e-4), 0.0]);
                 let p = [x - inward * d[0], y - inward * d[1], FRONT - s];
                 pos.push(p);
+                // The lower jaw drops, less towards the throat
                 let deep = self.mouth[0];
                 let jaw = if below > 0.0 {
                     (1.0 - smoothstep(0.7 * deep, 1.6 * deep, s)) * smoothstep(0.0, 0.0015, below)
@@ -197,6 +196,7 @@ impl Plan {
             }
         }
         let normals = grid_normals(&pos, rows.len(), COLS, true, 1.0);
+        // A place on the flank tells which way they point
         let probe = 100 * COLS + COLS / 4;
         let sign = (normals[probe][0] * pos[probe][0]).signum();
         for (i, n) in normals.iter().enumerate() {
@@ -222,9 +222,12 @@ impl Plan {
         let lean = ((self.breadth(s, y - step) - self.breadth(s, y + step)) / (2.0 * step)).atan();
         for side in [1.0_f32, -1.0] {
             let mut ball = icosphere(4);
-            let flat = [0.45 * r, r, r];
+            /// How far the ball stands out and how deep its middle sits, against its radius.
+            const OUT: f32 = 0.45;
+            const SUNK: f32 = 0.22;
+            let flat = [OUT * r, r, r];
             let turn = rot_z(side * lean);
-            let at = [side * (self.breadth(s, y) - 0.22 * r), y, FRONT - s];
+            let at = [side * (self.breadth(s, y) - SUNK * r), y, FRONT - s];
             ball.colors.fill(bones(0, 0, 0.0, 0.0));
             for i in 0..ball.vertex_count() {
                 let n = ball.positions[i];
@@ -250,6 +253,14 @@ impl Plan {
                 .collect()
         };
         let (foot, along, high) = (line(0), line(1), line(2));
+        /// Rays start this far under the skin; those of the tail at this share of its height.
+        const ROOTED: f32 = 0.006;
+        const TAIL_ROOT: f32 = 0.94;
+        /// How far a ray bows back towards its tip, and how much of it goes with the back further behind rather
+        /// than with the place it stands on.
+        const BOW: f32 = 0.10;
+        const TRAILS: f32 = 0.35;
+        // Lines across the fin, and steps from base to edge
         let (cols, rows) = if f.part == PART_CAUDAL {
             (68, 16)
         } else {
@@ -257,11 +268,10 @@ impl Plan {
         };
         fin(m, f.part, cols, rows, |u, h| {
             let s0 = profile(u, &foot);
-            // The rays start a little under the skin
             let y0 = match f.part {
-                PART_CAUDAL => lerp(self.top(s0), self.bottom(s0), u) * 0.94,
-                PART_ANAL => self.bottom(s0) + 0.006,
-                _ => self.top(s0) - 0.006,
+                PART_CAUDAL => lerp(self.top(s0), self.bottom(s0), u) * TAIL_ROOT,
+                PART_ANAL => self.bottom(s0) + ROOTED,
+                _ => self.top(s0) - ROOTED,
             };
             let (s1, y1) = (profile(u, &along), profile(u, &high) * self.tall);
             let s = lerp(s0, s1, h);
@@ -269,7 +279,7 @@ impl Plan {
             let bow = if f.part == PART_CAUDAL {
                 h
             } else {
-                h + 0.10 * (PI * h).sin()
+                h + BOW * (PI * h).sin()
             };
             let p = [0.0, lerp(y0, y1, bow), FRONT - s];
             let extra = if f.part == PART_CAUDAL {
@@ -281,7 +291,7 @@ impl Plan {
             let hold = if f.part == PART_CAUDAL {
                 s
             } else {
-                lerp(s0, s, 0.35)
+                lerp(s0, s, TRAILS)
             };
             (p, self.spine_bones(hold, 0.0), extra)
         });
@@ -304,8 +314,7 @@ impl Plan {
                     h * long * turn.sin(),
                     -h * long * turn.cos(),
                 ];
-                let w = 0.5 - 0.5 * smoothstep(0.0, 0.30, (h - 0.45).abs());
-                let (a, b) = if h < 0.45 { (0, 1) } else { (1, 0) };
+                let (a, b, w) = half_way(h);
                 (
                     add(add(root, foot), ray),
                     bones(first + a, first + b, w, 0.0),
@@ -338,30 +347,20 @@ impl Plan {
     /// Distance (in body lengths) from the skin of a straight fish to `p`: see
     /// [`crate::fish::body_distance`].
     pub fn body_distance(&self, p: V3) -> f32 {
-        let s = FRONT - p[2];
-        let near = s.clamp(0.02, self.end);
-        let (hi, lo, w) = (
-            self.top(near),
-            self.bottom(near),
-            self.width(near).max(0.004),
-        );
-        let (mid, half) = (0.5 * (hi + lo), 0.5 * (hi - lo));
-        let y = p[1] - mid;
-        let r = (p[0] / w).hypot(y / half).max(1e-3);
-        let across = p[0].hypot(y) * (1.0 - 1.0 / r);
-        if s == near {
-            across
-        } else {
-            across.max(0.0).hypot(s - near)
-        }
+        distance_to(p, self.end, |s| {
+            [self.top(s), self.bottom(s), self.width(s)]
+        })
     }
 
     /// See [`crate::fish::flank`].
     pub fn flank(&self, s: f32, side: f32) -> (V3, V3) {
-        let y = lerp(self.bottom(s), self.top(s), 0.62);
+        /// Where between belly (0) and back (1) a cleaner holds on, and step to either side for the slope.
+        const HOLD: f32 = 0.62;
+        const STEP: f32 = 0.01;
+        let y = lerp(self.bottom(s), self.top(s), HOLD);
         let at = |s: f32, y: f32| [side * self.breadth(s, y), y, FRONT - s];
-        let along = sub(at(s + 0.01, y), at(s - 0.01, y));
-        let up = sub(at(s, y + 0.01), at(s, y - 0.01));
+        let along = sub(at(s + STEP, y), at(s - STEP, y));
+        let up = sub(at(s, y + STEP), at(s, y - STEP));
         let n = normalize(crate::proc_mesh::cross(up, along));
         (at(s, y), scale3(n, (n[0] * side).signum()))
     }

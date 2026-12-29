@@ -4,15 +4,19 @@
 //! Vertex channels of the skin: `uv` = (part, place along it 0..1), `uv2` = (angle / turn, how near a
 //! mouth is 0..1). Of a tentacle, in millimetres and pointing to +Y: `uv` = ([`PART_TENTACLE`],
 //! place along it 0..1), `uv2` = (angle / turn, 0).
+//!
+//! Counts, sizes and proportions that can be compared with a living one have a name. The numbers left in
+//! the formulas draw its curves and set how much one part differs from the next, all by eye.
 
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 use reef_kernels::sdf_math::{hash3, hash_f32};
 
-use crate::mat_coral::{frame, Polyp};
+use crate::mat_coral::{frame, Polyp, KNEE, ON_ROCK_M};
 use crate::proc_mesh::{
-    add, cross, dot, length, lerp, normalize, scale3, smoothstep, sub, ProcMesh,
+    add, bow, cross, dot, length, lerp, normalize, scale3, smoothstep, sub, uphill, ProcMesh,
+    GOLDEN_SHARE,
 };
 
 pub const PART_TENTACLE: f32 = 0.0;
@@ -99,6 +103,67 @@ const COLUMN: usize = 8;
 /// Flesh between disc and underside (m).
 const THICK: f32 = 0.0013;
 const MOST_TENTACLES: usize = 1700;
+const M_PER_MM: f32 = 1e-3;
+
+/// The disc, by eye. Sizes relative to its radius unless noted.
+mod disc {
+    /// Way between the mouths of one that has several, and how much longer it is for each more than one.
+    pub const MOUTHS_APART: f32 = 0.62;
+    pub const LONGER: f32 = 0.13;
+    /// Discs further above each other than this pass; others meet halfway, where each goes on under the
+    /// other for a little (relative to the way there), but ends no nearer than so many radii of the column.
+    /// Only the sides that face the other one (cosine) are cut.
+    pub const PASS: f32 = 0.7;
+    pub const OVERLAP: f32 = 1.04;
+    pub const LEAST: f32 = 1.1;
+    pub const FACES: f32 = 0.05;
+    /// Power that brings the rings closer together at the rim.
+    pub const RINGS: f32 = 0.85;
+    /// Width of a mouth and height of its lips: at the least (m), and per radius of the disc.
+    pub const MOUTH_M: f32 = 0.0011;
+    pub const MOUTH: f32 = 0.035;
+    pub const LIPS_M: f32 = 0.0008;
+    pub const LIPS: f32 = 0.045;
+    /// Height over the rock that it keeps (m); steps out of the rock, how much of the missing way each covers,
+    /// and at most (m); how much it is pushed the way it looks, against the way out of the rock.
+    pub const OVER_ROCK_M: f32 = 0.0030;
+    pub const STEPS: usize = 8;
+    pub const COVERS: f32 = 0.8;
+    pub const STEP_M: f32 = 0.003;
+    pub const KEEPS: f32 = 1.2;
+    /// How many times it is smoothed after that.
+    pub const SMOOTHED: usize = 3;
+}
+
+/// The column, by eye.
+mod column {
+    /// It meets the underside at so many of its radii, in a round that takes this share of its length.
+    pub const JOINS: f32 = 1.15;
+    pub const ROUND: f32 = 0.35;
+    /// How deep the foot sits in rock, and on glass (m).
+    pub const SUNK_M: f32 = 0.006;
+    pub const ON_GLASS_M: f32 = 0.0003;
+}
+
+/// The tentacles, by eye.
+mod stubs {
+    /// Places tried for each square of the least way between them.
+    pub const TRIES: f32 = 12.0;
+    /// They stand up to here, on the way from the middle (0) to the rim (1), and not where a mouth is nearer
+    /// than this (1 = in it).
+    pub const OUT_TO: f32 = 0.985;
+    pub const OFF_MOUTH: f32 = 0.22;
+    /// How much they lean at random (slope, from side to side).
+    pub const LEANS: f32 = 0.35;
+    /// Size of the smallest, and how much larger the largest is; the same for the fringe at the rim.
+    pub const SIZES: [f32; 2] = [0.76, 0.44];
+    pub const FRINGE_SIZES: [f32; 2] = [0.70, 0.25];
+    /// How deep they are rooted (m).
+    pub const ROOT_M: f32 = 0.0002;
+    /// Length of the wavy rim against a circle, and where the fringe stands on it.
+    pub const RIM: f32 = 1.05;
+    pub const FRINGE_AT: f32 = 0.992;
+}
 
 /// Skin of a mushroom, and its tentacles. `rock` is the distance to the rock (m), over which the
 /// disc lies.
@@ -112,13 +177,13 @@ pub fn mushroom_mesh(
     let up = shape.axis;
     let (u, v) = frame(up);
     let top = add(shape.anchor, scale3(up, l));
-    let on_rock = rock(shape.anchor).abs() < 0.010;
+    let on_rock = rock(shape.anchor).abs() < ON_ROCK_M;
 
     // Mouths in a row, along which the disc is stretched
     let mouths: Vec<f32> = (0..shape.mouths.max(1))
-        .map(|k| (k as f32 - 0.5 * (shape.mouths.max(1) - 1) as f32) * 0.62 * big)
+        .map(|k| (k as f32 - 0.5 * (shape.mouths.max(1) - 1) as f32) * disc::MOUTHS_APART * big)
         .collect();
-    let long = 0.13 * (mouths.len() - 1).min(2) as f32;
+    let long = disc::LONGER * (mouths.len() - 1).min(2) as f32;
     let tilt = rand(1) * PI;
     // How far it reaches, and how much of it has to be folded away, by angle. Where two discs meet,
     // both end and stand up
@@ -136,15 +201,16 @@ pub fn mushroom_mesh(
             for &(q, other) in shape.near {
                 let d = sub(q, top);
                 // Far above or below, they pass over each other
-                if dot(d, up).abs() > 0.7 * big.max(other) {
+                if dot(d, up).abs() > disc::PASS * big.max(other) {
                     continue;
                 }
                 let d = sub(d, scale3(up, dot(d, up)));
                 let away = length(d).max(1e-4);
-                let line = ((away * away + big * big - other * other) / (2.0 * away)).max(1.1 * rs);
+                let line = ((away * away + big * big - other * other) / (2.0 * away))
+                    .max(disc::LEAST * rs);
                 let facing = dot(way, d) / away;
-                if facing > 0.05 {
-                    ends = ends.min(line * 1.04 / facing);
+                if facing > disc::FACES {
+                    ends = ends.min(line * disc::OVERLAP / facing);
                 }
             }
             (ends, (r / ends - 1.0).clamp(0.0, 1.0))
@@ -167,30 +233,24 @@ pub fn mushroom_mesh(
         })
         .collect();
 
-    let ring = |i: usize| (i as f32 / TOP as f32).powf(0.85);
+    let ring = |i: usize| (i as f32 / TOP as f32).powf(disc::RINGS);
     // How near a mouth is
     let lips = |x: f32, y: f32| -> f32 {
         let (s, c) = tilt.sin_cos();
         let (along, across) = (x * c + y * s, y * c - x * s);
-        let wide = 0.0011 + 0.035 * big;
+        let wide = disc::MOUTH_M + disc::MOUTH * big;
         mouths
             .iter()
             .map(|m| (-((along - m).powi(2) + across.powi(2)) / (wide * wide)).exp())
             .fold(0.0, f32::max)
     };
     let out_of = |p: [f32; 3]| -> [f32; 3] {
-        let d = |k: usize| {
-            let (mut a, mut b) = (p, p);
-            a[k] += 0.0015;
-            b[k] -= 0.0015;
-            rock(a) - rock(b)
-        };
-        let g = [d(0), d(1), d(2)];
+        let g = uphill(rock, p);
         // Mostly the way the disc looks, so that it does not fold
         if length(g) < 1e-7 {
             up
         } else {
-            normalize(add(normalize(g), scale3(up, 1.2)))
+            normalize(add(normalize(g), scale3(up, disc::KEEPS)))
         }
     };
     let mut disc = Vec::with_capacity((TOP + 1) * W);
@@ -209,25 +269,29 @@ pub fn mushroom_mesh(
                 * (4.0 * style.bulge * f * f * (1.0 - f * f) - style.droop * f.powi(4)
                     + style.folds * f.powi(3) * folds * (1.0 + 1.2 * tight)
                     + 0.55 * tight * f.powi(3))
-                + (0.0008 + 0.045 * big) * near;
+                + (disc::LIPS_M + disc::LIPS * big) * near;
             let mut p = add(top, add(add(scale3(u, x), scale3(v, y)), scale3(up, z)));
             if on_rock {
                 // It lies over what is in its way
-                let clear = 0.0030 * smoothstep(0.0, 0.3, f);
-                for _ in 0..8 {
+                let clear = disc::OVER_ROCK_M * smoothstep(0.0, 0.3, f);
+                for _ in 0..disc::STEPS {
                     let short = clear - rock(p);
                     if short <= 0.0 {
                         break;
                     }
-                    p = add(p, scale3(out_of(p), (0.8 * short).min(0.003)));
+                    p = add(
+                        p,
+                        scale3(out_of(p), (disc::COVERS * short).min(disc::STEP_M)),
+                    );
                 }
             }
             disc.push(p);
             lip.push(near);
         }
     }
-    // Pushed off the rock by itself, a point would stand out as a spike
-    for _ in 0..3 {
+    // Pushed off the rock by itself, a point would stand out as a spike: each keeps six parts of its place and
+    // takes one of each of its four neighbours
+    for _ in 0..disc::SMOOTHED {
         let was = disc.clone();
         for i in 2..=TOP {
             for j in 0..W {
@@ -245,14 +309,15 @@ pub fn mushroom_mesh(
     // Rings of the whole skin, from the mouth over the rim to the foot
     let mut rows: Vec<Vec<[f32; 3]>> = disc.chunks(W).map(<[_]>::to_vec).collect();
     let mut tags: Vec<(f32, f32)> = (0..=TOP).map(|i| (PART_DISC, ring(i))).collect();
-    let within = (rs * 1.15 / big).min(0.8);
+    let within = (rs * column::JOINS / big).min(0.8);
     let below = |f: f32, j: usize| {
-        let at = (f.powf(1.0 / 0.85) * TOP as f32).min(TOP as f32 - 1e-3);
+        let at = (f.powf(1.0 / disc::RINGS) * TOP as f32).min(TOP as f32 - 1e-3);
         let (i, t) = (at as usize, at.fract());
         let p = add(
             scale3(disc[i * W + j], 1.0 - t),
             scale3(disc[(i + 1) * W + j], t),
         );
+        // Thin at the rim, thicker towards the column
         let thick = THICK * (1.0 - 0.75 * f.powi(6)) + 0.12 * l * (1.0 - f).powi(2);
         add(p, scale3(up, -thick))
     };
@@ -262,29 +327,31 @@ pub fn mushroom_mesh(
         tags.push((PART_UNDER, f));
     }
     // The column bends from the disc to the rock and widens at its foot, which is sunk in it
-    let deep = if on_rock { 0.006 } else { 0.0003 };
+    let deep = if on_rock {
+        column::SUNK_M
+    } else {
+        column::ON_GLASS_M
+    };
     let foot = add(shape.anchor, scale3(shape.normal, -deep));
-    let knee = add(shape.anchor, scale3(shape.normal, 0.45 * l));
+    let knee = add(shape.anchor, scale3(shape.normal, KNEE * l));
     let head = add(top, scale3(up, -THICK));
     let last = rows[rows.len() - 1].clone();
     for i in 1..=COLUMN {
         let t = i as f32 / COLUMN as f32;
         let s = 1.0 - t;
-        let centre = add(
-            add(scale3(head, s * s), scale3(knee, 2.0 * s * t)),
-            scale3(foot, t * t),
-        );
+        let centre = bow(head, knee, foot, t);
         let n = normalize(add(scale3(up, s), scale3(shape.normal, t)));
         let row = (0..W).map(|j| {
             let a = (j % SIDES) as f32 / SIDES as f32 * TAU;
             let side = add(scale3(u, a.cos()), scale3(v, a.sin()));
             let side = normalize(sub(side, scale3(n, dot(side, n))));
+            // Narrowest in the middle
             let r = rs
                 * (0.86 + 0.40 * (2.0 * t - 0.8).max(0.0).powi(2) + 0.12 * s)
                 * (1.0 + 0.05 * (4.0 * a + TAU * rand(8)).sin() + 0.03 * (9.0 * a).sin());
             let p = add(centre, scale3(side, r));
             // It leaves the underside in a round
-            let blend = smoothstep(0.0, 0.35, t);
+            let blend = smoothstep(0.0, column::ROUND, t);
             let from = add(last[j], sub(centre, head));
             add(scale3(from, 1.0 - blend), scale3(p, blend))
         });
@@ -322,7 +389,7 @@ pub fn mushroom_mesh(
     // Between the four vertices around a place on the disc: where it is, the way it looks, and
     // how near a mouth is
     let on = |f: f32, turn: f32| {
-        let a = f.clamp(0.0, 1.0).powf(1.0 / 0.85) * TOP as f32;
+        let a = f.clamp(0.0, 1.0).powf(1.0 / disc::RINGS) * TOP as f32;
         let b = turn.rem_euclid(1.0) * SIDES as f32;
         let (i, j) = ((a as usize).min(TOP - 1), (b as usize).min(SIDES - 1));
         let (a, b) = (a - i as f32, b - j as f32);
@@ -334,7 +401,7 @@ pub fn mushroom_mesh(
         (mix(&m.positions), normalize(mix(&m.normals)), lip[q])
     };
     let mean = reach.iter().map(|r| r.0 * r.0).sum::<f32>() / SIDES as f32;
-    let room = style.apart_mm.map(|a| a * 1e-3);
+    let room = style.apart_mm.map(|a| a * M_PER_MM);
     // Strewn over the skin evenly, at least so far apart: the folded and drooping rim has more skin
     // than the disc is wide, and so more tentacles
     let mut skin = vec![0.0_f32; TOP * SIDES + 1];
@@ -348,8 +415,8 @@ pub fn mushroom_mesh(
         skin[k + 1] = skin[k] + 0.5 * length(cross(across[0], across[1]));
     }
     let all = skin[TOP * SIDES];
-    let tries = (12.0 * all / (room[0] * room[0])) as usize;
-    let mut list: Vec<Polyp> = Vec::with_capacity(tries / 12 + 200);
+    let tries = (stubs::TRIES * all / (room[0] * room[0])) as usize;
+    let mut list: Vec<Polyp> = Vec::with_capacity(MOST_TENTACLES);
     let mut taken: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
     let cell = |p: [f32; 3]| p.map(|x| (x / room[0]).floor() as i32);
     for i in 0..tries {
@@ -357,12 +424,12 @@ pub fn mushroom_mesh(
             break;
         }
         let r = |k: i32| hash_f32(hash3(i as i32, k, 73, shape.seed));
-        let share = (i as f32 * 0.618_034 + rand(9)).fract() * all;
+        let share = (i as f32 * GOLDEN_SHARE + rand(9)).fract() * all;
         let k = skin.partition_point(|a| *a < share).clamp(1, TOP * SIDES) - 1;
         let (a, b) = (ring(k / SIDES), ring(k / SIDES + 1));
-        let f = (a * a + (b * b - a * a) * r(1)).sqrt().min(0.985);
+        let f = (a * a + (b * b - a * a) * r(1)).sqrt().min(stubs::OUT_TO);
         let (pos, normal, near) = on(f, ((k % SIDES) as f32 + r(2)) / SIDES as f32);
-        if near > 0.22 || (style.bare[0]..style.bare[1]).contains(&f) {
+        if near > stubs::OFF_MOUTH || (style.bare[0]..style.bare[1]).contains(&f) {
             continue;
         }
         let c = cell(pos);
@@ -377,33 +444,33 @@ pub fn mushroom_mesh(
             continue;
         }
         taken.entry(c).or_default().push(list.len());
-        let lean = 0.35 * (r(3) - 0.5);
+        let lean = stubs::LEANS * (r(3) - 0.5);
         list.push(Polyp {
             pos,
             normal: normalize(add(
                 normal,
-                add(scale3(u, lean), scale3(v, 0.35 * (r(4) - 0.5))),
+                add(scale3(u, lean), scale3(v, stubs::LEANS * (r(4) - 0.5))),
             )),
-            size: 0.76 + 0.44 * r(5),
+            size: stubs::SIZES[0] + stubs::SIZES[1] * r(5),
             height: f,
             random: r(6),
         });
     }
     for t in &mut list {
-        t.pos = sub(t.pos, scale3(t.normal, 0.0002));
+        t.pos = sub(t.pos, scale3(t.normal, stubs::ROOT_M));
     }
     if room[1] > 0.0 {
-        let n = (TAU * mean.sqrt() * 1.05 / room[1]) as usize;
+        let n = (TAU * mean.sqrt() * stubs::RIM / room[1]) as usize;
         for i in 0..n {
             let r = |k: i32| hash_f32(hash3(i as i32, k, 79, shape.seed));
             let turn = (i as f32 + 0.3 * (r(1) - 0.5)) / n as f32;
-            let (pos, normal, _) = on(0.992, turn);
+            let (pos, normal, _) = on(stubs::FRINGE_AT, turn);
             let (inner, _, _) = on(0.90, turn);
             let out = normalize(sub(pos, inner));
             list.push(Polyp {
                 pos,
                 normal: normalize(add(scale3(out, 0.8 + 0.4 * r(2)), scale3(normal, 0.55))),
-                size: 0.70 + 0.25 * r(3),
+                size: stubs::FRINGE_SIZES[0] + stubs::FRINGE_SIZES[1] * r(3),
                 height: 1.0,
                 random: r(4),
             });
@@ -416,7 +483,7 @@ pub fn mushroom_mesh(
 pub fn tentacle_mesh(kind: Tentacle, detail: usize) -> ProcMesh {
     let mut m = ProcMesh::default();
     let sides = [3, 6, 10][detail];
-    // Radius and height (mm) from the root to the tip
+    // Radius and height (mm) from the root to the tip, drawn after photographs
     let profile: Vec<(f32, f32)> = match (kind, detail) {
         (Tentacle::Wart, 0) => vec![(0.62, -0.05), (0.30, 0.42)],
         (Tentacle::Wart, _) => vec![(0.75, -0.08), (0.56, 0.16), (0.42, 0.40), (0.20, 0.55)],

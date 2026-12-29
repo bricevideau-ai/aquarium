@@ -20,7 +20,15 @@
 //! along the generating curve.
 
 use crate::proc_mesh::*;
+use reef_kernels::sdf_math::{hash_f32, hash_u32, value_noise_2d};
 use std::f32::consts::{PI, TAU};
+
+/// Side of the shell, in `uv2.y` for the shader.
+const REGION_OUTER: f32 = 0.0;
+const REGION_LIP: f32 = 0.5;
+const REGION_INNER: f32 = 1.0;
+/// Relief given to the lip and to the pillar, in `uv2.x`.
+const SMOOTH_RELIEF: f32 = 0.3;
 
 /// Spiral ridge running along the shell (constant position on the generating curve).
 #[derive(Clone, Copy, Debug)]
@@ -646,11 +654,24 @@ pub fn ear_shell(length_m: f32) -> ProcMesh {
     const SEGS: usize = 176;
     /// Growth per whorl.
     const GAIN: f32 = 5.0;
-    let half = [0.33 * length_m, 0.5 * length_m];
-    let height = 0.19 * length_m;
-    let apex = [-0.09 * length_m, -0.34 * length_m];
+    // Shares of the length, by eye: half the width and length, height, and place of the apex (across, ahead)
+    const HALF: [f32; 2] = [0.33, 0.5];
+    const HEIGHT: f32 = 0.19;
+    const APEX: [f32; 2] = [-0.09, -0.34];
+    /// Size of the first ring against the last.
+    const SMALLEST: f32 = 0.012;
+    /// Fine spiral threads around the shell, and how high they stand (share of the length).
+    const THREADS: f32 = 22.0;
+    const THREAD: f32 = 0.0008;
+    /// How much more one side bulges than the other: the outline of an egg.
+    const EGG: f32 = 0.10;
+    /// The apex end of the atlas is left out: this shell has no worn spire.
+    const ATLAS_FROM: f32 = 0.25;
+    let half = HALF.map(|v| v * length_m);
+    let height = HEIGHT * length_m;
+    let apex = APEX.map(|v| v * length_m);
     // Ring sizes: even steps towards the lip, crowded at the apex
-    let size = |r: usize| 0.012 + 0.988 * (r as f32 / (RINGS - 1) as f32).powf(1.6);
+    let size = |r: usize| SMALLEST + 0.988 * (r as f32 / (RINGS - 1) as f32).powf(1.6);
     let mut relief = Vec::with_capacity(RINGS * SEGS);
     let mut pos = Vec::with_capacity(RINGS * SEGS);
     for r in 0..RINGS {
@@ -661,12 +682,12 @@ pub fn ear_shell(length_m: f32) -> ProcMesh {
             // Each whorl bulges and dips into the suture, which fades out on the body whorl
             let coil = 1.0 - smoothstep(0.45, 0.95, v);
             let bulge = (whorl * PI).sin().sqrt() * 0.42 * v.powf(0.7) * coil;
-            let threads = (0.5 + 0.5 * (a * 22.0).cos()) * smoothstep(0.1, 0.5, v);
-            let egg = 1.0 + 0.10 * a.sin() * v;
+            let threads = (0.5 + 0.5 * (a * THREADS).cos()) * smoothstep(0.1, 0.5, v);
+            let egg = 1.0 + EGG * a.sin() * v;
             let y = (1.0 - v.powf(2.3)).max(0.0).powf(0.62) + bulge - 0.10 * coil * v;
             pos.push([
                 lerp(apex[0], 0.0, v) + half[0] * v * a.cos() * egg,
-                y * height + threads * 0.0008 * length_m,
+                y * height + threads * THREAD * length_m,
                 lerp(apex[1], 0.0, v) + half[1] * v * a.sin(),
             ]);
             relief.push(0.25 * threads + bulge);
@@ -681,12 +702,18 @@ pub fn ear_shell(length_m: f32) -> ProcMesh {
     let mut mesh = ProcMesh::default();
     for (i, q) in pos.iter().enumerate() {
         let (r, k) = (i / SEGS, i % SEGS);
-        let region = if r == RINGS - 1 { 0.5 } else { 0.0 };
+        let region = if r == RINGS - 1 {
+            REGION_LIP
+        } else {
+            REGION_OUTER
+        };
         mesh.push_vertex(
             *q,
             scale3(up[i], sign),
-            // The apex end of the atlas is left out: this shell has no worn spire
-            [k as f32 / SEGS as f32, 0.25 + 0.75 * size(r)],
+            [
+                k as f32 / SEGS as f32,
+                ATLAS_FROM + (1.0 - ATLAS_FROM) * size(r),
+            ],
             [relief[i], region],
             [1.0; 4],
         );
@@ -728,8 +755,11 @@ fn sample_profile(
     weights: &[f32],
     samples: usize,
 ) -> Vec<([f32; 2], [f32; 2], f32)> {
+    /// Steps along the curve for each sample, and step to either side for its slope (control points).
+    const FINER: usize = 16;
+    const STEP: f32 = 1e-3;
     let n = pts.len() as f32;
-    let fine = samples * 16;
+    let fine = samples * FINER;
     let mut cum = vec![0.0f32; fine + 1];
     let mut prev = catmull_rom_closed(pts, 0.0);
     for i in 1..=fine {
@@ -761,9 +791,8 @@ fn sample_profile(
         let seg = (cum[j + 1] - cum[j]).max(1e-9);
         let u = (j as f32 + (target - cum[j]) / seg) / fine as f32 * n;
         let p = catmull_rom_closed(pts, u);
-        let e = 1e-3;
-        let a = catmull_rom_closed(pts, u - e);
-        let b = catmull_rom_closed(pts, u + e);
+        let a = catmull_rom_closed(pts, u - STEP);
+        let b = catmull_rom_closed(pts, u + STEP);
         let d = [b[0] - a[0], b[1] - a[1]];
         let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-12);
         // Outward normal of a counter-clockwise loop is (dy, -dx)
@@ -782,18 +811,26 @@ fn loop_dist(a: f32, b: f32, n: f32) -> f32 {
 /// Sculpture displacement (units of `h`) at profile parameter `u` and growth turn `turn`
 /// (whorls from the apex).
 fn sculpture(p: &ShellParams, u: f32, turn: f32, n_ctrl: f32) -> f32 {
+    /// A cord is not felt beyond so many half-widths from its middle.
+    const CORD_ENDS: f32 = 3.0;
+    /// Beads are this sharp (their half-width is 1/4.5 of their distance) and this high, against a smooth cord, so
+    /// that both hold about as much shell.
+    const BEAD_SHARP: f32 = 4.5;
+    const BEAD_HIGH: f32 = 1.6;
+    /// Half-width of a varix (whorls).
+    const VARIX_WIDTH: f32 = 0.025;
     let mut d = 0.0;
     for c in &p.cords {
         let w = loop_dist(u, c.u, n_ctrl) / c.width.max(1e-4);
-        if w > 3.0 {
+        if w > CORD_ENDS {
             continue;
         }
         let profile = (-w * w).exp();
         let bead = if c.beads_per_turn > 0.0 {
             // Picado nodule term: Gaussian bumps repeating along the growth spiral
             let ph = (turn * c.beads_per_turn).fract() - 0.5;
-            let g = (-(ph * 4.5).powi(2)).exp();
-            (1.0 - c.bead_contrast) + c.bead_contrast * 1.6 * g
+            let g = (-(ph * BEAD_SHARP).powi(2)).exp();
+            (1.0 - c.bead_contrast) + c.bead_contrast * BEAD_HIGH * g
         } else {
             1.0
         };
@@ -809,7 +846,7 @@ fn sculpture(p: &ShellParams, u: f32, turn: f32, n_ctrl: f32) -> f32 {
     if p.varix_every_turns > 0.0 && p.varix_height > 0.0 {
         let ph = (turn / p.varix_every_turns).fract();
         let dist = ph.min(1.0 - ph) * p.varix_every_turns; // whorls
-        d += p.varix_height * (-(dist / 0.025).powi(2)).exp();
+        d += p.varix_height * (-(dist / VARIX_WIDTH).powi(2)).exp();
     }
     // Smooth protoconch, sculpture fading in over the first whorls
     d * smoothstep(p.protoconch_turns * 0.6, p.protoconch_turns + 0.8, turn)
@@ -837,7 +874,19 @@ pub struct ShellMesh {
 
 /// Grow the shell surface described by `p`.
 pub fn grow_shell(p: &ShellParams) -> ShellMesh {
-    let g_turn = p.gain_per_turn.max(1.01);
+    /// A shell must grow at least a little with each whorl.
+    const LEAST_GAIN: f32 = 1.01;
+    /// Steps of the growth spiral for each row; rows lie closer where the whorl is large, by this exponent of its
+    /// size, which counts as no smaller than this.
+    const FINER: usize = 8;
+    const CLOSER: f32 = 0.75;
+    const SMALLEST: f32 = 0.06;
+    /// The outer lip flares over this last part of a whorl.
+    const FLARE_OVER: f32 = 0.08;
+    /// Rings that round the lip, and how far it bulges against its thickness.
+    const LIP_STEPS: usize = 4;
+    const LIP_BULGE: f32 = 0.45;
+    let g_turn = p.gain_per_turn.max(LEAST_GAIN);
     let cot_alpha = g_turn.ln() / TAU;
     let h = (g_turn - 1.0) / (g_turn + 1.0);
     let beta = p.spire_half_angle_deg.to_radians();
@@ -852,12 +901,12 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
     let theta_min = -p.turns * TAU;
 
     // Growth sampling: denser where the whorl is large (step ∝ 1 / max(g, floor)).
-    let fine = p.growth_samples * 8;
+    let fine = p.growth_samples * FINER;
     let mut cumw = vec![0.0f32; fine + 1];
     for i in 1..=fine {
         let th = theta_min + (i as f32 - 0.5) / fine as f32 * (-theta_min);
         let g = (th * cot_alpha).exp();
-        cumw[i] = cumw[i - 1] + g.max(0.06).powf(0.75);
+        cumw[i] = cumw[i - 1] + g.max(SMALLEST).powf(CLOSER);
     }
     let rows = p.growth_samples;
     let mut tau = Vec::with_capacity(rows);
@@ -885,9 +934,8 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
         let g = (th * cot_alpha).exp();
         let turn = (th - theta_min) / TAU;
         let mut d = sculpture(p, u, turn, n_ctrl);
-        // Outer-lip flare in the last 8% of a whorl before the lip
         let to_lip = (theta_end[k] - th) / TAU;
-        d += p.lip_flare * (1.0 - smoothstep(0.0, 0.08, to_lip));
+        d += p.lip_flare * (1.0 - smoothstep(0.0, FLARE_OVER, to_lip));
         let relief = d;
         d += extra;
         let r = center[0] + h * (pt[0] + nrm[0] * d);
@@ -968,7 +1016,7 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
                 outer[i],
                 n_out[i],
                 [k as f32 / cols as f32, tau[r]],
-                [(relief[i] / max_rel).clamp(0.0, 1.0), 0.0],
+                [(relief[i] / max_rel).clamp(0.0, 1.0), REGION_OUTER],
                 [1.0, 1.0, 1.0, 1.0],
             );
         }
@@ -984,7 +1032,7 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
                 inner[i],
                 n_in[i],
                 [k as f32 / cols as f32, tau[r]],
-                [0.0, 1.0],
+                [0.0, REGION_INNER],
                 [1.0, 1.0, 1.0, 1.0],
             );
         }
@@ -992,17 +1040,16 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
     grid_indices(&mut mesh, base_inner, rows - first_inner_row, cols, true);
     // Lip: a rounded strip joining outer and inner edge of the last row.
     let last = rows - 1;
-    let lip_steps = 4;
     let base_lip = mesh.vertex_count() as u32;
-    for sidx in 0..=lip_steps {
-        let f = sidx as f32 / lip_steps as f32;
+    for sidx in 0..=LIP_STEPS {
+        let f = sidx as f32 / LIP_STEPS as f32;
         for k in 0..cols {
             let a = outer[last * cols + k];
             let b = inner[last * cols + k];
             let mid = lerp3(a, b, f);
             // Bulge forward along the growth direction to round the lip edge.
             let fwd = normalize(sub(outer[last * cols + k], outer[(last - 1) * cols + k]));
-            let bulge = (f * PI).sin() * length(sub(a, b)) * 0.45;
+            let bulge = (f * PI).sin() * length(sub(a, b)) * LIP_BULGE;
             let q = add(mid, scale3(fwd, bulge));
             let na = n_out[last * cols + k];
             let nb = n_in[last * cols + k];
@@ -1014,12 +1061,12 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
                 q,
                 nrm,
                 [k as f32 / cols as f32, 1.0],
-                [0.3, 0.5],
+                [SMOOTH_RELIEF, REGION_LIP],
                 [1.0, 1.0, 1.0, 1.0],
             );
         }
     }
-    grid_indices(&mut mesh, base_lip, lip_steps + 1, cols, true);
+    grid_indices(&mut mesh, base_lip, LIP_STEPS + 1, cols, true);
 
     if p.pillar {
         push_pillar(&mut mesh, p, h, center);
@@ -1080,6 +1127,15 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
 /// The columella: it fills the axis up to the inner side of the whorls and ends at the canal.
 fn push_pillar(mesh: &mut ProcMesh, p: &ShellParams, h: f32, center: [f32; 2]) {
     const SEGS: usize = 28;
+    /// It touches the inner side of the whorls, a little inside them.
+    const OVERLAP: f32 = 1.03;
+    /// Rings along the cone of the spire.
+    const SPIRE_RINGS: usize = 12;
+    /// Its rounded end: how far it goes on (whorl half-heights), and rings on it.
+    const END: f32 = 0.5;
+    const END_RINGS: [f32; 3] = [0.35, 0.7, 0.95];
+    /// Its place in the atlas of colours, along the curve and along the growth: start and how far on.
+    const ATLAS: [[f32; 2]; 2] = [[0.30, 0.25], [0.84, 0.12]];
     let bottom = (0..p.profile.len())
         .min_by(|&a, &b| p.profile[a][1].total_cmp(&p.profile[b][1]))
         .expect("a profile");
@@ -1090,14 +1146,14 @@ fn push_pillar(mesh: &mut ProcMesh, p: &ShellParams, h: f32, center: [f32; 2]) {
         .iter()
         .rev()
         .filter(|q| q[1] < 0.0)
-        .map(|q| [1.03 * (center[0] + h * q[0]), center[1] + h * q[1]])
+        .map(|q| [OVERLAP * (center[0] + h * q[0]), center[1] + h * q[1]])
         .collect();
     let top = inner[0];
-    line.extend((1..12).map(|i| [top[0] * i as f32 / 12.0, top[1] * i as f32 / 12.0]));
+    line.extend((1..SPIRE_RINGS).map(|i| top.map(|v| v * i as f32 / SPIRE_RINGS as f32)));
     line.extend(&inner);
     let end = inner[inner.len() - 1];
-    for f in [0.35_f32, 0.7, 0.95] {
-        line.push([end[0] * (1.0 - f * f).sqrt(), end[1] - 0.5 * h * f]);
+    for f in END_RINGS {
+        line.push([end[0] * (1.0 - f * f).sqrt(), end[1] - END * h * f]);
     }
     let ring = |r: usize, k: usize| {
         let (s, c) = (k as f32 / SEGS as f32 * TAU).sin_cos();
@@ -1113,13 +1169,22 @@ fn push_pillar(mesh: &mut ProcMesh, p: &ShellParams, h: f32, center: [f32; 2]) {
         let (r, k) = (i / SEGS, i % SEGS);
         let down = r as f32 / (line.len() - 1) as f32;
         let around = 1.0 - (2.0 * k as f32 / SEGS as f32 - 1.0).abs();
-        let uv = [0.30 + 0.25 * down, 0.84 + 0.12 * around];
+        let uv = [
+            ATLAS[0][0] + ATLAS[0][1] * down,
+            ATLAS[1][0] + ATLAS[1][1] * around,
+        ];
         let out = if dot(n, [q[0], 0.0, q[2]]) < 0.0 {
             -1.0
         } else {
             1.0
         };
-        mesh.push_vertex(*q, scale3(n, out), uv, [0.3, 0.0], [1.0; 4]);
+        mesh.push_vertex(
+            *q,
+            scale3(n, out),
+            uv,
+            [SMOOTH_RELIEF, REGION_OUTER],
+            [1.0; 4],
+        );
     }
     for r in 0..line.len() - 1 {
         for k in 0..SEGS {
@@ -1133,29 +1198,43 @@ fn push_pillar(mesh: &mut ProcMesh, p: &ShellParams, h: f32, center: [f32; 2]) {
 /// Run the Barkley excitable medium along a periodic lip of `width` cells for `height` growth
 /// rows. Returns pigment intensity `0..1` per texel (row-major, row 0 = apex).
 pub fn pigment_pattern(pg: &PigmentParams, width: usize, height: usize, seed: u32) -> Vec<f32> {
-    let mut rng = seed.wrapping_mul(0x9e37_79b9) ^ 0x85eb_ca6b;
+    /// Cells of the lip for each wave at the start, and least of them.
+    const CELLS_PER_WAVE: usize = 48;
+    const FEWEST_WAVES: usize = 2;
+    /// Integration step, in units of the slow variable.
+    const DT: f32 = 0.01;
+    /// A cell has recovered, and may fire by itself, below this level of the slow variable.
+    const RESTED: f32 = 0.1;
+    /// A pacemaker is a small group of cells, so it can overcome diffusive leakage.
+    const PACEMAKER_CELLS: usize = 3;
+    /// Spread the seed over all bits (2^32 over the golden ratio, and a constant of xxHash), for a generator that
+    /// must not start at 0.
+    const SPREAD: u32 = 0x9e37_79b9;
+    const START: u32 = 0x85eb_ca6b;
+    /// Steps of the numbers it gives, 0..1: the 24 bits that an `f32` holds.
+    const STEPS: f32 = 16_777_216.0;
+    let mut rng = seed.wrapping_mul(SPREAD) ^ START;
+    // Xorshift (Marsaglia 2003)
     let mut next = || {
         rng ^= rng << 13;
         rng ^= rng >> 17;
         rng ^= rng << 5;
-        (rng >> 8) as f32 / 16_777_216.0
+        (rng >> 8) as f32 / STEPS
     };
     let mut u = vec![0.0f32; width];
     let mut v = vec![0.0f32; width];
     let mut lap = vec![0.0f32; width];
     // A few initial pacemakers so the pattern starts at the protoconch
-    for _ in 0..(width / 48).max(2) {
+    for _ in 0..(width / CELLS_PER_WAVE).max(FEWEST_WAVES) {
         let i = (next() * width as f32) as usize % width;
         u[i] = 1.0;
     }
-    let dt = 0.01f32;
     let mut out = vec![0.0f32; width * height];
     let mut trail = vec![0.0f32; width];
     for row in 0..height {
         for i in 0..width {
-            if v[i] < 0.1 && next() < pg.pacemaker_rate {
-                // A pacemaker is a small group of cells, so it can overcome diffusive leakage
-                for d in 0..3 {
+            if v[i] < RESTED && next() < pg.pacemaker_rate {
+                for d in 0..PACEMAKER_CELLS {
                     u[(i + d) % width] = 1.0;
                 }
             }
@@ -1168,8 +1247,8 @@ pub fn pigment_pattern(pg: &PigmentParams, width: usize, height: usize, seed: u3
             for i in 0..width {
                 let uth = (v[i] + pg.b) / pg.a;
                 let du = u[i] * (1.0 - u[i]) * (u[i] - uth) / pg.eps + pg.diffusion * lap[i];
-                u[i] = (u[i] + dt * du).clamp(0.0, 1.0);
-                v[i] += dt * (u[i] - v[i]);
+                u[i] = (u[i] + DT * du).clamp(0.0, 1.0);
+                v[i] += DT * (u[i] - v[i]);
             }
         }
         for i in 0..width {
@@ -1190,20 +1269,35 @@ pub fn shell_albedo_atlas(
     variants: usize,
     seed: u32,
 ) -> Vec<u8> {
+    /// Keeps the seeds of the variants apart (a prime).
+    const VARIANT: u32 = 7919;
+    /// Pacemakers and wave speed of an individual against its species: least, and how much more at most.
+    const PACEMAKERS_VARY: [f32; 2] = [0.6, 0.9];
+    const SPEED_VARIES: [f32; 2] = [0.7, 0.6];
+    /// The ground of an individual goes at most this far towards the second colour of its species.
+    const GROUND_VARIES: f32 = 0.6;
+    /// Outside its region of the curve the pattern fades to this strength, over this many control points.
+    const PATTERN_LEFT: f32 = 0.25;
+    const PATTERN_FADES: f32 = 0.6;
+    /// Grooves begin and are deepest at these distances from the middle of a cord, in its half-widths.
+    const GROOVE: [f32; 2] = [0.6, 1.6];
+    /// Pigment between these levels goes from the ground to full colour.
+    const PIGMENT: [f32; 2] = [0.12, 0.6];
+    /// Fineness of the bends that give blotches ragged edges, across (per control point) and along (per whorl).
+    const RAGGED: [f32; 2] = [2.9, 25.0];
     let prof = sample_profile(&sp.form.profile, &sp.form.profile_weights, width);
     let n_ctrl = sp.form.profile.len() as f32;
     let mut out = vec![0u8; width * height * variants * 4];
     for var in 0..variants {
-        let vseed = seed.wrapping_add(var as u32 * 7919);
+        let vseed = seed.wrapping_add(var as u32 * VARIANT);
         let mut pg = sp.pigment.clone();
         // Individuals differ in pacemaker density and wave speed, like siblings of one species
-        let jitter =
-            |k: u32| reef_kernels::sdf_math::hash_f32(reef_kernels::sdf_math::hash_u32(vseed ^ k));
-        pg.pacemaker_rate *= 0.6 + 0.9 * jitter(1);
-        pg.diffusion *= 0.7 + 0.6 * jitter(2);
+        let jitter = |k: u32| hash_f32(hash_u32(vseed ^ k));
+        pg.pacemaker_rate *= PACEMAKERS_VARY[0] + PACEMAKERS_VARY[1] * jitter(1);
+        pg.diffusion *= SPEED_VARIES[0] + SPEED_VARIES[1] * jitter(2);
         let pig = pigment_pattern(&pg, width, height, vseed);
         let hue_mix = jitter(3);
-        let ground_mix = jitter(4) * 0.6;
+        let ground_mix = jitter(4) * GROUND_VARIES;
         let pal = &sp.palette;
         for row in 0..height {
             for col in 0..width {
@@ -1216,14 +1310,14 @@ pub fn shell_albedo_atlas(
                     let d = (u - pal.pattern_u[1])
                         .min(n_ctrl - u + pal.pattern_u[0])
                         .abs();
-                    0.25 + 0.75 * (1.0 - smoothstep(0.0, 0.6, d))
+                    PATTERN_LEFT + (1.0 - PATTERN_LEFT) * (1.0 - smoothstep(0.0, PATTERN_FADES, d))
                 };
                 a *= in_pat;
                 // Thin dark spiral lines in the grooves between cords
                 let mut groove = 1.0f32;
                 for c in &sp.form.cords {
                     let w = loop_dist(u, c.u, n_ctrl) / c.width.max(1e-4);
-                    groove = groove.min(smoothstep(0.6, 1.6, w));
+                    groove = groove.min(smoothstep(GROOVE[0], GROOVE[1], w));
                 }
                 let between = 1.0 - groove; // 1 on cords
                 let gcol = lerp3(
@@ -1232,18 +1326,19 @@ pub fn shell_albedo_atlas(
                     (ground_mix + 0.25 * (1.0 - between)).min(1.0),
                 );
                 let pcol = lerp3(pal.pigment, pal.pigment_alt, hue_mix);
-                let mut col3 = lerp3(gcol, pcol, smoothstep(0.12, 0.6, a));
+                let mut col3 = lerp3(gcol, pcol, smoothstep(PIGMENT[0], PIGMENT[1], a));
                 if pal.mottle > 0.0 {
                     // Blotches keep their size relative to the whorl, so they grow with the shell
                     let turn = row as f32 / height as f32 * sp.form.turns;
-                    let noise = reef_kernels::sdf_math::value_noise_2d;
                     // Bent coordinates give the blotches ragged edges
                     let bent = [
-                        u + 0.30 * noise(u * 2.9, turn * 25.0, vseed ^ 21),
-                        turn + 0.026 * noise(u * 2.9, turn * 25.0, vseed ^ 22),
+                        u + 0.30 * value_noise_2d(u * RAGGED[0], turn * RAGGED[1], vseed ^ 21),
+                        turn + 0.026 * value_noise_2d(u * RAGGED[0], turn * RAGGED[1], vseed ^ 22),
                     ];
+                    // Coarse and fine noise together: amber patches, a net of pigment, and pale spots. Sizes
+                    // are per control point and per whorl, by eye
                     let n = |across: f32, along: f32, k: u32| {
-                        noise(bent[0] * across, bent[1] * along, vseed ^ k)
+                        value_noise_2d(bent[0] * across, bent[1] * along, vseed ^ k)
                     };
                     let amber = smoothstep(-0.45, -0.10, n(1.5, 15.0, 11) + 0.4 * n(3.3, 34.0, 12));
                     let net = smoothstep(-0.10, 0.12, n(1.8, 21.0, 13) + 0.6 * n(4.1, 45.0, 14));

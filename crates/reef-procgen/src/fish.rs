@@ -6,6 +6,9 @@
 //! Proportions are measured on two side views (R. Zerpe, Lembeh, and D. Delso, Madagascar; both on
 //! Wikimedia Commons); fin rays are counted in Tea & Larson 2023 (Raffles Bull. Zool.).
 //!
+//! Numbers in the drawing of a part are in body lengths unless noted, read off the same pictures; those of the
+//! folds of the skin (lips, gill cover, eye socket) are by eye.
+//!
 //! The animal is 1 long from the snout to the end of the tail and stands straight: head towards
 //! `+z`, up `+y`. Channels:
 //! - `uv2s`: `(part, -)`, `part` = one of `PART_*`; on the second dorsal and the anal fin the second
@@ -16,9 +19,10 @@
 //! - `colors`: `(bone / 255, second bone / 255, weight of the second, share in the lower jaw)`.
 
 use crate::proc_mesh::{
-    add, cross, grid_indices, grid_normals, icosphere, lerp, lerp3, normalize, scale3, smoothstep,
-    sub, ProcMesh,
+    add, cross, grid_indices, grid_normals, icosphere, lerp, lerp3, normalize, profile, scale3,
+    smoothstep, sub, ProcMesh,
 };
+use crate::rigid::MOST_BONES;
 use std::f32::consts::PI;
 
 type V3 = [f32; 3];
@@ -49,6 +53,37 @@ const LINK: f32 = 0.075;
 /// Where the scales end and the tail fin begins.
 const BODY_END: f32 = 0.845;
 
+/// The snout is blunt like a ball over this length.
+const BLUNT: f32 = 0.03;
+/// Height of the tip of the snout, and the deep end of the mouth: distance from the snout, height.
+const SNOUT: f32 = 0.014;
+/// Height of the point in which the outlines meet, a little below that.
+const TIP: f32 = 0.006;
+const MOUTH: [f32; 2] = [0.027, -0.010];
+/// Middle of the eye: distance from the snout and height; its radius, and how far the ball stands out.
+const EYE: [f32; 2] = [0.068, 0.020];
+const EYE_R: f32 = 0.0285;
+const EYE_OUT: f32 = 0.0135;
+/// Exponent of the cross-section: a little flatter on the sides than an ellipse (1).
+const KEEL: f32 = 0.88;
+/// Fins are rooted this far under the skin.
+const ROOTED: f32 = 0.004;
+/// Where the pectoral and pelvic fins stand.
+const PECTORAL_AT: [f32; 2] = [0.215, -0.018];
+const PELVIC_AT: f32 = 0.165;
+/// Where the second dorsal and the anal fin begin, where both end, and where the tail fin begins.
+const DORSAL2_FROM: f32 = 0.446;
+const ANAL_FROM: f32 = 0.475;
+const HIND_FINS_TO: f32 = 0.825;
+const CAUDAL_FROM: f32 = 0.800;
+/// Lengths of the longest rays: tail, pectoral and pelvic fins; angle from the middle ray to the outermost one
+/// of the tail and of the pectoral fin (rad).
+const CAUDAL_LEN: f32 = 0.200;
+const PECTORAL_LEN: f32 = 0.155;
+const PELVIC_LEN: f32 = 0.165;
+const CAUDAL_FAN: f32 = 0.60;
+const PECTORAL_FAN: f32 = 0.72;
+
 /// Where the pennant stands, how long it is, and how far it leans back at its foot and tip (rad).
 const PENNANT_AT: f32 = 0.285;
 const PENNANT_LEN: f32 = 0.47;
@@ -61,7 +96,7 @@ pub fn spine_joint(k: usize) -> V3 {
 
 /// Point of the leading edge of the pennant at `h` (0..1) of its length.
 pub fn pennant(h: f32) -> V3 {
-    let mut p = [0.0, top(PENNANT_AT) - 0.004, FRONT - PENNANT_AT];
+    let mut p = [0.0, top(PENNANT_AT) - ROOTED, FRONT - PENNANT_AT];
     const N: usize = 24;
     for i in 0..N {
         let step = (h * N as f32 - i as f32).clamp(0.0, 1.0) / N as f32 * PENNANT_LEN;
@@ -78,42 +113,29 @@ pub fn pennant(h: f32) -> V3 {
 /// Root and half-way joint of a pectoral fin.
 pub fn pectoral_joints(right: bool) -> [V3; 2] {
     let side = if right { 1.0 } else { -1.0 };
-    let root = [side * (width(0.215) - 0.004), -0.018, FRONT - 0.215];
+    let root = [
+        side * (width(PECTORAL_AT[0]) - ROOTED),
+        PECTORAL_AT[1],
+        FRONT - PECTORAL_AT[0],
+    ];
     [root, add(root, [side * 0.030, -0.004, -0.062])]
 }
 
 /// Root and half-way joint of a pelvic fin.
 pub fn pelvic_joints(right: bool) -> [V3; 2] {
     let side = if right { 1.0 } else { -1.0 };
-    let root = [side * 0.013, bottom(0.165) + 0.006, FRONT - 0.165];
+    let root = [side * 0.013, bottom(PELVIC_AT) + 0.006, FRONT - PELVIC_AT];
     [root, add(root, [side * 0.010, -0.052, -0.052])]
 }
 
-/// Smooth curve through `at` (cubic Hermite).
-pub(crate) fn profile(s: f32, at: &[(f32, f32)]) -> f32 {
-    let k = at
-        .iter()
-        .rposition(|p| p.0 <= s)
-        .unwrap_or(0)
-        .min(at.len() - 2);
-    let (a, b) = (at[k], at[k + 1]);
-    let slope = |i: usize| {
-        let (lo, hi) = (at[i.saturating_sub(1)], at[(i + 1).min(at.len() - 1)]);
-        (hi.1 - lo.1) / (hi.0 - lo.0)
-    };
-    let h = b.0 - a.0;
-    let t = ((s - a.0) / h).clamp(0.0, 1.0);
-    let (t2, t3) = (t * t, t * t * t);
-    (2.0 * t3 - 3.0 * t2 + 1.0) * a.1
-        + (t3 - 2.0 * t2 + t) * h * slope(k)
-        + (3.0 * t2 - 2.0 * t3) * b.1
-        + (t3 - t2) * h * slope(k + 1)
+/// Share (0..1) of its full height that a snout that starts like a ball has at `s`, over a length `long`.
+pub(crate) fn blunt(s: f32, long: f32) -> f32 {
+    (1.0 - (1.0 - (s / long).clamp(0.0, 1.0)).powi(2)).sqrt()
 }
 
-/// Back, belly and half width at `s` from the snout.
+/// Back, belly and half width at `s` from the snout. The tables are (distance from the snout, height or half
+/// width).
 pub fn top(s: f32) -> f32 {
-    // The blunt snout starts like a ball
-    let round = (1.0 - (1.0 - (s / 0.03).min(1.0)).powi(2)).sqrt();
     let line = [
         (0.0, 0.026),
         (0.03, 0.044),
@@ -126,11 +148,10 @@ pub fn top(s: f32) -> f32 {
         (0.72, 0.054),
         (0.86, 0.046),
     ];
-    0.006 + (profile(s, &line) - 0.006) * round
+    TIP + (profile(s, &line) - TIP) * blunt(s, BLUNT)
 }
 
 pub fn bottom(s: f32) -> f32 {
-    let round = (1.0 - (1.0 - (s / 0.03).min(1.0)).powi(2)).sqrt();
     let line = [
         (0.0, -0.016),
         (0.03, -0.033),
@@ -143,11 +164,10 @@ pub fn bottom(s: f32) -> f32 {
         (0.72, -0.052),
         (0.86, -0.045),
     ];
-    0.006 + (profile(s, &line) - 0.006) * round
+    TIP + (profile(s, &line) - TIP) * blunt(s, BLUNT)
 }
 
 pub fn width(s: f32) -> f32 {
-    let round = (1.0 - (1.0 - (s / 0.03).min(1.0)).powi(2)).sqrt();
     let line = [
         (0.0, 0.020),
         (0.03, 0.034),
@@ -161,15 +181,24 @@ pub fn width(s: f32) -> f32 {
         (0.80, 0.014),
         (0.86, 0.006),
     ];
-    profile(s, &line) * round
+    profile(s, &line) * blunt(s, BLUNT)
 }
 
 /// Distance (in body lengths) from the skin of a straight fish to `p`, near enough for something
 /// to stand on it.
 pub fn body_distance(p: V3) -> f32 {
+    distance_to(p, BODY_END, |s| [top(s), bottom(s), width(s)])
+}
+
+/// The same for a body that ends at `end` and whose back, belly and half width are given by `outline`.
+pub(crate) fn distance_to(p: V3, end: f32, outline: impl Fn(f32) -> [f32; 3]) -> f32 {
+    /// The very tip of the snout, and a body thinner than this, count as this long and wide.
+    const TIP: f32 = 0.02;
+    const THIN: f32 = 0.004;
     let s = FRONT - p[2];
-    let near = s.clamp(0.02, BODY_END);
-    let (hi, lo, w) = (top(near), bottom(near), width(near).max(0.004));
+    let near = s.clamp(TIP, end);
+    let [hi, lo, w] = outline(near);
+    let w = w.max(THIN);
     let (mid, half) = (0.5 * (hi + lo), 0.5 * (hi - lo));
     let y = p[1] - mid;
     let r = (p[0] / w).hypot(y / half).max(1e-3);
@@ -183,7 +212,13 @@ pub fn body_distance(p: V3) -> f32 {
 
 /// Bones that move what sits at `s` on the back.
 fn spine_bones(s: f32, jaw: f32) -> [f32; 4] {
-    let x = (s - NECK) / LINK + 1.0;
+    link_bones(s, NECK, LINK, jaw)
+}
+
+/// The same for a fish whose stiff head ends at `neck`, before links `link` long. Around a joint, both bones have
+/// a share.
+pub(crate) fn link_bones(s: f32, neck: f32, link: f32, jaw: f32) -> [f32; 4] {
+    let x = (s - neck) / link + 1.0;
     if x < 0.5 {
         return bones(0, 0, 0.0, jaw);
     }
@@ -197,15 +232,14 @@ fn spine_bones(s: f32, jaw: f32) -> [f32; 4] {
 }
 
 pub(crate) fn bones(a: usize, b: usize, w: f32, jaw: f32) -> [f32; 4] {
-    [a as f32 / 255.0, b as f32 / 255.0, w, jaw]
+    [a as f32 / MOST_BONES, b as f32 / MOST_BONES, w, jaw]
 }
 
-/// The mouth runs from the tip of the snout steeply down and back: distance from it and which side
-/// of it a point `(s, y)` is on (positive below).
-fn from_mouth(s: f32, y: f32) -> (f32, f32) {
-    let (a, b) = ([0.0, 0.014], [0.027, -0.010]);
-    let d = [b[0] - a[0], b[1] - a[1]];
-    let q = [s - a[0], y - a[1]];
+/// The mouth is a cleft from the tip of the snout, at the height `snout`, back to its deep end `mouth` (distance
+/// from the snout, height). How far a point `(s, y)` is from it, and on which side (positive below).
+pub(crate) fn from_mouth(snout: f32, mouth: [f32; 2], s: f32, y: f32) -> (f32, f32) {
+    let d = [mouth[0], mouth[1] - snout];
+    let q = [s, y - snout];
     let l2 = d[0] * d[0] + d[1] * d[1];
     let t = ((q[0] * d[0] + q[1] * d[1]) / l2).clamp(0.0, 1.0);
     let off = (q[0] - t * d[0]).hypot(q[1] - t * d[1]);
@@ -214,11 +248,14 @@ fn from_mouth(s: f32, y: f32) -> (f32, f32) {
 
 fn body(m: &mut ProcMesh) {
     const COLS: usize = 96;
+    // Rings closest together at the snout, close over the rest of the head
+    const SNOUT_TO: f32 = 0.054;
+    const HEAD_TO: f32 = 0.25;
     let mut rows: Vec<f32> = (1..=36)
-        .map(|i| 0.054 * (i as f32 / 36.0).powf(1.5))
+        .map(|i| SNOUT_TO * (i as f32 / 36.0).powf(1.5))
         .collect();
-    rows.extend((1..=68).map(|i| 0.054 + 0.196 * i as f32 / 68.0));
-    rows.extend((1..=60).map(|i| 0.25 + (BODY_END - 0.25) * i as f32 / 60.0));
+    rows.extend((1..=68).map(|i| SNOUT_TO + 0.196 * i as f32 / 68.0));
+    rows.extend((1..=60).map(|i| HEAD_TO + (BODY_END - HEAD_TO) * i as f32 / 60.0));
     let mut pos = Vec::new();
     for &s in &rows {
         let (hi, lo, w) = (top(s), bottom(s), width(s));
@@ -226,11 +263,11 @@ fn body(m: &mut ProcMesh) {
         for c in 0..COLS {
             let u = 2.0 * c as f32 / COLS as f32 - 1.0;
             let (sin, cos) = (u * PI).sin_cos();
-            // A little flatter on the sides than an ellipse
-            let x = w * sin.signum() * sin.abs().powf(0.88);
+            let x = w * sin.signum() * sin.abs().powf(KEEL);
             let y = mid + half * cos;
-            // Pinched in at the lips, behind the gill cover and around the eye
-            let (off, below) = from_mouth(s, y);
+            // Pinched in at the lips, behind the hind edge of the gill cover (a bow around the height of the
+            // pectoral fin) and in a ring around the eye; depths and widths by eye
+            let (off, below) = from_mouth(SNOUT, MOUTH, s, y);
             let lips = 0.0045 * (-(off / 0.0024).powi(2)).exp()
                 - 0.0016 * (-((off - 0.0058) / 0.0032).powi(2)).exp();
             let edge = 0.205 - 6.0 * (y + 0.012).powi(2);
@@ -240,13 +277,14 @@ fn body(m: &mut ProcMesh) {
             } else {
                 0.0036 * (back / 0.0022).exp() - 0.0012 * (back / 0.03).exp()
             } * (1.0 - smoothstep(0.022, 0.046, y));
-            let r = ((s - 0.068) / 0.0295).hypot((y - 0.020) / 0.0295);
+            let r = ((s - EYE[0]) / 0.0295).hypot((y - EYE[1]) / 0.0295);
             let socket =
                 -0.0022 * (-((r - 1.12) / 0.16).powi(2)).exp() * smoothstep(0.3, 0.7, sin.abs());
             let inward = lips + gill + socket;
             let d = normalize([x / w.max(1e-4), 0.7 * (y - mid) / half.max(1e-4), 0.0]);
             let p = [x - inward * d[0], y - inward * d[1], FRONT - s];
             pos.push(p);
+            // The lower jaw drops, less towards the throat
             let jaw = if below > 0.0 {
                 (1.0 - smoothstep(0.018, 0.044, s)) * smoothstep(0.0, 0.0015, below)
             } else {
@@ -262,6 +300,7 @@ fn body(m: &mut ProcMesh) {
         }
     }
     let normals = grid_normals(&pos, rows.len(), COLS, true, 1.0);
+    // A place on the flank tells which way they point
     let probe = 90 * COLS + COLS / 4;
     let sign = if normals[probe][0] * pos[probe][0] < 0.0 {
         -1.0
@@ -273,7 +312,7 @@ fn body(m: &mut ProcMesh) {
     }
     grid_indices(m, 0, rows.len(), COLS, true);
     let tip = m.push_vertex(
-        [0.0, 0.006, FRONT],
+        [0.0, TIP, FRONT],
         [0.0, 0.0, 1.0],
         [0.0, 0.5],
         [PART_BODY as f32, 0.0],
@@ -285,10 +324,12 @@ fn body(m: &mut ProcMesh) {
 }
 
 fn eyes(m: &mut ProcMesh) {
+    /// Middle of the ball below the skin.
+    const SUNK: f32 = 0.0065;
     for side in [1.0_f32, -1.0] {
         let mut ball = icosphere(4);
-        let r = [0.0135, 0.0285, 0.0285];
-        let at = [side * (width(0.068) - 0.0065), 0.020, FRONT - 0.068];
+        let r = [EYE_OUT, EYE_R, EYE_R];
+        let at = [side * (width(EYE[0]) - SUNK), EYE[1], FRONT - EYE[0]];
         ball.colors.fill(bones(0, 0, 0.0, 0.0));
         for i in 0..ball.vertex_count() {
             let n = ball.positions[i];
@@ -300,6 +341,17 @@ fn eyes(m: &mut ProcMesh) {
         }
         m.append(&ball);
     }
+}
+
+/// Which of the two bones of a paired fin moves it at `h` from its root (0) to its edge (1), the other one, and
+/// the share of that.
+pub(crate) fn half_way(h: f32) -> (usize, usize, f32) {
+    /// Place of the second joint, and how far around it both have a share.
+    const AT: f32 = 0.45;
+    const OVER: f32 = 0.30;
+    let w = 0.5 - 0.5 * smoothstep(0.0, OVER, (h - AT).abs());
+    let (a, b) = if h < AT { (0, 1) } else { (1, 0) };
+    (a, b, w)
 }
 
 /// A fin: `cols` lines from base to edge with `rows` steps each. `at(u, h)` gives the point, its
@@ -330,6 +382,7 @@ fn fins(m: &mut ProcMesh) {
     // The pennant: broad at its foot, soon a narrow ribbon
     fin(m, PART_DORSAL1, 8, 42, |u, h| {
         let lead = pennant(h);
+        // Its width
         let chord = lerp(0.092, 0.036, smoothstep(0.0, 0.28, h)) * (1.0 - h.powf(1.6)).max(0.02);
         let lean = lerp(PENNANT_LEAN[0], PENNANT_LEAN[1], h);
         // At the foot along the back, higher up square to the leading edge
@@ -350,21 +403,25 @@ fn fins(m: &mut ProcMesh) {
     fin(m, PART_DORSAL1, 14, 5, |u, h| {
         let s = lerp(PENNANT_AT + 0.045, 0.452, u);
         let high = lerp(0.052, 0.022, u.powf(0.7));
-        let p = [0.0, top(s) - 0.004 + h * high, FRONT - s - 0.55 * h * high];
+        let p = [0.0, top(s) - ROOTED + h * high, FRONT - s - 0.55 * h * high];
         (p, spine_bones(s, 0.0), 1.0)
     });
     // Second dorsal and anal: low in front, highest and drawn out behind
-    for (part, from, sign) in [(PART_DORSAL2, 0.446, 1.0), (PART_ANAL, 0.475, -1.0)] {
+    for (part, from, sign) in [
+        (PART_DORSAL2, DORSAL2_FROM, 1.0),
+        (PART_ANAL, ANAL_FROM, -1.0),
+    ] {
         fin(m, part, 92, 8, |u, h| {
-            let s = lerp(from, 0.825, u);
+            let s = lerp(from, HIND_FINS_TO, u);
             let high = lerp(0.046, 0.078, smoothstep(0.0, 0.85, u))
                 * (1.0 - 0.42 * u.powi(7))
                 * lerp(0.22, 1.0, smoothstep(-0.03, 0.15, u));
             let foot = if sign > 0.0 {
-                top(s) - 0.004
+                top(s) - ROOTED
             } else {
-                bottom(s) + 0.004
+                bottom(s) + ROOTED
             };
+            // The rays lean back (rad), more so behind
             let lean = lerp(0.55, 1.02, u);
             let long = h * high / 0.80;
             let p = [
@@ -378,14 +435,14 @@ fn fins(m: &mut ProcMesh) {
     // Rounded tail
     fin(m, PART_CAUDAL, 68, 18, |u, h| {
         let v = 1.0 - 2.0 * u;
-        let s0 = 0.800;
+        let s0 = CAUDAL_FROM;
         let foot = if v > 0.0 {
             v * top(s0)
         } else {
             -v * bottom(s0)
         };
-        let turn = 0.60 * v;
-        let long = 0.200 * (1.0 - 0.20 * v.abs().powi(3));
+        let turn = CAUDAL_FAN * v;
+        let long = CAUDAL_LEN * (1.0 - 0.20 * v.abs().powi(3));
         let s = s0 + h * long * turn.cos();
         let p = [
             0.0,
@@ -398,15 +455,15 @@ fn fins(m: &mut ProcMesh) {
         let side = if right { 1.0 } else { -1.0 };
         let half = if right { 0 } else { 2 };
         let paired = |first: usize, h: f32| {
-            let w = 0.5 - 0.5 * smoothstep(0.0, 0.30, (h - 0.45).abs());
-            let (a, b) = if h < 0.45 { (0, 1) } else { (1, 0) };
+            let (a, b, w) = half_way(h);
             bones(first + half + a, first + half + b, w, 0.0)
         };
         let root = pectoral_joints(right)[0];
         fin(m, PART_PECTORAL, 40, 14, |u, h| {
             let v = 1.0 - 2.0 * u;
-            let turn = 0.72 * v - 0.06;
-            let long = 0.155 * (1.0 - 0.20 * v * v - 0.10 * v);
+            let turn = PECTORAL_FAN * v - 0.06;
+            let long = PECTORAL_LEN * (1.0 - 0.20 * v * v - 0.10 * v);
+            // It stands off the body, in a bow
             let out = 0.42 * h - 0.10 * h * h;
             let p = add(
                 root,
@@ -421,7 +478,8 @@ fn fins(m: &mut ProcMesh) {
         let root = pelvic_joints(right)[0];
         fin(m, PART_PELVIC, 12, 20, |u, h| {
             // One spine and five rays, the inner ones the longest
-            let long = 0.165 * (0.62 + 0.38 * smoothstep(0.0, 0.75, u)) * (1.0 - 0.10 * u.powi(6));
+            let long =
+                PELVIC_LEN * (0.62 + 0.38 * smoothstep(0.0, 0.75, u)) * (1.0 - 0.10 * u.powi(6));
             let along = normalize([side * 0.14, -0.72, -0.70]);
             let across = normalize([side * 0.35, 0.55, -0.62]);
             let wide = (0.013 + 0.030 * (PI * h.powf(0.8)).sin()) * (u - 0.5);
@@ -455,14 +513,17 @@ pub fn flank(s: f32, side: f32) -> (V3, V3) {
         let (mid, half) = (0.5 * (hi + lo), 0.5 * (hi - lo));
         let c = ((y - mid) / half).clamp(-1.0, 1.0);
         [
-            side * width(s) * (1.0 - c * c).sqrt().powf(0.88),
+            side * width(s) * (1.0 - c * c).sqrt().powf(KEEL),
             y,
             FRONT - s,
         ]
     };
-    let y = 0.022;
-    let along = sub(at(s + 0.01, y), at(s - 0.01, y));
-    let up = sub(at(s, y + 0.01), at(s, y - 0.01));
+    /// Height at which a cleaner holds on, and step to either side for the slope.
+    const HOLD: f32 = 0.022;
+    const STEP: f32 = 0.01;
+    let y = HOLD;
+    let along = sub(at(s + STEP, y), at(s - STEP, y));
+    let up = sub(at(s, y + STEP), at(s, y - STEP));
     let n = normalize(cross(up, along));
     let n = if n[0] * side < 0.0 {
         scale3(n, -1.0)

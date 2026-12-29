@@ -20,11 +20,23 @@ pub const TENTACLE: f32 = 2.0;
 pub const DISC_MM: f32 = 1.7;
 pub const TENTACLE_MM: f32 = 6.4;
 const TENTACLES: usize = 24;
+/// Radius of the stalk, how much more at its foot (mm), and from where along it it widens to the disc (by eye).
+const STALK_MM: f32 = 1.05;
+const STALK_FOOT_MM: f32 = 0.5;
+const WIDENS: f32 = 0.86;
+/// Power that brings the rings of the stalk closer together there.
+const RINGS: f32 = 1.3;
+/// Radius of a tentacle at the root and before the end, and how much its end swells (mm; by eye).
+const TENTACLE_R_MM: [f32; 2] = [0.52, 0.36];
+const SWELLS_MM: f32 = 0.08;
+/// Where along a tentacle its round end begins, and the rest of the way.
+const END: f32 = 0.94;
+const END_LONG: f32 = 0.06;
 
 /// Radius of the stalk at `s` of its length (mm).
 fn stalk_r(s: f32) -> f32 {
-    let foot = 0.5 * (1.0 - s).powi(8);
-    1.05 + foot + (DISC_MM - 1.05) * smoothstep(0.86, 1.0, s)
+    let foot = STALK_FOOT_MM * (1.0 - s).powi(8);
+    STALK_MM + foot + (DISC_MM - STALK_MM) * smoothstep(WIDENS, 1.0, s)
 }
 
 /// One polyp. `detail`: 2 = seen close by, 0 = from afar, where every tentacle is a blade.
@@ -43,10 +55,11 @@ pub fn flowerpot_polyp_mesh(detail: usize) -> ProcMesh {
     };
     for i in 0..=along {
         // Closer together where it widens into the flower
-        let s = 1.0 - (1.0 - i as f32 / along as f32).powf(1.3);
+        let s = 1.0 - (1.0 - i as f32 / along as f32).powf(RINGS);
         ring(&mut m, stalk_r(s), 0.0, 0.0, STALK, s);
     }
-    // The disc, then the cone that the mouth sits on
+    // The disc, then the cone that the mouth sits on: radius (1 = that of the disc), height (mm) and tilt of the
+    // skin, drawn by eye
     let cone: &[(f32, f32, f32)] = match detail {
         0 => &[(0.98, 0.10, 2.0)],
         _ => &[
@@ -82,9 +95,12 @@ pub fn flowerpot_polyp_mesh(detail: usize) -> ProcMesh {
 fn tentacle(m: &mut ProcMesh, detail: usize, k: usize) {
     let root = [(k as f32 + 0.5) / TENTACLES as f32, (k % 2) as f32];
     // Tapers a little to a blunt, slightly swollen end
-    let r = |s: f32| lerp(0.52, 0.36, s) + 0.08 * smoothstep(0.75, 0.93, s);
+    let r = |s: f32| {
+        lerp(TENTACLE_R_MM[0], TENTACLE_R_MM[1], s) + SWELLS_MM * smoothstep(0.75, 0.93, s)
+    };
     let base = m.vertex_count() as u32;
     if detail == 0 {
+        // A blade, a little wider than the round one it stands for
         for s in [0.0, 0.55, 1.0] {
             for side in [-1.0, 1.0] {
                 let at = [side * 1.25 * r(s), 0.0, 0.0];
@@ -100,11 +116,11 @@ fn tentacle(m: &mut ProcMesh, detail: usize, k: usize) {
     let (around, steps) = [(0, 0), (3, 3), (6, 8)][detail];
     // The end is a half ball
     let line: Vec<(f32, f32, f32)> = (0..=steps)
-        .map(|i| i as f32 / steps as f32 * 0.94)
+        .map(|i| i as f32 / steps as f32 * END)
         .map(|s| (s, r(s), 0.0))
         .chain((1..detail).map(|i| {
             let a = 0.5 * PI * i as f32 / detail as f32;
-            (0.94 + 0.06 * a.sin(), r(0.94) * a.cos(), a.tan())
+            (END + END_LONG * a.sin(), r(END) * a.cos(), a.tan())
         }))
         .collect();
     for &(s, r, tilt) in &line {

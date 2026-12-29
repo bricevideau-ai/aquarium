@@ -163,8 +163,8 @@ mod shoots {
     pub const PER_ROOT_G: f32 = 2.2;
     /// How much lighter the last of several new ones is than the first.
     pub const UNEVEN: f32 = 0.25;
-    /// Turn from one to the next around the stem (rad): the golden angle.
-    pub const GOLDEN_ANGLE: f32 = 2.399_963;
+    /// Turn from one to the next around the stem.
+    pub use reef_procgen::proc_mesh::GOLDEN_ANGLE;
     /// They differ in direction (rad), lean (rad) and vigour: the least, and what chance adds.
     pub const TURN_RANGE: f32 = 0.5;
     pub const LEAN: [f32; 2] = [0.25, 0.55];

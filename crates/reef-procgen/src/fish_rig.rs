@@ -12,7 +12,7 @@ use crate::proc_mesh::{
     add, cross, dot, length, lerp, mat_mul, mat_vec, normalize, rot_x, rot_y, rot_z, scale3,
     smoothstep, sub,
 };
-use crate::rigid::{transpose, Bone, M3};
+use crate::rigid::{own_time, transpose, Bone, M3};
 use std::f32::consts::{PI, TAU};
 
 type V3 = [f32; 3];
@@ -27,6 +27,56 @@ const HEAVES: f32 = 4.0;
 const MOUTHS: f32 = 2.0;
 /// One flick of the pennant takes this long (s, by eye).
 const FLICK_S: f32 = 0.26;
+
+/// Least and most beats of the tail per second, whatever its speed.
+const BEATS_PER_S: [f32; 2] = [0.9, 11.0];
+/// Rowing gets no faster from this speed on (body lengths per second).
+const ROWS_UP_TO: f32 = 3.0;
+/// Ripples along the long fins per second, and their height, when hovering and when swimming (by eye).
+const RIPPLES_PER_S: [f32; 2] = [1.5, 3.0];
+const RIPPLE: [f32; 2] = [0.16, 0.05];
+/// Fins are folded by this share between these speeds (body lengths per second).
+const FOLDED: f32 = 0.85;
+const FOLDS_AT: [f32; 2] = [2.0, 5.0];
+/// How much later (rad of a beat) each link of the back swings than the one before.
+const WAVE_LAG: f32 = 0.50;
+/// Bend of each link in a turn (rad for each rad/s), and at most.
+const BENDS: f32 = 0.035;
+const BENDS_MOST: f32 = 0.16;
+/// The pennant is laid back so far with folded fins, and in a flick (rad).
+const LAID_BACK: f32 = 0.95;
+const FLICKED: f32 = 0.62;
+/// Pectoral fins, by eye: share of the sculling left at speed, how far they stand off when folded and spread, and
+/// how far they swing and twist (rad).
+const AT_SPEED: f32 = 0.35;
+const PECTORAL_OPEN: [f32; 2] = [-0.22, 0.50];
+const SCULL: f32 = 0.42;
+const SCULL_TWIST: f32 = 0.40;
+/// Pelvic fins lie back by this when folded (rad).
+const PELVIC_FOLDED: f32 = 0.68;
+/// Jumps of the eyes per second, sideways and up, and how far they look up against sideways.
+const LOOKS_PER_S: [f32; 2] = [0.9, 0.7];
+const LOOKS_UP: f32 = 0.6;
+/// A dead fish: sag of each link (rad), spread of the fins, and open mouth.
+const DEAD_SAG: f32 = -0.010;
+const DEAD_FINS: f32 = 0.25;
+const DEAD_GAPE: f32 = 0.35;
+
+/// How quickly the drawn fish follows what it is told (1/s, unless noted), by eye.
+mod follow {
+    /// It starts anew after a jump of so many body lengths.
+    pub const JUMPS: f32 = 1.5;
+    pub const SPEED: f32 = 14.0;
+    pub const YAW: f32 = 12.0;
+    pub const PITCH: f32 = 8.0;
+    /// No turn is taken to be faster than this (rad/s).
+    pub const TURNS_MOST: f32 = 12.0;
+    /// Each link of the back after the one before.
+    pub const LINK: f32 = 60.0;
+    pub const FINS: f32 = 9.0;
+    /// The first link of the pennant, and how much less for each further one.
+    pub const PENNANT: [f32; 2] = [14.0, 1.6];
+}
 
 /// Whose body it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -295,7 +345,7 @@ impl Rig {
     /// `seed` keeps animals from moving in step.
     pub fn new(seed: u32) -> Self {
         Self {
-            time: (seed.wrapping_mul(2_654_435_761) >> 16) as f32 * 0.01,
+            time: own_time(seed),
             row: 0.0,
             known: false,
             last_pos: [0.0; 3],
@@ -305,6 +355,7 @@ impl Rig {
             pitch: 0.0,
             turn: [0.0; SPINE],
             beat: 0.0,
+            // Anywhere in a breath
             lungs: (seed % 64) as f32 * 0.1,
             ripple: 0.0,
             fins: 1.0,
@@ -319,7 +370,7 @@ impl Rig {
         let len = d.length_m;
         let gait = d.shape.gait();
         let stand = frame(d.nose, d.lean);
-        if !self.known || length(sub(d.pos, self.last_pos)) > 1.5 * len {
+        if !self.known || length(sub(d.pos, self.last_pos)) > follow::JUMPS * len {
             self.known = true;
             self.speed = 0.0;
             self.last_pos = d.pos;
@@ -330,28 +381,31 @@ impl Rig {
             self.time += dt;
             let soft = |rate: f32| 1.0 - (-rate * dt).exp();
             let moved = scale3(sub(d.pos, self.last_pos), 1.0 / (dt * len));
-            self.speed = lerp(self.speed, length(moved), soft(14.0));
+            self.speed = lerp(self.speed, length(moved), soft(follow::SPEED));
             // How fast the nose turns, seen from the fish
             let was: V3 =
                 std::array::from_fn(|k| (0..3).map(|i| stand[i][k] * self.last_nose[i]).sum());
-            let rate = |x: f32| (x.atan2(was[2]) / dt).clamp(-12.0, 12.0);
-            self.yaw = lerp(self.yaw, rate(-was[0]), soft(12.0));
-            self.pitch = lerp(self.pitch, rate(-was[1]), soft(8.0));
+            let rate =
+                |x: f32| (x.atan2(was[2]) / dt).clamp(-follow::TURNS_MOST, follow::TURNS_MOST);
+            self.yaw = lerp(self.yaw, rate(-was[0]), soft(follow::YAW));
+            self.pitch = lerp(self.pitch, rate(-was[1]), soft(follow::PITCH));
             self.turn[0] = self.yaw;
             for k in 1..SPINE {
-                self.turn[k] = lerp(self.turn[k], self.turn[k - 1], soft(60.0));
+                self.turn[k] = lerp(self.turn[k], self.turn[k - 1], soft(follow::LINK));
             }
-            let beats = (self.speed / gait.stride).clamp(0.9, 11.0);
-            self.row = (self.row + TAU * gait.hurry * self.speed.min(3.0) * dt) % (8.0 * TAU);
+            let beats = (self.speed / gait.stride).clamp(BEATS_PER_S[0], BEATS_PER_S[1]);
+            self.row =
+                (self.row + TAU * gait.hurry * self.speed.min(ROWS_UP_TO) * dt) % (8.0 * TAU);
             let pace = BREATHS_PER_S * (1.0 + PANTS * d.effort);
             self.lungs = (self.lungs + TAU * pace * dt) % TAU;
             self.beat = (self.beat + TAU * beats * dt) % (4.0 * TAU);
-            self.ripple =
-                (self.ripple + TAU * lerp(1.5, 3.0, self.cruise(gait)) * dt) % (8.0 * TAU);
+            self.ripple = (self.ripple
+                + TAU * lerp(RIPPLES_PER_S[0], RIPPLES_PER_S[1], self.cruise(gait)) * dt)
+                % (8.0 * TAU);
             self.fins = lerp(
                 self.fins,
-                d.fins * (1.0 - 0.85 * smoothstep(2.0, 5.0, self.speed)),
-                soft(9.0),
+                d.fins * (1.0 - FOLDED * smoothstep(FOLDS_AT[0], FOLDS_AT[1], self.speed)),
+                soft(follow::FINS),
             );
             self.flick_s = (self.flick_s + dt).min(1.0);
             if self.flick_s > FLICK_S && self.flicks != d.flicks {
@@ -359,13 +413,14 @@ impl Rig {
                 self.flick_s = 0.0;
             }
             for k in 0..PENNANT {
+                // A turn and the beat of the tail push it aside, and it sways a little by itself (rad)
                 let push = -0.10 * self.yaw
                     - 0.05 * (self.beat - 0.5 * k as f32).sin() * self.cruise(gait);
                 let idle = 0.05 * (self.time * 0.9 - 0.7 * k as f32).sin();
                 self.sway[k] = lerp(
                     self.sway[k],
                     push.clamp(-0.35, 0.35) + idle,
-                    soft(14.0 - 1.6 * k as f32),
+                    soft(follow::PENNANT[0] - follow::PENNANT[1] * k as f32),
                 );
             }
         }
@@ -396,17 +451,20 @@ impl Rig {
         for k in 1..SPINE {
             let far = k as f32 / (SPINE - 1) as f32;
             // A wave runs down the back, growing towards the tail
+            // (`behind`: 2 bends all of it, 4 and more only the hind end)
             let stiff = (0.5 * gait.behind as f32 - 1.0).min(1.0);
             let wave = lerp(gait.wave[0], gait.wave[1], cruise)
                 * (0.25 * (1.0 - stiff) + 0.95 * far.powi(gait.behind));
-            let swim = wave * (self.beat - 0.50 * k as f32).sin();
+            let swim = wave * (self.beat - WAVE_LAG * k as f32).sin();
+            // Hovering, it sways slowly
             let lazy = 0.018 * hover * far * (t * 0.53 - 0.25 * k as f32).sin();
-            let turn = (-0.035 * self.turn[k]).clamp(-0.16, 0.16);
+            // It bends into a turn
+            let turn = (-BENDS * self.turn[k]).clamp(-BENDS_MOST, BENDS_MOST);
             // The hind part hangs a little in a hovering fish
             let hang = -hover * gait.hang * (0.020 + 0.006 * (t * 0.41).sin())
                 + (0.010 * self.pitch).clamp(-0.05, 0.05);
             let (side, down) = if d.dead {
-                (0.0, -0.010)
+                (0.0, DEAD_SAG)
             } else {
                 (swim + lazy + turn, hang)
             };
@@ -417,7 +475,7 @@ impl Rig {
         // The pennant: laid back when it folds its fins, down and up again in a flick
         let f = (self.flick_s / FLICK_S).min(1.0);
         let dip = (PI * f).sin().powi(2) * live;
-        let laid = (1.0 - self.fins) * 0.95 + 0.62 * dip;
+        let laid = (1.0 - self.fins) * LAID_BACK + FLICKED * dip;
         let mut bone = out[2];
         for k in 0..PENNANT {
             let whip = if k == 0 {
@@ -439,10 +497,11 @@ impl Rig {
             // They scull by turns; pressed to the body at speed
             let phase =
                 TAU * gait.sculls_per_s * t + self.row + if right { 0.0 } else { gait.turns * TAU };
-            let work = live * gait.row * (0.35 + 0.65 * hover);
-            let open = lerp(-0.22, 0.50, self.fins) + work * 0.42 * phase.sin();
-            let twist = work * 0.40 * (phase + 1.4).sin();
-            let bow = work * 0.42 * (phase - 0.9).sin();
+            let work = live * gait.row * (AT_SPEED + (1.0 - AT_SPEED) * hover);
+            let open =
+                lerp(PECTORAL_OPEN[0], PECTORAL_OPEN[1], self.fins) + work * SCULL * phase.sin();
+            let twist = work * SCULL_TWIST * (phase + 1.4).sin();
+            let bow = work * SCULL * (phase - 0.9).sin();
             let joints = d.shape.pectoral(right);
             // `+y` turns the right fin's tip inwards
             let a = out[0].bent(
@@ -454,8 +513,10 @@ impl Rig {
             out[PECTORAL_BONES + 2 * i] = a;
             out[PECTORAL_BONES + 2 * i + 1] = b;
 
+            // The pelvic fins hang down, or lie against the belly when folded, and stir a little
             let own = t * 0.8 + 1.9 * i as f32;
-            let down = lerp(0.68, 0.0, self.fins) + 0.06 * own.sin() * live + 0.12 * cruise;
+            let down =
+                lerp(PELVIC_FOLDED, 0.0, self.fins) + 0.06 * own.sin() * live + 0.12 * cruise;
             let joints = d.shape.pelvic(right);
             let spread = side * (0.10 * self.fins + 0.03 * (own * 1.3).sin() * live);
             let a = out[0].bent(mat_mul(rot_z(spread), rot_x(down)), joints[0], len);
@@ -471,21 +532,25 @@ impl Rig {
         let look = |a: f32, b: f32| {
             // Eyes hold still and jump
             let x = (t * a).floor();
+            // The common one-line random number of shaders
             let r = ((x * 12.9898 + b).sin() * 43_758.547).fract();
             r * live
         };
         let breath = 0.5 + 0.5 * self.lungs.sin();
         Pose {
             bones: out.map(|b| b.packed()),
-            ripple: [self.ripple, live * lerp(0.16, 0.05, cruise)],
-            fins: if d.dead { 0.25 } else { self.fins },
+            ripple: [self.ripple, live * lerp(RIPPLE[0], RIPPLE[1], cruise)],
+            fins: if d.dead { DEAD_FINS } else { self.fins },
             gape: if d.dead {
-                0.35
+                DEAD_GAPE
             } else {
                 d.gape.max(MOUTHS * d.effort * breath)
             },
             breath: live * breath * (1.0 + HEAVES * d.effort),
-            gaze: [look(0.9, 1.0), 0.6 * look(0.7, 5.0)],
+            gaze: [
+                look(LOOKS_PER_S[0], 1.0),
+                LOOKS_UP * look(LOOKS_PER_S[1], 5.0),
+            ],
         }
     }
 }

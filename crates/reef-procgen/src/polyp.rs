@@ -5,6 +5,9 @@
 //! Body and disc lie where they are drawn. A tentacle is bent by the shader, so its vertices hold
 //! (sideways, along, up) from the middle of the tentacle at `uv.y`, and `uv2` = (angle of the
 //! tentacle / turn, place along the pinnule 0..1).
+//!
+//! Counts, sizes and proportions that can be compared with a living one have a name. The numbers left in
+//! the formulas draw its curves and set how much one part differs from the next, all by eye.
 
 use std::f32::consts::TAU;
 
@@ -70,12 +73,24 @@ pub const BRIAREUM: PolypShape = PolypShape {
     rows: [0, 0],
 };
 
+/// Eight arms, as all soft corals have.
+const ARMS: i32 = 8;
+/// Radius of the disc, where the body is one unit wide.
+const DISC_R: f32 = 1.12;
+/// Half the width of the stem of a tentacle at the root and what is left at the tip (mm; by eye): of a string,
+/// and of the tapering kind. A string loses a little on its way.
+const STRING_MM: f32 = 0.40;
+const STRING_TIP_MM: f32 = 0.02;
+const STRING_TAPER: f32 = 0.08;
+const STEM_MM: f32 = 0.36;
+const STEM_TIP_MM: f32 = 0.05;
+
 /// One polyp. `detail`: 2 = tentacles with round pinnules, 1 = flat pinnules, 0 = ribbons, for a
 /// view from afar.
 pub fn polyp_mesh(shape: &PolypShape, detail: usize) -> ProcMesh {
     let mut m = ProcMesh::default();
     let sides = [4, 7, 12][detail];
-    let (body, wide) = (shape.body, shape.disc / 1.12);
+    let (body, wide) = (shape.body, shape.disc / DISC_R);
     let ring = |m: &mut ProcMesh, r: f32, y: f32, slope: f32, part: f32, s: f32| {
         let base = m.vertex_count() as u32;
         for i in 0..sides {
@@ -87,6 +102,7 @@ pub fn polyp_mesh(shape: &PolypShape, detail: usize) -> ProcMesh {
         }
         base
     };
+    // Radii below are in units of the body, of which the disc has `DISC_R`; heights in millimetres.
     // Body: a slender tube, with rings where the current bends it, that widens below the
     // tentacles, then the disc around the mouth
     let tube: &[(f32, f32)] = if detail > 0 {
@@ -99,7 +115,7 @@ pub fn polyp_mesh(shape: &PolypShape, detail: usize) -> ProcMesh {
         rows.push(ring(&mut m, r, s * body, 0.0, PART_BODY, s));
     }
     rows.push(ring(&mut m, 1.18, body - 0.25, -0.35, PART_BODY, 1.0));
-    rows.push(ring(&mut m, 1.12, body, 0.7, PART_DISC, 0.0));
+    rows.push(ring(&mut m, DISC_R, body, 0.7, PART_DISC, 0.0));
     if detail > 0 {
         rows.push(ring(&mut m, 0.40, body + 0.16, 0.9, PART_DISC, 0.6));
     }
@@ -118,7 +134,7 @@ pub fn polyp_mesh(shape: &PolypShape, detail: usize) -> ProcMesh {
         m.push_tri_oriented(last + i, last + (i + 1) % sides as u32, mouth);
     }
 
-    for t in 0..8 {
+    for t in 0..ARMS {
         tentacle(&mut m, shape, detail, t);
     }
     m
@@ -129,15 +145,15 @@ fn stem(shape: &PolypShape, s: f32) -> f32 {
     shape.stem
         * if shape.strings {
             // Blunt at the end
-            0.40 * (1.0 - 0.08 * s) * (1.0 - s.powi(24)).sqrt() + 0.02
+            STRING_MM * (1.0 - STRING_TAPER * s) * (1.0 - s.powi(24)).sqrt() + STRING_TIP_MM
         } else {
-            0.36 * (1.0 - s).powf(0.55) + 0.05
+            STEM_MM * (1.0 - s).powf(0.55) + STEM_TIP_MM
         }
 }
 
 fn tentacle(m: &mut ProcMesh, shape: &PolypShape, detail: usize, t: i32) {
     let stem = |s: f32| stem(shape, s);
-    let turn = t as f32 / 8.0;
+    let turn = t as f32 / ARMS as f32;
     if detail == 0 {
         // A leaf as wide as the pinnules reach, bent down at the edges
         let base = m.vertex_count() as u32;
@@ -169,6 +185,7 @@ fn tentacle(m: &mut ProcMesh, shape: &PolypShape, detail: usize, t: i32) {
         }
         return;
     }
+    // Sides and rings of the stem
     let (around, along) = match (shape.strings, detail) {
         (false, 1) => (3, 5),
         (false, _) => (6, 9),
@@ -209,7 +226,8 @@ fn tentacle(m: &mut ProcMesh, shape: &PolypShape, detail: usize, t: i32) {
         faces(m, base + i * n, base + (i + 1) * n, n);
     }
 
-    // Pinnules: an outer row and an inner one that stands up more, on both sides
+    // Pinnules: an outer row and an inner one that stands up more, on both sides. How many, how far they
+    // stand up (rad), and their length against the longest
     let [outer, inner] = shape.rows;
     let rows = if detail == 1 {
         [(outer * 3 / 4 + 1, 0.10, 1.0), (0, 0.0, 0.0)]
@@ -255,7 +273,7 @@ fn pinnule(
     let (u, v) = frame(dir);
     let sides = if detail == 2 { 3 } else { 2 };
     let base = m.vertex_count() as u32;
-    // Blunt fingers
+    // Blunt fingers: place along them, and radius
     let rows: [(f32, f32); 2] = if detail == 2 {
         [(0.0, thick), (1.0, 0.6 * thick)]
     } else {
