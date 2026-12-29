@@ -3,9 +3,11 @@
 //! - 3-guild lower algae succession (Diatoms, Green Film/Turf, Red Cyanobacteria)
 //! - Meiofauna & snail bioturbation diffusivity profile for the Jaubert sand bed
 
+use crate::chem::{D_MOL, SP_NO3, SP_PO4};
 use crate::granular::{ANIMAL_REACH_M, SNAIL_REACH_M};
 use crate::rates::monod;
 use crate::seawater::REFERENCE_TEMP_C;
+use crate::units::SECONDS_PER_DAY;
 
 pub const N_ALGAE_TYPES: usize = 3;
 pub const ALGAE_DIATOM: usize = 0;
@@ -89,11 +91,49 @@ pub struct PatchAlgaeRates {
     pub loss_per_day: [f32; N_ALGAE_TYPES],
     /// Instantaneous net O2 production rate (`mol O2 / m^2 / day`) per unit fractional cover.
     pub net_o2_mol_m2_day: [f32; N_ALGAE_TYPES],
+    /// Part of the nitrogen of new cyanobacteria that they take from the air.
+    pub fixed_n: f32,
+}
+
+/// What the algae on a patch find to eat, and how much of it is in them.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AlgaeFood {
+    /// Ammonium, nitrate and phosphate in the water (`mol/m^3`).
+    pub tan: f32,
+    pub no3: f32,
+    pub po4: f32,
+    /// Nitrogen (as ammonium) and phosphate that waste on the patch gives off (`mol/m^2/day`).
+    pub rotting: [f32; 2],
+    /// Nitrogen and phosphorus (`mol/m^2`) in a full cover of each guild.
+    pub held: [[f32; 2]; N_ALGAE_TYPES],
+    /// Cover of each guild.
+    pub cover: [f32; N_ALGAE_TYPES],
+}
+
+/// How much faster algae exchange nutrients with the water than a smooth wall does: with it, water at
+/// 5 cm/s brings the 1.6e-5 m/s measured on reef rubble (`docs/sources/algae.md`).
+const ROUGH: f32 = 8.0;
+/// Thinnest still layer (m).
+const THINNEST_M: f32 = 1e-4;
+
+/// Concentration (`mol/m^3`) at a surface that gets `v` (m/day) from water at `water`, on which waste
+/// gives off `rotting` and algae take up at most `demand` (`mol/m^2/day`), half of it at `half`.
+#[inline]
+fn at_surface(water: f32, v: f32, rotting: f32, demand: f32, half: f32) -> f32 {
+    let supply = v * water.max(0.0) + rotting;
+    let b = v * half + demand - supply;
+    let root = (b * b + 4.0 * v * half * supply).sqrt();
+    // Of the two forms of the root, the one that does not subtract like numbers
+    if b > 0.0 {
+        2.0 * half * supply / (b + root)
+    } else {
+        (root - b) / (2.0 * v)
+    }
 }
 
 /// How far from the reference temperature (C) films and turf grow at `1/e` of their best (assumed).
 const TEMP_WIDTH_C: f32 = 5.0;
-/// Growth through the still layer of water on a surface: the part that does not need the water to
+/// Breathing through the still layer of water on a surface: the part that does not need the water to
 /// move, the part that does, and the thickness (m) of the layer that halves the second (assumed).
 const DBL_FREE: f32 = 0.40;
 const DBL_BOUND: f32 = 0.60;
@@ -110,9 +150,6 @@ mod diatoms {
     pub const HALF_SILICATE: f32 = 4.5;
     pub const HALF_N: f32 = 0.004;
     pub const HALF_P: f32 = 0.00012;
-    /// Growth without nitrogen and phosphorus, and what these add.
-    pub const UNFED: f32 = 0.35;
-    pub const FED: f32 = 0.65;
     /// Growth on sand, glass and rock.
     pub const ON: [f32; 3] = [1.25, 0.70, 0.95];
     /// Loss per day, what a lack of silicate adds, and what shear adds: 1 per day at `SHEAR_PA`, up
@@ -147,52 +184,51 @@ mod turf {
     pub const RESPIRATION: f32 = 0.042;
 }
 mod cyano {
-    pub const GROWTH_PER_DAY: f32 = 0.52;
+    /// *Roseofilum* from reef corals gains 0.21 a day in half a day of light (Buerger et al. 2016),
+    /// *Lyngbya* 0.42 in constant light (Franco et al.).
+    pub const GROWTH_PER_DAY: f32 = 0.40;
     pub const LEAST_LIGHT: f32 = 3.0;
     /// For growth and for photosynthesis, which feeds it. *Phormidium* from corals makes the most from 28
     /// up (Richardson & Kuta 2003), and *Lyngbya* grows best at 20 to 45.
     pub const HALF_LIGHT: f32 = 18.0;
-    /// Shear that halves growth.
-    pub const HALF_SHEAR_PA: f32 = 0.0032;
-    /// Growth without waste, what waste adds, and the waste (`g/m^2`) that gives half of that.
-    pub const CLEAN: f32 = 0.20;
-    pub const DIRTY: f32 = 0.80;
-    pub const HALF_WASTE: f32 = 1.8;
-    pub const HALF_P: f32 = 0.00028;
-    /// Growth where nitrogen abounds, what a lack of it adds over the others, which cannot fix their
-    /// own, and the N:P ratio that halves the advantage.
-    pub const MUCH_N: f32 = 0.60;
-    pub const LITTLE_N: f32 = 0.55;
-    pub const HALF_NP_RATIO: f32 = 12.0;
+    /// *Lyngbya* grows no faster above 0.18 umol/L (Elmetri & Bell 2004); a third of that is taken as
+    /// the half.
+    pub const HALF_P: f32 = 0.00006;
+    /// Nitrogen in the water that already replaces half of what it can of the fixed (at most: 0.5
+    /// umol/L replaced all it could in *Crocosphaera*, Garcia & Hutchins 2014).
+    pub const HALF_N: f32 = 0.0002;
+    /// Part of the need that nitrate covers at most (0.40 in bright light, 0.61 in dim light, same).
+    /// Ammonium covers all of it (assumed).
+    pub const NITRATE_COVERS: f32 = 0.5;
+    /// Growth on nitrogen from the air alone, relative to growth with nitrate: 0.68 against 0.87 a day
+    /// (same).
+    pub const ON_AIR: f32 = 0.78;
     /// Growth on glass relative to that on sand and rock.
     pub const ON_GLASS: f32 = 0.35;
-    /// Loss per day, and what a strong current adds.
+    /// Loss per day, what a strong current tears off, and the shear that tears off half of that.
     pub const LOSS_PER_DAY: f32 = 0.055;
     pub const LOSS_PEELED: f32 = 0.45;
+    pub const HALF_SHEAR_PA: f32 = 0.0032;
     /// Photosynthesis and respiration at full cover (`mol O2/m^2/day`).
     pub const PHOTOSYNTHESIS: f32 = 0.18;
     pub const RESPIRATION: f32 = 0.035;
 }
 
-/// Compute local physiological growth, loss, and instantaneous photosynthesis rates for
-/// the 3 benthic lower algae guilds on a single surface patch.
+/// Growth, loss and photosynthesis of the three guilds of low algae on a patch.
 ///
-/// - **Diatoms**: rapid pioneer colonizers requiring dissolved silicate (`silicate_umol_l`) + light;
-///   bloom during early cycling and subside naturally when silicate is drawn down.
-/// - **Green Film / Hair Turf**: high-PAR opportunists fueled by elevated `NO3` & `PO4`; outcompete
-///   CCA when nutrients are high and herbivores are absent.
-/// - **Red Cyanobacteria**: low-flow (`tau_w`), high-detritus / high-PO4 nitrogen-fixing mats that
-///   emerge in stagnant dead zones and low `N:P` regimes.
+/// Each grows as fast as light, warmth, the ground and the scarcer of nitrogen and phosphate let it.
+/// All find the same water at the surface: what comes from the tank through the still layer, and what
+/// waste gives off there, less what they take up together. They differ in how much they need of each,
+/// in how well they hold on, and in that cyanobacteria can take nitrogen from the air, at a price.
+/// Who wins is not set anywhere.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub fn eval_patch_algae_rates(
     peak_par: f32,
     red_blue_ratio: f32,
     light_mult: f32,
-    din_mol_m3: f32,
-    po4_mol_m3: f32,
+    food: &AlgaeFood,
     silicate_umol_l: f32,
-    detritus_g_m2: f32,
     wall_shear_pa: f32,
     dbl_m: f32,
     temp_c: f32,
@@ -208,70 +244,76 @@ pub fn eval_patch_algae_rates(
         _ => rock,
     };
     let light = |half: f32| monod(peak_par, half).clamp(0.0, 1.0);
+    let lit = |least: f32| if peak_par > least { f_temp } else { 0.0 };
 
-    // 1. Golden-brown Diatoms (Navicula / Nitzschia-like): moderate light, silicate-gated
+    // Growth with all the nitrogen and phosphate they can use
     let f_si = monod(silicate_umol_l.max(0.0), diatoms::HALF_SILICATE);
-    let f_diat_light = light(diatoms::HALF_LIGHT);
-    let f_diat_nut = monod(din_mol_m3, diatoms::HALF_N) * monod(po4_mol_m3, diatoms::HALF_P);
-    let g_diat = if peak_par > diatoms::LEAST_LIGHT {
+    let red = turf::WITHOUT_RED + turf::RED * red_blue_ratio.clamp(0.0, 1.0);
+    let fed = [
         diatoms::GROWTH_PER_DAY
             * f_si
-            * f_diat_light
-            * (diatoms::UNFED + diatoms::FED * f_diat_nut)
-            * f_temp
-            * f_dbl
-            * ground(diatoms::ON)
-    } else {
-        0.0
+            * light(diatoms::HALF_LIGHT)
+            * lit(diatoms::LEAST_LIGHT)
+            * ground(diatoms::ON),
+        turf::GROWTH_PER_DAY
+            * light(turf::HALF_LIGHT)
+            * red
+            * lit(turf::LEAST_LIGHT)
+            * ground(turf::ON),
+        cyano::GROWTH_PER_DAY
+            * light(cyano::HALF_LIGHT)
+            * lit(cyano::LEAST_LIGHT)
+            * ground([1.0, cyano::ON_GLASS, 1.0]),
+    ];
+
+    // What reaches them of each
+    let brought = |sp: usize| ROUGH * D_MOL[sp] / dbl_m.max(THINNEST_M) * SECONDS_PER_DAY;
+    let find = |x: usize, sp: usize, water: f32, halves: [f32; N_ALGAE_TYPES]| {
+        let mut demand = 0.0;
+        let mut half = 0.0;
+        for a in 0..N_ALGAE_TYPES {
+            let d = food.held[a][x] * food.cover[a] * fed[a];
+            demand += d;
+            half += d * halves[a];
+        }
+        let half = if demand > 0.0 {
+            half / demand
+        } else {
+            halves[0]
+        };
+        at_surface(water, brought(sp), food.rotting[x], demand, half)
     };
-    // Diatoms wash off slightly under strong shear and senesce once silicate drops low
+    let din = find(
+        0,
+        SP_NO3,
+        food.tan + food.no3,
+        [diatoms::HALF_N, turf::HALF_N, cyano::HALF_N],
+    );
+    let po4 = find(
+        1,
+        SP_PO4,
+        food.po4,
+        [diatoms::HALF_P, turf::HALF_P, cyano::HALF_P],
+    );
+
+    // Diatoms wash off under strong shear and die once silicate runs low
+    let f_diat = monod(din, diatoms::HALF_N).min(monod(po4, diatoms::HALF_P));
     let l_diat = diatoms::LOSS_PER_DAY
         + diatoms::LOSS_STARVED * (1.0 - f_si)
         + (wall_shear_pa / diatoms::SHEAR_PA).min(diatoms::MOST_WASHED_OFF);
 
-    // 2. Green Film / Hair Turf Algae (Derbesia / Ulva-like): high PAR + red spectrum + NO3/PO4
-    let f_turf_light =
-        light(turf::HALF_LIGHT) * (turf::WITHOUT_RED + turf::RED * red_blue_ratio.clamp(0.0, 1.0));
-    let f_turf_din = monod(din_mol_m3, turf::HALF_N);
-    let f_turf_po4 = monod(po4_mol_m3, turf::HALF_P);
-    let g_turf = if peak_par > turf::LEAST_LIGHT {
-        turf::GROWTH_PER_DAY
-            * f_turf_light
-            * f_turf_din
-            * f_turf_po4
-            * f_temp
-            * f_dbl
-            * ground(turf::ON)
-    } else {
-        0.0
-    };
-    let l_turf = turf::LOSS_PER_DAY + turf::LOSS_STARVED * (1.0 - f_turf_din * f_turf_po4);
+    let f_turf = monod(din, turf::HALF_N).min(monod(po4, turf::HALF_P));
+    let l_turf = turf::LOSS_PER_DAY + turf::LOSS_STARVED * (1.0 - f_turf);
 
-    // 3. Red Cyanobacteria Mat (Oscillatoria / Spirulina-like): low shear + benthic detritus + PO4
-    //    Can fix N2, so thrives even when DIN is low if PO4 + organic detritus accumulate in dead zones!
-    let f_stagnant = 1.0 / (1.0 + (wall_shear_pa / cyano::HALF_SHEAR_PA).powi(2));
-    let f_det = monod(detritus_g_m2, cyano::HALF_WASTE);
-    let f_cy_po4 = monod(po4_mol_m3, cyano::HALF_P);
-    // Low N:P ratio gives N2-fixing cyano a competitive edge
-    let np_ratio = din_mol_m3 / po4_mol_m3.max(1e-5);
-    let f_low_np =
-        cyano::MUCH_N + cyano::LITTLE_N / (1.0 + (np_ratio / cyano::HALF_NP_RATIO).powi(2));
-    let f_cy_light = light(cyano::HALF_LIGHT);
-    let cy_sub = if is_glass { cyano::ON_GLASS } else { 1.0 };
-    let g_cyano = if peak_par > cyano::LEAST_LIGHT {
-        cyano::GROWTH_PER_DAY
-            * f_stagnant
-            * (cyano::CLEAN + cyano::DIRTY * f_det)
-            * f_cy_po4
-            * f_low_np
-            * f_cy_light
-            * f_temp
-            * cy_sub
-    } else {
-        0.0
-    };
-    // High flow peels cyanobacteria mats away rapidly
-    let l_cyano = cyano::LOSS_PER_DAY + cyano::LOSS_PEELED * (1.0 - f_stagnant);
+    // Cyanobacteria take what nitrogen the water has and fix the rest, which slows them down
+    let from_waste = food.rotting[0] / brought(SP_NO3);
+    let tan = din * (food.tan + from_waste) / (food.tan + food.no3 + from_waste).max(1e-9);
+    let on_tan = monod(tan, cyano::HALF_N);
+    let on_no3 = cyano::NITRATE_COVERS * monod(din - tan, cyano::HALF_N);
+    let fixed_n = (1.0 - on_tan) * (1.0 - on_no3);
+    let f_cyano = (1.0 - (1.0 - cyano::ON_AIR) * fixed_n) * monod(po4, cyano::HALF_P);
+    let l_cyano = cyano::LOSS_PER_DAY
+        + cyano::LOSS_PEELED * monod(wall_shear_pa.powi(2), cyano::HALF_SHEAR_PA.powi(2));
 
     // Instantaneous diurnal photosynthesis - dark respiration (mol O2 / m^2 / day at 100% cover)
     let inst_par = peak_par * light_mult;
@@ -286,9 +328,10 @@ pub fn eval_patch_algae_rates(
     let p_cyano = net_o2(cyano::PHOTOSYNTHESIS, cyano::HALF_LIGHT, cyano::RESPIRATION) * f_temp;
 
     PatchAlgaeRates {
-        growth_per_day: [g_diat, g_turf, g_cyano],
+        growth_per_day: [fed[0] * f_diat, fed[1] * f_turf, fed[2] * f_cyano],
         loss_per_day: [l_diat, l_turf, l_cyano],
         net_o2_mol_m2_day: [p_diat, p_turf, p_cyano],
+        fixed_n,
     }
 }
 
@@ -366,17 +409,50 @@ mod tests {
         assert!(detritus_resuspension_per_day(0.060, 0.024) > 1.0);
     }
 
+    /// Growth less loss of turf and cyanobacteria on a rock with a little of each.
+    fn gains(tan: f32, no3: f32, po4: f32, waste_g_m2: f32, shear_pa: f32) -> [f32; 2] {
+        let dp = DetritusParams::default();
+        let rots = waste_g_m2 * dp.k_mineral_per_day;
+        let held = [7e-3, 4.6e-4].map(|x: f32| x);
+        let food = AlgaeFood {
+            tan,
+            no3,
+            po4,
+            rotting: [rots * dp.mol_n_per_g, rots * dp.mol_p_per_g],
+            held: [held, held.map(|x| 4.0 * x), held.map(|x| 2.3 * x)],
+            cover: [0.0, 0.1, 0.1],
+        };
+        let r = eval_patch_algae_rates(
+            85.0, 0.25, 1.0, &food, 6.0, shear_pa, 0.0015, 25.5, false, false,
+        );
+        [ALGAE_TURF, ALGAE_CYANO].map(|a| r.growth_per_day[a] - r.loss_per_day[a])
+    }
+
     #[test]
-    fn cyano_prefers_low_flow_detrital_dead_zones() {
-        let dead_zone = eval_patch_algae_rates(
-            85.0, 0.25, 1.0, 0.01, 0.0015, 6.0, 4.0, 0.0005, 0.003, 25.5, false, false,
-        );
-        let brisk_flow = eval_patch_algae_rates(
-            85.0, 0.25, 1.0, 0.01, 0.0015, 6.0, 4.0, 0.018, 0.0005, 25.5, false, false,
-        );
-        assert!(
-            dead_zone.growth_per_day[ALGAE_CYANO] > brisk_flow.growth_per_day[ALGAE_CYANO] * 5.0
-        );
-        assert!(brisk_flow.loss_per_day[ALGAE_CYANO] > dead_zone.loss_per_day[ALGAE_CYANO] * 3.0);
+    fn cyanobacteria_outgrow_turf_without_nitrogen_and_not_with_plenty() {
+        let [turf, cyano] = gains(0.0, 0.0002, 0.001, 0.0, 0.0005);
+        assert!(turf < 0.0 && cyano > 0.05, "poor: {turf} {cyano}");
+        let [turf_rich, cyano_rich] = gains(0.003, 0.08, 0.001, 0.0, 0.0005);
+        assert!(turf_rich > 0.05 && turf_rich - turf > 3.0 * (cyano_rich - cyano));
+    }
+
+    #[test]
+    fn a_current_tears_mats_off_and_waste_feeds_them() {
+        let calm = gains(0.0, 0.0002, 0.00002, 0.0, 0.0005)[1];
+        assert!(gains(0.0, 0.0002, 0.00002, 4.0, 0.0005)[1] > calm + 0.03);
+        assert!(gains(0.0, 0.0002, 0.001, 0.0, 0.018)[1] < 0.0);
+    }
+
+    #[test]
+    fn what_reaches_a_surface_is_what_leaves_it() {
+        for (water, rotting, demand) in [(1e-3, 0.0, 1e-3), (0.0, 1e-4, 1e-3), (0.05, 1e-4, 1e-5)] {
+            let (v, half) = (0.5, 2e-4);
+            let c = at_surface(water, v, rotting, demand, half);
+            let left = v * (water - c) + rotting - demand * c / (half + c);
+            assert!(
+                c > 0.0 && left.abs() < 1e-3 * (v * water + rotting),
+                "{c} {left}"
+            );
+        }
     }
 }
