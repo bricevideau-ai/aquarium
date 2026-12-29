@@ -10,10 +10,12 @@
 //! - [`TENTACLE`]: `uv2` is where it stands on the disc, from the middle (0) to the rim (1). Positions
 //!   and normals are (sideways, along, up) from its middle line at `uv.y` (mm);
 //! - [`KNOB`]: the same for the ends, which have a colour of their own.
+//!
+//! Numbers and sizes of the tentacles are in [`LargePolyp`]. The proportions of their ends are by eye.
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use crate::proc_mesh::{add, cross, dot, normalize, scale3, sub, ProcMesh};
+use crate::proc_mesh::{add, cross, dot, normalize, scale3, sub, ProcMesh, GOLDEN_SHARE};
 
 pub const FLESH: f32 = 0.0;
 pub const TENTACLE: f32 = 1.0;
@@ -106,11 +108,38 @@ pub const FROGSPAWN: LargePolyp = LargePolyp {
     ending: Ending::Branches,
 };
 
+/// Ends of the tentacles, by eye. Pairs are the least, and how much more the largest has. Radii are relative to
+/// that of the tentacle before its end.
+mod ends {
+    /// Radius of a small point, and of a knob.
+    pub const POINT: f32 = 1.12;
+    pub const KNOB: f32 = 1.25;
+    /// Length of a flat cap against its width.
+    pub const CAP_FLAT: f32 = 0.6;
+    /// Anchor: half the length of the bar (mm), how far it bends down (1/mm), and half its thickness.
+    pub const BAR_MM: [f32; 2] = [2.6, 2.0];
+    pub const BENT: [f32; 2] = [0.04, 0.10];
+    pub const PAD: [f32; 2] = [2.1, 0.4];
+    /// Crescent: radius of the bow (mm), and half the angle it covers (rad).
+    pub const BOW_MM: [f32; 2] = [3.3, 1.6];
+    pub const ARC: [f32; 2] = [1.0, 0.7];
+    /// Twigs: from where along the tentacle and over what part of it they stand, turn from one to the next (rad,
+    /// about the golden angle), how much they rise, their length (mm), radius, and that of their caps against it.
+    pub const TWIGS_FROM: f32 = 0.42;
+    pub const TWIGS_OVER: f32 = 0.54;
+    pub const TWIG_TURN: f32 = 2.4;
+    pub const TWIG_RISE: f32 = 0.80;
+    pub const TWIG_MM: [f32; 2] = [1.6, 3.0];
+    pub const TWIG_R: f32 = 0.80;
+    pub const TWIG_KNOB: f32 = 1.30;
+}
+
 /// One polyp. `detail`: 2 = seen close by, 0 = from afar.
 pub fn large_polyp_mesh(shape: &LargePolyp, detail: usize) -> ProcMesh {
     let mut m = ProcMesh::default();
     let beads = shape.ending == Ending::BeadedPoint;
     let lobed = beads || shape.ending == Ending::Point;
+    // Vertices round the flesh, and from the mouth to the edge of the skirt
     let (sides, down) = match (lobed, detail) {
         // Fine enough for the beads
         (true, 2) if beads => (384, 104),
@@ -146,7 +175,8 @@ pub fn large_polyp_mesh(shape: &LargePolyp, detail: usize) -> ProcMesh {
         }
     }
     // Rings hold tentacles by their girth
-    let girth = |k: usize| 0.4 + k as f32 / (shape.rings.max(2) - 1) as f32;
+    const INNERMOST: f32 = 0.4;
+    let girth = |k: usize| INNERMOST + k as f32 / (shape.rings.max(2) - 1) as f32;
     let all: f32 = (0..shape.rings).map(girth).sum();
     let mut left = shape.tentacles;
     for k in 0..shape.rings {
@@ -246,10 +276,11 @@ fn knob(
 }
 
 fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2], seed: u32) {
+    // Sides, rings along it, and rings of its knob
     let (around, along, round) = [(3, 4, 2), (5, 8, 4), (9, 16, 7)][detail];
     let [thick, thin] = shape.thick;
     let r = |s: f32| thick + (thin - thick) * s;
-    let own = |k: u32| ((seed * 37 + k * 101) as f32 * 0.618_034).fract();
+    let own = |k: u32| ((seed * 37 + k * 101) as f32 * GOLDEN_SHARE).fract();
     let mut line: Vec<([f32; 3], f32)> = (0..=along)
         .map(|i| ([0.0; 3], r(i as f32 / along as f32)))
         .collect();
@@ -264,10 +295,17 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
     let ahead = [0.0, 1.0, 0.0];
     match shape.ending {
         Ending::Point | Ending::BeadedPoint => {
-            line.extend(knob([0.0; 3], ahead, thin, 1.12 * thin, 1.0, round))
+            line.extend(knob([0.0; 3], ahead, thin, ends::POINT * thin, 1.0, round))
         }
-        Ending::Knob => line.extend(knob([0.0; 3], ahead, thin, 1.25 * thin, 1.0, round)),
-        Ending::Branches => line.extend(knob([0.0; 3], ahead, thin, 1.25 * thin, 0.6, round)),
+        Ending::Knob => line.extend(knob([0.0; 3], ahead, thin, ends::KNOB * thin, 1.0, round)),
+        Ending::Branches => line.extend(knob(
+            [0.0; 3],
+            ahead,
+            thin,
+            ends::KNOB * thin,
+            ends::CAP_FLAT,
+            round,
+        )),
         Ending::Anchor | Ending::Crescent => {}
     }
     // The way of the middle line is not known here, only that it runs along +Y: spread it for the
@@ -283,14 +321,14 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
     match shape.ending {
         Ending::Anchor => {
             // Plump pads, some oval, some long and bent like an anchor
-            let wide = 2.6 + 2.0 * own(1);
-            let bent = 0.04 + 0.10 * own(3) * own(3);
+            let wide = ends::BAR_MM[0] + ends::BAR_MM[1] * own(1);
+            let bent = ends::BENT[0] + ends::BENT[1] * own(3) * own(3);
             let steps = [4, 8, 14][detail];
             let bar: Vec<_> = (0..=steps)
                 .map(|i| {
                     let a = -FRAC_PI_2 + PI * i as f32 / steps as f32;
                     let (x, end) = (a.sin(), a.cos().max(0.0));
-                    let r = thin * (2.1 + 0.4 * own(2)) * end.powf(0.6);
+                    let r = thin * (ends::PAD[0] + ends::PAD[1] * own(2)) * end.powf(0.6);
                     let x = (wide + 0.8 * thin) * x;
                     (
                         [x, long + 1.0 - bent * x * x, 0.10 * x * x * (own(2) - 0.5)],
@@ -301,8 +339,8 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
             tube(m, &bar, around, root, |_| (KNOB, 1.0));
         }
         Ending::Crescent => {
-            let bow = 3.3 + 1.6 * own(1);
-            let half = 1.0 + 0.7 * own(3);
+            let bow = ends::BOW_MM[0] + ends::BOW_MM[1] * own(1);
+            let half = ends::ARC[0] + ends::ARC[1] * own(3);
             let steps = [5, 9, 16][detail];
             let bar: Vec<_> = (0..=steps)
                 .map(|i| {
@@ -319,16 +357,18 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
             let n = if detail == 0 {
                 3
             } else {
+                // Four to six
                 4 + (own(3) * 2.99) as u32
             };
             for k in 0..n {
                 // More of them near the end, to every side
-                let s = 0.42 + 0.54 * ((k as f32 + 0.8 * own(4 + k)) / n as f32).sqrt();
-                let (sin, cos) = (2.4 * k as f32 + TAU * own(9)).sin_cos();
-                let way = normalize([cos, 0.80, sin]);
+                let s = ends::TWIGS_FROM
+                    + ends::TWIGS_OVER * ((k as f32 + 0.8 * own(4 + k)) / n as f32).sqrt();
+                let (sin, cos) = (ends::TWIG_TURN * k as f32 + TAU * own(9)).sin_cos();
+                let way = normalize([cos, ends::TWIG_RISE, sin]);
                 let at = |l: f32| add([0.0, s * long, 0.0], scale3(way, l));
-                let l = r(s) + 1.6 + 3.0 * own(14 + k);
-                let tip = 0.80 * thin;
+                let l = r(s) + ends::TWIG_MM[0] + ends::TWIG_MM[1] * own(14 + k);
+                let tip = ends::TWIG_R * thin;
                 // They leave the tentacle in a wide foot
                 let mut twig = vec![
                     (at(0.0), 1.7 * thin),
@@ -336,7 +376,14 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
                     (at(l), tip),
                 ];
                 let foot = twig.len();
-                twig.extend(knob(at(l), way, tip, 1.30 * tip, 0.6, round));
+                twig.extend(knob(
+                    at(l),
+                    way,
+                    tip,
+                    ends::TWIG_KNOB * tip,
+                    ends::CAP_FLAT,
+                    round,
+                ));
                 tube(m, &twig, around, root, |i| {
                     (if i < foot { TENTACLE } else { KNOB }, s)
                 });

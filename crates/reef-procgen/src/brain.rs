@@ -7,7 +7,9 @@
 
 use std::f32::consts::TAU;
 
-use crate::proc_mesh::{add, cross, dot, lerp, normalize, scale3, smoothstep, sub, ProcMesh};
+use crate::proc_mesh::{
+    add, cross, dot, lerp, normalize, not_along, scale3, smoothstep, sub, ProcMesh,
+};
 use crate::stony::Polyp;
 
 pub const FLESH: f32 = 5.0;
@@ -16,6 +18,23 @@ const WALL_M: f32 = 0.0026;
 const FLOOR_M: f32 = 0.0008;
 /// So far from its mouth, relative to `gap`, a polyp ends where it meets no other.
 const FREE: f32 = 1.25;
+/// Polyps further apart than this, relative to that way, cannot meet (twice, and some more for the curve).
+const NEAR: f32 = 2.2;
+/// Height of the lip around the mouth, its distance from the middle and width; depth and width of the mouth (m;
+/// by eye).
+const LIP_M: f32 = 0.0005;
+const LIP_AT_M: f32 = 0.0013;
+const LIP_WIDE_M: f32 = 0.0006;
+const MOUTH_M: f32 = 0.0007;
+const MOUTH_WIDE_M: f32 = 0.0008;
+/// The last ring goes on under the neighbours: how much further out, and how deep (m).
+const UNDER: f32 = 0.12;
+const UNDER_M: f32 = 0.0006;
+/// Power that brings the rings closer together at the mouth.
+const RINGS: f32 = 1.25;
+/// The place from the mouth to the wall is stored in this part of a whole number.
+const PLACES: f32 = 0.9;
+const MM_PER_M: f32 = 1e3;
 
 /// The flesh on a dome around `centre` that reaches `reach(way)` far in each direction. `gap` is the least
 /// distance between two polyps. `detail`: 1 = seen close by, 0 = from afar.
@@ -45,7 +64,7 @@ pub fn brain_mesh(
         let own = polyps[i].random;
         for ring in 0..=rings + 1 {
             // Closer together at the mouth
-            let s = (ring.min(rings) as f32 / rings as f32).powf(1.25);
+            let s = (ring.min(rings) as f32 / rings as f32).powf(RINGS);
             // A last ring goes on below the flesh of the neighbours, which closes the corners
             let under = f32::from(ring > rings);
             for k in 0..sectors {
@@ -54,20 +73,20 @@ pub fn brain_mesh(
                 let e = add(scale3(side, cos), scale3(face, sin));
                 let wall = wall_at(way, e, &near, FREE * gap / r);
                 let free = f32::from(wall >= FREE * gap / r);
-                let t = s * wall * (1.0 + 0.12 * under);
+                let t = s * wall * (1.0 + UNDER * under);
                 let q = normalize(add(way, scale3(e, t)));
                 let shared = smoothstep(0.12, 0.94, s);
                 // At the edge of the colony it comes down to the rock
                 let edge = 0.6 * smoothstep(0.1, 0.6, s) - 1.4 * smoothstep(0.6, 1.0, s);
-                let lip = 0.0005 * (-((t * r - 0.0013) / 0.0006).powi(2)).exp();
+                let lip = LIP_M * (-((t * r - LIP_AT_M) / LIP_WIDE_M).powi(2)).exp();
                 let high = FLOOR_M + WALL_M * lerp(shared, edge, free) + lip
-                    - 0.0007 * (-(t * r / 0.0008).powi(2)).exp()
-                    - 0.0006 * under;
+                    - MOUTH_M * (-(t * r / MOUTH_WIDE_M).powi(2)).exp()
+                    - UNDER_M * under;
                 m.push_vertex(
                     add(centre, scale3(q, reach(q) + high)),
                     [0.0; 3],
-                    [FLESH + 0.9 * s, 1.0],
-                    [turn, t * r * 1e3],
+                    [FLESH + PLACES * s, 1.0],
+                    [turn, t * r * MM_PER_M],
                     [own, free, 0.0, 1.0],
                 );
             }
@@ -89,18 +108,13 @@ pub fn brain_mesh(
 
 /// Two ways across `way` and each other.
 fn across(way: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let other = if way[1].abs() < 0.9 {
-        [0.0, 1.0, 0.0]
-    } else {
-        [1.0, 0.0, 0.0]
-    };
-    let side = normalize(cross(way, other));
+    let side = normalize(cross(way, not_along(way)));
     (side, cross(way, side))
 }
 
 /// Ways of the polyps that can have a wall with polyp `i` within `most` of its mouth.
 fn neighbours(ways: &[[f32; 3]], i: usize, most: f32) -> Vec<[f32; 3]> {
-    let far = (2.2 * most).cos();
+    let far = (NEAR * most).cos();
     let others = ways.iter().enumerate().filter(|&(j, _)| j != i);
     others
         .map(|(_, w)| *w)
@@ -123,13 +137,15 @@ fn wall_at(way: [f32; 3], e: [f32; 3], near: &[[f32; 3]], most: f32) -> f32 {
 /// Polyp `i` moved to the middle of the room it has, which evens out the gaps between them. Those at the
 /// edge of the colony stay.
 fn settled(ways: &[[f32; 3]], i: usize, r: f32, gap: f32) -> [f32; 3] {
+    /// Directions in which the room is measured.
+    const ROUND: usize = 24;
     let way = ways[i];
     let most = FREE * gap / r;
     let near = neighbours(ways, i, most);
     let (side, face) = across(way);
     let (mut middle, mut room) = ([0.0; 3], 0.0);
-    for k in 0..24 {
-        let (sin, cos) = (TAU * k as f32 / 24.0).sin_cos();
+    for k in 0..ROUND {
+        let (sin, cos) = (TAU * k as f32 / ROUND as f32).sin_cos();
         let e = add(scale3(side, cos), scale3(face, sin));
         let t = wall_at(way, e, &near, most);
         if t >= most {
@@ -155,9 +171,11 @@ fn smooth_normals(m: &mut ProcMesh, centre: [f32; 3]) {
             *sum = add(*sum, n);
         }
     }
+    // Areas of triangles in square metres are too small for `normalize`
+    const FROM_TINY: f32 = 1e6;
     for (n, p) in m.normals.iter_mut().zip(&m.positions) {
         *n = if dot(*n, *n) > 1e-24 {
-            normalize(scale3(*n, 1e6))
+            normalize(scale3(*n, FROM_TINY))
         } else {
             normalize(sub(*p, centre))
         };

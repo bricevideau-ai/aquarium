@@ -23,7 +23,7 @@ use std::f32::consts::TAU;
 
 use crate::aquascape::SplitMix64;
 use crate::proc_mesh::{
-    add, cross, dot, length, lerp, normalize, scale3, smoothstep, sub, ProcMesh,
+    add, cross, dot, length, lerp, normalize, not_along, scale3, smoothstep, sub, ProcMesh,
 };
 
 /// The tube that a polyp of *Acropora* sits in, in radii of its mouth.
@@ -69,6 +69,9 @@ pub struct Look {
 
 /// Living surface up to which a colony is drawn in full (m^2).
 const FULL_DETAIL_M2: f32 = 0.025;
+/// How much coarser the grid, and how much further apart the polyps of a large colony may be drawn.
+const COARSEST: f32 = 1.8;
+const SPARSEST: f32 = 1.5;
 
 impl Look {
     /// The same on branches `by` times as thick: its polyps, too, are larger and further apart.
@@ -91,11 +94,11 @@ impl Look {
     /// The same with fewer triangles and polyps, for a colony of living surface `area_m2`: one as large as a
     /// football would have hundreds of thousands. Those up to the size of a fist are drawn in full.
     pub fn for_area(self, area_m2: f32) -> Self {
-        let by = (area_m2 / FULL_DETAIL_M2).sqrt().clamp(1.0, 1.8);
+        let by = (area_m2 / FULL_DETAIL_M2).sqrt().clamp(1.0, COARSEST);
         Self {
             cell: self.cell * by,
-            polyp_gap: self.polyp_gap * by.min(1.5),
-            calice: self.calice * by.min(1.5).sqrt(),
+            polyp_gap: self.polyp_gap * by.min(SPARSEST),
+            calice: self.calice * by.min(SPARSEST).sqrt(),
             ..self
         }
     }
@@ -272,6 +275,90 @@ pub const FAVITES: Look = Look {
 /// Cells of the largest grid.
 const MOST_CELLS: f32 = 1.6e7;
 
+/// The body on the grid. Chosen for the picture, by eye.
+mod body {
+    /// Room round the colony (m).
+    pub const PAD_M: f32 = 0.004;
+    /// A branch is followed so far out of its skin: in times the softness of the forks, and in cells.
+    pub const MELTS: f32 = 5.0;
+    pub const CELLS: f32 = 3.0;
+    /// Radius of the thinnest tip that the grid does not lose (cells).
+    pub const THINNEST: f32 = 0.75;
+    /// How far the edge of the crust runs in and out, relative to its radius, and lobes of it per metre.
+    pub const RAGGED: f32 = 0.25;
+    pub const EDGE_PER_M: f32 = 220.0;
+    /// Lumps of the skin per metre.
+    pub const LUMPS_PER_M: f32 = 170.0;
+}
+
+/// The hollow ends of tubes, in radii of the rim (by eye).
+mod cup {
+    /// Points so near to the middle of the rim belong to the cup.
+    pub const REACH: f32 = 1.9;
+    /// How far below the rim the tube ends where flesh covers it.
+    pub const COVERED: f32 = 0.36;
+    /// Radius of the bowl, and how many times it is wider than deep.
+    pub const BOWL: f32 = 0.70;
+    pub const SHALLOW: f32 = 1.2;
+}
+
+/// The skin (by eye).
+mod skin {
+    /// The nearest branch is looked for within this distance (m), or radii of the thickest one.
+    pub const NEAR_M: f32 = 0.012;
+    pub const NEAR_R: f32 = 1.15;
+    /// Skin nearer to the rock than the first is crust, further than the second is not (m).
+    pub const CRUST_M: f32 = 0.0025;
+    pub const OFF_CRUST_M: f32 = 0.0045;
+    /// Distances at which is looked for something that takes the light, up to a centimetre, with the shade it
+    /// gives (m, part of full light), and the light left in the deepest cleft.
+    pub const OPEN_AT: [(f32, f32); 4] =
+        [(0.002, 0.25), (0.004, 0.35), (0.007, 0.35), (0.011, 0.3)];
+    pub const DARKEST: f32 = 0.12;
+    /// Side of the patches that share a random number, about a polyp (m).
+    pub const SPECKLE_M: f32 = 0.0016;
+    /// Tubes get their full length and lean between these heights over the rock (m).
+    pub const LOW_M: [f32; 2] = [0.003, 0.009];
+}
+
+/// Where polyps sit.
+mod seat {
+    /// Only where more than this share of the skin is left.
+    pub const ALIVE: f32 = 0.5;
+    /// None closer to the rock (m).
+    pub const CLEAR_M: f32 = 0.0010;
+    /// How near a tip the one at the end of a branch that has stopped growing counts.
+    pub const OLD_TIP: f32 = 0.6;
+    /// The upper face of a plate looks up at least so much (upward part of the normal).
+    pub const UPPER_FACE: f32 = 0.15;
+    /// The growing rim of a plate, closeness to it from which there are none.
+    pub const RIM: f32 = 0.6;
+}
+
+/// Polyps in rows, as in *Seriatopora*.
+mod rows {
+    /// Way along a row, and between rows, in least ways between polyps.
+    pub const PITCH: f32 = 1.12;
+    pub const ASIDE: f32 = 1.25;
+    /// Least and most rows round a branch.
+    pub const RANGE: [usize; 2] = [4, 9];
+    /// Largest step to the skin, and how far off the branch it may be (m).
+    pub const STEP_M: f32 = 0.001;
+    /// The skin looks out of the branch at least so much (cosine).
+    pub const FACES: f32 = 0.5;
+}
+
+/// Polyps of a dome.
+mod dome {
+    /// Rays tried for each square of the least way between polyps.
+    pub const TRIES: f32 = 6.0;
+    /// None closer to the middle or to the rock (m).
+    pub const LEAST_M: f32 = 0.002;
+    pub const CLEAR_M: f32 = 0.0015;
+    /// The skin looks along the ray at least so much (cosine).
+    pub const FACES: f32 = 0.3;
+}
+
 /// One branch: centreline with radii, and whether its tip still grows.
 pub struct Stem {
     pub nodes: Vec<([f32; 3], f32)>,
@@ -315,14 +402,23 @@ impl Stem {
     }
 }
 
+/// Lumpy noise with two sizes of lumps, `per_m` and twice as many of them a metre.
+fn noise(p: [f32; 3], per_m: f32, seed: u32) -> f32 {
+    fbm_3d(p[0] * per_m, p[1] * per_m, p[2] * per_m, 2, seed)
+}
+
 /// Whether there is still skin at `p`, 0 or 1 with a narrow edge between, where flesh covers a share
 /// `flesh` of the skeleton: it goes in ragged patches.
 fn skin_left(p: [f32; 3], flesh: f32, seed: u32) -> f32 {
     if flesh <= 0.0 || flesh >= 1.0 {
         return flesh.clamp(0.0, 1.0);
     }
-    let patches = fbm_3d(p[0] * 260.0, p[1] * 260.0, p[2] * 260.0, 2, seed ^ 0xde_ad);
-    smoothstep(0.44, 0.56, flesh + 0.4 * patches.clamp(-1.0, 1.0))
+    /// Patches per metre, how far they shift the edge, and how narrow it is.
+    const PATCHES_PER_M: f32 = 260.0;
+    const RAGGED: f32 = 0.4;
+    const EDGE: [f32; 2] = [0.44, 0.56];
+    let patches = noise(p, PATCHES_PER_M, seed ^ 0xde_ad);
+    smoothstep(EDGE[0], EDGE[1], flesh + RAGGED * patches.clamp(-1.0, 1.0))
 }
 
 /// Distance from `p` to a tapering capsule, and the place along it.
@@ -395,8 +491,30 @@ impl Grid {
         s
     }
 
+    /// How much light gets to `p` on the skin, 1 = all: less where the rock or the colony stands in front of
+    /// it. `looks` are distances along the normal `n` (m) with the shade that something so near gives.
+    pub(crate) fn open_to(
+        &self,
+        rock: &(dyn Fn([f32; 3]) -> f32 + Sync),
+        p: [f32; 3],
+        n: [f32; 3],
+        looks: &[(f32, f32)],
+    ) -> f32 {
+        /// Even in a cleft, some light comes from the sides.
+        const SHADE: f32 = 0.8;
+        let mut open = 1.0_f32;
+        for &(step, weight) in looks {
+            let q = add(p, scale3(n, step));
+            let free = self.sample(q).min(rock(q)).min(step) / step;
+            open -= weight * (1.0 - free.max(0.0)) * SHADE;
+        }
+        open
+    }
+
     pub(crate) fn normal(&self, p: [f32; 3]) -> [f32; 3] {
-        let e = 0.75 * self.cell;
+        /// Step to either side, in cells.
+        const STEP: f32 = 0.75;
+        let e = STEP * self.cell;
         normalize(std::array::from_fn(|a| {
             let (mut u, mut v) = (p, p);
             u[a] += e;
@@ -408,15 +526,14 @@ impl Grid {
 
 /// The body as distances on a grid.
 pub(crate) fn distance_grid(shape: &ColonyShape, rock: &(dyn Fn([f32; 3]) -> f32 + Sync)) -> Grid {
-    let pad = 0.004;
-    let reach = shape.base[0] + pad;
+    let reach = shape.base[0] + body::PAD_M;
     let mut lo: [f32; 3] = std::array::from_fn(|a| shape.anchor[a] - reach);
     let mut hi: [f32; 3] = std::array::from_fn(|a| shape.anchor[a] + reach);
     let plates = shape.sheet.iter().flatten().filter(|_| !shape.look.spokes);
     for (q, r) in shape.stems.iter().flat_map(|s| &s.nodes).chain(plates) {
         for a in 0..3 {
-            lo[a] = lo[a].min(q[a] - r - pad);
-            hi[a] = hi[a].max(q[a] + r + pad);
+            lo[a] = lo[a].min(q[a] - r - body::PAD_M);
+            hi[a] = hi[a].max(q[a] + r + body::PAD_M);
         }
     }
     let look = &shape.look;
@@ -432,9 +549,9 @@ pub(crate) fn distance_grid(shape: &ColonyShape, rock: &(dyn Fn([f32; 3]) -> f32
     };
 
     // Segments by the slices they reach, so slices can be filled side by side
-    let far = (5.0 * melt).max(3.0 * cell);
+    let far = (body::MELTS * melt).max(body::CELLS * cell);
     // A tip thinner than the grid would be lost
-    let thin = 0.75 * cell;
+    let thin = body::THINNEST * cell;
     let drawn = if shape.sheet.is_empty() || !look.spokes {
         &shape.stems[..]
     } else {
@@ -539,9 +656,7 @@ pub(crate) fn distance_grid(shape: &ColonyShape, rock: &(dyn Fn([f32; 3]) -> f32
                     // The crust: thinner and ragged towards its edge
                     let out = length(sub(p, shape.anchor));
                     let edge = shape.base[0]
-                        * (1.0
-                            + 0.25
-                                * fbm_3d(p[0] * 220.0, p[1] * 220.0, p[2] * 220.0, 2, shape.seed));
+                        * (1.0 + body::RAGGED * noise(p, body::EDGE_PER_M, shape.seed));
                     let mut e = sum[c];
                     if out < edge + far {
                         let thick = shape.base[1] * (1.0 - 0.5 * smoothstep(0.5 * edge, edge, out));
@@ -558,7 +673,7 @@ pub(crate) fn distance_grid(shape: &ColonyShape, rock: &(dyn Fn([f32; 3]) -> f32
                     let mut cup: Option<(f32, f32, f32)> = None;
                     for (rim, way, r) in &shape.cups {
                         let q = sub(p, *rim);
-                        if dot(q, q) < (1.9 * r).powi(2) {
+                        if dot(q, q) < (cup::REACH * r).powi(2) {
                             let h = dot(q, *way);
                             let aside = length(sub(q, scale3(*way, h)));
                             if cup.is_none_or(|c| aside < c.1) {
@@ -568,20 +683,15 @@ pub(crate) fn distance_grid(shape: &ColonyShape, rock: &(dyn Fn([f32; 3]) -> f32
                     }
                     if let Some((h, aside, r)) = cup {
                         if shape.covered {
-                            d = d.max(h + 0.36 * r);
+                            d = d.max(h + cup::COVERED * r);
                         } else {
-                            let bowl = 0.70 * r - (aside.powi(2) + (1.2 * h).powi(2)).sqrt();
+                            let bowl =
+                                cup::BOWL * r - (aside.powi(2) + (cup::SHALLOW * h).powi(2)).sqrt();
                             d = d.max(h).max(bowl);
                         }
                     }
                     // Living skeleton is never quite round
-                    let lumps = fbm_3d(
-                        p[0] * 170.0,
-                        p[1] * 170.0,
-                        p[2] * 170.0,
-                        2,
-                        shape.seed ^ 0x31,
-                    );
+                    let lumps = noise(p, body::LUMPS_PER_M, shape.seed ^ 0x31);
                     d - look.lumps * lumps
                 })
                 .collect()
@@ -669,7 +779,7 @@ pub fn colony_mesh(
     // Which way is up the branch, and how far the nearest growing tip is
     let mut near: HashMap<[i32; 3], Vec<(usize, usize)>> = HashMap::new();
     let widest = shape.stems.iter().flat_map(|s| &s.nodes).map(|n| n.1);
-    let reach = widest.fold(0.012, |a, r| f32::max(a, 1.15 * r));
+    let reach = widest.fold(skin::NEAR_M, |a, r| f32::max(a, skin::NEAR_R * r));
     let bin = |p: [f32; 3]| p.map(|v| (v / reach).floor() as i32);
     for (s, stem) in shape.stems.iter().enumerate() {
         for (i, (q, _)) in stem.nodes.iter().enumerate() {
@@ -714,20 +824,14 @@ pub fn colony_mesh(
         }
         let mut flesh = best.3;
         if flesh != foot {
-            let crust = 1.0 - smoothstep(0.0025, 0.0045, rock(p));
+            let crust = 1.0 - smoothstep(skin::CRUST_M, skin::OFF_CRUST_M, rock(p));
             flesh = lerp(flesh, foot, crust);
         }
         (best.1, best.2, skin_left(p, flesh, shape.seed))
     };
     let shade = |p: [f32; 3], n: [f32; 3]| -> f32 {
-        // How open it is out to a centimetre
-        let mut open = 1.0_f32;
-        for (step, weight) in [(0.002, 0.25), (0.004, 0.35), (0.007, 0.35), (0.011, 0.3)] {
-            let q = add(p, scale3(n, step));
-            let free = grid.sample(q).min(rock(q)).min(step) / step;
-            open -= weight * (1.0 - free.max(0.0)) * 0.8;
-        }
-        open.clamp(0.12, 1.0)
+        grid.open_to(rock, p, n, &skin::OPEN_AT)
+            .clamp(skin::DARKEST, 1.0)
     };
     let mut mesh = ProcMesh::default();
     type Channels = ([f32; 3], [f32; 2], [f32; 2], f32);
@@ -736,8 +840,8 @@ pub fn colony_mesh(
         .map(|p| {
             let n = grid.normal(*p);
             let (tip, _, skin) = place(*p);
-            let crust = 1.0 - smoothstep(0.0025, 0.0045, rock(*p));
-            let c = p.map(|v| (v / 0.0016).floor() as i32);
+            let crust = 1.0 - smoothstep(skin::CRUST_M, skin::OFF_CRUST_M, rock(*p));
+            let c = p.map(|v| (v / skin::SPECKLE_M).floor() as i32);
             let random = hash_f32(hash3(c[0], c[1], c[2], shape.seed));
             (
                 n,
@@ -769,7 +873,7 @@ pub fn colony_mesh(
     if let Some(tube) = &shape.look.tube {
         for p in seats.polyps.iter_mut().filter(|p| !p.leads) {
             // Low and upright on the crust
-            let up = smoothstep(0.003, 0.009, rock(p.pos));
+            let up = smoothstep(skin::LOW_M[0], skin::LOW_M[1], rock(p.pos));
             stand_in_tube(p, tube, up, shape.look.calice);
         }
     }
@@ -834,19 +938,14 @@ fn settle_leaders(
         let (end, r) = stem.nodes[n - 1];
         let way = normalize(sub(end, stem.nodes[n.saturating_sub(3)].0));
         let p = add(end, scale3(way, r + tube.leader_long * tube.leader));
-        if stem.flesh_at(n - 1) < 0.5 || rock(p) < 0.0010 || !seats.free(p) {
+        if stem.flesh_at(n - 1) < seat::ALIVE || rock(p) < seat::CLEAR_M || !seats.free(p) {
             continue;
         }
-        let any = if way[1].abs() < 0.9 {
-            [0.0, 1.0, 0.0]
-        } else {
-            [1.0, 0.0, 0.0]
-        };
         seats.take(Polyp {
             pos: p,
             normal: way,
-            up: along_surface(any, way),
-            tip: if stem.growing { 1.0 } else { 0.6 },
+            up: along_surface(not_along(way), way),
+            tip: if stem.growing { 1.0 } else { seat::OLD_TIP },
             light: 1.0,
             random: rng.next_f32(),
             leads: true,
@@ -858,8 +957,16 @@ fn settle_leaders(
 /// `up` is 0 on the crust and 1 on a branch.
 fn stand_in_tube(p: &mut Polyp, tube: &Tube, up: f32, calice: f32) {
     // Young ones near the tip are still short
-    let long = tube.long * lerp(0.35, 1.0, up) * (1.0 - 0.45 * p.tip) * (0.75 + 0.5 * p.random);
-    let (sin, cos) = (up * tube.lean + 0.3 * (p.random - 0.5)).sin_cos();
+    /// Length on the crust against that on a branch, how much shorter it is at the very tip, and from what
+    /// share of the usual length and over how much they differ at random (by eye).
+    const ON_CRUST: f32 = 0.35;
+    const YOUNG: f32 = 0.45;
+    const LONG: [f32; 2] = [0.75, 0.5];
+    /// How much they differ in their lean (rad).
+    const LEANS: f32 = 0.3;
+    let grown = 1.0 - YOUNG * p.tip;
+    let long = tube.long * lerp(ON_CRUST, 1.0, up) * grown * (LONG[0] + LONG[1] * p.random);
+    let (sin, cos) = (up * tube.lean + LEANS * (p.random - 0.5)).sin_cos();
     let way = add(scale3(p.normal, cos), scale3(p.up, sin));
     p.up = sub(scale3(p.up, cos), scale3(p.normal, sin));
     p.normal = way;
@@ -874,22 +981,16 @@ fn settle_rows(
     rock: &(dyn Fn([f32; 3]) -> f32 + Sync),
     seats: &mut Seats,
 ) {
-    let pitch = 1.12 * seats.gap;
+    let pitch = rows::PITCH * seats.gap;
     let mut rng = SplitMix64::new(shape.seed as u64 ^ 0x51_7e);
     for stem in &shape.stems {
         let axis = |i: usize| normalize(sub(stem.nodes[i + 1].0, stem.nodes[i].0));
         let widest = stem.nodes.iter().map(|n| n.1).fold(0.0, f32::max);
-        let rows = ((TAU * widest / (1.25 * seats.gap)).round() as usize).clamp(4, 9);
+        let rows = ((TAU * widest / (rows::ASIDE * seats.gap)).round() as usize)
+            .clamp(rows::RANGE[0], rows::RANGE[1]);
         // A frame that is carried along without twisting
         let first = axis(0);
-        let mut side = along_surface(
-            if first[1].abs() < 0.9 {
-                [0.0, 1.0, 0.0]
-            } else {
-                [1.0, 0.0, 0.0]
-            },
-            first,
-        );
+        let mut side = along_surface(not_along(first), first);
         let mut next = 0.5 * pitch;
         for i in 0..stem.nodes.len() - 1 {
             let (a, b) = (stem.nodes[i], stem.nodes[i + 1]);
@@ -906,16 +1007,18 @@ fn settle_rows(
                     // Onto the skin
                     let mut r = lerp(a.1, b.1, t);
                     for _ in 0..4 {
-                        r -= grid.sample(add(mid, scale3(out, r))).clamp(-0.001, 0.001);
+                        r -= grid
+                            .sample(add(mid, scale3(out, r)))
+                            .clamp(-rows::STEP_M, rows::STEP_M);
                     }
                     let p = add(mid, scale3(out, r));
                     // Not where another branch covers it, or on a bare point
-                    if r > widest + 0.001 || !seats.free(p) || rock(p) < 0.0010 {
+                    if r > widest + rows::STEP_M || !seats.free(p) || rock(p) < seat::CLEAR_M {
                         continue;
                     }
                     let n = grid.normal(p);
                     let (tip, _, skin) = place(p);
-                    if dot(n, out) < 0.5 || skin < 0.5 {
+                    if dot(n, out) < rows::FACES || skin < seat::ALIVE {
                         continue;
                     }
                     seats.take(Polyp {
@@ -946,8 +1049,8 @@ fn settle_dome(
     let centre = shape.stems[0].nodes[0].0;
     let ends = shape.stems.iter().flat_map(|s| &s.nodes);
     let far = ends.map(|(q, r)| length(sub(*q, centre)) + r);
-    let far = far.fold(0.0, f32::max) + 0.004;
-    let tries = (6.0 * 2.0 * TAU * (far / seats.gap).powi(2)) as i32;
+    let far = far.fold(0.0, f32::max) + body::PAD_M;
+    let tries = (dome::TRIES * 2.0 * TAU * (far / seats.gap).powi(2)) as i32;
     for i in 0..tries {
         let own = |k: i32| hash_f32(hash3(i, k, 11, shape.seed));
         let y = 2.0 * own(0) - 1.0;
@@ -962,11 +1065,11 @@ fn settle_dome(
         }
         r += grid.sample(at(r));
         let p = at(r);
-        if r < 0.002 || rock(p) < 0.0015 || !seats.free(p) {
+        if r < dome::LEAST_M || rock(p) < dome::CLEAR_M || !seats.free(p) {
             continue;
         }
         let n = grid.normal(p);
-        if dot(n, out) < 0.3 {
+        if dot(n, out) < dome::FACES {
             continue;
         }
         // Lumps turn the skin more than the polyps on it
@@ -1005,19 +1108,22 @@ fn settle_polyps(
         }
         let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize]);
         let p = add(a, add(scale3(sub(b, a), u), scale3(sub(c, a), v)));
-        if !seats.free(p) || rock(p) < 0.0010 || shape.look.rows && rock(p) > 0.0045 {
+        if !seats.free(p)
+            || rock(p) < seat::CLEAR_M
+            || shape.look.rows && rock(p) > skin::OFF_CRUST_M
+        {
             continue;
         }
         let n = grid.normal(p);
-        if !shape.sheet.is_empty() && n[1] < 0.15 && rock(p) > 0.0045 {
+        if !shape.sheet.is_empty() && n[1] < seat::UPPER_FACE && rock(p) > skin::OFF_CRUST_M {
             continue;
         }
         let (tip, along, skin) = place(p);
-        if skin < 0.5 {
+        if skin < seat::ALIVE {
             continue;
         }
         // None on the growing rim of a plate
-        if !shape.sheet.is_empty() && tip > 0.6 {
+        if !shape.sheet.is_empty() && tip > seat::RIM {
             continue;
         }
         seats.take(Polyp {
@@ -1032,17 +1138,34 @@ fn settle_polyps(
     }
 }
 
+/// The tube drawn with a polyp goes on into the skin: its length against what stands out, and the radius of its
+/// foot, that of the leading one apart, in radii of the mouth.
+const TUBE_BELOW: f32 = 1.3;
+const TUBE_FOOT: f32 = 1.18;
+const LEADER_FOOT: f32 = 0.88;
+
+/// Stony corals of these families have twelve tentacles, six long ones and six short ones in turn.
+const TENTACLES: usize = 12;
+/// Their length in radii of the calice, and how far they lean out at the root (rad; less in a tube).
+const LONG_ONE: f32 = 1.45;
+const SHORT_ONE: f32 = 1.15;
+const LONG_LEANS: f32 = 0.55;
+const SHORT_LEANS: f32 = 0.85;
+const TUBE_LEANS: f32 = 0.45;
+
 /// One polyp, its calice 1 unit in radius, looking along +Y with the hood towards -Z. `detail`:
 /// 2 = tentacles round and tapering, 1 = needles, 0 = blades, for a view from afar.
 pub fn polyp_mesh(look: &Look, detail: usize) -> ProcMesh {
-    let tube = look.tube.map(|t| [t.long * 1.3, t.lip, t.flare, 1.18]);
+    let tube = look
+        .tube
+        .map(|t| [t.long * TUBE_BELOW, t.lip, t.flare, TUBE_FOOT]);
     polyp_in(look, tube, detail)
 }
 
 /// The polyp on the tip of a branch, for a species that has one: in an even, round tube.
 pub fn leader_mesh(look: &Look, detail: usize) -> Option<ProcMesh> {
     let long = look.tube?.leader_long;
-    Some(polyp_in(look, Some([long, 0.0, 1.0, 0.88]), detail))
+    Some(polyp_in(look, Some([long, 0.0, 1.0, LEADER_FOOT]), detail))
 }
 
 /// `tube`: length, lip, flare and radius at the foot of the tube below the mouth.
@@ -1073,6 +1196,8 @@ fn polyp_in(look: &Look, tube: Option<[f32; 4]>, detail: usize) -> ProcMesh {
         }
         base
     };
+    // From the foot over the rim to the mouth disc, drawn by eye: radius and height (radii of the calice),
+    // height of the hood, tilt of the skin, part and place along it
     let rows = if let Some([long, lip, flare, foot]) = tube {
         vec![
             // Its foot is sunk into the skin
@@ -1115,15 +1240,19 @@ fn polyp_in(look: &Look, tube: Option<[f32; 4]>, detail: usize) -> ProcMesh {
         m.push_tri_oriented(inner + i as u32, inner + ((i + 1) % sides) as u32, mouth);
     }
 
-    // Twelve tentacles, six long and six short in turn, blunt with a knob of stinging cells
+    // The tentacles, blunt with a knob of stinging cells
     let reach = if tube.is_some() { 0.45 } else { 0.62 };
     let (around, along) = [(2, 1), (3, 2), (5, 5)][detail];
-    for t in 0..12 {
-        let a = TAU * (t as f32 + 0.5) / 12.0;
+    for t in 0..TENTACLES as i32 {
+        let a = TAU * (t as f32 + 0.5) / TENTACLES as f32;
         let r = hash_f32(hash3(t, 3, 7, 11));
-        let long = look.tentacles * if t % 2 == 0 { 1.45 } else { 1.15 } * (0.9 + 0.2 * r);
-        let lean = if t % 2 == 0 { 0.55 } else { 0.85 };
-        let lean = if tube.is_some() { 0.45 * lean } else { lean };
+        let long = look.tentacles * if t % 2 == 0 { LONG_ONE } else { SHORT_ONE } * (0.9 + 0.2 * r);
+        let lean = if t % 2 == 0 { LONG_LEANS } else { SHORT_LEANS };
+        let lean = if tube.is_some() {
+            TUBE_LEANS * lean
+        } else {
+            lean
+        };
         let out = [a.cos(), 0.0, a.sin()];
         let side = [-a.sin(), 0.0, a.cos()];
         let base = m.vertex_count() as u32;
@@ -1134,6 +1263,7 @@ fn polyp_in(look: &Look, tube: Option<[f32; 4]>, detail: usize) -> ProcMesh {
             let dir = normalize(add(scale3(out, bend.sin()), [0.0, bend.cos(), 0.0]));
             let root = add(scale3(out, reach), [0.0, down, 0.0]);
             let c = add(root, scale3(dir, long * v));
+            // Radius: it tapers, and swells to the knob
             let w = 0.17 * (1.0 - 0.45 * v) + 0.045 * smoothstep(0.80, 0.92, v);
             let w = if s == along { 0.35 * w } else { w };
             let up = cross(side, dir);

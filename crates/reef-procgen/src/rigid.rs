@@ -5,6 +5,17 @@ use crate::proc_mesh::{add, mat_mul, mat_vec, scale3, sub};
 type V3 = [f32; 3];
 pub(crate) type M3 = [[f32; 3]; 3];
 
+/// Bones are numbered in a colour of the mesh, whose parts go up to this.
+pub(crate) const MOST_BONES: f32 = 255.0;
+
+/// Time at which the clock of an animal starts (s, up to 11 minutes), so that no two move in step.
+pub(crate) fn own_time(seed: u32) -> f32 {
+    /// Knuth's multiplier (2^32 over the golden ratio, a prime): neighbouring seeds land far apart.
+    const SPREAD: u32 = 2_654_435_761;
+    const S_PER_STEP: f32 = 0.01;
+    (seed.wrapping_mul(SPREAD) >> 16) as f32 * S_PER_STEP
+}
+
 /// Rigid motion of one bone: `x -> turn * (length * x) + shift`.
 #[derive(Clone, Copy)]
 pub(crate) struct Bone {

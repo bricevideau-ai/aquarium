@@ -12,6 +12,10 @@ use crate::snail_body::Seat;
 
 type V3 = [f32; 3];
 
+// The crab is drawn in millimetres from the middle of the shield, at its real size: (outwards, height above the
+// ground, ahead) of each joint of a limb and of the middle of each round part, and their half widths. All of it is
+// by eye, after photographs of *Calcinus elegans*. Radii of limbs are in metres.
+
 /// Parts of the body, in `uv2.x` for `hermit_crab.gdshader`; `uv2.y` is the place along a limb
 /// (0 = root, 1 = tip).
 pub mod part {
@@ -37,6 +41,9 @@ const BLACK: V3 = [0.005, 0.005, 0.006];
 /// A jointed limb through `joints`, `radii` thick at each and a little swollen between them. The
 /// band around each joint has the colour `joint`.
 fn push_limb(mesh: &mut ProcMesh, joints: &[V3], radii: &[f32], col: V3, joint: V3, part: f32) {
+    /// How much thicker a piece is in its middle, and the length of the band at a joint (share of a piece).
+    const SWELL: f32 = 0.22;
+    const BAND: f32 = 0.17;
     const PER_PIECE: usize = 12;
     const SEGS: usize = 10;
     let pieces = joints.len() - 1;
@@ -47,12 +54,12 @@ fn push_limb(mesh: &mut ProcMesh, joints: &[V3], radii: &[f32], col: V3, joint: 
         let f = i as f32 / PER_PIECE as f32 - k as f32;
         path.push(lerp3(joints[k], joints[k + 1], f));
         let end = i == n - 1;
-        let swell = 1.0 + 0.22 * (PI * f).sin();
+        let swell = 1.0 + SWELL * (PI * f).sin();
         thick.push(if end { 0.1 } else { swell } * lerp(radii[k], radii[k + 1], f));
         // Bands at the joints between two pieces, not at the root and the tip
-        let near_start = if k > 0 { 1.0 - f / 0.17 } else { 0.0 };
+        let near_start = if k > 0 { 1.0 - f / BAND } else { 0.0 };
         let near_end = if k + 1 < pieces {
-            1.0 - (1.0 - f) / 0.17
+            1.0 - (1.0 - f) / BAND
         } else {
             0.0
         };
@@ -73,10 +80,15 @@ fn push_limb(mesh: &mut ProcMesh, joints: &[V3], radii: &[f32], col: V3, joint: 
 
 /// The crab in front of the mouth of its shell.
 fn build_crab(seat: &Seat) -> ProcMesh {
+    const M_PER_MM: f32 = 1e-3;
+    /// The shield sits this far outside the mouth of the shell.
+    const OUTSIDE_MM: f32 = 1.2;
+    /// The last joint of a walking leg is blue from this place on.
+    const BLUE_FROM: f32 = 0.88;
     let mut mesh = ProcMesh::default();
-    let mm = |p: V3| scale3(p, 1e-3);
+    let mm = |p: V3| scale3(p, M_PER_MM);
     // Everything hangs from the middle of the shield, just outside the mouth
-    let z0 = seat.mouth[2] * 1e3 + 1.2;
+    let z0 = seat.mouth[2] * 1e3 + OUTSIDE_MM;
     let at = |p: V3| mm([p[0], p[1], p[2] + z0]);
     let level = rot_x(0.25);
     let turned = |a: f32| mat_mul(rot_y(a), rot_x(0.9));
@@ -141,7 +153,7 @@ fn build_crab(seat: &Seat) -> ProcMesh {
             push_limb(&mut mesh, &joints, &radii, PLUM, BLUE, id);
             // The last joint ends in blue
             for (c, along) in mesh.colors[base..].iter_mut().zip(&mesh.uv2s[base..]) {
-                if along[1] > 0.88 {
+                if along[1] > BLUE_FROM {
                     *c = [BLUE[0], BLUE[1], BLUE[2], 1.0];
                 }
             }
@@ -208,6 +220,7 @@ fn build_crab(seat: &Seat) -> ProcMesh {
         );
 
         // Long antennae, and the short feathered pair between the eyes that flicks
+        // Out and ahead, rising and then sinking
         let sweep: Vec<V3> = (0..14)
             .map(|i| {
                 let f = i as f32 / 13.0;

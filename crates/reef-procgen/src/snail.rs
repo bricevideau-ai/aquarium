@@ -1,6 +1,7 @@
 //! Whole crawling snails: soft body (foot, head, tentacles, eyes, operculum and, for trochids,
 //! the epipodial tentacles along the foot) plus the grown shell carried in a species-typical
-//! posture. Snail frame: sole on `y = 0`, `+Y` up, `+Z` forward, metres.
+//! posture. The tables give each body in metres and each colour in linear RGB, by eye; what is published on
+//! these species is in `docs/sources/snails.md`. Snail frame: sole on `y = 0`, `+Y` up, `+Z` forward, metres.
 
 use crate::hermit::hermit_crab;
 use crate::proc_mesh::*;
@@ -20,6 +21,9 @@ pub mod region {
     pub const EYE: f32 = 0.6;
     pub const OPERCULUM: f32 = 0.8;
 }
+
+/// Colour of eyes (linear RGB).
+pub(crate) const EYE_BLACK: [f32; 3] = [0.005, 0.005, 0.006];
 
 /// Body proportions and colours (linear RGB) for a species.
 #[derive(Clone, Debug)]
@@ -47,14 +51,18 @@ pub struct BodyParams {
 impl BodyParams {
     /// See [`SnailModel::mouth`]: just ahead of the foot.
     fn mouth(&self) -> [f32; 2] {
+        /// Middle of the face ahead of the foot, in radii of the face.
+        const AHEAD: f32 = 1.25;
         [
-            0.5 * self.foot_length + 1.25 * self.mouth_disc,
+            0.5 * self.foot_length + AHEAD * self.mouth_disc,
             self.mouth_disc,
         ]
     }
 
     fn head_ahead(&self) -> f32 {
-        0.39 * self.foot_length
+        /// Share of the length of the foot.
+        const AHEAD: f32 = 0.39;
+        AHEAD * self.foot_length
     }
 }
 
@@ -286,11 +294,7 @@ pub(crate) fn push_tube(
         // Parallel-transport-ish frame
         let mut u = sub(prev_u, scale3(t, dot(prev_u, t)));
         if length(u) < 1e-3 {
-            u = if t[1].abs() < 0.9 {
-                cross(t, [0.0, 1.0, 0.0])
-            } else {
-                cross(t, [1.0, 0.0, 0.0])
-            };
+            u = cross(t, not_along(t));
         }
         let u = normalize(u);
         prev_u = u;
@@ -343,9 +347,40 @@ pub(crate) fn push_ellipsoid(
     grid_indices(mesh, base, rings + 1, segs, true);
 }
 
-/// The muscular foot with head, tentacles, eyes, operculum (and epipodium for trochids).
+/// Half the width of the foot at `t` (0 = tail, 1 = front) against the greatest: how it closes at both ends, times
+/// how it tapers to a pointed tail (by eye).
+fn foot_width(t: f32) -> [f32; 2] {
+    let env = (PI * t).sin().max(0.0);
+    [env.powf(0.55), 0.50 + 0.50 * t.powf(0.6)]
+}
+
+/// Its height, likewise.
+fn foot_height(t: f32) -> f32 {
+    (PI * t).sin().max(0.0).powf(0.45) * (0.55 + 0.45 * t)
+}
+
+/// The body of a snail in one piece: the muscular foot with head, tentacles, eyes, operculum (and epipodium for
+/// trochids).
+///
+/// Proportions that the numbers in the formulas give are shares of the foot, or of the tentacles, by eye.
 pub fn build_body(b: &BodyParams) -> ProcMesh {
     let mut mesh = ProcMesh::default();
+    /// Exponent of the cross-section of the foot (1 = an ellipse, less = boxy), and how far the sole bulges
+    /// (share of its height).
+    const BOXY: f32 = 0.65;
+    const SOLE: f32 = 0.06;
+    /// Below this sine of the angle around the foot it is sole.
+    const SOLE_FROM: f32 = -0.05;
+    /// Radius of the snout at its root (share of the width of the foot).
+    const SNOUT_R: f32 = 0.14;
+    /// Points along a head tentacle and along one of the fringe.
+    const TENTACLE_POINTS: usize = 9;
+    const FRINGE_POINTS: usize = 6;
+    /// Where the fringe starts, over what share of the foot it runs, and the radius of its tentacles against
+    /// those of the head.
+    const FRINGE_FROM: f32 = 0.22;
+    const FRINGE_OVER: f32 = 0.42;
+    const FRINGE_R: f32 = 0.38;
     let rows = 40;
     let segs = 28;
     let base = mesh.vertex_count() as u32;
@@ -356,10 +391,8 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
     for i in 0..=rows {
         let t = i as f32 / rows as f32; // 0 tail .. 1 head
         let z = -half_l + b.foot_length * t;
-        // Rounded front, tapering pointed tail
-        let env = (PI * t).sin().max(0.0);
-        let fw = env.powf(0.55) * (0.50 + 0.50 * t.powf(0.6));
-        let fh = env.powf(0.45) * (0.55 + 0.45 * t);
+        let [close, taper] = foot_width(t);
+        let (fw, fh) = (close * taper, foot_height(t));
         let hw = b.foot_width * 0.5 * fw;
         let hh = b.foot_height * fh;
         top_y[i] = hh;
@@ -367,15 +400,14 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
             let a = k as f32 / segs as f32 * TAU;
             let (s, c) = a.sin_cos();
             // Superelliptic section with a flat sole and a soft creased margin
-            let e = 0.65;
-            let x = hw * c.signum() * c.abs().powf(e);
+            let x = hw * c.signum() * c.abs().powf(BOXY);
             let y = if s >= 0.0 {
                 hh * s.powf(0.8)
             } else {
-                -hh * 0.06 * s.abs().powf(0.4)
+                -hh * SOLE * s.abs().powf(0.4)
             };
             let margin = (1.0 - s.abs()).powi(4) * hw * 0.04;
-            pos.push([x + c.signum() * margin, y + hh * 0.06, z]);
+            pos.push([x + c.signum() * margin, y + hh * SOLE, z]);
             info.push((s, t));
         }
     }
@@ -392,12 +424,12 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
         let n = if flip { scale3(nrm[i], -1.0) } else { nrm[i] };
         let (s, t) = info[i];
         let dorsal = smoothstep(0.1, 0.8, s);
-        let col = if s < -0.05 {
+        let col = if s < SOLE_FROM {
             b.sole
         } else {
             lerp3(b.skin_side, b.skin_dorsal, dorsal)
         };
-        let reg = if s < -0.05 {
+        let reg = if s < SOLE_FROM {
             region::SOLE
         } else {
             region::SKIN
@@ -435,7 +467,7 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
         ],
         [0.0, 0.5 * disc, mouth_z],
     ];
-    let sr = b.foot_width * 0.14;
+    let sr = b.foot_width * SNOUT_R;
     push_tube(
         &mut mesh,
         &snout,
@@ -460,7 +492,7 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
             head_y + b.foot_height * 0.25,
             head_z,
         ];
-        let n = 9;
+        let n = TENTACLE_POINTS;
         let mut path = Vec::new();
         let mut radii = Vec::new();
         for i in 0..n {
@@ -485,7 +517,7 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
             eye,
             [b.tentacle_radius * 0.55; 3],
             rot_y(0.0),
-            [0.005, 0.005, 0.006],
+            EYE_BLACK,
             region::EYE,
             0.0,
         );
@@ -493,17 +525,17 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
     // Epipodial tentacles (trochids): slender filaments along the upper foot margin
     for side in [-1.0f32, 1.0] {
         for k in 0..b.epipodial {
-            let f = 0.22 + 0.42 * k as f32 / (b.epipodial.max(2) - 1) as f32;
+            let f = FRINGE_FROM + FRINGE_OVER * k as f32 / (b.epipodial.max(2) - 1) as f32;
             let idx = (f * rows as f32) as usize;
-            let t = f;
-            let env = (PI * t).sin();
-            let hw = b.foot_width * 0.5 * env.powf(0.55) * (0.50 + 0.50 * t.powf(0.6));
-            let z = -half_l + b.foot_length * t;
+            let [close, taper] = foot_width(f);
+            let hw = b.foot_width * 0.5 * close * taper;
+            let z = -half_l + b.foot_length * f;
             let root = [side * hw * 0.92, top_y[idx] * 0.55, z];
+            // Of three lengths in turn
             let len = b.epipodial_reach * b.tentacle_length * (0.25 + 0.1 * ((k * 7) % 3) as f32);
-            let path: Vec<[f32; 3]> = (0..6)
+            let path: Vec<[f32; 3]> = (0..FRINGE_POINTS)
                 .map(|i| {
-                    let g = i as f32 / 5.0;
+                    let g = i as f32 / (FRINGE_POINTS - 1) as f32;
                     // Out, then drooping and swept back
                     [
                         root[0] + side * len * g,
@@ -512,8 +544,12 @@ pub fn build_body(b: &BodyParams) -> ProcMesh {
                     ]
                 })
                 .collect();
-            let radii: Vec<f32> = (0..6)
-                .map(|i| b.tentacle_radius * 0.38 * (1.0 - 0.75 * i as f32 / 5.0))
+            let radii: Vec<f32> = (0..FRINGE_POINTS)
+                .map(|i| {
+                    b.tentacle_radius
+                        * FRINGE_R
+                        * (1.0 - 0.75 * i as f32 / (FRINGE_POINTS - 1) as f32)
+                })
                 .collect();
             push_tube(&mut mesh, &path, &radii, b.skin_side, region::TENTACLE, 6);
         }
@@ -544,6 +580,10 @@ pub struct SnailModel {
 
 /// Grow the shell of a species and turn it into its posture. Also returns where its mouth is.
 pub(crate) fn carry_shell(species: &ShellSpecies, posture: Posture) -> (ProcMesh, Seat) {
+    /// The seat holds on to places this far from the middle of the mouth to its far ends, and the canal is this
+    /// far from the front of the lip towards the middle.
+    const ENDS: f32 = 0.55;
+    const CANAL: f32 = 0.12;
     let sm = grow_shell(&species.form);
     let mut shell = sm.mesh;
     // Shell frame: apex at origin, axis +Y toward apex, aperture roughly along +X.
@@ -571,7 +611,8 @@ pub(crate) fn carry_shell(species: &ShellSpecies, posture: Posture) -> (ProcMesh
     let mouth = mat_vec(r, sm.aperture_center);
     let (lo, hi) = shell.bounds();
     let offset = [
-        // Over the foot, a little to the right
+        // Sideways between the middle of its mouth and the middle of the shell: over the foot, a little to the
+        // right
         -0.45 * mouth[0] - 0.275 * (lo[0] + hi[0]),
         posture.clearance - lo[1],
         posture.forward - mouth[2],
@@ -590,14 +631,14 @@ pub(crate) fn carry_shell(species: &ShellSpecies, posture: Posture) -> (ProcMesh
             .expect("a lip")
     };
     let end = farthest(mouth);
-    let mouth_ends = [end, farthest(end)].map(|p| lerp3(mouth, p, 0.55));
+    let mouth_ends = [end, farthest(end)].map(|p| lerp3(mouth, p, ENDS));
     let front = lip.iter().max_by(|a, b| a[2].total_cmp(&b[2]));
     let seat = Seat {
         mouth,
         mouth_radius,
         mouth_ends,
         inward: scale3(mat_vec(r, an), -1.0),
-        canal: lerp3(*front.expect("a lip"), mouth, 0.12),
+        canal: lerp3(*front.expect("a lip"), mouth, CANAL),
     };
     (shell, seat)
 }

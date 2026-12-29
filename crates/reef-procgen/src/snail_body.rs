@@ -2,11 +2,53 @@
 //! column of muscle that carries the shell, a neck, and a head with a snout and eye stalks. Each
 //! part is a simple solid; they are melted together and meshed, so there are no seams. Tentacles,
 //! which are too thin for that, are drawn as tubes rooted in the skin.
+//!
+//! [`Anatomy`] has the measures of a species. The numbers here say how the solids join, as shares of the foot, of
+//! the radius of the head (`r`), of the mouth of the shell or of a tentacle, and bend the tubes, by eye.
 
 use crate::proc_mesh::*;
-use crate::snail::{push_ellipsoid, push_tube, region};
+use crate::snail::{push_ellipsoid, push_tube, region, EYE_BLACK};
 
 type V3 = [f32; 3];
+
+/// The foot lets light through at its edge, less and less up to this distance from it (share of its width).
+const LIGHT_TO: f32 = 0.42;
+/// Thickness of the foot at its edge, and height up to which its side stands (shares of that in the middle).
+const EDGE: f32 = 0.11;
+const EDGE_SIDE: f32 = 0.07;
+/// The foot is widest where [`Anatomy::foot_widest`] says; it closes towards the tail and towards the front
+/// with these exponents (larger = keeps its width for longer).
+const CLOSES_BACK: f32 = 1.9;
+const CLOSES_FRONT: f32 = 3.2;
+/// The fringe along the foot runs over this part of its length (0 = tail), at this share of half its width and
+/// of its thickness, and is this thick.
+const FRINGE: [f32; 2] = [0.12, 0.85];
+const FRINGE_OUT: f32 = 0.80;
+const FRINGE_HIGH: f32 = 0.62;
+const FRINGE_R: f32 = 0.10;
+/// Its tentacles: place of the first and how far on the last, points along each, and radius against the head's.
+const FRINGE_TENTACLES: [f32; 2] = [0.24, 0.44];
+const FRINGE_POINTS: usize = 14;
+const FRINGE_TENTACLE_R: f32 = 0.50;
+/// Points along a tail cirrus, and its radius at the root (share of the thickness of the foot).
+const CIRRUS_POINTS: usize = 10;
+const CIRRUS_R: f32 = 0.10;
+/// Radius of the eye on a stalk and on the side of a tentacle, against the tentacle; the root of a tentacle with
+/// an eye on it is thicker by this.
+const EYE_ON_STALK: f32 = 0.95;
+const EYE_ON_TENTACLE: f32 = 0.62;
+const THICK_ROOT: f32 = 1.35;
+/// The operculum lies on the back of the foot: how far behind its middle and how high (shares of length and
+/// thickness), half its thickness and length against its radius, and its tilt (rad).
+const OPERCULUM_BACK: f32 = 0.30;
+const OPERCULUM_HIGH: f32 = 0.60;
+const OPERCULUM_SHAPE: [f32; 2] = [0.12, 0.9];
+const OPERCULUM_TILT: f32 = -0.30;
+/// Brightness of the inside of the siphon against the skin.
+const SIPHON_DARK: f32 = 0.12;
+/// Cells of the mesh: share of the length of the foot, and smallest (m).
+const CELL: f32 = 0.0115;
+const CELL_LEAST_M: f32 = 0.00025;
 
 /// A living snail outside its shell. Lengths in metres, colours linear RGB, frame as in
 /// [`crate::snail`]: sole on `y = 0`, head towards `+Z`.
@@ -118,7 +160,7 @@ impl Anatomy {
         }
         let inside = (self.half_width((0.5 * p[2] / half + 0.5).clamp(0.0, 1.0)) - p[0].abs())
             .min(half - p[2].abs());
-        smoothstep(0.0, 0.42 * self.foot[1], inside)
+        smoothstep(0.0, LIGHT_TO * self.foot[1], inside)
     }
 
     /// Half the width of the foot at `t` (0 = tail, 1 = front end).
@@ -126,10 +168,10 @@ impl Anatomy {
         let wide = 1.0 - self.foot_widest;
         let w = if t < wide {
             let u = 1.0 - (t / wide).clamp(0.0, 1.0);
-            (1.0 - u.powf(1.9)).max(0.0).powf(0.55 * self.tail)
+            (1.0 - u.powf(CLOSES_BACK)).max(0.0).powf(0.55 * self.tail)
         } else {
             let u = (t - wide) / (1.0 - wide);
-            (1.0 - u.clamp(0.0, 1.0).powf(3.2)).max(0.0).sqrt()
+            (1.0 - u.clamp(0.0, 1.0).powf(CLOSES_FRONT)).max(0.0).sqrt()
         };
         0.5 * self.foot[1] * w
     }
@@ -142,11 +184,11 @@ impl Anatomy {
         // A thin edge that rises to the back of the foot, higher towards the head
         let rise = (1.0 - across * across).max(0.0).powf(1.25);
         let length_wise = smoothstep(0.0, 0.45, t) * (1.0 - 0.45 * smoothstep(0.8, 1.0, t));
-        let top = 0.11 * thick + 0.89 * thick * rise * (0.25 + 0.75 * length_wise);
+        let top = EDGE * thick + 0.89 * thick * rise * (0.25 + 0.75 * length_wise);
         let ends = (p[2].abs() - 0.5 * len).max(0.0);
         let side = (p[0].abs() - hw).max(0.0);
         let above = if side > 0.0 {
-            p[1] - 0.07 * thick
+            p[1] - EDGE_SIDE * thick
         } else {
             p[1] - top
         };
@@ -239,22 +281,23 @@ impl Anatomy {
         }
         // The fringe along the upper side of the foot
         if self.epipodial > 0 {
-            let t = (p[2] / self.foot[0] + 0.5).clamp(0.12, 0.85);
+            let t = (p[2] / self.foot[0] + 0.5).clamp(FRINGE[0], FRINGE[1]);
             let line = [
-                0.80 * self.half_width(t),
-                0.62 * thick,
+                FRINGE_OUT * self.half_width(t),
+                FRINGE_HIGH * thick,
                 (t - 0.5) * self.foot[0],
             ];
             d = smooth_min(
                 d,
                 length(sub(m, line))
-                    - 0.10 * thick * (4.0 * (t - 0.12) * (0.85 - t)).max(0.0).sqrt(),
+                    - FRINGE_R * thick * (4.0 * (t - FRINGE[0]) * (FRINGE[1] - t)).max(0.0).sqrt(),
                 0.25 * thick,
             );
         }
         // Horns at the front corners of the foot, and the two tails behind
         if self.foot_horns > 0.0 {
             let z = 0.5 * self.foot[0];
+            // From just behind the front end, out to the side and a little back
             let w = self.half_width(0.93);
             let from = [0.75 * w, 0.18 * thick, 0.90 * z];
             let to = [
@@ -328,7 +371,7 @@ impl Anatomy {
                 let base = if self.stalked_eyes || f * self.tentacle_length > self.eye_stalk {
                     1.0
                 } else {
-                    1.35
+                    THICK_ROOT
                 };
                 self.tentacle_radius * base * (1.0 - 0.72 * f.powf(1.4))
             };
@@ -348,13 +391,17 @@ impl Anatomy {
             } else {
                 self.eye_stalk / self.tentacle_length
             };
-            let size = if self.stalked_eyes { 0.95 } else { 0.62 } * self.tentacle_radius;
+            let size = if self.stalked_eyes {
+                EYE_ON_STALK
+            } else {
+                EYE_ON_TENTACLE
+            } * self.tentacle_radius;
             push_ellipsoid(
                 &mut mesh,
                 eye,
                 [size; 3],
                 rot_y(0.0),
-                [0.005, 0.005, 0.006],
+                EYE_BLACK,
                 region::EYE,
                 sway,
             );
@@ -366,15 +413,15 @@ impl Anatomy {
                     -0.47 * self.foot[0],
                 ];
                 let at = |i: usize| {
-                    let f = i as f32 / 9.0;
+                    let f = i as f32 / (CIRRUS_POINTS - 1) as f32;
                     add(
                         from,
                         scale3([side * 0.45 * f, 0.25 * f * (1.0 - f), -f], self.tail_cirri),
                     )
                 };
-                let path: Vec<V3> = (0..10).map(at).collect();
-                let radii: Vec<f32> = (0..10)
-                    .map(|i| 0.10 * self.foot[2] * (1.0 - 0.08 * i as f32))
+                let path: Vec<V3> = (0..CIRRUS_POINTS).map(at).collect();
+                let radii: Vec<f32> = (0..CIRRUS_POINTS)
+                    .map(|i| CIRRUS_R * self.foot[2] * (1.0 - 0.08 * i as f32))
                     .collect();
                 push_tube(&mut mesh, &path, &radii, self.skin_side, region::SKIN, 8);
             }
@@ -384,14 +431,14 @@ impl Anatomy {
         }
         if self.operculum_radius > 0.0 {
             let r = self.operculum_radius;
-            let z = -0.30 * self.foot[0];
-            let y = 0.60 * self.foot[2];
-            let disc = [r, 0.12 * r, 0.9 * r];
+            let z = -OPERCULUM_BACK * self.foot[0];
+            let y = OPERCULUM_HIGH * self.foot[2];
+            let disc = [r, OPERCULUM_SHAPE[0] * r, OPERCULUM_SHAPE[1] * r];
             push_ellipsoid(
                 &mut mesh,
                 [0.0, y, z],
                 disc,
-                rot_x(-0.30),
+                rot_x(OPERCULUM_TILT),
                 self.operculum,
                 region::OPERCULUM,
                 0.0,
@@ -404,18 +451,20 @@ impl Anatomy {
         mesh
     }
 
-    /// Tentacles along the side of the foot, longest in the middle.
+    /// Tentacles along the side of the foot: out, then drooping and swept back.
     fn fringe(&self, mesh: &mut ProcMesh, side: f32) {
         for k in 0..self.epipodial {
-            let t = 0.24 + 0.44 * k as f32 / (self.epipodial.max(2) - 1) as f32;
+            let t = FRINGE_TENTACLES[0]
+                + FRINGE_TENTACLES[1] * k as f32 / (self.epipodial.max(2) - 1) as f32;
             let root = [
-                side * 0.80 * self.half_width(t),
-                0.62 * self.foot[2],
+                side * FRINGE_OUT * self.half_width(t),
+                FRINGE_HIGH * self.foot[2],
                 (t - 0.5) * self.foot[0],
             ];
+            // Of three lengths in turn
             let len = self.tentacle_length * (0.42 + 0.10 * ((k * 7) % 3) as f32);
             let at = |i: usize| {
-                let g = i as f32 / 13.0;
+                let g = i as f32 / (FRINGE_POINTS - 1) as f32;
                 add(
                     root,
                     scale3(
@@ -428,9 +477,9 @@ impl Anatomy {
                     ),
                 )
             };
-            let path: Vec<V3> = (0..14).map(at).collect();
-            let radii: Vec<f32> = (0..14)
-                .map(|i| 0.50 * self.tentacle_radius * (1.0 - 0.055 * i as f32))
+            let path: Vec<V3> = (0..FRINGE_POINTS).map(at).collect();
+            let radii: Vec<f32> = (0..FRINGE_POINTS)
+                .map(|i| FRINGE_TENTACLE_R * self.tentacle_radius * (1.0 - 0.055 * i as f32))
                 .collect();
             push_tube(mesh, &path, &radii, self.skin_side, region::TENTACLE, 7);
         }
@@ -449,6 +498,7 @@ impl Anatomy {
             )
         };
         let path: Vec<V3> = (0..N).map(at).collect();
+        // Narrowing, with a flared rim
         let radii: Vec<f32> = (0..N)
             .map(|i| {
                 let g = i as f32 / (N - 1) as f32;
@@ -466,7 +516,7 @@ impl Anatomy {
             end,
             hole,
             tilt,
-            scale3(self.skin, 0.12),
+            scale3(self.skin, SIPHON_DARK),
             region::SIPHON,
             1.0,
         );
@@ -476,7 +526,8 @@ impl Anatomy {
     fn flesh(&self, seat: &Seat) -> ProcMesh {
         let [len, width, thick] = self.foot;
         // Fine enough for the lips and the eye stalks, no finer than can be seen on a small snail
-        let cell = (0.0115 * len).max(0.00025);
+        let cell = (CELL * len).max(CELL_LEAST_M);
+        // Room for everything, with three cells to spare
         let hw = 0.5 * width + self.foot_horns + 3.0 * cell;
         let top = (self.head[1] + 1.5 * self.head_radius + self.eye_stalk)
             .max(seat.mouth[1] + 2.2 * seat.mouth_radius)
@@ -597,6 +648,7 @@ impl Anatomy {
             p = sub(p, scale3(normal(p), off));
         }
         let n = normal(p);
+        // The sole faces down, close to the ground; the skin darkens towards the back
         let under = n[1] < -0.6 && p[1] < 0.10 * self.foot[2];
         let back = smoothstep(0.10, 0.75, p[1] / self.foot[2]) * smoothstep(-0.5, 0.4, n[1]);
         let [c0, c1, c2] = if under {
