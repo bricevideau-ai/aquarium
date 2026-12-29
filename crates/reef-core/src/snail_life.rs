@@ -76,8 +76,8 @@ pub const STARVED: f32 = 0.4;
 const FULL: f32 = 1.25;
 /// Share of its ration a full grazer still takes.
 const GRAZES_WHEN_FULL: f32 = 0.3;
-/// Snails of one kind the tank keeps track of; young beyond that are lost. Of the tiny *Collonista*,
-/// 240 weigh as much as three Trochus.
+/// Snails of one kind the tank keeps track of; young beyond that are lost. Of dove snails and
+/// the tiny *Collonista* more fit: 240 of the latter weigh as much as three Trochus.
 pub const MAX_SNAILS: usize = 60;
 pub const MAX_TINY_SNAILS: usize = 240;
 /// How high above the sand a snail that comes from there sticks its eggs.
@@ -309,7 +309,7 @@ const COLUMBELLA: SnailTraits = SnailTraits {
     nursery_days: 45.0,
     young: 4.0,
     young_scale: 0.18,
-    most: MAX_SNAILS,
+    most: MAX_TINY_SNAILS,
 };
 
 const NASSARIUS: SnailTraits = SnailTraits {

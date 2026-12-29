@@ -51,7 +51,7 @@ Tiny top-shells that come with live rock. A tank starts without them. They use t
 
 **Estimated** from *Trochus*: 1.6 mg of dry tissue (length cubed), upkeep of 5.9% and a ration of 70% of the tissue a day (mass to the power −1/4), 14 cm² grazed a day (mass to the power 3/4).
 
-**Assumed**: 1 mm of growth a month at best, a clutch every 20 days, two surviving young a clutch, at most 240 in the tank (the others: 60 of a kind). In a tank with plenty of food, ten become over thirty within 100 days, and none lives through 40 days without food (`tests/snails.rs`).
+**Assumed**: 1 mm of growth a month at best, a clutch every 20 days, two surviving young a clutch, at most 240 in the tank (dove snails too, the others 60 of a kind). In a tank with plenty of food, ten become over thirty within 100 days, and none lives through 40 days without food (`tests/snails.rs`).
 
 The shell (round, cream with red-brown streaks), the pale body and the white lid are drawn from descriptions, without measurements.
 
@@ -93,7 +93,7 @@ Assumed: shell of 18 mm, 0.10 g of dry tissue, at most 30% of the tissue eaten a
 ## Open doubts
 
 - Dry tissue, food needs and grazed area of any of the five snails or of the hermit crabs.
-- How many young survive in a tank, and how often the dove snails lay.
+- How many young survive in a tank, and how often the dove snails lay. The tank keeps up to 240 of them, which is what the viewer can draw. With 60 they stayed well fed while turf spread; without a limit they passed 380 in 36 days and still grew, as nothing in the model hunts them.
 - Not modelled: *Trochus* breeding (keepers report it), *Stomatella* dropping its tail, old age, clogged pumps, harm from hydrogen sulfide to buried snails.
 
 ## References
