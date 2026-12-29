@@ -45,3 +45,12 @@ pub(crate) fn tangent(n: V3, v: V3) -> V3 {
         tangent(n, [0.0, 0.0, 1.0])
     }
 }
+
+/// An axis that is not nearly along `v`, to build a frame around it.
+pub(crate) fn beside(v: V3) -> V3 {
+    if v[1].abs() < 0.9 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    }
+}
