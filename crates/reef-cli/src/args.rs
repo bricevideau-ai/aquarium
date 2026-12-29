@@ -80,11 +80,20 @@ pub enum Commands {
     /// Bake procedural aquascape, solve flow/Darcy/light, simulate days, and export VTK/.reef/CSV.
     Run(Box<RunArgs>),
     /// Run the automated Phase 0-3 physics, percolation, chemistry, CCA & ecology verification suite.
-    Verify {
-        /// Run only one group (CI runs the groups as parallel jobs).
-        #[arg(long, value_enum, default_value = "all")]
-        group: VerifyGroup,
-    },
+    Verify(VerifyArgs),
+}
+
+#[derive(clap::Args)]
+pub struct VerifyArgs {
+    /// Run only one group.
+    #[arg(long, value_enum, default_value = "all")]
+    pub group: VerifyGroup,
+    /// Grow only this tank and save it in the folder of `--tanks`, to be checked later.
+    #[arg(long, value_enum, requires = "tanks")]
+    pub grow: Option<VerifyTank>,
+    /// Check the tanks saved in this folder instead of growing them (CI grows each on a machine of its own).
+    #[arg(long, value_name = "FOLDER")]
+    pub tanks: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -250,4 +259,21 @@ pub enum VerifyGroup {
     Clogged,
     /// Snail grazing and low-flow detrital cyano.
     Ecology,
+}
+
+/// The tanks that `verify` looks at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum VerifyTank {
+    /// The usual tank.
+    Healthy,
+    /// A large pump aimed at the sand.
+    Blast,
+    /// Fine sand and too much dissolved food.
+    Clogged,
+    /// Fed, without snails.
+    Ungrazed,
+    /// Fed, with snails.
+    Grazed,
+    /// Overfed, with little flow and no snails.
+    Stagnant,
 }

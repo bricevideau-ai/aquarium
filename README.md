@@ -20,12 +20,12 @@ A bottom-up, physically and biologically grounded simulation of a procedurally g
 ### 1. Run Unit & Physics Verification (Headless)
 
 ```bash
-cargo test                                  # fast unit, conservation & checkpoint tests (~3 min)
+cargo test                                  # fast unit, conservation & checkpoint tests (~30 min on 4 cores)
 cargo run --release -p reef-cli -- verify   # long-horizon scenarios (~15 min on 4 cores)
 cargo run --release -p reef-cli -- verify --group ecology   # one group: presets, jaubert, clogged, ecology
 ```
 
-CI runs `cargo test` on Ubuntu and Windows and the `verify` groups as parallel Ubuntu jobs.
+CI deals the tests of `reef-core`, which are nearly all of the work, out over six machines each for Ubuntu and Windows. Each tank of `verify` grows on a machine of its own (`verify --grow healthy --tanks tanks`), and a last job judges them (`verify --tanks tanks`). To run the tests as CI does: `cargo nextest run -p reef-core --partition slice:1/6`, with [nextest](https://nexte.st).
 
 A run gives the same files every time, byte for byte, whatever the number of threads. After a change that should not alter any result, `scripts/check_same_results.sh [commit] [days]` runs a stocked tank with the old and the new code and compares them.
 
