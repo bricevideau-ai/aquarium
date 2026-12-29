@@ -55,6 +55,10 @@ fn resumed_checkpoint_continues_bit_for_bit() {
     assert_eq!(resumed.sim_time_s, world.sim_time_s);
     assert_eq!(resumed.bulk_chem.conc, world.bulk_chem.conc);
     assert_eq!(resumed.sand_chem.conc, world.sand_chem.conc);
+    // Worked out once a day, so a tank loaded at noon needs this morning's
+    assert!(!world.ecology.iron_from_sand.is_empty());
+    assert_eq!(resumed.ecology.iron_from_sand, world.ecology.iron_from_sand);
+    assert_eq!(resumed.ecology.iron_in_water, world.ecology.iron_in_water);
     assert_eq!(resumed.baked.patches.len(), world.baked.patches.len());
     assert_eq!(
         resumed.baked.sand_open_fraction,
