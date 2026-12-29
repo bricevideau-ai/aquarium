@@ -96,6 +96,7 @@ After the two firefish arrive, nitrate in the first tank creeps up again, to 2.1
 - How much dies on the way sets the height of the ammonia peak, and is a guess.
 - The rock is smooth below 1 cm in this simulation. The roughness of real rock gives bacteria more room and may speed up the cycle.
 - Bought bacteria are not part of it. These tanks had no [skimmer or water changes](skimmer.md).
+- Two flows of nitrogen are left out. Algae and rock take some from the air: at the rates measured in the Red Sea (per cm² and hour: turf 0.57, rubble 0.48, biogenic rock 0.098, sand 0.046, *Xenia* 0.014 and hard corals 0.005 nmol N2; [El-Khaled et al. 2021][elk21]) that would be 0.15 to 0.5 mmol N a day in a 400 L tank, 7 to 20% of what its food brings. We expect less, as that reef had at most 0.34 µmol/L of nitrate and nitrate in the water tends to suppress it; it may matter once a tank has none. Corals also turn nitrate into gas, at most 0.38 nmol N/cm² a day in three hard corals ([Tilstra et al. 2019][tils]) and about six times more in *Xenia* than in hard corals (El-Khaled et al. 2021): next to nothing beside the sand.
 
 ## References
 
@@ -126,3 +127,5 @@ Read, at least the part with the numbers, in December 2026: all that are linked,
 [vliz]: https://www.vliz.be/imisdocs/publications/ocrd/66117.pdf
 [cold]: https://www.mdpi.com/2076-3417/15/17/9610
 [wild]: https://www.nature.com/articles/nature02344
+[elk21]: https://pmc.ncbi.nlm.nih.gov/articles/PMC8175748/
+[tils]: https://pmc.ncbi.nlm.nih.gov/articles/PMC6923481
