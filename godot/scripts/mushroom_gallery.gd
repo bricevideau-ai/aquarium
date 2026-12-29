@@ -27,8 +27,7 @@ func _ready() -> void:
 	for row in SPECIES.size():
 		if view > 0 and row != view - 1:
 			continue
-		var mat := ShaderMaterial.new()
-		mat.shader = load("res://shaders/%s.gdshader" % SPECIES[row][1])
+		var mat := Shaders.material(SPECIES[row][1])
 		for k in SPECIES[row][2].size():
 			var at := _place(row, k)
 			var d: Dictionary = ReefController.build_mushroom_sample(

@@ -140,8 +140,7 @@ func refresh() -> void:
 			_add_dome(d, kind)
 			continue
 		for polyp: bool in [false, true]:
-			var mat := ShaderMaterial.new()
-			mat.shader = load("res://shaders/coral.gdshader")
+			var mat := Shaders.material("coral")
 			mat.set_shader_parameter("is_polyp", polyp)
 			mat.set_shader_parameter("anchor", d["anchor"])
 			if kind.has("large"):
@@ -226,7 +225,7 @@ func light(lm: float) -> void:
 	for mat in _mats:
 		mat.set_shader_parameter("light_intensity", lm)
 		mat.set_shader_parameter(
-			"extended", lerpf(1.0, 0.40, clampf((lm - ReefLight.NIGHT) / 0.4, 0.0, 1.0)))
+			"extended", lerpf(1.0, 0.40, ReefLight.day(lm)))
 	for mat in _large_mats:
 		mat.set_shader_parameter("light_intensity", lm)
 	for head: Array in _large:

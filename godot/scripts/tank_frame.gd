@@ -5,8 +5,14 @@ extends RefCounted
 
 const USUAL_SIZE := Vector3(0.6, 0.4, 0.4)
 const USUAL_WATER_Y := 0.37
+## The water keeps this far from the panes on both sides together (m)
+const WATER_GAP := 0.004
+## Tanks this many times wider than the usual one are drawn and computed more coarsely
+const WIDE := 1.5
 ## One lamp housing is about this long, and lamps of a row stand this far apart at least (m).
 const LAMP_M := 0.34
+## The housings of a row are shorter (m)
+const ROW_LAMP_M := 0.2
 ## Holds any tank, for what is moved by shaders beyond the bounds of its mesh.
 const ROOM := AABB(Vector3.ZERO, Vector3(2.0, 1.0, 1.0))
 ## The size of the tank on screen, and the height of its water (m).
@@ -30,6 +36,14 @@ static func usual() -> bool:
 ## How much wider the tank is than the usual one.
 static func wider() -> float:
 	return maxf(size.x / USUAL_SIZE.x, size.z / USUAL_SIZE.z)
+
+## Whether it is so wide that it is drawn and computed more coarsely.
+static func is_wide() -> bool:
+	return wider() > WIDE
+
+## Width and depth of the water surface (m).
+static func water_area() -> Vector2:
+	return Vector2(size.x - WATER_GAP, size.z - WATER_GAP)
 
 ## Fit the scene to the tank of `frame` (`ReefController.tank_frame`). Returns whether its size is
 ## another than before.
@@ -66,7 +80,7 @@ func _fit_glass() -> void:
 	mat.position = middle + Vector3(0.0, mat.position.y, 0.0)
 	var water := _part("WaterSurface")
 	water.position = middle + Vector3(0.0, water_y, 0.0)
-	(water.mesh as PlaneMesh).size = Vector2(size.x - 0.004, size.z - 0.004)
+	(water.mesh as PlaneMesh).size = water_area()
 
 func _fit_rays() -> void:
 	for path: String in ["GodRaysA", "GodRaysB"]:
@@ -83,7 +97,7 @@ func _fit_lamps(center: Vector3, spread: Vector2) -> void:
 		if n.has_meta("copy"):
 			n.free()
 	var count := maxi(1, roundi(spread.x / LAMP_M))
-	var apart := 0.0 if count == 1 else (spread.x - 0.2) / (count - 1)
+	var apart := 0.0 if count == 1 else (spread.x - ROW_LAMP_M) / (count - 1)
 	var back := -center.z + 0.005
 	for path: String in ["Housing", "EmitterPanel", "BracketLeft", "BracketRight"]:
 		var part := fixture.get_node(path) as MeshInstance3D
@@ -92,7 +106,7 @@ func _fit_lamps(center: Vector3, spread: Vector2) -> void:
 			# One rail to the wall for each lamp of a row
 			part.visible = count == 1
 			continue
-		part.scale.x = 1.0 if count == 1 else 0.2 / LAMP_M
+		part.scale.x = 1.0 if count == 1 else ROW_LAMP_M / LAMP_M
 		part.position.x = -0.5 * apart * (count - 1)
 		for k in range(1, count):
 			var copy := part.duplicate() as MeshInstance3D
@@ -109,8 +123,7 @@ func _fit_backdrop(bright: bool) -> void:
 		_backdrop = MeshInstance3D.new()
 		_backdrop.name = "Backdrop"
 		_backdrop.mesh = QuadMesh.new()
-		var mat := ShaderMaterial.new()
-		mat.shader = load("res://shaders/backdrop.gdshader")
+		var mat := Shaders.material("backdrop")
 		_backdrop.material_override = mat
 		_backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_root.add_child(_backdrop)

@@ -13,6 +13,13 @@ const COLORS: Array[Color] = [Color(1.0, 0.77, 0.42), Color(0.45, 0.80, 1.0), Co
 const MOST_PUMPS := WaterMotion.MOST_PUMPS
 ## Above this, oxygen gets deep into the sand of the default tank and nitrate climbs.
 const MOST_TANKS_PER_HOUR := 10.0
+## The arrows in the tank (m)
+const ARROW_M := 0.07
+const PICKED_ARROW_M := 0.11
+const SHAFT_RADIUS := 0.0025
+const HEAD_RADIUS := 0.008
+const HEAD_M := 0.02
+const BODY_RADIUS := 0.011
 
 ## The pumps as `ReefController.get_pumps` gives them, with what was changed on the card
 var pumps: Array = []
@@ -93,8 +100,8 @@ func _take(new_pumps: Array) -> void:
 
 func _make_card() -> void:
 	var column := _column
-	column.custom_minimum_size.x = 330.0
-	_verdict.custom_minimum_size.x = 330.0
+	column.custom_minimum_size.x = UiKit.PAGE_WIDTH
+	_verdict.custom_minimum_size.x = UiKit.PAGE_WIDTH
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var margin := MarginContainer.new()
 	margin.add_child(column)
@@ -136,7 +143,7 @@ func _make_card() -> void:
 	timed.call("Stays on for", _on, "From when it begins to start to when it begins to stop", _square_only)
 	timed.call("Ramp, up and down", _ramp, "How long it takes to start and to stop", _square_only)
 	timed.call("Flow left at rest", _low, "In percent of the flow when on", _timed)
-	_graph.custom_minimum_size = Vector2(330.0, 74.0)
+	_graph.custom_minimum_size = Vector2(UiKit.PAGE_WIDTH, 74.0)
 	_graph.draw.connect(_draw_graph)
 	column.add_child(_graph)
 	column.add_child(_verdict)
@@ -172,9 +179,9 @@ func _change(key: String, value: Variant) -> void:
 ## The height the card needs, as far as the window has it.
 func _fit() -> void:
 	var needs := _column.get_combined_minimum_size().y
-	var has := _ui.size.y - 74.0 - 40.0
+	var has := _ui.size.y - UiKit.BELOW_BAR - 40.0
 	(_column.get_parent() as MarginContainer).add_theme_constant_override("margin_right", 14 if needs > has else 0)
-	_scroll.custom_minimum_size = Vector2(330.0, minf(needs, has))
+	_scroll.custom_minimum_size = Vector2(UiKit.PAGE_WIDTH, minf(needs, has))
 	_card.reset_size()
 
 func _add() -> void:
@@ -220,7 +227,7 @@ func _show() -> void:
 	_graph_s = maxf(judged["cycle_s"], 10.0)
 	_curves.clear()
 	for p: Dictionary in pumps:
-		_curves.append(_controller.pump_curve(p, _graph_s, 330))
+		_curves.append(_controller.pump_curve(p, _graph_s, int(UiKit.PAGE_WIDTH)))
 	_graph.queue_redraw()
 	var tanks: float = judged["tanks_per_hour"]
 	_verdict.text = "%.0f L/h on average, %.1f tanks an hour." % [judged["flow_lph"], tanks]
@@ -280,20 +287,20 @@ func _draw_arrows() -> void:
 	for old in get_children():
 		old.queue_free()
 	for i in pumps.size():
-		var length := 0.11 if i == _picked else 0.07
+		var length := PICKED_ARROW_M if i == _picked else ARROW_M
 		var arrow := Node3D.new()
 		var shaft := CylinderMesh.new()
-		shaft.top_radius = 0.0025
-		shaft.bottom_radius = 0.0025
+		shaft.top_radius = SHAFT_RADIUS
+		shaft.bottom_radius = SHAFT_RADIUS
 		shaft.height = length
 		var head := CylinderMesh.new()
 		head.top_radius = 0.0
-		head.bottom_radius = 0.008
-		head.height = 0.02
+		head.bottom_radius = HEAD_RADIUS
+		head.height = HEAD_M
 		var body := SphereMesh.new()
-		body.radius = 0.011
-		body.height = 0.022
-		for part: Array in [[shaft, 0.5 * length], [head, length + 0.01], [body, 0.0]]:
+		body.radius = BODY_RADIUS
+		body.height = 2.0 * BODY_RADIUS
+		for part: Array in [[shaft, 0.5 * length], [head, length + 0.5 * HEAD_M], [body, 0.0]]:
 			var m := MeshInstance3D.new()
 			m.mesh = part[0]
 			m.position.y = part[1]

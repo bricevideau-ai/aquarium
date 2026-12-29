@@ -586,13 +586,13 @@ void fragment() {
 			v_caustic = mix(1.0, water_caustic_at(wp), non_glass);
 		} else {
 			// Drawn ones, where the light reaches, with a rim of colour
-			const vec2 RIM = vec2(0.038, 0.016);
+			const vec2 HUE_SHIFT = vec2(0.038, 0.016);
 			float t = TIME * caustic_speed;
 			vec2 uv = caustic_plane(wp, depth);
 			float c1 = caustic_one(uv, t);
 			float c2 = caustic_two(uv, t);
-			float c_r = caustic_one(uv + RIM, t);
-			float c_b = caustic_one(uv - RIM, t);
+			float c_r = caustic_one(uv + HUE_SHIFT, t);
+			float c_b = caustic_one(uv - HUE_SHIFT, t);
 			vec3 caustic_rgb = vec3(c_r * 0.90, c1 * 0.62 + c2 * 0.52, c_b * 1.15) * 1.38;
 			float depth_fade = exp(-depth * 1.40);
 			caustic_add = caustic_rgb * up_mask * par_gate * depth_fade * non_glass * caustic_strength * light_intensity;

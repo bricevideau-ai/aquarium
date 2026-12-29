@@ -152,8 +152,7 @@ static func forget_meshes() -> void:
 static func material(kind: Dictionary, form: int) -> ShaderMaterial:
 	var look: Array = kind["forms"][form % kind["forms"].size()]
 	var short: bool = kind["large"] != 1
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/large_polyp.gdshader")
+	var mat := Shaders.material("large_polyp")
 	mat.set_shader_parameter("kind", kind["large"])
 	mat.set_shader_parameter("full_r", kind["full"])
 	mat.set_shader_parameter("reach_mm", kind["reach"])
@@ -191,7 +190,7 @@ static func nodes(species: int, kind: Dictionary, mat: Material, at: Transform3D
 ## Open or draw in a polyp for the light `lm`; `expansion` is how well it feels. Caulastrea and Lobophyllia are plump by
 ## day and put their tentacles out after dark; the others draw theirs in to about half at night.
 static func open(of: Array[MeshInstance3D], kind: Dictionary, expansion: float, lm: float) -> void:
-	var day := clampf((lm - ReefLight.NIGHT) / 0.4, 0.0, 1.0)
+	var day := ReefLight.day(lm)
 	var out_by := 1.0 - day if kind["large"] != 1 else lerpf(0.5, 1.0, day)
 	for node in of:
 		node.set_instance_shader_parameter("ease", out_by)

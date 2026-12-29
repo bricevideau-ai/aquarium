@@ -2,7 +2,10 @@ class_name ReefLight
 extends RefCounted
 ## The lamps over the tank, the light in the room, and the haze of the water.
 
+## Light of the night against that of midday: more than the moon gives, so that the reef can be seen
 const NIGHT: float = 0.14
+## How much brighter than the night it is when polyps are all in, or all out
+const DAYBREAK: float = 0.4
 # Lamps as set in main.tscn
 const SPOT_COLOR := Color(0.76, 0.92, 1.0)
 const AMBIENT_COLOR := Color(0.62, 0.76, 0.90)
@@ -11,6 +14,16 @@ const FILL_ENERGY: float = 0.11
 const DAY_TINT := Color(0.88, 0.95, 1.0)
 const SUN_ENERGY: float = 1.05
 const SPOT_ENERGY: float = 0.78
+const MOON_TINT := Color(0.24, 0.44, 0.85)
+## Colour of the UV lamp, and of the room in its light
+const VIOLET := Color(0.17, 0.05, 1.0)
+const VIOLET_AMBIENT := Color(0.25, 0.22, 1.0)
+const VIOLET_AMBIENT_ENERGY: float = 0.02
+## The UV lamp is all out when the light is as strong as this
+const UV_OFF: float = 0.35
+## How far shadows and haze reach in the usual tank (m)
+const SHADOWS_M: float = 1.6
+const HAZE_M: float = 2.5
 ## What red, green and blue see of each band (violet, royal blue, cyan, green-yellow, red), roughly
 ## as a camera does. Only changes against the usual lamp count, so that one looks as it always did.
 const BAND_SEEN: Array[Vector3] = [
@@ -50,7 +63,7 @@ func _init(sun: DirectionalLight3D, spot: SpotLight3D, fill: Light3D, panel: Sta
 	_sun.light_color = Color(0.86, 0.93, 1.0)
 	# The whole scene is ~1 m across: keep the shadow cascades on it, or millimetre rock
 	# detail gets blocky shadow-map facets.
-	_sun.directional_shadow_max_distance = 1.6
+	_sun.directional_shadow_max_distance = SHADOWS_M
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	_sun.shadow_normal_bias = 0.6
 	_sun.shadow_bias = 0.02
@@ -66,14 +79,18 @@ func _init(sun: DirectionalLight3D, spot: SpotLight3D, fill: Light3D, panel: Sta
 	_env.volumetric_fog_enabled = true
 	_env.volumetric_fog_density = 0.0
 	_env.volumetric_fog_albedo = Color(0.70, 0.88, 1.0)
-	_env.volumetric_fog_length = 2.5
+	_env.volumetric_fog_length = HAZE_M
 	_env.volumetric_fog_detail_spread = 1.5
 	_env.volumetric_fog_gi_inject = 0.0
 
+## For what opens or closes with the day: 0 at night, 1 long before midday; `lm` as in `shine`
+static func day(lm: float) -> float:
+	return clampf((lm - NIGHT) / DAYBREAK, 0.0, 1.0)
+
 ## Let shadows and haze reach across a tank `wider` than the usual one.
 func reach(wider: float) -> void:
-	_sun.directional_shadow_max_distance = 1.6 * maxf(wider, 1.0)
-	_env.volumetric_fog_length = 2.5 * maxf(0.75 * wider, 1.0)
+	_sun.directional_shadow_max_distance = SHADOWS_M * maxf(wider, 1.0)
+	_env.volumetric_fog_length = HAZE_M * maxf(0.75 * wider, 1.0)
 
 ## Set the camera for a tank with lamps of its own: they may look twice as bright as the usual ones.
 func expose_for(spectrum: PackedFloat32Array) -> void:
@@ -99,26 +116,24 @@ static func make_haze() -> FogVolume:
 ## 1; `spectrum`: light of the daytime lamp per band, violet to red (µmol/s).
 func shine(lm: float, uv_share: float, spectrum: PackedFloat32Array) -> void:
 	# Smooth dusk/night tint transition on overhead LED panel & directional light
-	var day := clampf((lm - NIGHT) / (1.0 - NIGHT), 0.0, 1.0)
-	var moon_tint := Color(0.24, 0.44, 0.85)
+	var dawn := clampf((lm - NIGHT) / (1.0 - NIGHT), 0.0, 1.0)
 	# As it gets dark the UV lamp comes on: little to see of it, much that makes things glow
-	var uv := uv_share * (1.0 - smoothstep(NIGHT, 0.35, lm))
-	var violet := Color(0.17, 0.05, 1.0)
+	var uv := uv_share * (1.0 - smoothstep(NIGHT, UV_OFF, lm))
 	# The moonlight keeps its colour whatever the daytime lamp is set to
-	var tint := Vector3.ONE.lerp(_exposure * _tint(spectrum), day)
-	var sun := _linear(moon_tint.lerp(DAY_TINT, day).lerp(violet, uv)) * tint * SUN_ENERGY * lm
-	var spot := _linear(SPOT_COLOR.lerp(violet, uv)) * tint * SPOT_ENERGY * lm
+	var tint := Vector3.ONE.lerp(_exposure * _tint(spectrum), dawn)
+	var sun := _linear(MOON_TINT.lerp(DAY_TINT, dawn).lerp(VIOLET, uv)) * tint * SUN_ENERGY * lm
+	var spot := _linear(SPOT_COLOR.lerp(VIOLET, uv)) * tint * SPOT_ENERGY * lm
 	_set_lamp(_sun, sun)
 	_set_lamp(_spot, spot)
-	_env.ambient_light_energy = lerpf(AMBIENT_ENERGY, 0.02, uv)
-	_env.ambient_light_color = _tinted(AMBIENT_COLOR.lerp(Color(0.25, 0.22, 1.0), uv), tint)
+	_env.ambient_light_energy = lerpf(AMBIENT_ENERGY, VIOLET_AMBIENT_ENERGY, uv)
+	_env.ambient_light_color = _tinted(AMBIENT_COLOR.lerp(VIOLET_AMBIENT, uv), tint)
 	_set_lamp(_fill, _linear(_fill_color) * tint * FILL_ENERGY * (1.0 - uv))
 	# Glows that stand for light guided to a surface follow both lamps, in each colour
 	var midday := _linear(DAY_TINT) * SUN_ENERGY + _linear(SPOT_COLOR) * SPOT_ENERGY
 	RenderingServer.global_shader_parameter_set("lamp_light", (sun + spot) / midday)
 	# Shaders take the brightest colour of the light times this for what excites the glow
 	var seen := maxf(_brightest(tint), 1e-3)
-	var fluor := FLUOR_DAY * lerpf(1.0, _excitation(spectrum), day) / seen
+	var fluor := FLUOR_DAY * lerpf(1.0, _excitation(spectrum), dawn) / seen
 	RenderingServer.global_shader_parameter_set("fluor_excitation", lerpf(fluor, FLUOR_UV, uv))
 	if _panel != null:
 		_panel.emission = _tinted(_panel_color, tint)

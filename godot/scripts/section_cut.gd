@@ -27,8 +27,7 @@ func _init(controller: ReefController, below: Control, reef_mat: ShaderMaterial,
 	_reef_shader_cut.code = _reef_shader.code.replace(
 		"shader_type spatial;", "shader_type spatial;\n#define SECTION_CUT")
 	_haze = haze
-	_rock_mat = ShaderMaterial.new()
-	_rock_mat.shader = load("res://shaders/section_rock.gdshader")
+	_rock_mat = Shaders.material("section_rock")
 	_sand.name = "SectionSand"
 	_sand.material_override = bed_mat
 	_rock.name = "SectionRock"
@@ -114,8 +113,9 @@ func apply() -> void:
 	_depth.editable = on
 	_depth_label.text = "%.1f cm" % (float(p["depth"]) * 100.0) if on else "-"
 	# The water haze stops at the cut too
-	var lo := Vector3(0.002, 0.0, 0.002)
-	var hi := Vector3(TankFrame.size.x - 0.002, TankFrame.water_y, TankFrame.size.z - 0.002)
+	var gap := 0.5 * TankFrame.WATER_GAP
+	var lo := Vector3(gap, 0.0, gap)
+	var hi := Vector3(TankFrame.size.x - gap, TankFrame.water_y, TankFrame.size.z - gap)
 	if on:
 		var axis := 2 if p["along_x"] else 0
 		if float(p["sign"]) > 0.0:

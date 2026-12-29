@@ -19,16 +19,14 @@ var _controller: ReefController
 
 func _init(controller: ReefController, most_cucumbers: int) -> void:
 	_controller = controller
-	_urchin_mat = ShaderMaterial.new()
-	_urchin_mat.shader = load("res://shaders/urchin.gdshader")
+	_urchin_mat = Shaders.material("urchin")
 	_urchins.name = "CollectorUrchins"
 	_urchins.material_override = _urchin_mat
 	add_child(_urchins)
 
 	var cucumber_mesh: Mesh = ReefController.build_cucumber_mesh()
 	for i in most_cucumbers + 1:
-		var mat := ShaderMaterial.new()
-		mat.shader = load("res://shaders/cucumber.gdshader")
+		var mat := Shaders.material("cucumber")
 		mat.set_shader_parameter("bent", i < most_cucumbers)
 		if i == most_cucumbers:
 			_pellets.name = "CucumberPellets"

@@ -34,8 +34,7 @@ func _ready() -> void:
 
 	var mesh: Mesh = ReefController.build_shrimp_mesh()
 	for k in 3:
-		var mat := ShaderMaterial.new()
-		mat.shader = load("res://shaders/shrimp_shed.gdshader" if _view == 4 else "res://shaders/shrimp.gdshader")
+		var mat := Shaders.material("shrimp_shed" if _view == 4 else "shrimp")
 		mat.set_shader_parameter("species", k)
 		mat.set_shader_parameter("body_length", LENGTHS[k])
 		mat.set_shader_parameter("seed", 0.37)

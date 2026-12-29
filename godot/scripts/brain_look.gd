@@ -26,8 +26,7 @@ const NEAR_M := 0.80
 
 static func material(kind: Dictionary, form: int) -> ShaderMaterial:
 	var look: Array = kind["forms"][form % kind["forms"].size()]
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/brain.gdshader")
+	var mat := Shaders.material("brain")
 	var names := ["wall_color", "bowl_color", "mouth_color", "rib_color", "wall_glow", "mouth_glow"]
 	for k in names.size():
 		mat.set_shader_parameter(names[k], look[k])
@@ -47,4 +46,4 @@ static func nodes(d: Dictionary, mat: Material) -> Array[GeometryInstance3D]:
 
 ## Its flesh is a little fuller by day; how much, in the light `lm`.
 static func open(expansion: float, lm: float) -> float:
-	return expansion * lerpf(0.75, 1.0, clampf((lm - ReefLight.NIGHT) / 0.4, 0.0, 1.0))
+	return expansion * lerpf(0.75, 1.0, ReefLight.day(lm))

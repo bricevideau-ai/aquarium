@@ -7,59 +7,63 @@ extends Node3D
 # form of a head (for Xenia cream-pink, pink, lilac, tan)
 const LOOKS: Array = [
 	{
-		"shader": "res://shaders/xenia.gdshader",
+		"shader": "xenia",
 		"ranges": [[0.55, 0.0], [0.17, 0.55], [0.0, 0.17]],
 		"tones": [Color(0.76, 0.54, 0.50), Color(0.76, 0.49, 0.50), Color(0.68, 0.52, 0.63), Color(0.70, 0.50, 0.41)],
 	},
 	{
-		"shader": "res://shaders/briareum.gdshader",
+		"shader": "briareum",
 		"ranges": [[0.50, 0.0], [0.15, 0.50], [0.0, 0.15]],
 		"tones": [Color(0.40, 0.74, 0.04), Color(0.31, 0.72, 0.10), Color(0.51, 0.74, 0.05), Color(0.35, 0.68, 0.17)],
 	},
 	{
-		"shader": "res://shaders/zoanthus.gdshader",
+		"shader": "zoanthus",
 		"ranges": [[0.60, 0.0], [0.20, 0.60], [0.0, 0.20]],
 		# The shader has the colours of each piece
 		"tones": [Color.WHITE],
 	},
 	{
-		"shader": "res://shaders/discosoma.gdshader",
+		"shader": "discosoma",
 		"ranges": [[0.60, 0.0], [0.22, 0.60], [0.0, 0.22]],
 		"tones": MushroomLook.DISCOSOMA,
 	},
 	{
-		"shader": "res://shaders/rhodactis.gdshader",
+		"shader": "rhodactis",
 		"ranges": [[0.60, 0.0], [0.22, 0.60], [0.0, 0.22]],
 		"tones": MushroomLook.RHODACTIS,
 	},
 	{
-		"shader": "res://shaders/ricordea.gdshader",
+		"shader": "ricordea",
 		"ranges": [[0.60, 0.0], [0.22, 0.60], [0.0, 0.22]],
 		"tones": MushroomLook.RICORDEA,
 	},
 	{
-		"shader": "res://shaders/sarcophyton.gdshader",
+		"shader": "sarcophyton",
 		"ranges": [[0.62, 0.0], [0.24, 0.62], [0.0, 0.24]],
 		"tones": LeatherLook.SARCOPHYTON,
 	},
 	{
-		"shader": "res://shaders/lobophytum.gdshader",
+		"shader": "lobophytum",
 		"ranges": [[0.42, 0.0], [0.17, 0.42], [0.0, 0.17]],
 		"tones": LeatherLook.LOBOPHYTUM,
 	},
 	{
-		"shader": "res://shaders/sinularia.gdshader",
+		"shader": "sinularia",
 		"ranges": [[0.36, 0.0], [0.14, 0.36], [0.0, 0.14]],
 		"tones": LeatherLook.SINULARIA,
 	},
 	{
-		"shader": "res://shaders/tree_sinularia.gdshader",
+		"shader": "tree_sinularia",
 		"ranges": [[0.38, 0.0], [0.15, 0.38], [0.0, 0.15]],
 		"tones": LeatherLook.TREE_SINULARIA,
 	},
 ]
 # A toadstool takes about half an hour to come out all the way; here it does so 15 times as fast (s)
 const LEATHER_OUT_S := 40.0
+# The other polyps that hide: how long it takes them to come out and to draw in, and time between two looks (s)
+const OUT_S := 6.0
+const IN_S := 1.5
+const LOOK_EVERY_S := 0.1
 var _materials: Array[ShaderMaterial] = []
 var _polyps: Array = []
 # Nodes of the heads by seed, so that only those that have grown are built again
@@ -77,9 +81,7 @@ func _init(controller: ReefController) -> void:
 	_controller = controller
 	name = "MatCorals"
 	for kind: Dictionary in LOOKS:
-		var mat := ShaderMaterial.new()
-		mat.shader = load(kind["shader"])
-		_materials.append(mat)
+		_materials.append(Shaders.material(kind["shader"]))
 	_clocks.resize(LOOKS.size())
 	_polyps = ReefController.build_mat_coral_polyps()
 
@@ -159,7 +161,7 @@ func move(delta: float, light_now: float) -> void:
 ## Polyps that hide do so within seconds and come out again more slowly.
 func _move_polyps(delta: float, light_now: float) -> void:
 	_reach_wait += delta
-	if _reach_wait < 0.1:
+	if _reach_wait < LOOK_EVERY_S:
 		return
 	var now: Dictionary = _controller.mat_coral_reach(light_now)
 	for seed: int in _reach.keys():
@@ -170,8 +172,8 @@ func _move_polyps(delta: float, light_now: float) -> void:
 			continue
 		var goal: float = now[seed]
 		var was: float = _reach.get(seed, goal)
-		var out_s := LEATHER_OUT_S if _drawn[seed][2] >= CoralPage.LEATHERS else 6.0
-		var is_at := lerpf(was, goal, 1.0 - exp(-_reach_wait / (1.5 if goal < was else out_s)))
+		var out_s := LEATHER_OUT_S if _drawn[seed][2] >= CoralPage.LEATHERS else OUT_S
+		var is_at := lerpf(was, goal, 1.0 - exp(-_reach_wait / (IN_S if goal < was else out_s)))
 		_reach[seed] = is_at
 		for node: GeometryInstance3D in _drawn[seed][1]:
 			node.set_instance_shader_parameter("ease", is_at)

@@ -37,8 +37,7 @@ func _ready() -> void:
 			here.position = _place(row, k) - d["anchor"]
 			add_child(here)
 			for polyp: bool in [false, true]:
-				var mat := ShaderMaterial.new()
-				mat.shader = load("res://shaders/coral.gdshader")
+				var mat := Shaders.material("coral")
 				mat.set_shader_parameter("is_polyp", polyp)
 				mat.set_shader_parameter("anchor", _place(row, k))
 				StonyCoralView.paint(mat, kind, kind["forms"][k])

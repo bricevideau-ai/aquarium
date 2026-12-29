@@ -15,6 +15,16 @@ const NONE := Vector2i(-1, 0)
 const NEW_RADIUS := 0.02
 ## End of the scale for light (umol/m^2/s).
 const MOST_PAR := 500.0
+## Below this share of its best growth, the current is worth a warning.
+const POOR_GROWTH := 0.75
+## A coral is said to starve or be weak below these shares of its reserves,
+const STARVING := 0.5
+const WEAK := 0.8
+## and to be bleached or weak below these shares of its algae.
+const BLEACHED := 0.4
+const PALE := 0.7
+## How far the simulation looks for the next coral (m).
+const ROOM_SEEN := 0.30
 
 var _controller: ReefController
 var _stock: TankStock
@@ -71,7 +81,7 @@ func _init(controller: ReefController, stock: TankStock) -> void:
 ## The card about a spot or a coral, for the screen's right side.
 func card() -> PanelContainer:
 	var column := VBoxContainer.new()
-	column.custom_minimum_size.x = 290.0
+	column.custom_minimum_size.x = UiKit.CARD_WIDTH
 	_card.add_child(column)
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_child(UiKit.row([_title, _verdict]))
@@ -184,7 +194,7 @@ func _show_spot(patch: int) -> void:
 	elif spot["par"] > spot["par_high"]:
 		color = UiKit.POOR
 		words = "Too bright"
-	elif spot["current_growth"] < 0.75:
+	elif spot["current_growth"] < POOR_GROWTH:
 		color = UiKit.POOR
 		words = "Too calm" if spot["current"] < 0 else "Too strong a current"
 	_place_ring(spot["at"], spot["normal"], NEW_RADIUS, color)
@@ -211,7 +221,7 @@ func _show_spot(patch: int) -> void:
 			_rows.add_child(UiKit.note("Too %s for its best: grows at %d%% here" % [
 				"calm" if spot["current"] < 0 else "strong", roundi(spot["current_growth"] * 100.0)]))
 		var room: float = spot["room"]
-		var free := "nothing within 30 cm" if room >= 0.299 else "%.0f cm to the next coral" % (room * 100.0)
+		var free := "nothing within %.0f cm" % (ROOM_SEEN * 100.0) if room > ROOM_SEEN - 0.001 else "%.0f cm to the next coral" % (room * 100.0)
 		_rows.add_child(UiKit.row(["Room", UiKit.label(free, UiKit.DIM)]))
 	_clear(_buttons)
 	if _pinned:
@@ -261,11 +271,11 @@ func _show_coral() -> void:
 func _health(condition: float, symbionts: float) -> Array:
 	if condition <= 0.0:
 		return ["Dead", UiKit.BAD]
-	if symbionts < 0.4:
+	if symbionts < BLEACHED:
 		return ["Bleached", UiKit.BAD]
-	if condition < 0.5:
+	if condition < STARVING:
 		return ["Starving", UiKit.BAD]
-	if condition < 0.8 or symbionts < 0.7:
+	if condition < WEAK or symbionts < PALE:
 		return ["Weak", UiKit.POOR]
 	return ["Healthy", UiKit.GOOD]
 
