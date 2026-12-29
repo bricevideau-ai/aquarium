@@ -1,35 +1,142 @@
 //! `reef-cli verify`: long runs whose outcome is known from Jaubert's reports, from physics or from experience.
 
 use std::fs;
+use std::path::Path;
 use std::time::Instant;
 
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig, WorldTelemetry};
+use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_procgen::AquascapePreset;
 
-use crate::args::VerifyGroup;
+use crate::args::{VerifyArgs, VerifyGroup, VerifyTank};
 
 const PERCENT: f32 = 100.0;
 const MMOL_PER_MOL: f64 = 1000.0;
 /// Least share of the sand that Jaubert's rule leaves free of rock.
 const OPEN_SAND: f32 = 0.60;
 
-/// Build and run one scenario.
-fn run_scenario(
-    cfg: TankConfig,
-    days: f32,
-    flow_opts: FlowSolveOptions,
-    light_opts: LightSolveOptions,
-    tweak: impl FnOnce(&mut ReefWorld),
-) -> (ReefWorld, WorldTelemetry) {
-    let mut w = ReefWorld::build(cfg, flow_opts, light_opts);
-    tweak(&mut w);
-    let t = w.step_days(days);
-    (w, t)
+/// One large pump aimed down at the sand, which flushes oxygen into the bed; it has a wide outlet (radius, m).
+const BLAST_LPH: f32 = 2200.0;
+const BLAST_NOZZLE_M: f32 = 0.015;
+const BLAST_AIM: [f32; 3] = [0.75, -0.58, 0.32];
+/// Fine sand (mm), some 100 times less permeable than the usual one, and little flow over it.
+const CLOGGED_GRAIN_MM: f32 = 0.35;
+const CLOGGED_LPH: f32 = 120.0;
+/// Organic overload (mol of dissolved organic carbon per day).
+const CLOGGED_DOC_MOL_PER_DAY: f32 = 0.045;
+/// Food (g/day): usual, and too much for a tank with little flow (L/h).
+const FEED_G: f32 = 0.25;
+const OVERFED_G: f32 = 0.45;
+const STAGNANT_LPH: f32 = 70.0;
+/// Snails of each kind in the grazed tank.
+const SNAILS: usize = 6;
+
+/// Fewer rays than usual do for what is checked here. The flow gets no shortcut: the bed scenarios need the pressure
+/// on the sand to have settled.
+fn light() -> LightSolveOptions {
+    LightSolveOptions {
+        direct_samples: 12,
+        bounce_samples: 16,
+        volume_samples: 6,
+        ..Default::default()
+    }
 }
 
-pub fn run(group: VerifyGroup) {
+impl VerifyTank {
+    fn group(self) -> VerifyGroup {
+        match self {
+            Self::Healthy | Self::Blast => VerifyGroup::Jaubert,
+            Self::Clogged => VerifyGroup::Clogged,
+            Self::Ungrazed | Self::Grazed | Self::Stagnant => VerifyGroup::Ecology,
+        }
+    }
+
+    fn config(self) -> TankConfig {
+        let mut cfg = TankConfig::default();
+        match self {
+            Self::Healthy => {}
+            Self::Blast => {
+                cfg.pumps.truncate(1);
+                cfg.pumps[0].flow_rate_lph = BLAST_LPH;
+                cfg.pumps[0].nozzle_radius_m = BLAST_NOZZLE_M;
+                cfg.pumps[0].aim_dir = BLAST_AIM;
+            }
+            Self::Clogged => {
+                cfg.bed.grain_diameter_mm = CLOGGED_GRAIN_MM;
+                cfg.set_total_flow_lph(CLOGGED_LPH);
+            }
+            Self::Ungrazed | Self::Grazed => {
+                let snails = if self == Self::Grazed { SNAILS } else { 0 };
+                cfg.feeding.daily_feed_grams = FEED_G;
+                cfg.cleanup_crew.trochus_count = snails;
+                cfg.cleanup_crew.cerith_count = snails;
+            }
+            Self::Stagnant => {
+                cfg.set_total_flow_lph(STAGNANT_LPH);
+                cfg.feeding.daily_feed_grams = OVERFED_G;
+                cfg.cleanup_crew.trochus_count = 0;
+                cfg.cleanup_crew.cerith_count = 0;
+            }
+        }
+        cfg
+    }
+
+    fn days(self) -> f32 {
+        match self.group() {
+            VerifyGroup::Jaubert => 60.0,
+            VerifyGroup::Clogged => 35.0,
+            _ => 40.0,
+        }
+    }
+
+    fn file_name(self) -> String {
+        format!("{self:?}.reef").to_lowercase()
+    }
+
+    fn grow(self) -> ReefWorld {
+        let mut w = ReefWorld::build(self.config(), FlowSolveOptions::default(), light());
+        if self == Self::Clogged {
+            w.bulk_chem.input_cfg.ambient_doc_mol_per_day = CLOGGED_DOC_MOL_PER_DAY;
+        }
+        w.step_days(self.days());
+        w
+    }
+
+    /// The tank as `verify --grow` left it in `dir`, or else grown here.
+    fn get(self, dir: Option<&Path>) -> ReefWorld {
+        match dir {
+            Some(dir) => {
+                let path = dir.join(self.file_name());
+                load_checkpoint(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+            }
+            None => self.grow(),
+        }
+    }
+}
+
+/// Several tanks side by side: 1.6 times as fast on 4 cores as one after the other.
+fn all_of<const N: usize>(tanks: [VerifyTank; N], dir: Option<&Path>) -> [ReefWorld; N] {
+    std::thread::scope(|sc| {
+        tanks
+            .map(|t| sc.spawn(move || t.get(dir)))
+            .map(|j| j.join().unwrap())
+    })
+}
+
+pub fn run(args: &VerifyArgs) {
     let t0 = Instant::now();
+    if let (Some(tank), Some(dir)) = (args.grow, &args.tanks) {
+        fs::create_dir_all(dir).expect("make the folder for the tanks");
+        save_checkpoint(&tank.grow(), dir.join(tank.file_name())).expect("save the tank");
+        println!(
+            "Grew the {tank:?} tank for {} days in {:.2}s",
+            tank.days(),
+            t0.elapsed().as_secs_f32()
+        );
+        return;
+    }
+    let dir = args.tanks.as_deref();
+    let group = args.group;
     let asked = |g: VerifyGroup| group == VerifyGroup::All || group == g;
     println!(
         "Running Phase 0-3 physics, percolation, biogeochemistry, CCA & ecology verification ({:?})...",
@@ -41,27 +148,17 @@ pub fn run(group: VerifyGroup) {
         verify_presets();
     }
 
-    // The bed scenarios need the pressure on the sand to have settled, so no shortened solve
-    let flow_opts = FlowSolveOptions::default();
-    let light_opts = LightSolveOptions {
-        direct_samples: 12,
-        bounce_samples: 16,
-        volume_samples: 6,
-        ..Default::default()
-    };
-
-    // Scenarios are independent worlds: run them side by side (about 1.6x the throughput of
-    // running them one after another on 4 cores).
+    // Scenarios are independent worlds: run them side by side
     std::thread::scope(|sc| {
         let mut jobs = Vec::new();
         if asked(VerifyGroup::Jaubert) {
-            jobs.push(sc.spawn(move || verify_jaubert(flow_opts, light_opts)));
+            jobs.push(sc.spawn(move || verify_jaubert(dir)));
         }
         if asked(VerifyGroup::Clogged) {
-            jobs.push(sc.spawn(move || verify_clogged(flow_opts, light_opts)));
+            jobs.push(sc.spawn(move || verify_clogged(dir)));
         }
         if asked(VerifyGroup::Ecology) {
-            jobs.push(sc.spawn(move || verify_ecology(flow_opts, light_opts)));
+            jobs.push(sc.spawn(move || verify_ecology(dir)));
         }
         for j in jobs {
             if let Err(e) = j.join() {
@@ -97,12 +194,7 @@ fn verify_presets() {
     }
 }
 
-fn verify_jaubert(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
-    const DAYS: f32 = 60.0;
-    /// One large pump aimed down at the sand, which flushes oxygen into the bed; it has a wide outlet (radius, m).
-    const BLAST_LPH: f32 = 2200.0;
-    const BLAST_NOZZLE_M: f32 = 0.015;
-    const BLAST_AIM: [f32; 3] = [0.75, -0.58, 0.32];
+fn verify_jaubert(dir: Option<&Path>) {
     /// Most mass of water that the flow solver may gain or lose.
     const MASS_DRIFT: f32 = 0.01;
     /// The plenum has less than this share of the oxygen of the water, and its pH is lower by more than this. Without
@@ -125,18 +217,8 @@ fn verify_jaubert(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
 
     // 2. Healthy 60-day Jaubert startup (default pumps)
     // 3. Aggressive downward flow breakdown
-    let mut cfg_blast = TankConfig::default();
-    cfg_blast.pumps.truncate(1);
-    cfg_blast.pumps[0].flow_rate_lph = BLAST_LPH;
-    cfg_blast.pumps[0].nozzle_radius_m = BLAST_NOZZLE_M;
-    cfg_blast.pumps[0].aim_dir = BLAST_AIM;
-    let ((mut w_healthy, t_healthy), (w_blast, t_blast)) = std::thread::scope(|sc| {
-        let h = sc.spawn(move || {
-            run_scenario(TankConfig::default(), DAYS, flow_opts, light_opts, |_| {})
-        });
-        let b = sc.spawn(move || run_scenario(cfg_blast, DAYS, flow_opts, light_opts, |_| {}));
-        (h.join().unwrap(), b.join().unwrap())
-    });
+    let [mut w_healthy, w_blast] = all_of([VerifyTank::Healthy, VerifyTank::Blast], dir);
+    let (t_healthy, t_blast) = (w_healthy.telemetry(), w_blast.telemetry());
     println!(
         "  [Healthy 60d] O2={:.2}->Plenum {:.2} mg/L, pH={:.2}->Plenum {:.2}, Alk={:.2} dKH, TAN={:.3}, NO3={:.2} mg/L, Arag={:.3} mmol, CCA Rock={:.1}% (Back Glass={:.1}%)",
         t_healthy.chem.o2_mg_l,
@@ -217,23 +299,12 @@ fn verify_jaubert(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
     );
 }
 
-fn verify_clogged(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
-    const DAYS: f32 = 35.0;
-    /// Fine sand (mm), some 100 times less permeable than the usual one, and little flow over it.
-    const GRAIN_MM: f32 = 0.35;
-    const FLOW_LPH: f32 = 120.0;
-    /// Organic overload (mol of dissolved organic carbon per day).
-    const DOC_MOL_PER_DAY: f32 = 0.045;
+fn verify_clogged(dir: Option<&Path>) {
     /// Least sulfide in the sand (mg/L).
     const H2S_MG_L: f32 = 0.2;
 
     // 4. Fine clogged sand + organic overload -> strictly anoxic H2S breakdown sentinel!
-    let mut cfg_clogged = TankConfig::default();
-    cfg_clogged.bed.grain_diameter_mm = GRAIN_MM;
-    cfg_clogged.set_total_flow_lph(FLOW_LPH);
-    let (_, t_clogged) = run_scenario(cfg_clogged, DAYS, flow_opts, light_opts, |w| {
-        w.bulk_chem.input_cfg.ambient_doc_mol_per_day = DOC_MOL_PER_DAY;
-    });
+    let t_clogged = VerifyTank::Clogged.get(dir).telemetry();
     assert!(
         t_clogged.chem.sand_max_h2s_mg_l > H2S_MG_L,
         "Fine clogged high-DOC sand must trigger H2S breakdown sentinel, got {:.4} mg/L",
@@ -245,14 +316,7 @@ fn verify_clogged(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
     );
 }
 
-fn verify_ecology(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
-    const DAYS: f32 = 40.0;
-    /// Food (g/day): usual, and too much for a tank with little flow (L/h).
-    const FEED_G: f32 = 0.25;
-    const OVERFED_G: f32 = 0.45;
-    const STAGNANT_LPH: f32 = 70.0;
-    /// Snails of each kind in the grazed tank.
-    const SNAILS: usize = 6;
+fn verify_ecology(dir: Option<&Path>) {
     /// Without snails there are more algae than so many times those with them, and this much cover (%).
     const UNGRAZED_TIMES: f32 = 1.35;
     const UNGRAZED_MORE_PCT: f32 = 1.5;
@@ -264,28 +328,15 @@ fn verify_ecology(flow_opts: FlowSolveOptions, light_opts: LightSolveOptions) {
     const MATS_TIMES: f32 = 1.2;
 
     // 6. Phase 3 Ecological Verification: Grazing Suppression & Low-Flow Detrital Cyano Emergence
-    let mut cfg_ungrazed = TankConfig::default();
-    cfg_ungrazed.feeding.daily_feed_grams = FEED_G;
-    cfg_ungrazed.cleanup_crew.trochus_count = 0;
-    cfg_ungrazed.cleanup_crew.cerith_count = 0;
-
-    let mut cfg_grazed = TankConfig::default();
-    cfg_grazed.feeding.daily_feed_grams = FEED_G;
-    cfg_grazed.cleanup_crew.trochus_count = SNAILS;
-    cfg_grazed.cleanup_crew.cerith_count = SNAILS;
-
-    let mut cfg_stagnant = TankConfig::default();
-    cfg_stagnant.set_total_flow_lph(STAGNANT_LPH);
-    cfg_stagnant.feeding.daily_feed_grams = OVERFED_G;
-    cfg_stagnant.cleanup_crew.trochus_count = 0;
-    cfg_stagnant.cleanup_crew.cerith_count = 0;
-
-    let ((_, t_ungrazed), (_, t_grazed), (_, t_stagnant)) = std::thread::scope(|sc| {
-        let u = sc.spawn(move || run_scenario(cfg_ungrazed, DAYS, flow_opts, light_opts, |_| {}));
-        let g = sc.spawn(move || run_scenario(cfg_grazed, DAYS, flow_opts, light_opts, |_| {}));
-        let st = sc.spawn(move || run_scenario(cfg_stagnant, DAYS, flow_opts, light_opts, |_| {}));
-        (u.join().unwrap(), g.join().unwrap(), st.join().unwrap())
-    });
+    let [t_ungrazed, t_grazed, t_stagnant] = all_of(
+        [
+            VerifyTank::Ungrazed,
+            VerifyTank::Grazed,
+            VerifyTank::Stagnant,
+        ],
+        dir,
+    )
+    .map(|w| w.telemetry());
 
     let alg_ungrazed = t_ungrazed.ecology.diatom_cover_pct + t_ungrazed.ecology.turf_cover_pct;
     let alg_grazed = t_grazed.ecology.diatom_cover_pct + t_grazed.ecology.turf_cover_pct;

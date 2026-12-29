@@ -6,11 +6,19 @@ on:
   pull_request:
     branches: [ main ]
 
+# A newer push makes the checks of the older one pointless, and frees its machines
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
+  # Test programs run side by side, so each needs fewer threads
+  RAYON_NUM_THREADS: 2
 
 jobs:
-  test:
+  # Lints, and the tests of all crates but reef-core, which take about a minute
+  crates:
     strategy:
       fail-fast: false
       matrix:
@@ -24,15 +32,59 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Clippy (deny-level lints)
         run: cargo clippy --workspace --all-targets
-      - name: Run workspace unit & physics tests
-        run: cargo test --workspace
+      - name: Tests of the small crates
+        run: cargo test --workspace --exclude reef-core
+      - name: Examples in the documentation of reef-core
+        run: cargo test -p reef-core --doc
 
-  # The long-horizon scenario suite, split into independent groups that run side by side.
-  verify:
+  # The tests of reef-core, dealt out over several machines; nextest keeps all their processors busy
+  core:
+    name: core (${{ matrix.os }}, ${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
-        group: [jaubert, ecology, clogged]
+        os: [ubuntu-latest, windows-latest]
+        part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: core
+          save-if: ${{ startsWith(matrix.part, '1/') }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - name: Tests of reef-core, part ${{ matrix.part }}
+        run: cargo nextest run -p reef-core --no-fail-fast --partition slice:${{ matrix.part }}
+
+  # The long scenarios: each tank grows on a machine of its own, then all are judged together
+  grow:
+    strategy:
+      fail-fast: false
+      matrix:
+        tank: [healthy, blast, clogged, ungrazed, grazed, stagnant]
+    runs-on: ubuntu-latest
+    env:
+      RAYON_NUM_THREADS: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: verify
+          save-if: ${{ matrix.tank == 'healthy' }}
+      - name: Grow the ${{ matrix.tank }} tank
+        run: cargo run --release -p reef-cli -- verify --grow ${{ matrix.tank }} --tanks tanks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tank-${{ matrix.tank }}
+          path: tanks
+          retention-days: 3
+
+  verify:
+    needs: grow
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,8 +92,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: verify
-      - name: Release headless verification (${{ matrix.group }})
-        run: cargo run --release -p reef-cli -- verify --group ${{ matrix.group }}
-      - name: Aquascape presets
-        if: matrix.group == 'clogged'
-        run: cargo run --release -p reef-cli -- verify --group presets
+          save-if: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tank-*
+          path: tanks
+          merge-multiple: true
+      - name: Check the tanks and the aquascape presets
+        run: cargo run --release -p reef-cli -- verify --tanks tanks

@@ -14,6 +14,6 @@ use args::{Cli, Commands};
 fn main() {
     match Cli::parse().command {
         Commands::Run(args) => run::run(&args),
-        Commands::Verify { group } => verify::run(group),
+        Commands::Verify(args) => verify::run(&args),
     }
 }
