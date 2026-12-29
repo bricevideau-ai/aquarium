@@ -49,8 +49,8 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// pumps, version 22 more than one species of fish, version 23 which parts of the stony corals are
 /// bare (in older saves none), version 24 hair algae (in older saves none),
 /// version 25 hermit crabs, and version 26 the mucus on the sand, and version 27 what the skimmer took out (in older saves
-/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, and version 33 the iron that leaves the sand. All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 33;
+/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, version 33 the iron that leaves the sand, and version 34 the phosphate on sand and rock. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 34;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -77,6 +77,7 @@ const VERSION_WITHOUT_FILM: u32 = 29;
 const VERSION_WITHOUT_BREATH: u32 = 30;
 const VERSION_WITHOUT_COLLONISTA: u32 = 31;
 const VERSION_WITHOUT_IRON: u32 = 32;
+const VERSION_WITHOUT_BOUND_PHOSPHATE: u32 = 33;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -169,6 +170,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
                 &world.ecology.film_g,
                 &world.fishes.suffocated,
                 (&world.ecology.iron_from_sand, world.ecology.iron_in_water),
+                (&world.sand_chem.po4_on_grains, &world.bulk_chem.rock_po4),
             ),
         ),
         &mut out,
@@ -227,6 +229,8 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     let (mut drifting_waste_g, mut film_g) = (0.0, 0.0);
     // Worked out again at the first step of an older save
     let mut iron: (Vec<f32>, f32) = Default::default();
+    // In balance with the water at the first step of an older save
+    let mut held_po4: (Vec<f32>, Vec<f32>) = Default::default();
     let mut flow = ck.flow;
     let mut cca = ck.cca;
     cca.reserve_mol = vec![0.0; baked.patches.len()];
@@ -358,11 +362,9 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                                                                     if version
                                                                         > VERSION_WITHOUT_IRON
                                                                     {
-                                                                        iron =
-                                                                            postcard::from_bytes(
-                                                                                rest,
-                                                                            )
-                                                                            .map_err(living)?;
+                                                                        let (fe, rest) = postcard::take_from_bytes(rest).map_err(living)?;
+                                                                        iron = fe;
+                                                                        if version > VERSION_WITHOUT_BOUND_PHOSPHATE { held_po4 = postcard::from_bytes(rest).map_err(living)?; }
                                                                     }
                                                                 }
                                                             }
@@ -398,11 +400,13 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     // Reaction rates belong to the model, not to the tank: an older save runs on today's
     let mut bulk_chem = ck.bulk_chem;
     bulk_chem.reaction_params = PoreReactionParams::default();
+    bulk_chem.rock_po4 = held_po4.1;
     let upkeep = upkeep.map_or_else(FlowUpkeep::default, |u| u.restore(&baked, &config, &flow));
     let mut sand = ck.sand;
     baked.patches.bulk_cell_idx = water_cells(&baked, &upkeep.shape, &flow);
     sand.follow(&upkeep.shape, baked.lbm_dims.dx);
     let mut sand_chem = ck.sand_chem;
+    sand_chem.po4_on_grains = held_po4.0;
     sand_chem.lay_rocks(&baked, &config.bed);
     let refugium = match refugium {
         Some((flow_lph, bytes)) => Some(Box::new(Refugium {

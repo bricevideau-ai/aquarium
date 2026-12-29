@@ -6,9 +6,10 @@
 
 use rayon::prelude::*;
 use reef_kernels::chem::{
-    solve_carbonate_system, step_pore_reactions_cell, PoreReactionParams, D_MOL, GUILD_AERO,
-    GUILD_AOB, GUILD_DENIT, GUILD_NOB, INDO_PACIFIC_BASELINE, K_O2_AERO, MAX_REACTION_SUBSTEP_S,
-    N_GUILDS, N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_H2S, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
+    solve_carbonate_system, step_pore_reactions_cell, PhosphateOnGrains, PoreReactionParams, D_MOL,
+    GUILD_AERO, GUILD_AOB, GUILD_DENIT, GUILD_NOB, INDO_PACIFIC_BASELINE, K_O2_AERO,
+    MAX_REACTION_SUBSTEP_S, N_GUILDS, N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_H2S, SP_NO3, SP_O2,
+    SP_PO4, SP_TA, SP_TAN,
 };
 use reef_kernels::ecology::{interfacial_mixing_ratio, DetritusParams};
 use reef_kernels::rates::q10_rate;
@@ -662,6 +663,10 @@ pub struct SandBedChemState {
     pub buried_detritus_g: Vec<f32>,
     /// Aged organic carbon of the live sand left in each cell (`mol C`). A finite stock.
     pub aged_organic_c_mol: Vec<f32>,
+    /// Phosphate on the grains of each cell, per volume of pore water (`mol/m^3`). Empty until the
+    /// first step, which starts it in balance with the water.
+    #[serde(skip)]
+    pub po4_on_grains: Vec<f32>,
     /// Cumulative aragonite dissolved in the sand bed (`mol CaCO3`).
     pub cumulative_arag_dissolved_mol: f64,
 }
@@ -703,6 +708,7 @@ impl SandBedChemState {
             landing: (0..dims.columns()).collect(),
             buried_detritus_g: vec![0.0; n],
             aged_organic_c_mol: vec![0.0; n],
+            po4_on_grains: Vec::new(),
             cumulative_arag_dissolved_mol: 0.0,
         }
     }
@@ -725,12 +731,16 @@ impl SandBedChemState {
         self.lay_rocks(baked, bed);
         let (cols, n) = (self.dims.columns(), self.dims.len());
         let dy = bed.sand_mean_depth_m / self.dims.n_sand_layers as f32;
+        let grains = PhosphateOnGrains::new(solver_porosity(bed.porosity));
         let mut opened = vec![0.0; cols];
         for i in 0..n {
             if was[i] && !self.rock[i] {
                 opened[i % cols] += dy;
                 for (s, c) in water.into_iter().enumerate() {
                     self.conc[s * n + i] = c;
+                }
+                if let Some(held) = self.po4_on_grains.get_mut(i) {
+                    *held = grains.settled(water[SP_PO4], self.ph[i]);
                 }
             } else if self.rock[i] && !was[i] {
                 let to = i / cols * cols + self.landing[i % cols];
@@ -962,6 +972,16 @@ impl SandBedChemState {
         // integrated in sub-steps of at most `MAX_REACTION_SUBSTEP_S` (cells are independent).
         let n_sub = ((dt_s / MAX_REACTION_SUBSTEP_S).ceil() as usize).max(1);
         let sub_dt = dt_s / n_sub as f32;
+        let grains = PhosphateOnGrains::new(solver_porosity(bed.porosity));
+        // The plenum has no grains
+        if self.po4_on_grains.len() != n_sand {
+            self.po4_on_grains = (0..n_sand)
+                .map(|i| match i / (nx * nz) {
+                    0 => 0.0,
+                    _ => grains.settled(self.conc[SP_PO4 * n_sand + i], self.ph[i]),
+                })
+                .collect();
+        }
         let conc = &self.conc;
         let guilds = &self.guilds;
         let dp = DetritusParams::default();
@@ -989,6 +1009,7 @@ impl SandBedChemState {
                 let vol = self.layer_pore_volume(bed, k).max(1e-12);
                 let mut fresh = self.buried_detritus_g[sidx];
                 let mut aged = self.aged_organic_c_mol[sidx];
+                let mut held = self.po4_on_grains[sidx];
                 let mut carb = None;
                 for _ in 0..n_sub {
                     // Solid organic matter dissolves slowly; only then can bacteria use it
@@ -1006,25 +1027,29 @@ impl SandBedChemState {
                     c[SP_TAN] += dissolved_g * dp.mol_n_per_g / vol;
                     c[SP_PO4] += dissolved_g * dp.mol_p_per_g / vol;
                     c[SP_TA] += dissolved_g * (dp.mol_n_per_g - dp.mol_p_per_g) / vol;
-                    carb = Some(step_pore_reactions_cell(
+                    let now = step_pore_reactions_cell(
                         &mut c,
                         &mut g,
                         sand_temp_c[sidx],
                         salinity_ppt,
                         &rp,
                         sub_dt,
-                    ));
+                    );
+                    if k > 0 {
+                        grains.exchange(&mut c[SP_PO4], &mut held, now.ph, sub_dt);
+                    }
+                    carb = Some(now);
                 }
                 let carb = carb.expect("at least one reaction sub-step");
                 let dissolved =
                     (c[SP_CA] - ca_before).max(0.0) as f64 * self.layer_pore_volume(bed, k) as f64;
                 (
                     sidx,
-                    (c, g, carb.ph, carb.omega_arag, dissolved, fresh, aged),
+                    (c, g, carb.ph, carb.omega_arag, dissolved, fresh, aged, held),
                 )
             })
             .collect();
-        for (sidx, (c, g, ph, omega, dissolved, fresh, aged)) in results {
+        for (sidx, (c, g, ph, omega, dissolved, fresh, aged, held)) in results {
             for s in 0..N_SPECIES {
                 self.conc[s * n_sand + sidx] = c[s];
             }
@@ -1034,6 +1059,7 @@ impl SandBedChemState {
             self.ph[sidx] = ph;
             self.buried_detritus_g[sidx] = fresh;
             self.aged_organic_c_mol[sidx] = aged;
+            self.po4_on_grains[sidx] = held;
             self.omega_arag[sidx] = omega;
             self.cumulative_arag_dissolved_mol += dissolved;
         }

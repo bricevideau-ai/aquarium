@@ -411,9 +411,77 @@ const NO_DEMAND: f32 = 1e-12;
 /// Least alkalinity left (`mol/m^3`).
 const LEAST_TA: f32 = 0.10;
 
-/// Phosphate (`mol/m^3`) above which aragonite binds it, and how fast (`1/s`) (assumed).
-const PO4_BOUND_ABOVE: f32 = 0.0012;
-const PO4_BINDING_PER_S: f32 = 1.2e-5;
+/// Phosphate that lime grains can hold (`mol/kg`), and how much of it is dissolved around them
+/// (`mol/m^3`) when they are half full at `PH_OF_GRAINS`. In seawater, fine sediments of Florida Bay
+/// hold 1.0e-2 and are half full at 0.041 (Millero et al. 2001); coarse grains are assumed to hold a
+/// fifth of that.
+const PO4_ON_GRAINS: f32 = 2.0e-3;
+const PO4_HALF_FULL: f32 = 0.041;
+const PH_OF_GRAINS: f32 = 8.1;
+/// From this pH on aragonite in seawater holds hardly any more (Millero et al. 2001, figure 11: most at
+/// 8.6, less again at 9).
+const PH_HOLDS_BEST: f32 = 8.35;
+/// How fast it goes on and off: 80% comes loose within a day in clean water (Millero et al. 2001).
+const PO4_EXCHANGE_PER_S: f32 = 1.86e-5;
+/// Last two dissociation constants of phosphoric acid in seawater (total scale, 25 C, salinity 35).
+const PK2_PO4: f32 = 5.96;
+const PK3_PO4: f32 = 8.79;
+/// Density of aragonite (`kg/m^3`).
+const LIME_DENSITY: f32 = 2930.0;
+
+/// Phosphate on the grains around pore water, in moles per `m^3` of that water, as is what they can
+/// hold at most.
+pub struct PhosphateOnGrains {
+    most: f32,
+}
+
+impl PhosphateOnGrains {
+    /// Grains with `porosity` between them.
+    pub fn new(porosity: f32) -> Self {
+        Self {
+            most: PO4_ON_GRAINS * LIME_DENSITY * (1.0 - porosity) / porosity,
+        }
+    }
+
+    /// Share of phosphate that is `PO4^3-`. What aragonite in seawater holds goes with it from pH 7.35
+    /// to 8.3.
+    fn holdable(ph: f32) -> f32 {
+        let h = 10.0_f32.powf(PK3_PO4 - ph);
+        1.0 / (1.0 + h * (1.0 + 10.0_f32.powf(PK2_PO4 - ph)))
+    }
+
+    /// Dissolved phosphate at which the grains are half full: the lower the pH, the more it takes.
+    fn half_full(ph: f32) -> f32 {
+        PO4_HALF_FULL * Self::holdable(PH_OF_GRAINS) / Self::holdable(ph.min(PH_HOLDS_BEST))
+    }
+
+    /// What the grains hold after a long time in water with `po4`.
+    pub fn settled(&self, po4: f32, ph: f32) -> f32 {
+        let po4 = po4.max(0.0);
+        self.most * po4 / (Self::half_full(ph) + po4)
+    }
+
+    /// Phosphate goes on or comes off the grains for `dt_s`. None is lost.
+    pub fn exchange(&self, po4: &mut f32, held: &mut f32, ph: f32, dt_s: f32) {
+        let all = po4.max(0.0) + *held;
+        let half = Self::half_full(ph);
+        let b = half + self.most - all;
+        let root = (b * b + 4.0 * half * all).sqrt();
+        let balanced = if b > 0.0 {
+            2.0 * half * all / (b + root)
+        } else {
+            0.5 * (root - b)
+        };
+        // The grains hold far more than the water around them, which so follows them much faster than
+        // they change
+        let per_dissolved = self.most * half / (half + balanced).powi(2);
+        let rate = PO4_EXCHANGE_PER_S * (1.0 + per_dissolved);
+        let taken = (po4.max(0.0) - balanced) * (1.0 - (-rate * dt_s).exp());
+        let taken = taken.clamp(-*held, po4.max(0.0));
+        *po4 -= taken;
+        *held += taken;
+    }
+}
 
 /// Aragonite saturation below which coral sand dissolves, how its speed grows as the saturation falls,
 /// and the most (`mol/m^3`) that dissolves in one sub-step in water without any carbonate.
@@ -503,13 +571,6 @@ pub fn step_pore_reactions_cell(
     conc[SP_TAN] = (conc[SP_TAN] - d_aob).max(0.0);
     conc[SP_NO2] = (conc[SP_NO2] + d_aob - d_nob).max(0.0);
     conc[SP_NO3] = (conc[SP_NO3] + d_nob - d_denit).max(0.0);
-    // Natural aragonite phosphate adsorption buffers excess PO4 release in carbonate sand
-    let po4_ads = if params.has_aragonite > 0.5 && conc[SP_PO4] > PO4_BOUND_ABOVE {
-        (conc[SP_PO4] - PO4_BOUND_ABOVE) * (1.0 - (-PO4_BINDING_PER_S * dt_s).exp())
-    } else {
-        0.0
-    };
-    conc[SP_PO4] = (conc[SP_PO4] - po4_ads).max(0.0);
     conc[SP_H2S] = (conc[SP_H2S] + d_srb - d_h2s_ox).max(0.0);
 
     conc[SP_TA] = (conc[SP_TA] - TA_PER_NH4_OXIDIZED * d_aob
@@ -725,5 +786,33 @@ mod tests {
             "{start} {end:?}"
         );
         assert!(c[SP_TA] > ta + 0.2);
+    }
+
+    #[test]
+    fn grains_give_phosphate_back_when_the_water_turns_poor_or_acid() {
+        let grains = PhosphateOnGrains::new(0.4);
+        let (rich, poor) = (2.0e-3_f32, 1.0e-4);
+        let mut held = grains.settled(rich, 8.1);
+        // In balance nothing moves
+        let mut water = rich;
+        grains.exchange(&mut water, &mut held, 8.1, 86_400.0);
+        assert!((water / rich - 1.0).abs() < 1e-3, "{water}");
+        // Poorer water gets some back, and all of it stays in the tank
+        let before = held + poor;
+        water = poor;
+        grains.exchange(&mut water, &mut held, 8.1, 3_600.0);
+        assert!(water > poor && (water + held - before).abs() < 1e-6);
+        // Aragonite in seawater, against pH 8.1: held per dissolved phosphate, read off figure 11 of
+        // Millero et al. 2001 (2 g/L in 4 umol/L)
+        let at = |ph| grains.settled(1.0e-5, ph) / grains.settled(1.0e-5, 8.1);
+        for (ph, measured) in [
+            (7.35, 0.18),
+            (7.5, 0.27),
+            (7.8, 0.55),
+            (8.0, 0.84),
+            (8.5, 1.53),
+        ] {
+            assert!((at(ph) / measured - 1.0).abs() < 0.3, "pH {ph}: {}", at(ph));
+        }
     }
 }
