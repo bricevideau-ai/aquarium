@@ -126,7 +126,7 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 - Growth should be checked at nitrate alone and at alkalinities below 1 mmol/L: both limits rest on one study each.
 - Films, turf and cyanobacteria still have the flaw the crusts had: their photosynthesis is not linked to their growth.
 - Mature crust should keep calcifying. This would lower alkalinity noticeably: at 1.7 g/m²/day, 0.11 m² of crust uses about 1.9 mmol a day.
-- The needs of diatoms and the growth of turf rest on observation only; measured values would be welcome. The nitrogen need of hair algae is one for uptake, which is far higher than the need for growth. Iron, which mats answer to strongly, is not followed.
+- The needs of diatoms and the growth of turf rest on observation only; measured values would be welcome. The nitrogen need of hair algae was fitted to all nitrogen in the water, organic included, so their need for ammonium and nitrate is lower than we have it. Iron, which mats answer to strongly, is not followed.
 - Not modelled: the plant slowing the water, seasons, trimming, coralline on snail shells.
 
 ## References
