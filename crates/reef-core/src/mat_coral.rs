@@ -872,7 +872,7 @@ const FRAGMENTS: usize = 8;
 /// How far apart, at the least, the polyps of a garden are sprinkled (m).
 const SPRINKLED_M: f32 = 0.013;
 /// Heads of all species.
-pub const MAX_HEADS: usize = 600;
+pub const MAX_HEADS: usize = 2000;
 /// Shade, room and new heads are worked out this often (s).
 const REFRESH_S: f32 = SECONDS_PER_DAY;
 
