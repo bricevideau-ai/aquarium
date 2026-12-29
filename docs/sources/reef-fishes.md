@@ -1,6 +1,6 @@
 # Tangs, clownfish, anthias, cardinalfish and wrasse
 
-Code: `reef-core/src/fish.rs` (life), `fish_swim.rs` (movement), `reef-procgen/src/fish_plan.rs` and `fish_rig.rs` (bodies), `godot/shaders/*_colours.gdshaderinc` (colours).
+Code: `reef-core/src/fish.rs` (life), `fish_chart.rs`, `fish_home.rs` and `fish_swim.rs` (movement), `reef-procgen/src/fish_plan.rs` and `fish_rig.rs` (bodies), `godot/shaders/*_colours.gdshaderinc` (colours).
 How to read the tables: [README](README.md#how-to-read-these-pages). Respiration, tissue and cleaning are those of the [firefish](firefish.md); what is said below about too little oxygen and about dead fishes holds for the firefish too.
 
 The six species are those of [Andrea Minnella's reef][dani], which this project copies: 1 yellow tang, 1 purple tang, 3 clownfish, 3 anthias, 2 cardinalfish and 1 wrasse. The article does not say how large they are.

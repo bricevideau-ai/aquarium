@@ -299,6 +299,9 @@ impl PumpConfig {
     /// With every number in a range that pumps and the flow solver can take, and clear of the glass,
     /// the sand and the surface.
     pub fn clamped(mut self, tank: &TankConfig) -> Self {
+        /// Strongest pump (L/h), and the widest outlet (m).
+        const MOST_LPH: f32 = 20_000.0;
+        const WIDEST_M: f32 = 0.05;
         const CLEAR_M: f32 = 0.03;
         let d = &tank.dimensions;
         let sand = tank.bed.plenum_height_m + tank.bed.sand_mean_depth_m;
@@ -311,8 +314,8 @@ impl PumpConfig {
             *x = x.clamp(low, high);
         }
         self.aim_dir = self.normalized_dir();
-        self.flow_rate_lph = self.flow_rate_lph.clamp(0.0, 20_000.0);
-        self.nozzle_radius_m = self.nozzle_radius_m.clamp(0.004, 0.05);
+        self.flow_rate_lph = self.flow_rate_lph.clamp(0.0, MOST_LPH);
+        self.nozzle_radius_m = self.nozzle_radius_m.clamp(Self::NARROWEST_M, WIDEST_M);
         self.schedule = self.schedule.clamped();
         self
     }
@@ -348,9 +351,12 @@ impl PumpConfig {
         vec![left, right]
     }
 
+    /// Radius of the narrowest outlet (m).
+    const NARROWEST_M: f32 = 0.004;
+
     /// Mean water speed through the outlet (`m/s`).
     pub fn outlet_speed_ms(&self) -> f32 {
-        let r = self.nozzle_radius_m.max(0.004);
+        let r = self.nozzle_radius_m.max(Self::NARROWEST_M);
         self.flow_rate_lph.max(0.0) / LPH_PER_M3_S / (std::f32::consts::PI * r * r)
     }
 
@@ -388,7 +394,9 @@ impl TankConfig {
             _ => return None,
         };
         let n = pumps.len().max(2) as f32;
-        let same = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        /// Times that differ by less are the same (s).
+        const SAME_S: f32 = 1e-3;
+        let same = |a: f32, b: f32| (a - b).abs() < SAME_S;
         (pumps.iter())
             .enumerate()
             .all(|(i, p)| match p.schedule {
@@ -434,7 +442,9 @@ impl TankConfig {
                 }
             };
         }
-        if (self.total_flow_lph() - total_lph).abs() > 1e-4 * total_lph {
+        // Left as it is where only rounding changed it
+        const ROUNDING: f32 = 1e-4;
+        if (self.total_flow_lph() - total_lph).abs() > ROUNDING * total_lph {
             self.set_total_flow_lph(total_lph);
         }
     }

@@ -11,29 +11,22 @@
 //! every few seconds to pick at rock and glass, and wedges itself into a crevice at night. Speeds and
 //! times are assumed.
 
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
-
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
 use reef_procgen::BakedAquascape;
-use serde::{Deserialize, Serialize};
 
+use crate::fish_chart::{all_ways, current, Chart};
+pub use crate::fish_home::Territory;
+use crate::fish_home::HOLE_ROOM_M;
 use crate::flow::FlowFieldCache;
-use crate::random::unit_24;
+use crate::random::Dice;
 use crate::shrimp_swim::Water;
-use crate::vec3::{cross, dist, dot, normalize};
+use crate::vec3::{add_scaled, closing, cross, dist, dot, normalize, V3};
 
-type V3 = [f32; 3];
-
-/// Cells of the map of open water (m), and the room (m) a fish keeps to solid things on its way.
-const CELL_M: f32 = 0.015;
-const ROOM_M: f32 = 0.013;
-/// A hole must be this wide (m from its middle line to the rock).
-const HOLE_ROOM_M: f32 = 0.0065;
-/// How far around the hole a firefish feeds (m).
-const RANGE_M: f32 = Habit::FIREFISH.range_m;
-
+/// The room (m) a fish keeps to solid things on its way.
+pub(crate) const ROOM_M: f32 = 0.013;
+/// Large fishes keep no more than this (m).
+const MOST_ROOM_M: f32 = 0.05;
 /// Speeds in body lengths per second: after food, in a fright, backing into the hole.
 const SNAP: f32 = 4.0;
 const DART: f32 = 11.0;
@@ -177,627 +170,8 @@ impl Habit {
     };
 
     /// Room (m) that one of this length keeps on its way.
-    fn room_m(&self, length_m: f32) -> f32 {
-        (self.room * length_m).clamp(ROOM_M, 0.05)
-    }
-}
-
-fn add(a: V3, b: V3, k: f32) -> V3 {
-    std::array::from_fn(|i| a[i] + k * b[i])
-}
-
-/// Open water and what is in the way.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Chart {
-    n: [usize; 3],
-    /// Room (m) at the middle of each cell.
-    room: Vec<f32>,
-    /// Corals, as balls.
-    balls: Vec<(V3, f32)>,
-    /// Soft crowns that a clownfish may live in, the best first.
-    hosts: Vec<(V3, f32)>,
-}
-
-impl Chart {
-    pub(crate) fn is_drawn(&self) -> bool {
-        !self.room.is_empty()
-    }
-
-    pub(crate) fn draw(
-        baked: &BakedAquascape,
-        balls: Vec<(V3, f32)>,
-        hosts: Vec<(V3, f32)>,
-    ) -> Self {
-        let tank = &baked.field.tank;
-        let n = [tank.length_x, tank.water_surface_y, tank.depth_z]
-            .map(|l| (l / CELL_M).ceil() as usize);
-        let mut chart = Self {
-            n,
-            room: Vec::new(),
-            balls,
-            hosts,
-        };
-        let room = (0..n[0] * n[1] * n[2])
-            .map(|c| chart.room_at(baked, chart.middle(c)))
-            .collect();
-        chart.room = room;
-        chart
-    }
-
-    fn middle(&self, c: usize) -> V3 {
-        let (x, y, z) = (
-            c % self.n[0],
-            c / self.n[0] % self.n[1],
-            c / (self.n[0] * self.n[1]),
-        );
-        [x, y, z].map(|i| (i as f32 + 0.5) * CELL_M)
-    }
-
-    fn cell(&self, p: V3) -> usize {
-        let i: [usize; 3] =
-            std::array::from_fn(|k| ((p[k] / CELL_M).max(0.0) as usize).min(self.n[k] - 1));
-        i[0] + self.n[0] * (i[1] + self.n[1] * i[2])
-    }
-
-    /// Distance (m) from `q` to the nearest solid thing, or to a little below the surface.
-    pub(crate) fn room_at(&self, baked: &BakedAquascape, q: V3) -> f32 {
-        let field = &baked.field;
-        let tank = &field.tank;
-        let walls = (q[0].min(tank.length_x - q[0])).min(q[2].min(tank.depth_z - q[2])) - 0.004;
-        let sand = q[1] - field.sand_height(q[0], q[2]);
-        let surface = tank.water_surface_y - 0.02 - q[1];
-        let open = field.eval_rock_sdf(q).min(sand).min(surface).min(walls);
-        self.balls
-            .iter()
-            .fold(open, |o, (c, r)| o.min(dist(*c, q) - r))
-    }
-
-    /// Away from the nearest solid thing.
-    fn away(&self, baked: &BakedAquascape, q: V3) -> V3 {
-        const E: f32 = 0.003;
-        normalize(std::array::from_fn(|k| {
-            let (mut a, mut b) = (q, q);
-            a[k] += E;
-            b[k] -= E;
-            self.room_at(baked, a) - self.room_at(baked, b)
-        }))
-    }
-
-    /// Whether the straight way keeps `room` to everything.
-    fn clear(&self, baked: &BakedAquascape, a: V3, b: V3, room: f32) -> bool {
-        let steps = (dist(a, b) / 0.006).ceil().max(1.0) as usize;
-        (0..=steps).all(|i| {
-            let t = i as f32 / steps as f32;
-            let q = std::array::from_fn(|k| a[k] + t * (b[k] - a[k]));
-            self.room_at(baked, q) >= room
-        })
-    }
-
-    /// Corners of a way through open water from `a` to `b`, the next one last. `None` if there is
-    /// no way.
-    fn way(&self, baked: &BakedAquascape, a: V3, b: V3, wide: f32) -> Option<Vec<V3>> {
-        let near_ends = wide
-            .min(0.9 * self.room_at(baked, a))
-            .min(0.9 * self.room_at(baked, b));
-        if self.clear(baked, a, b, near_ends) {
-            return Some(vec![b]);
-        }
-        let (start, goal) = (self.cell(a), self.cell(b));
-        let mut best = vec![u32::MAX; self.room.len()];
-        let mut came = vec![usize::MAX; self.room.len()];
-        let mut open = BinaryHeap::from([(Reverse(0_u32), start)]);
-        best[start] = 0;
-        while let Some((Reverse(d), c)) = open.pop() {
-            if c == goal {
-                break;
-            }
-            if d > best[c] {
-                continue;
-            }
-            let at = [
-                (c % self.n[0]) as i32,
-                (c / self.n[0] % self.n[1]) as i32,
-                (c / (self.n[0] * self.n[1])) as i32,
-            ];
-            for k in 0..27 {
-                let step = [k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1];
-                let to: [i32; 3] = std::array::from_fn(|i| at[i] + step[i]);
-                if k == 13 || (0..3).any(|i| to[i] < 0 || to[i] >= self.n[i] as i32) {
-                    continue;
-                }
-                let t = to[0] as usize + self.n[0] * (to[1] as usize + self.n[1] * to[2] as usize);
-                let room = self.room[t];
-                if room < wide && t != goal && dist(self.middle(t), a) > 0.03_f32.max(1.5 * wide) {
-                    continue;
-                }
-                let far = (step.iter().map(|s| s * s).sum::<i32>() as f32).sqrt();
-                // Rather around than tight along the rock
-                let tight = 1.0 + 1.5 * (1.0 - (room / 0.035_f32.max(1.5 * wide)).clamp(0.0, 1.0));
-                let to_d = d + (1000.0 * far * tight) as u32;
-                if to_d < best[t] {
-                    best[t] = to_d;
-                    came[t] = c;
-                    open.push((Reverse(to_d), t));
-                }
-            }
-        }
-        if came[goal] == usize::MAX {
-            return None;
-        }
-        let mut cells = vec![b];
-        let mut c = came[goal];
-        while c != start {
-            cells.push(self.middle(c));
-            c = came[c];
-        }
-        cells.push(a);
-        cells.reverse();
-        // Cut the corners
-        let mut way = Vec::new();
-        let mut i = 0;
-        while i + 1 < cells.len() {
-            let next = (i + 1..cells.len())
-                .rev()
-                .find(|&j| self.clear(baked, cells[i], cells[j], 0.85 * wide))
-                .unwrap_or(i + 1);
-            way.push(cells[next]);
-            i = next;
-        }
-        way.reverse();
-        Some(way)
-    }
-
-    /// The cells that a fish which needs `wide` (m) of room can swim to from `from`.
-    fn reach(&self, from: V3, wide: f32) -> Vec<bool> {
-        let mut there = vec![false; self.room.len()];
-        let start = self.cell(from);
-        there[start] = true;
-        let mut open = vec![start];
-        while let Some(c) = open.pop() {
-            let at = [
-                c % self.n[0],
-                c / self.n[0] % self.n[1],
-                c / (self.n[0] * self.n[1]),
-            ];
-            let mut stride = 1;
-            for k in 0..3 {
-                for up in [false, true] {
-                    if (up && at[k] + 1 == self.n[k]) || (!up && at[k] == 0) {
-                        continue;
-                    }
-                    let t = if up { c + stride } else { c - stride };
-                    if !there[t] && self.room[t] >= wide {
-                        there[t] = true;
-                        open.push(t);
-                    }
-                }
-                stride *= self.n[k];
-            }
-        }
-        there
-    }
-
-    /// Whether a fish can get its mouth to a patch of the surface at `p` that faces along `n`.
-    pub(crate) fn mouth_reaches(&self, p: V3, n: V3) -> bool {
-        self.room[self.cell(add(p, n, 0.030))] > 0.012
-    }
-}
-
-/// Water velocity (m/s) at `p` in the tank's mean flow.
-pub(crate) fn current(flow: &FlowFieldCache, p: V3) -> V3 {
-    let (x, y, z) = flow.bulk_dims.world_to_clamped_cell(p);
-    let i = x + flow.bulk_dims.nx as usize * (y + flow.bulk_dims.ny as usize * z);
-    [flow.bulk_vel_x[i], flow.bulk_vel_y[i], flow.bulk_vel_z[i]]
-}
-
-/// Its hole in the rock and the places over it where it feeds.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Territory {
-    pub hole: V3,
-    /// From the hole outwards, and a point in open water before it.
-    pub out: V3,
-    pub mouth: V3,
-    pub places: Vec<V3>,
-}
-
-/// 26 directions.
-fn all_ways() -> impl Iterator<Item = V3> {
-    (0..27).filter(|k| *k != 13).map(|k| {
-        normalize([
-            (k % 3 - 1) as f32,
-            (k / 3 % 3 - 1) as f32,
-            (k / 9 - 1) as f32,
-        ])
-    })
-}
-
-impl Territory {
-    /// A shelter and places to be for a fish `length_m` long. `kin` is where another of its species
-    /// hides, `taken` where all other fishes do.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn settle(
-        habit: &Habit,
-        baked: &BakedAquascape,
-        flow: &FlowFieldCache,
-        chart: &Chart,
-        length_m: f32,
-        kin: Option<V3>,
-        taken: &[V3],
-        seed: u32,
-    ) -> Option<Self> {
-        match habit.shelter {
-            Shelter::Hole => Self::find(baked, flow, chart, length_m, kin, seed),
-            Shelter::Crevice => {
-                Self::crevice(habit, baked, flow, chart, length_m, kin, taken, seed)
-            }
-            Shelter::Host => Self::host(habit, baked, flow, chart, length_m, kin, taken, seed)
-                .or_else(|| Self::crevice(habit, baked, flow, chart, length_m, kin, taken, seed)),
-        }
-    }
-
-    /// A bed among the soft tentacles of a coral, with that of its kin if there is one.
-    #[allow(clippy::too_many_arguments)]
-    fn host(
-        habit: &Habit,
-        baked: &BakedAquascape,
-        flow: &FlowFieldCache,
-        chart: &Chart,
-        length_m: f32,
-        kin: Option<V3>,
-        taken: &[V3],
-        seed: u32,
-    ) -> Option<Self> {
-        let wide = habit.room_m(length_m);
-        let mut dice = Dice(seed ^ 0x2f8e_91c3);
-        let mut hosts = chart.hosts.clone();
-        if let Some(kin) = kin {
-            let from = |h: &(V3, f32)| dist(h.0, kin) - h.1;
-            hosts.sort_by(|a, b| from(a).total_cmp(&from(b)));
-        }
-        for (c, r) in hosts {
-            let mut beds: Vec<(f32, V3, V3)> = Vec::new();
-            for w in all_ways().filter(|w| w[1] > 0.2) {
-                let bed = (0..8)
-                    .map(|k| add(c, w, 0.7 * r + 0.006 * k as f32))
-                    .find(|b| chart.room_at(baked, *b) > 0.8 * wide);
-                let score = w[1] + 0.4 * w[2] + 0.5 * dice.roll();
-                let free = |b: &V3| taken.iter().all(|t| dist(*t, *b) > 0.35 * length_m);
-                beds.extend(bed.filter(free).map(|b| (score, b, w)));
-            }
-            beds.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for (_, hole, w) in beds {
-                let mouth = (4..14)
-                    .map(|k| add(hole, w, 0.12 * length_m * k as f32))
-                    .find(|m| chart.room_at(baked, *m) > 1.05 * wide);
-                let Some(mouth) = mouth else {
-                    continue;
-                };
-                let there = chart.reach(mouth, wide);
-                let mut t = Self {
-                    hole,
-                    out: normalize([w[0], 0.0, w[2] + 0.3]),
-                    mouth,
-                    places: Vec::new(),
-                };
-                t.spread_places(habit, baked, flow, chart, &there, 1.15 * wide, &mut dice);
-                if t.places.is_empty() {
-                    continue;
-                }
-                // It keeps coming back to the tentacles
-                for place in t.places.iter_mut().skip(1).step_by(2) {
-                    *place = mouth;
-                }
-                return Some(t);
-            }
-        }
-        None
-    }
-
-    /// The best covered place between the rocks from which a fish `length_m` long can reach most of
-    /// the open water; in a tank without any, a quiet corner.
-    #[allow(clippy::too_many_arguments)]
-    fn crevice(
-        habit: &Habit,
-        baked: &BakedAquascape,
-        flow: &FlowFieldCache,
-        chart: &Chart,
-        length_m: f32,
-        kin: Option<V3>,
-        taken: &[V3],
-        seed: u32,
-    ) -> Option<Self> {
-        const LOOKS: usize = 2500;
-        /// Those that live together hide within this distance (m).
-        const TOGETHER_M: f32 = 0.20;
-        let kin = kin.filter(|_| habit.shoals);
-        let wide = habit.room_m(length_m);
-        // It lies there on edge, thinner than it is deep
-        let snug = (0.13 * length_m).max(HOLE_ROOM_M);
-        let open: Vec<usize> = (0..chart.room.len())
-            .filter(|&c| chart.room[c] >= snug)
-            .collect();
-        let roomy = open.iter().filter(|&&c| chart.room[c] >= wide).count();
-        let mut dice = Dice(seed ^ 0x51ed_270b);
-        let mut found: Vec<(f32, V3, V3, V3)> = Vec::new();
-        for _ in 0..LOOKS.min(4 * open.len()) {
-            let c = open[((dice.roll() * open.len() as f32) as usize).min(open.len() - 1)];
-            let q = chart.middle(c);
-            if taken.iter().any(|t| dist(*t, q) < 0.9 * length_m)
-                || kin.is_some_and(|k| dist(k, q) > TOGETHER_M)
-            {
-                continue;
-            }
-            let shut = |w: &V3| {
-                [0.25, 0.45, 0.65]
-                    .iter()
-                    .any(|r| baked.field.eval_rock_sdf(add(q, *w, *r * length_m)) < 0.0)
-            };
-            let (closed, ways): (Vec<V3>, Vec<V3>) = all_ways().partition(shut);
-            let cover = closed.len() as f32 / 26.0;
-            let score = cover
-                + if closed.iter().any(|w| w[1] > 0.7) {
-                    0.25
-                } else {
-                    0.0
-                }
-                - 0.5 * q[1] / baked.field.tank.water_surface_y
-                + 0.1 * dice.roll();
-            if found.len() > 40 && score < found[0].0 - 0.2 {
-                continue;
-            }
-            let level = ways.into_iter().filter(|w| w[1].abs() < 0.6);
-            let exit = level
-                .filter(|w| {
-                    let (tail, snout) = (add(q, *w, -0.45 * length_m), add(q, *w, 0.4 * length_m));
-                    chart.clear(baked, tail, snout, 0.7 * snug)
-                })
-                .find_map(|w| {
-                    let mouth = [0.5, 0.8, 1.1, 1.5]
-                        .iter()
-                        .map(|r| add(q, w, *r * length_m))
-                        .find(|m| chart.room_at(baked, *m) >= 1.05 * wide)?;
-                    chart
-                        .clear(baked, q, mouth, 0.9 * snug)
-                        .then_some((w, mouth))
-                });
-            if let Some((out, mouth)) = exit {
-                found.push((score, q, out, mouth));
-                found.sort_by(|a, b| b.0.total_cmp(&a.0));
-                found.truncate(60);
-            }
-        }
-        found
-            .into_iter()
-            .take(12)
-            .find_map(|(_, hole, out, mouth)| {
-                let there = chart.reach(mouth, wide);
-                if 2 * there.iter().filter(|t| **t).count() < roomy {
-                    return None;
-                }
-                let mut t = Self {
-                    hole,
-                    out,
-                    mouth,
-                    places: Vec::new(),
-                };
-                t.spread_places(habit, baked, flow, chart, &there, 1.3 * wide, &mut dice);
-                (!t.places.is_empty()).then_some(t)
-            })
-    }
-
-    /// Up to a dozen places over the water within its range, the ones it likes best first.
-    #[allow(clippy::too_many_arguments)]
-    fn spread_places(
-        &mut self,
-        habit: &Habit,
-        baked: &BakedAquascape,
-        flow: &FlowFieldCache,
-        chart: &Chart,
-        there: &[bool],
-        wide: f32,
-        dice: &mut Dice,
-    ) {
-        let tank = &baked.field.tank;
-        let [current_, open, high, front] = habit.likes;
-        let mut found: Vec<(f32, V3)> = Vec::new();
-        for _ in 0..1500 {
-            let size = [tank.length_x, tank.water_surface_y, tank.depth_z];
-            let p: V3 = std::array::from_fn(|k| {
-                let from = (self.mouth[k] - habit.range_m).max(0.0);
-                let to = (self.mouth[k] + habit.range_m).min(size[k]);
-                dice.between(from, to)
-            });
-            let room = chart.room_at(baked, p);
-            if !there[chart.cell(p)] || room < wide || dist(p, self.mouth) > habit.range_m {
-                continue;
-            }
-            let v = dist(current(flow, p), [0.0; 3]);
-            let drift = (v / 0.03).min(1.0) - ((v - 0.12) / 0.10).max(0.0);
-            let score = current_ * drift
-                + open * (room / 0.10).min(1.0)
-                + high * p[1] / size[1]
-                + front * p[2] / size[2]
-                + 0.6 * dice.roll();
-            found.push((score, p));
-        }
-        found.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let apart = (0.3 * habit.range_m).min(0.07);
-        for (_, p) in found {
-            if self.places.iter().all(|q| dist(*q, p) > apart) {
-                self.places.push(p);
-            }
-            if self.places.len() == 12 {
-                break;
-            }
-        }
-    }
-
-    /// The most sheltered hole that a fish `length_m` long can lie in, near `kin` (the hole of its
-    /// mate) but not the same.
-    pub(crate) fn find(
-        baked: &BakedAquascape,
-        flow: &FlowFieldCache,
-        chart: &Chart,
-        length_m: f32,
-        kin: Option<V3>,
-        seed: u32,
-    ) -> Option<Self> {
-        let tank = &baked.field.tank;
-        const STEP: f32 = 0.008;
-        let n = [tank.length_x, 0.24, tank.depth_z].map(|l| (l / STEP) as usize);
-        let mut best: Option<(f32, V3, V3, V3)> = None;
-        for c in 0..n[0] * n[1] * n[2] {
-            let q = [
-                (c % n[0]) as f32 * STEP,
-                (c / n[0] % n[1]) as f32 * STEP,
-                (c / (n[0] * n[1])) as f32 * STEP,
-            ];
-            let near = kin.map_or(0.08, |k| dist(k, q));
-            if !(0.028..0.13).contains(&near) {
-                continue;
-            }
-            // Cheap look first: snug, but not too tight
-            if !(0.004..0.022).contains(&chart.room[chart.cell(q)]) {
-                continue;
-            }
-            let room = chart.room_at(baked, q);
-            if !(1.2 * HOLE_ROOM_M..0.018).contains(&room) {
-                continue;
-            }
-            let shut = |w: &V3| {
-                [0.012, 0.022, 0.034]
-                    .iter()
-                    .any(|r| baked.field.eval_rock_sdf(add(q, *w, *r)) < 0.002)
-            };
-            let (closed, open): (Vec<V3>, Vec<V3>) = all_ways().partition(shut);
-            let cover = closed.len() as f32 / 26.0;
-            let roofed = closed.iter().any(|w| w[1] > 0.9);
-            if cover < 0.35 || open.is_empty() {
-                continue;
-            }
-            // The way out with the most room
-            for out in open {
-                let score = 1.6 * cover + if roofed { 0.4 } else { 0.0 }
-                    // In sight of the front, the snout not pointing at the sand
-                    + 0.35 * out[2] + 0.45 * q[2] / tank.depth_z
-                    - 0.5 * (-out[1]).max(0.0)
-                    - 0.3 * (out[1] - 0.6).max(0.0)
-                    + 0.1 * (hash_u32(seed ^ c as u32) & 0xff) as f32 / 255.0;
-                if best.as_ref().is_some_and(|b| b.0 >= score) {
-                    continue;
-                }
-                let tail = add(q, out, -0.35 * length_m);
-                let snout = add(q, out, 0.5 * length_m);
-                if !chart.clear(baked, tail, snout, HOLE_ROOM_M) {
-                    continue;
-                }
-                let mouth = [0.05, 0.065, 0.08]
-                    .iter()
-                    .map(|r| add(q, out, *r))
-                    .find(|m| {
-                        chart.room_at(baked, *m) > 1.15 * ROOM_M
-                            && chart.clear(baked, snout, *m, HOLE_ROOM_M)
-                    });
-                if let Some(mouth) = mouth {
-                    best = Some((score, q, out, mouth));
-                }
-            }
-        }
-        let (_, hole, out, mouth) = best?;
-        let mut t = Self {
-            hole,
-            out,
-            mouth,
-            places: Vec::new(),
-        };
-        t.find_places(baked, flow, chart, seed);
-        (!t.places.is_empty()).then_some(t)
-    }
-
-    /// Whether nothing has grown into it.
-    pub(crate) fn is_open(
-        &self,
-        habit: &Habit,
-        length_m: f32,
-        baked: &BakedAquascape,
-        chart: &Chart,
-    ) -> bool {
-        if habit.shelter != Shelter::Hole {
-            let near = |h: &(V3, f32)| dist(h.0, self.hole) < h.1 + length_m;
-            // The coral it lived in is gone, or there is one at last
-            if habit.shelter == Shelter::Host {
-                let covered = match chart.hosts.is_empty() {
-                    true => baked.field.eval_rock_sdf(self.hole) < 0.65 * length_m,
-                    false => chart.hosts.iter().any(near),
-                };
-                if !covered {
-                    return false;
-                }
-            }
-            let wide = habit.room_m(length_m);
-            let mut all = self.places.iter().chain([&self.mouth]);
-            return all.all(|p| chart.room_at(baked, *p) > wide)
-                && chart.clear(baked, self.hole, self.mouth, 0.7 * HOLE_ROOM_M);
-        }
-        chart.clear(baked, self.hole, self.mouth, 0.7 * HOLE_ROOM_M)
-            && self
-                .places
-                .iter()
-                .all(|p| chart.room_at(baked, *p) > ROOM_M)
-    }
-
-    /// Up to five places in open water around the mouth where the current brings food.
-    fn find_places(
-        &mut self,
-        baked: &BakedAquascape,
-        flow: &FlowFieldCache,
-        chart: &Chart,
-        seed: u32,
-    ) {
-        let mut rng = Dice(seed ^ 0x3c6e_f372);
-        let mut found: Vec<(f32, V3)> = Vec::new();
-        for _ in 0..600 {
-            let off: V3 = std::array::from_fn(|_| RANGE_M * (2.0 * rng.roll() - 1.0));
-            let p = add(self.mouth, off, 1.0);
-            let far = dist(off, [0.0; 3]);
-            let room = chart.room_at(baked, p);
-            if !(0.02..RANGE_M).contains(&far) || off[1] < -0.01 || room < 0.026 {
-                continue;
-            }
-            let v = dist(current(flow, p), [0.0; 3]);
-            // It likes a current, but not to work hard against it
-            let drift = (v / 0.03).min(1.0) - ((v - 0.07) / 0.05).max(0.0);
-            let score = drift + 0.4 * (room / 0.05).min(1.0) - 3.0 * far
-                + 1.2 * p[2] / baked.field.tank.depth_z
-                + 0.4 * rng.roll();
-            found.push((score, p));
-        }
-        found.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, p) in found {
-            if self.places.iter().all(|q| dist(*q, p) > 0.028)
-                && chart.way(baked, self.mouth, p, ROOM_M).is_some()
-            {
-                self.places.push(p);
-            }
-            if self.places.len() == 5 {
-                break;
-            }
-        }
-    }
-}
-
-/// Random numbers 0..1.
-#[derive(Clone, Copy, Debug, Default)]
-struct Dice(u32);
-
-impl Dice {
-    fn roll(&mut self) -> f32 {
-        self.0 = hash_u32(self.0.wrapping_add(0x9e37_79b9));
-        unit_24(self.0)
-    }
-
-    fn between(&mut self, a: f32, b: f32) -> f32 {
-        a + (b - a) * self.roll()
+    pub(crate) fn room_m(&self, length_m: f32) -> f32 {
+        (self.room * length_m).clamp(ROOM_M, MOST_ROOM_M)
     }
 }
 
@@ -895,6 +269,224 @@ pub(crate) struct Swimmer<'a> {
     pub nose: &'a mut V3,
 }
 
+/// Faster than this many body lengths per second it is in a hurry.
+const HURRY: f32 = 2.0;
+const PI: f32 = std::f32::consts::PI;
+
+/// Its fins, mouth and colours. Paces are parts of the way to go covered in a second (1/s).
+mod pose {
+    /// How soon the mouth shuts again (1/s), and how far it hangs open for a cleaner.
+    pub const SHUTS: f32 = 5.0;
+    pub const AJAR: f32 = 0.35;
+    /// How far the fins are spread when it picks, snaps, backs into its hole and lies in it (1 = fully).
+    pub const PICKING: f32 = 0.8;
+    pub const SNAPPING: f32 = 0.7;
+    pub const RETIRING: f32 = 0.6;
+    pub const LYING: f32 = 0.12;
+    pub const FINS_PACE: f32 = 8.0;
+    /// How far one that poses for a cleaner leans over (rad).
+    pub const LEAN: f32 = 0.22;
+    pub const LEAN_PACE: f32 = 2.0;
+    /// Flicks of the pennant: up to so many in a bout, how long between them, and between bouts (s).
+    pub const BOUT: f32 = 3.0;
+    pub const FLICK_S: f32 = 0.33;
+    pub const BOUTS_S: (f32, f32) = (1.8, 7.0);
+}
+
+/// When it first does things after the viewer has started (s).
+mod first {
+    pub const SNAP_S: (f32, f32) = (1.0, 4.0);
+    pub const FLICK_S: (f32, f32) = (1.0, 4.0);
+    pub const CLEAN_S: (f32, f32) = (20.0, 90.0);
+    pub const HIDE_S: (f32, f32) = (1.0, 5.0);
+    pub const STAY_S: (f32, f32) = (5.0, 30.0);
+    pub const SEED: u32 = 0x71c9_a3b5;
+    /// It starts in its hole if it is this near to it (m).
+    pub const AT_HOLE_M: f32 = 0.01;
+}
+
+/// Holding a place and snapping at what drifts by. Lengths without a unit are in body lengths.
+mod hover {
+    /// Its wish for a cleaner grows at this pace without an itch.
+    pub const ITCH: f32 = 0.3;
+    /// A corner of its way is passed at this distance, and its end reached at this (m).
+    pub const CORNER: f32 = 0.25;
+    pub const THERE_M: f32 = 0.004;
+    /// One that does not live on plankton snaps at food when this much drifts in the tank (g).
+    pub const FOOD_G: f32 = 0.004;
+    /// How long between snaps when `KEEN` and food add up to 1 (s). They come up to five times as fast with
+    /// `PLENTY_G` in the water as with none.
+    pub const SNAP_S: (f32, f32) = (1.0, 3.5);
+    pub const KEEN: f32 = 0.25;
+    pub const PLENTY_G: f32 = 0.02;
+    /// What it snaps at is rather ahead of it (weight of its heading against chance), and this far off.
+    pub const AHEAD: f32 = 0.9;
+    pub const REACH: (f32, f32) = (0.35, 0.9);
+    /// It has it when it is this near.
+    pub const CAUGHT: f32 = 0.12;
+    /// It rides up and down with the water, a few millimetres: size (m) and pace (rad/s) of the waves along the
+    /// tank, a second one on top of that, up and down, and across, which is this far ahead (rad).
+    pub const RIDE_X: (f32, f32) = (0.0030, 0.61);
+    pub const RIDE_X2: (f32, f32) = (0.0015, 1.7);
+    pub const RIDE_Y: (f32, f32) = (0.0035, 0.47);
+    pub const RIDE_Z: (f32, f32) = (0.0025, 0.53);
+    pub const RIDE_Z_AHEAD: f32 = 1.0;
+    /// So many fishes ride apart from each other, by this much time (s).
+    pub const APART: u32 = 7;
+    pub const APART_S: f32 = 40.0;
+    /// How fast it swims at most to hold its place (body lengths per second).
+    pub const HOLD: f32 = 0.9;
+}
+
+/// Swimming. Lengths without a unit are in body lengths.
+mod swim {
+    /// It slows down before the end of its way: speed for each metre left (1/s).
+    pub const BRAKES: f32 = 2.5;
+    /// How soon it reaches its speed (1/s), in a hurry or not.
+    pub const QUICK: f32 = 14.0;
+    pub const CALM: f32 = 3.5;
+    /// It may come closer to things than its way was planned by this share of the room, or the two would work
+    /// against each other.
+    pub const SLACK: f32 = 0.7;
+    /// One that is slower than this (body lengths per second) for this long (s) looks for another way.
+    pub const STUCK: f32 = 0.15;
+    pub const STUCK_S: f32 = 1.5;
+    /// Slower than the first (body lengths per second) it points into the current, and from this much faster on
+    /// the way it goes.
+    pub const DRIFTS: f32 = 0.35;
+    pub const GOES: f32 = 0.5;
+    /// How fast it turns in a hurry (rad/s).
+    pub const TURN: f32 = 11.0;
+    /// Fishes make way for each other when their middles are nearer than this share of both lengths, with this
+    /// push (body lengths per second, each second).
+    pub const NEAR: f32 = 0.45;
+    pub const PUSH: f32 = 4.0;
+    /// Pushed off things that it comes too close to: for each metre that is missing (1/s), and at most (m/s).
+    pub const OFF: f32 = 6.0;
+    pub const OFF_M_S: f32 = 0.1;
+    /// Shortest step that speeds are worked out from (s).
+    pub const LEAST_S: f32 = 1e-4;
+}
+
+/// Picking at rock and glass. Lengths are in body lengths.
+mod pick {
+    /// Random patches looked at. None that faces up or down more than this (y of its normal).
+    pub const LOOKS: usize = 80;
+    pub const STEEP: f32 = 0.85;
+    /// Where the middle of the fish is while it picks: half of it without the tail, and a gap.
+    pub const STAND: f32 = 0.40 + 0.03;
+    /// Chance makes a patch seem up to this much farther off (m).
+    pub const CHANCE_M: f32 = 0.25;
+    /// Room where it stands, relative to what it keeps on its way, and at its snout: how far off the patch, and
+    /// how much.
+    pub const ROOM: f32 = 0.8;
+    pub const SNOUT: f32 = 0.15;
+    pub const SNOUT_ROOM: f32 = 0.08;
+    /// Bites at a place: at least so many, and what chance adds.
+    pub const BITES: f32 = 2.0;
+    pub const BITES_RANGE: f32 = 5.0;
+    pub const BITES_PER_S: f32 = 1.8;
+    /// Corners of its way are passed at this distance, and its end reached at this.
+    pub const CORNER: f32 = 0.25;
+    pub const THERE: f32 = 0.10;
+    /// It turns to the patch this much faster than it usually does, and picks when it faces it (cosine).
+    pub const TURN: f32 = 1.2;
+    pub const FACES: f32 = 0.97;
+    /// With each bite: how far the mouth opens, how far the fish goes forward, and moves along at most.
+    pub const GAPE: f32 = 0.9;
+    pub const DIP: f32 = 0.035;
+    pub const ALONG: f32 = 0.05;
+    pub const PACE: f32 = 9.0;
+    /// Then it backs off, at this speed (body lengths per second) and this far, and is soon off again (s).
+    pub const BACK: f32 = 0.5;
+    pub const BACK_OFF: f32 = 0.25;
+    pub const STAY_S: (f32, f32) = (0.0, 0.6);
+}
+
+/// Into the hole, and lying there. Distances (m) are those of a firefish; they grow with fishes longer than
+/// `LENGTH_M`.
+mod go_in {
+    pub const LENGTH_M: f32 = 0.06;
+    /// It is on its way in when it is this near to the middle line, and no further out than the mouth and this.
+    pub const ASIDE_M: f32 = 0.012;
+    pub const OUTSIDE_M: f32 = 0.008;
+    /// It is at the mouth.
+    pub const AT_MOUTH_M: f32 = 0.006;
+    /// A corner of its way is passed, in a fright and calmly. In a fright it is too fast to stop at the mouth: at
+    /// this distance it goes straight on in.
+    pub const CORNER_FRIGHT_M: f32 = 0.02;
+    pub const CORNER_M: f32 = 0.012;
+    pub const STRAIGHT_ON_M: f32 = 0.014;
+    /// How fast it turns, in a fright and calmly (rad/s).
+    pub const TURN_FRIGHT: f32 = 16.0;
+    pub const TURN: f32 = 2.6;
+    /// Speed in a fright, relative to `DART`.
+    pub const SLOWER: f32 = 0.7;
+    /// Calmly, it backs in once it has turned round: how well it faces out (cosine) when it starts, and how much
+    /// better when it is at full speed.
+    pub const FACES: f32 = 0.80;
+    pub const FACES_MORE: f32 = 0.15;
+    /// It aims at a point on the middle line this much deeper (m), but less deep for each metre it is off the line,
+    /// or a larger fish hangs on the edge.
+    pub const DEEPER_M: f32 = 0.012;
+    pub const OFF_LINE: f32 = 3.0;
+    /// It slows down before the end: speed for each metre left (1/s), and how soon it has its speed (1/s).
+    pub const BRAKES: f32 = 6.0;
+    pub const PACE: f32 = 10.0;
+    /// The rock may be this near, relative to `HOLE_ROOM_M`.
+    pub const ROOM: f32 = 0.6;
+    /// It is in (m), and stays in for this long (s).
+    pub const IN_M: f32 = 0.004;
+    pub const HIDE_S: (f32, f32) = (6.0, 20.0);
+    /// Inside it turns round (rad/s), and comes to rest at this pace (1/s).
+    pub const TURN_INSIDE: f32 = 5.0;
+    pub const REST: f32 = 4.0;
+    /// Its breath moves it: how far (m) and how fast (rad/s).
+    pub const BREATH_M: f32 = 0.0006;
+    pub const BREATH: f32 = 1.3;
+    /// How long after dawn it comes out (s), and how well it has to face out first (cosine).
+    pub const DAWN_S: f32 = 3.0;
+    pub const LOOKS_OUT: f32 = 0.95;
+}
+
+/// Visits to a cleaner shrimp.
+mod cleaner {
+    /// It looks again after this long if it finds none that is free (s).
+    pub const AGAIN_S: f32 = 20.0;
+    /// Where it stops: at one of these distances (m), and further off by this share of what it is longer than
+    /// `LENGTH_M`.
+    pub const OFF_M: [f32; 3] = [0.055, 0.07, 0.09];
+    pub const FURTHER: f32 = 0.4;
+    pub const LENGTH_M: f32 = 0.07;
+    /// Before the ground the shrimp stands on (cosine), and seen from this high over it (m), with nothing nearer to
+    /// the line of sight than the next (m).
+    pub const BEFORE: f32 = 0.25;
+    pub const EYE_M: f32 = 0.016;
+    pub const SIGHT_M: f32 = 0.006;
+    /// Room there (m).
+    pub const ROOM_M: f32 = 0.028;
+    /// Places at the front are better, and those farther off worse by this much of the distance.
+    pub const FAR: f32 = 0.5;
+    /// It gives up when the shrimp has not come after this long (s).
+    pub const PATIENCE_S: f32 = 30.0;
+    /// Then it stays where it is for a moment (s), and comes back after this long: once cleaned, and if not (s).
+    pub const STAY_S: f32 = 0.5;
+    pub const SERVED_S: (f32, f32) = (240.0, 600.0);
+    pub const NOT_SERVED_S: (f32, f32) = (40.0, 120.0);
+    /// Flicks of its pennant when it leaves.
+    pub const SHAKES: u32 = 2;
+    /// Corners of its way are passed at this distance, and its end reached at this (m).
+    pub const CORNER_M: f32 = 0.012;
+    pub const THERE_M: f32 = 0.005;
+    /// It holds its side to the shrimp, snout up this much (y), and turns this fast (rad/s).
+    pub const SNOUT_UP: f32 = 0.30;
+    pub const TURN: f32 = 1.8;
+    /// Its breath moves it: how far (m) and how fast (rad/s); and how soon it comes to rest (1/s).
+    pub const BREATH_M: f32 = 0.0012;
+    pub const BREATH: f32 = 0.7;
+    pub const REST: f32 = 2.0;
+}
+
 impl Motion {
     /// The shrimp that it holds still for now.
     pub(crate) fn asks(&self) -> Option<u32> {
@@ -931,7 +523,7 @@ impl Motion {
         }
         self.clock += dt;
         self.flick_pennant(sea, dt);
-        self.gape = (self.gape - 5.0 * dt).max(0.0);
+        self.gape = (self.gape - pose::SHUTS * dt).max(0.0);
         let near = |t: &(V3, f32)| dist(t.0, *me.pos) < t.1 + FRIGHT_M;
         if me.habit.shy && sea.threats.iter().any(near) {
             self.startle();
@@ -940,7 +532,7 @@ impl Motion {
             Act::Hover => self.hover(me, sea, dt),
             Act::Snap => {
                 let to = self.way.last().copied().unwrap_or(self.place);
-                if self.swim_to(me, sea, to, SNAP, dt) < 0.12 * me.length_m {
+                if self.swim_to(me, sea, to, SNAP, dt) < hover::CAUGHT * me.length_m {
                     self.gape = 1.0;
                     self.act = Act::Hover;
                     self.way.clear();
@@ -953,34 +545,37 @@ impl Motion {
         }
         let spread = match self.act {
             Act::Hover | Act::Visit => 1.0,
-            Act::Pick => 0.8,
-            Act::Snap => 0.7,
-            Act::Retire => 0.6,
+            Act::Pick => pose::PICKING,
+            Act::Snap => pose::SNAPPING,
+            Act::Retire => pose::RETIRING,
             Act::Flee => 0.0,
-            Act::InHole => 0.12,
+            Act::InHole => pose::LYING,
         };
-        self.fins += (spread - self.fins) * (1.0 - (-8.0 * dt).exp());
-        // A posing fish leans a little
-        let lean = if self.asks().is_some() { 0.22 } else { 0.0 };
-        self.lean += (lean - self.lean) * (1.0 - (-2.0 * dt).exp());
+        self.fins += (spread - self.fins) * closing(pose::FINS_PACE, dt);
+        let lean = if self.asks().is_some() {
+            pose::LEAN
+        } else {
+            0.0
+        };
+        self.lean += (lean - self.lean) * closing(pose::LEAN_PACE, dt);
     }
 
     fn begin(&mut self, me: &mut Swimmer, sea: &Sea) {
         self.started = true;
-        self.dice = Dice(hash_u32(me.id ^ 0x71c9_a3b5) ^ (me.pos[0] * 1e6) as u32);
-        self.snap_s = self.dice.between(1.0, 4.0);
-        self.flick_s = self.dice.between(1.0, 4.0);
-        self.clean_s = self.dice.between(20.0, 90.0);
+        self.dice = Dice(hash_u32(me.id ^ first::SEED) ^ (me.pos[0] * 1e6) as u32);
+        self.snap_s = self.dice.within(first::SNAP_S);
+        self.flick_s = self.dice.within(first::FLICK_S);
+        self.clean_s = self.dice.within(first::CLEAN_S);
         self.fins = 1.0;
         self.place = *me.pos;
-        if dist(*me.pos, me.home.hole) < 0.01 || sea.light < DUSK {
+        if dist(*me.pos, me.home.hole) < first::AT_HOLE_M || sea.light < DUSK {
             self.act = Act::InHole;
-            self.hide_s = self.dice.between(1.0, 5.0);
-            if dist(*me.pos, me.home.hole) > 0.01 {
+            self.hide_s = self.dice.within(first::HIDE_S);
+            if dist(*me.pos, me.home.hole) > first::AT_HOLE_M {
                 self.act = Act::Retire;
             }
         }
-        self.stay_s = self.dice.between(5.0, 30.0);
+        self.stay_s = self.dice.within(first::STAY_S);
     }
 
     fn flick_pennant(&mut self, sea: &Sea, dt: f32) {
@@ -991,10 +586,10 @@ impl Motion {
         self.flicks += 1;
         if self.bout > 0 {
             self.bout -= 1;
-            self.flick_s = 0.33;
+            self.flick_s = pose::FLICK_S;
         } else {
-            self.bout = 1 + (self.dice.roll() * 3.0) as u32;
-            self.flick_s = self.dice.between(1.8, 7.0);
+            self.bout = 1 + (self.dice.roll() * pose::BOUT) as u32;
+            self.flick_s = self.dice.within(pose::BOUTS_S);
         }
     }
 
@@ -1006,10 +601,10 @@ impl Motion {
         }
         self.stay_s -= dt;
         self.snap_s -= dt;
-        self.clean_s -= dt * (0.3 + me.itch);
+        self.clean_s -= dt * (hover::ITCH + me.itch);
         if let Some(&next) = self.way.last() {
             let left = self.swim_to(me, sea, next, me.habit.cruise, dt);
-            if left < 0.25 * me.length_m && (self.way.len() > 1 || left < 0.004) {
+            if left < hover::CORNER * me.length_m && (self.way.len() > 1 || left < hover::THERE_M) {
                 self.way.pop();
             }
             return;
@@ -1018,13 +613,12 @@ impl Motion {
             return;
         }
         if self.stay_s <= 0.0 {
-            self.stay_s = self.dice.between(me.habit.stay_s.0, me.habit.stay_s.1);
+            self.stay_s = self.dice.within(me.habit.stay_s);
             if me.habit.picks > 0.0 && self.dice.roll() < me.habit.picks && self.find_pick(me, sea)
             {
                 return;
             }
-            let n = me.home.places.len();
-            let to = me.home.places[((self.dice.roll() * n as f32) as usize).min(n - 1)];
+            let to = me.home.places[self.dice.pick(me.home.places.len())];
             let wide = me.habit.room_m(me.length_m);
             if let Some(way) = sea.chart.way(sea.baked, *me.pos, to, wide) {
                 self.place = to;
@@ -1032,13 +626,13 @@ impl Motion {
             }
             return;
         }
-        if self.snap_s <= 0.0 && (me.habit.plankton || sea.food_g > 0.004) {
+        if self.snap_s <= 0.0 && (me.habit.plankton || sea.food_g > hover::FOOD_G) {
             // Something drifts by, upstream more often than not
-            let keen = 1.0 / (0.25 + (sea.food_g / 0.02).min(1.0));
-            self.snap_s = self.dice.between(1.0, 3.5) * keen;
+            let keen = 1.0 / (hover::KEEN + (sea.food_g / hover::PLENTY_G).min(1.0));
+            self.snap_s = self.dice.within(hover::SNAP_S) * keen;
             let aside: V3 = std::array::from_fn(|_| self.dice.between(-1.0, 1.0));
-            let dir = normalize(add(aside, *me.nose, 0.9));
-            let to = add(*me.pos, dir, self.dice.between(0.35, 0.9) * me.length_m);
+            let dir = normalize(add_scaled(aside, *me.nose, hover::AHEAD));
+            let to = add_scaled(*me.pos, dir, self.dice.within(hover::REACH) * me.length_m);
             if sea
                 .chart
                 .clear(sea.baked, *me.pos, to, me.habit.room_m(me.length_m))
@@ -1048,20 +642,20 @@ impl Motion {
                 return;
             }
         }
-        // It rides up and down with the water, a few millimetres
-        let t = self.clock + 40.0 * (me.id % 7) as f32;
+        let t = self.clock + hover::APART_S * (me.id % hover::APART) as f32;
+        let wave = |(size, pace): (f32, f32), ahead: f32| size * (pace * t + ahead).sin();
         let ride = [
-            0.0030 * (0.61 * t).sin() + 0.0015 * (1.7 * t).sin(),
-            0.0035 * (0.47 * t).sin(),
-            0.0025 * (0.53 * t + 1.0).sin(),
+            wave(hover::RIDE_X, 0.0) + wave(hover::RIDE_X2, 0.0),
+            wave(hover::RIDE_Y, 0.0),
+            wave(hover::RIDE_Z, hover::RIDE_Z_AHEAD),
         ];
         let ride = ride.map(|r| me.habit.bob * r);
         if me.habit.shelter != Shelter::Hole && dist(self.place, *me.pos) > me.length_m {
             // Pushed off, or it gave up on its way
             self.place = *me.pos;
         }
-        let to = add(self.place, ride, 1.0);
-        self.swim_to(me, sea, to, 0.9, dt);
+        let to = add_scaled(self.place, ride, 1.0);
+        self.swim_to(me, sea, to, hover::HOLD, dt);
     }
 
     /// Swim towards `to` at up to `lengths` body lengths per second, slowing down before it.
@@ -1072,33 +666,36 @@ impl Motion {
         let last = self.way.len() <= 1;
         let top = lengths * l;
         let pace = if last && self.act != Act::Flee {
-            top.min(2.5 * left)
+            top.min(swim::BRAKES * left)
         } else {
             top
         };
         let ahead = normalize(std::array::from_fn(|k| to[k] - me.pos[k]));
-        let quick = if lengths > 2.0 { 14.0 } else { 3.5 };
-        let ease = 1.0 - (-quick * dt).exp();
+        let quick = if lengths > HURRY {
+            swim::QUICK
+        } else {
+            swim::CALM
+        };
+        let ease = closing(quick, dt);
         for k in 0..3 {
             self.vel[k] += (pace * ahead[k] - self.vel[k]) * ease;
         }
         if me.habit.shelter != Shelter::Hole {
             self.make_way(me, sea, dt);
         }
-        // Closer than its way was planned, or the two would work against each other
         let slack = if me.habit.shelter == Shelter::Hole {
             1.0
         } else {
-            0.7
+            swim::SLACK
         };
         let was = *me.pos;
         self.move_by(me, sea, slack * me.habit.room_m(l), dt);
 
         // One that gets nowhere looks for another way
         if me.habit.shelter != Shelter::Hole && !self.way.is_empty() {
-            let got_on = dist(was, *me.pos) > 0.15 * l * dt;
+            let got_on = dist(was, *me.pos) > swim::STUCK * l * dt;
             self.stuck_s = if got_on { 0.0 } else { self.stuck_s + dt };
-            if self.stuck_s > 1.5 {
+            if self.stuck_s > swim::STUCK_S {
                 self.stuck_s = 0.0;
                 self.way.clear();
                 self.stay_s = 0.0;
@@ -1115,9 +712,13 @@ impl Motion {
             // Up and down it swims at a slant, not on its head
             going = slanted(going, *me.nose);
         }
-        let w = ((speed / l - 0.35) / 0.5).clamp(0.0, 1.0);
+        let w = ((speed / l - swim::DRIFTS) / swim::GOES).clamp(0.0, 1.0);
         let want = normalize(std::array::from_fn(|k| w * going[k] + (1.0 - w) * into[k]));
-        let most = if lengths > 2.0 { 11.0 } else { me.habit.turn } * dt;
+        let most = if lengths > HURRY {
+            swim::TURN
+        } else {
+            me.habit.turn
+        } * dt;
         if me.habit.shelter == Shelter::Hole {
             turn(me.nose, want, most);
         } else {
@@ -1129,11 +730,15 @@ impl Motion {
     /// Drift off from other fishes that come too close.
     fn make_way(&mut self, me: &Swimmer, sea: &Sea, dt: f32) {
         for (p, l) in sea.others {
-            let near = 0.45 * (l + me.length_m);
+            let near = swim::NEAR * (l + me.length_m);
             let gap = dist(*p, *me.pos);
             if gap < near {
                 let off = normalize(std::array::from_fn(|k| me.pos[k] - p[k]));
-                self.vel = add(self.vel, off, 4.0 * me.length_m * (1.0 - gap / near) * dt);
+                self.vel = add_scaled(
+                    self.vel,
+                    off,
+                    swim::PUSH * me.length_m * (1.0 - gap / near) * dt,
+                );
             }
         }
     }
@@ -1141,23 +746,25 @@ impl Motion {
     /// Choose a patch of rock or glass near by to pick at. Returns whether it found one.
     fn find_pick(&mut self, me: &Swimmer, sea: &Sea) -> bool {
         let p = &sea.baked.patches;
-        let wide = 0.8 * me.habit.room_m(me.length_m);
+        let wide = pick::ROOM * me.habit.room_m(me.length_m);
         let mut best: Option<(f32, V3, V3)> = None;
-        for _ in 0..80 {
-            let i = ((self.dice.roll() * p.len() as f32) as usize).min(p.len() - 1);
+        for _ in 0..pick::LOOKS {
+            let i = self.dice.pick(p.len());
             let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
             let grows = PatchMaterial::from_u8(p.material[i]) != PatchMaterial::SandTop;
-            // Not from right above or below
-            if !grows || n[1].abs() > 0.85 {
+            if !grows || n[1].abs() > pick::STEEP {
                 continue;
             }
             let at = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
-            let stand = add(at, n, (0.40 + 0.03) * me.length_m);
-            let far = dist(stand, *me.pos) + 0.25 * self.dice.roll();
+            let stand = add_scaled(at, n, pick::STAND * me.length_m);
+            let far = dist(stand, *me.pos) + pick::CHANCE_M * self.dice.roll();
             if best.is_some_and(|b| b.0 <= far)
                 || dist(stand, me.home.mouth) > me.habit.range_m
                 || sea.chart.room_at(sea.baked, stand) < wide
-                || sea.chart.room_at(sea.baked, add(at, n, 0.15 * me.length_m)) < 0.08 * me.length_m
+                || sea
+                    .chart
+                    .room_at(sea.baked, add_scaled(at, n, pick::SNOUT * me.length_m))
+                    < pick::SNOUT_ROOM * me.length_m
             {
                 continue;
             }
@@ -1173,14 +780,13 @@ impl Motion {
         self.way = way;
         self.place = stand;
         self.into = n.map(|x| -x);
-        self.bites = (2.0 + 5.0 * self.dice.roll()).floor();
+        self.bites = (pick::BITES + pick::BITES_RANGE * self.dice.roll()).floor();
         self.act = Act::Pick;
         true
     }
 
     /// Swim up to the patch and pick at it, a bite or two a second.
     fn pick(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) {
-        const BITES_PER_S: f32 = 1.8;
         if sea.light < DUSK {
             self.act = Act::Retire;
             self.way.clear();
@@ -1188,50 +794,54 @@ impl Motion {
         }
         if let Some(&next) = self.way.last() {
             let left = self.swim_to(me, sea, next, me.habit.cruise, dt);
-            let near = if self.way.len() > 1 { 0.25 } else { 0.10 };
+            let near = if self.way.len() > 1 {
+                pick::CORNER
+            } else {
+                pick::THERE
+            };
             if left < near * me.length_m {
                 self.way.pop();
             }
             return;
         }
-        turn(me.nose, self.into, 1.2 * me.habit.turn * dt);
-        let ready = dot(*me.nose, self.into) > 0.97;
+        turn(me.nose, self.into, pick::TURN * me.habit.turn * dt);
+        let ready = dot(*me.nose, self.into) > pick::FACES;
         let mut dip = 0.0;
         if ready {
             let was = self.bites;
-            self.bites -= BITES_PER_S * dt;
-            dip = (std::f32::consts::PI * self.bites.rem_euclid(1.0)).sin();
-            self.gape = self.gape.max(0.9 * dip);
+            self.bites -= pick::BITES_PER_S * dt;
+            dip = (PI * self.bites.rem_euclid(1.0)).sin();
+            self.gape = self.gape.max(pick::GAPE * dip);
             if was.ceil() != self.bites.ceil() {
                 // Along a little with every bite
                 let aside = cross([0.0, 1.0, 0.0], self.into);
-                let step = self.dice.between(-0.05, 0.05) * me.length_m;
-                self.place = add(self.place, aside, step);
+                let step = self.dice.between(-pick::ALONG, pick::ALONG) * me.length_m;
+                self.place = add_scaled(self.place, aside, step);
             }
         }
-        let to = add(self.place, self.into, 0.035 * dip * me.length_m);
+        let to = add_scaled(self.place, self.into, pick::DIP * dip * me.length_m);
         let was = *me.pos;
-        let ease = 1.0 - (-9.0 * dt).exp();
+        let ease = closing(pick::PACE, dt);
         *me.pos = std::array::from_fn(|k| was[k] + (to[k] - was[k]) * ease);
-        self.vel = std::array::from_fn(|k| (me.pos[k] - was[k]) / dt.max(1e-4));
+        self.vel = std::array::from_fn(|k| (me.pos[k] - was[k]) / dt.max(swim::LEAST_S));
         if self.bites <= 0.0 {
             self.act = Act::Hover;
-            self.vel = me.nose.map(|x| -0.5 * me.length_m * x);
-            self.stay_s = self.dice.between(0.0, 0.6);
-            self.place = add(*me.pos, *me.nose, -0.25 * me.length_m);
+            self.vel = me.nose.map(|x| -pick::BACK * me.length_m * x);
+            self.stay_s = self.dice.within(pick::STAY_S);
+            self.place = add_scaled(*me.pos, *me.nose, -pick::BACK_OFF * me.length_m);
         }
     }
 
     /// Take the step, but not into anything.
     fn move_by(&mut self, me: &mut Swimmer, sea: &Sea, room: f32, dt: f32) {
-        let to = add(*me.pos, self.vel, dt);
+        let to = add_scaled(*me.pos, self.vel, dt);
         let have = sea.chart.room_at(sea.baked, to);
         *me.pos = to;
         if have < room {
             // Along the wall instead, and gently off it
             let off = sea.chart.away(sea.baked, to);
-            let push = ((room - have) * 6.0 * dt).min(0.1 * dt);
-            *me.pos = add(to, off, push + (-dot(self.vel, off)).max(0.0) * dt);
+            let push = ((room - have) * swim::OFF * dt).min(swim::OFF_M_S * dt);
+            *me.pos = add_scaled(to, off, push + (-dot(self.vel, off)).max(0.0) * dt);
         }
     }
 
@@ -1244,15 +854,16 @@ impl Motion {
             _ => home.out,
         };
         let depth = dot(std::array::from_fn(|k| me.pos[k] - home.hole[k]), up);
-        let aside = dist(*me.pos, add(home.hole, up, depth));
+        let aside = dist(*me.pos, add_scaled(home.hole, up, depth));
         let size = if me.habit.shelter == Shelter::Hole {
             1.0
         } else {
-            (me.length_m / 0.06).max(1.0)
+            (me.length_m / go_in::LENGTH_M).max(1.0)
         };
         let before = dist(*me.pos, home.mouth);
-        let inside = aside < 0.012 * size && depth < dist(home.mouth, home.hole) + 0.008;
-        if !inside && before > 0.006 {
+        let inside =
+            aside < go_in::ASIDE_M * size && depth < dist(home.mouth, home.hole) + go_in::OUTSIDE_M;
+        if !inside && before > go_in::AT_MOUTH_M {
             if self.way.is_empty() {
                 let wide = me.habit.room_m(me.length_m);
                 let way = sea.chart.way(sea.baked, *me.pos, home.mouth, wide);
@@ -1266,11 +877,16 @@ impl Motion {
                 if fleeing { DART } else { me.habit.cruise },
                 dt,
             );
-            if left < if fleeing { 0.02 } else { 0.012 } * size && self.way.len() > 1 {
+            let corner = if fleeing {
+                go_in::CORNER_FRIGHT_M
+            } else {
+                go_in::CORNER_M
+            };
+            if left < corner * size && self.way.len() > 1 {
                 self.way.pop();
             }
             // Too fast to stop at the mouth: straight on in
-            if !(fleeing && left < 0.014 * size && self.way.len() <= 1) {
+            if !(fleeing && left < go_in::STRAIGHT_ON_M * size && self.way.len() <= 1) {
                 return;
             }
         }
@@ -1282,48 +898,55 @@ impl Motion {
             home.out
         };
         let facing = dot(*me.nose, want);
-        turn(me.nose, want, if fleeing { 16.0 } else { 2.6 } * dt);
-        let pace = if fleeing {
-            DART * 0.7
+        let most = if fleeing {
+            go_in::TURN_FRIGHT
         } else {
-            BACK_IN * ((facing - 0.80) / 0.15).clamp(0.0, 1.0)
+            go_in::TURN
+        };
+        turn(me.nose, want, most * dt);
+        let pace = if fleeing {
+            DART * go_in::SLOWER
+        } else {
+            BACK_IN * ((facing - go_in::FACES) / go_in::FACES_MORE).clamp(0.0, 1.0)
         } * me.length_m;
         let left = dist(*me.pos, home.hole);
-        // Back to the middle of the way in first, or a larger fish hangs on its edge
         let aim = match me.habit.shelter {
             Shelter::Hole => home.hole,
-            _ => add(home.hole, up, (depth - 0.012 + 3.0 * aside).max(0.0)),
+            _ => add_scaled(
+                home.hole,
+                up,
+                (depth - go_in::DEEPER_M + go_in::OFF_LINE * aside).max(0.0),
+            ),
         };
         let ahead = normalize(std::array::from_fn(|k| aim[k] - me.pos[k]));
-        let v = pace.min(6.0 * left);
-        let ease = 1.0 - (-10.0 * dt).exp();
+        let v = pace.min(go_in::BRAKES * left);
+        let ease = closing(go_in::PACE, dt);
         for k in 0..3 {
             self.vel[k] += (v * ahead[k] - self.vel[k]) * ease;
         }
-        self.move_by(me, sea, 0.6 * HOLE_ROOM_M, dt);
-        if left < 0.004 {
+        self.move_by(me, sea, go_in::ROOM * HOLE_ROOM_M, dt);
+        if left < go_in::IN_M {
             self.act = Act::InHole;
-            self.hide_s = self.dice.between(6.0, 20.0);
+            self.hide_s = self.dice.within(go_in::HIDE_S);
         }
     }
 
     fn lie(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) {
         // Turned round, it looks out
-        turn(me.nose, me.home.out, 5.0 * dt);
-        let ease = 1.0 - (-4.0 * dt).exp();
-        let breath = 0.0006 * (1.3 * self.clock).sin();
-        let to = add(me.home.hole, me.home.out, breath);
+        turn(me.nose, me.home.out, go_in::TURN_INSIDE * dt);
+        let ease = closing(go_in::REST, dt);
+        let breath = go_in::BREATH_M * (go_in::BREATH * self.clock).sin();
+        let to = add_scaled(me.home.hole, me.home.out, breath);
         *me.pos = std::array::from_fn(|k| me.pos[k] + (to[k] - me.pos[k]) * ease);
         self.vel = [0.0; 3];
         if sea.light < DUSK {
-            self.hide_s = self.hide_s.max(3.0);
+            self.hide_s = self.hide_s.max(go_in::DAWN_S);
             return;
         }
         self.hide_s -= dt;
-        if self.hide_s <= 0.0 && dot(*me.nose, me.home.out) > 0.95 {
+        if self.hide_s <= 0.0 && dot(*me.nose, me.home.out) > go_in::LOOKS_OUT {
             self.act = Act::Hover;
-            let n = me.home.places.len();
-            self.place = me.home.places[((self.dice.roll() * n as f32) as usize).min(n - 1)];
+            self.place = me.home.places[self.dice.pick(me.home.places.len())];
             self.way = sea
                 .chart
                 .way(
@@ -1334,34 +957,33 @@ impl Motion {
                 )
                 .unwrap_or_else(|| vec![self.place]);
             self.way.push(me.home.mouth);
-            self.stay_s = self.dice.between(me.habit.stay_s.0, me.habit.stay_s.1);
+            self.stay_s = self.dice.within(me.habit.stay_s);
         }
     }
 
     fn find_cleaner(&mut self, me: &Swimmer, sea: &Sea) -> bool {
-        self.clean_s = 20.0;
+        self.clean_s = cleaner::AGAIN_S;
         let mut free: Vec<&Station> = sea.cleaners.iter().collect();
         free.retain(|c| c.free && !sea.taken.contains(&c.id));
-        // A larger fish stops further off
         let wide = me.habit.room_m(me.length_m);
-        let more = (0.4 * (me.length_m - 0.07)).max(0.0);
+        let more = (cleaner::FURTHER * (me.length_m - cleaner::LENGTH_M)).max(0.0);
         free.sort_by(|a, b| dist(a.pos, *me.pos).total_cmp(&dist(b.pos, *me.pos)));
         for c in free {
             // A place a few centimetres off, in the open, in plain sight of it, where it can come
             let spot = all_ways()
-                .filter(|w| dot(*w, c.normal) > 0.25)
-                .flat_map(|w| [0.055, 0.07, 0.09].map(|r| add(c.pos, w, r + more)))
+                .filter(|w| dot(*w, c.normal) > cleaner::BEFORE)
+                .flat_map(|w| cleaner::OFF_M.map(|r| add_scaled(c.pos, w, r + more)))
                 .filter(|p| {
-                    let from = add(c.pos, c.normal, 0.016);
-                    sea.chart.room_at(sea.baked, *p) > 0.028_f32.max(wide)
-                        && sea.chart.clear(sea.baked, from, *p, 0.006)
+                    let from = add_scaled(c.pos, c.normal, cleaner::EYE_M);
+                    sea.chart.room_at(sea.baked, *p) > cleaner::ROOM_M.max(wide)
+                        && sea.chart.clear(sea.baked, from, *p, cleaner::SIGHT_M)
                         && sea
                             .water
                             .course(c.pos, c.normal, *p, towards(*p, c.pos))
                             .is_some()
                 })
                 .max_by(|a, b| {
-                    let like = |p: V3| p[2] - 0.5 * dist(p, c.pos);
+                    let like = |p: V3| p[2] - cleaner::FAR * dist(p, c.pos);
                     like(*a).total_cmp(&like(*b))
                 });
             let way = spot.and_then(|p| Some((p, sea.chart.way(sea.baked, *me.pos, p, wide)?)));
@@ -1385,27 +1007,29 @@ impl Motion {
         let done = match host {
             None => true,
             // It has left again, or never came
-            Some(_) => (self.served && !on_me) || (!self.served && self.waited > 30.0),
+            Some(_) => {
+                (self.served && !on_me) || (!self.served && self.waited > cleaner::PATIENCE_S)
+            }
         };
         if done || sea.light < DUSK {
             self.act = Act::Hover;
             self.host = None;
             self.way.clear();
-            self.stay_s = 0.5;
+            self.stay_s = cleaner::STAY_S;
             let again = if self.served {
-                (240.0, 600.0)
+                cleaner::SERVED_S
             } else {
-                (40.0, 120.0)
+                cleaner::NOT_SERVED_S
             };
-            self.clean_s = self.dice.between(again.0, again.1);
+            self.clean_s = self.dice.within(again);
             // Shakes itself, and off
-            self.bout = 2;
+            self.bout = cleaner::SHAKES;
             self.flick_s = 0.0;
             return;
         }
         if let Some(&next) = self.way.last() {
             let left = self.swim_to(me, sea, next, me.habit.cruise, dt);
-            if left < 0.012 && (self.way.len() > 1 || left < 0.005) {
+            if left < cleaner::CORNER_M && (self.way.len() > 1 || left < cleaner::THERE_M) {
                 self.way.pop();
             }
             return;
@@ -1419,16 +1043,20 @@ impl Motion {
             across = across.map(|x| -x);
         }
         if !on_me {
-            let want = normalize(add(across, [0.0, 0.30, 0.0], 1.0));
-            turn(me.nose, want, 1.8 * dt);
+            let want = normalize(add_scaled(across, [0.0, cleaner::SNOUT_UP, 0.0], 1.0));
+            turn(me.nose, want, cleaner::TURN * dt);
         }
-        self.gape = self.gape.max(0.35);
-        let ride = [0.0, 0.0012 * (0.7 * self.clock).sin(), 0.0];
-        let ease = 1.0 - (-2.0 * dt).exp();
-        let place = add(self.place, ride, 1.0);
+        self.gape = self.gape.max(pose::AJAR);
+        let ride = [
+            0.0,
+            cleaner::BREATH_M * (cleaner::BREATH * self.clock).sin(),
+            0.0,
+        ];
+        let ease = closing(cleaner::REST, dt);
+        let place = add_scaled(self.place, ride, 1.0);
         let was = *me.pos;
         *me.pos = std::array::from_fn(|k| was[k] + (place[k] - was[k]) * ease);
-        self.vel = std::array::from_fn(|k| (me.pos[k] - was[k]) / dt.max(1e-4));
+        self.vel = std::array::from_fn(|k| (me.pos[k] - was[k]) / dt.max(swim::LEAST_S));
     }
 }
 
@@ -1436,12 +1064,28 @@ fn towards(from: V3, to: V3) -> V3 {
     normalize(std::array::from_fn(|k| to[k] - from[k]))
 }
 
+/// A hovering fish points straight into a current of this speed (m/s), and keeps its heading in still water.
+const FEELS_M_S: f32 = 0.015;
+/// Steepest slant of a fish on its way: the sine of 30 degrees.
+const STEEPEST: f32 = 0.5;
+/// With less than this of its way level, it goes by its heading.
+const LEVEL: f32 = 0.3;
+/// A turn slows down towards its end: over about a third of what is left to turn, but not less than this (rad),
+/// and it still covers this share of it.
+const TURN_ENDS: f32 = 3.0;
+const TURN_ENDS_RAD: f32 = 0.15;
+const TURN_LEAST: f32 = 0.02;
+
+/// How much of `left` (rad) a turn of `most` covers, before it slows down.
+fn turn_share(left: f32, most: f32) -> f32 {
+    1.0 - (-most * TURN_ENDS / left.max(TURN_ENDS_RAD)).exp()
+}
+
 /// Which way a hovering fish points: into the current, its snout `up`.
 fn into_current(flow: &FlowFieldCache, p: V3, nose: V3, up: f32) -> V3 {
     let v = current(flow, p);
     let speed = v[0].hypot(v[2]);
-    // In still water it stays as it is
-    let w = (speed / 0.015).min(1.0);
+    let w = (speed / FEELS_M_S).min(1.0);
     let level = normalize([nose[0], 0.0, nose[2]]);
     let against = [-v[0] / speed.max(1e-5), 0.0, -v[2] / speed.max(1e-5)];
     let dir = normalize(std::array::from_fn(|k| {
@@ -1453,21 +1097,20 @@ fn into_current(flow: &FlowFieldCache, p: V3, nose: V3, up: f32) -> V3 {
 /// `v` at a slant of 30 degrees at most; one that points straight up or down gets the heading of `to`.
 fn slanted(v: V3, to: V3) -> V3 {
     let far = |v: V3| v[0].hypot(v[2]);
-    let slant = v[1].clamp(-0.5, 0.5);
-    let level = if far(v) > 0.3 { v } else { to };
+    let slant = v[1].clamp(-STEEPEST, STEEPEST);
+    let level = if far(v) > LEVEL { v } else { to };
     let k = (1.0 - slant * slant).sqrt() / far(level).max(1e-3);
     normalize([k * level[0], slant, k * level[2]])
 }
 
 /// Like [`turn`], but round sideways and never over its head.
 fn turn_level(nose: &mut V3, want: V3, most: f32) {
-    use std::f32::consts::{PI, TAU};
+    use std::f32::consts::TAU;
     let yaw = nose[0].atan2(nose[2]);
     let left = (want[0].atan2(want[2]) - yaw + PI).rem_euclid(TAU) - PI;
-    // The last of it slowly
-    let ease = 1.0 - (-most * 3.0 / left.abs().max(0.15)).exp();
+    let ease = turn_share(left.abs(), most);
     let yaw = yaw + left.signum() * most.min(left.abs() * ease);
-    let slant = nose[1] + (want[1] - nose[1]).clamp(-most, most) * ease.max(0.02);
+    let slant = nose[1] + (want[1] - nose[1]).clamp(-most, most) * ease.max(TURN_LEAST);
     let level = (1.0 - slant * slant).max(0.0).sqrt();
     *nose = [level * yaw.sin(), slant, level * yaw.cos()];
 }
@@ -1488,8 +1131,7 @@ fn turn(nose: &mut V3, want: V3, most: f32) {
         }
     }
     let aside = normalize(aside);
-    // The last of it slowly
-    let a = most.min(angle * (1.0 - (-most * 3.0 / angle.max(0.15)).exp()).max(0.02));
+    let a = most.min(angle * turn_share(angle, most).max(TURN_LEAST));
     *nose = normalize(std::array::from_fn(|k| {
         nose[k] * a.cos() + aside[k] * a.sin()
     }));

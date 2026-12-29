@@ -413,7 +413,9 @@ impl ReefWorld {
         };
         let p = &self.baked.patches;
         let mut spots: Vec<usize> = (0..p.len()).filter(|&i| rock[i] == Some(k)).collect();
-        let worth = |i: usize| p.pos_y[i] + 0.03 * p.norm_y[i];
+        /// Level ground counts as much as this much height (m).
+        const LEVEL_M: f32 = 0.03;
+        let worth = |i: usize| p.pos_y[i] + LEVEL_M * p.norm_y[i];
         spots.sort_by(|&a, &b| worth(b).total_cmp(&worth(a)));
         let fits = |&i: &usize| {
             self.spot_for(rider.kind, i, None)

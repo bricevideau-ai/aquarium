@@ -14,6 +14,8 @@ pub mod cucumber;
 pub mod current;
 pub mod ecology;
 pub mod fish;
+mod fish_chart;
+mod fish_home;
 pub mod fish_swim;
 pub mod flow;
 mod hair_algae;

@@ -11,17 +11,45 @@
 
 use reef_procgen::BakedAquascape;
 
-use crate::vec3::{cross, dist, normalize, tangent};
-
-type V3 = [f32; 3];
+use crate::vec3::{closing, cross, dist, normalize, tangent, V3};
 
 /// Swimming speed (body lengths per second; the shrimp above did 2.2) and how soon it is reached.
 const LENGTHS_S: f32 = 1.7;
 const PICK_UP: f32 = 5.0;
 /// Room (m) it keeps to rock, sand and glass on the way.
 const ROOM_M: f32 = 0.014;
-/// It comes down over this distance (m).
+/// It comes down over this distance (m), and slows down over the last `SLOWS_M`, to this share of its speed.
 const LANDING_M: f32 = 0.04;
+const SLOWS_M: f32 = 0.03;
+const LANDS: f32 = 0.3;
+/// How fast it tilts (1/s) and turns (rad/s), and how much less it turns as it lands. Its nose follows this share
+/// of the slope of its way.
+const TILT: f32 = 6.0;
+const TURN: f32 = 5.0;
+const TURN_LESS: f32 = 0.7;
+const PITCH: f32 = 0.5;
+/// The water counts as this much shallower (m).
+const SURFACE_M: f32 = 0.015;
+/// It keeps this far from corals, which count as this high (m). One that stands among them may leave them, but not
+/// go deeper in: nearer than this share of the distance it starts or lands at.
+const CORAL_M: f32 = 0.025;
+const CORAL_HIGH_M: f32 = 0.12;
+const CORAL_KEEP: f32 = 0.95;
+/// Its way is an arch, away from the ground it leaves and lands on and a little up. How high arches are, for each
+/// metre between their ends, the lowest first, and at least (m).
+const ARCHES: [f32; 4] = [0.35, 0.6, 0.9, 1.3];
+const LEAST_ARCH_M: f32 = 0.015;
+const UPWARD: f32 = 0.35;
+/// Near its ends the room may be less: this share of the distance to them.
+const NEAR_ENDS: f32 = 0.6;
+/// Pieces that a way is divided into to look at it and to measure it.
+const PIECES: usize = 32;
+/// Where the middle points of a straight way are.
+const THIRDS: [f32; 2] = [0.33, 0.67];
+/// Where its way hardly gets on, it counts as this steep, relative to its length.
+const LEAST_SLOPE: f32 = 0.2;
+/// It has landed when this much of its way is behind it.
+const THERE: f32 = 0.999;
 /// Furthest swim (m).
 pub(crate) const FAR_M: f32 = 0.35;
 
@@ -29,6 +57,19 @@ pub(crate) const FAR_M: f32 = 0.35;
 const FLICK_M: f32 = 0.12;
 const FLICK_S: f32 = 0.10;
 const GLIDE_S: f32 = 0.35;
+mod flick {
+    /// Where it goes: away from what frightened it, backwards, and up.
+    pub const AWAY: f32 = 0.5;
+    pub const BACKWARDS: f32 = 0.7;
+    pub const UP: f32 = 0.7;
+    /// Points on the way at which it looks for room; near the start less is enough: this share of the distance.
+    pub const LOOKS: usize = 24;
+    pub const NEAR_START: f32 = 0.5;
+    /// The tail is folded after this time, starts to open at the next, and takes this long to open (s).
+    pub const FOLDS_S: f32 = 0.035;
+    pub const OPENS_S: f32 = 0.06;
+    pub const OPENING_S: f32 = 0.16;
+}
 
 /// On the way through the water.
 #[derive(Clone, Debug)]
@@ -62,14 +103,16 @@ impl Water<'_> {
             .min(q[2])
             .min(tank.depth_z - q[2]);
         let sand = q[1] - field.sand_height(q[0], q[2]);
-        let surface = tank.water_surface_y - 0.015 - q[1];
+        let surface = tank.water_surface_y - SURFACE_M - q[1];
         let open = field.eval_rock_sdf(q).min(sand).min(surface).min(walls);
         let among = self.corals.iter().any(|c| {
             let up = q[1] - c[1];
             let aside = |p: V3| (p[0] - c[0]).hypot(p[2] - c[2]);
             // One that stands among corals may leave them, but not go deeper in
-            let keep = ends.iter().fold(0.025_f32, |m, e| m.min(0.95 * aside(*e)));
-            (0.0..0.12).contains(&up) && aside(q) < keep
+            let keep = ends
+                .iter()
+                .fold(CORAL_M, |m, e| m.min(CORAL_KEEP * aside(*e)));
+            (0.0..CORAL_HIGH_M).contains(&up) && aside(q) < keep
         });
         if among {
             0.0
@@ -84,10 +127,9 @@ impl Water<'_> {
         if gap > FAR_M {
             return None;
         }
-        [0.35, 0.6, 0.9, 1.3].into_iter().find_map(|arch| {
-            let h = 0.015 + arch * gap;
-            // Away from the rock, and a little up
-            let lift = |n: V3| normalize([n[0], n[1] + 0.35, n[2]]);
+        ARCHES.into_iter().find_map(|arch| {
+            let h = LEAST_ARCH_M + arch * gap;
+            let lift = |n: V3| normalize([n[0], n[1] + UPWARD, n[2]]);
             let (a, b) = (lift(off), lift(landing));
             let swim = Swim::new(
                 [
@@ -98,9 +140,12 @@ impl Water<'_> {
                 ],
                 landing,
             );
-            let clear = (1..32).all(|i| {
-                let q = swim.at(i as f32 / 32.0);
-                self.room(q, [from, to]) > ROOM_M.min(0.6 * dist(q, from)).min(0.6 * dist(q, to))
+            let clear = (1..PIECES).all(|i| {
+                let q = swim.at(i as f32 / PIECES as f32);
+                self.room(q, [from, to])
+                    > ROOM_M
+                        .min(NEAR_ENDS * dist(q, from))
+                        .min(NEAR_ENDS * dist(q, to))
             });
             clear.then_some(swim)
         })
@@ -110,13 +155,13 @@ impl Water<'_> {
     pub(crate) fn flick(&self, from: V3, up: V3, heading: V3, fright: V3, home: V3) -> Swim {
         let away = tangent(up, std::array::from_fn(|k| from[k] - fright[k]));
         let way = normalize(std::array::from_fn(|k| {
-            0.5 * away[k] - 0.7 * heading[k] + 0.7 * up[k]
+            flick::AWAY * away[k] - flick::BACKWARDS * heading[k] + flick::UP * up[k]
         }));
         let mut reach = 0.0;
-        for i in 1..=24 {
-            let r = FLICK_M * i as f32 / 24.0;
+        for i in 1..=flick::LOOKS {
+            let r = FLICK_M * i as f32 / flick::LOOKS as f32;
             let q = std::array::from_fn(|k| from[k] + r * way[k]);
-            if self.room(q, [from, home]) < ROOM_M.min(0.5 * r) {
+            if self.room(q, [from, home]) < ROOM_M.min(flick::NEAR_START * r) {
                 break;
             }
             reach = r;
@@ -129,6 +174,8 @@ impl Water<'_> {
 
 impl Swim {
     fn new(course: [V3; 4], landing: V3) -> Self {
+        // Never no length at all
+        const LEAST_M: f32 = 1e-4;
         let mut swim = Self {
             course,
             u: 0.0,
@@ -138,17 +185,22 @@ impl Swim {
             flick: None,
             from: course[0],
         };
-        swim.length_m = (0..32)
-            .map(|i| dist(swim.at(i as f32 / 32.0), swim.at((i + 1) as f32 / 32.0)))
+        swim.length_m = (0..PIECES)
+            .map(|i| {
+                dist(
+                    swim.at(i as f32 / PIECES as f32),
+                    swim.at((i + 1) as f32 / PIECES as f32),
+                )
+            })
             .sum::<f32>()
-            .max(1e-4);
+            .max(LEAST_M);
         swim
     }
 
     /// The straight way down, when nothing better is open.
     pub(crate) fn straight(from: V3, to: V3, landing: V3) -> Self {
         let part = |t: f32| std::array::from_fn(|k| from[k] + t * (to[k] - from[k]));
-        Self::new([from, part(0.33), part(0.67), to], landing)
+        Self::new([from, part(THIRDS[0]), part(THIRDS[1]), to], landing)
     }
 
     fn at(&self, u: f32) -> V3 {
@@ -171,13 +223,13 @@ impl Swim {
         self.flick.is_some()
     }
 
-    /// How far the tail is folded under the body, 0..1: shut in 35 ms, then open again.
+    /// How far the tail is folded under the body, 0..1: shut soon after it starts, then open again.
     pub fn fold(&self) -> f32 {
         let Some((_, _, t)) = self.flick else {
             return 0.0;
         };
-        let open = ((t - 0.06) / 0.16).clamp(0.0, 1.0);
-        (t / 0.035).min(1.0) * (1.0 - open * open * (3.0 - 2.0 * open))
+        let open = ((t - flick::OPENS_S) / flick::OPENING_S).clamp(0.0, 1.0);
+        (t / flick::FOLDS_S).min(1.0) * (1.0 - open * open * (3.0 - 2.0 * open))
     }
 
     /// Move on by `dt` seconds. Returns whether it is still in the water; for one whose flick is
@@ -197,22 +249,27 @@ impl Swim {
             return *t < GLIDE_S;
         }
         let left = (1.0 - self.u) * self.length_m;
-        let want = LENGTHS_S * length_m * (0.3 + left / 0.03).min(1.0);
-        self.speed += (want - self.speed) * (1.0 - (-PICK_UP * dt).exp());
+        let want = LENGTHS_S * length_m * (LANDS + left / SLOWS_M).min(1.0);
+        self.speed += (want - self.speed) * closing(PICK_UP, dt);
         let slope = self.slope(self.u);
-        let steep = dist(slope, [0.0; 3]).max(0.2 * self.length_m);
+        let steep = dist(slope, [0.0; 3]).max(LEAST_SLOPE * self.length_m);
         self.u = (self.u + self.speed * dt / steep).min(1.0);
         *pos = self.at(self.u);
 
         // Level in the water, nose a little up or down the slope; square to the ground at the end
         let level = tangent([0.0, 1.0, 0.0], slope);
         let pitch = normalize(std::array::from_fn(|k| {
-            level[k] + if k == 1 { 0.5 * slope[1] / steep } else { 0.0 }
+            level[k]
+                + if k == 1 {
+                    PITCH * slope[1] / steep
+                } else {
+                    0.0
+                }
         }));
         let right = cross([0.0, 1.0, 0.0], pitch);
         let level_up = normalize(cross(pitch, right));
         let near = (1.0 - left / LANDING_M).clamp(0.0, 1.0);
-        let ease = 1.0 - (-6.0 * dt).exp();
+        let ease = closing(TILT, dt);
         *up = normalize(std::array::from_fn(|k| {
             let to = level_up[k] + near * (self.landing[k] - level_up[k]);
             up[k] + ease * (to - up[k])
@@ -222,11 +279,11 @@ impl Swim {
         let ahead = tangent(*up, pitch);
         let cos: f32 = (0..3).map(|k| ahead[k] * heading[k]).sum();
         let sin: f32 = (0..3).map(|k| ahead[k] * side[k]).sum();
-        let turn = sin.atan2(cos).clamp(-5.0 * dt, 5.0 * dt) * (1.0 - 0.7 * near);
+        let turn = sin.atan2(cos).clamp(-TURN * dt, TURN * dt) * (1.0 - TURN_LESS * near);
         *heading = tangent(
             *up,
             std::array::from_fn(|k| heading[k] * turn.cos() + side[k] * turn.sin()),
         );
-        self.u < 0.999
+        self.u < THERE
     }
 }

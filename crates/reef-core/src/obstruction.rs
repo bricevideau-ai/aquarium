@@ -551,6 +551,9 @@ impl SavedUpkeep {
     }
 }
 
+/// The water in front of a patch is looked up this far off it (m).
+const IN_FRONT_M: f32 = 0.01;
+
 /// The water cell of every patch: the one in front of it, or where sand has moved the first above that
 /// it has not filled.
 pub(crate) fn water_cells(
@@ -562,9 +565,9 @@ pub(crate) fn water_cells(
     (0..p.len())
         .map(|i| {
             let (x, y, z) = d.world_to_clamped_cell([
-                p.pos_x[i] + 0.01 * p.norm_x[i],
-                p.pos_y[i] + 0.01 * p.norm_y[i],
-                p.pos_z[i] + 0.01 * p.norm_z[i],
+                p.pos_x[i] + IN_FRONT_M * p.norm_x[i],
+                p.pos_y[i] + IN_FRONT_M * p.norm_y[i],
+                p.pos_z[i] + IN_FRONT_M * p.norm_z[i],
             ]);
             if shape.sand.is_empty() {
                 return d.idx(x, y, z) as u32;
