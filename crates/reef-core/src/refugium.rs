@@ -20,6 +20,22 @@ const MOST_STEPS: f64 = 6.0;
 const LEAST_LPH: f32 = 10.0;
 const MOST_LPH: f32 = 5000.0;
 
+/// Its lamp, relative to that of the main tank, which has twice its area: as much light on each square metre.
+const LAMP: f32 = 0.5;
+/// The glass ends this far above the water (m).
+const RIM_M: f32 = 0.04;
+/// Where the heater hangs: from the right pane and the back pane (m), and up to this share of the water.
+const HEATER_M: [f32; 2] = [0.05, 0.04];
+const HEATER_UP: f32 = 0.4;
+/// The lamp is this long and wide, relative to the tank.
+const PANEL: f32 = 0.5;
+const PANELS_WIDE: f32 = 3.0;
+/// The end of the pipe is near the surface in the back corner, this far from the panes and the surface (m).
+const PIPE_M: f32 = 0.05;
+const PIPE_RADIUS_M: f32 = 0.010;
+/// Its water runs along the back pane, and a little away from it.
+const PIPE_AIM: [f32; 3] = [-0.85, 0.0, 0.5];
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RefugiumConfig {
     /// Water that runs through it.
@@ -40,9 +56,8 @@ impl Default for RefugiumConfig {
         tank.light.center_xz = [0.20, 0.15];
         tank.light.mount_y_m = 0.46;
         tank.light.panel_size_xz = [0.20, 0.10];
-        // As much light on each square metre as the main tank gets
-        tank.light.peak_flux_umol_s = tank.light.peak_flux_umol_s.map(|f| 0.5 * f);
-        tank.light.radiant_heat_w_at_peak *= 0.5;
+        tank.light.peak_flux_umol_s = tank.light.peak_flux_umol_s.map(|f| LAMP * f);
+        tank.light.radiant_heat_w_at_peak *= LAMP;
         tank.thermal.heater_pos = [0.35, 0.12, 0.04];
         tank.pumps = Vec::new();
         tank.start = StartConfig::default();
@@ -74,15 +89,15 @@ impl RefugiumConfig {
         let higher = water - was.water_surface_y;
         tank.dimensions.length_x = length;
         tank.dimensions.depth_z = depth;
-        tank.dimensions.height_y = water + 0.04;
+        tank.dimensions.height_y = water + RIM_M;
         tank.dimensions.water_surface_y = water;
         let lamp = &mut tank.light;
         lamp.center_xz = [0.5 * length, 0.5 * depth];
         lamp.mount_y_m += higher;
-        lamp.panel_size_xz = [0.5 * length, depth / 3.0];
+        lamp.panel_size_xz = [PANEL * length, depth / PANELS_WIDE];
         lamp.peak_flux_umol_s = lamp.peak_flux_umol_s.map(|f| f * larger);
         lamp.radiant_heat_w_at_peak *= larger;
-        tank.thermal.heater_pos = [length - 0.05, 0.4 * water, 0.04];
+        tank.thermal.heater_pos = [length - HEATER_M[0], HEATER_UP * water, HEATER_M[1]];
         refugium
     }
 
@@ -111,12 +126,11 @@ pub(crate) fn with_pipe(
 ) -> Vec<PumpConfig> {
     if !pumps.iter().any(|p| p.pipe) {
         let d = tank.dimensions;
-        // Near the surface in the back corner, along the back pane
         let pipe = PumpConfig {
             name: "pipe".to_string(),
-            position: [d.length_x - 0.05, d.water_surface_y - 0.05, 0.05],
-            aim_dir: [-0.85, 0.0, 0.5],
-            nozzle_radius_m: 0.010,
+            position: [d.length_x - PIPE_M, d.water_surface_y - PIPE_M, PIPE_M],
+            aim_dir: PIPE_AIM,
+            nozzle_radius_m: PIPE_RADIUS_M,
             power_w: 0.0,
             pipe: true,
             ..Default::default()

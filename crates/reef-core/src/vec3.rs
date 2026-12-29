@@ -54,3 +54,8 @@ pub(crate) fn beside(v: V3) -> V3 {
         [1.0, 0.0, 0.0]
     }
 }
+
+/// How much of the way to its goal something covers in `dt` seconds that closes in on it at `rate` (1/s).
+pub(crate) fn closing(rate: f32, dt: f32) -> f32 {
+    1.0 - (-rate * dt).exp()
+}

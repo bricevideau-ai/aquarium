@@ -34,7 +34,8 @@ use crate::chemistry::BulkChemState;
 use crate::ecology::{
     drop_waste, water_l, EcologyState, DAYLIGHT, FILM_G_M2, FILM_NP, LONGEST_FRAME_S, VIEWER_STEP_S,
 };
-use crate::fish_swim::{Chart, Habit, Motion, Sea, Shelter, Station, Swimmer, Territory};
+use crate::fish_chart::Chart;
+use crate::fish_swim::{Habit, Motion, Sea, Shelter, Station, Swimmer, Territory};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;

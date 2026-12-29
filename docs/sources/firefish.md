@@ -1,6 +1,6 @@
 # Firefish, *Nemateleotris magnifica*
 
-Code: `reef-core/src/fish.rs` (life), `fish_swim.rs` (movement), `reef-procgen/src/fish.rs` and `fish_rig.rs` (body).
+Code: `reef-core/src/fish.rs` (life), `fish_chart.rs`, `fish_home.rs` and `fish_swim.rs` (movement), `reef-procgen/src/fish.rs` and `fish_rig.rs` (body).
 How to read the tables: [README](README.md#how-to-read-these-pages).
 
 ## From sources
