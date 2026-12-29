@@ -99,9 +99,8 @@ const PO4_TAKEN_M_PER_DAY: f32 = 0.018;
 
 /// How films, turf and cyanobacteria spread. All assumed.
 mod spreading {
-    /// Share of the ground under coralline crust that is closed to diatoms, and to the others.
+    /// Share of the ground under coralline crust that is closed to diatoms (assumed).
     pub const CRUST_STOPS_DIATOMS: f32 = 0.70;
-    pub const CRUST_STOPS_OTHERS: f32 = 0.30;
     /// Room and growth per day from which they spread from neighbours, whose covers add up to at least
     /// this.
     pub const LEAST_ROOM: f32 = 0.02;
@@ -1637,12 +1636,11 @@ impl EcologyState {
             let prev_alg_sum = prev_algae[ALGAE_DIATOM * n + i]
                 + prev_algae[ALGAE_TURF * n + i]
                 + prev_algae[ALGAE_CYANO * n + i];
-            // Healthy dense CCA resists colonization somewhat, while bare rock/sand is wide open;
-            // vigorous turf & cyano can partially overgrow CCA under eutrophication!
+            // Turf and mats grow over living crust, which slows them (`CRUST_SLOWS`) and keeps their
+            // spores off. It does not close the ground to them as well: that would count it twice
             let open_space_diat =
                 (1.0 - prev_alg_sum - spreading::CRUST_STOPS_DIATOMS * cca_c).clamp(0.0, 1.0);
-            let open_space_overgrow =
-                (1.0 - prev_alg_sum - spreading::CRUST_STOPS_OTHERS * cca_c).clamp(0.0, 1.0);
+            let open_space_overgrow = (1.0 - prev_alg_sum).clamp(0.0, 1.0);
 
             let mut patch_o2_mol = 0.0_f32;
             let mut patch_biomass_growth_g = 0.0_f32;
@@ -1699,7 +1697,9 @@ impl EcologyState {
                     let h =
                         hash_u32((i as u32).wrapping_mul(SPORE_SALT) ^ ((a as u32) * ALGA_SALT));
                     if unit_16(h) < spreading::SPORES_PATCHES {
-                        dc += spreading::SPORES * g * space * dt_days;
+                        // Hardly any spores settle near living coralline (Vermeij et al. 2011)
+                        let settle = if a == ALGAE_DIATOM { 1.0 } else { 1.0 - cca_c };
+                        dc += spreading::SPORES * g * space * settle.max(0.0) * dt_days;
                     }
                 }
 

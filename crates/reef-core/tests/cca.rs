@@ -6,6 +6,7 @@ use reef_core::light::LightSolveOptions;
 use reef_core::world::ReefWorld;
 use reef_core::{CCA_PURPLE, N_CCA_MORPHS};
 use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_O2};
+use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_TURF};
 use reef_kernels::PatchMaterial;
 
 /// Tissue carbon (`mol/m^2`) and lime of a full film, as in `cca`.
@@ -149,4 +150,59 @@ fn scraping_leaves_the_glass_bare_and_the_food_in_the_tank() {
     let tissue = 0.4 * area * TISSUE_C;
     assert!((fallen - tissue).abs() < 0.02 * tissue, "{fallen} {tissue}");
     assert_eq!(w.cca.telemetry(&w.baked).back_glass_cover_pct, 0.0);
+}
+
+/// Turf and mats on the rock after a day, from this cover of mats, under this much living crust.
+fn after_a_day(mut w: ReefWorld, mats: f32, crust: f32) -> [f64; 2] {
+    let n = w.baked.patches.len();
+    w.ecology.algae_cover.fill(0.0);
+    w.ecology.hair_g_m2.fill(0.0);
+    w.ecology.snails.clear();
+    w.ecology.algae_cover[ALGAE_CYANO * n..(ALGAE_CYANO + 1) * n].fill(mats);
+    w.cca.total_cover.fill(crust);
+    let mut flux = vec![0.0_f32; N_SPECIES * w.bulk_chem.bulk_dims.len()];
+    for h in 0..24 {
+        w.ecology.step(
+            &w.baked,
+            &w.config.bed,
+            &w.flow,
+            &w.light,
+            &w.config.light,
+            w.config.feeding,
+            w.config.grown_glass(),
+            &w.bulk_chem,
+            &mut w.sand_chem,
+            &w.cca,
+            &w.thermal.temp_c,
+            h as f32,
+            h as f64 / 24.0,
+            3600.0,
+            &mut flux,
+        );
+    }
+    [ALGAE_TURF, ALGAE_CYANO].map(|a| {
+        (0..n)
+            .filter(|&i| w.baked.patches.material[i] == PatchMaterial::LiveRock as u8)
+            .map(|i| (w.ecology.algae_cover[a * n + i] * w.baked.patches.area_m2[i]) as f64)
+            .sum()
+    })
+}
+
+#[test]
+fn living_crust_keeps_spores_off_and_slows_what_is_there() {
+    let w = crusted_world();
+    let [turf, mats] = after_a_day(w.clone(), 0.0, 0.0);
+    assert!(turf > 0.0 && mats > 0.0, "spores settle on bare rock");
+    assert_eq!(after_a_day(w.clone(), 0.0, 1.0), [0.0, 0.0]);
+
+    // Mats lose as much with crust as without, so growth is what differs: 35.5% of it, not more
+    let bare = after_a_day(w.clone(), 0.10, 0.0)[1];
+    let half = after_a_day(w.clone(), 0.10, 0.5)[1];
+    let full = after_a_day(w, 0.10, 1.0)[1];
+    assert!(bare > half && half > full);
+    let steps = (bare - half) / (half - full);
+    assert!(
+        (steps - 1.0).abs() < 0.05,
+        "crust slows in proportion: {steps}"
+    );
 }
