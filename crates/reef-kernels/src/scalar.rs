@@ -13,6 +13,8 @@
 //!   positivity-preserving (M-matrix) for large ecological timesteps.
 
 use crate::grid::{idx_3d, GridDims3D};
+#[cfg(feature = "std")]
+use crate::sparse::{grid_blocks, solve_sparse_m_matrix, SolveStats, SparseSystem, MAX_OFFDIAG};
 
 /// Face-centred volumetric fluxes (`m^3/s`, `f64` so that discrete divergence-freeness survives
 /// storage even for very long implicit steps), one value per cell for its `+x`, `+y` and `+z`
@@ -25,23 +27,10 @@ pub struct FaceFluxes<'a> {
     pub z: &'a [f64],
 }
 
-/// Maximum off-diagonal entries per row accepted by `solve_sparse_m_matrix` (six grid faces
-/// plus coupling to another domain, e.g. the sand column under a water cell).
-pub const MAX_OFFDIAG: usize = 8;
-
 /// Cells with fluid fraction at or below this value are treated as closed.
 pub const MIN_FLUID_FRAC: f32 = 0.01;
 /// Cells with more water than this count as open water: in means, at the surface and at the glass.
 pub const OPEN_WATER_FRAC: f32 = 0.05;
-
-/// Result of an implicit solve.
-#[derive(Clone, Copy, Debug)]
-pub struct ImplicitSolveStats {
-    /// Krylov iterations used.
-    pub sweeps: usize,
-    /// Final residual norm relative to the right-hand-side norm.
-    pub rel_update: f32,
-}
 
 /// Visit the open faces of cell `(ix, iy, iz)`, calling `f(neighbour_idx, q_out, diff_coeff)` where
 /// `q_out` is the volumetric flux leaving the cell through that face (`m^3/s`) and `diff_coeff`
@@ -195,9 +184,9 @@ pub fn step_scalar_cell_3d(
 /// Solves `V_i (c_i - c_i^old) / dt + sum_f [q_f^+ c_i - q_f^- c_j] - sum_f G_f (c_j - c_i) + Q_i c_i = V_i S_i`
 /// where `Q_i = out_q[i]` is water leaving the cell through a non-face outlet (e.g. into the sand
 /// bed; `m^3/s`). The matrix is a non-symmetric M-matrix, so the exact solution is positive and
-/// conserves mass to the solver tolerance. It is solved in `f64` with BiCGSTAB preconditioned by
-/// two symmetric Gauss-Seidel sweeps, until the residual norm falls below `tol` times the
-/// right-hand-side norm (or `max_iters` iterations). `dst` holds the initial guess (usually `src`).
+/// conserves mass to the solver tolerance. It is solved in `f64` (see `sparse`) until the residual norm
+/// falls below `tol` times the right-hand-side norm (or `max_iters` iterations). `dst` holds the initial
+/// guess (usually `src`).
 #[cfg(feature = "std")]
 #[allow(clippy::too_many_arguments)]
 pub fn solve_scalar_implicit_3d(
@@ -212,7 +201,7 @@ pub fn solve_scalar_implicit_3d(
     max_iters: usize,
     tol: f32,
     dst: &mut [f32],
-) -> ImplicitSolveStats {
+) -> SolveStats {
     use std::vec;
     use std::vec::Vec;
 
@@ -271,262 +260,21 @@ pub fn solve_scalar_implicit_3d(
             }
         })
         .collect();
-    let stats = solve_sparse_m_matrix(
-        &diag, &off_idx, &off_val, &rhs, &mut x, max_iters, tol as f64,
-    );
+    let system = SparseSystem {
+        diag: &diag,
+        off_idx: &off_idx,
+        off_val: &off_val,
+        blocks: &grid_blocks(dims),
+        rhs: &rhs,
+        x: &mut x,
+    };
+    let stats = solve_sparse_m_matrix(system, max_iters, tol as f64);
     for i in 0..n {
         dst[i] = if fluid_frac[i] > MIN_FLUID_FRAC {
             x[i] as f32
         } else {
             src[i]
         };
-    }
-    stats
-}
-
-/// Incomplete LU factorisation with zero fill-in, ILU(0), of a sparse matrix stored as
-/// `A_ii = diag[i]`, `A_ij = -off_val[i][k]` for `j = off_idx[i][k]` (list ends at `u32::MAX`).
-/// Used as the preconditioner of `solve_sparse_m_matrix`; for M-matrices it always exists.
-#[cfg(feature = "std")]
-#[derive(Clone, Debug)]
-pub struct Ilu0 {
-    /// Per row: column indices sorted ascending (diagonal excluded) and their L or U values.
-    cols: std::vec::Vec<[u32; MAX_OFFDIAG]>,
-    vals: std::vec::Vec<[f64; MAX_OFFDIAG]>,
-    /// Number of entries left of the diagonal in each sorted row.
-    n_lower: std::vec::Vec<u8>,
-    udiag: std::vec::Vec<f64>,
-}
-
-#[cfg(feature = "std")]
-impl Ilu0 {
-    pub fn new(
-        diag: &[f64],
-        off_idx: &[[u32; MAX_OFFDIAG]],
-        off_val: &[[f64; MAX_OFFDIAG]],
-    ) -> Self {
-        use std::vec;
-        let n = diag.len();
-        let mut cols = vec![[u32::MAX; MAX_OFFDIAG]; n];
-        let mut vals = vec![[0.0_f64; MAX_OFFDIAG]; n];
-        let mut n_lower = vec![0u8; n];
-        let mut udiag = diag.to_vec();
-        for i in 0..n {
-            let mut row: [(u32, f64); MAX_OFFDIAG] = [(u32::MAX, 0.0); MAX_OFFDIAG];
-            let mut m = 0;
-            for k in 0..MAX_OFFDIAG {
-                if off_idx[i][k] == u32::MAX {
-                    break;
-                }
-                row[m] = (off_idx[i][k], -off_val[i][k]);
-                m += 1;
-            }
-            row[..m].sort_unstable_by_key(|e| e.0);
-            for (k, e) in row[..m].iter().enumerate() {
-                cols[i][k] = e.0;
-                vals[i][k] = e.1;
-            }
-            n_lower[i] = row[..m].iter().filter(|e| (e.0 as usize) < i).count() as u8;
-        }
-        // IKJ variant: for each row i and each lower entry k (ascending), eliminate with row k
-        for i in 0..n {
-            for a in 0..n_lower[i] as usize {
-                let k = cols[i][a] as usize;
-                let l = vals[i][a] / udiag[k];
-                vals[i][a] = l;
-                // subtract l * U_k,j for j > k present in row i's pattern (or the diagonal)
-                for b in n_lower[k] as usize..MAX_OFFDIAG {
-                    let j = cols[k][b];
-                    if j == u32::MAX {
-                        break;
-                    }
-                    let ukj = vals[k][b];
-                    if j as usize == i {
-                        udiag[i] -= l * ukj;
-                    } else {
-                        for c in (a + 1)..MAX_OFFDIAG {
-                            if cols[i][c] == u32::MAX {
-                                break;
-                            }
-                            if cols[i][c] == j {
-                                vals[i][c] -= l * ukj;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Self {
-            cols,
-            vals,
-            n_lower,
-            udiag,
-        }
-    }
-
-    /// `z = (LU)^-1 r`
-    pub fn apply(&self, r: &[f64], z: &mut [f64]) {
-        let n = r.len();
-        for i in 0..n {
-            let mut acc = r[i];
-            for a in 0..self.n_lower[i] as usize {
-                acc -= self.vals[i][a] * z[self.cols[i][a] as usize];
-            }
-            z[i] = acc;
-        }
-        for i in (0..n).rev() {
-            let mut acc = z[i];
-            for b in self.n_lower[i] as usize..MAX_OFFDIAG {
-                let j = self.cols[i][b];
-                if j == u32::MAX {
-                    break;
-                }
-                acc -= self.vals[i][b] * z[j as usize];
-            }
-            z[i] = acc / self.udiag[i];
-        }
-    }
-}
-
-/// How much worse than the best residual the solver lets things get before it starts again.
-#[cfg(feature = "std")]
-const RESTART_AT: f32 = 100.0;
-
-/// Solve `A x = rhs` for a sparse matrix with at most `MAX_OFFDIAG` off-diagonal entries per row,
-/// stored as `A_ii = diag[i]` and `A_ij = -off_val[i][k]` for `j = off_idx[i][k]` (list ends at
-/// `u32::MAX`). Intended for upwind / diffusion M-matrices. BiCGSTAB in `f64`, preconditioned by
-/// ILU(0) of the same matrix, stopping when `|r| < tol |rhs|`. `x` holds the initial guess.
-#[cfg(feature = "std")]
-pub fn solve_sparse_m_matrix(
-    diag: &[f64],
-    off_idx: &[[u32; MAX_OFFDIAG]],
-    off_val: &[[f64; MAX_OFFDIAG]],
-    rhs: &[f64],
-    x: &mut [f64],
-    max_iters: usize,
-    tol: f64,
-) -> ImplicitSolveStats {
-    let ilu = Ilu0::new(diag, off_idx, off_val);
-    solve_sparse_m_matrix_with(&ilu, diag, off_idx, off_val, rhs, x, max_iters, tol)
-}
-
-/// As `solve_sparse_m_matrix`, with a caller-supplied preconditioner (e.g. one ILU(0) shared by
-/// several right-hand sides whose matrices differ only slightly).
-#[cfg(feature = "std")]
-#[allow(clippy::too_many_arguments)]
-pub fn solve_sparse_m_matrix_with(
-    ilu: &Ilu0,
-    diag: &[f64],
-    off_idx: &[[u32; MAX_OFFDIAG]],
-    off_val: &[[f64; MAX_OFFDIAG]],
-    rhs: &[f64],
-    x: &mut [f64],
-    max_iters: usize,
-    tol: f64,
-) -> ImplicitSolveStats {
-    use std::vec;
-
-    let n = diag.len();
-    let apply = |x: &[f64], y: &mut [f64]| {
-        for i in 0..n {
-            let mut acc = diag[i] * x[i];
-            for k in 0..MAX_OFFDIAG {
-                let j = off_idx[i][k];
-                if j == u32::MAX {
-                    break;
-                }
-                acc -= off_val[i][k] * x[j as usize];
-            }
-            y[i] = acc;
-        }
-    };
-    let precond = |r: &[f64], z: &mut [f64]| ilu.apply(r, z);
-
-    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
-    let mut r = vec![0.0_f64; n];
-    apply(x, &mut r);
-    for i in 0..n {
-        r[i] = rhs[i] - r[i];
-    }
-    let b_norm = dot(rhs, rhs).sqrt().max(1e-300);
-    let mut r_hat = r.clone();
-    let (mut rho, mut alpha, mut omega) = (1.0_f64, 1.0_f64, 1.0_f64);
-    let mut v = vec![0.0_f64; n];
-    let mut p = vec![0.0_f64; n];
-    let mut y = vec![0.0_f64; n];
-    let mut z = vec![0.0_f64; n];
-    let mut sv = vec![0.0_f64; n];
-    let mut t = vec![0.0_f64; n];
-    let mut stats = ImplicitSolveStats {
-        sweeps: 0,
-        rel_update: (dot(&r, &r).sqrt() / b_norm) as f32,
-    };
-    // The method can break down and run away from a guess that was nearly right, so keep the best
-    let (mut best, mut best_x) = (stats.rel_update, x.to_vec());
-    for it in 0..max_iters {
-        if (stats.rel_update as f64) < tol {
-            break;
-        }
-        let mut rho_new = dot(&r_hat, &r);
-        let lost = stats.rel_update.is_nan() || stats.rel_update > RESTART_AT * best;
-        if lost
-            || omega == 0.0
-            || rho_new.abs() <= 1e-12 * dot(&r_hat, &r_hat).sqrt() * dot(&r, &r).sqrt()
-        {
-            // Start again from the best solution so far
-            x.copy_from_slice(&best_x);
-            apply(x, &mut r);
-            for i in 0..n {
-                r[i] = rhs[i] - r[i];
-            }
-            r_hat.copy_from_slice(&r);
-            p.fill(0.0);
-            v.fill(0.0);
-            (rho, alpha, omega) = (1.0, 1.0, 1.0);
-            rho_new = dot(&r_hat, &r);
-            if rho_new < 1e-300 {
-                stats.rel_update = best;
-                break;
-            }
-        }
-        let beta = (rho_new / rho) * (alpha / omega);
-        rho = rho_new;
-        for i in 0..n {
-            p[i] = r[i] + beta * (p[i] - omega * v[i]);
-        }
-        precond(&p, &mut y);
-        apply(&y, &mut v);
-        alpha = rho / dot(&r_hat, &v);
-        for i in 0..n {
-            sv[i] = r[i] - alpha * v[i];
-        }
-        if dot(&sv, &sv).sqrt() / b_norm < tol {
-            for i in 0..n {
-                x[i] += alpha * y[i];
-            }
-            stats.sweeps = it + 1;
-            stats.rel_update = (dot(&sv, &sv).sqrt() / b_norm) as f32;
-            break;
-        }
-        precond(&sv, &mut z);
-        apply(&z, &mut t);
-        let tt = dot(&t, &t);
-        omega = if tt > 0.0 { dot(&t, &sv) / tt } else { 0.0 };
-        for i in 0..n {
-            x[i] += alpha * y[i] + omega * z[i];
-            r[i] = sv[i] - omega * t[i];
-        }
-        stats.sweeps = it + 1;
-        stats.rel_update = (dot(&r, &r).sqrt() / b_norm) as f32;
-        if stats.rel_update < best {
-            best = stats.rel_update;
-            best_x.copy_from_slice(x);
-        }
-    }
-    if stats.rel_update.is_nan() || stats.rel_update > best {
-        x.copy_from_slice(&best_x);
-        stats.rel_update = best;
     }
     stats
 }
@@ -616,40 +364,6 @@ mod tests {
                     assert!((v - 3.0).abs() < 1e-5);
                 }
             }
-        }
-    }
-
-    /// Water going round in rings with hardly any mixing, from guesses that are almost right: the
-    /// solver may never hand back something worse than what it was given.
-    #[test]
-    fn solver_never_runs_away_from_a_good_guess() {
-        let n = 600;
-        let mut seed = 1u32;
-        let mut noise = || {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (seed >> 8) as f64 / (1u32 << 24) as f64 - 0.5
-        };
-        for case in 0..200 {
-            let mut idx = std::vec![[u32::MAX; MAX_OFFDIAG]; n];
-            let mut val = std::vec![[0.0; MAX_OFFDIAG]; n];
-            let mut diag = std::vec![0.0; n];
-            for i in 0..n {
-                let q = 10f64.powf(3.0 * noise());
-                let ring = i / 20 * 20;
-                idx[i][0] = (ring + (i - ring + 19) % 20) as u32;
-                idx[i][1] = ((i + 20) % n) as u32;
-                (val[i][0], val[i][1]) = (1e3 * q, 1e-3 * q);
-                diag[i] = 1e-3 + val[i][0] + val[i][1];
-            }
-            let rhs = std::vec![10.5 * 1e-3; n];
-            let wrong = 10f64.powi(-(case % 12));
-            let mut x: std::vec::Vec<f64> = (0..n).map(|_| 10.5 + wrong * noise()).collect();
-            solve_sparse_m_matrix(&diag, &idx, &val, &rhs, &mut x, 200, 1e-10);
-            let off = x.iter().fold(0.0f64, |m, v| m.max((v - 10.5).abs()));
-            assert!(
-                off <= wrong.max(1e-3),
-                "case {case}: off by {off}, was {wrong}"
-            );
         }
     }
 }

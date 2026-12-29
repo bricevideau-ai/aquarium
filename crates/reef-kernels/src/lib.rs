@@ -16,7 +16,10 @@ pub mod rates;
 pub mod scalar;
 pub mod sdf_math;
 pub mod seawater;
+#[cfg(feature = "std")]
+pub mod sparse;
 pub mod units;
+pub mod wide;
 
 pub use grid::{
     idx_2d, idx_3d, idx_sand, CellKind, GridDims2D, GridDims3D, PatchMaterial, SandDims25D,

@@ -9,7 +9,10 @@
 
 use rayon::prelude::*;
 use reef_kernels::granular::log_law_drag;
-use reef_kernels::lbm::{feq, lbm_init_cell, lbm_step_cell, LbmParams, CS2, MIN_TAU, Q};
+use reef_kernels::lbm::{
+    feq, lbm_init_cell, lbm_step_row, population, row_scratch, LbmCells, LbmParams, LbmRow, CS2,
+    MIN_TAU, Q,
+};
 use reef_kernels::scalar::{FaceFluxes, MIN_FLUID_FRAC};
 use reef_kernels::seawater::DENSITY;
 pub(crate) use reef_kernels::seawater::KINEMATIC_VISCOSITY as SEAWATER_NU;
@@ -343,7 +346,7 @@ fn run_lbm_grid(
     if let Some((ivx, ivy, ivz, irho)) = init_vel_rho {
         for idx in 0..n_cells {
             if CellKind::from_u8(cell_kind[idx]) == CellKind::SolidRockOrGlass {
-                lbm_init_cell(idx, &mut f_curr);
+                lbm_init_cell(idx, nx, &mut f_curr);
             } else {
                 let r = irho[idx].clamp(START_DENSITY[0], START_DENSITY[1]);
                 let ux = ivx[idx].clamp(-START_SPEED, START_SPEED);
@@ -354,13 +357,13 @@ fn run_lbm_grid(
                 uy_buf[idx] = uy;
                 uz_buf[idx] = uz;
                 for q in 0..Q {
-                    f_curr[idx * Q + q] = feq(q, r, ux, uy, uz);
+                    f_curr[population(idx, q, nx)] = feq(q, r, ux, uy, uz);
                 }
             }
         }
     } else {
         for idx in 0..n_cells {
-            lbm_init_cell(idx, &mut f_curr);
+            lbm_init_cell(idx, nx, &mut f_curr);
         }
     }
 
@@ -408,6 +411,12 @@ fn run_lbm_grid(
                 force_z[act.idx] += s * act.force_lat[2];
             }
         }
+        let cells = LbmCells {
+            kind: cell_kind,
+            brinkman_drag,
+            canopy,
+            force: [&force_x, &force_y, &force_z],
+        };
         f_next
             .par_chunks_mut(slab_size * Q)
             .zip(rho_buf.par_chunks_mut(slab_size))
@@ -416,35 +425,25 @@ fn run_lbm_grid(
             .zip(uz_buf.par_chunks_mut(slab_size))
             .zip(nut_buf.par_chunks_mut(slab_size))
             .enumerate()
-            .for_each(|(iz, (((((f_slab, rho_s), ux_s), uy_s), uz_s), nut_s))| {
-                for iy in 0..ny {
-                    for ix in 0..nx {
-                        let local = ix + nx * iy;
-                        let mut out_f = [0.0_f32; Q];
-                        lbm_step_cell(
-                            ix,
-                            iy,
-                            iz,
-                            params,
-                            cell_kind,
-                            brinkman_drag,
-                            canopy,
-                            &force_x,
-                            &force_y,
-                            &force_z,
-                            &f_curr,
-                            &mut out_f,
-                            &mut rho_s[local],
-                            &mut ux_s[local],
-                            &mut uy_s[local],
-                            &mut uz_s[local],
-                            &mut nut_s[local],
-                        );
-                        let dst = &mut f_slab[local * Q..(local + 1) * Q];
-                        dst.copy_from_slice(&out_f);
+            .for_each_init(
+                || vec![0.0_f32; row_scratch(nx)],
+                |scratch, (iz, (((((f_slab, rho_s), ux_s), uy_s), uz_s), nut_s))| {
+                    for iy in 0..ny {
+                        let row = nx * iy..nx * (iy + 1);
+                        let mut out = LbmRow {
+                            f: &mut f_slab[row.start * Q..row.end * Q],
+                            rho: &mut rho_s[row.clone()],
+                            u: [
+                                &mut ux_s[row.clone()],
+                                &mut uy_s[row.clone()],
+                                &mut uz_s[row.clone()],
+                            ],
+                            nu_turb: &mut nut_s[row],
+                        };
+                        lbm_step_row([iy, iz], params, &cells, &f_curr, scratch, &mut out);
                     }
-                }
-            });
+                },
+            );
 
         std::mem::swap(&mut f_curr, &mut f_next);
 

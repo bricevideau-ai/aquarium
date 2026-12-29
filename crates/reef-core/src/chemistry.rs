@@ -11,10 +11,11 @@ use reef_kernels::chem::{
     SP_H2S, SP_MG, SP_NO2, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN, TA_PER_H2S_OXIDIZED,
 };
 use reef_kernels::rates::monod;
-use reef_kernels::scalar::{
-    for_each_face, solve_sparse_m_matrix, MAX_OFFDIAG, MIN_FLUID_FRAC, OPEN_WATER_FRAC,
-};
+use reef_kernels::scalar::{for_each_face, MIN_FLUID_FRAC, OPEN_WATER_FRAC};
 use reef_kernels::seawater::TURBULENT_PRANDTL;
+use reef_kernels::sparse::{
+    grid_blocks, solve_sparse_m_matrices, SparseSystem, MAX_OFFDIAG, SYSTEMS_AT_ONCE,
+};
 use reef_kernels::units::{molar_mass, DKH_PER_MEQ_L, SECONDS_PER_DAY, SECONDS_PER_HOUR};
 use reef_kernels::{idx_2d, idx_3d, idx_sand, GridDims3D, PatchMaterial};
 use reef_procgen::{BakedAquascape, JaubertBedConfig};
@@ -213,6 +214,9 @@ pub struct BulkChemState {
     /// Share by which a film on the water slows the exchange with the air.
     #[serde(skip)]
     pub(crate) air_slowed: f32,
+    /// What the transport solver left of the residual in the last step, relative to the right-hand side.
+    #[serde(skip)]
+    pub solver_left: f64,
     /// Derived dissolved `[CO2*]` (`mol/m^3`) for gas exchange.
     pub co2_aq: Vec<f32>,
 
@@ -424,6 +428,7 @@ impl BulkChemState {
             ph: vec![carb0.ph; n_bulk],
             omega_arag: vec![carb0.omega_arag; n_bulk],
             air_slowed: 0.0,
+            solver_left: 0.0,
             co2_aq: vec![carb0.co2_mol_m3; n_bulk],
             rock_patch_indices,
             rock_bulk_indices,
@@ -912,17 +917,22 @@ impl BulkChemState {
 
         let mut next_conc = self.conc.clone();
         let mut next_sand = sand.conc.clone();
-        let results: Vec<(Vec<f64>, f64, Vec<f32>)> = (0..N_SPECIES)
+        struct Transport {
+            m: CoupledMatrix,
+            rhs: Vec<f64>,
+            x: Vec<f64>,
+        }
+        let mut transport: Vec<Transport> = (0..N_SPECIES)
             .into_par_iter()
             .map(|sp| {
                 let off = sp * n_bulk;
                 let mut m = m.clone();
                 diffuse(&mut m, D_MOL[sp]);
-                let mut diag = vec![1.0_f64; n_tot];
                 let mut rhs = vec![0.0_f64; n_tot];
                 let mut x = vec![0.0_f64; n_tot];
                 for i in 0..n_tot {
                     if vol[i] == 0.0 {
+                        m.diag[i] = 1.0;
                         continue;
                     }
                     let (c_old, s_rate, sink) = if i < n_bulk {
@@ -934,24 +944,51 @@ impl BulkChemState {
                     } else {
                         (sand.conc[sp * n_sand + (i - n_bulk)] as f64, 0.0, 0.0)
                     };
-                    diag[i] = vol[i] / dt_s as f64 + m.diag[i] + sink;
+                    m.diag[i] = vol[i] / dt_s as f64 + m.diag[i] + sink;
                     rhs[i] = vol[i] * (c_old / dt_s as f64 + s_rate);
                     if let (Some(gas), true) = (air_index(sp), i < n_bulk) {
-                        diag[i] += air_out[gas][i];
+                        m.diag[i] += air_out[gas][i];
                         rhs[i] += air_in[gas][i];
                     }
                     x[i] = c_old;
                 }
-                let _stats = solve_sparse_m_matrix(
-                    &diag,
-                    &m.off_idx,
-                    &m.off_val,
-                    &rhs,
-                    &mut x,
-                    IMPLICIT_MAX_SWEEPS,
-                    IMPLICIT_TOL,
-                );
-                // Requested minus actual removal by the first-order sinks
+                Transport { m, rhs, x }
+            })
+            .collect();
+        // Blocks of the solver's coarse level: those of the water, and columns of sand
+        let mut blocks = grid_blocks(&dims);
+        let of_water = blocks.iter().max().map_or(0, |&b| b + 1);
+        let columns = grid_blocks(&GridDims3D::new(sd.nx, 1, sd.nz, dx, dims.origin));
+        for _ in 0..n_layers {
+            blocks.extend(columns.iter().map(|b| of_water + b));
+        }
+        self.solver_left = transport
+            .par_chunks_mut(SYSTEMS_AT_ONCE)
+            .map(|group| {
+                let mut systems: Vec<SparseSystem> = group
+                    .iter_mut()
+                    .map(|t| SparseSystem {
+                        diag: &t.m.diag,
+                        off_idx: &t.m.off_idx,
+                        off_val: &t.m.off_val,
+                        blocks: &blocks,
+                        rhs: &t.rhs,
+                        x: &mut t.x,
+                    })
+                    .collect();
+                solve_sparse_m_matrices(&mut systems, IMPLICIT_MAX_SWEEPS, IMPLICIT_TOL)
+            })
+            .reduce(|| 0.0, f64::max);
+        // No solution is negative, but what is left of the residual can make a zero slightly so
+        for c in transport.iter_mut().flat_map(|t| &mut t.x) {
+            *c = c.max(0.0);
+        }
+        // Requested minus actual removal by the first-order sinks
+        let results: Vec<(Vec<f64>, f64, Vec<f32>)> = transport
+            .into_iter()
+            .enumerate()
+            .map(|(sp, Transport { x, .. })| {
+                let off = sp * n_bulk;
                 let mut defect = 0.0_f64;
                 let mut shortfall = vec![0.0_f32; n_bulk];
                 for i in 0..n_bulk {
