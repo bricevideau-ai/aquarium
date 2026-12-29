@@ -16,7 +16,7 @@
 use rayon::prelude::*;
 use reef_kernels::sdf_math::{fbm_3d, hash3, hash_f32, hash_u32};
 
-use crate::aquascape::AquascapeField;
+use crate::aquascape::{AquascapeField, FOOT_M};
 use crate::proc_mesh::{normalize, ProcMesh};
 
 /// Fine-grid meshing options.
@@ -45,7 +45,7 @@ fn worley_feature(x: f32, y: f32, z: f32, seed: u32) -> (f32, u32) {
     let ix = x.floor() as i32;
     let iy = y.floor() as i32;
     let iz = z.floor() as i32;
-    let mut best = 1e9_f32;
+    let mut best = f32::MAX;
     let mut best_h = 0u32;
     for dz in -1..=1 {
         for dy in -1..=1 {
@@ -68,9 +68,106 @@ fn worley_feature(x: f32, y: f32, z: f32, seed: u32) -> (f32, u32) {
     (best.sqrt(), best_h)
 }
 
+/// Allowance for how far the detail moves the surface, with detail 1 (m).
+const MOST_DETAIL_M: f32 = 0.005;
+
+/// Knobs of coralline algae and corals, one in each cell of noise.
+mod knobs {
+    pub const CELL_M: f32 = 0.0062;
+    pub const SALT: u32 = 0x51;
+    /// How wide they are, in cells.
+    pub const WIDE: f32 = 0.75;
+    /// How high the highest are (m), the lowest relative to them, and what chance adds.
+    pub const HIGH_M: f32 = 0.0016;
+    pub const LEAST: f32 = 0.6;
+    pub const MORE: f32 = 0.4;
+}
+
+/// Fine roughness: noise at three scales, the largest of this size (m).
+mod rough {
+    pub const CELL_M: f32 = 0.0022;
+    pub const OCTAVES: u32 = 3;
+    pub const SALT: u32 = 0x77;
+    pub const HIGH_M: f32 = 0.00045;
+}
+
+/// Cavities where noise is higher than `FROM`: how much deeper for each unit of noise (in cells), and at most (m).
+mod cavities {
+    pub const CELL_M: f32 = 0.010;
+    pub const OCTAVES: u32 = 3;
+    pub const SALT: u32 = 0xca;
+    /// Another place in the noise than the others.
+    pub const AT: [f32; 3] = [3.1, -7.7, 1.3];
+    pub const FROM: f32 = 0.22;
+    pub const STEEP: f32 = 0.55;
+    pub const DEEP_M: f32 = 0.0045;
+}
+
+/// Round holes: one in some of the cells of noise.
+struct Holes {
+    cell_m: f32,
+    salt: u32,
+    /// The share of the cells that have one.
+    share: f32,
+    /// Radius of the smallest, and how much wider they can be (m).
+    radius_m: f32,
+    wider_m: f32,
+}
+
+/// Bore holes of sponges and worms.
+const BORES: Holes = Holes {
+    cell_m: 0.008,
+    salt: 0xb0,
+    share: 0.7,
+    radius_m: 0.0013,
+    wider_m: 0.0017,
+};
+/// Small pores.
+const PORES: Holes = Holes {
+    cell_m: 0.004,
+    salt: 0x5c,
+    share: 0.55,
+    radius_m: 0.0006,
+    wider_m: 0.0005,
+};
+/// Holes are no deeper than so many times their radius.
+const HOLE_DEEP: f32 = 1.5;
+
+/// Further from the surface than this no detail is worked out (m).
+const DETAIL_NEAR_M: f32 = 0.012;
+/// Detail starts this far above the foot of the rock, and is complete after the next distance (m), so that rock
+/// stays sealed into the sand.
+const SEAL_M: f32 = 0.001;
+const SEAL_FADE_M: f32 = 0.006;
+/// Rock thinner than this (m) gets the least detail: this share.
+const THIN_M: f32 = 0.0015;
+const THIN_DETAIL: f32 = 0.2;
+/// Mixed into the seed of the rock for the detail.
+const DETAIL_SALT: u32 = 0x0ca1_c17e;
+/// Step for the slope of the distance (m).
+const SLOPE_M: f32 = 0.001;
+/// How much farther than the size of a brick the surface can be from its middle: the distances are not exact where
+/// the shape is bent.
+const BAND: f32 = 1.6;
+/// Taken for the distance in bricks that the surface does not come near (m).
+const FAR_M: f32 = 0.02;
+/// How closed in a point is, is looked up at so many places in front of it, this many cells apart.
+const SHADE_LOOKS: usize = 5;
+const SHADE_STEP: f32 = 1.1;
+/// Faces that close the rock off at the sand are left out: this near above the sand (m), facing down (y of the
+/// normal).
+const CAP_M: f32 = 0.0005;
+const CAP_DOWN: f32 = -0.75;
+/// Vertices closer than this are one, in cells.
+const WELD: f32 = 0.05;
+/// Smoothing after Taubin (1995): a step in, and a slightly larger one out again, so that nothing shrinks.
+const TAUBIN: [f32; 2] = [0.5, -0.53];
+/// The normals drawn: so much of those of the faces, and of those of the distance field.
+const NORMAL_MIX: [f32; 2] = [0.7, 0.3];
+
 /// Largest outward displacement the detail can add (m); used to size the refinement band.
 pub fn max_detail_m(opts: &VisualRockOptions) -> f32 {
-    0.005 * opts.detail
+    MOST_DETAIL_M * opts.detail
 }
 
 /// Erosion detail added to the simulation SDF at `p` (m, positive = carve away).
@@ -80,41 +177,42 @@ pub fn erosion_detail(p: [f32; 3], d_sim: f32, seed: u32, opts: &VisualRockOptio
         return d_sim;
     }
     let mut d = d_sim;
-    // Knobby nodules ~6 mm across, up to 1.6 mm proud
-    let nc = 0.0062;
-    let (f, h) = worley_feature(p[0] / nc, p[1] / nc, p[2] / nc, seed ^ 0x51);
-    let r = (f / 0.75).min(1.0);
-    let knob = (1.0 - r * r).powi(2) * (0.6 + 0.4 * hash_f32(h));
-    d -= 0.0016 * k * knob;
-    // Fine fractal roughness (~0.4 mm)
-    d += 0.00045 * k * fbm_3d(p[0] / 0.0022, p[1] / 0.0022, p[2] / 0.0022, 3, seed ^ 0x77);
+    // Noise in cells of `cell_m`: the distance to the nearest of points strewn about, and its hash
+    let points = |cell_m: f32, salt: u32| {
+        worley_feature(p[0] / cell_m, p[1] / cell_m, p[2] / cell_m, seed ^ salt)
+    };
+    let (f, h) = points(knobs::CELL_M, knobs::SALT);
+    let r = (f / knobs::WIDE).min(1.0);
+    let knob = (1.0 - r * r).powi(2) * (knobs::LEAST + knobs::MORE * hash_f32(h));
+    d -= knobs::HIGH_M * k * knob;
+    d += rough::HIGH_M
+        * k
+        * fbm_3d(
+            p[0] / rough::CELL_M,
+            p[1] / rough::CELL_M,
+            p[2] / rough::CELL_M,
+            rough::OCTAVES,
+            seed ^ rough::SALT,
+        );
     // Irregular solution cavities and channels: where band-limited noise is high the
-    // limestone is eaten away (connected, tunnel-like voids), at most 4.5 mm deep.
-    let cs = 0.010;
+    // limestone is eaten away (connected, tunnel-like voids)
     let c = fbm_3d(
-        p[0] / cs + 3.1,
-        p[1] / cs - 7.7,
-        p[2] / cs + 1.3,
-        3,
-        seed ^ 0xca,
+        p[0] / cavities::CELL_M + cavities::AT[0],
+        p[1] / cavities::CELL_M + cavities::AT[1],
+        p[2] / cavities::CELL_M + cavities::AT[2],
+        cavities::OCTAVES,
+        seed ^ cavities::SALT,
     );
-    let cav = (c - 0.22) * cs * 0.55 * k;
-    d = d.max(cav.min(d_sim + 0.0045 * k));
-    // Round bore holes of sponges and worms (cells of 8 mm, radius 1.3..3 mm, ~70% of cells)
-    let bc = 0.008;
-    let (fb, hb) = worley_feature(p[0] / bc, p[1] / bc, p[2] / bc, seed ^ 0xb0);
-    if hash_f32(hb) < 0.7 {
-        let rad = (0.0013 + 0.0017 * hash_f32(hash_u32(hb))) * k;
-        // Intersect the ball with a shallow layer so only holes opening at the surface are cut
-        // (no hidden bubbles inside the rock); depth up to 1.5 radii.
-        d = d.max((rad - fb * bc).min(d_sim + 1.5 * rad));
-    }
-    // Small pores (cells of 4 mm, radius 0.6..1.1 mm, ~55% of cells)
-    let sc = 0.004;
-    let (fs, hs) = worley_feature(p[0] / sc, p[1] / sc, p[2] / sc, seed ^ 0x5c);
-    if hash_f32(hs) < 0.55 {
-        let rad = (0.0006 + 0.0005 * hash_f32(hash_u32(hs))) * k;
-        d = d.max((rad - fs * sc).min(d_sim + 1.5 * rad));
+    let cav = (c - cavities::FROM) * cavities::CELL_M * cavities::STEEP * k;
+    d = d.max(cav.min(d_sim + cavities::DEEP_M * k));
+    for holes in [BORES, PORES] {
+        let (f, h) = points(holes.cell_m, holes.salt);
+        if hash_f32(h) < holes.share {
+            let rad = (holes.radius_m + holes.wider_m * hash_f32(hash_u32(h))) * k;
+            // Intersect the ball with a shallow layer so only holes opening at the surface are cut
+            // (no hidden bubbles inside the rock)
+            d = d.max((rad - f * holes.cell_m).min(d_sim + HOLE_DEEP * rad));
+        }
     }
     d
 }
@@ -127,18 +225,18 @@ const THICKNESS_PROBES_M: [f32; 2] = [0.005, 0.009];
 /// (as the simulation mesh is), plus erosion detail.
 pub fn visual_rock_sdf(field: &AquascapeField, p: [f32; 3], opts: &VisualRockOptions) -> f32 {
     let d_rock = field.eval_rock_sdf(p);
-    let ys = field.sand_height(p[0], p[2]) - 0.002;
+    let ys = field.sand_height(p[0], p[2]) - FOOT_M;
     let d_sim = d_rock.max(ys - p[1]);
     // Detail only matters near the surface; fade it out right at the sand line so rock bases
     // stay sealed into the bed.
-    if d_sim.abs() > 0.012 {
+    if d_sim.abs() > DETAIL_NEAR_M {
         return d_sim;
     }
-    let fade = ((p[1] - ys - 0.001) / 0.006).clamp(0.0, 1.0);
+    let fade = ((p[1] - ys - SEAL_M) / SEAL_FADE_M).clamp(0.0, 1.0);
     // Pits and cavities would eat through thin rock and leave lobes hanging by threads, so
     // carve less where the rock is thin: probe the simulated rock 5 and 9 mm inward along its
     // normal; the deepest probe says how thick the rock behind `p` is.
-    let e = 0.001;
+    let e = SLOPE_M;
     let g = [
         field.eval_rock_sdf([p[0] + e, p[1], p[2]]) - d_rock,
         field.eval_rock_sdf([p[0], p[1] + e, p[2]]) - d_rock,
@@ -155,12 +253,12 @@ pub fn visual_rock_sdf(field: &AquascapeField, p: [f32; 3], opts: &VisualRockOpt
         depth = depth.max(-field.eval_rock_sdf(q));
     }
     let full = field.attachment.pit_full_depth_mm * 1e-3;
-    let thin = ((depth - 0.0015) / (full - 0.0015)).clamp(0.2, 1.0);
+    let thin = ((depth - THIN_M) / (full - THIN_M)).clamp(THIN_DETAIL, 1.0);
     let o = VisualRockOptions {
         detail: opts.detail * fade * thin,
         ..*opts
     };
-    erosion_detail(p, d_rock, (field.seed as u32) ^ 0x0ca1_c17e, &o).max(ys - p[1])
+    erosion_detail(p, d_rock, (field.seed as u32) ^ DETAIL_SALT, &o).max(ys - p[1])
 }
 
 /// Extract the visual rock surface with Surface Nets on a narrow-band fine grid.
@@ -182,7 +280,7 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
     // 1. Coarse classification of bricks from the (cheap) simulation SDF at brick corners and
     //    centre: a brick needs fine samples if the surface may pass within the detail band.
     // Generous margin: the rock SDF is only approximately Lipschitz-1 (domain warping)
-    let band = (b as f32 * ds) * 1.6 + max_detail_m(opts) + ds;
+    let band = (b as f32 * ds) * BAND + max_detail_m(opts) + ds;
     let brick_ids: Vec<(usize, usize, usize)> = (0..bz)
         .flat_map(|kz| (0..by).flat_map(move |jy| (0..bx).map(move |ix| (ix, jy, kz))))
         .collect();
@@ -191,7 +289,7 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
         .map(|&(ix, jy, kz)| {
             let c = node(ix * b + b / 2, jy * b + b / 2, kz * b + b / 2);
             let d_rock = field.eval_rock_sdf(c);
-            let ys = field.sand_height(c[0], c[2]) - 0.002;
+            let ys = field.sand_height(c[0], c[2]) - FOOT_M;
             let d = d_rock.max(ys - c[1]);
             d.abs() < band
         })
@@ -207,7 +305,7 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
             let c = node(ix * b + b / 2, jy * b + b / 2, kz * b + b / 2);
             let d = field
                 .eval_rock_sdf(c)
-                .max(field.sand_height(c[0], c[2]) - 0.002 - c[1]);
+                .max(field.sand_height(c[0], c[2]) - FOOT_M - c[1]);
             if d < 0.0 {
                 -1.0
             } else {
@@ -258,7 +356,7 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
                 let (i, j, k) = (gi - ix * b, gj - jy * b, gk - kz * b);
                 v[i + (b + 1) * (j + (b + 1) * k)]
             }
-            None => inside_sign[bi] * 0.02,
+            None => inside_sign[bi] * FAR_M,
         }
     };
 
@@ -381,8 +479,8 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
                 .map(|(cid, p, n)| {
                     let mut occ = 0.0f32;
                     let mut wsum = 0.0f32;
-                    for step in 1..=5 {
-                        let h = step as f32 * 1.1 * ds;
+                    for step in 1..=SHADE_LOOKS {
+                        let h = step as f32 * SHADE_STEP * ds;
                         let q = [p[0] + n[0] * h, p[1] + n[1] * h, p[2] + n[2] * h];
                         let w = 1.0 / step as f32;
                         occ += w * ((h - trilinear(q)) / h).clamp(0.0, 1.0);
@@ -460,7 +558,7 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
             let b2 = mesh.normals[q[2] as usize];
             normalize([a[0] + b2[0], a[1] + b2[1], a[2] + b2[2]])
         };
-        if n[1] < -0.75 && c[1] < field.sand_height(c[0], c[2]) + 0.0005 {
+        if n[1] < CAP_DOWN && c[1] < field.sand_height(c[0], c[2]) + CAP_M {
             continue;
         }
         // Split along the shorter diagonal (fewer folded triangles)
@@ -519,7 +617,7 @@ fn remove_thin_necked_lobes(
                     let bi = brick_of(ix, jy, kz);
                     let v = match &fine[bi] {
                         Some(v) => v[local(li, lj, lk)],
-                        None => inside_sign[bi] * 0.02,
+                        None => inside_sign[bi] * FAR_M,
                     };
                     if v < 0.0 && v >= -core {
                         out[gi + n[0] * gj] = SKIN;
@@ -579,7 +677,7 @@ fn drop_floating_fragments(mesh: &mut ProcMesh, field: &AquascapeField, cell_m: 
         }
     }
     // Weld coincident vertices (brick seams) so pieces split only where the surface does.
-    let q = 1.0 / (cell_m * 0.05);
+    let q = 1.0 / (cell_m * WELD);
     let mut welded = std::collections::HashMap::with_capacity(n);
     for (i, p) in mesh.positions.iter().enumerate() {
         let key = [
@@ -628,7 +726,7 @@ fn smooth_and_renormal(mesh: &mut ProcMesh, iterations: usize) {
         }
     }
     for _ in 0..iterations {
-        for factor in [0.5f32, -0.53] {
+        for factor in TAUBIN {
             let src = mesh.positions.clone();
             mesh.positions
                 .par_iter_mut()
@@ -677,9 +775,9 @@ fn smooth_and_renormal(mesh: &mut ProcMesh, iterations: usize) {
         let f = normalize(acc[i]);
         // Faces are oriented to the field normals, so the two agree in sign
         *nrm = normalize([
-            f[0] * 0.7 + nrm[0] * 0.3,
-            f[1] * 0.7 + nrm[1] * 0.3,
-            f[2] * 0.7 + nrm[2] * 0.3,
+            f[0] * NORMAL_MIX[0] + nrm[0] * NORMAL_MIX[1],
+            f[1] * NORMAL_MIX[0] + nrm[1] * NORMAL_MIX[1],
+            f[2] * NORMAL_MIX[0] + nrm[2] * NORMAL_MIX[1],
         ]);
     }
 }

@@ -25,24 +25,28 @@ pub struct SplitMix64 {
 }
 
 impl SplitMix64 {
+    /// The numbers of the published generator (Steele, Lea & Flood 2014); the step is 2^64 over the golden ratio.
+    const STEP: u64 = 0x9e37_79b9_7f4a_7c15;
+    const MIX: [u64; 2] = [0xbf58_476d_1ce4_e5b9, 0x94d0_49bb_1331_11eb];
+
     pub fn new(seed: u64) -> Self {
         Self {
-            state: seed.wrapping_add(0x9e37_79b9_7f4a_7c15),
+            state: seed.wrapping_add(Self::STEP),
         }
     }
 
     #[inline]
     pub fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        self.state = self.state.wrapping_add(Self::STEP);
         let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z = (z ^ (z >> 30)).wrapping_mul(Self::MIX[0]);
+        z = (z ^ (z >> 27)).wrapping_mul(Self::MIX[1]);
         z ^ (z >> 31)
     }
 
     #[inline]
     pub fn next_f32(&mut self) -> f32 {
-        ((self.next_u64() >> 40) as f32) * (1.0 / 16_777_216.0)
+        ((self.next_u64() >> 40) as f32) * (1.0 / (1u32 << 24) as f32)
     }
 
     #[inline]
@@ -61,6 +65,110 @@ fn quat_from_yaw_pitch_roll(yaw: f32, pitch: f32, roll: f32) -> [f32; 4] {
     let w = cr * cp * cy + sr * sp * sy;
     let inv = 1.0 / (x * x + y * y + z * z + w * w).sqrt();
     [x * inv, y * inv, z * inv, w * inv]
+}
+
+/// Rock is closed this far below the sand (m), so that its foot is covered.
+pub(crate) const FOOT_M: f32 = 0.002;
+/// Allowance for the bumps of a rock, around the sphere that holds its base shape (m).
+pub(crate) const BUMPS_M: f32 = 0.03;
+/// Rockwork that covers too much sand is trimmed at most this often: rubble goes first, then all rocks shrink by
+/// this factor in width.
+const TRIMS: usize = 12;
+const TRIMMED: f32 = 0.92;
+/// Where sand counts as covered: rock this far above it (m).
+pub(crate) const OVER_SAND_M: f32 = 0.004;
+
+/// The surface of the sand.
+mod sand {
+    /// Waves: how many to a metre, at how many scales, and the seed they add to that of the tank.
+    pub const WAVES_PER_M: f32 = 3.5;
+    pub const OCTAVES: u32 = 3;
+    pub const SEED: u32 = 777;
+    /// It rises towards the back wall, as in most reef tanks: from front to back by this much of the height of
+    /// the waves.
+    pub const SLOPE: f32 = 0.6;
+    /// It is never thinner than this (m), or than this share of the bed if that is less, nor higher than this over
+    /// its mean height (m).
+    pub const LEAST_M: f32 = 0.075;
+    pub const LEAST_SHARE: f32 = 0.9;
+    pub const HIGHEST_M: f32 = 0.02;
+}
+
+/// The base shapes of rocks, relative to their half-sizes `[x, y, z]` unless they are in m.
+mod shape {
+    /// Shelf: edges as round as it is thick, but no rounder than this share of its width. Least half-sizes of the
+    /// flat part (m).
+    pub const SHELF_ROUND: f32 = 0.35;
+    pub const SHELF_LEAST_M: [f32; 3] = [0.005, 0.003, 0.005];
+    /// Arch: radius of the bow, of the rock it is made of and at least (m), and how far the bow is lowered,
+    /// relative to its radius.
+    pub const ARCH_BOW: f32 = 0.72;
+    pub const ARCH_THICK: f32 = 0.45;
+    pub const ARCH_THICK_M: f32 = 0.014;
+    pub const ARCH_LOW: f32 = 0.25;
+    /// Branch: a stem and a side branch from it. Ends, radius relative to the depth, and least radius (m).
+    pub const STEM: [[f32; 3]; 2] = [[-0.6, -0.6, 0.0], [0.55, 0.75, 0.2]];
+    pub const STEM_THICK: f32 = 0.32;
+    pub const STEM_THICK_M: f32 = 0.012;
+    pub const SIDE: [[f32; 3]; 2] = [[0.0, -0.1, 0.0], [-0.45, 0.65, -0.3]];
+    pub const SIDE_THICK: f32 = 0.26;
+    pub const SIDE_THICK_M: f32 = 0.010;
+    /// Over which distance the two melt into each other (m).
+    pub const MELT_M: f32 = 0.012;
+}
+
+/// The relief of the simulated rock, made of noise. `PER_M` is how many cells or waves there are to a metre, and
+/// heights and depths are in m. Seeds are added to that of the rock.
+mod relief {
+    /// Mixes the id of a rock into its seed: 2^32 over the golden ratio.
+    pub const ID_MIX: u32 = 2_654_435_761;
+    /// Further from the base shape than this there is no relief to work out (m).
+    pub const REACH_M: f32 = 0.035;
+    /// The shape is bent, so that the heads of old corals are not all alike: along each axis by noise from
+    /// another place and seed.
+    pub const BEND_PER_M: f32 = 13.0;
+    pub const BEND_OCTAVES: u32 = 2;
+    pub const BEND_M: f32 = 0.014;
+    pub const BEND_Y: ([f32; 3], u32) = ([4.3, -2.1, 7.7], 11);
+    pub const BEND_Z: ([f32; 3], u32) = ([-6.1, 5.9, -3.4], 23);
+    /// The bend also moves the surface itself in and out, by this share.
+    pub const BEND_OUT: f32 = 0.55;
+    /// Large round heads of fossil corals that stand out: how high, and how wide in cells.
+    pub const HEADS_PER_M: f32 = 21.0;
+    pub const HEADS_WIDE: f32 = 0.85;
+    pub const HEADS_M: f32 = 0.022;
+    pub const HEADS_SEED: u32 = 37;
+    /// Smaller lobes on them, about 2 cm across.
+    pub const BUDS_PER_M: f32 = 46.0;
+    pub const BUDS_WIDE: f32 = 0.78;
+    pub const BUDS_M: f32 = 0.015;
+    pub const BUDS_SEED: u32 = 73;
+    /// Ledges of old plating corals: waves (rad/m) up the rock, how the bend shifts them (rad/m), and their height.
+    pub const LEDGES: f32 = 48.0;
+    pub const LEDGES_BENT: f32 = 95.0;
+    pub const LEDGES_M: f32 = 0.0042;
+    /// Caves: cells to a metre along each axis, how wide they are (in cells), and how deep for each cell.
+    pub const CAVES_PER_M: [f32; 3] = [16.5, 19.0, 16.5];
+    pub const CAVES_WIDE: f32 = 0.39;
+    pub const CAVES_M: f32 = 0.044;
+    pub const CAVES_SEED: u32 = 109;
+}
+
+/// Rocks of one cluster melt into each other over this distance (m). There are at most so many clusters; those
+/// with higher numbers are taken to be of the last.
+const MELT_M: f32 = 0.014;
+pub(crate) const CLUSTERS: usize = 8;
+/// Far away from any rock (m).
+const FAR_M: f32 = 1e6;
+/// Rocks further off than the nearest one by this much (m) cannot melt into it.
+const SKIP_M: f32 = 0.02;
+/// Step to either side for the slope of the distance (m).
+const SLOPE_M: f32 = 0.002;
+
+/// A round dome of height 1, by the distance from its middle and how wide it is.
+fn dome(distance: f32, wide: f32) -> f32 {
+    let r = (distance / wide).min(1.0);
+    (1.0 - r * r).powi(2)
 }
 
 /// Evaluable continuous SDF for the live-rock aquascape and contoured aragonite sand bed.
@@ -203,7 +311,7 @@ impl SupportGrid {
                         let y = lo[1] + j as f32 * h;
                         // Rock below the sand surface does not count: a lobe has to rest on
                         // the bed with a thick contact, not on a thin stalk buried in it.
-                        let d = field.eval_rock_sdf_raw([x, y, z]).max(ys - 0.002 - y);
+                        let d = field.eval_rock_sdf_raw([x, y, z]).max(ys - FOOT_M - y);
                         if d > 0.0 {
                             support::NOT_ROCK
                         } else if d > -core {
@@ -286,7 +394,7 @@ impl AquascapeField {
         let mut guard = 0;
         while field.estimate_sand_coverage() > cfg.max_sand_coverage
             && pieces.len() > 2
-            && guard < 12
+            && guard < TRIMS
         {
             // Prefer dropping rubble or shrinking base pieces gently
             if let Some(idx) = pieces
@@ -296,8 +404,8 @@ impl AquascapeField {
                 pieces.remove(idx);
             } else {
                 for p in &mut pieces {
-                    p.scale[0] *= 0.92;
-                    p.scale[2] *= 0.92;
+                    p.scale[0] *= TRIMMED;
+                    p.scale[2] *= TRIMMED;
                 }
             }
             field = Self::build(tank, bed.clone(), cfg.seed, pieces.clone(), cfg.attachment);
@@ -319,7 +427,7 @@ impl AquascapeField {
                 let r_max =
                     (p.scale[0] * p.scale[0] + p.scale[1] * p.scale[1] + p.scale[2] * p.scale[2])
                         .sqrt()
-                        + 0.03;
+                        + BUMPS_M;
                 [
                     p.position[0] - r_max,
                     p.position[1] - r_max,
@@ -358,12 +466,17 @@ impl AquascapeField {
     pub fn sand_height(&self, x: f32, z: f32) -> f32 {
         let mean_y = self.bed.plenum_height_m + self.bed.sand_mean_depth_m;
         let undul = self.bed.sand_undulation_m;
-        let n = fbm_2d(x * 3.5, z * 3.5, 3, (self.seed as u32).wrapping_add(777));
-        // Gentle slope slightly higher toward back wall (Z=0) for natural reef perspective
-        let back_slope = (0.5 - (z / self.tank.depth_z).clamp(0.0, 1.0)) * undul * 0.6;
+        let n = fbm_2d(
+            x * sand::WAVES_PER_M,
+            z * sand::WAVES_PER_M,
+            sand::OCTAVES,
+            (self.seed as u32).wrapping_add(sand::SEED),
+        );
+        let back_slope = (0.5 - (z / self.tank.depth_z).clamp(0.0, 1.0)) * undul * sand::SLOPE;
         let y = mean_y + n * undul + back_slope;
-        let min_y = self.bed.plenum_height_m + 0.075_f32.min(0.9 * self.bed.sand_mean_depth_m);
-        let max_y = self.bed.plenum_height_m + self.bed.sand_mean_depth_m + 0.02;
+        let min_y = self.bed.plenum_height_m
+            + sand::LEAST_M.min(sand::LEAST_SHARE * self.bed.sand_mean_depth_m);
+        let max_y = self.bed.plenum_height_m + self.bed.sand_mean_depth_m + sand::HIGHEST_M;
         y.clamp(min_y, max_y)
     }
 
@@ -381,101 +494,67 @@ impl AquascapeField {
         let base = match piece.archetype {
             RockArchetype::Boulder | RockArchetype::Rubble => sd_ellipsoid(lp, s),
             RockArchetype::Shelf => {
-                let r = s[1].min(s[0] * 0.35).min(s[2] * 0.35);
-                sd_round_box(
-                    lp,
-                    [
-                        (s[0] - r).max(0.005),
-                        (s[1] - r).max(0.003),
-                        (s[2] - r).max(0.005),
-                    ],
-                    r,
-                )
+                let r = s[1]
+                    .min(s[0] * shape::SHELF_ROUND)
+                    .min(s[2] * shape::SHELF_ROUND);
+                let flat = std::array::from_fn(|a| (s[a] - r).max(shape::SHELF_LEAST_M[a]));
+                sd_round_box(lp, flat, r)
             }
             RockArchetype::Arch => {
-                let major = s[0] * 0.72;
-                let minor = s[1].min(s[2]) * 0.45;
+                let major = s[0] * shape::ARCH_BOW;
+                let minor = s[1].min(s[2]) * shape::ARCH_THICK;
                 sd_arch(
-                    [lp[0], lp[1] + major * 0.25, lp[2]],
+                    [lp[0], lp[1] + major * shape::ARCH_LOW, lp[2]],
                     major,
-                    minor.max(0.014),
+                    minor.max(shape::ARCH_THICK_M),
                 )
             }
             RockArchetype::Branch => {
-                let d1 = sd_capsule(
-                    lp,
-                    [-s[0] * 0.6, -s[1] * 0.6, 0.0],
-                    [s[0] * 0.55, s[1] * 0.75, s[2] * 0.2],
-                    (s[2] * 0.32).max(0.012),
-                );
-                let d2 = sd_capsule(
-                    lp,
-                    [0.0, -s[1] * 0.1, 0.0],
-                    [-s[0] * 0.45, s[1] * 0.65, -s[2] * 0.3],
-                    (s[2] * 0.26).max(0.010),
-                );
-                smin(d1, d2, 0.012)
+                let branch = |[from, to]: [[f32; 3]; 2], thick: f32, least_m: f32| {
+                    let at = |end: [f32; 3]| std::array::from_fn(|a| s[a] * end[a]);
+                    sd_capsule(lp, at(from), at(to), (s[2] * thick).max(least_m))
+                };
+                let stem = branch(shape::STEM, shape::STEM_THICK, shape::STEM_THICK_M);
+                let side = branch(shape::SIDE, shape::SIDE_THICK, shape::SIDE_THICK_M);
+                smin(stem, side, shape::MELT_M)
             }
         };
 
         // Skip expensive 3D noise far outside the piece
-        if base > 0.035 {
+        if base > relief::REACH_M {
             return base;
         }
 
-        let seed32 = (piece.seed as u32) ^ (piece.id.wrapping_mul(2_654_435_761));
-
-        // Domain-warp slightly so fossil coral colonies grow asymmetrically on top of each other
-        let warp_x = fbm_3d(lp[0] * 13.0, lp[1] * 13.0, lp[2] * 13.0, 2, seed32) * 0.014;
-        let warp_y = fbm_3d(
-            lp[0] * 13.0 + 4.3,
-            lp[1] * 13.0 - 2.1,
-            lp[2] * 13.0 + 7.7,
-            2,
-            seed32.wrapping_add(11),
-        ) * 0.014;
-        let warp_z = fbm_3d(
-            lp[0] * 13.0 - 6.1,
-            lp[1] * 13.0 + 5.9,
-            lp[2] * 13.0 - 3.4,
-            2,
-            seed32.wrapping_add(23),
-        ) * 0.014;
+        let seed32 = (piece.seed as u32) ^ (piece.id.wrapping_mul(relief::ID_MIX));
+        let bend = |([x, y, z], seed): ([f32; 3], u32)| {
+            fbm_3d(
+                lp[0] * relief::BEND_PER_M + x,
+                lp[1] * relief::BEND_PER_M + y,
+                lp[2] * relief::BEND_PER_M + z,
+                relief::BEND_OCTAVES,
+                seed32.wrapping_add(seed),
+            ) * relief::BEND_M
+        };
+        let warp_x = bend(([0.0; 3], 0));
+        let warp_y = bend(relief::BEND_Y);
+        let warp_z = bend(relief::BEND_Z);
         let wp = [lp[0] + warp_x, lp[1] + warp_y, lp[2] + warp_z];
+        // Distance to the nearest of points strewn about, in cells
+        let cells = |[x, y, z]: [f32; 3], seed: u32| {
+            worley_3d(wp[0] * x, wp[1] * y, wp[2] * z, seed32.wrapping_add(seed))
+        };
 
-        // 1. Macro bulbous fossil coral heads growing OUTWARD as smooth rounded domes (1 - r^2)^2
-        let w_macro = worley_3d(
-            wp[0] * 21.0,
-            wp[1] * 21.0,
-            wp[2] * 21.0,
-            seed32.wrapping_add(37),
-        );
-        let r_m = (w_macro / 0.85).min(1.0);
-        let macro_bulbs = -((1.0 - r_m * r_m).powi(2)) * 0.022;
+        let heads = cells([relief::HEADS_PER_M; 3], relief::HEADS_SEED);
+        let heads = -dome(heads, relief::HEADS_WIDE) * relief::HEADS_M;
+        let buds = cells([relief::BUDS_PER_M; 3], relief::BUDS_SEED);
+        let buds = -dome(buds, relief::BUDS_WIDE) * relief::BUDS_M;
+        let ledges = ((wp[1] * relief::LEDGES + warp_x * relief::LEDGES_BENT).sin())
+            * relief::LEDGES_M
+            * piece.strata_bias;
+        let caves = cells(relief::CAVES_PER_M, relief::CAVES_SEED);
+        let caves = (relief::CAVES_WIDE - caves).max(0.0) * relief::CAVES_M * piece.cavity_strength;
 
-        // 2. Botryoidal cauliflower coral buds (~1.8-2.4 cm smooth rounded lobes, NO pointy cones!)
-        let w_buds = worley_3d(
-            wp[0] * 46.0,
-            wp[1] * 46.0,
-            wp[2] * 46.0,
-            seed32.wrapping_add(73),
-        );
-        let r_b = (w_buds / 0.78).min(1.0);
-        let coral_buds = -((1.0 - r_b * r_b).powi(2)) * 0.015;
-
-        // 3. Subtle tiered plating coral ledges (fossil Montipora / Porites growth strata)
-        let strata = ((wp[1] * 48.0 + warp_x * 95.0).sin()) * 0.0042 * piece.strata_bias;
-
-        // 4. Deep cavernous eroded coral-skeleton holes & overhangs (carved INWARD)
-        let w_cave = worley_3d(
-            wp[0] * 16.5,
-            wp[1] * 19.0,
-            wp[2] * 16.5,
-            seed32.wrapping_add(109),
-        );
-        let caves = (0.39 - w_cave).max(0.0) * 0.044 * piece.cavity_strength;
-
-        base + warp_x * 0.55 + macro_bulbs + coral_buds + strata + caves
+        base + warp_x * relief::BEND_OUT + heads + buds + ledges + caves
     }
 
     /// How far a fully removed node pushes the rock SDF out (m): more than any lobe is thick.
@@ -498,10 +577,10 @@ impl AquascapeField {
 
     /// Signed distance of the composed pieces before floating fragments are removed.
     fn eval_rock_sdf_raw(&self, p: [f32; 3]) -> f32 {
-        let mut best_global = 1e6_f32;
+        let mut best_global = FAR_M;
         // Group smooth-min by cluster_id (small count: typically 1..4 clusters)
-        let mut cluster_d = [1e6_f32; 8];
-        let mut cluster_used = [false; 8];
+        let mut cluster_d = [FAR_M; CLUSTERS];
+        let mut cluster_used = [false; CLUSTERS];
 
         for (i, piece) in self.pieces.iter().enumerate() {
             let bb = self.piece_aabbs[i];
@@ -510,24 +589,24 @@ impl AquascapeField {
             let dy = (bb[1] - p[1]).max(0.0).max(p[1] - bb[4]);
             let dz = (bb[2] - p[2]).max(0.0).max(p[2] - bb[5]);
             let bb_dist = (dx * dx + dy * dy + dz * dz).sqrt();
-            if bb_dist > best_global + 0.02 {
+            if bb_dist > best_global + SKIP_M {
                 continue;
             }
 
             let d = Self::eval_piece_sdf(piece, p);
-            let cid = (piece.cluster_id as usize).min(7);
+            let cid = (piece.cluster_id as usize).min(CLUSTERS - 1);
             if !cluster_used[cid] {
                 cluster_d[cid] = d;
                 cluster_used[cid] = true;
             } else {
-                cluster_d[cid] = smin(cluster_d[cid], d, 0.014);
+                cluster_d[cid] = smin(cluster_d[cid], d, MELT_M);
             }
             if cluster_d[cid] < best_global {
                 best_global = cluster_d[cid];
             }
         }
 
-        for cid in 0..8 {
+        for cid in 0..CLUSTERS {
             if cluster_used[cid] && cluster_d[cid] < best_global {
                 best_global = cluster_d[cid];
             }
@@ -537,7 +616,7 @@ impl AquascapeField {
 
     /// Outward unit surface normal of the rock SDF at `p`.
     pub fn eval_rock_normal(&self, p: [f32; 3]) -> [f32; 3] {
-        let eps = 0.002_f32;
+        let eps = SLOPE_M;
         let gx = self.eval_rock_sdf([p[0] + eps, p[1], p[2]])
             - self.eval_rock_sdf([p[0] - eps, p[1], p[2]]);
         let gy = self.eval_rock_sdf([p[0], p[1] + eps, p[2]])
@@ -554,21 +633,50 @@ impl AquascapeField {
 
     /// Estimate fraction of sand surface covered by rockwork (used to enforce Jaubert open-sand rule).
     pub fn estimate_sand_coverage(&self) -> f32 {
-        let nx = 30;
-        let nz = 20;
+        /// Points looked at along the tank and across.
+        const POINTS: [usize; 2] = [30, 20];
+        let [nx, nz] = POINTS;
         let mut covered = 0usize;
         for iz in 0..nz {
             let z = (iz as f32 + 0.5) / nz as f32 * self.tank.depth_z;
             for ix in 0..nx {
                 let x = (ix as f32 + 0.5) / nx as f32 * self.tank.length_x;
                 let ys = self.sand_height(x, z);
-                if self.eval_rock_sdf([x, ys + 0.004, z]) <= 0.0 {
+                if self.eval_rock_sdf([x, ys + OVER_SAND_M, z]) <= 0.0 {
                     covered += 1;
                 }
             }
         }
         covered as f32 / (nx * nz) as f32
     }
+}
+
+/// Seeds of 63 bits can be written as TOML, which knows signed numbers only.
+pub(crate) const SEED_BITS: u64 = 0x7fff_ffff_ffff_ffff;
+
+/// What rocks of a preset keep free (m): below the surface, and to the panes. Large ones in a small tank go no
+/// further in than `MOST_ROOM` of its size, and a rock counts as reaching `RISES` of its height over its middle.
+const TOP_CLEAR_M: f32 = 0.045;
+const SIDE_CLEAR_M: f32 = 0.045;
+const FRONT_CLEAR_M: f32 = 0.055;
+const BACK_CLEAR_M: f32 = 0.040;
+const MOST_ROOM: f32 = 0.45;
+const RISES: f32 = 0.6;
+
+/// A rock of a preset. The layouts below were laid out by eye; sizes and angles vary with the seed.
+struct Stone {
+    archetype: RockArchetype,
+    /// Its middle (m), and half its size along its own axes (m).
+    at: [f32; 3],
+    size: [f32; 3],
+    /// How it is turned (rad).
+    yaw: f32,
+    pitch: f32,
+    roll: f32,
+    /// See [`RockPiece`].
+    cluster_id: u16,
+    cavity: f32,
+    strata: f32,
 }
 
 /// Generate a deterministic, physically grounded Indo-Pacific live-rock layout for a preset.
@@ -581,37 +689,28 @@ pub fn generate_preset_pieces(
     let mut rng = SplitMix64::new(seed);
     let mut pieces = Vec::new();
     let sand_y = bed.plenum_height_m + bed.sand_mean_depth_m;
-    let max_top = tank.water_surface_y - 0.045; // >= 4.5 cm clearance below water surface
+    let max_top = tank.water_surface_y - TOP_CLEAR_M;
     let mut next_id = 1u32;
 
-    let mut push_piece = |archetype: RockArchetype,
-                          pos: [f32; 3],
-                          scale: [f32; 3],
-                          yaw: f32,
-                          pitch: f32,
-                          roll: f32,
-                          cluster_id: u16,
-                          cavity: f32,
-                          strata: f32,
-                          rng: &mut SplitMix64| {
-        // Clamp horizontally so >= 4.5 cm clearance from front/side glass
-        let margin_x = (scale[0] + 0.045).min(tank.length_x * 0.45);
-        let margin_z_front = (scale[2] + 0.055).min(tank.depth_z * 0.45);
-        let margin_z_back = (scale[2] + 0.040).min(tank.depth_z * 0.45);
-        let x = pos[0].clamp(margin_x, tank.length_x - margin_x);
-        let z = pos[2].clamp(margin_z_back, tank.depth_z - margin_z_front);
-        let y = pos[1].min(max_top - scale[1] * 0.6);
+    let mut push_piece = |stone: Stone, rng: &mut SplitMix64| {
+        let Stone { at, size, .. } = stone;
+        let room = |half: f32, clear: f32, tank: f32| (half + clear).min(tank * MOST_ROOM);
+        let margin_x = room(size[0], SIDE_CLEAR_M, tank.length_x);
+        let margin_z_front = room(size[2], FRONT_CLEAR_M, tank.depth_z);
+        let margin_z_back = room(size[2], BACK_CLEAR_M, tank.depth_z);
+        let x = at[0].clamp(margin_x, tank.length_x - margin_x);
+        let z = at[2].clamp(margin_z_back, tank.depth_z - margin_z_front);
+        let y = at[1].min(max_top - size[1] * RISES);
         pieces.push(RockPiece {
             id: next_id,
-            // Mask to 63 bits so `RockPiece.seed` always round-trips cleanly in TOML (signed i64)
-            seed: rng.next_u64() & 0x7fff_ffff_ffff_ffff,
-            archetype,
+            seed: rng.next_u64() & SEED_BITS,
+            archetype: stone.archetype,
             position: [x, y, z],
-            rotation: quat_from_yaw_pitch_roll(yaw, pitch, roll),
-            scale,
-            cavity_strength: cavity,
-            strata_bias: strata,
-            cluster_id,
+            rotation: quat_from_yaw_pitch_roll(stone.yaw, stone.pitch, stone.roll),
+            scale: size,
+            cavity_strength: stone.cavity,
+            strata_bias: stone.strata,
+            cluster_id: stone.cluster_id,
         });
         next_id += 1;
     };
@@ -626,135 +725,151 @@ pub fn generate_preset_pieces(
 
             // 1. Lower-left base fossil coral head (embedded ~1 cm in coarse sand)
             push_piece(
-                RockArchetype::Boulder,
-                [cx - 0.072, sand_y + 0.030, cz + 0.025],
-                [
-                    rng.range(0.056, 0.068),
-                    rng.range(0.036, 0.044),
-                    rng.range(0.050, 0.060),
-                ],
-                rng.range(-0.5, 0.5),
-                rng.range(-0.15, 0.15),
-                rng.range(-0.15, 0.15),
-                0,
-                0.90,
-                0.45,
+                Stone {
+                    archetype: RockArchetype::Boulder,
+                    at: [cx - 0.072, sand_y + 0.030, cz + 0.025],
+                    size: [
+                        rng.range(0.056, 0.068),
+                        rng.range(0.036, 0.044),
+                        rng.range(0.050, 0.060),
+                    ],
+                    yaw: rng.range(-0.5, 0.5),
+                    pitch: rng.range(-0.15, 0.15),
+                    roll: rng.range(-0.15, 0.15),
+                    cluster_id: 0,
+                    cavity: 0.90,
+                    strata: 0.45,
+                },
                 &mut rng,
             );
 
             // 2. Lower-right core fossil base supporting the right peak
             push_piece(
-                RockArchetype::Boulder,
-                [cx + 0.055, sand_y + 0.034, cz - 0.015],
-                [
-                    rng.range(0.068, 0.082),
-                    rng.range(0.042, 0.052),
-                    rng.range(0.056, 0.068),
-                ],
-                rng.range(-0.5, 0.5),
-                rng.range(-0.12, 0.12),
-                rng.range(-0.12, 0.12),
-                1,
-                0.85,
-                0.55,
+                Stone {
+                    archetype: RockArchetype::Boulder,
+                    at: [cx + 0.055, sand_y + 0.034, cz - 0.015],
+                    size: [
+                        rng.range(0.068, 0.082),
+                        rng.range(0.042, 0.052),
+                        rng.range(0.056, 0.068),
+                    ],
+                    yaw: rng.range(-0.5, 0.5),
+                    pitch: rng.range(-0.12, 0.12),
+                    roll: rng.range(-0.12, 0.12),
+                    cluster_id: 1,
+                    cavity: 0.85,
+                    strata: 0.55,
+                },
                 &mut rng,
             );
 
             // 3. Large overhanging upper-left bulbous fossil coral head (creates dark cave beneath!)
             push_piece(
-                RockArchetype::Boulder,
-                [cx - 0.042, sand_y + 0.086, cz + 0.005],
-                [
-                    rng.range(0.074, 0.088),
-                    rng.range(0.044, 0.054),
-                    rng.range(0.056, 0.068),
-                ],
-                rng.range(-0.4, 0.4),
-                rng.range(-0.14, 0.10),
-                rng.range(-0.18, 0.12),
-                2,
-                0.95,
-                0.60,
+                Stone {
+                    archetype: RockArchetype::Boulder,
+                    at: [cx - 0.042, sand_y + 0.086, cz + 0.005],
+                    size: [
+                        rng.range(0.074, 0.088),
+                        rng.range(0.044, 0.054),
+                        rng.range(0.056, 0.068),
+                    ],
+                    yaw: rng.range(-0.4, 0.4),
+                    pitch: rng.range(-0.14, 0.10),
+                    roll: rng.range(-0.18, 0.12),
+                    cluster_id: 2,
+                    cavity: 0.95,
+                    strata: 0.60,
+                },
                 &mut rng,
             );
 
             // 4. Tall stacked right-side fossil coral crag / dome rising higher than the left shoulder
             push_piece(
-                RockArchetype::Boulder,
-                [cx + 0.052, sand_y + 0.098, cz - 0.022],
-                [
-                    rng.range(0.056, 0.068),
-                    rng.range(0.062, 0.074),
-                    rng.range(0.048, 0.058),
-                ],
-                rng.range(-0.6, 0.6),
-                rng.range(-0.18, 0.18),
-                rng.range(-0.16, 0.16),
-                1,
-                0.85,
-                0.50,
+                Stone {
+                    archetype: RockArchetype::Boulder,
+                    at: [cx + 0.052, sand_y + 0.098, cz - 0.022],
+                    size: [
+                        rng.range(0.056, 0.068),
+                        rng.range(0.062, 0.074),
+                        rng.range(0.048, 0.058),
+                    ],
+                    yaw: rng.range(-0.6, 0.6),
+                    pitch: rng.range(-0.18, 0.18),
+                    roll: rng.range(-0.16, 0.16),
+                    cluster_id: 1,
+                    cavity: 0.85,
+                    strata: 0.50,
+                },
                 &mut rng,
             );
 
             // 5. Secondary bulbous Porites-like lobe fused on upper-left crown
             push_piece(
-                RockArchetype::Boulder,
-                [cx - 0.078, sand_y + 0.098, cz + 0.022],
-                [
-                    rng.range(0.036, 0.046),
-                    rng.range(0.030, 0.038),
-                    rng.range(0.034, 0.044),
-                ],
-                rng.range(0.0, ROTATION_RANGE_RAD),
-                rng.range(-0.2, 0.2),
-                rng.range(-0.2, 0.2),
-                2,
-                0.70,
-                0.35,
+                Stone {
+                    archetype: RockArchetype::Boulder,
+                    at: [cx - 0.078, sand_y + 0.098, cz + 0.022],
+                    size: [
+                        rng.range(0.036, 0.046),
+                        rng.range(0.030, 0.038),
+                        rng.range(0.034, 0.044),
+                    ],
+                    yaw: rng.range(0.0, ROTATION_RANGE_RAD),
+                    pitch: rng.range(-0.2, 0.2),
+                    roll: rng.range(-0.2, 0.2),
+                    cluster_id: 2,
+                    cavity: 0.70,
+                    strata: 0.35,
+                },
                 &mut rng,
             );
 
             // 6. Protruding mid-right fossil coral shelf/knuckle jutting toward foreground
             push_piece(
-                RockArchetype::Shelf,
-                [cx + 0.068, sand_y + 0.062, cz + 0.036],
-                [
-                    rng.range(0.050, 0.062),
-                    rng.range(0.022, 0.028),
-                    rng.range(0.040, 0.050),
-                ],
-                rng.range(-0.45, 0.45),
-                rng.range(-0.12, 0.16),
-                rng.range(-0.14, 0.14),
-                3,
-                0.80,
-                0.75,
+                Stone {
+                    archetype: RockArchetype::Shelf,
+                    at: [cx + 0.068, sand_y + 0.062, cz + 0.036],
+                    size: [
+                        rng.range(0.050, 0.062),
+                        rng.range(0.022, 0.028),
+                        rng.range(0.040, 0.050),
+                    ],
+                    yaw: rng.range(-0.45, 0.45),
+                    pitch: rng.range(-0.12, 0.16),
+                    roll: rng.range(-0.14, 0.14),
+                    cluster_id: 3,
+                    cavity: 0.80,
+                    strata: 0.75,
+                },
                 &mut rng,
             );
 
             // 7. Clustered base coral-rubble nuggets nestled right against the front-center & right foot
             push_piece(
-                RockArchetype::Rubble,
-                [cx + 0.008, sand_y + 0.018, cz + 0.068],
-                [0.034, 0.024, 0.028],
-                rng.range(0.0, ROTATION_RANGE_RAD),
-                0.1,
-                -0.1,
-                4,
-                0.75,
-                0.30,
+                Stone {
+                    archetype: RockArchetype::Rubble,
+                    at: [cx + 0.008, sand_y + 0.018, cz + 0.068],
+                    size: [0.034, 0.024, 0.028],
+                    yaw: rng.range(0.0, ROTATION_RANGE_RAD),
+                    pitch: 0.1,
+                    roll: -0.1,
+                    cluster_id: 4,
+                    cavity: 0.75,
+                    strata: 0.30,
+                },
                 &mut rng,
             );
             push_piece(
-                RockArchetype::Rubble,
-                [cx + 0.118, sand_y + 0.018, cz + 0.026],
-                [0.032, 0.022, 0.028],
-                rng.range(0.0, ROTATION_RANGE_RAD),
-                -0.1,
-                0.15,
-                5,
-                0.70,
-                0.30,
+                Stone {
+                    archetype: RockArchetype::Rubble,
+                    at: [cx + 0.118, sand_y + 0.018, cz + 0.026],
+                    size: [0.032, 0.022, 0.028],
+                    yaw: rng.range(0.0, ROTATION_RANGE_RAD),
+                    pitch: -0.1,
+                    roll: 0.15,
+                    cluster_id: 5,
+                    cavity: 0.70,
+                    strata: 0.30,
+                },
                 &mut rng,
             );
         }
@@ -764,39 +879,45 @@ pub fn generate_preset_pieces(
             let lx = tank.length_x * 0.29;
             let lz = tank.depth_z * 0.46;
             push_piece(
-                RockArchetype::Boulder,
-                [lx, sand_y + 0.048, lz],
-                [0.075, 0.058, 0.062],
-                rng.range(-0.4, 0.4),
-                0.08,
-                -0.08,
-                0,
-                0.80,
-                0.65,
+                Stone {
+                    archetype: RockArchetype::Boulder,
+                    at: [lx, sand_y + 0.048, lz],
+                    size: [0.075, 0.058, 0.062],
+                    yaw: rng.range(-0.4, 0.4),
+                    pitch: 0.08,
+                    roll: -0.08,
+                    cluster_id: 0,
+                    cavity: 0.80,
+                    strata: 0.65,
+                },
                 &mut rng,
             );
             push_piece(
-                RockArchetype::Shelf,
-                [lx + 0.035, sand_y + 0.098, lz + 0.015],
-                [0.072, 0.020, 0.052],
-                rng.range(-0.3, 0.3),
-                0.10,
-                -0.12,
-                0,
-                0.65,
-                0.90,
+                Stone {
+                    archetype: RockArchetype::Shelf,
+                    at: [lx + 0.035, sand_y + 0.098, lz + 0.015],
+                    size: [0.072, 0.020, 0.052],
+                    yaw: rng.range(-0.3, 0.3),
+                    pitch: 0.10,
+                    roll: -0.12,
+                    cluster_id: 0,
+                    cavity: 0.65,
+                    strata: 0.90,
+                },
                 &mut rng,
             );
             push_piece(
-                RockArchetype::Branch,
-                [lx - 0.015, sand_y + 0.125, lz - 0.010],
-                [0.048, 0.052, 0.038],
-                rng.range(0.0, ROTATION_RANGE_RAD),
-                0.0,
-                0.1,
-                0,
-                0.70,
-                0.40,
+                Stone {
+                    archetype: RockArchetype::Branch,
+                    at: [lx - 0.015, sand_y + 0.125, lz - 0.010],
+                    size: [0.048, 0.052, 0.038],
+                    yaw: rng.range(0.0, ROTATION_RANGE_RAD),
+                    pitch: 0.0,
+                    roll: 0.1,
+                    cluster_id: 0,
+                    cavity: 0.70,
+                    strata: 0.40,
+                },
                 &mut rng,
             );
 
@@ -804,27 +925,31 @@ pub fn generate_preset_pieces(
             let rx = tank.length_x * 0.72;
             let rz = tank.depth_z * 0.50;
             push_piece(
-                RockArchetype::Boulder,
-                [rx, sand_y + 0.040, rz],
-                [0.068, 0.048, 0.058],
-                rng.range(-0.4, 0.4),
-                -0.06,
-                0.08,
-                1,
-                0.80,
-                0.60,
+                Stone {
+                    archetype: RockArchetype::Boulder,
+                    at: [rx, sand_y + 0.040, rz],
+                    size: [0.068, 0.048, 0.058],
+                    yaw: rng.range(-0.4, 0.4),
+                    pitch: -0.06,
+                    roll: 0.08,
+                    cluster_id: 1,
+                    cavity: 0.80,
+                    strata: 0.60,
+                },
                 &mut rng,
             );
             push_piece(
-                RockArchetype::Arch,
-                [rx - 0.065, sand_y + 0.042, rz - 0.015],
-                [0.066, 0.048, 0.038],
-                rng.range(-0.3, 0.3),
-                0.0,
-                0.06,
-                1,
-                0.75,
-                0.55,
+                Stone {
+                    archetype: RockArchetype::Arch,
+                    at: [rx - 0.065, sand_y + 0.042, rz - 0.015],
+                    size: [0.066, 0.048, 0.038],
+                    yaw: rng.range(-0.3, 0.3),
+                    pitch: 0.0,
+                    roll: 0.06,
+                    cluster_id: 1,
+                    cavity: 0.75,
+                    strata: 0.55,
+                },
                 &mut rng,
             );
         }
@@ -834,63 +959,73 @@ pub fn generate_preset_pieces(
             let bx = tank.length_x * 0.35;
             let bz = tank.depth_z * 0.36;
             push_piece(
-                RockArchetype::Boulder,
-                [bx, sand_y + 0.055, bz],
-                [0.095, 0.068, 0.065],
-                rng.range(-0.25, 0.25),
-                0.10,
-                0.0,
-                0,
-                0.80,
-                0.75,
+                Stone {
+                    archetype: RockArchetype::Boulder,
+                    at: [bx, sand_y + 0.055, bz],
+                    size: [0.095, 0.068, 0.065],
+                    yaw: rng.range(-0.25, 0.25),
+                    pitch: 0.10,
+                    roll: 0.0,
+                    cluster_id: 0,
+                    cavity: 0.80,
+                    strata: 0.75,
+                },
                 &mut rng,
             );
             push_piece(
-                RockArchetype::Boulder,
-                [bx + 0.135, sand_y + 0.042, bz + 0.015],
-                [0.072, 0.050, 0.054],
-                rng.range(-0.3, 0.3),
-                0.05,
-                -0.08,
-                0,
-                0.75,
-                0.70,
+                Stone {
+                    archetype: RockArchetype::Boulder,
+                    at: [bx + 0.135, sand_y + 0.042, bz + 0.015],
+                    size: [0.072, 0.050, 0.054],
+                    yaw: rng.range(-0.3, 0.3),
+                    pitch: 0.05,
+                    roll: -0.08,
+                    cluster_id: 0,
+                    cavity: 0.75,
+                    strata: 0.70,
+                },
                 &mut rng,
             );
             push_piece(
-                RockArchetype::Shelf,
-                [bx + 0.065, sand_y + 0.115, bz + 0.048],
-                [0.105, 0.020, 0.062],
-                rng.range(-0.2, 0.2),
-                0.14,
-                0.0,
-                0,
-                0.60,
-                0.95,
+                Stone {
+                    archetype: RockArchetype::Shelf,
+                    at: [bx + 0.065, sand_y + 0.115, bz + 0.048],
+                    size: [0.105, 0.020, 0.062],
+                    yaw: rng.range(-0.2, 0.2),
+                    pitch: 0.14,
+                    roll: 0.0,
+                    cluster_id: 0,
+                    cavity: 0.60,
+                    strata: 0.95,
+                },
                 &mut rng,
             );
             push_piece(
-                RockArchetype::Shelf,
-                [bx - 0.035, sand_y + 0.148, bz + 0.015],
-                [0.075, 0.019, 0.050],
-                rng.range(-0.25, 0.25),
-                0.08,
-                -0.1,
-                0,
-                0.65,
-                0.90,
+                Stone {
+                    archetype: RockArchetype::Shelf,
+                    at: [bx - 0.035, sand_y + 0.148, bz + 0.015],
+                    size: [0.075, 0.019, 0.050],
+                    yaw: rng.range(-0.25, 0.25),
+                    pitch: 0.08,
+                    roll: -0.1,
+                    cluster_id: 0,
+                    cavity: 0.65,
+                    strata: 0.90,
+                },
                 &mut rng,
             );
             push_piece(
-                RockArchetype::Rubble,
-                [bx + 0.195, sand_y + 0.018, bz + 0.095],
-                [0.036, 0.022, 0.028],
-                rng.range(0.0, ROTATION_RANGE_RAD),
-                0.0,
-                0.0,
-                1,
-                0.70,
-                0.50,
+                Stone {
+                    archetype: RockArchetype::Rubble,
+                    at: [bx + 0.195, sand_y + 0.018, bz + 0.095],
+                    size: [0.036, 0.022, 0.028],
+                    yaw: rng.range(0.0, ROTATION_RANGE_RAD),
+                    pitch: 0.0,
+                    roll: 0.0,
+                    cluster_id: 1,
+                    cavity: 0.70,
+                    strata: 0.50,
+                },
                 &mut rng,
             );
         }

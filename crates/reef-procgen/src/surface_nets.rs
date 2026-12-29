@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use reef_kernels::{idx_2d, idx_3d, GridDims2D, GridDims3D, PatchMaterial};
 
-use crate::aquascape::AquascapeField;
+use crate::aquascape::{AquascapeField, FOOT_M, OVER_SAND_M};
 
 /// Combined quad + triangle surface mesh matching `SurfacePatchGraph` 1-to-1 per quad.
 #[derive(Clone, Debug)]
@@ -140,21 +140,58 @@ fn quad_area_and_normal(p: [[f32; 3]; 4]) -> (f32, [f32; 3]) {
     }
 }
 
+/// Cells (m) of the water flow, of the water and light, twice as large, and of the rock surface.
+const FLOW_CELL_M: f32 = 0.01;
+const WATER_CELL_M: f32 = 0.02;
+const ROCK_CELL_M: f32 = 0.005;
+/// The grid of the water starts this far below the mean height of the sand (m), and has at least this height (m)
+/// and so many cells along each axis.
+const BELOW_SAND_M: f32 = 0.04;
+const LEAST_WATER_M: f32 = 0.10;
+const LEAST_CELLS: f32 = 4.0;
+/// How much of the sand in a cell is open is looked up at so many points along each of its sides. With less than
+/// this share open, it gets no patch of sand.
+const LOOKS: usize = 4;
+const LEAST_OPEN: f32 = 0.05;
+/// Smaller patches of rock are left out (m^2), and so are those that close it off at the sand: this near above the
+/// sand (m) and facing down (y of the normal).
+const LEAST_AREA_M2: f32 = 1e-8;
+const CAP_M: f32 = 0.001;
+const CAP_DOWN: f32 = -0.75;
+/// Step to either side for the slope of the sand (m).
+const SAND_SLOPE_M: f32 = 0.005;
+/// The water of a patch is looked up this far off it (m).
+const IN_FRONT_M: f32 = 0.01;
+/// How deep the rock is behind a patch is looked up in so many steps of this length (m).
+const DEPTH_STEPS: usize = 20;
+const DEPTH_STEP_M: f32 = 0.003;
+/// Animals can walk from sand to rock and glass where these are this near above the sand, and the middles of the
+/// patches this near to each other (m). Rock that faces down more than `SEAM_DOWN` (y of the normal) has no such
+/// way.
+const ROCK_SEAM_M: [f32; 2] = [0.018, 0.020];
+const GLASS_SEAM_M: [f32; 2] = [0.026, 0.024];
+const SEAM_DOWN: f32 = -0.25;
+/// Steps in which rock in the bed is looked for (m).
+const BED_STEP_M: f32 = 0.005;
+/// Patches of glass lie this far inside the pane (m), and the sand at the pane is looked up this far inside (m).
+const PANE_M: f32 = 0.001;
+const PANE_SAND_M: f32 = 0.002;
+
 /// Bake the procedural aquascape into exact `2x`-aligned grids, Surface Nets quads,
 /// CSR `SurfacePatchGraph`, and Jaubert `sand_open_fraction`.
 pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
     let tank = field.tank;
 
     // Exact 2x-aligned simulation grid dimensions (Phase 2 interface contract #1)
-    let dx_lbm = 0.01_f32; // 1.0 cm
-    let dx_bulk = 0.02_f32; // 2.0 cm
-    let y_active_min = (field.bed.plenum_height_m + field.bed.sand_mean_depth_m - 0.04)
+    let dx_lbm = FLOW_CELL_M;
+    let dx_bulk = WATER_CELL_M;
+    let y_active_min = (field.bed.plenum_height_m + field.bed.sand_mean_depth_m - BELOW_SAND_M)
         .max(field.bed.plenum_height_m);
-    let y_span = (tank.water_surface_y - y_active_min).max(0.10);
+    let y_span = (tank.water_surface_y - y_active_min).max(LEAST_WATER_M);
 
-    let nx_bulk = (tank.length_x / dx_bulk).round().max(4.0) as u32;
-    let ny_bulk = (y_span / dx_bulk).round().max(4.0) as u32;
-    let nz_bulk = (tank.depth_z / dx_bulk).round().max(4.0) as u32;
+    let nx_bulk = (tank.length_x / dx_bulk).round().max(LEAST_CELLS) as u32;
+    let ny_bulk = (y_span / dx_bulk).round().max(LEAST_CELLS) as u32;
+    let nz_bulk = (tank.depth_z / dx_bulk).round().max(LEAST_CELLS) as u32;
 
     let lbm_dims = GridDims3D::new(
         nx_bulk * 2,
@@ -182,17 +219,17 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
             rock_in_bed_2d[col] = rock_in_bed(&field, cx, cz);
 
             let mut open_count = 0u32;
-            for sz in 0..4 {
-                for sx in 0..4 {
-                    let x = ix as f32 * dx_bulk + (sx as f32 + 0.5) * (dx_bulk * 0.25);
-                    let z = iz as f32 * dx_bulk + (sz as f32 + 0.5) * (dx_bulk * 0.25);
+            for sz in 0..LOOKS {
+                for sx in 0..LOOKS {
+                    let x = ix as f32 * dx_bulk + (sx as f32 + 0.5) * (dx_bulk / LOOKS as f32);
+                    let z = iz as f32 * dx_bulk + (sz as f32 + 0.5) * (dx_bulk / LOOKS as f32);
                     let ys = field.sand_height(x, z);
-                    if field.eval_rock_sdf([x, ys + 0.004, z]) > 0.0 {
+                    if field.eval_rock_sdf([x, ys + OVER_SAND_M, z]) > 0.0 {
                         open_count += 1;
                     }
                 }
             }
-            let frac = open_count as f32 / 16.0;
+            let frac = open_count as f32 / (LOOKS * LOOKS) as f32;
             sand_open_fraction[col] = frac;
             open_sum += frac;
         }
@@ -200,7 +237,7 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
     let total_open_sand_fraction = open_sum / (n_cols as f32);
 
     // 2. Surface Nets extraction of live rock on a 5 mm grid above the sand bed
-    let ds = 0.005_f32; // 5 mm
+    let ds = ROCK_CELL_M;
     let y0 = (lbm_dims.origin[1]).max(field.bed.plenum_height_m + field.bed.buried_m());
     let sx = (tank.length_x / ds).round() as usize + 1;
     let sy = ((tank.water_surface_y - y0) / ds).round() as usize + 1;
@@ -213,7 +250,7 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
         let z = iz as f32 * ds;
         for ix in 0..sx {
             let x = ix as f32 * ds;
-            let ys = field.sand_height(x, z) - 0.002;
+            let ys = field.sand_height(x, z) - FOOT_M;
             for iy in 0..sy {
                 let y = y0 + iy as f32 * ds;
                 let d_rock = field.eval_rock_sdf([x, y, z]);
@@ -302,15 +339,14 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
             positions[q[3] as usize],
         ];
         let (area, geom_n) = quad_area_and_normal(p);
-        if area < 1e-8 {
+        if area < LEAST_AREA_M2 {
             return;
         }
-        // Skip underside flat caps sitting right on the sand clip plane facing straight down
         let center_y = 0.25 * (p[0][1] + p[1][1] + p[2][1] + p[3][1]);
         let center_x = 0.25 * (p[0][0] + p[1][0] + p[2][0] + p[3][0]);
         let center_z = 0.25 * (p[0][2] + p[1][2] + p[2][2] + p[3][2]);
         let ys = field.sand_height(center_x, center_z);
-        if center_y < ys + 0.001 && geom_n[1] < -0.75 {
+        if center_y < ys + CAP_M && geom_n[1] < CAP_DOWN {
             return;
         }
         // Ensure winding matches outward SDF normal
@@ -377,7 +413,7 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
             let x = (ix as f32 * dx_bulk).min(tank.length_x);
             let y = field.sand_height(x, z);
             // Finite difference sand normal
-            let eps = 0.005;
+            let eps = SAND_SLOPE_M;
             let hx = field.sand_height((x + eps).min(tank.length_x), z)
                 - field.sand_height((x - eps).max(0.0), z);
             let hz = field.sand_height(x, (z + eps).min(tank.depth_z))
@@ -391,7 +427,7 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
     for iz in 0..nz_bulk as usize {
         for ix in 0..nx_bulk as usize {
             let col = idx_2d(ix, iz, nx_bulk as usize);
-            if sand_open_fraction[col] <= 0.05 {
+            if sand_open_fraction[col] <= LEAST_OPEN {
                 continue;
             }
             let v00 = sand_v_base + (ix + snx * iz) as u32;
@@ -489,7 +525,11 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
         area_m2.push(area);
 
         // Backing bulk water cell sampled slightly outward along normal
-        let sample_pos = [cx + gn[0] * 0.01, cy + gn[1] * 0.01, cz + gn[2] * 0.01];
+        let sample_pos = [
+            cx + gn[0] * IN_FRONT_M,
+            cy + gn[1] * IN_FRONT_M,
+            cz + gn[2] * IN_FRONT_M,
+        ];
         let (bx, by, bz) = bulk_dims.world_to_clamped_cell(sample_pos);
         bulk_cell_idx.push(bulk_dims.idx(bx, by, bz) as u32);
 
@@ -497,8 +537,8 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
         let mat = PatchMaterial::from_u8(quad_materials[p_idx]);
         let depth = if mat == PatchMaterial::LiveRock {
             let mut d_in = 0.0_f32;
-            for step in 1..=20 {
-                let t = step as f32 * 0.003;
+            for step in 1..=DEPTH_STEPS {
+                let t = step as f32 * DEPTH_STEP_M;
                 let probe = [cx - gn[0] * t, cy - gn[1] * t, cz - gn[2] * t];
                 if field.eval_rock_sdf(probe) <= 0.0 {
                     d_in = t;
@@ -559,14 +599,16 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
         let ys = field.sand_height(cx, cz);
 
         let max_d2 = match mat {
-            PatchMaterial::LiveRock if cy <= ys + 0.018 && norm_y[i] > -0.25 => 0.020 * 0.020,
+            PatchMaterial::LiveRock if cy <= ys + ROCK_SEAM_M[0] && norm_y[i] > SEAM_DOWN => {
+                ROCK_SEAM_M[1] * ROCK_SEAM_M[1]
+            }
             PatchMaterial::GlassBack
             | PatchMaterial::GlassFront
             | PatchMaterial::GlassLeft
             | PatchMaterial::GlassRight
-                if cy <= ys + 0.026 =>
+                if cy <= ys + GLASS_SEAM_M[0] =>
             {
-                0.024 * 0.024
+                GLASS_SEAM_M[1] * GLASS_SEAM_M[1]
             }
             _ => continue,
         };
@@ -638,12 +680,12 @@ pub fn bake_aquascape(field: AquascapeField) -> BakedAquascape {
     }
 }
 
-/// Lowest and highest rock in the bed at `(x, z)`, in steps of 5 mm.
+/// Lowest and highest rock in the bed at `(x, z)`, in steps of `BED_STEP_M`.
 fn rock_in_bed(field: &AquascapeField, x: f32, z: f32) -> [f32; 2] {
     let floor = field.bed.plenum_height_m;
-    let steps = ((field.sand_height(x, z) - floor) / 0.005) as usize;
+    let steps = ((field.sand_height(x, z) - floor) / BED_STEP_M) as usize;
     (0..=steps)
-        .map(|k| floor + k as f32 * 0.005)
+        .map(|k| floor + k as f32 * BED_STEP_M)
         .filter(|&y| field.eval_rock_sdf([x, y, z]) < 0.0)
         .fold([f32::MAX, f32::MIN], |[lo, hi], y| [lo.min(y), hi.max(y)])
 }
@@ -680,10 +722,10 @@ fn append_glass_wall_quads(
         for iu in 0..su {
             let u = iu as f32 * dx;
             let p = match mat {
-                PatchMaterial::GlassBack => [u.min(tank.length_x), y, 0.001],
-                PatchMaterial::GlassFront => [u.min(tank.length_x), y, tank.depth_z - 0.001],
-                PatchMaterial::GlassLeft => [0.001, y, u.min(tank.depth_z)],
-                PatchMaterial::GlassRight => [tank.length_x - 0.001, y, u.min(tank.depth_z)],
+                PatchMaterial::GlassBack => [u.min(tank.length_x), y, PANE_M],
+                PatchMaterial::GlassFront => [u.min(tank.length_x), y, tank.depth_z - PANE_M],
+                PatchMaterial::GlassLeft => [PANE_M, y, u.min(tank.depth_z)],
+                PatchMaterial::GlassRight => [tank.length_x - PANE_M, y, u.min(tank.depth_z)],
                 _ => [0.0, y, 0.0],
             };
             positions.push(p);
@@ -696,10 +738,10 @@ fn append_glass_wall_quads(
         for iu in 0..nu {
             let cu = (iu as f32 + 0.5) * dx;
             let (cx, cz) = match mat {
-                PatchMaterial::GlassBack => (cu.min(tank.length_x), 0.002),
-                PatchMaterial::GlassFront => (cu.min(tank.length_x), tank.depth_z - 0.002),
-                PatchMaterial::GlassLeft => (0.002, cu.min(tank.depth_z)),
-                PatchMaterial::GlassRight => (tank.length_x - 0.002, cu.min(tank.depth_z)),
+                PatchMaterial::GlassBack => (cu.min(tank.length_x), PANE_SAND_M),
+                PatchMaterial::GlassFront => (cu.min(tank.length_x), tank.depth_z - PANE_SAND_M),
+                PatchMaterial::GlassLeft => (PANE_SAND_M, cu.min(tank.depth_z)),
+                PatchMaterial::GlassRight => (tank.length_x - PANE_SAND_M, cu.min(tank.depth_z)),
                 _ => (0.0, 0.0),
             };
             // Only emit glass patches above the sand line
