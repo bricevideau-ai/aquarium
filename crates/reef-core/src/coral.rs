@@ -2369,10 +2369,14 @@ impl CoralState {
                     q[1] + OVER_GROUND_M * p.norm_y[i],
                     q[2] + OVER_GROUND_M * p.norm_z[i],
                 ];
-                let hit = self.colonies.iter().any(|c| {
-                    dist(q, c.anchor) < c.base_m
-                        || c.nodes().any(|n| dist(n.pos, above) < n.radius + CLOSED_M)
-                });
+                // Nothing grows under a foot
+                if self.colonies.iter().any(|c| dist(q, c.anchor) < c.base_m) {
+                    return (0.0, true);
+                }
+                let hit = self
+                    .colonies
+                    .iter()
+                    .any(|c| c.nodes().any(|n| dist(n.pos, above) < n.radius + CLOSED_M));
                 (shade.open_at(q, 0.0), hit)
             })
             .unzip();

@@ -64,6 +64,7 @@ It takes no lime: the tiny needles in its flesh are left out.
 
 ## Shared assumptions
 
+- The ground under a foot, of stony corals too, gets no light: the coral covers it, and no snail can get there. Before (December 2026), hair algae grew on those spots alone, up to 18 g/m², in a tank with corals on a quarter of the rock.
 - The current each of them likes has [its own page](current-and-corals.md).
 - Nutrient uptake (half-saturation 4, 3 and 0.8 µmol/L for ammonium, nitrate and phosphate) is copied from the stony corals, where it is assumed as well.
 - Dissolved organic carbon is half saturated at 0.1 mmol/L.
