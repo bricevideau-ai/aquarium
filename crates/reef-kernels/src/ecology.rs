@@ -93,6 +93,8 @@ pub struct PatchAlgaeRates {
     pub net_o2_mol_m2_day: [f32; N_ALGAE_TYPES],
     /// Part of the nitrogen of new cyanobacteria that they take from the air.
     pub fixed_n: f32,
+    /// Organic carbon that a full cover of cyanobacteria leaks (`mol C/m^2/day`).
+    pub leaked_c: f32,
 }
 
 /// What the algae on a patch find to eat, and how much of it is in them.
@@ -104,6 +106,9 @@ pub struct AlgaeFood {
     pub po4: f32,
     /// Nitrogen (as ammonium) and phosphate that waste on the patch gives off (`mol/m^2/day`).
     pub rotting: [f32; 2],
+    /// Iron that reaches the patch from the sand and the water (`umol/m^2/day`). What waste gives off is
+    /// left out: mats in the sea have that too, and it is part of [`cyano::WITHOUT_IRON`].
+    pub iron: f32,
     /// Nitrogen and phosphorus (`mol/m^2`) in a full cover of each guild.
     pub held: [[f32; 2]; N_ALGAE_TYPES],
     /// Cover of each guild.
@@ -113,6 +118,8 @@ pub struct AlgaeFood {
 /// How much faster algae exchange nutrients with the water than a smooth wall does: with it, water at
 /// 5 cm/s brings the 1.6e-5 m/s measured on reef rubble (`docs/sources/algae.md`).
 const ROUGH: f32 = 8.0;
+/// Carbon per nitrogen in algae.
+const C_TO_N: f32 = 6.6;
 /// Thinnest still layer (m).
 const THINNEST_M: f32 = 1e-4;
 
@@ -189,7 +196,7 @@ mod turf {
 mod cyano {
     /// *Roseofilum* from reef corals gains 0.21 a day in half a day of light (Buerger et al. 2016),
     /// *Lyngbya* 0.42 in constant light (Franco et al.).
-    pub const GROWTH_PER_DAY: f32 = 0.40;
+    pub const GROWTH_PER_DAY: f32 = 0.25;
     pub const LEAST_LIGHT: f32 = 3.0;
     /// For growth and for photosynthesis, which feeds it. *Phormidium* from corals makes the most from 28
     /// up (Richardson & Kuta 2003), and *Lyngbya* grows best at 20 to 45.
@@ -206,14 +213,23 @@ mod cyano {
     /// Growth on nitrogen from the air alone, relative to growth with nitrate: 0.68 against 0.87 a day
     /// (same).
     pub const ON_AIR: f32 = 0.78;
+    /// Growth with only the iron of reef water, relative to growth with plenty: mats in the sea gained 9%
+    /// a day, and 18% with iron added (Ahern et al. 2007), losses added back.
+    pub const WITHOUT_IRON: f32 = 0.58;
+    /// Iron they need (`umol` per `mol C`) on ammonium, and what fixing nitrogen adds (Kustka et al. 2003).
+    pub const IRON: f32 = 8.0;
+    pub const IRON_TO_FIX: f32 = 30.0;
     /// Growth on glass relative to that on sand and rock.
     pub const ON_GLASS: f32 = 0.35;
     /// Loss per day, what a strong current tears off, and the shear that tears off half of that.
     pub const LOSS_PER_DAY: f32 = 0.055;
     pub const LOSS_PEELED: f32 = 0.45;
-    pub const HALF_SHEAR_PA: f32 = 0.0032;
+    pub const HALF_SHEAR_PA: f32 = 0.17;
     /// Photosynthesis and respiration at full cover (`mol O2/m^2/day`).
     pub const PHOTOSYNTHESIS: f32 = 0.18;
+    /// Part of it that leaks out as dissolved carbon: mats on a reef gave off 1.4 mmol C/m^2/h by day and
+    /// 3.5 by night, and made 8.8 of oxygen by day and used 3.3 by night (Brocke et al. 2015).
+    pub const LEAKS: f32 = 0.40;
     pub const RESPIRATION: f32 = 0.035;
 }
 
@@ -314,7 +330,14 @@ pub fn eval_patch_algae_rates(
     let on_tan = monod(tan, cyano::HALF_N);
     let on_no3 = cyano::NITRATE_COVERS * monod(din - tan, cyano::HALF_N);
     let fixed_n = (1.0 - on_tan) * (1.0 - on_no3);
-    let f_cyano = (1.0 - (1.0 - cyano::ON_AIR) * fixed_n) * monod(po4, cyano::HALF_P);
+    let iron_need = food.cover[ALGAE_CYANO]
+        * fed[ALGAE_CYANO]
+        * food.held[ALGAE_CYANO][0]
+        * C_TO_N
+        * (cyano::IRON + cyano::IRON_TO_FIX * fixed_n);
+    let f_iron = cyano::WITHOUT_IRON
+        + (1.0 - cyano::WITHOUT_IRON) * (food.iron / iron_need.max(1e-9)).min(1.0);
+    let f_cyano = (1.0 - (1.0 - cyano::ON_AIR) * fixed_n) * monod(po4, cyano::HALF_P) * f_iron;
     let l_cyano = cyano::LOSS_PER_DAY
         + cyano::LOSS_PEELED * monod(wall_shear_pa.powi(2), cyano::HALF_SHEAR_PA.powi(2));
 
@@ -331,6 +354,11 @@ pub fn eval_patch_algae_rates(
     let p_cyano = net_o2(cyano::PHOTOSYNTHESIS, cyano::HALF_LIGHT, cyano::RESPIRATION) * f_temp;
 
     PatchAlgaeRates {
+        leaked_c: cyano::LEAKS
+            * cyano::PHOTOSYNTHESIS
+            * monod(inst_par, cyano::HALF_LIGHT)
+            * f_temp
+            * f_dbl,
         growth_per_day: [fed[0] * f_diat, fed[1] * f_turf, fed[2] * f_cyano],
         loss_per_day: [l_diat, l_turf, l_cyano],
         net_o2_mol_m2_day: [p_diat, p_turf, p_cyano],
@@ -414,6 +442,17 @@ mod tests {
 
     /// Growth less loss of turf and cyanobacteria on a rock with a little of each.
     fn gains(tan: f32, no3: f32, po4: f32, waste_g_m2: f32, shear_pa: f32) -> [f32; 2] {
+        gains_with_iron(tan, no3, po4, waste_g_m2, shear_pa, 10.0)
+    }
+
+    fn gains_with_iron(
+        tan: f32,
+        no3: f32,
+        po4: f32,
+        waste_g_m2: f32,
+        shear_pa: f32,
+        iron: f32,
+    ) -> [f32; 2] {
         let dp = DetritusParams::default();
         let rots = waste_g_m2 * dp.k_mineral_per_day;
         let held = [7e-3, 4.6e-4].map(|x: f32| x);
@@ -421,6 +460,7 @@ mod tests {
             tan,
             no3,
             po4,
+            iron,
             rotting: [rots * dp.mol_n_per_g, rots * dp.mol_p_per_g],
             held: [held, held.map(|x| 4.0 * x), held.map(|x| 2.3 * x)],
             cover: [0.0, 0.1, 0.1],
@@ -446,7 +486,15 @@ mod tests {
     fn a_current_tears_mats_off_and_waste_feeds_them() {
         let calm = gains(0.0, 0.0002, 0.00002, 0.0, 0.0005)[1];
         assert!(gains(0.0, 0.0002, 0.00002, 4.0, 0.0005)[1] > calm + 0.03);
-        assert!(gains(0.0, 0.0002, 0.001, 0.0, 0.018)[1] < 0.0);
+        assert!(gains(0.0, 0.0002, 0.001, 0.0, 0.2)[1] < 0.0);
+    }
+
+    #[test]
+    fn iron_makes_mats_grow_faster() {
+        let gain = |iron: f32| gains_with_iron(0.0, 0.0002, 0.001, 0.0, 0.0005, iron);
+        let ([turf_poor, poor], [turf, rich]) = (gain(0.0), gain(10.0));
+        assert_eq!(turf_poor, turf);
+        assert!(poor < 0.6 * rich && poor < gain(0.05)[1], "{poor} {rich}");
     }
 
     #[test]

@@ -24,7 +24,7 @@ const HALF_PAR: f32 = 100.0;
 /// Light caught per gram on a square metre (m^2/g).
 const CATCHES_M2_PER_G: f32 = 0.03;
 /// Nitrogen and phosphate (mol/m^3) for half speed.
-const HALF_N: f32 = 0.012;
+const HALF_N: f32 = 0.0006;
 const HALF_P: f32 = 0.0001;
 /// How fast moving water brings nutrients to the filaments (m/s).
 const SUPPLY_M_PER_S: f32 = 2.0e-5;

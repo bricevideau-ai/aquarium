@@ -37,11 +37,11 @@ No rule says who wins. The three share the ground, the light and what reaches th
 
 | What | Diatoms | Turf | Cyanobacteria |
 | --- | --- | --- | --- |
-| Fastest growth (per day) | 1.25: mud-flat diatoms left outdoors divided 1.8 to 2.8 times a day in early summer ([Admiraal & Peletier 1980][admi], Table 1), so this is the lower end | 0.46, **assumed** | 0.40: *Roseofilum* from reef corals gains 0.21 in half a day of light ([Buerger et al. 2016][buer]), *Lyngbya* 0.42 in constant light ([Franco et al.][franco]) |
+| Fastest growth (per day) | 1.25: mud-flat diatoms left outdoors divided 1.8 to 2.8 times a day in early summer ([Admiraal & Peletier 1980][admi], Table 1), so this is the lower end | 0.46, **assumed** | 0.25 with iron to spare, 0.145 without: mats in the sea gained 18% and 9% a day (Ahern et al. 2007, worked out from 30 days of growth), losses added back; *Roseofilum* 0.21 ([Buerger et al. 2016][buer]). *Lyngbya* 0.42 in constant light ([Franco et al.][franco]) is not used |
 | Light at half speed (µmol/m²/s), for growth and for oxygen | 28 | 70 | 18 |
 | Nitrogen at half speed (µmol/L) | 4, **assumed** | 0.6: thin seaweeds 0.36 to 0.75 of ammonium, 0.13 to 1.45 of nitrate ([Pedersen & Borum 1997][pebo]) | grow without |
 | Phosphate at half speed (µmol/L) | 0.12, **assumed** | 0.1: *Ceramium* grows at its fullest from 0.42 ([Pedersen et al. 2010][pefo], Table 5); a quarter of that for half speed is **assumed** | 0.06: *Lyngbya* grows no faster above 0.18 ([Elmetri & Bell 2004][elme], abstract) |
-| Special | silicate, half at 4.5 µmol/L | more red light helps | torn off by the current, half of the most at 0.0032 Pa (**assumed**) |
+| Special | silicate, half at 4.5 µmol/L | more red light helps | torn off by the current, half of the most at 0.17 Pa, about 24 cm/s, where reef mats stop (Tebbett et al. 2022; the turn from speed to force is **assumed**) |
 | Dry mass at full cover (g/m²) | 1.8 | 7.5 | 4.2 |
 
 - **Nitrogen from the air:** the open-water *Crocosphaera* grows at 0.68 a day on nitrogen gas and at 0.87 with nitrate, so by a fifth more slowly. Nitrate covers 40 to 61% of its need at most, and 0.5 µmol/L is already enough for that ([Garcia & Hutchins 2014][garc]). That ammonium covers all of it is **assumed**. What is fixed enters the tank. Fixation by reef mats is 8 to 110 mg N/m² a day ([review of 2018][mats]); here a full cover that grows by 0.1 a day on nitrogen gas alone fixes 22.
@@ -49,7 +49,24 @@ No rule says who wins. The three share the ground, the light and what reaches th
 - **Still layer:** water at 5 cm/s brings 1.6e-5 m/s of ammonium to reef rubble (Thomas & Atkinson 1997, see [cycling.md](cycling.md)), eight times what our still layer lets through to a smooth wall. All algae get this factor (**assumed** to hold at other speeds).
 - **Makeup:** all three hold the same nitrogen and phosphorus per gram. *Lyngbya* in a bloom held 3.2% N and 0.12% P ([a bloom in Moreton Bay][blom]) against 5.2 and 0.7% here, so real mats need less, of phosphate above all.
 
-In a small tank with 5% of turf and of cyanobacteria on the rock, cyanobacteria reached 8% in 14 days without nitrogen in the water, and fell to 4.7% with 1 to 2 mg/L of nitrate. Turf fell to 2 to 3% in both, partly to snails.
+### Why mats bloom
+
+A little cyanobacteria fades in a balanced tank. Once the deep sand has neither oxygen nor nitrate left, it can spread and hold on. This follows from:
+
+| What | Value | Source |
+| --- | --- | --- |
+| Iron dissolves out of the sand | where oxygen and nitrate are both below 0.3 mg/L, up to 20 µmol/L, less where sulfide binds it | that mats wait for this iron: [Molot et al. 2014][molot], a hypothesis for lakes. Both limits and the 20 are **assumed**; sand in a flume held 260 (Huettel et al. 1998) |
+| It rusts on the way up | half in 3.2 minutes at pH 8 and 6.7 mg/L of oxygen, 60 times slower for each unit of pH less | [sea water][rust] |
+| Part that reaches the open water | 1% | flume: 3 to 7 µmol/m²/day, where this model gives some 500 off (Huettel et al. 1998) |
+| Iron that mats need (µmol per mol C) | 8 on ammonium, 38 when they fix all their nitrogen | *Trichodesmium* (Kustka et al. 2003), taken over |
+| Carbon they leak | 40% of photosynthesis | 1.4 mmol C/m² per hour by day and 3.5 by night, against 8.8 of oxygen made by day and 3.3 used by night ([Brocke et al. 2015, on carbon][brodoc]). It feeds the bacteria that use up oxygen and nitrate in the sand |
+| Eaten and broken up by small animals in the sand | 10% a day at a full stock, only from bare sand | chlorophyll fell to a quarter in two weeks (Fenchel 1998). Mats lose all oxygen at night, up to the surface (Brocke et al.), which keeps animals out |
+| Grazed by fishes | 16% of what they go over | **assumed**; too little to stop a bloom |
+| Slowed by living coralline | by up to 35.5%, turf too | *Ulva* grew 55% faster without it (Vermeij et al. 2011), taken over |
+
+The iron is worked out once a day as a steady flow (`reef-core/src/iron.rs`), not followed as a substance: the grains hold far more than the tank uses. Iron in food and waste is left out, as mats in the sea had that too. Growth measured on mats includes their creeping, so creeping is not added on top.
+
+Trials (2026-12-29). In a 120 cm Berlin tank, mats that started on 5% of rock and sand fell to 2.8 and 3.4% in 8 days. In a tank with 12 cm of sand and a plenum, nitrate ran out around day 225 and the oxygen under the sand 30 days later. The iron leaving the sand rose from 12 to 200 µmol a day, and mats began to spread on the sand. With water and sand chemistry held still from there, they went from 4 to 13% of the sand in 72 days, and to 1% when the iron was left out. Not matched yet: mats on the rock stay near 2%, and topping up nitrate for a week does not shrink a full bloom faster.
 
 Growth lives on photosynthesis, so both follow the same light. The numbers are chosen to lie within what was measured on relatives, which is where they are fully supplied, not at half speed:
 
@@ -65,7 +82,7 @@ Filaments that grow tall while the water is rich, on lit rock, sand and glass. T
 | --- | --- | --- | --- |
 | Growth over day and night, well fed, before they shade each other | about 33% per day | *Ulva* gained 3 to 43% per day in bays, more with nutrients ([Teichberg et al., table 2][teich]); *Ulva* and *Hypnea* up to 16% in Hawaii ([bloom-forming algae][hawaii]) | relatives; set to match the pictures below |
 | Production of a dense stand | at most about 15 g/m² dry a day | reef turf 5 to 20 g/m² a day ([Adey et al.][adey]) | measured on reefs |
-| Nitrogen at half speed | 12 µmol/L | *Ulva* 12.2 (all nitrogen), *Hypnea* 12.6 ([same Hawaiian study][hawaii]) | relatives |
+| Nitrogen at half speed | 0.6 µmol/L of ammonium and nitrate | thin seaweeds 0.36 to 0.75 of ammonium, 0.13 to 1.45 of nitrate ([Pedersen & Borum 1997][pebo]); *Ulva fasciata* grows at its fullest from 0.5 to 0.8 ([Lapointe 1997][lapo], quoting Lapointe & Tenore 1981) | as turf. *Ulva* reached half speed at 12.2 in Hawaii ([bloom-forming algae][hawaii]), but of all nitrogen, organic included |
 | Phosphate at half speed | 0.1 µmol/L | – | **assumed**: at 0.4 the filaments hardly grow in a young tank, against photographs of a real one |
 | Light at half speed | 100 µmol/m²/s | – | **assumed** |
 | Carbon to nitrogen to phosphorus | 550 : 30 : 1, and 34% carbon | 550 : 30 : 1 for seabed plants (Atkinson & Smith 1983) | measured; the carbon is assumed |
@@ -126,7 +143,8 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 - Growth should be checked at nitrate alone and at alkalinities below 1 mmol/L: both limits rest on one study each.
 - Films, turf and cyanobacteria still have the flaw the crusts had: their photosynthesis is not linked to their growth.
 - Mature crust should keep calcifying. This would lower alkalinity noticeably: at 1.7 g/m²/day, 0.11 m² of crust uses about 1.9 mmol a day.
-- The needs of diatoms and the growth of turf rest on observation only; measured values would be welcome. The nitrogen need of hair algae was fitted to all nitrogen in the water, organic included, so their need for ammonium and nitrate is lower than we have it. Iron, which mats answer to strongly, is not followed.
+- The needs of diatoms and the growth of turf rest on observation only; measured values would be welcome. The way iron takes from the sand to rocks is a single share of what leaves the sand.
+- Mats give iron and phosphate back to themselves from the waste under them at night ([Wood et al. 2015][wood], rivers). This is left out.
 - Not modelled: the plant slowing the water, seasons, trimming, coralline on snail shells.
 
 ## References
@@ -167,8 +185,13 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 [buer]: https://www.vliz.be/imisdocs/publications/ocrd/302236.pdf
 [elme]: https://int-res.com/abstracts/meps/v281/p27-35
 [garc]: https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4263673/
+[molot]: https://www.ufz.de/export/data/2/100107_Molot%20et%20al%202014.pdf
+[rust]: https://pmc.ncbi.nlm.nih.gov/articles/PMC8851691/
+[brodoc]: https://pmc.ncbi.nlm.nih.gov/articles/PMC4649756/
+[wood]: https://pmc.ncbi.nlm.nih.gov/articles/PMC4610676/
 [mats]: https://www.frontiersin.org/journals/marine-science/articles/10.3389/fmars.2018.00018/full
 [brock]: https://pmc.ncbi.nlm.nih.gov/articles/PMC4420485/
 [blom]: https://publish.csiro.au/mf/Fulltext/mf07065
 [pebo]: https://www.int-res.com/articles/meps/161/m161p155.pdf
 [pefo]: https://www.vliz.be/imisdocs/publications/156175.pdf
+[lapo]: https://biomar.fciencias.unam.mx/Sobretiros/2019/Informacion%20algas/Algas/alfabetico/l/lapoint.%20ALGAL%20BLOOMS.pdf

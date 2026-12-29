@@ -118,6 +118,12 @@ mod spreading {
     pub const SPORES: f32 = 0.035;
     /// What small crustaceans eat of each (per day) where they are as many as can be.
     pub const EATEN_BY_PODS: [f32; 3] = [0.18, 0.025, 0.01];
+    /// How much a full cover of living coralline slows mats: *Ulva* grew 55% faster without it
+    /// (Vermeij et al. 2011); taken over for cyanobacteria.
+    pub const CRUST_SLOWS: f32 = 0.355;
+    /// What a full stock of worms and other small animals in the sand eats and breaks up of a mat of
+    /// cyanobacteria (per day): chlorophyll fell to 25% in two weeks (Fenchel 1998).
+    pub const MATS_BROKEN_BY_WORMS: f32 = 0.10;
 }
 /// Silicon in a dry gram of diatoms (mol): about as much as nitrogen.
 const SI_PER_G: f32 = 0.0055;
@@ -484,6 +490,12 @@ pub struct EcologyState {
     /// Nitrogen that cyanobacteria have taken from the air since the tank was built or loaded (`mol`).
     #[serde(skip)]
     pub fixed_n_mol: f64,
+    /// Iron that leaves each column of sand (`umol/m^2/day`), and the part of it that spreads through the
+    /// tank, see [`crate::iron`]. Worked out once a day.
+    #[serde(skip)]
+    pub iron_from_sand: Vec<f32>,
+    #[serde(skip)]
+    pub iron_in_water: f32,
     /// Hair algae (`g/m^2` dry) per patch, see [`crate::hair_algae`]. Saved on its own.
     #[serde(skip)]
     pub hair_g_m2: Vec<f32>,
@@ -690,6 +702,8 @@ impl EcologyState {
             algae_cover,
             algae_total,
             fixed_n_mol: 0.0,
+            iron_from_sand: Vec::new(),
+            iron_in_water: 0.0,
             hair_g_m2: vec![0.0_f32; n],
             mucus_c_mol: 0.0,
             drifting_waste_g: 0.0,
@@ -1590,6 +1604,18 @@ impl EcologyState {
                 no3: din - tan,
                 po4,
                 rotting: rotted.map(|mol| mol / (area * dt_days)),
+                iron: self.iron_in_water
+                    + if is_sand {
+                        let at = |x: f32, n: usize| ((x / dx_b) as usize).min(n - 1);
+                        let col = idx_2d(
+                            at(patches.pos_x[i], self.nx),
+                            at(patches.pos_z[i], self.nz),
+                            self.nx,
+                        );
+                        self.iron_from_sand.get(col).copied().unwrap_or(0.0)
+                    } else {
+                        0.0
+                    },
                 held,
                 cover: std::array::from_fn(|a| prev_algae[a * n + i]),
             };
@@ -1623,7 +1649,11 @@ impl EcologyState {
 
             for a in 0..N_ALGAE_TYPES {
                 let c_a = prev_algae[a * n + i];
-                let g = rates.growth_per_day[a];
+                let g = if a == ALGAE_DIATOM {
+                    rates.growth_per_day[a]
+                } else {
+                    rates.growth_per_day[a] * (1.0 - spreading::CRUST_SLOWS * cca_c)
+                };
                 let l = rates.loss_per_day[a];
                 let space = if a == ALGAE_DIATOM {
                     open_space_diat
@@ -1632,7 +1662,13 @@ impl EcologyState {
                 };
 
                 // Local logistic expansion
-                let mut dc = c_a * g * space * dt_days;
+                // The growth measured on mats includes their creeping, so what they put into it is taken off
+                let stays = if a == ALGAE_CYANO {
+                    1.0 - spreading::FROM_NEIGHBOURS[a]
+                } else {
+                    1.0
+                };
+                let mut dc = c_a * g * space * stays * dt_days;
 
                 // CSR neighbor vegetative/mat spread
                 if space > spreading::LEAST_ROOM && g > spreading::LEAST_GROWTH {
@@ -1668,7 +1704,20 @@ impl EcologyState {
 
                 // Natural senescence + microfauna grazing on diatoms
                 let pod_graze = spreading::EATEN_BY_PODS[a] * self.pods_density[i];
-                let loss_dc = c_a * (l + pod_graze) * dt_days;
+                let worms = if a == ALGAE_CYANO && is_sand {
+                    let at = |x: f32, n: usize| ((x / dx_b) as usize).min(n - 1);
+                    let col = idx_2d(
+                        at(patches.pos_x[i], self.nx),
+                        at(patches.pos_z[i], self.nz),
+                        self.nx,
+                    );
+                    // At night a mat has no oxygen left down to the ground (Brocke et al. 2015), which keeps
+                    // them away (Fenchel 1998): they come from the bare sand around it
+                    spreading::MATS_BROKEN_BY_WORMS * self.infauna_density[col] * (1.0 - c_a)
+                } else {
+                    0.0
+                };
+                let loss_dc = c_a * (l + pod_graze + worms) * dt_days;
                 let net_dc = dc - loss_dc;
                 let new_c = (c_a + net_dc).clamp(0.0, 1.0);
                 next_algae[a * n + i] = new_c;
@@ -1694,6 +1743,11 @@ impl EcologyState {
                 }
                 if c_a > LEAST_COVER {
                     patch_o2_mol += c_a * area * rates.net_o2_mol_m2_day[a] * dt_days;
+                    if a == ALGAE_CYANO {
+                        // Out of the carbon they have taken up
+                        out_bulk_flux_mol[SP_DOC * n_bulk + bidx] +=
+                            c_a * area * rates.leaked_c * dt_days;
+                    }
                 }
             }
 
