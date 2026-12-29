@@ -1,6 +1,7 @@
 //! Pure-Rust VTK XML exporter (`.vti` regular volumes, `.vtu` 2.5D Jaubert sand+plenum hexahedra,
 //! `.vtp` native Surface Nets quads) for ParaView, VisIt, PyVista, and ANARI-enabled ParaView.
 
+use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
@@ -11,22 +12,75 @@ use reef_kernels::{idx_2d, idx_sand, GridDims3D};
 
 use crate::registry::{build_field_registry, pack_vec3_masked, FieldDomain, FieldRegistry};
 
-fn write_f32_ascii<W: Write>(w: &mut W, data: &[f32]) -> io::Result<()> {
-    for (i, &v) in data.iter().enumerate() {
-        if i > 0 {
-            if i % 16 == 0 {
-                writeln!(w)?;
-            } else {
-                write!(w, " ")?;
-            }
+/// Values on a line of the files.
+const PER_LINE: usize = 16;
+const VECTORS_PER_LINE: usize = 6;
+/// Numbers in a place or a direction.
+const VECTOR: usize = 3;
+const QUAD_CORNERS: usize = 4;
+const HEXAHEDRON_CORNERS: usize = 8;
+/// Number of this cell type in the VTK file format.
+const VTK_HEXAHEDRON: u8 = 12;
+
+fn open_file<W: Write>(w: &mut W, kind: &str) -> io::Result<()> {
+    writeln!(w, r#"<?xml version="1.0"?>"#)?;
+    writeln!(
+        w,
+        r#"<VTKFile type="{kind}" version="0.1" byte_order="LittleEndian">"#
+    )
+}
+
+fn close_file<W: Write>(mut w: W) -> io::Result<()> {
+    writeln!(w, r#"</VTKFile>"#)?;
+    w.flush()
+}
+
+fn open_array<W: Write>(
+    w: &mut W,
+    number: &str,
+    name: Option<&str>,
+    components: usize,
+) -> io::Result<()> {
+    write!(w, r#"        <DataArray type="{number}""#)?;
+    if let Some(name) = name {
+        write!(w, r#" Name="{name}""#)?;
+    }
+    if components > 1 {
+        write!(w, r#" NumberOfComponents="{components}""#)?;
+    }
+    writeln!(w, r#" format="ascii">"#)
+}
+
+fn close_array<W: Write>(w: &mut W) -> io::Result<()> {
+    writeln!(w, r#"        </DataArray>"#)
+}
+
+/// `values` with a space between them, so many on a line.
+fn write_list<W: Write>(
+    w: &mut W,
+    values: impl Iterator<Item = impl Display>,
+    per_line: usize,
+) -> io::Result<()> {
+    for (i, v) in values.enumerate() {
+        match i {
+            0 => {}
+            _ if i % per_line == 0 => writeln!(w)?,
+            _ => write!(w, " ")?,
         }
-        if v.is_nan() {
-            write!(w, "nan")?;
-        } else {
-            write!(w, "{:.6}", v)?;
-        }
+        write!(w, "{v}")?;
     }
     writeln!(w)
+}
+
+/// A whole array with one number for each cell; those without a value are written as `nan`.
+fn write_scalars<W: Write>(w: &mut W, name: &str, data: &[f32]) -> io::Result<()> {
+    open_array(w, "Float32", Some(name), 1)?;
+    let text = |v: &f32| match v.is_nan() {
+        true => "nan".to_string(),
+        false => format!("{v:.6}"),
+    };
+    write_list(w, data.iter().map(text), PER_LINE)?;
+    close_array(w)
 }
 
 fn write_vti(
@@ -41,11 +95,7 @@ fn write_vti(
     let nz = dims.nz;
     let dx = dims.dx;
 
-    writeln!(w, r#"<?xml version="1.0"?>"#)?;
-    writeln!(
-        w,
-        r#"<VTKFile type="ImageData" version="0.1" byte_order="LittleEndian">"#
-    )?;
+    open_file(&mut w, "ImageData")?;
     writeln!(
         w,
         r#"  <ImageData WholeExtent="0 {} 0 {} 0 {}" Origin="{} {} {}" Spacing="{} {} {}">"#,
@@ -55,38 +105,22 @@ fn write_vti(
     writeln!(w, r#"      <CellData>"#)?;
 
     for (name, data) in scalars {
-        writeln!(
-            w,
-            r#"        <DataArray type="Float32" Name="{}" format="ascii">"#,
-            name
-        )?;
-        write_f32_ascii(&mut w, data)?;
-        writeln!(w, r#"        </DataArray>"#)?;
+        write_scalars(&mut w, name, data)?;
     }
 
     if let Some((vname, vecs)) = vector_opt {
-        writeln!(
-            w,
-            r#"        <DataArray type="Float32" Name="{}" NumberOfComponents="3" format="ascii">"#,
-            vname
-        )?;
-        for (i, v) in vecs.iter().enumerate() {
-            if i > 0 && i % 6 == 0 {
-                writeln!(w)?;
-            } else if i > 0 {
-                write!(w, " ")?;
-            }
-            write!(w, "{:.6} {:.6} {:.6}", v[0], v[1], v[2])?;
-        }
-        writeln!(w)?;
-        writeln!(w, r#"        </DataArray>"#)?;
+        open_array(&mut w, "Float32", Some(vname), VECTOR)?;
+        let texts = vecs
+            .iter()
+            .map(|v| format!("{:.6} {:.6} {:.6}", v[0], v[1], v[2]));
+        write_list(&mut w, texts, VECTORS_PER_LINE)?;
+        close_array(&mut w)?;
     }
 
     writeln!(w, r#"      </CellData>"#)?;
     writeln!(w, r#"    </Piece>"#)?;
     writeln!(w, r#"  </ImageData>"#)?;
-    writeln!(w, r#"</VTKFile>"#)?;
-    w.flush()
+    close_file(w)
 }
 
 /// Export native Surface Nets quads (`1 quad == 1 surface patch`) with per-cell PAR/flow/shear/DBL.
@@ -96,11 +130,7 @@ fn write_surface_vtp(path: &Path, world: &ReefWorld, reg: &FieldRegistry) -> io:
     let n_pts = mesh.positions.len();
     let n_polys = mesh.quad_indices.len();
 
-    writeln!(w, r#"<?xml version="1.0"?>"#)?;
-    writeln!(
-        w,
-        r#"<VTKFile type="PolyData" version="0.1" byte_order="LittleEndian">"#
-    )?;
+    open_file(&mut w, "PolyData")?;
     writeln!(w, r#"  <PolyData>"#)?;
     writeln!(
         w,
@@ -108,70 +138,41 @@ fn write_surface_vtp(path: &Path, world: &ReefWorld, reg: &FieldRegistry) -> io:
         n_pts, n_polys
     )?;
     writeln!(w, r#"      <Points>"#)?;
-    writeln!(
-        w,
-        r#"        <DataArray type="Float32" NumberOfComponents="3" format="ascii">"#
-    )?;
+    open_array(&mut w, "Float32", None, VECTOR)?;
     for p in &mesh.positions {
         writeln!(w, "{:.6} {:.6} {:.6}", p[0], p[1], p[2])?;
     }
-    writeln!(w, r#"        </DataArray>"#)?;
+    close_array(&mut w)?;
     writeln!(w, r#"      </Points>"#)?;
 
     writeln!(w, r#"      <PointData Normals="Normals">"#)?;
-    writeln!(
-        w,
-        r#"        <DataArray type="Float32" Name="Normals" NumberOfComponents="3" format="ascii">"#
-    )?;
+    open_array(&mut w, "Float32", Some("Normals"), VECTOR)?;
     for n in &mesh.normals {
         writeln!(w, "{:.6} {:.6} {:.6}", n[0], n[1], n[2])?;
     }
-    writeln!(w, r#"        </DataArray>"#)?;
+    close_array(&mut w)?;
     writeln!(w, r#"      </PointData>"#)?;
 
     writeln!(w, r#"      <CellData>"#)?;
     for field in reg.by_domain(FieldDomain::SurfacePatch) {
-        writeln!(
-            w,
-            r#"        <DataArray type="Float32" Name="{}" format="ascii">"#,
-            field.name
-        )?;
-        write_f32_ascii(&mut w, &field.data)?;
-        writeln!(w, r#"        </DataArray>"#)?;
+        write_scalars(&mut w, field.name, &field.data)?;
     }
     writeln!(w, r#"      </CellData>"#)?;
 
     writeln!(w, r#"      <Polys>"#)?;
-    writeln!(
-        w,
-        r#"        <DataArray type="Int32" Name="connectivity" format="ascii">"#
-    )?;
+    open_array(&mut w, "Int32", Some("connectivity"), 1)?;
     for q in &mesh.quad_indices {
         writeln!(w, "{} {} {} {}", q[0], q[1], q[2], q[3])?;
     }
-    writeln!(w, r#"        </DataArray>"#)?;
-    writeln!(
-        w,
-        r#"        <DataArray type="Int32" Name="offsets" format="ascii">"#
-    )?;
-    for i in 1..=n_polys {
-        if i > 1 {
-            if i % 16 == 1 {
-                writeln!(w)?;
-            } else {
-                write!(w, " ")?;
-            }
-        }
-        write!(w, "{}", i * 4)?;
-    }
-    writeln!(w)?;
-    writeln!(w, r#"        </DataArray>"#)?;
+    close_array(&mut w)?;
+    open_array(&mut w, "Int32", Some("offsets"), 1)?;
+    write_list(&mut w, (1..=n_polys).map(|i| i * QUAD_CORNERS), PER_LINE)?;
+    close_array(&mut w)?;
     writeln!(w, r#"      </Polys>"#)?;
 
     writeln!(w, r#"    </Piece>"#)?;
     writeln!(w, r#"  </PolyData>"#)?;
-    writeln!(w, r#"</VTKFile>"#)?;
-    w.flush()
+    close_file(w)
 }
 
 /// Export the terrain-following 2.5D Jaubert sand bed + plenum as VTK hexahedral cells (`.vtu`).
@@ -191,11 +192,7 @@ fn write_sand_vtu(path: &Path, world: &ReefWorld) -> io::Result<()> {
 
     let pt_idx = |ix: usize, iy: usize, iz: usize| -> usize { iy * (pnx * pnz) + iz * pnx + ix };
 
-    writeln!(w, r#"<?xml version="1.0"?>"#)?;
-    writeln!(
-        w,
-        r#"<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">"#
-    )?;
+    open_file(&mut w, "UnstructuredGrid")?;
     writeln!(w, r#"  <UnstructuredGrid>"#)?;
     writeln!(
         w,
@@ -203,10 +200,7 @@ fn write_sand_vtu(path: &Path, world: &ReefWorld) -> io::Result<()> {
         n_pts, n_cells
     )?;
     writeln!(w, r#"      <Points>"#)?;
-    writeln!(
-        w,
-        r#"        <DataArray type="Float32" NumberOfComponents="3" format="ascii">"#
-    )?;
+    open_array(&mut w, "Float32", None, VECTOR)?;
     for iy in 0..pny {
         for iz in 0..pnz {
             let z = (iz as f32 * dx).min(world.config.dimensions.depth_z);
@@ -225,14 +219,11 @@ fn write_sand_vtu(path: &Path, world: &ReefWorld) -> io::Result<()> {
             }
         }
     }
-    writeln!(w, r#"        </DataArray>"#)?;
+    close_array(&mut w)?;
     writeln!(w, r#"      </Points>"#)?;
 
     writeln!(w, r#"      <Cells>"#)?;
-    writeln!(
-        w,
-        r#"        <DataArray type="Int32" Name="connectivity" format="ascii">"#
-    )?;
+    open_array(&mut w, "Int32", Some("connectivity"), 1)?;
     for k in 0..n_layers {
         for iz in 0..nz {
             for ix in 0..nx {
@@ -248,37 +239,19 @@ fn write_sand_vtu(path: &Path, world: &ReefWorld) -> io::Result<()> {
             }
         }
     }
-    writeln!(w, r#"        </DataArray>"#)?;
+    close_array(&mut w)?;
 
-    writeln!(
-        w,
-        r#"        <DataArray type="Int32" Name="offsets" format="ascii">"#
+    open_array(&mut w, "Int32", Some("offsets"), 1)?;
+    write_list(
+        &mut w,
+        (1..=n_cells).map(|i| i * HEXAHEDRON_CORNERS),
+        PER_LINE,
     )?;
-    for i in 1..=n_cells {
-        if i > 1 && i % 16 == 1 {
-            writeln!(w)?;
-        } else if i > 1 {
-            write!(w, " ")?;
-        }
-        write!(w, "{}", i * 8)?;
-    }
-    writeln!(w)?;
-    writeln!(w, r#"        </DataArray>"#)?;
+    close_array(&mut w)?;
 
-    writeln!(
-        w,
-        r#"        <DataArray type="UInt8" Name="types" format="ascii">"#
-    )?;
-    for i in 0..n_cells {
-        if i > 0 && i % 32 == 0 {
-            writeln!(w)?;
-        } else if i > 0 {
-            write!(w, " ")?;
-        }
-        write!(w, "12")?; // VTK_HEXAHEDRON
-    }
-    writeln!(w)?;
-    writeln!(w, r#"        </DataArray>"#)?;
+    open_array(&mut w, "UInt8", Some("types"), 1)?;
+    write_list(&mut w, (0..n_cells).map(|_| VTK_HEXAHEDRON), 2 * PER_LINE)?;
+    close_array(&mut w)?;
     writeln!(w, r#"      </Cells>"#)?;
 
     // Cell data: temperature, Phase 2 redox/percolation chemistry, zone, open sand, bed pressure
@@ -329,20 +302,13 @@ fn write_sand_vtu(path: &Path, world: &ReefWorld) -> io::Result<()> {
         ("column_open_sand_frac", &open_cells),
         ("top_bed_pressure_pa", &pbed_cells),
     ] {
-        writeln!(
-            w,
-            r#"        <DataArray type="Float32" Name="{}" format="ascii">"#,
-            name
-        )?;
-        write_f32_ascii(&mut w, data)?;
-        writeln!(w, r#"        </DataArray>"#)?;
+        write_scalars(&mut w, name, data)?;
     }
     writeln!(w, r#"      </CellData>"#)?;
 
     writeln!(w, r#"    </Piece>"#)?;
     writeln!(w, r#"  </UnstructuredGrid>"#)?;
-    writeln!(w, r#"</VTKFile>"#)?;
-    w.flush()
+    close_file(w)
 }
 
 /// Export the full multi-domain VTK XML SciVis bundle (`flow_lbm.vti`, `bulk_water.vti`,
