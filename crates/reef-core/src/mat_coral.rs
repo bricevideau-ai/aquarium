@@ -83,6 +83,7 @@
 use reef_kernels::chem::{
     solve_carbonate_system, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
 };
+use reef_kernels::rates::{best_at, q10_from};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::units::{molar_mass, DAYS_PER_YEAR, SECONDS_PER_DAY, SECONDS_PER_HOUR};
 use reef_kernels::PatchMaterial;
@@ -92,6 +93,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::PumpConfig;
 use crate::coral::{CoralState, ReefSite};
+use crate::coral_tissue::{
+    self as tissue_of, pigment, surplus, ABSORBED, BEST_C, IK_RATIO, RESP_AT_C, RESP_Q10,
+    UMOL_CM2_H,
+};
 use crate::current::{speed_at, CurrentTaste};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
@@ -103,8 +108,6 @@ use crate::vec3::{dist, normalize};
 
 /// `mg O2/m^2/h` in `mol/m^2/s`.
 const MG_O2_H: f32 = 1.0e-3 / molar_mass::O2 / SECONDS_PER_HOUR;
-/// `umol/cm^2/h` in `mol/m^2/s`.
-const UMOL_CM2_H: f32 = 1.0e-2 / SECONDS_PER_HOUR;
 
 /// How the heads of a species are built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -842,22 +845,28 @@ impl MatSpecies {
 
 // The rest holds for all of them, assumed where no source is given
 
-/// Saturation light relative to the midday light a head lives in.
-const IK_RATIO: f32 = 0.8;
-/// Relative to healthy tissue: too thin to make polyps, thick enough to make them freely, and full.
+/// How far from `BEST_C` photosynthesis is down to `exp(-1)` (C).
+const WARMTH_WIDTH_C: f32 = 6.5;
+/// Least light, relative to that at which `pmax` holds, down to which respiration falls, and the part of it that is
+/// left in tissue that has thinned out to nothing.
+const SHADE_LEAST: f32 = 0.4;
+const UPKEEP_THIN: f32 = 0.3;
+const UPKEEP_COVERED: f32 = 0.7;
+/// Relative to healthy tissue: too thin to make polyps, and thick enough to make them freely.
 const THIN: f32 = 0.70;
 const GROWS: f32 = 1.0;
-const FULL: f64 = 1.25;
 /// Below this a head lives off its polyps, and draws them in, at most this fast (`1/day`).
 const HUNGRY: f32 = 0.60;
 const RESORB_PER_DAY: f32 = 0.20;
-/// Share of the particles caught that is absorbed.
-const ABSORBED: f64 = 0.70;
 /// Bleaching (`1/day` per C) and recovery.
 const BLEACH_PER_C: f32 = 0.06;
 const RECOVERY_DAYS: f32 = 15.0;
 /// Bleaching in twice the light a species bears (`1/day`).
 const BLEACH_BY_GLARE: f32 = 0.05;
+/// It gets no worse from this much light beyond what it bears, relative to that.
+const MOST_GLARE: f32 = 1.5;
+/// How the work of a beat saturates: at this many times the usual rate it is half of the most.
+const BEAT_HALF: f32 = 0.4;
 /// No species may have more fragments than this in the tank.
 const FRAGMENTS: usize = 8;
 /// How far apart, at the least, the polyps of a garden are sprinkled (m).
@@ -866,6 +875,140 @@ const SPRINKLED_M: f32 = 0.013;
 pub const MAX_HEADS: usize = 600;
 /// Shade, room and new heads are worked out this often (s).
 const REFRESH_S: f32 = SECONDS_PER_DAY;
+
+/// Sizes that fragments come in when nothing else is asked for: width of a leather coral (m), and polyps on the
+/// others, of which there are never fewer than `FEWEST_POLYPS`.
+const DEFAULT_LEATHER_M: f32 = 0.07;
+const DEFAULT_POLYPS: f32 = 25.0;
+const FEWEST_POLYPS: f32 = 5.0;
+/// The other polyps of a piece are smaller than the first: the smallest, and what chance adds. They stand within
+/// this many spacings of it.
+const SMALLEST: f32 = 0.55;
+const SMALLER_RANGE: f32 = 0.45;
+const PIECE_SPACINGS: f32 = 3.0;
+/// How two places for them compare: a metre too near to another in a sprinkled garden counts as much as so many
+/// metres of gap, and a metre from the middle as this many.
+const SPRINKLED: f32 = 4.0;
+const OFF_MIDDLE: f32 = 0.5;
+
+/// How a head grows with its polyps: powers for the radius of a disc or leather crown, which grow in area,
+/// and of others, which get more crowded too; and for the length of a stalk and of a leather stalk.
+mod scaling {
+    pub const RADIUS_BY_AREA: f32 = 0.5;
+    pub const RADIUS: f32 = 0.4;
+    pub const STALK: f32 = 0.33;
+    pub const LEATHER_STALK: f32 = 0.4;
+}
+/// Room around the foot of a leather coral, relative to its stalk, and beyond that (m).
+const FOOT: f32 = 1.4;
+const FOOT_MARGIN_M: f32 = 0.004;
+/// The middle of a crown is this far over the end of its stalk (m), and half its rise.
+const CROWN_UP_M: f32 = 0.004;
+
+/// When it draws its polyps in. All that came from one fragment sheds together: how far into the cycle it
+/// starts, and what chance adds; and by how many days heads differ.
+const SHED_PHASE: f32 = 0.35;
+const SHED_PHASE_RANGE: f32 = 0.6;
+const SHED_APART_DAYS: f32 = 0.5;
+/// Light, relative to midday, between which its polyps come out.
+const DAWN: [f32; 2] = [0.15, 0.35];
+/// Discs that give this much to a daughter split in two, and show a second mouth from this share of the size at
+/// which they do.
+const SPLITS: f32 = 0.3;
+const SECOND_MOUTH: f32 = 0.85;
+
+/// How places for a new fragment or a daughter compare. Good light and a good current count up to 1 each.
+mod choice {
+    /// Plenty of light for a new fragment, and for a daughter (`umol/m^2/s`).
+    pub const PLENTY_PAR: f32 = 180.0;
+    pub const PLENTY_PAR_DAUGHTER: f32 = 150.0;
+    /// Level ground for a new fragment (y of its normal).
+    pub const LEVEL: f32 = 0.6;
+    /// Each metre from other heads, up to `FAR_M`, and being in front.
+    pub const APART_PER_M: f32 = 6.0;
+    pub const FAR_M: f32 = 0.12;
+    pub const FRONT: f32 = 0.4;
+    /// Free room for the crown of a leather coral.
+    pub const ROOM: f32 = 3.0;
+    /// A daughter: chance, and each metre from its mother.
+    pub const CHANCE: f32 = 0.5;
+    pub const NEAR_PER_M: f32 = 12.0;
+    /// A daughter of a species that packs: good light and current, chance, and each metre of gap.
+    pub const PACKED_GOOD: f32 = 0.15;
+    pub const PACKED_CHANCE: f32 = 0.05;
+    pub const GAP_PER_M: f32 = 150.0;
+    /// Light starts to do harm from this share of what a species bears on.
+    pub const GLARE: f32 = 0.8;
+}
+
+/// Room for the crown of a new leather coral: looked at in so many directions on each of three rings, whose radii
+/// are relative to the crown: under it, at its rim and on top.
+const RING_WAYS: usize = 8;
+const RING_UNDER: f32 = 0.6;
+const RING_TOP: f32 = 0.8;
+/// How far it stays from rock and glass, from the surface and from other heads (m).
+const CROWN_GAP_M: f32 = 0.006;
+const CROWN_SURFACE_M: f32 = 0.03;
+const CROWN_HEADS_M: f32 = 0.005;
+/// A piece of a leather coral settles between these distances, relative to the crown, and up to this much further
+/// (m).
+const SHADE_EDGE: [f32; 2] = [0.8, 1.5];
+const SHADE_EDGE_M: f32 = 0.02;
+/// The middle of a patch may lie this much further off than a disc on it (m).
+const PATCH_MARGIN_M: f32 = 0.006;
+
+/// Shade. One crown shades another in full from this far above it (m), and a little if level with it; a wide one more
+/// than a small one, up to `MOST_WIDER` times. `CROWN_DEPTH` is the optical depth for that.
+const SHADES_OVER_M: f32 = 0.02;
+const SHADES_LEVEL: f32 = 0.3;
+const MOST_WIDER: f32 = 1.5;
+const CROWN_DEPTH: f32 = 0.5;
+/// Optical depth under the middle of a crown, and the most under several.
+const GROUND_DEPTH: f32 = 2.2;
+const MOST_GROUND_DEPTH: f32 = 3.5;
+/// How far from a foot its shade is looked for (m), for a leather coral beyond its crown and stalk; ground up to
+/// this far above a crown is still below it (m); and a stalk covers this much more than its radius (m).
+const SHADE_REACH_M: f32 = 0.08;
+const LEATHER_REACH_M: f32 = 0.04;
+const BELOW_CROWN_M: f32 = 0.005;
+const STALK_MARGIN_M: f32 = 0.003;
+/// Ground that gets less light than this share counts as covered.
+const COVERED_LIGHT: f32 = 0.6;
+
+/// Ground where a head can stand: distance (m) to the sand, the surface, the side and front panes, the pumps, seaweed
+/// and stony corals, and how far it may overhang (y of its normal).
+mod ground {
+    pub const SAND_M: f32 = 0.010;
+    pub const SURFACE_M: f32 = 0.06;
+    pub const SIDE_M: f32 = 0.020;
+    pub const FRONT_M: f32 = 0.025;
+    pub const PUMP_M: f32 = 0.06;
+    pub const SEAWEED_M: f32 = 0.025;
+    pub const CORAL_M: f32 = 0.018;
+    pub const OVERHANG: f32 = -0.1;
+    /// A point this far off the ground and this much higher is this far from other rock.
+    pub const OFF_M: f32 = 0.008;
+    pub const UP_M: f32 = 0.022;
+    pub const FREE_M: f32 = 0.010;
+    /// Light is looked up this far off the ground.
+    pub const LIGHT_M: f32 = 0.025;
+}
+
+/// How heads stand on sloping ground: how much of its normal, and of the way up, there is in their axis (by
+/// eye).
+mod axis {
+    pub const STALK: [f32; 2] = [0.55, 0.6];
+    pub const PACKED: [f32; 2] = [1.0, 0.35];
+    pub const DISC: [f32; 2] = [0.75, 0.45];
+    pub const LEATHER: [f32; 2] = [0.35, 0.75];
+}
+
+/// Places tried on each patch for a polyp that packs, and how each is brought onto the rock: rounds, share of the
+/// distance (that to eroded rock is not exact) and longest way (m) in each.
+const SPOTS: u32 = 24;
+const ONTO_ROCK_ROUNDS: usize = 4;
+const ONTO_ROCK: f32 = 0.6;
+const ONTO_ROCK_M: f32 = 0.002;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -908,7 +1051,7 @@ impl MatCoralConfig {
             return std::f32::consts::FRAC_PI_4
                 * (100.0 * self.leather_m.clamp(least, most)).powi(2);
         }
-        self.polyps.max(5.0).min(t.divides_at[0])
+        self.polyps.max(FEWEST_POLYPS).min(t.divides_at[0])
     }
 
     pub fn fragments(&mut self, species: MatSpecies) -> &mut usize {
@@ -941,8 +1084,8 @@ impl Default for MatCoralConfig {
             lobophytum: 0,
             sinularia: 0,
             tree_sinularia: 0,
-            leather_m: 0.07,
-            polyps: 25.0,
+            leather_m: DEFAULT_LEATHER_M,
+            polyps: DEFAULT_POLYPS,
         }
     }
 }
@@ -1001,10 +1144,9 @@ impl Head {
 
     pub fn stalk_radius_m(&self) -> f32 {
         let t = self.traits();
-        // Discs grow in area, crowns get more crowded too
         let by = match t.form {
-            Form::Disc | Form::Leather(_) => 0.5,
-            _ => 0.4,
+            Form::Disc | Form::Leather(_) => scaling::RADIUS_BY_AREA,
+            _ => scaling::RADIUS,
         };
         t.stalk_radius_m * (self.polyps / t.sized_at).powf(by)
     }
@@ -1013,10 +1155,10 @@ impl Head {
     pub fn stalk_m(&self) -> f32 {
         let t = self.traits();
         match t.form {
-            Form::Stalk => t.stalk_m * (self.polyps / t.sized_at).powf(0.33),
+            Form::Stalk => t.stalk_m * (self.polyps / t.sized_at).powf(scaling::STALK),
             Form::Crust => t.stalk_m,
             Form::Disc => t.stalk_m * (self.polyps / t.sized_at).sqrt(),
-            Form::Leather(_) => t.stalk_m * (self.polyps / t.sized_at).powf(0.4),
+            Form::Leather(_) => t.stalk_m * (self.polyps / t.sized_at).powf(scaling::LEATHER_STALK),
         }
     }
 
@@ -1064,7 +1206,7 @@ impl Head {
     pub fn foot_m(&self) -> f32 {
         let half = 0.5 * self.traits().spacing_m[0];
         match self.traits().form {
-            Form::Leather(_) => half.max(1.4 * self.stalk_radius_m() + 0.004),
+            Form::Leather(_) => half.max(FOOT * self.stalk_radius_m() + FOOT_MARGIN_M),
             _ => half,
         }
     }
@@ -1075,7 +1217,7 @@ impl Head {
             self.axis(),
             self.traits()
                 .lift_m
-                .max(self.stalk_m() + 0.004 + 0.5 * self.rise_m()),
+                .max(self.stalk_m() + CROWN_UP_M + 0.5 * self.rise_m()),
         );
         std::array::from_fn(|k| self.anchor[k] + l * a[k])
     }
@@ -1113,20 +1255,20 @@ impl Head {
         let shed = t.sheds.map_or(1.0, |t| {
             // All that grew from one fragment sheds together, within half a day. A new one waits
             let share = |k: u32| unit_24(hash_u32(k));
-            let phase = 0.35 + 0.6 * share(self.founder as u32 + 77);
-            let day = day as f32 + 0.5 * share(self.seed) + phase * t.every;
+            let phase = SHED_PHASE + SHED_PHASE_RANGE * share(self.founder as u32 + 77);
+            let day = day as f32 + SHED_APART_DAYS * share(self.seed) + phase * t.every;
             let since = day.rem_euclid(t.every);
             (1.0 - rise(0.0, 1.0, since)).max(rise(t.shut, t.shut + t.reopens_in, since))
         });
-        let lit = t.by_night + (1.0 - t.by_night) * rise(0.15, 0.35, light);
+        let lit = t.by_night + (1.0 - t.by_night) * rise(DAWN[0], DAWN[1], light);
         feels * shed * lit * rise(0.0, t.shy_m, animal_m)
     }
 
     /// Mouths on a disc: a second one before it splits.
     pub fn mouths(&self) -> usize {
         let t = self.traits();
-        let splits = t.form == Form::Disc && t.daughter > 0.3;
-        1 + (splits && self.polyps > 0.85 * self.divides_at) as usize
+        let splits = t.form == Form::Disc && t.daughter > SPLITS;
+        1 + (splits && self.polyps > SECOND_MOUTH * self.divides_at) as usize
     }
 
     /// Calcite in its flesh (`mol CaCO3`).
@@ -1227,7 +1369,7 @@ impl Pulse {
     /// ends are measured; the way between them, saturating, is assumed.
     pub fn benefit(&self, x: f32) -> [f32; 2] {
         self.at_rest
-            .map(|rest| rest + (1.0 - rest) * 1.4 * x / (x + 0.4))
+            .map(|rest| rest + (1.0 - rest) * (1.0 + BEAT_HALF) * x / (x + BEAT_HALF))
     }
 }
 
@@ -1289,7 +1431,7 @@ impl MatCoralState {
             let k = founders;
             // On the bright, open top of the rock, in the current it likes, away from the others
             let site = (0..baked.patches.len())
-                .filter(|&i| baked.patches.norm_y[i] > 0.6 && ground.suits(i, traits))
+                .filter(|&i| baked.patches.norm_y[i] > choice::LEVEL && ground.suits(i, traits))
                 .filter(|&i| baked.patches.material[i] == PatchMaterial::LiveRock as u8)
                 .map(|i| {
                     let q = place(baked, i);
@@ -1297,13 +1439,13 @@ impl MatCoralState {
                         .heads
                         .iter()
                         .map(|h| dist(h.anchor, q))
-                        .fold(0.12, f32::min);
+                        .fold(choice::FAR_M, f32::min);
                     let front = q[2] / baked.field.tank.depth_z;
                     (
-                        ground.likes(i, traits, 180.0_f32.min(traits.glare_par))
+                        ground.likes(i, traits, choice::PLENTY_PAR.min(traits.glare_par))
                             + ground.current(i, traits)
-                            + 6.0 * near
-                            + 0.4 * front
+                            + choice::APART_PER_M * near
+                            + choice::FRONT * front
                             + self.space(i, traits, config, baked),
                         i,
                     )
@@ -1336,29 +1478,29 @@ impl MatCoralState {
         let crown = t.crown * t.stalk_radius_m * size.sqrt();
         let (p, q) = (&baked.patches, place(baked, i));
         let axis = axis_on([p.norm_x[i], p.norm_y[i], p.norm_z[i]], t);
-        let stalk = t.stalk_m * size.powf(0.4);
+        let stalk = t.stalk_m * size.powf(scaling::LEATHER_STALK);
         let tank = &baked.field.tank;
-        let free = (0..24).filter(|k| {
-            let (sin, cos) = (*k as f32 * std::f32::consts::TAU / 8.0).sin_cos();
-            let (r, up) = match k / 8 {
-                0 => (0.6 * crown, stalk),
+        let free = (0..3 * RING_WAYS).filter(|k| {
+            let (sin, cos) = (*k as f32 * std::f32::consts::TAU / RING_WAYS as f32).sin_cos();
+            let (r, up) = match k / RING_WAYS {
+                0 => (RING_UNDER * crown, stalk),
                 1 => (crown, stalk),
-                _ => (0.8 * crown, stalk + kind.rise_m(crown)),
+                _ => (RING_TOP * crown, stalk + kind.rise_m(crown)),
             };
             let c: [f32; 3] = std::array::from_fn(|a| q[a] + up * axis[a] + r * [cos, 0.0, sin][a]);
             let wall = c[0]
                 .min(tank.length_x - c[0])
                 .min(c[2])
                 .min(tank.depth_z - c[2]);
-            baked.field.eval_rock_sdf(c) > 0.006
-                && wall > 0.006
-                && c[1] < tank.water_surface_y - 0.03
+            baked.field.eval_rock_sdf(c) > CROWN_GAP_M
+                && wall > CROWN_GAP_M
+                && c[1] < tank.water_surface_y - CROWN_SURFACE_M
                 && self
                     .heads
                     .iter()
-                    .all(|h| dist(h.top(), c) > h.crown_m() + 0.005)
+                    .all(|h| dist(h.top(), c) > h.crown_m() + CROWN_HEADS_M)
         });
-        3.0 * free.count() as f32 / 24.0
+        choice::ROOM * free.count() as f32 / (3 * RING_WAYS) as f32
     }
 
     /// A new fragment, the `k`th of its species, around patch `i`, in colour form `form` or its own, of
@@ -1402,7 +1544,7 @@ impl MatCoralState {
         let middle = place(baked, i);
         for j in 1..pieces as u32 {
             let site = (0..baked.patches.len())
-                .filter(|&i| dist(place(baked, i), middle) < 3.0 * traits.spacing_m[1])
+                .filter(|&i| dist(place(baked, i), middle) < PIECE_SPACINGS * traits.spacing_m[1])
                 .filter(|&i| ground.suits(i, traits))
                 .flat_map(|i| {
                     let n = smooth_normal(baked, place(baked, i));
@@ -1412,18 +1554,18 @@ impl MatCoralState {
                 .map(|(gap, i, q, n)| {
                     let off = if mixed {
                         let near = self.heads.iter().map(|h| dist(h.anchor, q));
-                        4.0 * (SPRINKLED_M - near.fold(f32::MAX, f32::min)).max(0.0)
+                        SPRINKLED * (SPRINKLED_M - near.fold(f32::MAX, f32::min)).max(0.0)
                     } else {
                         gap
                     };
-                    (off + 0.5 * dist(q, middle), i, q, n)
+                    (off + OFF_MIDDLE * dist(q, middle), i, q, n)
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             let Some((_, i, q, n)) = site else {
                 break;
             };
             let seed = hash_u32(seed ^ j.wrapping_mul(0x9e37_79b9));
-            let polyps = polyps * (0.55 + 0.45 * (seed >> 8) as f32 / (1u32 << 24) as f32);
+            let polyps = polyps * (SMALLEST + SMALLER_RANGE * unit_24(seed));
             let tissue = traits.tissue.scaled((polyps * traits.polyp_area_m2) as f64);
             self.imported.add(tissue);
             let founder = if mixed {
@@ -1620,7 +1762,8 @@ impl MatCoralState {
                 .iter()
                 .enumerate()
                 .filter(|(i, l)| {
-                    **l < 0.6 && (alone || self.nearest(place(baked, *i)) == Some(species))
+                    **l < COVERED_LIGHT
+                        && (alone || self.nearest(place(baked, *i)) == Some(species))
                 })
                 .map(|(i, _)| baked.patches.area_m2[i] * 1e4)
                 .sum(),
@@ -1745,8 +1888,8 @@ impl MatCoralState {
             let canopy = tank.macroalga.canopy_light.get(lit).unwrap_or(&1.0);
             let peak = tank.light.bulk_peak_par[lit] * canopy * h.open;
             let ik = (IK_RATIO * peak).clamp(t.ik_range[0], t.ik_range[1]);
-            let pigment = (1.0 - (-2.5 * h.symbionts).exp()) / (1.0 - (-2.5_f32).exp());
-            let f_t = (-((temp - 27.0) / 6.5).powi(2)).exp();
+            let pigment = pigment(h.symbionts);
+            let f_t = best_at(temp, BEST_C, WARMTH_WIDTH_C);
             let gross = t.pmax
                 * (ik / t.ik_ref).sqrt()
                 * (peak * tank.light_mult / ik).tanh()
@@ -1759,9 +1902,9 @@ impl MatCoralState {
             // Shaded and thin tissue lives slower (assumed)
             let cover = (h.tissue.c / (t.tissue.c * area as f64)).clamp(0.0, 1.0) as f32;
             let resp = t.resp
-                * (ik / t.ik_ref).clamp(0.4, 1.0).sqrt()
-                * (0.3 + 0.7 * cover)
-                * 2.0_f32.powf((temp - 25.0) / 10.0)
+                * (ik / t.ik_ref).clamp(SHADE_LEAST, 1.0).sqrt()
+                * (UPKEEP_THIN + UPKEEP_COVERED * cover)
+                * q10_from(RESP_Q10, temp, RESP_AT_C)
                 * more_breath
                 * exchange
                 * a_s;
@@ -1771,9 +1914,7 @@ impl MatCoralState {
             flux[SP_DIC * nb + i] -= net;
 
             // Organic carbon and nutrients, as far as it has room for them
-            let room = |have: f64, per_m2: f64| {
-                (2.0 * (FULL - have / (per_m2 * area as f64)) / FULL).clamp(0.0, 1.0) as f32
-            };
+            let room = |have: f64, per_m2: f64| tissue_of::room(have, per_m2, area as f64);
             let rooms = [
                 room(h.tissue.n, t.tissue.n),
                 room(h.tissue.n, t.tissue.n),
@@ -1807,14 +1948,7 @@ impl MatCoralState {
 
             // Surplus carbon leaves as mucus, surplus nutrients as ammonium and phosphate
             h.tissue.add(gain);
-            let drain = 1.0 - (-(4.0 * days) as f64).exp();
-            let spare =
-                |have: f64, per_m2: f64| (have - FULL * per_m2 * area as f64).max(0.0) * drain;
-            let out = Cnp {
-                c: spare(h.tissue.c, t.tissue.c),
-                n: spare(h.tissue.n, t.tissue.n),
-                p: spare(h.tissue.p, t.tissue.p),
-            };
+            let out = surplus(&h.tissue, &t.tissue, area as f64, days);
             h.tissue.add(out.scaled(-1.0));
             gain.add(out.scaled(-1.0));
             self.gained.add(gain);
@@ -1826,11 +1960,9 @@ impl MatCoralState {
             add(SP_TA, out.n - out.p);
 
             let stress = BLEACH_PER_C * ((temp - t.hot_c).max(0.0) + (t.cold_c - temp).max(0.0))
-                + BLEACH_BY_GLARE * (peak / t.glare_par - 1.0).clamp(0.0, 1.5);
-            let fed = (h.tissue.n / (t.tissue.n * area as f64)).clamp(0.3, 1.1) as f32;
-            h.symbionts += (fed - h.symbionts) * (1.0 - (-days / RECOVERY_DAYS).exp())
-                - h.symbionts * stress * days;
-            h.symbionts = h.symbionts.clamp(0.02, 1.2);
+                + BLEACH_BY_GLARE * (peak / t.glare_par - 1.0).clamp(0.0, MOST_GLARE);
+            let fed = h.tissue.n / (t.tissue.n * area as f64);
+            h.symbionts = tissue_of::symbionts(h.symbionts, fed, RECOVERY_DAYS, stress, days);
 
             // New polyps out of thick tissue; a hungry head draws some in
             let state = h.condition();
@@ -2002,15 +2134,21 @@ impl MatCoralState {
             let (from, seed) = (h.anchor, h.rng);
             // A piece of a leather coral comes to stand at the edge of its shade
             let next_to = match t.form {
-                Form::Leather(_) => (0.8 * h.crown_m()).max(h.foot_m())..1.5 * h.crown_m() + 0.02,
+                Form::Leather(_) => {
+                    let [near, far] = SHADE_EDGE;
+                    (near * h.crown_m()).max(h.foot_m())..far * h.crown_m() + SHADE_EDGE_M
+                }
                 _ => t.spacing_m[0]..t.spacing_m[1],
             };
             let chance = |i: usize| unit_24(hash_u32(seed ^ i as u32));
-            let good = |i: usize| ground.likes(i, t, 150.0) + ground.current(i, t);
+            let good =
+                |i: usize| ground.likes(i, t, choice::PLENTY_PAR_DAUGHTER) + ground.current(i, t);
             let site = if t.packs {
                 let disc = h.disc();
                 (0..baked.patches.len())
-                    .filter(|&i| loose || dist(place(baked, i), from) < t.spacing_m[1] + 0.006)
+                    .filter(|&i| {
+                        loose || dist(place(baked, i), from) < t.spacing_m[1] + PATCH_MARGIN_M
+                    })
                     .filter(|&i| ground.suits(i, t))
                     .flat_map(|i| {
                         let n = smooth_normal(baked, place(baked, i));
@@ -2023,7 +2161,8 @@ impl MatCoralState {
                         let score = if loose {
                             chance(i)
                         } else {
-                            0.15 * good(i) + 0.05 * chance(i) - 150.0 * gap
+                            choice::PACKED_GOOD * good(i) + choice::PACKED_CHANCE * chance(i)
+                                - choice::GAP_PER_M * gap
                         };
                         (score, i, q, n)
                     })
@@ -2040,7 +2179,8 @@ impl MatCoralState {
                         let score = if loose {
                             chance(i)
                         } else {
-                            good(i) + 0.5 * chance(i) - 12.0 * dist(q, from)
+                            good(i) + choice::CHANCE * chance(i)
+                                - choice::NEAR_PER_M * dist(q, from)
                         };
                         let p = &baked.patches;
                         (score, i, q, [p.norm_x[i], p.norm_y[i], p.norm_z[i]])
@@ -2090,11 +2230,11 @@ impl MatCoralState {
                 .filter(|(j, _)| *j != k)
                 .map(|(_, (p, s))| {
                     let aside = ((p[0] - q[0]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
-                    let above = ((p[1] - q[1]) / 0.02 + 0.3).clamp(0.0, 1.0);
-                    above * (1.0 - aside / (r + s)).max(0.0) * (s / r).min(1.5)
+                    let above = ((p[1] - q[1]) / SHADES_OVER_M + SHADES_LEVEL).clamp(0.0, 1.0);
+                    above * (1.0 - aside / (r + s)).max(0.0) * (s / r).min(MOST_WIDER)
                 })
                 .sum();
-            h.open = (-0.5 * over).exp();
+            h.open = (-CROWN_DEPTH * over).exp();
         }
         let p = &baked.patches;
         (self.patch_light, self.blocked) = (0..p.len())
@@ -2105,19 +2245,19 @@ impl MatCoralState {
                 for (h, (top, r)) in self.heads.iter().zip(&crowns) {
                     let d = dist(h.anchor, q);
                     let far = match h.traits().form {
-                        Form::Leather(_) => 0.04 + r + h.stalk_m(),
-                        _ => 0.08,
+                        Form::Leather(_) => LEATHER_REACH_M + r + h.stalk_m(),
+                        _ => SHADE_REACH_M,
                     };
                     if d > far {
                         continue;
                     }
-                    hit |= d < h.stalk_radius_m() + 0.003;
+                    hit |= d < h.stalk_radius_m() + STALK_MARGIN_M;
                     let aside = ((top[0] - q[0]).powi(2) + (top[2] - q[2]).powi(2)).sqrt();
-                    if top[1] > q[1] - 0.005 {
-                        depth += 2.2 * (1.0 - (aside / r).powi(4)).max(0.0);
+                    if top[1] > q[1] - BELOW_CROWN_M {
+                        depth += GROUND_DEPTH * (1.0 - (aside / r).powi(4)).max(0.0);
                     }
                 }
-                ((-depth.min(3.5)).exp(), hit)
+                ((-depth.min(MOST_GROUND_DEPTH)).exp(), hit)
             })
             .unzip();
     }
@@ -2133,7 +2273,8 @@ impl Ground<'_> {
         let n = [p.norm_x[i], p.norm_y[i] + 1.0, p.norm_z[i]];
         let n = normalize(n);
         let d = self.light.bulk_dims;
-        let (x, y, z) = d.world_to_clamped_cell(std::array::from_fn(|k| q[k] + 0.025 * n[k]));
+        let (x, y, z) =
+            d.world_to_clamped_cell(std::array::from_fn(|k| q[k] + ground::LIGHT_M * n[k]));
         let c = d.idx(x, y, z);
         self.light.bulk_peak_par[c] * self.macroalga.canopy_light.get(c).unwrap_or(&1.0)
     }
@@ -2142,7 +2283,7 @@ impl Ground<'_> {
     /// plenty, up to what it bears.
     fn likes(&self, i: usize, t: &Traits, enough: f32) -> f32 {
         let par = self.par(i);
-        (par / enough).tanh() / (1.0 + (par / (0.8 * t.glare_par)).powi(4))
+        (par / enough).tanh() / (1.0 + (par / (choice::GLARE * t.glare_par)).powi(4))
     }
 
     /// How fast a species grows in the current over patch `i`, relative to its best.
@@ -2157,34 +2298,37 @@ impl Ground<'_> {
     fn suits(&self, i: usize, t: &Traits) -> bool {
         let (p, field) = (&self.baked.patches, &self.baked.field);
         let on = match PatchMaterial::from_u8(p.material[i]) {
-            PatchMaterial::LiveRock => p.norm_y[i] > -0.1,
+            PatchMaterial::LiveRock => p.norm_y[i] > ground::OVERHANG,
             PatchMaterial::GlassBack => self.glass,
             _ => false,
         };
         let q = place(self.baked, i);
         let tank = &field.tank;
-        on && q[1] > field.sand_height(q[0], q[2]) + 0.010
-            && q[1] < tank.water_surface_y - 0.06
-            && q[0].min(tank.length_x - q[0]) > 0.020
-            && tank.depth_z - q[2] > 0.025
-            && self.pumps.iter().all(|c| dist(c.position, q) > 0.06)
+        on && q[1] > field.sand_height(q[0], q[2]) + ground::SAND_M
+            && q[1] < tank.water_surface_y - ground::SURFACE_M
+            && q[0].min(tank.length_x - q[0]) > ground::SIDE_M
+            && tank.depth_z - q[2] > ground::FRONT_M
+            && self
+                .pumps
+                .iter()
+                .all(|c| dist(c.position, q) > ground::PUMP_M)
             && self
                 .macroalga
                 .plants
                 .iter()
-                .all(|m| dist(m.anchor, q) > 0.025)
+                .all(|m| dist(m.anchor, q) > ground::SEAWEED_M)
             && !self.corals.iter().any(|b| touches(q, b))
             && field.eval_rock_sdf([
-                q[0] + 0.008 * p.norm_x[i],
-                q[1] + 0.008 * p.norm_y[i] + 0.022,
-                q[2] + 0.008 * p.norm_z[i],
-            ]) > 0.010
+                q[0] + ground::OFF_M * p.norm_x[i],
+                q[1] + ground::OFF_M * p.norm_y[i] + ground::UP_M,
+                q[2] + ground::OFF_M * p.norm_z[i],
+            ]) > ground::FREE_M
             && self.par(i) > t.dim_par
     }
 }
 
 fn touches(q: [f32; 3], ball: &([f32; 3], f32)) -> bool {
-    dist(q, ball.0) < ball.1 + 0.018
+    dist(q, ball.0) < ball.1 + ground::CORAL_M
 }
 
 fn place(baked: &BakedAquascape, i: usize) -> [f32; 3] {
@@ -2194,14 +2338,14 @@ fn place(baked: &BakedAquascape, i: usize) -> [f32; 3] {
 
 /// Way the heads of a species point on ground that faces `n`.
 fn axis_on(n: [f32; 3], t: &Traits) -> [f32; 3] {
-    match t.form {
-        Form::Stalk => normalize([0.55 * n[0], 0.55 * n[1] + 0.6, 0.55 * n[2]]),
-        // Up to the light
-        Form::Crust if t.packs => normalize([n[0], n[1] + 0.35, n[2]]),
-        Form::Crust => n,
-        Form::Disc => normalize([0.75 * n[0], 0.75 * n[1] + 0.45, 0.75 * n[2]]),
-        Form::Leather(_) => normalize([0.35 * n[0], 0.35 * n[1] + 0.75, 0.35 * n[2]]),
-    }
+    let [out, up] = match t.form {
+        Form::Stalk => axis::STALK,
+        Form::Crust if t.packs => axis::PACKED,
+        Form::Crust => return n,
+        Form::Disc => axis::DISC,
+        Form::Leather(_) => axis::LEATHER,
+    };
+    normalize([out * n[0], out * n[1] + up, out * n[2]])
 }
 
 /// Speed of the water that a new head on ground at `q` that faces `n` would feel (m/s).
@@ -2251,19 +2395,19 @@ fn spots<'a>(
     let middle = place(baked, i);
     let half = 0.5 * p.area_m2[i].sqrt();
     let rock = p.material[i] == PatchMaterial::LiveRock as u8;
-    (0..24).map(move |k: u32| {
+    (0..SPOTS).map(move |k: u32| {
         if k == 0 {
             return middle;
         }
         // Aside within the patch, and back onto the rock
         let off: [f32; 3] = std::array::from_fn(|a| {
-            let h = hash_u32(seed ^ (i as u32 * 72 + k * 3 + a as u32));
-            half * (2.0 * (h >> 8) as f32 / (1u32 << 24) as f32 - 1.0)
+            let h = hash_u32(seed ^ (i as u32 * 3 * SPOTS + k * 3 + a as u32));
+            half * (2.0 * unit_24(h) - 1.0)
         });
         let up: f32 = (0..3).map(|a| off[a] * n[a]).sum();
         let mut q: [f32; 3] = std::array::from_fn(|a| middle[a] + off[a] - up * n[a]);
-        for _ in 0..if rock { 4 } else { 0 } {
-            let d = (0.6 * baked.field.eval_rock_sdf(q)).clamp(-0.002, 0.002);
+        for _ in 0..if rock { ONTO_ROCK_ROUNDS } else { 0 } {
+            let d = (ONTO_ROCK * baked.field.eval_rock_sdf(q)).clamp(-ONTO_ROCK_M, ONTO_ROCK_M);
             q = std::array::from_fn(|a| q[a] - d * n[a]);
         }
         q

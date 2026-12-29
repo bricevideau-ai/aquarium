@@ -11,7 +11,7 @@ use std::f32::consts::{PI, TAU};
 use reef_kernels::sdf_math::{hash3, hash_f32};
 use reef_procgen::BakedAquascape;
 
-use crate::coral::{widen_base, Branch, Colony, Node};
+use crate::coral::{widen_base, Branch, Colony, Node, GLASS_GAP_M, MOST_ROUNDS, ROUND_M};
 use crate::vec3::{add_scaled, dist, dot, normalize, V3};
 
 /// Rays all around, of which those that point into the rock are left out.
@@ -24,6 +24,27 @@ const BALL: f32 = 0.32;
 const SPROUT_M: f32 = 0.004;
 /// Radius of the skeleton at which the polyps are as long as they get (m; assumed).
 const GROWN_M: f32 = 0.040;
+/// Length of the polyps of the smallest piece, relative to that.
+const YOUNG_POLYP: f32 = 0.25;
+/// Radius of the balls that stand for the open polyps, relative to their length.
+const LAWN: f32 = 0.4;
+/// Room at the end of a ray: how far its ball may sink into the rock, relative to the ball, how far it stays from
+/// the sand (m), the polyps from the surface (m), and how much of their length from the glass.
+const INTO_ROCK: f32 = 0.3;
+const SAND_GAP_M: f32 = 0.002;
+const SURFACE_GAP_M: f32 = 0.010;
+const POLYPS_TO_GLASS: f32 = 0.3;
+/// Growth in complete shade, relative to that in full light (assumed).
+const SHADE_GROWTH: f32 = 0.3;
+/// Sides differ in how fast they grow: the slowest, and what chance adds (by eye).
+const SLOWEST_SIDE: f32 = 0.90;
+const SIDES_RANGE: f32 = 0.20;
+/// Rays that point further into the rock than this (cosine of the angle to its normal) are left out.
+const INTO_GROUND: f32 = -0.12;
+/// Turns from one ray to the next that spread them evenly over a sphere: the golden ratio.
+const GOLDEN_TURN: f32 = 0.618_034;
+/// Time for one round of growth before it is put in, relative to the shortest.
+const ROUND_TIME: f32 = 1.5;
 
 /// Length of a ray, from the centre to the surface (m).
 pub fn ray_m(b: &Branch) -> f32 {
@@ -65,7 +86,7 @@ pub(crate) fn volume(c: &Colony) -> f32 {
 /// How far its open polyps stand off the skeleton (m): those of a small piece are shorter.
 pub fn polyp_m(c: &Colony) -> f32 {
     let r = c.branches.iter().map(ray_m).fold(0.0, f32::max);
-    c.traits().polyp_m * (0.25 + 0.75 * r / GROWN_M).min(1.0)
+    c.traits().polyp_m * (YOUNG_POLYP + (1.0 - YOUNG_POLYP) * r / GROWN_M).min(1.0)
 }
 
 /// Pieces of the surface around which the open polyps close: middle, area (m^2) and way out.
@@ -79,7 +100,7 @@ pub(crate) fn pieces(c: &Colony) -> impl Iterator<Item = (V3, f32, V3)> + '_ {
 
 /// Balls among the open polyps, over each ray.
 pub(crate) fn lawn(c: &Colony) -> impl Iterator<Item = (V3, f32)> + '_ {
-    let r = 0.4 * polyp_m(c);
+    let r = LAWN * polyp_m(c);
     c.branches
         .iter()
         .map(move |b| (add_scaled(surface(b), b.dir, r), r))
@@ -92,11 +113,11 @@ fn free(colonies: &[Colony], k: usize, at: V3, ball: f32, baked: &BakedAquascape
     let polyp = polyp_m(c);
     let others = colonies.iter().enumerate().filter(|(j, _)| *j != k);
     // Along the rock it goes on, into it not
-    field.eval_rock_sdf(at) > -0.3 * ball
-        && at[1] > field.sand_height(at[0], at[2]) + 0.002
-        && at[1] + polyp + 0.010 < tank.water_surface_y
-        && at[0].min(tank.length_x - at[0]) > 0.3 * polyp + 0.006
-        && at[2].min(tank.depth_z - at[2]) > 0.3 * polyp + 0.006
+    field.eval_rock_sdf(at) > -INTO_ROCK * ball
+        && at[1] > field.sand_height(at[0], at[2]) + SAND_GAP_M
+        && at[1] + polyp + SURFACE_GAP_M < tank.water_surface_y
+        && at[0].min(tank.length_x - at[0]) > POLYPS_TO_GLASS * polyp + GLASS_GAP_M
+        && at[2].min(tank.depth_z - at[2]) > POLYPS_TO_GLASS * polyp + GLASS_GAP_M
         && others
             .flat_map(|(_, o)| o.nodes())
             .all(|n| dist(n.pos, at) - n.radius > c.traits().gap_m)
@@ -118,7 +139,7 @@ pub(crate) fn grow(
     let rest = volume * t.tip_share + widen_base(c, volume * (1.0 - t.tip_share), dt_s);
     let layer = |b: &Branch| {
         if b.growing {
-            b.fork_at * (0.3 + 0.7 * b.tip().open)
+            b.fork_at * (SHADE_GROWTH + (1.0 - SHADE_GROWTH) * b.tip().open)
         } else {
             0.0
         }
@@ -152,10 +173,10 @@ pub fn rays(centre: V3, up: V3, r_m: f32, seed: u32) -> Vec<Branch> {
     let ray = |i: usize| {
         // Evenly spread over the sphere
         let y = 1.0 - (2.0 * i as f32 + 1.0) / RAYS as f32;
-        let (sin, cos) = (TAU * 0.618_034 * i as f32).sin_cos();
+        let (sin, cos) = (TAU * GOLDEN_TURN * i as f32).sin_cos();
         let flat = (1.0 - y * y).sqrt();
         // No two sides grow alike, which leaves it a little lumpy
-        let own = 0.90 + 0.20 * hash_f32(hash3(i as i32, 0, 7, seed));
+        let own = SLOWEST_SIDE + SIDES_RANGE * hash_f32(hash3(i as i32, 0, 7, seed));
         let node = Node {
             pos: centre,
             radius: 0.0,
@@ -175,7 +196,7 @@ pub fn rays(centre: V3, up: V3, r_m: f32, seed: u32) -> Vec<Branch> {
     };
     let up = normalize(up);
     let all = (0..RAYS).map(ray);
-    all.filter(|b| dot(b.dir, up) > -0.12).collect()
+    all.filter(|b| dot(b.dir, up) > INTO_GROUND).collect()
 }
 
 /// Let the sprout that `colonies[k]` starts as grow until it is `done`.
@@ -188,14 +209,12 @@ pub(crate) fn plant(
     let c = &mut colonies[k];
     c.branches = rays(c.anchor, c.normal, SPROUT_M, c.seed);
     let t = c.traits();
-    for _ in 0..2000 {
+    for _ in 0..MOST_ROUNDS {
         let c = &colonies[k];
         if done(c) || !c.branches.iter().any(|b| b.growing) {
             break;
         }
-        // A fifth of a millimetre at a time
-        let step = 0.0002;
-        let volume = step * area(c);
-        grow(colonies, k, volume, 1.5 * step / t.tip_max, baked);
+        let volume = ROUND_M * area(c);
+        grow(colonies, k, volume, ROUND_TIME * ROUND_M / t.tip_max, baked);
     }
 }

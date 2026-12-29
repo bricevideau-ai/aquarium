@@ -15,7 +15,7 @@ use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
-use crate::coral::{free_way, widen_base, young_branch, Branch, Colony, Node};
+use crate::coral::{free_way, widen_base, young_branch, Branch, Colony, Node, ROUND_M, SPROUT_M};
 use crate::vec3::{cross, dist, dot, normalize, sub};
 
 /// Living surface of the lower face relative to the upper one.
@@ -36,6 +36,51 @@ const MOST_TURNS: f32 = 4.0;
 const PART: f32 = 1.7;
 const TEAR: f32 = 3.4;
 const MAX_NODES: usize = 6000;
+/// Most rounds of growth of a piece before it is put in.
+const MOST_ROUNDS: usize = 600;
+/// A spoke starts this far out, relative to the radius of the column, and rises this much for each metre out. The
+/// column ends this far above it (m).
+const ROOT: f32 = 0.7;
+const START_RISE: f32 = 0.75;
+const COLUMN_ABOVE_M: f32 = 0.001;
+/// Room that the column needs to go on: to the surface, and at this height above it to the rock (m).
+const SURFACE_M: f32 = 0.03;
+const LOOK_UP_M: f32 = 0.012;
+const ROCK_M: f32 = 0.010;
+/// How fast a part of the sheet with its full thickness still thickens, relative to a thin one.
+const STILL_THICKENS: f32 = 0.05;
+
+/// The outline and the waves of the sheet. By eye.
+mod shape {
+    /// Lobes of the rim: how many waves there are to a metre, how strong they are, and the limits of what they
+    /// change.
+    pub const LOBES_PER_M: f32 = 32.0;
+    pub const LOBES: f32 = 1.1;
+    pub const LOBE_LIMITS: [f32; 2] = [0.35, 1.7];
+    /// A spoke that lags one step behind its neighbours grows this much faster, within these limits.
+    pub const CATCHES_UP: f32 = 1.5;
+    pub const PACE_LIMITS: [f32; 2] = [0.3, 2.0];
+    /// Neighbours on each side that share their light and their way.
+    pub const NEIGHBOURS: usize = 2;
+    /// Waves up and down: how many to a metre across and up, and how strong (rad).
+    pub const WAVES_PER_M: [f32; 2] = [26.0, 13.0];
+    pub const WAVES: f32 = 1.5;
+    /// How steeply a spoke rises at the column (rad), and how much less so from this length on (m).
+    pub const STEEP: f32 = 0.62;
+    pub const FLATTENS: f32 = 0.36;
+    pub const FLAT_FROM_M: f32 = 0.030;
+    /// It turns away from rock nearer than this (m), this strongly.
+    pub const SHY_M: f32 = 0.012;
+    pub const OFF_ROCK: f32 = 1.2;
+    /// And away from other turns of the scroll nearer than this (m): spokes this many places on.
+    pub const TURN_GAP_M: f32 = 0.009;
+    pub const OFF_TURN: f32 = 0.25;
+    pub const SAME_TURN: usize = 8;
+    /// The next step: the way it had, that of its neighbours, and the way it should have.
+    pub const KEEPS: f32 = 0.4;
+    pub const FOLLOWS: f32 = 0.6;
+    pub const TURNS: f32 = 0.45;
+}
 
 /// A point of a colony: branch and node.
 type At = (u32, u32);
@@ -156,8 +201,8 @@ pub(crate) fn plant(colonies: &mut [Colony], k: usize, width_m: f32, baked: &Bak
     while colonies[k].sheet.next_turn < turn + FIRST_TURNS * TAU {
         add_spoke(&mut colonies[k]);
     }
-    let step = 0.0002;
-    for _ in 0..600 {
+    let step = ROUND_M;
+    for _ in 0..MOST_ROUNDS {
         if colonies[k].size_m()[1] >= width_m {
             break;
         }
@@ -181,15 +226,15 @@ fn add_spoke(c: &mut Colony) {
         p[2] += r * out[2];
         p
     };
-    let dir = normalize([out[0], 0.75, out[2]]);
+    let dir = normalize([out[0], START_RISE, out[2]]);
     let root = Node {
-        pos: at(0.7 * COLUMN_R, rise),
+        pos: at(ROOT * COLUMN_R, rise),
         radius: t.tip_r,
         open: 1.0,
         flesh: 1.0,
     };
     // The column reaches just above it
-    let top = at(0.0, rise + 0.001);
+    let top = at(0.0, rise + COLUMN_ABOVE_M);
     let column = &mut c.branches[0];
     if column.tip().pos[1] < top[1] {
         let next = Node {
@@ -218,16 +263,17 @@ fn rims(c: &Colony) -> Vec<(usize, f32, f32)> {
     let lit = |i: usize| {
         let b = spoke(i);
         let p = b.tip().pos;
+        let k = shape::LOBES_PER_M;
         // Lobes: a slow wave along the rim, the same for years
-        let lobe = 1.0 + 1.1 * fbm_3d(p[0] * 32.0, p[1] * 32.0, p[2] * 32.0, 2, c.seed);
-        b.tip().open * lobe.clamp(0.35, 1.7)
+        let lobe = 1.0 + shape::LOBES * fbm_3d(p[0] * k, p[1] * k, p[2] * k, 2, c.seed);
+        b.tip().open * lobe.clamp(shape::LOBE_LIMITS[0], shape::LOBE_LIMITS[1])
     };
     let n = order.len();
     (0..n)
         .filter(|&i| spoke(i).growing)
         .map(|i| {
             // Neighbours share their means, and one that lags behind catches up
-            let near = i.saturating_sub(2)..(i + 3).min(n);
+            let near = i.saturating_sub(shape::NEIGHBOURS)..(i + shape::NEIGHBOURS + 1).min(n);
             let count = near.len() as f32;
             let mean = near.clone().map(lit).sum::<f32>() / count;
             let out = |i: usize| {
@@ -235,7 +281,9 @@ fn rims(c: &Colony) -> Vec<(usize, f32, f32)> {
                 (d[0] * d[0] + d[2] * d[2]).sqrt()
             };
             let lag = near.map(out).sum::<f32>() / count - out(i);
-            let share = mean * (1.0 + 1.5 * lag / c.traits().step_m).clamp(0.3, 2.0);
+            let share = mean
+                * (1.0 + shape::CATCHES_UP * lag / c.traits().step_m)
+                    .clamp(shape::PACE_LIMITS[0], shape::PACE_LIMITS[1]);
             let half = |j: Option<usize>| {
                 let gap = j
                     .filter(|j| *j < n)
@@ -283,7 +331,7 @@ pub(crate) fn grow(
 
     // Thin parts first
     let full = t.full_r.unwrap_or(t.tip_r);
-    let need = |r: f32| (1.0 - r / full).max(0.05);
+    let need = |r: f32| (1.0 - r / full).max(STILL_THICKENS);
     let areas = node_areas(c);
     let spokes = || c.branches.iter().zip(&areas).skip(1);
     let side: f32 = spokes()
@@ -322,9 +370,9 @@ pub(crate) fn grow(
 /// The column can still rise.
 fn room_above(c: &Colony, baked: &BakedAquascape) -> bool {
     let p = c.branches[0].tip().pos;
-    let above = [p[0], p[1] + 0.012, p[2]];
-    baked.field.tank.water_surface_y - p[1] > 0.03
-        && baked.field.eval_rock_sdf(above) > 0.010
+    let above = [p[0], p[1] + LOOK_UP_M, p[2]];
+    baked.field.tank.water_surface_y - p[1] > SURFACE_M
+        && baked.field.eval_rock_sdf(above) > ROCK_M
         && c.node_count() < MAX_NODES
 }
 
@@ -342,13 +390,14 @@ fn advance(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquascape) 
     let away = [tip.pos[0] - c.anchor[0], 0.0, tip.pos[2] - c.anchor[2]];
     let away = normalize(away);
     let p = tip.pos;
-    let wave = fbm_3d(p[0] * 26.0, p[1] * 13.0, p[2] * 26.0, 2, c.seed ^ 0x5a);
-    let settled = (length / 0.030).min(1.0);
-    let steep = 0.62 - 0.36 * settled + 1.5 * wave * settled;
+    let [across, up] = shape::WAVES_PER_M;
+    let wave = fbm_3d(p[0] * across, p[1] * up, p[2] * across, 2, c.seed ^ 0x5a);
+    let settled = (length / shape::FLAT_FROM_M).min(1.0);
+    let steep = shape::STEEP - shape::FLATTENS * settled + shape::WAVES * wave * settled;
     let mut goal = [away[0] * steep.cos(), steep.sin(), away[2] * steep.cos()];
     let rock = baked.field.eval_rock_sdf(p);
-    if rock < 0.012 {
-        let off = 1.2 * (1.0 - rock.max(0.0) / 0.012);
+    if rock < shape::SHY_M {
+        let off = shape::OFF_ROCK * (1.0 - rock.max(0.0) / shape::SHY_M);
         let n = baked.field.eval_rock_normal(p);
         for a in 0..3 {
             goal[a] += off * n[a];
@@ -356,31 +405,34 @@ fn advance(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquascape) 
     }
     // Above the turn below, not into it
     for (j, o) in c.sheet.order.iter().enumerate() {
-        if j.abs_diff(place) < 8 {
+        if j.abs_diff(place) < shape::SAME_TURN {
             continue;
         }
         for n in &c.branches[*o as usize].nodes {
             let d = sub(p, n.pos);
             let l = dot(d, d).sqrt();
-            if l < 0.009 {
-                goal[1] += 0.25 * (1.0 - l / 0.009) * d[1].signum();
+            if l < shape::TURN_GAP_M {
+                goal[1] += shape::OFF_TURN * (1.0 - l / shape::TURN_GAP_M) * d[1].signum();
             }
         }
     }
     let goal = normalize(goal);
     // Neighbours go the same way, or the rim would fray
     let order = &c.sheet.order;
-    let near = place.saturating_sub(2)..(place + 3).min(order.len());
+    let near =
+        place.saturating_sub(shape::NEIGHBOURS)..(place + shape::NEIGHBOURS + 1).min(order.len());
     let near = near.map(|j| c.branches[order[j] as usize].dir);
     let mean = near.fold([0.0; 3], |m, d| std::array::from_fn(|a| m[a] + d[a]));
     let mean = normalize(mean);
-    let dir = std::array::from_fn(|a| 0.4 * b.dir[a] + 0.6 * mean[a] + 0.45 * goal[a]);
+    let dir = std::array::from_fn(|a| {
+        shape::KEEPS * b.dir[a] + shape::FOLLOWS * mean[a] + shape::TURNS * goal[a]
+    });
     let dir = normalize(dir);
 
     // Its neighbours in the sheet are not in its way
     let skip = |o: usize| {
         let at = c.sheet.order.iter().position(|q| *q as usize == o);
-        at.is_none_or(|at| at.abs_diff(place) < 8)
+        at.is_none_or(|at| at.abs_diff(place) < shape::SAME_TURN)
     };
     let stuck = free_way(colonies, k, skip, p, dir, tip.radius, baked) < t.gap_m;
     let c = &mut colonies[k];
@@ -391,7 +443,7 @@ fn advance(colonies: &mut [Colony], k: usize, i: usize, baked: &BakedAquascape) 
     let b = &mut c.branches[i];
     b.dir = dir;
     b.nodes.push(Node {
-        pos: std::array::from_fn(|a| p[a] + 1e-5 * dir[a]),
+        pos: std::array::from_fn(|a| p[a] + SPROUT_M * dir[a]),
         ..tip
     });
     let new = (i as u32, b.nodes.len() as u32 - 1);

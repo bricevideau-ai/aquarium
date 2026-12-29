@@ -92,6 +92,7 @@ use rayon::prelude::*;
 use reef_kernels::chem::{
     solve_carbonate_system, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
 };
+use reef_kernels::rates::{best_at, q10_from};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::units::{molar_mass, DAYS_PER_YEAR, SECONDS_PER_DAY, SECONDS_PER_HOUR};
 use reef_kernels::PatchMaterial;
@@ -106,6 +107,10 @@ use crate::config::{PhotoperiodConfig, PumpConfig, TankConfig};
 use crate::coral_axial::{self, Habit};
 use crate::coral_dome;
 use crate::coral_sheet::{self, Sheet};
+use crate::coral_tissue::{
+    self as tissue_of, pigment, surplus, ABSORBED, BEST_C, IK_RATIO, RESP_AT_C, RESP_Q10,
+    UMOL_CM2_H,
+};
 use crate::coral_tubes::{self, Calice, Crowd};
 use crate::current::{speed_at, CurrentTaste};
 use crate::ecology::EcologyState;
@@ -119,29 +124,32 @@ use crate::matter::{
 use crate::random::roll;
 use crate::rockwork::Moves;
 use crate::surface_film::MUCUS_N;
-use crate::vec3::{add_scaled, cross, dist, dot, normalize, sub};
-
-/// `umol/cm^2/h` in `mol/m^2/s`.
-const UMOL_CM2_H: f32 = 1.0e-2 / SECONDS_PER_HOUR;
+use crate::vec3::{add_scaled, beside, cross, dist, dot, normalize, sub};
 
 /// Bicarbonate half-saturation (`mol/m^3`): doubling 2 mM speeds calcification up by ~28%.
 const K_HCO3: f32 = 1.55;
 const HCO3_REF: f32 = 1.9;
+/// Aragonite saturation of the reef water that growth is given for.
+const OMEGA_REF: f32 = 4.0;
 
-/// The saturation light follows the light a branch lives in.
-const IK_RATIO: f32 = 0.8;
-/// Relative to healthy tissue, tissue too thin to grow, thick enough to grow freely, and full.
+/// How far from `BEST_C` photosynthesis and growth are down to `exp(-1)` (C, assumed).
+const WARMTH_WIDTH_C: f32 = 6.0;
+/// Photosynthetic capacity goes with this power of the light that a branch is used to (assumed).
+const CAPACITY_EXP: f32 = 0.3;
+/// Least light, relative to that of a well-lit branch, down to which respiration falls, and the part of it that
+/// is left in tissue that has thinned out to nothing (see [`upkeep`]).
+const SHADE_LEAST: f32 = 0.25;
+const UPKEEP_THIN: f32 = 0.2;
+const UPKEEP_COVERED: f32 = 0.8;
+/// Relative to healthy tissue, tissue too thin to grow, and thick enough to grow freely.
 const THIN: f32 = 0.50;
 const GROWS: f32 = 0.90;
-const FULL: f64 = 1.25;
 /// Below this share of its normal carbon the tissue dies and leaves the bare skeleton.
 const STARVED: f32 = 0.25;
 
 /// Water strained of particles (m^3 per m^2 of coral and s): 10 mL/cm^2/h, which gives the
 /// measured nitrogen intake at 7 ug/L of particulate nitrogen (assumed for reef water).
 const CLEARANCE: f32 = 0.10 / SECONDS_PER_HOUR;
-/// Share of the food that is absorbed (assumed); the rest is dropped as waste.
-const ABSORBED: f64 = 0.70;
 /// Fastest uptake and half-saturation (`mol/m^3`) of ammonium, nitrate and phosphate. Assumed,
 /// set to give ~7 nmol N/cm^2/h at ~1 uM.
 const UPTAKE: [(f32, f32); 3] = [
@@ -149,6 +157,9 @@ const UPTAKE: [(f32, f32); 3] = [
     (0.010 * UMOL_CM2_H, 3.0e-3),
     (0.0015 * UMOL_CM2_H, 0.8e-3),
 ];
+
+/// Most of its nitrogen that a colony sheds with solid mucus in one step.
+const MOST_MUCUS: f64 = 0.1;
 
 /// Molar mass (`g/mol`).
 const CACO3_G: f32 = molar_mass::CACO3;
@@ -192,6 +203,77 @@ pub(crate) const MAX_NODES_GROWN: usize = 40_000;
 const REFRESH_S: f32 = SECONDS_PER_DAY;
 /// Colonies are put in at least this far from each other and from a Sargassum (m).
 const SPACING_M: f32 = 0.10;
+/// Length of the aragonite added to each tip in one round while a colony is grown before it is put in (m), and the
+/// most rounds.
+pub(crate) const ROUND_M: f32 = 0.0002;
+pub(crate) const MOST_ROUNDS: usize = 2000;
+
+/// Looks: condition from which its polyps come out, and how much more until they are all out (assumed).
+const POLYPS_OUT_FROM: f32 = 0.35;
+const POLYPS_OUT_RANGE: f32 = 0.45;
+/// Tips that are this much thicker than those of a usual colony make a stout one: less comes with age.
+const STOUT: f32 = 1.28;
+
+/// The place of a new colony (m): distance to the glass, the surface, the sand and the pumps, and how level the
+/// ground has to be (y of its normal).
+mod site {
+    pub const GLASS_M: f32 = 0.07;
+    pub const SURFACE_M: f32 = 0.09;
+    pub const SAND_M: f32 = 0.015;
+    pub const PUMP_M: f32 = 0.10;
+    pub const LEVEL: f32 = 0.7;
+    /// Room for the first years: around it at this distance and height, this far from the rock; and above it.
+    pub const AROUND_M: f32 = 0.03;
+    pub const AROUND_UP_M: f32 = 0.035;
+    pub const AROUND_FREE_M: f32 = 0.008;
+    pub const ABOVE_M: f32 = 0.06;
+    pub const ABOVE_FREE_M: f32 = 0.02;
+    /// Heights at which light and current are looked up.
+    pub const LIGHT_UP_M: f32 = 0.03;
+    pub const CURRENT_UP_M: f32 = 0.02;
+    /// How places compare (assumed): light, of which this is plenty (`umol/m^2/s`), counts 1; then the current,
+    /// level ground, and being in front.
+    pub const PLENTY_PAR: f32 = 150.0;
+    pub const CURRENT: f32 = 1.2;
+    pub const UPRIGHT: f32 = 0.2;
+    pub const FRONT: f32 = 0.4;
+}
+
+/// A new fragment: heights it can have (m), radius of its stub relative to a full branch, how deep that is
+/// set into the rock, how long until it forks, and radius of the crust it starts with (m).
+const FRAGMENT_M: [f32; 2] = [0.015, 0.08];
+const DEFAULT_FRAGMENT_M: f32 = 0.035;
+const STUB_R: f32 = 1.25;
+const STUB_DEPTH_M: f32 = 0.001;
+const STUB_FORKS_M: f32 = 0.012;
+const STUB_BASE_M: f32 = 0.008;
+/// The same of a colony that has grown for years: length of its stem (m), and how near its tubes come
+/// to each other (see [`Crowd`]). In tubes of young pieces and other species this is at least `LOOSE`.
+const GROWN_STEM_M: f32 = 0.010;
+const GROWN_NEAR: f32 = 0.4;
+const LOOSE: f32 = 1.1;
+/// Polyps longer than this (m) make a young dome lower, by this factor.
+const LONG_POLYP_M: f32 = 0.01;
+const LOW_DOME: f32 = 0.6;
+/// A young table counts as this much of its width high; a plate gets this much wider than high.
+const TABLE_HEIGHT: f32 = 0.6;
+const PLATE_WIDTH: f32 = 1.5;
+
+/// Shade and room around a colony. How far from the ground animals and algae need it free, and from its
+/// skeleton (m); how far beyond its size it can reach (m), and the factor on that within which ground is looked at.
+const OVER_GROUND_M: f32 = 0.008;
+const CLOSED_M: f32 = 0.006;
+const REACH_MARGIN_M: f32 = 0.02;
+const REACH_FACTOR: f32 = 1.5;
+/// Light is looked up at this many radii from the middle of a branch, just outside its polyps; and at this much
+/// of the polyps of a dome. Its underside gets at least `DOME_LEAST_SKY` of the sky.
+const OUTSIDE: f32 = 1.5;
+const OUTSIDE_POLYPS: f32 = 1.05;
+const DOME_LEAST_SKY: f32 = 0.1;
+/// Least radius of the balls that stand for a plate, whose points lie further apart (m), and radius of those that
+/// stand for a crown of tentacles, relative to it.
+const PLATE_BALL_M: f32 = 0.0025;
+const CROWN_BALL: f32 = 0.6;
 
 /// How a colony grows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -990,7 +1072,7 @@ impl Default for CoralConfig {
             tenuis: 0,
             table_acropora: 0,
             humilis: 0,
-            fragment_m: 0.035,
+            fragment_m: DEFAULT_FRAGMENT_M,
         }
     }
 }
@@ -1144,7 +1226,7 @@ impl Colony {
         let tips = self.branches.iter().map(|b| b.tip().radius);
         let by = tips.fold(f32::INFINITY, f32::min) / self.traits().tip_r;
         // Tips that have stopped thicken a little with age
-        if self.traits().form == Form::Branching && by > 1.28 {
+        if self.traits().form == Form::Branching && by > STOUT {
             by
         } else {
             1.0
@@ -1199,7 +1281,8 @@ impl Colony {
     /// How far its polyps are out by day, 0 (drawn in) to 1: less when it feels bad and in a harsh
     /// current. Only for looks, and assumed.
     pub fn expansion(&self, flow: &FlowFieldCache) -> f32 {
-        let feels = ((self.condition().min(self.symbionts) - 0.35) / 0.45).clamp(0.0, 1.0);
+        let feels = ((self.condition().min(self.symbionts) - POLYPS_OUT_FROM) / POLYPS_OUT_RANGE)
+            .clamp(0.0, 1.0);
         let speeds = self.branches.iter().map(|b| {
             let (at, out) = self.skin(b, b.tip());
             speed_at(flow, at, out)
@@ -1261,7 +1344,7 @@ impl Size {
     /// A young piece, as one buys them.
     pub fn fragment(height_m: f32) -> Self {
         Self {
-            height_m: height_m.clamp(0.015, 0.08),
+            height_m: height_m.clamp(FRAGMENT_M[0], FRAGMENT_M[1]),
             width_m: f32::INFINITY,
             most_nodes: MAX_NODES,
             stem_m: 0.0,
@@ -1275,11 +1358,11 @@ impl Size {
     pub fn grown(height_m: f32, width_m: f32, stout: f32) -> Self {
         Self {
             stout,
-            near: 0.4,
+            near: GROWN_NEAR,
             height_m,
             width_m,
             most_nodes: MAX_NODES_GROWN,
-            stem_m: 0.010,
+            stem_m: GROWN_STEM_M,
         }
     }
 }
@@ -1477,6 +1560,9 @@ mod sky {
         })
     });
 
+    /// What is nearer counts as this wide (radians): a little less than half of the sky.
+    const WIDEST: f32 = 1.5;
+
     /// Add what hides `share` of the sky towards `dir` and looks `wide` (radius, radians).
     pub fn add(depth: &mut [f32; PARTS], dir: [f32; 3], wide: f32, share: f32) {
         let ring = ((1.0 - dir[1] * dir[1]) * RINGS as f32) as usize;
@@ -1487,7 +1573,7 @@ mod sky {
             depth[at] += share;
             return;
         }
-        let least = wide.min(1.5).cos();
+        let least = wide.min(WIDEST).cos();
         let within = |i: usize| {
             let m = MIDDLES[i];
             i == at || m[0] * dir[0] + m[1] * dir[1] + m[2] * dir[2] > least
@@ -1501,30 +1587,35 @@ mod sky {
     }
 }
 
-/// Calcification relative to reef water: the measured response to aragonite saturation times that
-/// to bicarbonate.
+/// Calcification relative to reef water: the measured response to aragonite saturation (fit
+/// after Gattuso et al. 1998, of which only the shape counts here) times that to bicarbonate.
 pub fn carbonate_response(omega: f32, hco3: f32) -> f32 {
     let by_omega = |o: f32| 1214.0 * (1.0 - (-o / 0.72).exp()) - 732.0;
     let by_hco3 = |h: f32| h / (h + K_HCO3);
-    (by_omega(omega) / by_omega(4.0)).max(0.0) * by_hco3(hco3.max(0.0)) / by_hco3(HCO3_REF)
+    (by_omega(omega) / by_omega(OMEGA_REF)).max(0.0) * by_hco3(hco3.max(0.0)) / by_hco3(HCO3_REF)
 }
 
 /// Saturation light and photosynthetic capacity of a branch used to a midday light of `peak`.
 fn acclimate(t: &Traits, peak: f32) -> (f32, f32) {
     let ik = (IK_RATIO * peak).clamp(t.ik_range[0], t.ik_range[1]);
     // Shade-grown branches invest in pigment rather than in capacity
-    (ik, t.pmax * (ik / (IK_RATIO * t.par_ref)).powf(0.3))
+    (
+        ik,
+        t.pmax * (ik / (IK_RATIO * t.par_ref)).powf(CAPACITY_EXP),
+    )
 }
 
 /// Respiration relative to a well-lit, well-covered branch: in deep shade tissue breathes half as much, as
 /// *Stylophora* does in 8% of the light (McCloskey & Muscatine 1984), and thin tissue has less to keep up
 /// (assumed).
 fn upkeep(t: &Traits, ik: f32, cover: f32) -> f32 {
-    (ik / (IK_RATIO * t.par_ref)).clamp(0.25, 1.0).sqrt() * (0.2 + 0.8 * cover.clamp(0.0, 1.0))
+    (ik / (IK_RATIO * t.par_ref)).clamp(SHADE_LEAST, 1.0).sqrt()
+        * (UPKEEP_THIN + UPKEEP_COVERED * cover.clamp(0.0, 1.0))
 }
 
 /// Light through a day relative to midday, by the half hour.
-type Day = [f32; 48];
+type Day = [f32; HALF_HOURS];
+const HALF_HOURS: usize = 48;
 
 fn day_of(photoperiod: &PhotoperiodConfig) -> Day {
     std::array::from_fn(|h| photoperiod.mean_intensity(0.5 * h as f32, 0.5))
@@ -1883,12 +1974,12 @@ impl CoralState {
                 // The points of a plate lie further apart
                 let least = match c.traits().form {
                     Form::Branching | Form::Tubes | Form::Massive => 0.0,
-                    Form::Plating => 0.0025,
+                    Form::Plating => PLATE_BALL_M,
                 };
                 let skeleton = c.nodes().map(move |n| (n.pos, n.radius.max(least)));
                 // Nothing settles or walks among stinging tentacles
                 let crowns = (c.traits().form == Form::Tubes && c.alive)
-                    .then(|| coral_tubes::crowns(c).map(|(at, r, _)| (at, 0.6 * r)));
+                    .then(|| coral_tubes::crowns(c).map(|(at, r, _)| (at, CROWN_BALL * r)));
                 let lawn =
                     (c.traits().form == Form::Massive && c.alive).then(|| coral_dome::lawn(c));
                 skeleton
@@ -1941,10 +2032,8 @@ impl CoralState {
             // Tissue that covers the skeleton well enough lets it grow
             let cover = (c.tissue.c / (tissue.c * area as f64)) as f32;
             let healthy = ((c.condition() - THIN) / (GROWS - THIN)).clamp(0.0, 1.0);
-            let pigment = (1.0 - (-2.5 * c.symbionts).exp()) / (1.0 - (-2.5_f32).exp());
-            let full = |have: f64, per_m2: f64| {
-                (2.0 * (FULL - have / (per_m2 * area as f64)) / FULL).clamp(0.0, 1.0) as f32
-            };
+            let pigment = pigment(c.symbionts);
+            let full = |have: f64, per_m2: f64| tissue_of::room(have, per_m2, area as f64);
             let room = [full(c.tissue.n, tissue.n), full(c.tissue.p, tissue.p)];
 
             // Water chemistry around the colony, once per cell it reaches into
@@ -1992,7 +2081,7 @@ impl CoralState {
                     let peak = tank.light.bulk_peak_par[i] * canopy * n.open;
                     let (ik, pmax) = acclimate(t, peak);
                     let lit = (peak * tank.light_mult / ik).tanh();
-                    let f_t = (-((temp - 27.0) / 6.0).powi(2)).exp();
+                    let f_t = best_at(temp, BEST_C, WARMTH_WIDTH_C);
                     let speed = speed_at(tank.flow, skin, out);
                     let exchange = t.current.exchange(speed);
 
@@ -2001,7 +2090,7 @@ impl CoralState {
                     let resp = t.resp
                         * upkeep(t, ik, cover)
                         * exchange
-                        * 2.0_f32.powf((temp - 25.0) / 10.0)
+                        * q10_from(RESP_Q10, temp, RESP_AT_C)
                         * a
                         * dt_s;
                     let net = gross - resp;
@@ -2058,19 +2147,12 @@ impl CoralState {
 
             // Surplus carbon leaves as mucus, surplus nutrients as ammonium and phosphate
             c.tissue.add(gain);
-            let drain = 1.0 - (-(4.0 * days) as f64).exp();
-            let spare =
-                |have: f64, per_m2: f64| (have - FULL * per_m2 * area as f64).max(0.0) * drain;
-            let out = Cnp {
-                c: spare(c.tissue.c, tissue.c),
-                n: spare(c.tissue.n, tissue.n),
-                p: spare(c.tissue.p, tissue.p),
-            };
+            let out = surplus(&c.tissue, &tissue, area as f64, days);
             c.tissue.add(out.scaled(-1.0));
             gain.add(out.scaled(-1.0));
             self.gained.add(gain);
             // A healthy coral gives off solid mucus with nitrogen in it, one of thin tissue saves it
-            let n = (MUCUS_N * (area * dt_s) as f64 * healthy as f64).min(0.1 * c.tissue.n);
+            let n = (MUCUS_N * (area * dt_s) as f64 * healthy as f64).min(MOST_MUCUS * c.tissue.n);
             let [mucus_c, mucus_p] = tank.ecology.shed_solid_mucus(n);
             // Its carbon comes out of the surplus, if there is enough
             let surplus = out.c.min(mucus_c);
@@ -2090,10 +2172,8 @@ impl CoralState {
 
             // Symbionts: lost to heat and cold, kept up by nitrogen
             let stress = BLEACH_PER_C * ((warm - t.hot_c).max(0.0) + (t.cold_c - warm).max(0.0));
-            let fed = (c.tissue.n / (tissue.n * area as f64)).clamp(0.3, 1.1) as f32;
-            c.symbionts += (fed - c.symbionts) * (1.0 - (-days / RECOVERY_DAYS).exp())
-                - c.symbionts * stress * days;
-            c.symbionts = c.symbionts.clamp(0.02, 1.2);
+            let fed = c.tissue.n / (tissue.n * area as f64);
+            c.symbionts = tissue_of::symbionts(c.symbionts, fed, RECOVERY_DAYS, stress, days);
 
             // Dead tissue rots, the skeleton stays
             if (c.tissue.c as f32) < STARVED * tissue.c as f32 * area {
@@ -2254,9 +2334,9 @@ impl CoralState {
             c.branches.par_iter_mut().for_each(|b| {
                 // Out among the open polyps of a dome, where each side sees its share of the sky
                 let lit = dome.map(|out| {
-                    let r = coral_dome::ray_m(b) + 1.05 * out;
+                    let r = coral_dome::ray_m(b) + OUTSIDE_POLYPS * out;
                     let at = add_scaled(b.nodes[0].pos, b.dir, r);
-                    shade.open_at(at, 0.0) * (0.5 + 0.5 * b.dir[1]).max(0.1)
+                    shade.open_at(at, 0.0) * (0.5 + 0.5 * b.dir[1]).max(DOME_LEAST_SKY)
                 });
                 for n in &mut b.nodes {
                     n.open = lit.unwrap_or_else(|| match crown {
@@ -2264,7 +2344,7 @@ impl CoralState {
                             let up = k.crown_m * n.radius / k.widest_r;
                             shade.open_at(add_scaled(n.pos, b.dir, up), n.radius)
                         }
-                        None => shade.open_at(n.pos, 1.5 * n.radius),
+                        None => shade.open_at(n.pos, OUTSIDE * n.radius),
                     });
                 }
             });
@@ -2274,24 +2354,24 @@ impl CoralState {
             .iter()
             .map(|c| {
                 let s = c.size_m();
-                (c.anchor, s[0].max(s[1]) + 0.02)
+                (c.anchor, s[0].max(s[1]) + REACH_MARGIN_M)
             })
             .collect();
         (self.patch_light, self.blocked) = (0..p.len())
             .into_par_iter()
             .map(|i| {
                 let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
-                if !reach.iter().any(|(a, r)| dist(*a, q) < 1.5 * r) {
+                if !reach.iter().any(|(a, r)| dist(*a, q) < REACH_FACTOR * r) {
                     return (1.0, false);
                 }
                 let above: [f32; 3] = [
-                    q[0] + 0.008 * p.norm_x[i],
-                    q[1] + 0.008 * p.norm_y[i],
-                    q[2] + 0.008 * p.norm_z[i],
+                    q[0] + OVER_GROUND_M * p.norm_x[i],
+                    q[1] + OVER_GROUND_M * p.norm_y[i],
+                    q[2] + OVER_GROUND_M * p.norm_z[i],
                 ];
                 let hit = self.colonies.iter().any(|c| {
                     dist(q, c.anchor) < c.base_m
-                        || c.nodes().any(|n| dist(n.pos, above) < n.radius + 0.006)
+                        || c.nodes().any(|n| dist(n.pos, above) < n.radius + CLOSED_M)
                 });
                 (shade.open_at(q, 0.0), hit)
             })
@@ -2313,7 +2393,8 @@ impl CoralState {
         let tank = &baked.field.tank;
         let mut best: Option<(f32, usize)> = None;
         for i in 0..p.len() {
-            if PatchMaterial::from_u8(p.material[i]) != PatchMaterial::LiveRock || p.norm_y[i] < 0.7
+            if PatchMaterial::from_u8(p.material[i]) != PatchMaterial::LiveRock
+                || p.norm_y[i] < site::LEVEL
             {
                 continue;
             }
@@ -2324,10 +2405,10 @@ impl CoralState {
                 .min(tank.depth_z - q[2]);
             let headroom = tank.water_surface_y - q[1];
             let aside = |o: [f32; 3]| ((o[0] - q[0]).powi(2) + (o[2] - q[2]).powi(2)).sqrt();
-            if wall < 0.07
-                || headroom < 0.09
-                || q[1] < baked.field.sand_height(q[0], q[2]) + 0.015
-                || pumps.iter().any(|c| aside(c.position) < 0.10)
+            if wall < site::GLASS_M
+                || headroom < site::SURFACE_M
+                || q[1] < baked.field.sand_height(q[0], q[2]) + site::SAND_M
+                || pumps.iter().any(|c| aside(c.position) < site::PUMP_M)
                 || macroalga.plants.iter().any(|m| aside(m.anchor) < SPACING_M)
                 || self.colonies.iter().any(|c| dist(c.anchor, q) < SPACING_M)
             {
@@ -2337,24 +2418,31 @@ impl CoralState {
             let clear = (0..8).all(|k| {
                 let a = k as f32 * TAU / 8.0;
                 baked.field.eval_rock_sdf([
-                    q[0] + 0.03 * a.cos(),
-                    q[1] + 0.035,
-                    q[2] + 0.03 * a.sin(),
-                ]) > 0.008
-            }) && baked.field.eval_rock_sdf([q[0], q[1] + 0.06, q[2]]) > 0.02;
+                    q[0] + site::AROUND_M * a.cos(),
+                    q[1] + site::AROUND_UP_M,
+                    q[2] + site::AROUND_M * a.sin(),
+                ]) > site::AROUND_FREE_M
+            }) && baked
+                .field
+                .eval_rock_sdf([q[0], q[1] + site::ABOVE_M, q[2]])
+                > site::ABOVE_FREE_M;
             if !clear {
                 continue;
             }
-            let above = [q[0], q[1] + 0.03, q[2]];
+            let above = [q[0], q[1] + site::LIGHT_UP_M, q[2]];
             let (x, y, z) = light.bulk_dims.world_to_clamped_cell(above);
             let i_bulk = light.bulk_dims.idx(x, y, z);
             let par =
                 light.bulk_peak_par[i_bulk] * macroalga.canopy_light.get(i_bulk).unwrap_or(&1.0);
-            let speed = speed_at(flow, [q[0], q[1] + 0.02, q[2]], [0.0, 1.0, 0.0]);
-            let score = (par / 150.0).tanh()
-                + 1.2 * species.traits().current.growth(speed)
-                + 0.2 * p.norm_y[i]
-                + 0.4 * q[2] / tank.depth_z;
+            let speed = speed_at(
+                flow,
+                [q[0], q[1] + site::CURRENT_UP_M, q[2]],
+                [0.0, 1.0, 0.0],
+            );
+            let score = (par / site::PLENTY_PAR).tanh()
+                + site::CURRENT * species.traits().current.growth(speed)
+                + site::UPRIGHT * p.norm_y[i]
+                + site::FRONT * q[2] / tank.depth_z;
             if best.is_none_or(|(s, _)| score > s) {
                 best = Some((score, i));
             }
@@ -2379,7 +2467,7 @@ impl CoralState {
         let normal = [p.norm_x[site], p.norm_y[site], p.norm_z[site]];
         let node = |up: f32| Node {
             pos: std::array::from_fn(|a| anchor[a] + up * normal[a]),
-            radius: 1.25 * t.tip_r.max(0.5 * t.full_r.unwrap_or(0.0)),
+            radius: STUB_R * t.tip_r.max(0.5 * t.full_r.unwrap_or(0.0)),
             open: 1.0,
             flesh: 1.0,
         };
@@ -2392,13 +2480,13 @@ impl CoralState {
             normal,
             patch: site,
             branches: vec![Branch {
-                nodes: vec![node(-0.001), node(size.stem_m.max(t.step_m))],
+                nodes: vec![node(-STUB_DEPTH_M), node(size.stem_m.max(t.step_m))],
                 dir: normalize([normal[0], normal[1] + 1.0, normal[2]]),
                 growing: true,
-                fork_at: 0.012,
+                fork_at: STUB_FORKS_M,
                 order: 1,
             }],
-            base_m: 0.008,
+            base_m: STUB_BASE_M,
             tissue: Cnp::default(),
             calcified_mol: 0.0,
             imported_mol: 0.0,
@@ -2435,7 +2523,7 @@ fn grow_up(all: &mut [Colony], size: Size, baked: &BakedAquascape) {
     let young = size.width_m.is_infinite();
     // Young pieces of some corals are lower than others, and long polyps on a dome add to its height
     let low = match (t.form, t.calice) {
-        (Form::Massive, _) if t.polyp_m > 0.01 => 0.6,
+        (Form::Massive, _) if t.polyp_m > LONG_POLYP_M => LOW_DOME,
         (_, Some(calice)) if young => calice.young_height,
         _ => 1.0,
     };
@@ -2443,13 +2531,13 @@ fn grow_up(all: &mut [Colony], size: Size, baked: &BakedAquascape) {
         let [mut high, wide] = c.size_m();
         if young && t.habit.is_some() {
             // A table hardly rises: it counts by its width
-            high = high.max(0.6 * wide);
+            high = high.max(TABLE_HEIGHT * wide);
         }
         size.stout * high >= low * size.height_m || size.stout * wide >= size.width_m
     };
     match t.form {
         Form::Plating => {
-            let wide = size.width_m.min(1.5 * size.height_m);
+            let wide = size.width_m.min(PLATE_WIDTH * size.height_m);
             coral_sheet::plant(all, last, wide, baked)
         }
         Form::Tubes => {
@@ -2458,7 +2546,7 @@ fn grow_up(all: &mut [Colony], size: Size, baked: &BakedAquascape) {
                 near: if coral_tubes::kin(all[last].species) {
                     size.near
                 } else {
-                    size.near.max(1.1)
+                    size.near.max(LOOSE)
                 },
             };
             coral_tubes::plant(all, last, done, crowd, baked)
@@ -2470,15 +2558,15 @@ fn grow_up(all: &mut [Colony], size: Size, baked: &BakedAquascape) {
             }
             type Done<'a> = &'a dyn Fn(&Colony) -> bool;
             let lengthen = |all: &mut [Colony], done: Done, within: Option<[f32; 2]>| {
-                for _ in 0..2000 {
+                for _ in 0..MOST_ROUNDS {
                     let b = &all[last].branches;
                     if done(&all[last]) || !b.iter().any(|b| b.growing) {
                         break;
                     }
-                    // A fifth of a millimetre at a time on every tip, thickening the rest in proportion
+                    // `ROUND_M` at a time on every tip, thickening the rest in proportion
                     let tips = b.iter().filter(|b| b.growing).count() as f32;
-                    let volume = tips * 0.0002 * PI * t.tip_r * t.tip_r / t.tip_share;
-                    let (dt, most) = (0.0002 / t.tip_max, size.most_nodes);
+                    let volume = tips * ROUND_M * PI * t.tip_r * t.tip_r / t.tip_share;
+                    let (dt, most) = (ROUND_M / t.tip_max, size.most_nodes);
                     grow(all, last, volume, dt, most, baked);
                     if let Some(shape) = within {
                         coral_axial::stay_within(&mut all[last], shape);
@@ -2502,6 +2590,10 @@ fn grow_up(all: &mut [Colony], size: Size, baked: &BakedAquascape) {
 
 /// Midday light on the colonies of a gallery (`umol/m^2/s`).
 const SAMPLE_PAR: f32 = 300.0;
+/// The rock they stand on: height of its middle and half its size (m), and how near its middle they stand.
+const SAMPLE_ROCK_Y_M: f32 = 0.13;
+const SAMPLE_ROCK_M: [f32; 3] = [0.10, 0.04, 0.10];
+const SAMPLE_ASIDE_M: f32 = 0.03;
 
 /// A colony of `size_m` on a low rock, for a gallery.
 pub fn sample(species: StonySpecies, size_m: f32, seed: u64) -> Colony {
@@ -2512,9 +2604,9 @@ pub fn sample(species: StonySpecies, size_m: f32, seed: u64) -> Colony {
         id: 0,
         seed: 1,
         archetype: RockArchetype::Shelf,
-        position: [0.5 * d.length_x, 0.13, 0.5 * d.depth_z],
+        position: [0.5 * d.length_x, SAMPLE_ROCK_Y_M, 0.5 * d.depth_z],
         rotation: [0.0, 0.0, 0.0, 1.0],
-        scale: [0.10, 0.04, 0.10],
+        scale: SAMPLE_ROCK_M,
         cavity_strength: 0.0,
         strata_bias: 0.0,
         cluster_id: 0,
@@ -2525,7 +2617,8 @@ pub fn sample(species: StonySpecies, size_m: f32, seed: u64) -> Colony {
     let aside = |i: usize| (p.pos_x[i] - 0.5 * d.length_x).hypot(p.pos_z[i] - 0.5 * d.depth_z);
     let site = (0..p.len())
         .filter(|&i| {
-            PatchMaterial::from_u8(p.material[i]) == PatchMaterial::LiveRock && aside(i) < 0.03
+            PatchMaterial::from_u8(p.material[i]) == PatchMaterial::LiveRock
+                && aside(i) < SAMPLE_ASIDE_M
         })
         .max_by(|&a, &b| p.pos_y[a].total_cmp(&p.pos_y[b]))
         .expect("the top of the rock");
@@ -2567,6 +2660,8 @@ const TAPER: f32 = 0.13;
 /// The skeleton of *Acropora* is light at the tips and fills up behind them, until it is this dense on
 /// the whole (`g/m^3`, assumed; solid aragonite has 2.93e6).
 const MOST_FILLED: f32 = 2.0e6;
+/// How fast a branch that has its full girth still thickens, relative to a thin one.
+const STILL_THICKENS: f32 = 0.04;
 
 /// How far it is from the end of each branch to the last point that grows out of it (m).
 fn beyond(branches: &[Branch]) -> Vec<f32> {
@@ -2633,7 +2728,10 @@ fn grow(
     thicken += t.tip_share * volume - used;
 
     // Thin parts first, where a species tapers
-    let need = |r: f32| t.full_r.map_or(1.0, |full| (1.0 - r / full).max(0.04));
+    let need = |r: f32| {
+        t.full_r
+            .map_or(1.0, |full| (1.0 - r / full).max(STILL_THICKENS))
+    };
     // A growing point keeps its girth, and a needle its shape: the thicker, the further from the
     // last point beyond
     let beyond = if t.full_r.is_some() {
@@ -2651,7 +2749,7 @@ fn grow(
                 let mut way = end;
                 for i in (0..g.len()).rev() {
                     if b.nodes[i].radius >= t.tip_r + TAPER * way {
-                        g[i] = g[i].min(0.04);
+                        g[i] = g[i].min(STILL_THICKENS);
                     }
                     if i > 0 {
                         way += dist(b.nodes[i - 1].pos, b.nodes[i].pos);
@@ -2716,6 +2814,49 @@ pub(crate) type Thing = ([f32; 3], f32);
 
 /// How far ahead a tip looks (m).
 const LOOK_M: f32 = 0.03;
+/// Points up to this much further (squared) are kept, so that rounding loses none.
+const LOOK_MARGIN: f32 = 1.01;
+/// What stands at a wider angle than this (its cosine) is beside a tip, not in front of it; what is nearer than
+/// `ITSELF_M` is the tip.
+const IN_FRONT: f32 = 0.35;
+const ITSELF_M: f32 = 1e-4;
+/// A tip looks this far ahead for the rock (m), and keeps this from sand, surface and glass.
+const AHEAD_M: f32 = 0.003;
+const SAND_GAP_M: f32 = 0.006;
+const SURFACE_GAP_M: f32 = 0.012;
+pub(crate) const GLASS_GAP_M: f32 = 0.006;
+
+/// A new point starts out this far from the one before it (m), and is pushed on as the tip lengthens.
+pub(crate) const SPROUT_M: f32 = 1e-5;
+
+/// How a forking tip chooses its way, relative to going straight on. By eye.
+mod steer {
+    /// Away from the middle of the colony, which counts as this much of its height above its foot.
+    pub const OUT: f32 = 0.14;
+    pub const MIDDLE: f32 = 0.25;
+    /// Towards the light.
+    pub const UP: f32 = 0.06;
+    /// Away from other branches and rock nearer than `SHY_M`.
+    pub const APART: f32 = 0.25;
+    pub const OFF_ROCK: f32 = 0.5;
+    pub const SHY_M: f32 = 0.015;
+    pub const CHANCE: f32 = 0.16;
+}
+/// Its own last points do not push a tip aside.
+const OWN_POINTS: usize = 5;
+/// Ways to fork, and to put out a side branch, that are tried.
+const FORK_WAYS: usize = 6;
+const SIDE_WAYS: usize = 8;
+/// A tip that has no room to fork tries again after this (m).
+const FORK_LATER_M: f32 = 0.004;
+/// A side branch comes out at this angle (rad) this many points behind the tip, where more than `SIDE_ROOM`
+/// gaps are free; of two ways the one away from the middle is as good as this much more room (m).
+const SIDE_ANGLE: f32 = 1.25;
+const SIDE_BEHIND: usize = 4;
+const SIDE_ROOM: f32 = 2.7;
+const SIDE_OUT_M: f32 = 0.004;
+/// Gaps that both halves of a fork need.
+const FORK_ROOM: f32 = 2.0;
 
 /// Points of the colonies that a tip of colony `k` at `at` may run into. Nodes
 /// that `skip` (by branch) names are not in the way.
@@ -2736,7 +2877,7 @@ pub(crate) fn things_near(
         let ahead = ahead.filter(|(b, _)| j != k || !skip(*b));
         for n in ahead.flat_map(|(_, b)| &b.nodes) {
             let d = sub(n.pos, at);
-            if dot(d, d) < 1.01 * LOOK_M * LOOK_M {
+            if dot(d, d) < LOOK_MARGIN * LOOK_M * LOOK_M {
                 out.push((n.pos, n.radius + extra));
             }
         }
@@ -2803,18 +2944,17 @@ pub(crate) fn free_among(
     for (pos, thick) in near {
         let d = [pos[0] - at[0], pos[1] - at[1], pos[2] - at[2]];
         let l = dot(d, d).sqrt();
-        if l < LOOK_M && dot(d, dir) > 0.35 * l && l > 1e-4 {
+        if l < LOOK_M && dot(d, dir) > IN_FRONT * l && l > ITSELF_M {
             gap = gap.min(l - r - thick);
         }
     }
     let t = &baked.field.tank;
-    // A few millimetres ahead
-    let q: [f32; 3] = std::array::from_fn(|a| at[a] + 0.003 * dir[a]);
+    let q: [f32; 3] = std::array::from_fn(|a| at[a] + AHEAD_M * dir[a]);
     gap.min(baked.field.eval_rock_sdf(q) - r)
-        .min(q[1] - baked.field.sand_height(q[0], q[2]) - r - 0.006)
-        .min(t.water_surface_y - q[1] - r - 0.012)
-        .min(q[0].min(t.length_x - q[0]) - r - 0.006)
-        .min(q[2].min(t.depth_z - q[2]) - r - 0.006)
+        .min(q[1] - baked.field.sand_height(q[0], q[2]) - r - SAND_GAP_M)
+        .min(t.water_surface_y - q[1] - r - SURFACE_GAP_M)
+        .min(q[0].min(t.length_x - q[0]) - r - GLASS_GAP_M)
+        .min(q[2].min(t.depth_z - q[2]) - r - GLASS_GAP_M)
 }
 
 /// The tip of branch `i` has moved on by one node: turn it, let it fork, or stop it.
@@ -2840,10 +2980,10 @@ fn advance_tip(
     // little towards the light
     let height = c.size_m()[0];
     let middle: [f32; 3] =
-        std::array::from_fn(|a| c.anchor[a] + if a == 1 { 0.25 * height } else { 0.0 });
+        std::array::from_fn(|a| c.anchor[a] + if a == 1 { steer::MIDDLE * height } else { 0.0 });
     let out = normalize(sub(tip.pos, middle));
     let mut push = [0.0_f32; 3];
-    let own = b.nodes.len().saturating_sub(5);
+    let own = b.nodes.len().saturating_sub(OWN_POINTS);
     for (j, o) in c.branches.iter().enumerate() {
         for (m, n) in o.nodes.iter().enumerate() {
             if j == i && m >= own {
@@ -2851,24 +2991,29 @@ fn advance_tip(
             }
             let d = sub(tip.pos, n.pos);
             let l = dot(d, d).sqrt().max(1e-4);
-            if l < 0.015 {
+            if l < steer::SHY_M {
                 for a in 0..3 {
-                    push[a] += d[a] / l * (1.0 - l / 0.015).powi(2);
+                    push[a] += d[a] / l * (1.0 - l / steer::SHY_M).powi(2);
                 }
             }
         }
     }
     let pl = dot(push, push).sqrt().max(1.0);
     let rock = baked.field.eval_rock_sdf(tip.pos);
-    let off = if rock < 0.015 {
-        0.5 * (1.0 - rock.max(0.0) / 0.015)
+    let off = if rock < steer::SHY_M {
+        steer::OFF_ROCK * (1.0 - rock.max(0.0) / steer::SHY_M)
     } else {
         0.0
     };
     let nr = baked.field.eval_rock_normal(tip.pos);
     let dir = normalize(std::array::from_fn(|a| {
-        let up = if a == 1 { 0.06 } else { 0.0 };
-        b.dir[a] + 0.14 * out[a] + up + 0.25 * push[a] / pl + off * nr[a] + 0.16 * noise[a]
+        let up = if a == 1 { steer::UP } else { 0.0 };
+        b.dir[a]
+            + steer::OUT * out[a]
+            + up
+            + steer::APART * push[a] / pl
+            + off * nr[a]
+            + steer::CHANCE * noise[a]
     }));
 
     let near = things_near(colonies, k, |_| false, tip.pos, boxes);
@@ -2880,14 +3025,7 @@ fn advance_tip(
 
     // Of all ways to fork, the one with most room for both halves
     let split = |axis: [f32; 3], half: f32, turn: f32| -> [[f32; 3]; 2] {
-        let u = normalize(cross(
-            axis,
-            if axis[1].abs() < 0.9 {
-                [0.0, 1.0, 0.0]
-            } else {
-                [1.0, 0.0, 0.0]
-            },
-        ));
+        let u = normalize(cross(axis, beside(axis)));
         let v = cross(axis, u);
         [1.0, -1.0].map(|s| {
             normalize(std::array::from_fn(|a| {
@@ -2897,9 +3035,9 @@ fn advance_tip(
     };
     if length >= b.fork_at {
         let start = noise[0] * PI;
-        let (room, ways) = (0..6)
+        let (room, ways) = (0..FORK_WAYS)
             .map(|n| {
-                let ways = split(dir, t.fork, start + n as f32 * PI / 6.0);
+                let ways = split(dir, t.fork, start + n as f32 * PI / FORK_WAYS as f32);
                 let room = ways
                     .map(|w| free_among(&near, tip.pos, w, r, baked))
                     .into_iter()
@@ -2909,7 +3047,7 @@ fn advance_tip(
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .expect("six ways");
         let c = &mut colonies[k];
-        if room > 2.0 * t.gap_m {
+        if room > FORK_ROOM * t.gap_m {
             c.branches[i].growing = false;
             for w in ways {
                 let fork_at = lerp(t.fork_every_m, c.random());
@@ -2918,24 +3056,24 @@ fn advance_tip(
             }
             return;
         }
-        c.branches[i].fork_at += 0.004;
+        c.branches[i].fork_at += FORK_LATER_M;
     }
     // Now and then a side branch comes out a little way down
     let n = colonies[k].branches[i].nodes.len();
-    if chance < t.side_branches && n > 5 {
-        let from = colonies[k].branches[i].nodes[n - 4];
+    if chance < t.side_branches && n > SIDE_BEHIND + 1 {
+        let from = colonies[k].branches[i].nodes[n - SIDE_BEHIND];
         let near = things_near(colonies, k, |_| false, from.pos, boxes);
-        let way = (0..8)
-            .flat_map(|n| split(dir, 1.25, n as f32 * PI / 8.0))
+        let way = (0..SIDE_WAYS)
+            .flat_map(|n| split(dir, SIDE_ANGLE, n as f32 * PI / SIDE_WAYS as f32))
             .map(|w| {
                 (
-                    free_among(&near, from.pos, w, t.tip_r, baked) + 0.004 * dot(w, out),
+                    free_among(&near, from.pos, w, t.tip_r, baked) + SIDE_OUT_M * dot(w, out),
                     w,
                 )
             })
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .expect("ways");
-        if way.0 > 2.7 * t.gap_m {
+        if way.0 > SIDE_ROOM * t.gap_m {
             let c = &mut colonies[k];
             let fork_at = lerp(t.fork_every_m, c.random());
             let root = Node {
@@ -2949,7 +3087,7 @@ fn advance_tip(
     let b = &mut colonies[k].branches[i];
     b.dir = dir;
     b.nodes.push(Node {
-        pos: std::array::from_fn(|a| tip.pos[a] + 1e-5 * dir[a]),
+        pos: std::array::from_fn(|a| tip.pos[a] + SPROUT_M * dir[a]),
         ..tip
     });
 }
@@ -2962,7 +3100,7 @@ pub(crate) fn young_branch(
     order: u32,
 ) -> Branch {
     let tip = Node {
-        pos: std::array::from_fn(|a| from.pos[a] + 1e-5 * dir[a]),
+        pos: std::array::from_fn(|a| from.pos[a] + SPROUT_M * dir[a]),
         radius,
         open: from.open,
         flesh: from.flesh,
