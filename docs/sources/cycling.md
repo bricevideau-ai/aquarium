@@ -21,6 +21,8 @@ Each group is a share, from 0 to 1, of what the surfaces hold in a mature tank. 
 | Share below which the rest goes dormant | 0.02 | – | assumed |
 | Effect of temperature | doubles per 10 °C | – | assumed, as for all their reactions |
 
+Many texts name *Nitrobacter* as the bacterium that eats nitrite. It is common in soil and sewage, but its group was not found in freshwater or seawater aquaria ([Hovanec & DeLong 1996][hova96], abstract), nor *Nitrobacter* itself in the filters of saltwater fish farms, where *Nitrospira* ruled ([Water 2022][ras]). *Nitrospira* grows more slowly but does with far less nitrite ([Nowka et al. 2015][nowk]), and a tank holds little.
+
 ## Dry sand and fresh rock
 
 | What | In the model | Published | Basis |
@@ -129,3 +131,6 @@ Read, at least the part with the numbers, in December 2026: all that are linked,
 [wild]: https://www.nature.com/articles/nature02344
 [elk21]: https://pmc.ncbi.nlm.nih.gov/articles/PMC8175748/
 [tils]: https://pmc.ncbi.nlm.nih.gov/articles/PMC6923481
+[hova96]: https://pmc.ncbi.nlm.nih.gov/articles/PMC168074
+[ras]: https://www.mdpi.com/2073-4441/14/17/2744/html
+[nowk]: https://pmc.ncbi.nlm.nih.gov/articles/PMC4277589

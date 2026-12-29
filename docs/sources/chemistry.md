@@ -56,7 +56,8 @@ The **shape** of these reactions is standard for sediment models. Their **maximu
 | O2 that halves denitrification | 7 µmol/L | the same, after Wang & Van Cappellen 1996 | published model |
 | O2 that halves sulfate reduction | 0.7 µmol/L | the same, after Wang & Van Cappellen 1996 | published model |
 | Nitrate that halves sulfate reduction | 4 µmol/L | – | assumed; sulfide release from fish-farm sludge does resume when nitrate runs out ([Schwermer et al. 2010][schw], not reread) |
-| Organic carbon, ammonium, nitrite at half speed | 30, 6, 5 µmol/L | – | assumed |
+| Organic carbon, ammonium at half speed | 30, 6 µmol/L | – | assumed |
+| Nitrite at half speed | 9 µmol/L | two *Nitrospira* 9 ± 3, a third 27 ± 11; *Nitrobacter* 49 to 544 ([Nowka et al. 2015][nowk]) | measured in cultures; aquaria hold [*Nitrospira*](cycling.md#how-fast-bacteria-multiply) |
 | Effect of temperature | doubles per 10 °C | – | assumed, usual value |
 | How the four bacterial groups grow, die and spread | see [cycling.md](cycling.md) | | |
 | N and P set free per C respired | none: dissolved organic carbon holds none here, what releases it gives them off on its own | – | keeps the books straight |
@@ -159,3 +160,4 @@ Read: the page was opened in December 2026 and holds the number. Abstract: only 
 [haas]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3220721/
 [feld]: https://reefs.com/?p=208934
 [feldf]: https://reefs.com/?p=208617
+[nowk]: https://pmc.ncbi.nlm.nih.gov/articles/PMC4277589
