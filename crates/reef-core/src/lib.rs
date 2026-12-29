@@ -19,6 +19,7 @@ mod fish_home;
 pub mod fish_swim;
 pub mod flow;
 mod hair_algae;
+pub mod iron;
 pub mod light;
 pub mod macroalga;
 pub mod mat_coral;

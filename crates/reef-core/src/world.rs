@@ -857,6 +857,18 @@ impl ReefWorld {
 
         // 2c. Phase 3: Detritus settling/mineralization, lower algae succession, microfauna
         //     bioturbation (coupling into `sand_chem.bioturbation_diff`), and grazing snails
+        let day_now = (self.sim_time_s / SECONDS_PER_DAY as f64).floor();
+        let day_next = ((self.sim_time_s + dt_s as f64) / SECONDS_PER_DAY as f64).floor();
+        if self.ecology.iron_from_sand.is_empty() || day_next > day_now {
+            let open = &self.baked.sand_open_fraction;
+            let iron =
+                crate::iron::iron_from_sand(&self.sand_chem, &self.darcy, &self.config.bed, open);
+            let column = self.sand_chem.dims.dx_horiz.powi(2);
+            let all: f32 = iron.iter().zip(open).map(|(fe, o)| fe * o * column).sum();
+            let ground: f32 = self.baked.patches.area_m2.iter().sum();
+            self.ecology.iron_in_water = crate::iron::ESCAPES * all / ground.max(1e-3);
+            self.ecology.iron_from_sand = iron;
+        }
         // Bodies lie among the pieces of food that hermit crabs and *Nassarius* look for
         let bodies = self.shrimps.bodies(&self.ecology.detritus_params);
         let own = self.ecology.life.morsels.len();

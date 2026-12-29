@@ -22,7 +22,7 @@
 //! Constants marked "assumed" have no measurement of this species behind them.
 
 use reef_kernels::chem::{o2_saturation_mol_m3, SP_O2};
-use reef_kernels::ecology::{ALGAE_DIATOM, ALGAE_TURF};
+use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::units::{molar_mass, DAYS_PER_YEAR, SECONDS_PER_DAY, ZERO_CELSIUS_K};
 use reef_kernels::PatchMaterial;
@@ -79,7 +79,7 @@ const DIET_DIGESTED: f64 = 0.80;
 /// Rock and glass that a grazer of 10 cm can go over per day (m2), and the share of the diatoms and
 /// turf that it takes off with its bites (assumed).
 const GRAZED_M2: f32 = 0.6;
-const BITTEN: [f32; 2] = [0.5, 0.8];
+const BITTEN: [f32; 3] = [0.5, 0.8, 0.16];
 /// Lengths (m) that the grazed area and the water searched for food hold for; both go with the square.
 const GRAZER_M: f32 = 0.10;
 const HUNTER_M: f32 = 0.06;
@@ -824,7 +824,7 @@ impl FishState {
 
         let p = &tank.baked.patches;
         let n = p.len();
-        let films = [ALGAE_DIATOM, ALGAE_TURF];
+        let films = [ALGAE_DIATOM, ALGAE_TURF, ALGAE_CYANO];
         let within = |i: &usize| {
             let (at, up) = (
                 [p.pos_x[*i], p.pos_y[*i], p.pos_z[*i]],
@@ -843,7 +843,7 @@ impl FishState {
             .map(|&i| {
                 let film =
                     |a: usize| e.algae_cover[films[a] * n + i] * BITTEN[a] * FILM_G_M2[films[a]];
-                part * p.area_m2[i] * (film(0) + film(1) + BITTEN[1] * e.hair_g_m2[i])
+                part * p.area_m2[i] * (film(0) + film(1) + film(2) + BITTEN[1] * e.hair_g_m2[i])
             })
             .sum();
         let share = part * (room / offered.max(1e-12)).min(1.0);

@@ -49,8 +49,8 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// pumps, version 22 more than one species of fish, version 23 which parts of the stony corals are
 /// bare (in older saves none), version 24 hair algae (in older saves none),
 /// version 25 hermit crabs, and version 26 the mucus on the sand, and version 27 what the skimmer took out (in older saves
-/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, and version 32 the counts of *Collonista*. All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 32;
+/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, and version 33 the iron that leaves the sand. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 33;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -76,6 +76,7 @@ const VERSION_WITHOUT_DRIFT: u32 = 28;
 const VERSION_WITHOUT_FILM: u32 = 29;
 const VERSION_WITHOUT_BREATH: u32 = 30;
 const VERSION_WITHOUT_COLLONISTA: u32 = 31;
+const VERSION_WITHOUT_IRON: u32 = 32;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -167,6 +168,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
                 &world.ecology.drifting_waste_g,
                 &world.ecology.film_g,
                 &world.fishes.suffocated,
+                (&world.ecology.iron_from_sand, world.ecology.iron_in_water),
             ),
         ),
         &mut out,
@@ -223,6 +225,8 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     let (mut mucus_c_mol, mut skimmate) = Default::default();
     let mut refugium: Option<(f32, Vec<u8>)> = None;
     let (mut drifting_waste_g, mut film_g) = (0.0, 0.0);
+    // Worked out again at the first step of an older save
+    let mut iron: (Vec<f32>, f32) = Default::default();
     let mut flow = ck.flow;
     let mut cca = ck.cca;
     cca.reserve_mol = vec![0.0; baked.patches.len()];
@@ -345,9 +349,21 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                                                                 film_g = f;
                                                                 if version > VERSION_WITHOUT_BREATH
                                                                 {
-                                                                    fishes.suffocated =
-                                                                        postcard::from_bytes(rest)
+                                                                    let (n, rest) =
+                                                                        postcard::take_from_bytes(
+                                                                            rest,
+                                                                        )
+                                                                        .map_err(living)?;
+                                                                    fishes.suffocated = n;
+                                                                    if version
+                                                                        > VERSION_WITHOUT_IRON
+                                                                    {
+                                                                        iron =
+                                                                            postcard::from_bytes(
+                                                                                rest,
+                                                                            )
                                                                             .map_err(living)?;
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -374,6 +390,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     ecology.mucus_c_mol = mucus_c_mol;
     ecology.drifting_waste_g = drifting_waste_g;
     ecology.film_g = film_g;
+    (ecology.iron_from_sand, ecology.iron_in_water) = iron;
     ecology.set_snail_life(snails, &baked);
     ecology.refresh_walkable(&baked);
     ecology.block_patches(&corals.blocked);
