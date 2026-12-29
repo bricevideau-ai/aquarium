@@ -384,7 +384,8 @@ fn nassarius_make_room_for_each_other_at_a_meal() {
 
 #[test]
 fn hermit_crabs_clear_hair_algae_from_rock_and_sand() {
-    let mut w = tank([0, 0, 0, 0, 0, 4]);
+    // Three cannot keep up with what grows back, and with four it is down to where they happen to walk
+    let mut w = tank([0, 0, 0, 0, 0, 5]);
     let level = |w: &ReefWorld| w.ecology.hair_g_m2.iter().map(|&g| g as f64).sum::<f64>();
     lay_table(&mut w, 0.0, 0.2);
     let n = w.ecology.n_patches;
