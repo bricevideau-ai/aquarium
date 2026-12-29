@@ -107,6 +107,18 @@ fn magnesium_is_conserved_across_all_compartments() {
     );
 }
 
+/// Every solve of the transport reaches its tolerance. The first day is the hardest: most of what is in
+/// the water is far from its balance.
+#[test]
+fn transport_is_solved_to_its_tolerance_in_every_step() {
+    let mut w = fast_world();
+    for step in 0..48 {
+        w.step_days(0.5 / 24.0);
+        let left = w.bulk_chem.solver_left;
+        assert!(left > 0.0 && left < 1e-9, "step {step}: {left:e} is left");
+    }
+}
+
 /// A rock that was laid on the plenum before the sand was poured, and one that lies on the sand.
 fn buried_rock() -> TankConfig {
     let mut config = TankConfig::default();

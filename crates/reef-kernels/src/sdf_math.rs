@@ -73,35 +73,29 @@ pub fn fbm_2d(x: f32, z: f32, octaves: u32, seed: u32) -> f32 {
 }
 
 /// Smooth 3D value noise in `[-1, 1]`.
-pub fn value_noise_3d(x: f32, y: f32, z: f32, seed: u32) -> f32 {
+#[inline(always)]
+fn value_noise_3d(x: f32, y: f32, z: f32, seed: u32) -> f32 {
     let ix = x.floor() as i32;
     let iy = y.floor() as i32;
     let iz = z.floor() as i32;
-    let fx = x - ix as f32;
-    let fy = y - iy as f32;
-    let fz = z - iz as f32;
-    let u = fade(fx);
-    let v = fade(fy);
-    let w = fade(fz);
+    let u = fade(x - ix as f32);
+    let v = fade(y - iy as f32);
+    let w = fade(z - iz as f32);
 
-    let c000 = hash_f32(hash3(ix, iy, iz, seed));
-    let c100 = hash_f32(hash3(ix + 1, iy, iz, seed));
-    let c010 = hash_f32(hash3(ix, iy + 1, iz, seed));
-    let c110 = hash_f32(hash3(ix + 1, iy + 1, iz, seed));
-    let c001 = hash_f32(hash3(ix, iy, iz + 1, seed));
-    let c101 = hash_f32(hash3(ix + 1, iy, iz + 1, seed));
-    let c011 = hash_f32(hash3(ix, iy + 1, iz + 1, seed));
-    let c111 = hash_f32(hash3(ix + 1, iy + 1, iz + 1, seed));
-
-    let x00 = lerp(c000, c100, u);
-    let x10 = lerp(c010, c110, u);
-    let x01 = lerp(c001, c101, u);
-    let x11 = lerp(c011, c111, u);
-    let y0 = lerp(x00, x10, v);
-    let y1 = lerp(x01, x11, v);
+    // Values at the corners of the cell: x goes fastest, then y, then z
+    let mut corner = [0.0f32; 8];
+    for (i, c) in corner.iter_mut().enumerate() {
+        let i = i as i32;
+        let [dx, dy, dz] = [i & 1, (i >> 1) & 1, i >> 2];
+        *c = hash_f32(hash3(ix + dx, iy + dy, iz + dz, seed));
+    }
+    let along_x: [f32; 4] = core::array::from_fn(|i| lerp(corner[2 * i], corner[2 * i + 1], u));
+    let y0 = lerp(along_x[0], along_x[1], v);
+    let y1 = lerp(along_x[2], along_x[3], v);
     lerp(y0, y1, w) * 2.0 - 1.0
 }
 
+crate::for_this_processor! {
 /// 3D fractional Brownian motion in roughly `[-1, 1]`.
 pub fn fbm_3d(x: f32, y: f32, z: f32, octaves: u32, seed: u32) -> f32 {
     let mut sum = 0.0;
@@ -120,38 +114,52 @@ pub fn fbm_3d(x: f32, y: f32, z: f32, octaves: u32, seed: u32) -> f32 {
         0.0
     }
 }
+}
 
+/// Cells around the one a point is in, itself included, along each axis from first to last.
+const NEIGHBOURS: usize = 27;
+
+crate::for_this_processor! {
 /// 3D Worley (cellular) nearest-feature distance in `[0, ~1.5]`.
 /// Used inverted to carve porous reef limestone pits, ledges, and cryptic crevices.
 pub fn worley_3d(x: f32, y: f32, z: f32, seed: u32) -> f32 {
-    let ix = x.floor() as i32;
-    let iy = y.floor() as i32;
-    let iz = z.floor() as i32;
-    let mut min_d2 = 1e9_f32;
-    for dz in -1..=1 {
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                let cx = ix + dx;
-                let cy = iy + dy;
-                let cz = iz + dz;
-                let h0 = hash3(cx, cy, cz, seed);
-                let h1 = hash_u32(h0 ^ 0x9e37_79b9);
-                let h2 = hash_u32(h1 ^ 0x85eb_ca6b);
-                let px = cx as f32 + hash_f32(h0);
-                let py = cy as f32 + hash_f32(h1);
-                let pz = cz as f32 + hash_f32(h2);
-                let vx = px - x;
-                let vy = py - y;
-                let vz = pz - z;
-                let d2 = vx * vx + vy * vy + vz * vz;
-                if d2 < min_d2 {
-                    min_d2 = d2;
-                }
-            }
-        }
+    let at = [x, y, z];
+    let corner = at.map(|v| v.floor() as i32);
+    // The feature points of all neighbours at once: these loops become a few wide instructions
+    let mut cell = [[0i32; NEIGHBOURS]; 3];
+    for i in 0..NEIGHBOURS {
+        cell[0][i] = corner[0] + OFFSETS[0][i];
+        cell[1][i] = corner[1] + OFFSETS[1][i];
+        cell[2][i] = corner[2] + OFFSETS[2][i];
     }
-    min_d2.sqrt()
+    let mut squared = [0.0f32; NEIGHBOURS];
+    for i in 0..NEIGHBOURS {
+        let h0 = hash3(cell[0][i], cell[1][i], cell[2][i], seed);
+        let h1 = hash_u32(h0 ^ 0x9e37_79b9);
+        let h2 = hash_u32(h1 ^ 0x85eb_ca6b);
+        let vx = cell[0][i] as f32 + hash_f32(h0) - x;
+        let vy = cell[1][i] as f32 + hash_f32(h1) - y;
+        let vz = cell[2][i] as f32 + hash_f32(h2) - z;
+        squared[i] = vx * vx + vy * vy + vz * vz;
+    }
+    // Numbers that are not negative sort like their bits, which can be compared in any order
+    let nearest = squared.into_iter().fold(u32::MAX, |least, d| least.min(d.to_bits()));
+    f32::from_bits(nearest).sqrt()
 }
+}
+
+/// Steps from a cell to its neighbours along x, y and z.
+const OFFSETS: [[i32; NEIGHBOURS]; 3] = {
+    let mut out = [[0; NEIGHBOURS]; 3];
+    let mut i = 0;
+    while i < NEIGHBOURS {
+        out[0][i] = (i % 3) as i32 - 1;
+        out[1][i] = (i / 3 % 3) as i32 - 1;
+        out[2][i] = (i / 9) as i32 - 1;
+        i += 1;
+    }
+    out
+};
 
 /// Polynomial smooth minimum for blending touching rock pieces in the same cluster.
 #[inline]

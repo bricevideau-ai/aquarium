@@ -311,7 +311,11 @@ impl SupportGrid {
                         let y = lo[1] + j as f32 * h;
                         // Rock below the sand surface does not count: a lobe has to rest on
                         // the bed with a thick contact, not on a thin stalk buried in it.
-                        let d = field.eval_rock_sdf_raw([x, y, z]).max(ys - FOOT_M - y);
+                        let sand = ys - FOOT_M - y;
+                        if sand > 0.0 {
+                            return support::NOT_ROCK;
+                        }
+                        let d = field.eval_rock_sdf_raw([x, y, z]).max(sand);
                         if d > 0.0 {
                             support::NOT_ROCK
                         } else if d > -core {
