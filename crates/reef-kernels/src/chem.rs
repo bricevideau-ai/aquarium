@@ -391,7 +391,8 @@ const TA_PER_NH4_OXIDIZED: f32 = 2.0;
 pub const TA_PER_H2S_OXIDIZED: f32 = 2.0;
 
 /// Half-saturation & inhibition constants (`mol/m^3`). Oxygen and nitrate: Krumins et al. 2013,
-/// table 5 (after Thullner et al. 2005 and Wang & Van Cappellen 1996); the others are assumed.
+/// table 5 (after Thullner et al. 2005 and Wang & Van Cappellen 1996). Nitrite: *Nitrospira*, Nowka et
+/// al. 2015. The others are assumed.
 pub const K_O2_AERO: f32 = 0.020;
 const K_O2_NIT: f32 = 0.025;
 const K_I_O2_DENIT: f32 = 0.007;
@@ -399,7 +400,7 @@ const K_I_O2_SRB: f32 = 0.0007;
 const K_I_NO3_SRB: f32 = 0.004;
 const K_DOC: f32 = 0.030;
 const K_TAN: f32 = 0.006;
-const K_NO2: f32 = 0.005;
+const K_NO2: f32 = 0.009;
 const K_NO3: f32 = 0.005;
 
 /// Most that one sub-step may use up of what is there: of sulfide, and of the rest.

@@ -21,6 +21,8 @@ Each group is a share, from 0 to 1, of what the surfaces hold in a mature tank. 
 | Share below which the rest goes dormant | 0.02 | – | assumed |
 | Effect of temperature | doubles per 10 °C | – | assumed, as for all their reactions |
 
+Many texts name *Nitrobacter* as the bacterium that eats nitrite. It is common in soil and sewage, but its group was not found in freshwater or seawater aquaria ([Hovanec & DeLong 1996][hova96], abstract), nor *Nitrobacter* itself in the filters of saltwater fish farms, where *Nitrospira* ruled ([Water 2022][ras]). The first marine *Nitrospira* came from the Gulf of Maine, where it was common in the cultures ([Ward 2008][ward], p. 206), but *Nitrobacter* was isolated from an atoll too (same book, p. 957). *Nitrospira* grows more slowly but does with far less nitrite ([Nowka et al. 2015][nowk]), and a tank holds little.
+
 ## Dry sand and fresh rock
 
 | What | In the model | Published | Basis |
@@ -78,6 +80,8 @@ Hobby guides give one to several weeks for such a tank. Film algae follow, 5% of
 
 The same tank with snails, two firefish, four *Stylophora* and full feeding from the first day (`new_tank` example) has ammonia above 0.3 mg/L until day 19 and nitrite above 0.5 mg/L until day 29. Its corals lose a third of their reserves in the first ten days; snails and fishes come through.
 
+Nitrification in reef sand is hardly measured. In the top 2 cm of coarse sand behind a reef crest it reached 70 µmol N/m² per hour, and a quarter of that four days later, stirred with 10 µmol/L of ammonium added ([Capone et al. 1992][capo]). In the simulated real tank of 2012 on day 215, fed 0.42 g a day, the same 2 cm would reach 165 under those conditions, 115 as they lie. So a fed tank's sand does two to seven times what this poor reef's sand did; nothing was changed for it.
+
 ## When dead sand comes alive
 
 Hobby guides give up to three months until a new bed takes up nitrate. The food for that comes from the algae between the grains ([algae.md](algae.md)), and the oxygen that keeps sulfide away from the worms' pumping ([sand-bed.md](sand-bed.md)). Single runs of the default tank, with four *Trochus* and four ceriths on day 14, corals from day 21, two firefish on day 75, and food rising from 0.02 to 0.1 g a day:
@@ -129,3 +133,8 @@ Read, at least the part with the numbers, in December 2026: all that are linked,
 [wild]: https://www.nature.com/articles/nature02344
 [elk21]: https://pmc.ncbi.nlm.nih.gov/articles/PMC8175748/
 [tils]: https://pmc.ncbi.nlm.nih.gov/articles/PMC6923481
+[hova96]: https://pmc.ncbi.nlm.nih.gov/articles/PMC168074
+[ras]: https://www.mdpi.com/2073-4441/14/17/2744/html
+[nowk]: https://pmc.ncbi.nlm.nih.gov/articles/PMC4277589
+[ward]: https://hahana.soest.hawaii.edu/cmoreserver/summercourse/2012/documents/bronk_05-30-12/NITME_Nitrogen_in_the_Marine_Env._2008.pdf
+[capo]: https://scispace.com/pdf/microbial-nitrogen-transformations-in-unconsolidated-coral-3ok1xxl5kt.pdf
