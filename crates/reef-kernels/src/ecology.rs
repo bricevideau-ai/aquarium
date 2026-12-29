@@ -171,9 +171,12 @@ mod turf {
     /// Growth in light without red, and what red light adds.
     pub const WITHOUT_RED: f32 = 0.78;
     pub const RED: f32 = 0.35;
-    /// Responds strongly when NO3 is over 1 to 2 mg/L, and PO4 over about 0.04 mg/L.
-    pub const HALF_N: f32 = 0.018;
-    pub const HALF_P: f32 = 0.00045;
+    /// Thin seaweeds grow at half speed with 0.36 to 0.75 umol/L of ammonium, or 0.13 to 1.45 of
+    /// nitrate (Pedersen & Borum 1997).
+    pub const HALF_N: f32 = 0.0006;
+    /// *Ceramium* grows at its fullest from 0.42 umol/L (Pedersen et al. 2010); half speed at a
+    /// quarter of that is assumed.
+    pub const HALF_P: f32 = 0.0001;
     /// Growth on sand, glass and rock.
     pub const ON: [f32; 3] = [0.18, 0.55, 1.15];
     /// Loss per day, and what a lack of nutrients adds.
@@ -433,7 +436,10 @@ mod tests {
         let [turf, cyano] = gains(0.0, 0.0002, 0.001, 0.0, 0.0005);
         assert!(turf < 0.0 && cyano > 0.05, "poor: {turf} {cyano}");
         let [turf_rich, cyano_rich] = gains(0.003, 0.08, 0.001, 0.0, 0.0005);
-        assert!(turf_rich > 0.05 && turf_rich - turf > 3.0 * (cyano_rich - cyano));
+        assert!(
+            turf_rich > 0.05 && turf_rich - turf > 2.0 * (cyano_rich - cyano),
+            "rich: {turf_rich} {cyano_rich}, poor: {turf} {cyano}"
+        );
     }
 
     #[test]

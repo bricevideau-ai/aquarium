@@ -39,8 +39,8 @@ No rule says who wins. The three share the ground, the light and what reaches th
 | --- | --- | --- | --- |
 | Fastest growth (per day) | 1.25: mud-flat diatoms left outdoors divided 1.8 to 2.8 times a day in early summer ([Admiraal & Peletier 1980][admi], Table 1), so this is the lower end | 0.46, **assumed** | 0.40: *Roseofilum* from reef corals gains 0.21 in half a day of light ([Buerger et al. 2016][buer]), *Lyngbya* 0.42 in constant light ([Franco et al.][franco]) |
 | Light at half speed (µmol/m²/s), for growth and for oxygen | 28 | 70 | 18 |
-| Nitrogen at half speed (µmol/L) | 4, **assumed** | 18, **assumed** | grow without |
-| Phosphate at half speed (µmol/L) | 0.12, **assumed** | 0.45, **assumed** | 0.06: *Lyngbya* grows no faster above 0.18 ([Elmetri & Bell 2004][elme], abstract) |
+| Nitrogen at half speed (µmol/L) | 4, **assumed** | 0.6: thin seaweeds 0.36 to 0.75 of ammonium, 0.13 to 1.45 of nitrate ([Pedersen & Borum 1997][pebo]) | grow without |
+| Phosphate at half speed (µmol/L) | 0.12, **assumed** | 0.1: *Ceramium* grows at its fullest from 0.42 ([Pedersen et al. 2010][pefo], Table 5); a quarter of that for half speed is **assumed** | 0.06: *Lyngbya* grows no faster above 0.18 ([Elmetri & Bell 2004][elme], abstract) |
 | Special | silicate, half at 4.5 µmol/L | more red light helps | torn off by the current, half of the most at 0.0032 Pa (**assumed**) |
 | Dry mass at full cover (g/m²) | 1.8 | 7.5 | 4.2 |
 
@@ -49,7 +49,7 @@ No rule says who wins. The three share the ground, the light and what reaches th
 - **Still layer:** water at 5 cm/s brings 1.6e-5 m/s of ammonium to reef rubble (Thomas & Atkinson 1997, see [cycling.md](cycling.md)), eight times what our still layer lets through to a smooth wall. All algae get this factor (**assumed** to hold at other speeds).
 - **Makeup:** all three hold the same nitrogen and phosphorus per gram. *Lyngbya* in a bloom held 3.2% N and 0.12% P ([a bloom in Moreton Bay][blom]) against 5.2 and 0.7% here, so real mats need less, of phosphate above all.
 
-In a small tank with 5% of turf and of cyanobacteria on the rock, cyanobacteria reached 11% in 16 days without nitrogen in the water and turf fell to 1%. With 1 to 2 mg/L of nitrate they reached 6%, and turf fell to 1.5%, held back by little phosphate (0.02 to 0.04 mg/L) and by snails.
+In a small tank with 5% of turf and of cyanobacteria on the rock, cyanobacteria reached 8% in 14 days without nitrogen in the water, and fell to 4.7% with 1 to 2 mg/L of nitrate. Turf fell to 2 to 3% in both, partly to snails.
 
 Growth lives on photosynthesis, so both follow the same light. The numbers are chosen to lie within what was measured on relatives, which is where they are fully supplied, not at half speed:
 
@@ -126,7 +126,7 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 - Growth should be checked at nitrate alone and at alkalinities below 1 mmol/L: both limits rest on one study each.
 - Films, turf and cyanobacteria still have the flaw the crusts had: their photosynthesis is not linked to their growth.
 - Mature crust should keep calcifying. This would lower alkalinity noticeably: at 1.7 g/m²/day, 0.11 m² of crust uses about 1.9 mmol a day.
-- The needs of turf and diatoms rest on observation only. Measured growth and nutrient constants would be welcome. Iron, which mats answer to strongly, is not followed.
+- The needs of diatoms and the growth of turf rest on observation only; measured values would be welcome. The nitrogen need of hair algae is one for uptake, which is far higher than the need for growth. Iron, which mats answer to strongly, is not followed.
 - Not modelled: the plant slowing the water, seasons, trimming, coralline on snail shells.
 
 ## References
@@ -170,3 +170,5 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 [mats]: https://www.frontiersin.org/journals/marine-science/articles/10.3389/fmars.2018.00018/full
 [brock]: https://pmc.ncbi.nlm.nih.gov/articles/PMC4420485/
 [blom]: https://publish.csiro.au/mf/Fulltext/mf07065
+[pebo]: https://www.int-res.com/articles/meps/161/m161p155.pdf
+[pefo]: https://www.vliz.be/imisdocs/publications/156175.pdf
