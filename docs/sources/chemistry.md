@@ -107,6 +107,20 @@ Background inputs of a freshly started tank (`BiogeochemInputConfig`: curing roc
 
 Without bacteria in open water, the leftovers of hair algae on unwiped panes piled up to 650 µmol C/L (7.8 ppm) in 70 days and used up the oxygen in the sand. Total organic carbon in six reef tanks was 0.5 to 2.7 ppm, the highest in tanks without skimmer or activated carbon ([Feldman][feld]). After a meal it is back to the old value within 4 to 12 hours, faster than here, also because bacteria on rock and sand take part ([Feldman, on feeding][feldf]).
 
+## Phosphate on sand and rock
+
+Lime holds phosphate on its surface and gives it back when the water has less, or turns more acid. What sand and rock hold is followed for each cell (`PhosphateOnGrains` in `reef-kernels/src/chem.rs`), and nothing is lost.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Most that grains hold | 0.24 µmol/g | carbonate mud of Florida Bay about 2.4 µmol/g ([Flower et al.][flowm]); calcite in seawater 1.0 ([Flower et al. 2022][flowc]) | a tenth of the mud, as coarse grains have less surface: **assumed**. Aragonite takes some 20 times more than calcite ([Millero et al.][mill1]) |
+| Half full | at 0.7 µmol/L (0.07 mg/L), pH 8.1 | nearly empty mud takes 3.4 L/g (same as the first) | follows from the two |
+| Speed | 80% comes loose within a day in clean water | up to 80% in a day; most of it goes on within 30 minutes, the rest over more than a week ([Millero et al. 2001][mill2], abstract) | the slow part is left out |
+| Lower pH | holds as much less as there is less PO4³⁻ (0.4 as much at pH 7.65 as at 8.1 when nearly empty) | more is held as pH rises, at the same carbonate ([Sø et al. 2011][so], abstract); most near pH 8.4 ([Holmes-Farley][hfp]) | direction measured, size **assumed**. Carbonate competes for the same places and also falls with pH, so this is the most it can be |
+| At the start, and in older saves | in balance with the water | – | **assumed** |
+
+In a tank with 110 kg of sand on day 254, the sand holds 11 mmol of phosphate and the water 0.4. Strip the water to 0.01 mg/L and it is back at 0.09 a day later; raise it to 0.4 and it is down to 0.22. Before, phosphate above 0.11 mg/L vanished into the sand for good.
+
 ## A Jaubert bed, for comparison
 
 [Jaubert's patent][jaub] is the yardstick the bed is fitted to: 0.5 to 1.5 mg/L oxygen under the sand, hydrogen sulfide expected below 0.5 mg/L, grains of 2 to 3 mm, calcium 460 to 520 mg/L, pH 7.80 to 8.25. Our bed uses 3.5 mm grains. Natural reef sand can make sulfide too: sulfate reduction of 9 to 42 mmol C/m²/day in [Heron Reef sands][heron] (not reread).
@@ -115,7 +129,7 @@ Without bacteria in open water, the leftovers of hair algae on unwiped panes pil
 
 - The bacterial rates are fitted to one behaviour, not measured.
 - Sulfide is left out of the pH calculation; its alkalinity is counted as bicarbonate.
-- Phosphate that binds to aragonite never comes back, although the binding is reversible (Millero et al. 2001, not opened). The binding rates are assumed.
+- How much phosphate coarse coral sand holds, and how fast it lets go as pH drops, was not found measured. Crystals of calcium phosphate, which take years to form, are left out.
 - Oxidation of sulfide by nitrate is left out. It made no difference in tests.
 - No dosing. Skimming and water changes: [skimmer.md](skimmer.md).
 
@@ -135,7 +149,8 @@ Read: the page was opened in December 2026 and holds the number. Abstract: only 
 - Read: [Katul et al. 2018][katul], Water Resour. Res. 54, 5905–5920, doi 10.1029/2018WR022731
 - Abstract: [Drupp et al. 2016][drupp], Mar. Chem. 185, 48–64; [Cyronak et al. 2013][cyro], Geophys. Res. Lett. 40, 4876–4881, doi 10.1002/grl.50948; [Walter & Burton 1990][walter], Am. J. Sci. 290, 601–643; Weiss 1970, Deep-Sea Res. 17, 721–735, doi 10.1016/0011-7471(70)90037-9; Dickson 1990, Deep-Sea Res. A 37, 755–766, doi 10.1016/0198-0149(90)90004-F
 - Not opened, values checked only through software: Weiss 1974; Lueker et al. 2000; Mucci 1983; Uppström 1974; Millero 1995; Boudreau 1997
-- Not opened: Millero et al. 1987, Environ. Sci. Technol. 21, 439–443; Millero et al. 2001; Tribble 1993; Westrich & Berner 1984
+- Summary of the page or abstract read by a page reader, December 2026: [Flower et al. on Florida mud][flowm]; [Flower et al. 2022][flowc]; [Millero et al.][mill1]; [Millero et al. 2001][mill2], Aquat. Geochem.; [Sø et al. 2011][so], Geochim. Cosmochim. Acta 75, 2911–2923; [Holmes-Farley][hfp]
+- Not opened: Millero et al. 1987, Environ. Sci. Technol. 21, 439–443; Tribble 1993; Westrich & Berner 1984
 - Software: PyCO2SYS 1.8, GSW 3, [marelac](https://rdrr.io/cran/marelac/src/R/diffcoeff.R), [seacarb](https://rdrr.io/cran/seacarb/src/R/Khs.R)
 
 [wg]: https://www.soest.hawaii.edu/oceanography/faculty/zeebe_files/Publications/WolfGladrowMarChem07.pdf
@@ -158,6 +173,12 @@ Read: the page was opened in December 2026 and holds the number. Abstract: only 
 [heron]: https://doi.org/10.3354/meps309093
 [nels]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3635233
 [haas]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3220721/
+[flowm]: https://repository.library.noaa.gov/view/noaa/61698/noaa_61698_DS1.pdf
+[flowc]: https://par.nsf.gov/servlets/purl/10283248
+[mill1]: https://www.aoml.noaa.gov/flbay/millero1.html
+[mill2]: https://miami.pure.elsevier.com/en/publications/adsorption-and-desorption-of-phosphate-on-calcite-and-aragonite-i
+[so]: https://pub.geus.dk/en/publications/sorption-of-phosphate-onto-calcite-results-from-batch-experiments/
+[hfp]: https://reefs.com/?p=208968
 [feld]: https://reefs.com/?p=208934
 [feldf]: https://reefs.com/?p=208617
 [nowk]: https://pmc.ncbi.nlm.nih.gov/articles/PMC4277589

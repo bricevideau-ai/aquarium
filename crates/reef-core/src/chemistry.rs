@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use reef_kernels::chem::{
     co2_equilibrium_mol_m3, co2_per_dic, h2s_gas_fraction, h2s_open_water_oxidation, nh3_fraction,
     o2_saturation_mol_m3, solve_carbonate_system, step_pore_reactions_substepped,
-    PoreReactionParams, D_MOL, GUILD_AERO, GUILD_AOB, GUILD_DENIT, GUILD_NOB,
+    PhosphateOnGrains, PoreReactionParams, D_MOL, GUILD_AERO, GUILD_AOB, GUILD_DENIT, GUILD_NOB,
     INDO_PACIFIC_BASELINE, K_O2_AERO, N_GUILDS, N_SPECIES, O2_PER_H2S, SP_CA, SP_DIC, SP_DOC,
     SP_H2S, SP_MG, SP_NO2, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN, TA_PER_H2S_OXIDIZED,
 };
@@ -225,6 +225,10 @@ pub struct BulkChemState {
     rock_conc: Vec<f32>,
     /// Flat `[rock_i * N_ROCK_SHELLS * N_GUILDS + shell * N_GUILDS + g]`
     rock_guilds: Vec<f32>,
+    /// Phosphate that the rock holds in each shell, per volume of pore water (`mol/m^3`), empty until
+    /// the first step.
+    #[serde(skip)]
+    pub(crate) rock_po4: Vec<f32>,
 
     pub input_cfg: BiogeochemInputConfig,
     /// Cumulative moles per species that biology / sand exchange asked to remove from the water
@@ -244,6 +248,10 @@ pub struct BulkChemState {
 /// 600 L/h of air (a Deltec SC1455) can carry the CO2 of 600 / (0.028 mol/L/atm x 24.5 L atm/mol) = 870
 /// L/h of seawater, about as much as goes through the sump of a tank of 300 L.
 const SKIMMED_PER_H: f32 = 3.0;
+
+/// Temperature (C) and salinity that a rock is taken to have been in when what it holds is first worked
+/// out.
+const PHOSPHATE_START: (f32, f32) = (25.0, 35.0);
 
 impl HeldWater {
     /// Species and concentration (`mol/m^3`) of what is held.
@@ -282,12 +290,21 @@ impl BulkChemState {
             .collect();
         let (mut conc, mut guilds) = (fresh.rock_conc, fresh.rock_guilds);
         let (c, g) = (N_ROCK_SHELLS * N_SPECIES, N_ROCK_SHELLS * N_GUILDS);
+        let mut held = if self.rock_po4.is_empty() {
+            Vec::new()
+        } else {
+            Self::rock_po4_settled(&conc)
+        };
         for (k, &i) in fresh.rock_patch_indices.iter().enumerate() {
             let Some(&was) = moves.from[i].and_then(|i| before.get(&i)) else {
                 continue;
             };
             conc[k * c..(k + 1) * c].copy_from_slice(&self.rock_conc[was * c..(was + 1) * c]);
             guilds[k * g..(k + 1) * g].copy_from_slice(&self.rock_guilds[was * g..(was + 1) * g]);
+            if !held.is_empty() {
+                let n = N_ROCK_SHELLS;
+                held[k * n..(k + 1) * n].copy_from_slice(&self.rock_po4[was * n..(was + 1) * n]);
+            }
         }
         self.rock_patch_indices = fresh.rock_patch_indices;
         self.rock_bulk_indices = fresh.rock_bulk_indices;
@@ -295,6 +312,24 @@ impl BulkChemState {
         self.rock_depths = fresh.rock_depths;
         self.rock_conc = conc;
         self.rock_guilds = guilds;
+        self.rock_po4 = held;
+    }
+
+    /// Phosphate held by rock that has long been in the water of its pores, `rock_conc`.
+    fn rock_po4_settled(rock_conc: &[f32]) -> Vec<f32> {
+        let grains = PhosphateOnGrains::new(ROCK_POROSITY);
+        (rock_conc.chunks_exact(N_SPECIES))
+            .map(|c| {
+                let water = solve_carbonate_system(
+                    c[SP_DIC],
+                    c[SP_TA],
+                    c[SP_CA],
+                    PHOSPHATE_START.0,
+                    PHOSPHATE_START.1,
+                );
+                grains.settled(c[SP_PO4], water.ph)
+            })
+            .collect()
     }
 
     /// Sand has moved, so that other cells hold water now: all solutes stay in the tank. `was_open`:
@@ -396,6 +431,7 @@ impl BulkChemState {
             rock_depths,
             rock_conc,
             rock_guilds,
+            rock_po4: Vec::new(),
             input_cfg: BiogeochemInputConfig {
                 // What rots on fresh rock is there to see, as detritus
                 curing_tan_mol_per_day: if cfg.start.die_off_g > 0.0 {
@@ -514,14 +550,19 @@ impl BulkChemState {
             ..self.reaction_params
         };
 
+        if self.rock_po4.len() != n_rock * N_ROCK_SHELLS {
+            self.rock_po4 = Self::rock_po4_settled(&self.rock_conc);
+        }
+        let grains = PhosphateOnGrains::new(ROCK_POROSITY);
         let mut rock_bulk_flux = vec![0.0_f32; N_SPECIES * n_bulk];
         // Update live-rock shells (fast, ~6k rock patches * 4 shells -> ~1.5 ms)
         let patch_fluxes: Vec<(usize, [f32; N_SPECIES])> = self
             .rock_conc
             .par_chunks_mut(N_ROCK_SHELLS * N_SPECIES)
             .zip(self.rock_guilds.par_chunks_mut(N_ROCK_SHELLS * N_GUILDS))
+            .zip(self.rock_po4.par_chunks_mut(N_ROCK_SHELLS))
             .enumerate()
-            .map(|(ri, (rc, rg))| {
+            .map(|(ri, ((rc, rg), held))| {
                 let p_idx = self.rock_patch_indices[ri];
                 let b_idx = self.rock_bulk_indices[ri];
                 let area = self.rock_areas[ri];
@@ -595,7 +636,7 @@ impl BulkChemState {
                         let mut g_arr = [0.0_f32; N_GUILDS];
                         c_arr.copy_from_slice(&rc[sh * N_SPECIES..(sh + 1) * N_SPECIES]);
                         g_arr.copy_from_slice(&rg[sh * N_GUILDS..(sh + 1) * N_GUILDS]);
-                        step_pore_reactions_substepped(
+                        let carb = step_pore_reactions_substepped(
                             &mut c_arr,
                             &mut g_arr,
                             temp,
@@ -603,6 +644,7 @@ impl BulkChemState {
                             &rock_params,
                             step_s,
                         );
+                        grains.exchange(&mut c_arr[SP_PO4], &mut held[sh], carb.ph, step_s);
                         rc[sh * N_SPECIES..(sh + 1) * N_SPECIES].copy_from_slice(&c_arr);
                         rg[sh * N_GUILDS..(sh + 1) * N_GUILDS].copy_from_slice(&g_arr);
                     }
