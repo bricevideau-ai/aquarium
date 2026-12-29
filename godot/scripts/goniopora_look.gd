@@ -27,8 +27,7 @@ const REACH_M := 0.055
 
 static func material(kind: Dictionary, form: int) -> ShaderMaterial:
 	var look: Array = kind["forms"][form % kind["forms"].size()]
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/goniopora.gdshader")
+	var mat := Shaders.material("goniopora")
 	var names := ["petal_color", "disc_color", "tip_color", "stalk_color", "petal_glow", "tip_glow", "disc_glow"]
 	for k in names.size():
 		mat.set_shader_parameter(names[k], look[k])
@@ -54,5 +53,4 @@ static func nodes(d: Dictionary, mat: Material) -> Array[GeometryInstance3D]:
 
 ## How far the flowers are out in the light `lm`; `expansion` is how well it feels. They draw in at night.
 static func open(expansion: float, lm: float) -> float:
-	var day := clampf((lm - ReefLight.NIGHT) / 0.4, 0.0, 1.0)
-	return expansion * lerpf(0.12, 1.0, day)
+	return expansion * lerpf(0.12, 1.0, ReefLight.day(lm))

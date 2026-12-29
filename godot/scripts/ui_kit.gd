@@ -10,6 +10,14 @@ const GOOD := Color(0.56, 0.94, 0.75)
 const POOR := Color(1.0, 0.77, 0.42)
 const BAD := Color(1.0, 0.55, 0.50)
 
+## Panels keep this far from the sides of the window and from the bar at its top (pixels)
+const SIDE_GAP := 14.0
+const BELOW_BAR := 74.0
+## Width of the pages for corals and landscape and of the card of the pumps
+const PAGE_WIDTH := 330.0
+## Width of the cards about a coral or a rock
+const CARD_WIDTH := 290.0
+
 static func box(color: Color, radius: int, margin_x: float, margin_y: float) -> StyleBoxFlat:
 	var b := StyleBoxFlat.new()
 	b.bg_color = color

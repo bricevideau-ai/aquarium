@@ -59,6 +59,31 @@ var _hovering := false
 # Where a rock is being dragged to, done once a frame
 var _dragged_to := Vector2.INF
 const MAX_STEPS_PER_JOB: int = 24
+# Life, films and the cut through the sand are drawn again after this much time in the tank (s)
+const REDRAW_S: float = 900.0
+# How fast the lamps follow the clock of the tank (1/s)
+const LAMPS_FOLLOW: float = 8.0
+# Grains drawn on top of the sand
+const PEBBLES: int = 9000
+# An arrow of the flow for every so many cells
+const ARROW_STRIDE: int = 4
+# Specks in the water: without and with the live water, and how long one of the latter drifts (s)
+const SPECKS: int = 380
+const SNOW: int = 1600
+const SNOW_LIFE_S: float = 30.0
+const SPECK_RADIUS_M: float = 0.00082
+# Points of the water surface per metre
+const SURFACE_POINTS: float = 500.0
+# One pinch of food (g)
+const PINCH_G: float = 0.10
+# How long a note stays (ms)
+const NOTE_MS: int = 6000
+# Frames that the picture gets to settle before it is saved
+const SETTLE_FRAMES: int = 6
+# Caustics drawn without the live water: how fast they dance on still water, and how much faster on
+# rough water
+const CAUSTICS_CALM: float = 0.55
+const CAUSTICS_ROUGH: float = 0.75
 const CHECKPOINT_PATH := "user://tank.reef"
 
 # Sim seconds per real second matching SpeedOpt indices:
@@ -96,7 +121,7 @@ var _plant_mat: ShaderMaterial
 var _plant_sway := PlantSway.new()
 var _plant_revision: int = 0
 var _hair := MultiMeshInstance3D.new()
-var _hair_mat := ShaderMaterial.new()
+var _hair_mat := Shaders.material("hair_algae")
 var _hair_revision: int = 0
 var _light: ReefLight
 var _fog: FogVolume
@@ -215,203 +240,152 @@ func _parse_cmdline_args() -> void:
 	var args := OS.get_cmdline_user_args()
 	var i := 0
 	while i < args.size():
-		match args[i]:
-			"--screenshot":
-				if i + 1 < args.size():
-					_screenshot_path = args[i + 1]
-					_frames_until_shot = 6
-					_running_time = false
-					i += 1
-			"--flow":
-				if i + 1 < args.size():
-					var v := float(args[i + 1])
-					_ui.flow_slider.value = v
-					i += 1
-			"--pumps":
-				# TOML file with the settings of each pump, such as the tank.toml of a run
-				if i + 1 < args.size():
-					_init_pumps_path = args[i + 1]
-					i += 1
-			"--pump-turns":
-				# Seconds that each pump runs before the next takes over, 0 = both run all the time
-				if i + 1 < args.size():
-					_init_pump_turns = float(args[i + 1])
-					i += 1
-			"--overlay":
-				if i + 1 < args.size():
-					_ui.overlay_opt.select(int(args[i + 1]))
-					i += 1
-			"--bed":
-				if i + 1 < args.size():
-					_ui.bed_opt.select(int(args[i + 1]))
-					i += 1
-			"--cut":
-				# --cut side,depth: cut the reef open from front/back/left/right, depth 0-1
-				if i + 1 < args.size():
-					var c := args[i + 1].split(",")
-					_cut.set_cut(c[0], float(c[1]) if c.size() > 1 else -1.0)
-					i += 1
-			"--tank":
-				# One laid out after a real tank: euphyllia-garden
-				if i + 1 < args.size():
-					var k := controller.showcases().find(args[i + 1])
-					if k >= 0:
-						_ui.preset_opt.select(ViewerUi.SHOWCASE + k)
-					i += 1
-			"--preset":
-				if i + 1 < args.size():
-					_ui.preset_opt.select(int(args[i + 1]))
-					i += 1
-			"--days":
-				if i + 1 < args.size():
-					_init_fast_forward_days = float(args[i + 1])
-					i += 1
-			"--hide-flow":
-				_ui.flow_toggle.button_pressed = false
-				_ui.streamlines_toggle.button_pressed = false
-			"--show-flow":
-				_ui.flow_toggle.button_pressed = true
-				_ui.streamlines_toggle.button_pressed = true
-			"--load":
-				if i + 1 < args.size():
-					_init_load_path = args[i + 1]
-					i += 1
-			"--tab":
-				# Panel to open: landscape, corals, animals, care or measure
-				if i + 1 < args.size():
-					var tab := args[i + 1].capitalize()
-					if tab in ViewerUi.TABS:
-						_ui.show_tab(tab)
-					i += 1
-			"--hide-hud":
-				hud_root.visible = false
-			"--closeup":
-				orbit_camera.set_view(Vector3(0.28, 0.14, 0.24), 0.34, 0.16, 0.28)
+		var took_value := i + 1 < args.size() and _take_option(args[i], args[i + 1])
+		if not took_value:
+			_take_flag(args[i])
+		i += 2 if took_value else 1
+
+## Take `value` if `arg` is an option that needs one.
+func _take_option(arg: String, value: String) -> bool:
+	match arg:
+		"--screenshot":
+			_screenshot_path = value
+			_frames_until_shot = SETTLE_FRAMES
+			_running_time = false
+		"--flow":
+			_ui.flow_slider.value = float(value)
+		"--pumps":
+			# TOML file with the settings of each pump, such as the tank.toml of a run
+			_init_pumps_path = value
+		"--pump-turns":
+			# Seconds that each pump runs before the next takes over, 0 = both run all the time
+			_init_pump_turns = float(value)
+		"--overlay":
+			_ui.overlay_opt.select(int(value))
+		"--bed":
+			_ui.bed_opt.select(int(value))
+		"--cut":
+			# --cut side,depth: cut the reef open from front/back/left/right, depth 0-1
+			var c := value.split(",")
+			_cut.set_cut(c[0], float(c[1]) if c.size() > 1 else -1.0)
+		"--tank":
+			# One laid out after a real tank: euphyllia-garden
+			var k := controller.showcases().find(value)
+			if k >= 0:
+				_ui.preset_opt.select(ViewerUi.SHOWCASE + k)
+		"--preset":
+			_ui.preset_opt.select(int(value))
+		"--days":
+			_init_fast_forward_days = float(value)
+		"--load":
+			_init_load_path = value
+		"--tab":
+			# Panel to open: landscape, corals, animals, care or measure
+			var tab := value.capitalize()
+			if tab in ViewerUi.TABS:
+				_ui.show_tab(tab)
+		"--view":
+			# --view tx,ty,tz,distance,yaw,pitch (orbit camera, metres / radians)
+			var v := value.split_floats(",")
+			if v.size() == 6:
+				orbit_camera.set_view(Vector3(v[0], v[1], v[2]), v[3], v[4], v[5])
 				_view_asked = true
-			"--view":
-				# --view tx,ty,tz,distance,yaw,pitch (orbit camera, metres / radians)
-				if i + 1 < args.size():
-					var v := args[i + 1].split_floats(",")
-					if v.size() == 6:
-						orbit_camera.set_view(Vector3(v[0], v[1], v[2]), v[3], v[4], v[5])
-						_view_asked = true
-					i += 1
-			"--fov":
-				# Angle of view from top to bottom (degrees); a small one from afar is a tele lens
-				if i + 1 < args.size():
-					orbit_camera.fov = float(args[i + 1])
-					i += 1
-			"--closeup-cutaway":
-				orbit_camera.set_view(Vector3(0.30, 0.08, 0.38), 0.24, 0.08, 0.14)
-				_view_asked = true
-			"--flow-refine":
-				# Live GPU flow lattice: 1 = 1 cm (simulation grid), 2 = 5 mm
-				if i + 1 < args.size():
-					_flow_refine = int(args[i + 1])
-					i += 1
-			"--wavebox":
-				# Wave box amplitude at the end walls in mm (single wave along the length)
-				if i + 1 < args.size():
-					_wavebox_mm = float(args[i + 1])
-					_ui.wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
-					i += 1
-			"--water-warmup":
-				# Seconds of live water to run before a screenshot
-				if i + 1 < args.size():
-					_water_warmup_s = float(args[i + 1])
-					i += 1
-			"--feed":
-				if i + 1 < args.size():
-					var f := float(args[i + 1])
-					_ui.feed_slider.value = f
-					i += 1
-			"--rock-neck":
-				# Cut rock lobes held by necks thinner than this (mm, 2-20)
-				if i + 1 < args.size():
-					_ui.rock_neck_spin.value = float(args[i + 1])
-					i += 1
-			"--rock-visual-neck":
-				# The same cut on the drawn, eroded rock (mm, 1.6-20)
-				if i + 1 < args.size():
-					_rock_attachment_mm.y = float(args[i + 1])
-					i += 1
-			"--rock-pit-depth":
-				# Rock depth from which drawn pits are carved at full depth (mm, 2-9)
-				if i + 1 < args.size():
-					_rock_attachment_mm.z = float(args[i + 1])
-					i += 1
-			"--fresh":
-				_ui.fresh_toggle.set_pressed_no_signal(true)
-			"--no-sargassum":
-				_ui.plant_toggle.set_pressed_no_signal(false)
-			"--night":
-				_ui.night_toggle.set_pressed_no_signal(true)
-			"--uv":
-				# The UV lamp instead of moonlight at night
-				# How much of it, in percent; all if no number follows
-				var share := 1.0
-				if i + 1 < args.size() and args[i + 1].is_valid_float():
-					share = clampf(float(args[i + 1]) / 100.0, 0.0, 1.0)
-					i += 1
-				_lamps.set_uv_share(share)
-			"--lamp":
-				# reef-led, sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red (µmol/s)
-				if i + 1 < args.size():
-					_lamps.ask(args[i + 1])
-					i += 1
-			"--zoanthus-mixed":
-				_ui.mixed_toggle.set_pressed_no_signal(true)
-			"--leather-cm":
-				# How wide the leather corals put in are (Sarcophyton, Lobophytum, Sinularia)
-				if i + 1 < args.size():
-					_ui.leather_spin.set_value_no_signal(float(args[i + 1]))
-					i += 1
-			"--nori":
-				if i + 1 < args.size():
-					_ui.nori_spin.set_value_no_signal(float(args[i + 1]))
-					_nori_asked = true
-					i += 1
-			"--wipe-glass":
-				if i + 1 < args.size():
-					_ui.wipe_spin.set_value_no_signal(float(args[i + 1]))
-					_scrape_asked = true
-					i += 1
-			"--scrape-glass":
-				if i + 1 < args.size():
-					_ui.scrape_spin.set_value_no_signal(float(args[i + 1]))
-					_scrape_asked = true
-					i += 1
-			_:
-				# How many of an animal or coral, or how to film them
-				if i + 1 < args.size() and (
-						_stock.take_arg(args[i], args[i + 1]) or _film.take_arg(args[i], args[i + 1])):
-					i += 1
-		i += 1
+		"--fov":
+			# Angle of view from top to bottom (degrees); a small one from afar is a tele lens
+			orbit_camera.fov = float(value)
+		"--flow-refine":
+			# Live GPU flow lattice: 1 = 1 cm (simulation grid), 2 = 5 mm
+			_flow_refine = int(value)
+		"--wavebox":
+			# Wave box amplitude at the end walls in mm (single wave along the length)
+			_wavebox_mm = float(value)
+			_ui.wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
+		"--water-warmup":
+			# Seconds of live water to run before a screenshot
+			_water_warmup_s = float(value)
+		"--feed":
+			_ui.feed_slider.value = float(value)
+		"--rock-neck":
+			# Cut rock lobes held by necks thinner than this (mm, 2-20)
+			_ui.rock_neck_spin.value = float(value)
+		"--rock-visual-neck":
+			# The same cut on the drawn, eroded rock (mm, 1.6-20)
+			_rock_attachment_mm.y = float(value)
+		"--rock-pit-depth":
+			# Rock depth from which drawn pits are carved at full depth (mm, 2-9)
+			_rock_attachment_mm.z = float(value)
+		"--uv":
+			# Less of it, in percent
+			if not value.is_valid_float():
+				return false
+			_lamps.set_uv_share(clampf(float(value) / 100.0, 0.0, 1.0))
+		"--lamp":
+			# reef-led, sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red (µmol/s)
+			_lamps.ask(value)
+		"--leather-cm":
+			# How wide the leather corals put in are (Sarcophyton, Lobophytum, Sinularia)
+			_ui.leather_spin.set_value_no_signal(float(value))
+		"--nori":
+			_ui.nori_spin.set_value_no_signal(float(value))
+			_nori_asked = true
+		"--wipe-glass":
+			_ui.wipe_spin.set_value_no_signal(float(value))
+			_scrape_asked = true
+		"--scrape-glass":
+			_ui.scrape_spin.set_value_no_signal(float(value))
+			_scrape_asked = true
+		_:
+			# How many of an animal or coral, or how to film them
+			return _stock.take_arg(arg, value) or _film.take_arg(arg, value)
+	return true
+
+## Take `arg` if it is an option that stands alone.
+func _take_flag(arg: String) -> void:
+	match arg:
+		"--hide-flow":
+			_ui.flow_toggle.button_pressed = false
+			_ui.streamlines_toggle.button_pressed = false
+		"--show-flow":
+			_ui.flow_toggle.button_pressed = true
+			_ui.streamlines_toggle.button_pressed = true
+		"--hide-hud":
+			hud_root.visible = false
+		"--closeup":
+			orbit_camera.set_view(Vector3(0.28, 0.14, 0.24), 0.34, 0.16, 0.28)
+			_view_asked = true
+		"--closeup-cutaway":
+			orbit_camera.set_view(Vector3(0.30, 0.08, 0.38), 0.24, 0.08, 0.14)
+			_view_asked = true
+		"--fresh":
+			_ui.fresh_toggle.set_pressed_no_signal(true)
+		"--no-sargassum":
+			_ui.plant_toggle.set_pressed_no_signal(false)
+		"--night":
+			_ui.night_toggle.set_pressed_no_signal(true)
+		"--uv":
+			# The UV lamp instead of moonlight at night
+			_lamps.set_uv_share(1.0)
+		"--zoanthus-mixed":
+			_ui.mixed_toggle.set_pressed_no_signal(true)
 
 func _setup_materials() -> void:
-	_reef_shader_mat = ShaderMaterial.new()
-	_reef_shader_mat.shader = load("res://shaders/reef_surface.gdshader")
+	_reef_shader_mat = Shaders.material("reef_surface")
 	surface_mesh_instance.material_override = _reef_shader_mat
 
-	_pebble_shader_mat = ShaderMaterial.new()
-	_pebble_shader_mat.shader = load("res://shaders/coral_pebble.gdshader")
+	_pebble_shader_mat = Shaders.material("coral_pebble")
 	sand_pebbles_multimesh.material_override = _pebble_shader_mat
 
-	_bed_shader_mat = ShaderMaterial.new()
-	_bed_shader_mat.shader = load("res://shaders/sand_cutaway.gdshader")
+	_bed_shader_mat = Shaders.material("sand_cutaway")
 	bed_hardware_instance.material_override = _bed_shader_mat
 
-	_water_shader_mat = ShaderMaterial.new()
-	_water_shader_mat.shader = load("res://shaders/water_surface.gdshader")
+	_water_shader_mat = Shaders.material("water_surface")
 	water_surface_instance.material_override = _water_shader_mat
 
-	_godray_shader_mat = ShaderMaterial.new()
-	_godray_shader_mat.shader = load("res://shaders/god_rays.gdshader")
+	_godray_shader_mat = Shaders.material("god_rays")
 	god_rays_a.material_override = _godray_shader_mat
 	god_rays_b.material_override = _godray_shader_mat
 
-	var lines_mat := ShaderMaterial.new()
-	lines_mat.shader = load("res://shaders/flow_lines.gdshader")
+	var lines_mat := Shaders.material("flow_lines")
 	flow_vectors_instance.material_override = lines_mat
 	streamlines_instance.material_override = lines_mat
 
@@ -423,15 +397,13 @@ func _setup_materials() -> void:
 	for view: Node3D in [_snails, _animals, _corals, _mats]:
 		$TankRoot.add_child(view)
 
-	_plant_mat = ShaderMaterial.new()
-	_plant_mat.shader = load("res://shaders/sargassum.gdshader")
+	_plant_mat = Shaders.material("sargassum")
 	_plant_sway.material = _plant_mat
 	_plant_instance.name = "Sargassum"
 	_plant_instance.material_override = _plant_mat
 	# It bends away from the mesh's own bounds
 	_plant_instance.custom_aabb = TankFrame.ROOM
 	$TankRoot.add_child(_plant_instance)
-	_hair_mat.shader = load("res://shaders/hair_algae.gdshader")
 	# Before the water surface and the panes in front of it
 	_hair_mat.render_priority = -1
 	_hair.name = "HairAlgae"
@@ -443,10 +415,10 @@ func _setup_materials() -> void:
 func _setup_particles_multimesh() -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.instance_count = 380
+	mm.instance_count = SPECKS
 	var speck := SphereMesh.new()
-	speck.radius = 0.00082
-	speck.height = 0.00164
+	speck.radius = SPECK_RADIUS_M
+	speck.height = 2.0 * SPECK_RADIUS_M
 	speck.radial_segments = 6
 	speck.rings = 4
 	var pmat := StandardMaterial3D.new()
@@ -508,7 +480,7 @@ func _setup_ui() -> void:
 
 	_ui.feed_slider.value_changed.connect(func(v):
 		_ui.telemetry.text = controller.set_daily_feed_grams(float(v)))
-	_ui.feed_pinch_btn.pressed.connect(func(): _ui.telemetry.text = controller.feed_pinch(0.10))
+	_ui.feed_pinch_btn.pressed.connect(func(): _ui.telemetry.text = controller.feed_pinch(PINCH_G))
 	_ui.rebuild_btn.pressed.connect(_new_tank)
 	_ui.reseed_btn.pressed.connect(func():
 		_seed += 1
@@ -606,7 +578,7 @@ func _show_status() -> void:
 ## Say something for a few seconds.
 func _note(text: String) -> void:
 	_noted = text
-	_noted_until_ms = Time.get_ticks_msec() + 6000
+	_noted_until_ms = Time.get_ticks_msec() + NOTE_MS
 
 func _setup_pumps() -> void:
 	_pump_tool = PumpTool.new(controller, _ui)
@@ -657,27 +629,26 @@ func _rebuild_tank(with_draft := false) -> void:
 	# Queued behind the build, so they apply to the new tank
 	if fresh:
 		# It starts empty and unfed
-		controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
-		controller.set_wipe_glass_days(_ui.wipe_spin.value)
-		controller.set_skimmer_lph(_ui.skimmer_spin.value)
-		controller.set_surface_skimmer_lph(_ui.surface_skimmer_spin.value)
-		_send_water_care()
+		_send_care()
 		_lamps.send_to_new_tank()
 		_syncs_after_build = true
 		return
 	controller.set_daily_feed_grams(float(_ui.feed_slider.value))
 	controller.set_daily_nori_grams(_ui.nori_spin.value)
-	controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
-	controller.set_wipe_glass_days(_ui.wipe_spin.value)
-	controller.set_skimmer_lph(_ui.skimmer_spin.value)
-	controller.set_surface_skimmer_lph(_ui.surface_skimmer_spin.value)
-	_send_water_care()
+	_send_care()
 	controller.set_zoanthus_mixed(_ui.mixed_toggle.button_pressed)
 	controller.set_leather_cm(_ui.leather_spin.value)
 	_lamps.send_to_new_tank()
 	_stock.stock_all()
 	if not _ui.plant_toggle.button_pressed:
 		controller.set_sargassum(false)
+
+func _send_care() -> void:
+	controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
+	controller.set_wipe_glass_days(_ui.wipe_spin.value)
+	controller.set_skimmer_lph(_ui.skimmer_spin.value)
+	controller.set_surface_skimmer_lph(_ui.surface_skimmer_spin.value)
+	_send_water_care()
 
 func _send_water_care() -> void:
 	controller.set_water_change(_ui.change_spin.value, _ui.change_days_spin.value, _ui.salt_spin.value)
@@ -686,15 +657,9 @@ func _send_water_care() -> void:
 ## What was set in the panel, to go back to after a tank that brought its own.
 func _settings() -> Dictionary:
 	var out := _stock_settings()
-	out[_ui.scrape_spin] = _ui.scrape_spin.value
-	out[_ui.wipe_spin] = _ui.wipe_spin.value
-	out[_ui.skimmer_spin] = _ui.skimmer_spin.value
-	out[_ui.surface_skimmer_spin] = _ui.surface_skimmer_spin.value
-	out[_ui.change_spin] = _ui.change_spin.value
-	out[_ui.change_days_spin] = _ui.change_days_spin.value
-	out[_ui.salt_spin] = _ui.salt_spin.value
-	out[_ui.lime_spin] = _ui.lime_spin.value
-	out[_ui.two_part_spin] = _ui.two_part_spin.value
+	for control: Range in [_ui.scrape_spin, _ui.wipe_spin, _ui.skimmer_spin, _ui.surface_skimmer_spin, _ui.change_spin,
+			_ui.change_days_spin, _ui.salt_spin, _ui.lime_spin, _ui.two_part_spin]:
+		out[control] = control.value
 	out[_ui.clean_glass_toggle] = _ui.clean_glass_toggle.button_pressed
 	out["lamp"] = _lamps.spectrum()
 	out["pumps"] = _pump_tool.pumps
@@ -739,13 +704,13 @@ func _on_tank_ready() -> void:
 			orbit_camera.show_tank()
 	_light.expose_for(_lamps.spectrum() if not TankFrame.usual() else _lamps.usual_spectrum())
 	# In a wide tank the camera stands too far off to see the shadows of single grains
-	sand_pebbles_multimesh.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if TankFrame.wider() <= 1.5
+	sand_pebbles_multimesh.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not TankFrame.is_wide()
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	_plant_sway.set_rock(controller.rock_distance_grid())
 	_plant_revision = -1
 	_ui.summary.text = controller.get_summary()
 	_ui.telemetry.text = controller.get_telemetry()
-	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, _ui.bed_opt.selected != 0)
+	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(PEBBLES, _ui.bed_opt.selected != 0)
 	if _stock.asked("mat"):
 		controller.set_zoanthus_mixed(_ui.mixed_toggle.button_pressed)
 		controller.set_leather_cm(_ui.leather_spin.value)
@@ -806,7 +771,7 @@ func _start_water_motion() -> void:
 	if refine <= 0:
 		var adapter := RenderingServer.get_video_adapter_name().to_lower()
 		refine = 1 if adapter.contains("llvmpipe") or adapter.contains("lavapipe") else 2
-		if TankFrame.wider() > 1.5:
+		if TankFrame.is_wide():
 			# The finer lattice would have too many cells to keep up with the clock
 			refine = 1
 	_water.refine = refine
@@ -834,13 +799,12 @@ func _setup_marine_snow() -> void:
 	if _snow == null:
 		_snow = GPUParticles3D.new()
 		_snow.name = "MarineSnow"
-		_snow.amount = 1600
-		_snow.lifetime = 30.0
-		_snow.preprocess = 30.0
+		_snow.amount = SNOW
+		_snow.lifetime = SNOW_LIFE_S
+		_snow.preprocess = SNOW_LIFE_S
 		_snow.randomness = 1.0
 		_snow.local_coords = false
-		var pm := ShaderMaterial.new()
-		pm.shader = load("res://shaders/marine_snow.gdshader")
+		var pm := Shaders.material("marine_snow")
 		_snow.process_material = pm
 		_snow.draw_pass_1 = particles_multimesh.multimesh.mesh
 		$TankRoot.add_child(_snow)
@@ -852,9 +816,9 @@ func _setup_marine_snow() -> void:
 
 func _make_water_surface_mesh() -> PlaneMesh:
 	var m := PlaneMesh.new()
-	m.size = Vector2(TankFrame.size.x - 0.004, TankFrame.size.z - 0.004)
-	m.subdivide_width = roundi(500.0 * m.size.x)
-	m.subdivide_depth = roundi(500.0 * m.size.y)
+	m.size = TankFrame.water_area()
+	m.subdivide_width = roundi(SURFACE_POINTS * m.size.x)
+	m.subdivide_depth = roundi(SURFACE_POINTS * m.size.y)
 	return m
 
 ## Sync the HUD controls to a tank loaded from a checkpoint without re-triggering their handlers.
@@ -874,13 +838,13 @@ func _sync_controls_to_tank() -> void:
 	if not _scrape_asked:
 		_ui.scrape_spin.set_value_no_signal(float(s.get("scrape_back_glass_days", 0.0)))
 		_ui.wipe_spin.set_value_no_signal(float(s.get("wipe_glass_days", 0.0)))
-	_ui.change_spin.set_value_no_signal(float(s.get("water_change_percent", 0.0)))
-	_ui.change_days_spin.set_value_no_signal(float(s.get("water_change_days", 7.0)))
-	_ui.salt_spin.set_value_no_signal(float(s.get("water_change_kh", 7.0)))
-	_ui.lime_spin.set_value_no_signal(float(s.get("limewater_percent", 0.0)))
-	_ui.two_part_spin.set_value_no_signal(float(s.get("two_part_dkh", 0.0)))
-	_ui.skimmer_spin.set_value_no_signal(float(s.get("skimmer_lph", 0.0)))
-	_ui.surface_skimmer_spin.set_value_no_signal(float(s.get("surface_skimmer_lph", 0.0)))
+	var care := {
+		"water_change_percent": _ui.change_spin, "water_change_days": _ui.change_days_spin,
+		"water_change_kh": _ui.salt_spin, "limewater_percent": _ui.lime_spin, "two_part_dkh": _ui.two_part_spin,
+		"skimmer_lph": _ui.skimmer_spin, "surface_skimmer_lph": _ui.surface_skimmer_spin,
+	}
+	for key: String in care:
+		(care[key] as SpinBox).set_value_no_signal(float(s[key]))
 	if not _stock.asked("mat"):
 		_ui.mixed_toggle.set_pressed_no_signal(bool(s.get("zoanthus_mixed", false)))
 		_ui.leather_spin.set_value_no_signal(float(s.get("leather_cm", 7.0)))
@@ -954,8 +918,8 @@ func _poll_sim() -> void:
 				_animals.place_cucumbers()
 				_sim_since_mesh_refresh_s += _inflight_sim_s
 				_inflight_sim_s = 0.0
-				# Refresh biology & sand cutaway meshes only when meaningful sim time has passed (>= 15 min)
-				if _sim_since_mesh_refresh_s >= 900.0:
+				# Refresh biology & sand cutaway meshes only when some time has passed in the tank
+				if _sim_since_mesh_refresh_s >= REDRAW_S:
 					_sim_since_mesh_refresh_s = 0.0
 					_refresh_meshes()
 
@@ -993,14 +957,14 @@ func _refresh_meshes() -> void:
 
 	var agit := controller.get_surface_agitation_norm()
 	_water_shader_mat.set_shader_parameter("agitation", agit)
-	_reef_shader_mat.set_shader_parameter("caustic_speed", 0.55 + agit * 0.75)
-	_pebble_shader_mat.set_shader_parameter("caustic_speed", 0.55 + agit * 0.75)
+	for mat: ShaderMaterial in [_reef_shader_mat, _pebble_shader_mat]:
+		mat.set_shader_parameter("caustic_speed", CAUSTICS_CALM + agit * CAUSTICS_ROUGH)
 	_apply_lighting(1.0)
 
 	sand_pebbles_multimesh.visible = not surf_is_overlay and not (_rock_tool.drawn() and _rock_tool.from_empty)
 	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films); the
 	# grains against the glass are left out when the cutaway shows data
-	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(9000, bed_is_overlay)
+	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(PEBBLES, bed_is_overlay)
 	_snails.place(_ui.nori_spin.value)
 	_stock.count_again()
 
@@ -1017,7 +981,7 @@ func _refresh_meshes() -> void:
 	_corals.refresh()
 	_mats.refresh()
 	_coral_tool.refresh()
-	flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(4)
+	flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(ARROW_STRIDE)
 	flow_vectors_instance.visible = _ui.flow_toggle.button_pressed
 	streamlines_instance.mesh = controller.build_streamlines_mesh()
 	streamlines_instance.visible = _ui.streamlines_toggle.button_pressed
@@ -1107,7 +1071,7 @@ func _process(delta: float) -> void:
 				_sim_accum_s -= steps * quantum
 				_inflight_sim_s = steps * quantum
 		# Smoothly update LED, directional light, water, caustics & god-rays every frame (no jerky jumps!)
-		_apply_lighting(minf(delta * 8.0, 1.0))
+		_apply_lighting(minf(delta * LAMPS_FOLLOW, 1.0))
 
 func _save() -> void:
 	_long_job_label = controller.save_checkpoint(ProjectSettings.globalize_path(CHECKPOINT_PATH))

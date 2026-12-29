@@ -35,26 +35,11 @@ uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/caustic_light.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
+#include "res://shaders/noise.gdshaderinc"
 
 varying vec3 v_world_pos;
 varying vec4 v_seat;
 varying float v_skin;
-
-float hash31(vec3 p) {
-	p = fract(p * 0.1031);
-	p += dot(p, p.yzx + 33.33);
-	return fract((p.x + p.y) * p.z);
-}
-
-float noise3(vec3 x) {
-	vec3 i = floor(x);
-	vec3 f = fract(x);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x),
-	               mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x), f.y),
-	           mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x),
-	               mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
-}
 
 // Skeleton that flesh has left: `old` from white to a lawn of algae with pink crusts
 vec3 overgrown(vec3 lp, vec3 bone, float old) {

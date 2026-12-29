@@ -109,7 +109,7 @@ func _init() -> void:
 	_add_status()
 	_add_legend()
 	_add_landscape()
-	_add_page("Corals", "", 330.0)
+	_add_page("Corals", "", UiKit.PAGE_WIDTH)
 	_add_page("Animals", "Animals find their own place", 360.0)
 	_add_care()
 	_add_measure()
@@ -218,7 +218,7 @@ func _add_legend() -> void:
 func _add_page(name: String, title: String, width: float) -> VBoxContainer:
 	var panel := PanelContainer.new()
 	panel.name = name
-	panel.position = Vector2(16.0, 74.0)
+	panel.position = Vector2(16.0, UiKit.BELOW_BAR)
 	panel.visible = false
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -252,7 +252,7 @@ func fit() -> void:
 		panel.reset_size()
 
 func _add_landscape() -> void:
-	var page := _add_page("Landscape", "", 330.0)
+	var page := _add_page("Landscape", "", UiKit.PAGE_WIDTH)
 	page.add_child(rocks_box)
 	page.add_child(new_tank_box)
 	new_tank_box.add_child(UiKit.heading("Start a new tank"))
@@ -401,8 +401,8 @@ func show_clock(day: float, hour: float) -> void:
 func add_card(card: Control) -> void:
 	add_child(card)
 	card.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	card.offset_top = 74.0
-	card.offset_right = -14.0
+	card.offset_top = UiKit.BELOW_BAR
+	card.offset_right = -UiKit.SIDE_GAP
 	card.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 
 func add_bar(bar: Control) -> void:

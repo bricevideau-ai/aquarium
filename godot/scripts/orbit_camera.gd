@@ -2,8 +2,22 @@ extends Camera3D
 ## Simple orbital camera centered on the tank.
 ## Left-drag: orbit | Right-drag or Shift+Left-drag: pan | Scroll: zoom
 
+## Nearest and farthest (m)
+const NEAREST := 0.03
+const FARTHEST := 3.0
+## One notch of the wheel
+const ZOOM := 0.1
+## Radians a pixel, and the lowest and highest it may look from
+const TURN := 0.008
+const LOWEST := -1.2
+const HIGHEST := 1.45
+## Shift a pixel, as a share of the distance
+const PAN := 0.0008
+## Distance from which the usual tank is seen whole (m)
+const WHOLE_TANK := 0.96
+
 @export var target: Vector3 = Vector3(0.30, 0.22, 0.20)
-@export var distance: float = 0.96
+@export var distance: float = WHOLE_TANK
 @export var yaw: float = 0.28
 @export var pitch: float = 0.24
 
@@ -25,27 +39,29 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			_dragging_pan = event.pressed
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
-			distance = clamp(distance * 0.9, 0.03, 3.0)
-			_update_transform()
+			_zoom(1.0 - ZOOM)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
-			distance = clamp(distance * 1.1, 0.03, 3.0)
-			_update_transform()
+			_zoom(1.0 + ZOOM)
 	elif event is InputEventMouseMotion:
 		if _dragging_orbit:
-			yaw -= event.relative.x * 0.008
-			pitch = clamp(pitch + event.relative.y * 0.008, -1.2, 1.45)
+			yaw -= event.relative.x * TURN
+			pitch = clamp(pitch + event.relative.y * TURN, LOWEST, HIGHEST)
 			_update_transform()
 		elif _dragging_pan:
 			var right := global_transform.basis.x
 			var up := global_transform.basis.y
-			target -= right * event.relative.x * 0.0008 * distance
-			target += up * event.relative.y * 0.0008 * distance
+			target -= right * event.relative.x * PAN * distance
+			target += up * event.relative.y * PAN * distance
 			_update_transform()
+
+func _zoom(by: float) -> void:
+	distance = clamp(distance * by, NEAREST, FARTHEST)
+	_update_transform()
 
 ## Look at the whole tank from in front.
 func show_tank() -> void:
 	var usual := TankFrame.usual()
-	set_view(TankFrame.size * Vector3(0.5, 0.55 if usual else 0.48, 0.5), 0.96 * TankFrame.wider(),
+	set_view(TankFrame.size * Vector3(0.5, 0.55 if usual else 0.48, 0.5), WHOLE_TANK * TankFrame.wider(),
 		yaw if usual else 0.0, pitch if usual else 0.06)
 
 ## Stop following the mouse: something else has taken hold of it.

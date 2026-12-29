@@ -17,6 +17,9 @@ uniform float caustic_speed : hint_range(0.1, 3.0) = 0.85;
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/caustic_light.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
+#include "res://shaders/noise.gdshaderinc"
+#include "res://shaders/liquid_caustic.gdshaderinc"
+#include "res://shaders/mesh_channels.gdshaderinc"
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -30,37 +33,10 @@ varying float v_cavity;
 varying float v_fines;
 varying float v_fresh;
 
-float hash31(vec3 p) {
-	p = fract(p * 0.1031);
-	p += dot(p, p.yzx + 33.33);
-	return fract((p.x + p.y) * p.z);
-}
-
 vec3 hash33(vec3 p) {
 	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
 	p += dot(p, p.yxz + 33.33);
 	return fract((p.xxy + p.yxx) * p.zyx);
-}
-
-float noise3(vec3 x) {
-	vec3 i = floor(x);
-	vec3 f = fract(x);
-	f = f * f * (3.0 - 2.0 * f);
-	float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
-	float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
-	float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
-	float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
-	float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
-	float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
-	float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
-	float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
-	float nx00 = mix(n000, n100, f.x);
-	float nx10 = mix(n010, n110, f.x);
-	float nx01 = mix(n001, n101, f.x);
-	float nx11 = mix(n011, n111, f.x);
-	float nxy0 = mix(nx00, nx10, f.y);
-	float nxy1 = mix(nx01, nx11, f.y);
-	return mix(nxy0, nxy1, f.z);
 }
 
 float fbm3(vec3 p) {
@@ -145,36 +121,6 @@ vec3 rosette_2d(vec2 p, float wobble) {
 		}
 	}
 	return vec3(d1, d2 - d1, id);
-}
-
-// Domain-warped undulating liquid underwater caustics (no regular honeycomb artifacts!)
-float liquid_caustic(vec2 uv, float t) {
-	vec2 warp = vec2(
-		sin(uv.y * 1.45 + t * 1.05) + 0.55 * cos(uv.x * 1.9 - t * 0.85),
-		cos(uv.x * 1.35 - t * 0.92) + 0.55 * sin(uv.y * 2.1 + t * 1.15)
-	) * 0.36;
-	vec2 p = uv + warp;
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	float d1 = 8.0;
-	float d2 = 8.0;
-	for (int y = -1; y <= 1; y++) {
-		for (int x = -1; x <= 1; x++) {
-			vec2 g = vec2(float(x), float(y));
-			float h = hash31(vec3(i + g, 2.3));
-			vec2 o = 0.5 + 0.42 * sin(t * 1.1 + 6.2831 * vec2(h, fract(h * 17.3)));
-			vec2 r = g + o - f;
-			float d = dot(r, r);
-			if (d < d1) {
-				d2 = d1;
-				d1 = d;
-			} else if (d < d2) {
-				d2 = d;
-			}
-		}
-	}
-	float ridge = sqrt(d2) - sqrt(d1);
-	return pow(clamp(1.0 - ridge * 2.35, 0.0, 1.0), 3.4);
 }
 
 // Overlapping 3D water-worn oblong coral pebble layer for true POM relief on the sand bed top!
@@ -267,7 +213,7 @@ void vertex() {
 	vec3 wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 
 	// Smooth rounded botryoidal bulbous fossil-coral displacement on LiveRock (watertight near sand)
-	if (!overlay_mode && UV.x * 5.0 < 0.5) {
+	if (!overlay_mode && UV.x * MATERIALS < 0.5) {
 		float sand_fade = smoothstep(0.095, 0.128, wp.y);
 		float b = coral_bulb_macro(wp);
 		float disp = (b * 0.0085 - 0.0024) * sand_fade;
@@ -282,7 +228,7 @@ void vertex() {
 	v_uv2 = UV2;
 	v_eco = CUSTOM0;
 	v_cavity = CUSTOM1.r;
-	v_fines = CUSTOM1.g * 0.25;
+	v_fines = CUSTOM1.g / FINES_X;
 	v_fresh = CUSTOM1.b;
 }
 
@@ -303,7 +249,7 @@ void fragment() {
 		ROUGHNESS = 0.85;
 		METALLIC = 0.0;
 	} else {
-		float mat_id = v_uv.x * 5.0; // 0 = LiveRock (0.6 = fine visual rock), 1 = SandTop, >=2 = BackGlass
+		float mat_id = v_uv.x * MATERIALS;
 		float cca_tot = clamp(v_uv.y, 0.0, 1.0);
 		float par_norm = clamp(v_uv2.x, 0.0, 1.5);
 		float cca_health = clamp(v_uv2.y, 0.0, 1.0);
@@ -553,7 +499,7 @@ void fragment() {
 			// The edge of a scraped trail is ragged; what grows back starts from small spots
 			vec2 rag = vec2(noise3(vec3(gp * 420.0, 9.1)), noise3(vec3(gp * 420.0, 3.3))) - 0.5;
 			float bare = texture(grazed_glass, (gp + rag * 0.003) / vec2(water_tank_xz.x, water_surface_y)).r;
-			float grown = 1.0 - smoothstep(0.05, 0.55, bare);
+			float grown = 1.0 - smoothstep(BARE_EDGE.x, BARE_EDGE.y, bare);
 			cca_tot *= grown;
 			vec2 gwarp = vec2(fbm3(vec3(gp * 24.0, 1.3)), fbm3(vec3(gp * 24.0, 5.7))) * 0.16;
 
@@ -630,27 +576,26 @@ void fragment() {
 			}
 		}
 
-		// Domain-warped undulating liquid underwater caustics (gated by real Phase 1 PAR!)
 		float depth = max(water_surface_y - wp.y, 0.0);
-		float t = TIME * caustic_speed;
-		vec2 proj_uv = wp.xz * 13.0 + vec2(depth * 0.52, -depth * 0.34);
-		// Rotate second octave by ~37 deg so wave interference looks 100% organic & non-repeating
-		mat2 rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
-		float c1 = liquid_caustic(proj_uv + vec2(t * 0.18, t * 0.12), t * 1.05);
-		float c2 = liquid_caustic(rot * (proj_uv * 1.37) - vec2(t * 0.15, -t * 0.17), t * 0.88 + 2.3);
-		float c_r = liquid_caustic(proj_uv + vec2(0.038, 0.016) + vec2(t * 0.18, t * 0.12), t * 1.05);
-		float c_b = liquid_caustic(proj_uv - vec2(0.038, 0.016) + vec2(t * 0.18, t * 0.12), t * 1.05);
-		vec3 caustic_rgb = vec3(c_r * 0.90, c1 * 0.62 + c2 * 0.52, c_b * 1.15) * 1.38;
-
 		float up_mask = smoothstep(-0.08, 0.52, wn.y);
 		float par_gate = smoothstep(0.08, 0.64, par_norm);
-		float depth_fade = exp(-depth * 1.40);
 		float non_glass = step(mat_id, 1.5);
-		vec3 caustic_add = caustic_rgb * up_mask * par_gate * depth_fade * non_glass * caustic_strength * light_intensity;
+		vec3 caustic_add = vec3(0.0);
 		if (water_motion_on > 0.5) {
-			// Physical caustics from the live water surface modulate the direct light instead.
+			// Physical caustics from the live water surface modulate the direct light
 			v_caustic = mix(1.0, water_caustic_at(wp), non_glass);
-			caustic_add = vec3(0.0);
+		} else {
+			// Drawn ones, where the light reaches, with a rim of colour
+			const vec2 HUE_SHIFT = vec2(0.038, 0.016);
+			float t = TIME * caustic_speed;
+			vec2 uv = caustic_plane(wp, depth);
+			float c1 = caustic_one(uv, t);
+			float c2 = caustic_two(uv, t);
+			float c_r = caustic_one(uv + HUE_SHIFT, t);
+			float c_b = caustic_one(uv - HUE_SHIFT, t);
+			vec3 caustic_rgb = vec3(c_r * 0.90, c1 * 0.62 + c2 * 0.52, c_b * 1.15) * 1.38;
+			float depth_fade = exp(-depth * 1.40);
+			caustic_add = caustic_rgb * up_mask * par_gate * depth_fade * non_glass * caustic_strength * light_intensity;
 		}
 
 		// Subtle Indo-Pacific underwater Beer-Lambert scattering in linear RGB

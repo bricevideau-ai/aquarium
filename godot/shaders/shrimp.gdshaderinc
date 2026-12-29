@@ -20,33 +20,16 @@ uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
 #include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/caustic_light.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
+#include "res://shaders/noise.gdshaderinc"
+#define LINE_SOFT 0.15
+#include "res://shaders/bones.gdshaderinc"
 
 varying vec3 v_world_pos;
 varying vec3 v_local;
 varying vec3 v_local_normal;
 
-float hash31(vec3 p) {
-	p = fract(p * 0.1031);
-	p += dot(p, p.yzx + 33.33);
-	return fract((p.x + p.y) * p.z);
-}
-
-float noise3(vec3 x) {
-	vec3 i = floor(x);
-	vec3 f = fract(x);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x),
-	               mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x), f.y),
-	           mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x),
-	               mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
-}
-
 float side_of(float v) {
 	return v < 0.0 ? 0.0 : 1.0;
-}
-
-vec3 turned(vec4 q, vec3 v) {
-	return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
 void vertex() {
@@ -56,21 +39,12 @@ void vertex() {
 	float w = COLOR.b;
 	v_local = VERTEX;
 	v_local_normal = NORMAL;
-	vec3 p = VERTEX * body_length;
 	bool hidden = part == 14 && (UV.x >= eggs || eggs <= 0.0);
-	VERTEX = mix(turned(bones[2 * a], p) + bones[2 * a + 1].xyz,
-	             turned(bones[2 * b], p) + bones[2 * b + 1].xyz, w);
-	NORMAL = normalize(mix(turned(bones[2 * a], NORMAL), turned(bones[2 * b], NORMAL), w));
+	place(VERTEX, a, b, w, VERTEX, NORMAL);
 	v_world_pos = VERTEX;
 	if (hidden || section_removed(bones[1].xyz)) {
 		VERTEX = bones[1].xyz;
 	}
-}
-
-// 1 on a line of half width `w` at 0, soft at its edge
-float line(float d, float w) {
-	float e = fwidth(d) + 0.15 * w;
-	return 1.0 - smoothstep(w - e * 0.5, w + e * 0.5, abs(d));
 }
 
 // How much red lies on the body of a peppermint shrimp at (place along, back 0 .. belly 1)

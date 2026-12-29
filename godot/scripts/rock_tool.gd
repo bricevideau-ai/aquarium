@@ -16,6 +16,8 @@ const KIND_NOTES: Dictionary = {
 	"Branch": "Light and open", "Rubble": "Small pieces",
 }
 const STEP_TURN := PI / 12.0
+const STEP_SIZE := 1.1
+const STEP_LIFT := 0.005
 ## How near to the ring the mouse takes hold of it (m).
 const RING_GRIP := 0.012
 
@@ -188,18 +190,18 @@ func _make_kinds() -> void:
 
 func _make_card() -> void:
 	var column := VBoxContainer.new()
-	column.custom_minimum_size.x = 290.0
+	column.custom_minimum_size.x = UiKit.CARD_WIDTH
 	_card.add_child(column)
 	column.add_child(_title)
 	var steps := func(text: String, less: Array, more: Array) -> void:
 		column.add_child(UiKit.row([text, UiKit.button(less[0], less[1]), UiKit.button(more[0], more[1])]))
 	column.add_child(UiKit.row(["Size", _size_label]))
-	steps.call("", ["Smaller", _change.bind("draft_resize", 1.0 / 1.1)],
-		["Larger", _change.bind("draft_resize", 1.1)])
+	steps.call("", ["Smaller", _change.bind("draft_resize", 1.0 / STEP_SIZE)],
+		["Larger", _change.bind("draft_resize", STEP_SIZE)])
 	steps.call("Turn", ["Left", _turn.bind(Vector3.UP, -STEP_TURN)], ["Right", _turn.bind(Vector3.UP, STEP_TURN)])
 	steps.call("Tip over", ["Left", _tip.bind(false, 1.0)], ["Right", _tip.bind(false, -1.0)])
 	steps.call("", ["Back", _tip.bind(true, -1.0)], ["Forward", _tip.bind(true, 1.0)])
-	steps.call("Height", ["Down", _change.bind("draft_lift", -0.005)], ["Up", _change.bind("draft_lift", 0.005)])
+	steps.call("Height", ["Down", _change.bind("draft_lift", -STEP_LIFT)], ["Up", _change.bind("draft_lift", STEP_LIFT)])
 	column.add_child(_corals_note)
 	column.add_child(_fault_note)
 	var last := HFlowContainer.new()
@@ -385,7 +387,7 @@ func _show_bed(plenum: float, sand_top: float, poured: bool) -> void:
 	var size: Vector3 = _controller.tank_frame()["size"]
 	for part: Array in [[_plenum, 0.0, plenum], [_sand, plenum, sand_top]]:
 		var high := maxf(part[2] - part[1], 0.001)
-		part[0].mesh.size = Vector3(size.x - 0.004, high, size.z - 0.004)
+		part[0].mesh.size = Vector3(size.x - TankFrame.WATER_GAP, high, size.z - TankFrame.WATER_GAP)
 		part[0].position = Vector3(0.5 * size.x, part[1] + 0.5 * high, 0.5 * size.z)
 	_plenum.visible = _on_screen and plenum > 0.0
 	_sand.visible = _on_screen and poured

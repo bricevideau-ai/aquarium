@@ -2,6 +2,9 @@ class_name SnailView
 extends Node3D
 ## The snails in the tank, the nori and morsels they eat, and their eggs.
 
+## Less nori than this is not drawn (g)
+const LEAST_NORI_G := 0.0005
+
 ## Snails, their shells and their skin, in the order of the simulation's species
 var _nodes: Array[MultiMeshInstance3D] = []
 var _shell_mats: Array[ShaderMaterial] = []
@@ -19,8 +22,7 @@ func _init(controller: ReefController, placed: Array[MultiMeshInstance3D]) -> vo
 	_controller = controller
 	# Procedural snails: surface 0 = grown shell (per-species pigment atlas), 1 = soft body
 	for k in SnailLook.SHELL.size():
-		var shell := ShaderMaterial.new()
-		shell.shader = load("res://shaders/snail_shell.gdshader")
+		var shell := Shaders.material("snail_shell")
 		shell.set_shader_parameter("pigment_atlas", ReefController.build_shell_texture(k))
 		shell.set_shader_parameter("variants", ReefController.shell_variant_count())
 		var body := ShaderMaterial.new()
@@ -34,9 +36,9 @@ func _init(controller: ReefController, placed: Array[MultiMeshInstance3D]) -> vo
 		add_child(node)
 		_nodes.append(node)
 
-	_nori = _prop("res://shaders/nori.gdshader")
+	_nori = _prop("nori")
 	_nori.visible = false
-	_eggs = _prop("res://shaders/snail_eggs.gdshader")
+	_eggs = _prop("snail_eggs")
 	_morsel_mesh = MeshInstance3D.new()
 	var meat := StandardMaterial3D.new()
 	meat.vertex_color_use_as_albedo = true
@@ -56,9 +58,7 @@ func build() -> void:
 
 func _prop(shader: String) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
-	var mat := ShaderMaterial.new()
-	mat.shader = load(shader)
-	node.material_override = mat
+	node.material_override = Shaders.material(shader)
 	add_child(node)
 	return node
 
@@ -84,7 +84,7 @@ func place(put_in_g: float) -> void:
 		_morsels = food
 		_morsel_mesh.mesh = _controller.build_morsel_mesh()
 	var nori: Vector4 = _controller.nori_sheet()
-	_nori.visible = nori.w > 0.0005
+	_nori.visible = nori.w > LEAST_NORI_G
 	var at := Vector3(nori.x, nori.y, nori.z)
 	if _nori.visible and (_nori.mesh == null or _nori.position != at):
 		_nori.position = at

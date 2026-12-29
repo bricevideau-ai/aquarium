@@ -10,12 +10,13 @@ global uniform vec3 lamp_light;
 global uniform vec2 water_tank_xz;
 
 #include "res://shaders/section_cut.gdshaderinc"
+#include "res://shaders/mesh_channels.gdshaderinc"
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
 varying vec3 v_color;
 varying vec2 v_uv;
-// Live wall record: (depth below the sand surface / 0.1 m, fines fraction), and how long the
+// Live wall record: (depth below the sand surface / DEPTH_UV_M, fines fraction), and how long the
 // slice has been buried (0 fresh .. 1 after ~6 weeks)
 varying vec2 v_uv2;
 varying float v_age;
@@ -188,7 +189,7 @@ void fragment() {
 		// The cutaway walls meet 8.5 mm inside the glass (sandvis::CUTAWAY_INSET_M), behind the
 		// corner grains: no parallax near that inner corner, where walls are seen edge-on
 		float corner_dist = abs(min(u_coord - 0.0085, u_len - 0.0085 - u_coord));
-		float edge_fade = smoothstep(0.0, 0.012, corner_dist) * smoothstep(0.020, 0.028, wp.y) * smoothstep(0.0, 0.008, v_uv2.x * 0.1);
+		float edge_fade = smoothstep(0.0, 0.012, corner_dist) * smoothstep(0.020, 0.028, wp.y) * smoothstep(0.0, 0.008, v_uv2.x * DEPTH_UV_M);
 		float angle_fade = smoothstep(0.14, 0.52, ndotv);
 		vec3 v_tan = vec3(dot(view_w, t_right), dot(view_w, t_up), max(ndotv, 0.38));
 		float pom_depth = mix(0.10, 0.62, angle_fade * edge_fade);
@@ -245,12 +246,12 @@ void fragment() {
 		vec3 pebble_col = fine_sand ? fine_col : coral_pebble_color(id, cur_uv);
 
 		// Smooth continuous depth below sand top (eliminates discrete layer-band line!)
-		float smooth_depth = clamp(v_uv2.x * 0.1 / 0.092, 0.0, 1.0);
+		float smooth_depth = clamp(v_uv2.x * DEPTH_UV_M / 0.092, 0.0, 1.0);
 		float lip_noise = (fbm2(vec2(u_coord * 24.0, wp.y * 24.0)) - 0.5) * 0.055;
 		float d_eff = clamp(smooth_depth + lip_noise, 0.0, 1.0);
 		float top_lip_lit = smoothstep(0.24, 0.02, d_eff);
 		// Same falloff as the glass-guided light on the pebbles in front (coral_pebble.gdshader)
-		float depth_atten = mix(0.04, 0.56, exp(-(v_uv2.x * 0.1) / 0.011));
+		float depth_atten = mix(0.04, 0.56, exp(-(v_uv2.x * DEPTH_UV_M) / 0.011));
 		if (fine_sand) {
 			// No dark gaps between grains, and no grains in front that catch the light: the
 			// whole side is lit, so that only sulfide turns it black

@@ -15,6 +15,28 @@ extends Node
 
 signal ready_changed(is_ready: bool)
 
+## Refractive index of seawater
+const SEAWATER_INDEX := 1.34
+## Speed of the ripples (m/s): that of the slowest waves on water, where gravity and surface tension meet
+const RIPPLE_SPEED := 0.23
+## How fast ripples die down (1/s), and how many texels the glass damps them more; by eye
+const RIPPLE_DAMPING := 1.2
+const GLASS_TEXELS := 3.0
+## Time that the ripples make up for at most in a frame (s)
+const MOST_RIPPLE_S := 0.04
+## Repeat of the clock of the ripples' noise (s), so that it keeps its precision
+const NOISE_CLOCK_S := 1000.0
+## Focused light: the least that a beam narrows to, and the brightest it gets
+const NARROWEST_BEAM := 0.12
+const BRIGHTEST := 6.0
+## Directions of the lattice (D3Q19), and the work groups of the shaders
+const DIRECTIONS := 19
+const FLOW_GROUP := Vector3i(8, 4, 4)
+const WAVE_GROUP := 8
+## Steps of the flow that go to the GPU at once in a warm-up
+const WARM_UP_BATCH := 64
+## Light from flatter than this does not get into the water in a way worth drawing
+const FLATTEST := 0.05
 ## Lattice refinement relative to the simulation's 1 cm grid (2 = 5 mm cells, 8x the cells).
 @export var refine: int = 1
 ## Upper bound on LBM steps per frame; below real time the water runs in slow motion.
@@ -188,7 +210,7 @@ func advance(delta: float) -> void:
 	_acc = _acc + delta if keep_up else minf(_acc + delta, _dt * max_steps_per_frame)
 	var steps := int(floor(_acc / _dt))
 	_acc -= steps * _dt
-	_wave_acc = _wave_acc + delta if keep_up else minf(_wave_acc + delta, 0.04)
+	_wave_acc = _wave_acc + delta if keep_up else minf(_wave_acc + delta, MOST_RIPPLE_S)
 	var wave_steps := int(floor(_wave_acc / _wave_dt))
 	_wave_acc -= wave_steps * _wave_dt
 	water_time_s += steps * _dt
@@ -205,7 +227,7 @@ func warm_up(seconds: float) -> void:
 	var steps := int(ceil(seconds / _dt))
 	var done := 0
 	while done < steps:
-		var batch: int = min(64, steps - done)
+		var batch: int = min(WARM_UP_BATCH, steps - done)
 		water_time_s += batch * _dt
 		_update_pump_scales()
 		var wave_steps := int(round(batch * _dt / _wave_dt))
@@ -266,13 +288,13 @@ func _wave_eta_scale(t: float) -> float:
 
 
 ## Direction light travels in air (world space). Caustics are looked up along the ray refracted
-## into the water (Snell, n = 1.34): horizontal offset per metre of depth.
+## into the water (Snell): horizontal offset per metre of depth.
 func set_light_direction(dir: Vector3) -> void:
 	var d := dir.normalized()
-	if d.y > -0.05:
+	if d.y > -FLATTEST:
 		return
 	var horiz := Vector2(d.x, d.z)
-	var sin_w := horiz.length() / 1.34
+	var sin_w := horiz.length() / SEAWATER_INDEX
 	var cos_w := sqrt(1.0 - sin_w * sin_w)
 	var shift := Vector2.ZERO if horiz.length() < 1e-6 else horiz.normalized() * (sin_w / cos_w)
 	RenderingServer.global_shader_parameter_set("water_caustic_shift", shift)
@@ -312,15 +334,6 @@ func _texture(type: int, size: Vector3i) -> RID:
 	return rid
 
 
-func _uniform(type: int, binding: int, ids: Array) -> RDUniform:
-	var u := RDUniform.new()
-	u.uniform_type = type
-	u.binding = binding
-	for id in ids:
-		u.add_id(id)
-	return u
-
-
 func _create_resources() -> void:
 	_rd = RenderingServer.get_rendering_device()
 	var lbm_shader := _shader("res://shaders/compute/lbm_step.glsl")
@@ -332,7 +345,7 @@ func _create_resources() -> void:
 	_rids.append_array([_lbm_pipeline, _wave_pipeline, _caustic_pipeline])
 
 	var f_bytes := PackedByteArray()
-	f_bytes.resize(19 * _n * 4)
+	f_bytes.resize(DIRECTIONS * _n * 4)
 	var f_a := _buffer(f_bytes)
 	var f_b := _buffer(f_bytes)
 	var cells := _buffer(_setup["cells"])
@@ -361,25 +374,26 @@ func _create_resources() -> void:
 	_lbm_sets.clear()
 	for pair in [[f_a, f_b], [f_b, f_a]]:
 		var set := _rd.uniform_set_create([
-			_uniform(SB, 0, [pair[0]]), _uniform(SB, 1, [pair[1]]), _uniform(SB, 2, [cells]),
-			_uniform(SB, 3, [act]), _uniform(SB, 4, [init]), _uniform(IMG, 5, [_vel_tex]),
-			_uniform(SB, 6, [canopy]),
+			ComputeKit.uniform(SB, 0, [pair[0]]), ComputeKit.uniform(SB, 1, [pair[1]]), ComputeKit.uniform(SB, 2, [cells]),
+			ComputeKit.uniform(SB, 3, [act]), ComputeKit.uniform(SB, 4, [init]), ComputeKit.uniform(IMG, 5, [_vel_tex]),
+			ComputeKit.uniform(SB, 6, [canopy]),
 		], lbm_shader, 0)
 		_lbm_sets.append(set)
 
 	var s_bytes := PackedByteArray()
-	s_bytes.resize(_wave_grid.x * _wave_grid.y * 8)
+	# Height and its speed
+	s_bytes.resize(_wave_grid.x * _wave_grid.y * 2 * 4)
 	var s_a := _buffer(s_bytes)
 	var s_b := _buffer(s_bytes)
 	_wave_sets.clear()
 	for pair in [[s_a, s_b], [s_b, s_a]]:
 		var set := _rd.uniform_set_create([
-			_uniform(SB, 0, [pair[0]]), _uniform(SB, 1, [pair[1]]),
-			_uniform(SMP, 2, [sampler, _vel_tex]), _uniform(IMG, 3, [_surf_tex]),
+			ComputeKit.uniform(SB, 0, [pair[0]]), ComputeKit.uniform(SB, 1, [pair[1]]),
+			ComputeKit.uniform(SMP, 2, [sampler, _vel_tex]), ComputeKit.uniform(IMG, 3, [_surf_tex]),
 		], wave_shader, 0)
 		_wave_sets.append(set)
 	_caustic_set = _rd.uniform_set_create([
-		_uniform(SMP, 0, [sampler, _surf_tex]), _uniform(IMG, 1, [_caustic_tex]),
+		ComputeKit.uniform(SMP, 0, [sampler, _surf_tex]), ComputeKit.uniform(IMG, 1, [_caustic_tex]),
 	], caustic_shader, 0)
 
 	_vel_texture = Texture3DRD.new()
@@ -430,39 +444,35 @@ func _free_resources() -> void:
 	_shape_buffers.clear()
 
 
+## `mode`: 0 = step, 1 = fill in the flow it starts from
 func _lbm_dispatch(steps: int, mode: int) -> void:
-	var push := PackedByteArray()
-	push.resize(80)
-	push.encode_s32(0, _dims.x)
-	push.encode_s32(4, _dims.y)
-	push.encode_s32(8, _dims.z)
-	push.encode_s32(12, mode)
 	var dx: float = _setup["dx"]
-	push.encode_float(16, _setup["tau0"])
-	push.encode_float(20, _setup["cs"])
-	push.encode_float(24, _setup["u_scale"])
-	push.encode_float(28, dx * dx / _dt)
-	for i in MOST_PUMPS:
-		push.encode_float(48 + 4 * i, _pump_scales[i])
+	var u_scale: float = _setup["u_scale"]
 	var omega: float = _wave.get("omega", 0.0)
-	var v_amp: float = float(_wave.get("amplitude_m", 0.0)) * omega / float(_setup["u_scale"])
-	push.encode_float(36, float(_wave.get("k", 0.0)) * dx)
-	push.encode_float(40, 1.0 if _wave.get("along_z", false) else 0.0)
-	var groups := Vector3i(ceili(_dims.x / 8.0), ceili(_dims.y / 4.0), ceili(_dims.z / 4.0))
+	var v_amp := float(_wave.get("amplitude_m", 0.0)) * omega / u_scale
 	var cl := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(cl, _lbm_pipeline)
 	for s in range(steps):
 		if s > 0:
 			_rd.compute_list_add_barrier(cl)
 		# Lid velocity at this step's time (the water clock was advanced for the whole batch).
-		var t := _lbm_time + s * _dt
-		push.encode_float(32, v_amp * sin(omega * t))
+		var v_lid := v_amp * sin(omega * (_lbm_time + s * _dt))
+		var push := ComputeKit.push([_dims.x, _dims.y, _dims.z, mode], [
+			_setup["tau0"], _setup["cs"], u_scale, dx * dx / _dt,
+			v_lid, float(_wave.get("k", 0.0)) * dx, _wave_axis(), 0.0,
+		] + Array(_pump_scales))
 		_rd.compute_list_bind_uniform_set(cl, _lbm_sets[_parity], 0)
 		_rd.compute_list_set_push_constant(cl, push, push.size())
-		_rd.compute_list_dispatch(cl, groups.x, groups.y, groups.z)
+		_rd.compute_list_dispatch(cl, ComputeKit.groups(_dims.x, FLOW_GROUP.x),
+			ComputeKit.groups(_dims.y, FLOW_GROUP.y), ComputeKit.groups(_dims.z, FLOW_GROUP.z))
 		_parity = 1 - _parity
 	_rd.compute_list_end()
 	_lbm_time += steps * _dt
+
+
+## Which way the wave of the wave box runs: 0 = along X, 1 = along Z
+func _wave_axis() -> float:
+	return 1.0 if _wave.get("along_z", false) else 0.0
 
 
 func _run(steps: int, wave_steps: int) -> void:
@@ -474,64 +484,51 @@ func _run(steps: int, wave_steps: int) -> void:
 		return
 	if _plant != null:
 		_plant.run(wave_steps, _wave_dt, _setup)
+	_wave_dispatch(wave_steps)
+	_caustic_dispatch()
+
+
+func _wave_dispatch(wave_steps: int) -> void:
 	var origin: Vector3 = _setup["origin"]
 	var dx: float = _setup["dx"]
 	var height := _dims.y * dx
 	var surf_y: float = _setup["water_surface_y"]
+	# Middles of the two layers of cells under the surface, as shares of the height
 	var v_lid := (surf_y - origin.y - 0.5 * dx) / height
 	var v_sub := (surf_y - origin.y - 1.5 * dx) / height
-	var push := PackedByteArray()
-	push.resize(80)
-	push.encode_s32(0, _wave_grid.x)
-	push.encode_s32(4, _wave_grid.y)
-	push.encode_float(16, wave_dx)
-	push.encode_float(20, _wave_dt)
-	push.encode_float(24, 0.23)
-	push.encode_float(28, 1.2)
-	push.encode_float(32, v_sub)
-	push.encode_float(36, v_lid)
-	push.encode_float(40, kinematic_gain)
-	push.encode_float(44, turbulence_gain)
-	push.encode_float(48, 1.0 / (float(_setup["cs"]) * dx))
-	push.encode_float(52, gravity_restoring)
-	push.encode_float(56, 3.0)
-	var groups := Vector2i(ceili(_wave_grid.x / 8.0), ceili(_wave_grid.y / 8.0))
 	var cl := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(cl, _wave_pipeline)
 	for s in range(wave_steps):
 		if s > 0:
 			_rd.compute_list_add_barrier(cl)
 		_wave_seed += 1
-		push.encode_s32(8, _wave_seed)
-		push.encode_s32(12, 1 if s == wave_steps - 1 else 0)
 		_wave_time += _wave_dt
-		push.encode_float(60, fmod(_wave_time, 1000.0))
-		push.encode_float(64, _wave_eta_scale(_lbm_time))
-		push.encode_float(68, float(_wave.get("k", 0.0)))
-		push.encode_float(72, 1.0 if _wave.get("along_z", false) else 0.0)
+		var last := 1 if s == wave_steps - 1 else 0
+		var push := ComputeKit.push([_wave_grid.x, _wave_grid.y, _wave_seed, last], [
+			wave_dx, _wave_dt, RIPPLE_SPEED, RIPPLE_DAMPING,
+			v_sub, v_lid, kinematic_gain, turbulence_gain,
+			1.0 / (float(_setup["cs"]) * dx), gravity_restoring, GLASS_TEXELS, fmod(_wave_time, NOISE_CLOCK_S),
+			_wave_eta_scale(_lbm_time), float(_wave.get("k", 0.0)), _wave_axis(), 0.0,
+		])
 		_rd.compute_list_bind_uniform_set(cl, _wave_sets[_wave_parity], 0)
 		_rd.compute_list_set_push_constant(cl, push, push.size())
-		_rd.compute_list_dispatch(cl, groups.x, groups.y, 1)
+		_rd.compute_list_dispatch(
+			cl, ComputeKit.groups(_wave_grid.x, WAVE_GROUP), ComputeKit.groups(_wave_grid.y, WAVE_GROUP), 1)
 		_wave_parity = 1 - _wave_parity
 	_rd.compute_list_end()
 
-	var cpush := PackedByteArray()
-	cpush.resize(48)
-	cpush.encode_s32(0, _wave_grid.x)
-	cpush.encode_s32(4, _wave_grid.y)
-	cpush.encode_s32(8, caustic_slices)
-	cpush.encode_float(16, _setup["tank_x"])
-	cpush.encode_float(20, _setup["tank_z"])
-	cpush.encode_float(24, caustic_depth)
-	cpush.encode_float(28, tan(source_half_angle))
-	cpush.encode_float(32, 1.0 - 1.0 / 1.34)
-	cpush.encode_float(36, 0.12)
-	cpush.encode_float(40, 6.0)
-	cl = _rd.compute_list_begin()
+
+func _caustic_dispatch() -> void:
+	var push := ComputeKit.push([_wave_grid.x, _wave_grid.y, caustic_slices, 0], [
+		_setup["tank_x"], _setup["tank_z"], caustic_depth, tan(source_half_angle),
+		1.0 - 1.0 / SEAWATER_INDEX, NARROWEST_BEAM, BRIGHTEST, 0.0,
+	])
+	var cl := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(cl, _caustic_pipeline)
 	_rd.compute_list_bind_uniform_set(cl, _caustic_set, 0)
-	_rd.compute_list_set_push_constant(cl, cpush, cpush.size())
-	_rd.compute_list_dispatch(cl, ceili(_wave_grid.x / 8.0), ceili(_wave_grid.y / 8.0), caustic_slices)
+	_rd.compute_list_set_push_constant(cl, push, push.size())
+	_rd.compute_list_dispatch(cl, ComputeKit.groups(_wave_grid.x, WAVE_GROUP),
+		ComputeKit.groups(_wave_grid.y, WAVE_GROUP), caustic_slices)
 	_rd.compute_list_end()
 
 
@@ -543,41 +540,46 @@ func debug_stats() -> Dictionary:
 	return out
 
 
+## One channel of texel `i` in the bytes of a 16-bit texture
+static func _channel(bytes: PackedByteArray, i: int, channel: int) -> float:
+	return bytes.decode_half(i * ComputeKit.TEXEL_BYTES + channel * ComputeKit.HALF_BYTES)
+
+
+static func _velocity(bytes: PackedByteArray, i: int) -> Vector3:
+	return Vector3(_channel(bytes, i, 0), _channel(bytes, i, 1), _channel(bytes, i, 2))
+
+
 func _debug_stats(out: Dictionary) -> void:
 	var raw := _rd.texture_get_data(_vel_tex, 0)
-	var n := raw.size() / 8
+	var n := raw.size() / ComputeKit.TEXEL_BYTES
 	var max_u := 0.0
 	var sum_u := 0.0
 	var max_nut := 0.0
 	for i in range(n):
-		var ux := raw.decode_half(i * 8)
-		var uy := raw.decode_half(i * 8 + 2)
-		var uz := raw.decode_half(i * 8 + 4)
-		var nt := raw.decode_half(i * 8 + 6)
-		var m := sqrt(ux * ux + uy * uy + uz * uz)
+		var m := _velocity(raw, i).length()
 		max_u = max(max_u, m)
 		sum_u += m
-		max_nut = max(max_nut, nt)
+		max_nut = max(max_nut, _channel(raw, i, 3))
 	out["max_u"] = max_u
 	out["mean_u"] = sum_u / max(n, 1)
 	out["max_nut"] = max_nut
 	var s := _rd.texture_get_data(_surf_tex, 0)
 	var hmax := 0.0
 	var slope := 0.0
-	for i in range(s.size() / 8):
-		hmax = max(hmax, abs(s.decode_half(i * 8)))
-		slope = max(slope, abs(s.decode_half(i * 8 + 2)))
+	for i in range(s.size() / ComputeKit.TEXEL_BYTES):
+		hmax = max(hmax, abs(_channel(s, i, 0)))
+		slope = max(slope, abs(_channel(s, i, 1)))
 	out["h_max"] = hmax
 	out["slope_max"] = slope
 	var c := _rd.texture_get_data(_caustic_tex, 0)
 	var cmax := 0.0
 	var csum := 0.0
-	for i in range(c.size() / 8):
-		var v := c.decode_half(i * 8)
+	for i in range(c.size() / ComputeKit.TEXEL_BYTES):
+		var v := _channel(c, i, 0)
 		cmax = max(cmax, v)
 		csum += v
 	out["caustic_max"] = cmax
-	out["caustic_mean"] = csum / max(c.size() / 8, 1)
+	out["caustic_mean"] = csum / max(c.size() / ComputeKit.TEXEL_BYTES, 1)
 
 
 ## Debug: save |u| on the horizontal slice at height fraction `fy`, the surface height and the
@@ -593,19 +595,15 @@ func _debug_dump(prefix: String, fy: float) -> void:
 	var img := Image.create(_dims.x, _dims.z, false, Image.FORMAT_RGB8)
 	for z in range(_dims.z):
 		for x in range(_dims.x):
-			var o: int = (x + _dims.x * (iy + _dims.y * z)) * 8
-			var ux := raw.decode_half(o)
-			var uy := raw.decode_half(o + 2)
-			var uz := raw.decode_half(o + 4)
-			var m: float = clamp(sqrt(ux * ux + uy * uy + uz * uz) / 0.06, 0.0, 1.0)
-			img.set_pixel(x, z, Color(m, m * m, 0.5 * uy / 0.02 + 0.5))
+			var u := _velocity(raw, x + _dims.x * (iy + _dims.y * z))
+			var m := clampf(u.length() / 0.06, 0.0, 1.0)
+			img.set_pixel(x, z, Color(m, m * m, 0.5 * u.y / 0.02 + 0.5))
 	img.save_png(prefix + "_vel.png")
 	var s := _rd.texture_get_data(_surf_tex, 0)
 	var si := Image.create(_wave_grid.x, _wave_grid.y, false, Image.FORMAT_RGB8)
 	for z in range(_wave_grid.y):
 		for x in range(_wave_grid.x):
-			var o: int = (x + _wave_grid.x * z) * 8
-			var h: float = s.decode_half(o) / 0.0015 * 0.5 + 0.5
+			var h := _channel(s, x + _wave_grid.x * z, 0) / 0.0015 * 0.5 + 0.5
 			si.set_pixel(x, z, Color(h, h, h))
 	si.save_png(prefix + "_surf.png")
 	var c := _rd.texture_get_data(_caustic_tex, 0)
@@ -613,7 +611,6 @@ func _debug_dump(prefix: String, fy: float) -> void:
 		var ci := Image.create(_wave_grid.x, _wave_grid.y, false, Image.FORMAT_RGB8)
 		for z in range(_wave_grid.y):
 			for x in range(_wave_grid.x):
-				var o: int = (x + _wave_grid.x * (z + _wave_grid.y * k)) * 8
-				var v: float = c.decode_half(o) / 3.0
+				var v := _channel(c, x + _wave_grid.x * (z + _wave_grid.y * k), 0) / 3.0
 				ci.set_pixel(x, z, Color(v, v, v))
 		ci.save_png(prefix + "_caustic%d.png" % k)

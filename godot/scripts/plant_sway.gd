@@ -5,6 +5,11 @@ extends RefCounted
 ## the texture `nodes_now` (one row per branch); without live water it stays in its still pose.
 
 const SUBSTEPS_MAX := 128
+## Bytes that the shader keeps for a node: where it is and how fast, four floats each
+const NODE_BYTES := 32
+## The plant stays this far under the surface and away from the panes (m)
+const UNDER_SURFACE := 0.006
+const FROM_GLASS := 0.012
 
 var material: ShaderMaterial
 var _rest := PackedFloat32Array()
@@ -77,7 +82,7 @@ func create(rd: RenderingDevice, vel_tex: RID, sampler: RID) -> void:
 	var shader := _rd.shader_create_from_spirv(file.get_spirv())
 	_pipeline = _rd.compute_pipeline_create(shader)
 	var state := PackedByteArray()
-	state.resize(_branches * _nodes * 32)
+	state.resize(_branches * _nodes * NODE_BYTES)
 	var state_buf := _buffer(state)
 	_rest_buf = _buffer(_rest.to_byte_array())
 	_mech_buf = _buffer(_mechanics.to_byte_array())
@@ -97,9 +102,9 @@ func create(rd: RenderingDevice, vel_tex: RID, sampler: RID) -> void:
 	_tex = _rd.texture_create(fmt, RDTextureView.new(), [_rest.to_byte_array()])
 	const SB := RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
 	_set = _rd.uniform_set_create([
-		_uniform(SB, 0, [state_buf]), _uniform(SB, 1, [_rest_buf]), _uniform(SB, 2, [_mech_buf]),
-		_uniform(RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, [sampler, vel_tex]),
-		_uniform(RenderingDevice.UNIFORM_TYPE_IMAGE, 4, [_tex]), _uniform(SB, 5, [rock_buf]),
+		ComputeKit.uniform(SB, 0, [state_buf]), ComputeKit.uniform(SB, 1, [_rest_buf]), ComputeKit.uniform(SB, 2, [_mech_buf]),
+		ComputeKit.uniform(RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, [sampler, vel_tex]),
+		ComputeKit.uniform(RenderingDevice.UNIFORM_TYPE_IMAGE, 4, [_tex]), ComputeKit.uniform(SB, 5, [rock_buf]),
 	], shader, 0)
 	_rids.append_array([_tex, _pipeline, shader])
 	_texture = Texture2DRD.new()
@@ -124,19 +129,11 @@ func run(substeps: int, dt: float, setup: Dictionary) -> void:
 	var origin: Vector3 = setup["origin"]
 	var box := Vector3(setup["nx"], setup["ny"], setup["nz"]) * float(setup["dx"])
 	var rock_n: Vector3i = _rock["size"]
-	var push := PackedByteArray()
-	push.resize(64)
-	var values := [
+	var push := PackedFloat32Array([
 		origin.x, origin.y, origin.z, dt,
 		box.x, box.y, box.z, float(mini(substeps, SUBSTEPS_MAX)),
-		setup["tank_x"], setup["tank_z"], float(setup["water_surface_y"]) - 0.006, 0.012,
-	]
-	for i in values.size():
-		push.encode_float(4 * i, values[i])
-	push.encode_s32(48, rock_n.x)
-	push.encode_s32(52, rock_n.y)
-	push.encode_s32(56, rock_n.z)
-	push.encode_s32(60, _branches)
+		setup["tank_x"], setup["tank_z"], float(setup["water_surface_y"]) - UNDER_SURFACE, FROM_GLASS,
+	]).to_byte_array() + PackedInt32Array([rock_n.x, rock_n.y, rock_n.z, _branches]).to_byte_array()
 	var cl := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(cl, _pipeline)
 	_rd.compute_list_bind_uniform_set(cl, _set, 0)
@@ -162,12 +159,3 @@ func _buffer(bytes: PackedByteArray) -> RID:
 	var rid := _rd.storage_buffer_create(bytes.size(), bytes)
 	_rids.append(rid)
 	return rid
-
-
-func _uniform(type: int, binding: int, ids: Array) -> RDUniform:
-	var u := RDUniform.new()
-	u.uniform_type = type
-	u.binding = binding
-	for id in ids:
-		u.add_id(id)
-	return u
