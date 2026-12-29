@@ -3,7 +3,7 @@
 //! - 3-guild lower algae succession (Diatoms, Green Film/Turf, Red Cyanobacteria)
 //! - Meiofauna & snail bioturbation diffusivity profile for the Jaubert sand bed
 
-use crate::chem::{D_MOL, SP_NO3, SP_PO4};
+use crate::chem::{D_MOL, SP_NO3, SP_O2, SP_PO4};
 use crate::granular::{ANIMAL_REACH_M, SNAIL_REACH_M};
 use crate::rates::monod;
 use crate::seawater::REFERENCE_TEMP_C;
@@ -104,10 +104,11 @@ pub struct AlgaeFood {
     pub tan: f32,
     pub no3: f32,
     pub po4: f32,
+    /// Oxygen in the water (`mol/m^3`).
+    pub o2: f32,
     /// Nitrogen (as ammonium) and phosphate that waste on the patch gives off (`mol/m^2/day`).
     pub rotting: [f32; 2],
-    /// Iron that reaches the patch from the sand and the water (`umol/m^2/day`). What waste gives off is
-    /// left out: mats in the sea have that too, and it is part of [`cyano::WITHOUT_IRON`].
+    /// Iron that reaches the patch from the sand and the water (`umol/m^2/day`).
     pub iron: f32,
     /// Nitrogen and phosphorus (`mol/m^2`) in a full cover of each guild.
     pub held: [[f32; 2]; N_ALGAE_TYPES],
@@ -219,6 +220,13 @@ mod cyano {
     /// Iron they need (`umol` per `mol C`) on ammonium, and what fixing nitrogen adds (Kustka et al. 2003).
     pub const IRON: f32 = 8.0;
     pub const IRON_TO_FIX: f32 = 30.0;
+    /// Oxygen that a closed mat and what lies in it use at night (`mol/m^2/day`): 3.3 mmol an hour on a
+    /// reef (Brocke et al. 2015).
+    pub const NIGHT_O2: f32 = 0.079;
+    /// Part of the day without light.
+    pub const NIGHT: f32 = 0.5;
+    /// Iron in waste (`umol` per `mol C`), as in fish feed.
+    pub const WASTE_IRON: f32 = 54.0;
     /// Growth on glass relative to that on sand and rock.
     pub const ON_GLASS: f32 = 0.35;
     /// Loss per day, what a strong current tears off, and the shear that tears off half of that.
@@ -335,8 +343,19 @@ pub fn eval_patch_algae_rates(
         * food.held[ALGAE_CYANO][0]
         * C_TO_N
         * (cyano::IRON + cyano::IRON_TO_FIX * fixed_n);
-    let f_iron = cyano::WITHOUT_IRON
-        + (1.0 - cyano::WITHOUT_IRON) * (food.iron / iron_need.max(1e-9)).min(1.0);
+    // Where less oxygen gets through the still layer at night than a mat uses, there is none left below
+    // it, and the waste there gives up its iron. A mat is smooth, so without `ROUGH`
+    let night_o2 = D_MOL[SP_O2] / dbl_m.max(THINNEST_M) * SECONDS_PER_DAY * food.o2;
+    let airless = (1.0 - night_o2 / cyano::NIGHT_O2).clamp(0.0, 1.0);
+    let iron = food.iron
+        + food.cover[ALGAE_CYANO]
+            * food.rotting[0]
+            * C_TO_N
+            * cyano::WASTE_IRON
+            * cyano::NIGHT
+            * airless;
+    let f_iron =
+        cyano::WITHOUT_IRON + (1.0 - cyano::WITHOUT_IRON) * (iron / iron_need.max(1e-9)).min(1.0);
     let f_cyano = (1.0 - (1.0 - cyano::ON_AIR) * fixed_n) * monod(po4, cyano::HALF_P) * f_iron;
     let l_cyano = cyano::LOSS_PER_DAY
         + cyano::LOSS_PEELED * monod(wall_shear_pa.powi(2), cyano::HALF_SHEAR_PA.powi(2));
@@ -461,6 +480,7 @@ mod tests {
             no3,
             po4,
             iron,
+            o2: 0.2,
             rotting: [rots * dp.mol_n_per_g, rots * dp.mol_p_per_g],
             held: [held, held.map(|x| 4.0 * x), held.map(|x| 2.3 * x)],
             cover: [0.0, 0.1, 0.1],
@@ -495,6 +515,26 @@ mod tests {
         let ([turf_poor, poor], [turf, rich]) = (gain(0.0), gain(10.0));
         assert_eq!(turf_poor, turf);
         assert!(poor < 0.6 * rich && poor < gain(0.05)[1], "{poor} {rich}");
+    }
+
+    #[test]
+    fn waste_under_a_mat_gives_up_iron_only_in_still_water() {
+        let food = AlgaeFood {
+            o2: 0.2,
+            no3: 0.01,
+            po4: 0.002,
+            rotting: [2e-3, 1e-4],
+            held: [[0.022, 1e-3]; 3],
+            cover: [0.0, 0.0, 0.5],
+            ..Default::default()
+        };
+        let grows = |dbl: f32, food: &AlgaeFood| {
+            eval_patch_algae_rates(85.0, 0.25, 1.0, food, 6.0, 0.0005, dbl, 25.5, false, false)
+                .growth_per_day[ALGAE_CYANO]
+        };
+        let with_iron = AlgaeFood { iron: 10.0, ..food };
+        assert!((grows(3e-4, &with_iron) / grows(3e-4, &food) - 1.0 / 0.58).abs() < 0.01);
+        assert!(grows(3e-3, &with_iron) / grows(3e-3, &food) < 1.3);
     }
 
     #[test]

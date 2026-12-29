@@ -1603,6 +1603,7 @@ impl EcologyState {
                 tan,
                 no3: din - tan,
                 po4,
+                o2: chem.conc[SP_O2 * n_bulk + bidx],
                 rotting: rotted.map(|mol| mol / (area * dt_days)),
                 iron: self.iron_in_water
                     + if is_sand {

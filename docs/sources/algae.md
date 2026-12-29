@@ -59,12 +59,13 @@ A little cyanobacteria fades in a balanced tank. Once the deep sand has neither 
 | It rusts on the way up | half in 3.2 minutes at pH 8 and 6.7 mg/L of oxygen, 60 times slower for each unit of pH less | [sea water][rust] |
 | Part that reaches the open water | 1% | flume: 3 to 7 µmol/m²/day, where this model gives some 500 off (Huettel et al. 1998) |
 | Iron that mats need (µmol per mol C) | 8 on ammonium, 38 when they fix all their nitrogen | *Trichodesmium* (Kustka et al. 2003), taken over |
+| Iron from the waste under a mat | 54 µmol per mol C (fish feed) of what rots there at night, where the still layer lets through less oxygen than the 3.3 mmol/m² an hour that a mat uses | mats without any oxygen at night (Brocke et al.); that waste then gives up iron and phosphate: [Wood et al. 2015][wood], in rivers |
 | Carbon they leak | 40% of photosynthesis | 1.4 mmol C/m² per hour by day and 3.5 by night, against 8.8 of oxygen made by day and 3.3 used by night ([Brocke et al. 2015, on carbon][brodoc]). It feeds the bacteria that use up oxygen and nitrate in the sand |
 | Eaten and broken up by small animals in the sand | 10% a day at a full stock, only from bare sand | chlorophyll fell to a quarter in two weeks (Fenchel 1998). Mats lose all oxygen at night, up to the surface (Brocke et al.), which keeps animals out |
 | Grazed by fishes | 16% of what they go over | **assumed**; too little to stop a bloom |
 | Slowed by living coralline | by up to 35.5%, turf too | *Ulva* grew 55% faster without it (Vermeij et al. 2011), taken over |
 
-The iron is worked out once a day as a steady flow (`reef-core/src/iron.rs`), not followed as a substance: the grains hold far more than the tank uses. Iron in food and waste is left out, as mats in the sea had that too. Growth measured on mats includes their creeping, so creeping is not added on top.
+The iron is worked out once a day as a steady flow (`reef-core/src/iron.rs`), not followed as a substance: the grains hold far more than the tank uses. Waste out in the open gives no iron, as mats in the sea had that too. Growth measured on mats includes their creeping, so creeping is not added on top.
 
 Trials (2026-12-29). In a 120 cm Berlin tank, mats that started on 5% of rock and sand fell to 2.8 and 3.4% in 8 days. In a tank with 12 cm of sand and a plenum, nitrate ran out around day 225 and the oxygen under the sand 30 days later. The iron leaving the sand rose from 12 to 200 µmol a day, and mats began to spread on the sand. With water and sand chemistry held still from there, they went from 4 to 13% of the sand in 72 days, and to 1% when the iron was left out. Not matched yet: mats on the rock stay near 2%, and topping up nitrate for a week does not shrink a full bloom faster.
 
@@ -144,7 +145,7 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 - Films, turf and cyanobacteria still have the flaw the crusts had: their photosynthesis is not linked to their growth.
 - Mature crust should keep calcifying. This would lower alkalinity noticeably: at 1.7 g/m²/day, 0.11 m² of crust uses about 1.9 mmol a day.
 - The needs of diatoms and the growth of turf rest on observation only; measured values would be welcome. The way iron takes from the sand to rocks is a single share of what leaves the sand.
-- Mats give iron and phosphate back to themselves from the waste under them at night ([Wood et al. 2015][wood], rivers). This is left out.
+- An overfed tank with hardly any current gets only a little more cyanobacteria in 40 days (2.7% against 2.0% with snails and a good current), because turf takes most of the ground. Hobbyists would expect more.
 - Not modelled: the plant slowing the water, seasons, trimming, coralline on snail shells.
 
 ## References
