@@ -962,8 +962,8 @@ const PATCH_MARGIN_M: f32 = 0.006;
 /// other.
 const BESIDE_M: f32 = 0.08;
 
-/// Shade. One crown shades another in full from this far above it (m), and a little if level with it; a wide one more
-/// than a small one, up to `MOST_WIDER` times. `CROWN_DEPTH` is the optical depth for that.
+/// Shade. One crown shades another in full from this far above it (m), and a little if level with it; a wider one more,
+/// up to `MOST_WIDER` times, and a smaller one only by the share of its area. `CROWN_DEPTH` is the optical depth for that.
 const SHADES_OVER_M: f32 = 0.02;
 const SHADES_LEVEL: f32 = 0.3;
 const MOST_WIDER: f32 = 1.5;
@@ -2275,8 +2275,7 @@ impl MatCoralState {
                 .map(|j| {
                     let (p, s) = crowns[j];
                     let aside = ((p[0] - q[0]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
-                    let above = ((p[1] - q[1]) / SHADES_OVER_M + SHADES_LEVEL).clamp(0.0, 1.0);
-                    above * (1.0 - aside / (r + s)).max(0.0) * (s / r).min(MOST_WIDER)
+                    crown_shade(r, s, aside, p[1] - q[1])
                 })
                 .sum();
             h.open = (-CROWN_DEPTH * over).exp();
@@ -2316,6 +2315,18 @@ impl MatCoralState {
             .unzip();
         self.cover_cm2 = Some(self.covers(baked));
     }
+}
+
+/// Shade on a crown of radius `r` by one of radius `s`, `aside` and `over` it (m); 1 in full.
+fn crown_shade(r: f32, s: f32, aside: f32, over: f32) -> f32 {
+    let above = (over / SHADES_OVER_M + SHADES_LEVEL).clamp(0.0, 1.0);
+    let wider = s / r;
+    let share = if wider < 1.0 {
+        wider * wider
+    } else {
+        wider.min(MOST_WIDER)
+    };
+    above * (1.0 - aside / (r + s)).max(0.0) * share
 }
 
 /// See [`MatCoralState::standing`].
@@ -2548,4 +2559,20 @@ fn settle(
     };
     h.divides_at = t.divides_at[0] + (t.divides_at[1] - t.divides_at[0]) * h.random();
     h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_crowns_shade_a_large_one_by_their_area() {
+        let (cap, polyp, higher) = (0.10, 0.005, 0.15);
+        // 200 polyps together cover half of the cap, half way to its edge
+        let shade = 200.0 * crown_shade(cap, polyp, 0.5 * cap, higher);
+        assert!((0.2..0.5).contains(&shade), "{shade}");
+        assert_eq!(crown_shade(cap, cap, 0.0, higher), 1.0);
+        assert_eq!(crown_shade(polyp, cap, 0.0, higher), MOST_WIDER);
+        assert_eq!(crown_shade(cap, polyp, 0.0, -higher), 0.0);
+    }
 }
