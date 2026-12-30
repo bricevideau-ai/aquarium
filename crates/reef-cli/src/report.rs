@@ -123,14 +123,17 @@ fn plants(w: &WorldTelemetry) {
             w.macroalga.p_pct,
         );
     }
-    if w.urchins.alive > 0 {
-        println!(
-            "  Collector urchins: {} | largest {:.1} mm | condition {:.2} | {:.2} g Sargassum eaten",
-            w.urchins.alive,
-            w.urchins.diameter_mm,
-            w.urchins.condition,
-            w.urchins.browsed_g,
-        );
+    for (u, species) in w.urchins.iter().zip(reef_core::UrchinSpecies::ALL) {
+        if u.alive > 0 {
+            println!(
+                "  {}s: {} | largest {:.1} mm | condition {:.2} | {:.2} g Sargassum eaten by all",
+                species.traits().name,
+                u.alive,
+                u.diameter_mm,
+                u.condition,
+                u.browsed_g,
+            );
+        }
     }
 }
 

@@ -75,9 +75,11 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     out.number("sargassum_n_pct", 2, w.macroalga.n_pct);
     out.number("sargassum_p_pct", 3, w.macroalga.p_pct);
     out.count("sargassum_plants", w.macroalga.plants);
-    out.count("urchins", w.urchins.alive);
-    out.number("urchin_diameter_mm", 1, w.urchins.diameter_mm);
-    out.number("urchin_condition", 3, w.urchins.condition);
+    for (u, name) in w.urchins.iter().zip(["urchin", "long_spined_urchin"]) {
+        out.count(&format!("{name}s"), u.alive);
+        out.number(&format!("{name}_diameter_mm"), 1, u.diameter_mm);
+        out.number(&format!("{name}_condition"), 3, u.condition);
+    }
     out.count("cucumbers", w.cucumbers.alive);
     out.number("cucumber_length_cm", 2, w.cucumbers.length_cm);
     out.number("cucumber_condition", 3, w.cucumbers.condition);
@@ -163,7 +165,11 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         out.number(&format!("{name}_cm"), 2, q.size_cm);
         out.number(&format!("{name}_condition"), 3, q.condition);
     }
-    for (q, name) in w.shrimps.iter().zip(["cleaner", "fire", "peppermint"]) {
+    for (q, name) in w
+        .shrimps
+        .iter()
+        .zip(["cleaner", "fire", "peppermint", "coral_banded"])
+    {
         out.count(&format!("{name}_shrimp_n"), q.alive);
         out.number(&format!("{name}_shrimp_length_mm"), 1, q.length_mm);
         out.number(&format!("{name}_shrimp_condition"), 2, q.condition);

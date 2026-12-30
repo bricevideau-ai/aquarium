@@ -10,6 +10,7 @@
 //! `COLUMBELLA`, `NASSARIUS` (grown snails), `NORI` (g/day for the snails), `SCRAPE` (the back
 //! glass, every so many days),
 //! `AMBOINENSIS`, `DEBELIUS`, `WURDEMANNI` (*Lysmata* shrimps), `FIREFISH`.
+use reef_core::urchin::UrchinSpecies;
 use reef_core::{
     coral::StonySpecies,
     current::speed_at,
@@ -55,7 +56,7 @@ fn main() {
         w.config.cleanup_crew.urchin_diameter_m = cm * 0.01;
     }
     if let Some(n) = env("URCHINS") {
-        w.set_urchins(n as usize);
+        w.set_urchins(UrchinSpecies::Tripneustes, n as usize);
     }
     if let Some(cm) = env("CUCUMBER_CM") {
         w.config.cleanup_crew.cucumber_length_m = cm * 0.01;
@@ -150,7 +151,7 @@ fn main() {
             c.plenum_o2_mg_l, c.sand_max_h2s_mg_l,
             t.cca.back_glass_cover_pct, c.ca_mg_l,
             m.plants, w.macroalga.settled, w.macroalga.died,
-            t.urchins.alive, t.urchins.diameter_mm, t.urchins.condition, t.urchins.browsed_g, w.urchins.starved,
+            t.urchins[0].alive, t.urchins[0].diameter_mm, t.urchins[0].condition, t.urchins[0].browsed_g, w.urchins.starved,
             t.cucumbers.alive, t.cucumbers.length_cm, t.cucumbers.fresh_g, t.cucumbers.condition,
             t.cucumbers.sand_kg, t.cucumbers.dissolved_g, w.cucumbers.starved,
             on_sand(&w, &w.ecology.detritus_g_m2),

@@ -7,8 +7,8 @@ use crate::proc_mesh::{
 };
 use crate::rigid::{own_time, transpose, Bone, M3};
 use crate::shrimp::{
-    jaw_joints, leg_joints, swimmeret, tail_joint, whip, BONES, JAW_BONES, LEGS, LEG_BONES, LINKS,
-    SWIMMERETS, SWIM_BONES, TAIL_BONES, WHIPS, WHIP_BONES,
+    Build, BONES, JAW_BONES, LEGS, LEG_BONES, LINKS, SWIMMERETS, SWIM_BONES, TAIL_BONES, WHIPS,
+    WHIP_BONES,
 };
 use crate::stepping::{basis, plant_leg, Foot, Footing, Gait, FOOT_HIGH};
 use std::f32::consts::{PI, TAU};
@@ -19,11 +19,7 @@ type V3 = [f32; 3];
 // that let limbs, whips and body stir all the time have periods that do not fit together, so that the motion never
 // repeats; their sizes are by eye.
 
-/// Height of the bases of the legs over the ground, in body lengths.
-const STAND: f32 = 0.145;
 const FEET: usize = 6;
-/// Pairs of legs before the walking ones.
-const FIRST_FOOT: usize = LEGS - FEET;
 /// The dance, estimated from films: a bit more than one sway a second.
 const SWAYS_PER_S: f32 = 1.15;
 const SWAY: f32 = 0.13;
@@ -57,7 +53,7 @@ mod follow {
     pub const TUCKED: f32 = 9.0;
 }
 
-/// Steps of the walking legs, by eye.
+/// Steps of the walking legs, by eye, for the short legs of *Lysmata* that stand `GAIT_STAND` high.
 const GAIT: Gait = Gait {
     step_s: 0.17,
     high: 0.055,
@@ -68,17 +64,12 @@ const GAIT: Gait = Gait {
     ahead_from: 0.25,
     reaches: 0.34,
 };
+const GAIT_STAND: f32 = 0.145;
 /// Every foot sets down beside its place by up to this.
 const VARIES: f32 = 0.012;
 
 /// How the antennae and antennules trail, by eye.
 mod whips {
-    /// Bend from link to link, outwards, up and ahead: antennae, outer and inner branch of the antennules.
-    pub const BOW: [[f32; 3]; 3] = [
-        [0.050, -0.012, -0.115],
-        [0.045, 0.010, -0.060],
-        [0.060, 0.020, -0.035],
-    ];
     /// How much more they bow when it swims.
     pub const SWEPT: f32 = 0.8;
     /// How much further each link of a dead one sinks.
@@ -122,6 +113,7 @@ fn turn_to(a: V3, b: V3) -> M3 {
 }
 
 pub struct Rig {
+    build: &'static Build,
     pub time: f32,
     known: bool,
     feet: [Foot; FEET],
@@ -143,8 +135,9 @@ pub struct Rig {
 
 impl Rig {
     /// `seed` keeps animals from moving in step.
-    pub fn new(seed: u32) -> Self {
+    pub fn new(build: &'static Build, seed: u32) -> Self {
         Self {
+            build,
             time: own_time(seed),
             known: false,
             feet: [Foot::default(); FEET],
@@ -223,7 +216,7 @@ impl Rig {
         let waddle = (1.0 - self.swim) * (pace / WALK).min(1.0) * 0.010 * (t * 9.0).sin();
         let shift = [
             SWAY * sway + waddle + 0.006 * (t * 0.31).sin(),
-            STAND + breath + bob - 0.012 * wide,
+            self.build.stand + breath + bob - 0.012 * wide,
             0.008 * (t * 0.27).sin(),
         ];
         // Rolled a little and tipped over by the folding tail
@@ -249,8 +242,8 @@ impl Rig {
             self.tuck_feet(&body, len, soft(follow::TUCKED));
         }
         for i in 0..FEET {
-            let k = i + FIRST_FOOT;
-            let seg = plant_leg(&body, leg_joints(k), self.feet[i].at, up, len);
+            let k = self.build.foot_leg(i);
+            let seg = plant_leg(&body, self.build.leg_joints(k), self.feet[i].at, up, len);
             out[LEG_BONES + 3 * k..LEG_BONES + 3 * k + 3].copy_from_slice(&seg);
         }
         self.busy_limbs(&mut out, wide, len);
@@ -259,8 +252,13 @@ impl Rig {
     }
 
     /// Bones of an empty shell or a dead animal lying on its side.
-    pub fn fallen(d: &Drive, seed: u32, ground: &dyn Fn(V3) -> f32) -> [[f32; 8]; BONES] {
-        let mut rig = Rig::new(seed);
+    pub fn fallen(
+        build: &'static Build,
+        d: &Drive,
+        seed: u32,
+        ground: &dyn Fn(V3) -> f32,
+    ) -> [[f32; 8]; BONES] {
+        let mut rig = Rig::new(build, seed);
         let len = d.length_m;
         rig.limp = true;
         rig.up = normalize(d.normal);
@@ -278,7 +276,7 @@ impl Rig {
         let mut out = [body; BONES];
         rig.bend_tail(&mut out, 0.0, false, 0.0, len);
         for i in 0..LEGS {
-            let joints = leg_joints(i);
+            let joints = build.leg_joints(i);
             // Each folded a bit differently
             let own = 1.7 * i as f32 + seed as f32;
             let fold = if i % 2 == 0 { 1.0 } else { -1.0 };
@@ -304,7 +302,7 @@ impl Rig {
         const TUCKED_BACK: f32 = 0.16;
         const TRAILS: f32 = 0.12;
         for i in 0..FEET {
-            let tip = leg_joints(i + FIRST_FOOT)[3];
+            let tip = self.build.leg_joints(self.build.foot_leg(i))[3];
             let kick = 0.012 * (self.time * 5.0 + 1.3 * i as f32).sin();
             let place = body.at([0.5 * tip[0], TUCKED_Y + kick, tip[2] - TUCKED_BACK], len);
             // It must not lag behind a fast swimmer
@@ -323,7 +321,7 @@ impl Rig {
     fn walk(&mut self, d: &Drive, stand: M3, ground: &dyn Fn(V3) -> f32, dt: f32, fresh: bool) {
         let len = d.length_m;
         let homes = std::array::from_fn(|i| {
-            let rest = leg_joints(i + FIRST_FOOT)[3];
+            let rest = self.build.leg_joints(self.build.foot_leg(i))[3];
             // Every step lands a bit differently
             let vary = |k: f32| VARIES * ((self.time * 0.7 + 2.4 * i as f32) * k).sin();
             let rest = [rest[0] + vary(1.0), 0.0, rest[2] + vary(1.7)];
@@ -336,7 +334,18 @@ impl Rig {
             len,
         };
         let dt = (!d.swimming).then_some(dt);
-        GAIT.walk(&mut self.feet, homes, self.velocity, &on, dt, fresh);
+        // Longer legs take longer steps
+        let long = self.build.stand / GAIT_STAND;
+        let gait = Gait {
+            high: GAIT.high * long,
+            off_walking: GAIT.off_walking * long,
+            off: GAIT.off * long,
+            off_most: GAIT.off_most * long,
+            ahead: GAIT.ahead * long,
+            reaches: GAIT.reaches * long,
+            ..GAIT
+        };
+        gait.walk(&mut self.feet, homes, self.velocity, &on, dt, fresh);
     }
 
     /// The hump of the tail, and the swimmerets under it.
@@ -348,14 +357,14 @@ impl Rig {
         /// Share of the bend that goes when it swims.
         const STRETCHED: f32 = 0.55;
         // Held out straight in the water
-        let curl = 1.0 - STRETCHED * self.swim
+        let curl = self.build.hump - STRETCHED * self.build.hump * self.swim
             + 0.10 * (t * 0.33).sin()
             + if brooding { 0.08 } else { 0.0 };
         for k in 1..=TAIL_BONES {
             // The tail lags behind the sway
             let swing = -0.045 * wide * (self.sway_phase - 0.35 * k as f32).sin();
             let r = mat_mul(rot_y(swing), rot_x(lerp(BEND[k - 1] * curl, FOLDED, fold)));
-            out[k] = out[k - 1].bent(r, tail_joint(k), len);
+            out[k] = out[k - 1].bent(r, self.build.tail_joint(k), len);
         }
         // They beat in a wave from the back forwards, to fan the eggs or now and then
         let pace = (length(self.velocity) / len / WALK).min(1.0);
@@ -367,7 +376,7 @@ impl Rig {
             // Folded back at rest
             let rest = lerp(0.55 - 0.18 * fan, 0.12, self.swim);
             let r = rot_x(rest + fan * lerp(BEAT[0], BEAT[1], self.swim) * beat);
-            out[SWIM_BONES + i] = out[k + 1].bent(r, swimmeret(i).0, len);
+            out[SWIM_BONES + i] = out[k + 1].bent(r, self.build.swimmeret(i).0, len);
         }
     }
 
@@ -382,9 +391,25 @@ impl Rig {
                 out[first + k] = bone;
             }
         };
-        for i in 0..FIRST_FOOT {
+        let feet = self.build.feet;
+        for i in (0..LEGS).filter(|i| !feet.contains(&(i / 2))) {
             let side = if i % 2 == 0 { 1.0 } else { -1.0 };
             let own = t + 1.9 * i as f32;
+            if self.build.arms == Some(i / 2) {
+                // Held out, slowly swung in and out and lifted, each on its own (by eye)
+                let slow = (own * 0.43).sin() + 0.4 * (own * 1.13).sin();
+                let lift = (own * 0.31 + 0.7).sin();
+                let turns = [
+                    mat_mul(rot_y(side * 0.09 * slow), rot_x(-0.08 * lift)),
+                    mat_mul(
+                        rot_y(-side * 0.10 * (own * 0.37 + 0.5).sin()),
+                        rot_x(0.07 * slow),
+                    ),
+                    rot_y(-side * 0.12 * (own * 0.53 + 1.1).sin()),
+                ];
+                chain(LEG_BONES + 3 * i, &self.build.leg_joints(i), &turns);
+                continue;
+            }
             // Turns and bends of the three joints, by eye. Bouts of feeling about, the two sides out of step
             let busy = 0.25 + 0.75 * smoothstep(-0.2, 0.6, (own * 0.47).sin());
             let pick = busy * (own * 3.1).sin();
@@ -395,7 +420,7 @@ impl Rig {
                 rot_x(0.30 * far * (own * 3.1 + 0.8).sin() * busy),
                 rot_x(0.45 * (own * 3.1 + 1.6).sin() * busy),
             ];
-            chain(LEG_BONES + 3 * i, &leg_joints(i), &turns);
+            chain(LEG_BONES + 3 * i, &self.build.leg_joints(i), &turns);
         }
         for i in 0..2 {
             let own = t * 1.1 + 2.3 * i as f32;
@@ -409,7 +434,7 @@ impl Rig {
                 ),
                 rot_x(0.16 * (own * 1.7 + 0.7).sin()),
             ];
-            chain(JAW_BONES + 2 * i, &jaw_joints(i == 0), &turns);
+            chain(JAW_BONES + 2 * i, &self.build.jaw_joints(i == 0), &turns);
         }
     }
 
@@ -426,7 +451,7 @@ impl Rig {
         let body = out[0];
         use whips::*;
         for i in 0..WHIPS {
-            let (base, long, dir) = whip(i);
+            let (base, long, dir) = self.build.whip(i);
             let side = if i % 2 == 0 { 1.0 } else { -1.0 };
             let link = long * len / LINKS as f32;
             let own = t + 2.7 * i as f32;
@@ -437,7 +462,7 @@ impl Rig {
             let aim = mat_mul(rot_y(look + lash), rot_x(nod));
             let mut way = mat_vec(aim, dir);
             // And bow outwards and back under the drag of the water
-            let [aside, up, ahead] = BOW[i / 2];
+            let [aside, up, ahead] = self.build.bow[i / 2];
             let bow = [aside * side, up, ahead];
             let old = self.whips[i];
             // Swept back by the swim
@@ -498,6 +523,7 @@ impl Rig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shrimp::{LYSMATA, STENOPUS};
 
     fn moved(b: &[f32; 8], x: V3, len: f32) -> V3 {
         let (q, w) = ([b[0], b[1], b[2]], b[3]);
@@ -522,15 +548,20 @@ mod tests {
     /// Legs and whips hold together at their joints, wherever the animal walks.
     #[test]
     fn joints_stay_joined_while_it_walks() {
+        stays_joined(&LYSMATA);
+        stays_joined(&STENOPUS);
+    }
+
+    fn stays_joined(build: &'static Build) {
         let ground = |p: V3| p[1] - 0.002 * (p[0] * 300.0).sin() * (p[2] * 250.0).cos();
-        let mut rig = Rig::new(3);
+        let mut rig = Rig::new(build, 3);
         let (len, dt) = (0.045, 1.0 / 60.0);
         for f in 0..900 {
             let x = 0.35 * len * dt * f.min(600) as f32;
             let bones = rig.advance(&drive(x, f > 600), &ground, dt);
             assert!(bones.iter().flatten().all(|v| v.is_finite()));
             for i in 0..LEGS {
-                let j = leg_joints(i);
+                let j = build.leg_joints(i);
                 let b = LEG_BONES + 3 * i;
                 for (k, before) in [(0, 0), (1, b), (2, b + 1)] {
                     let gap = sub(
@@ -544,13 +575,14 @@ mod tests {
                 }
             }
             for i in 0..FEET {
-                let tip = leg_joints(i + FIRST_FOOT)[3];
-                let at = moved(&bones[LEG_BONES + 3 * (i + FIRST_FOOT) + 2], tip, len);
+                let leg = build.foot_leg(i);
+                let tip = build.leg_joints(leg)[3];
+                let at = moved(&bones[LEG_BONES + 3 * leg + 2], tip, len);
                 assert!(length(sub(at, rig.feet[i].at)) < 0.05 * len);
                 assert!(ground(at) > -0.02 * len);
             }
             for i in 0..WHIPS {
-                let (at, long, dir) = whip(i);
+                let (at, long, dir) = build.whip(i);
                 for k in 1..LINKS {
                     let j = add(at, scale3(dir, long * k as f32 / LINKS as f32));
                     let b = WHIP_BONES + LINKS * i + k;
@@ -566,7 +598,7 @@ mod tests {
     fn feet_find_the_sides_of_a_knob() {
         let len = 0.045;
         let knob = |p: V3| length([p[0], p[1] + 0.012, p[2]]) - 0.012;
-        let mut rig = Rig::new(5);
+        let mut rig = Rig::new(&LYSMATA, 5);
         for _ in 0..120 {
             rig.advance(&drive(0.0, false), &knob, 1.0 / 60.0);
         }
@@ -583,7 +615,7 @@ mod tests {
     /// Feet do not slide: a standing foot keeps its place, walking or dancing.
     #[test]
     fn feet_stay_planted_and_the_dancer_sways() {
-        let mut rig = Rig::new(1);
+        let mut rig = Rig::new(&LYSMATA, 1);
         let (len, dt) = (0.045, 1.0 / 60.0);
         let mut steps = 0;
         for f in 0..600 {

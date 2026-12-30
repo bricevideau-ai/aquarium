@@ -1730,6 +1730,39 @@ impl MatCoralState {
         }
     }
 
+    /// How much there is to eat of `species` on each patch: 1 where a head of ordinary size stands.
+    pub(crate) fn stands_of(&self, species: &[MatSpecies], n_patches: usize) -> Vec<f32> {
+        let mut on = vec![0.0_f32; n_patches];
+        for h in self.heads.iter().filter(|h| species.contains(&h.species)) {
+            on[h.patch] = (on[h.patch] + h.polyps / h.traits().sized_at).min(1.0);
+        }
+        on
+    }
+
+    /// An animal at `at` eats of the heads of `species` within `reach`, up to `most` mol of carbon. Returns what
+    /// it got; what is left of a head bitten down to a stump dies at the next step.
+    pub(crate) fn bite(
+        &mut self,
+        species: &[MatSpecies],
+        at: [f32; 3],
+        reach: f32,
+        most: f64,
+    ) -> Cnp {
+        let mut got = Cnp::default();
+        for h in &mut self.heads {
+            if !species.contains(&h.species) || dist(h.anchor, at) > reach {
+                continue;
+            }
+            let part = ((most - got.c) / h.tissue.c.max(1e-12)).clamp(0.0, 1.0);
+            let bite = h.tissue.scaled(part);
+            h.tissue.add(bite.scaled(-1.0));
+            h.polyps *= 1.0 - part as f32;
+            got.add(bite);
+        }
+        self.gained.add(got.scaled(-1.0));
+        got
+    }
+
     /// Carbon, nitrogen and phosphorus in all living tissue (`mol`).
     pub fn total(&self) -> Cnp {
         let mut t = Cnp::default();

@@ -3,6 +3,8 @@
 use crate::ecology::SnailSpecies;
 use crate::fish::FishSpecies;
 pub use crate::pumps::{PumpConfig, PumpSchedule};
+use crate::shrimp::ShrimpSpecies;
+use crate::urchin::UrchinSpecies;
 use reef_kernels::PatchMaterial;
 use reef_procgen::{AquascapeConfig, JaubertBedConfig, TankDimensions};
 use serde::{Deserialize, Serialize};
@@ -380,6 +382,9 @@ pub struct CleanupCrewConfig {
     /// Collector urchins (*Tripneustes gratilla*), and the test diameter (m) they are put in with.
     #[serde(default)]
     pub urchin_count: usize,
+    /// Long-spined urchins (*Diadema setosum*).
+    #[serde(default)]
+    pub diadema_count: usize,
     #[serde(default = "young_urchin_m")]
     pub urchin_diameter_m: f32,
     /// Black sea cucumbers (*Holothuria atra*), and the length (m) they are put in with.
@@ -387,21 +392,21 @@ pub struct CleanupCrewConfig {
     pub cucumber_count: usize,
     #[serde(default = "small_cucumber_m")]
     pub cucumber_length_m: f32,
-    /// *Lysmata* shrimps, in the order of [`crate::shrimp::ShrimpSpecies::ALL`].
-    #[serde(default)]
-    pub shrimps: [usize; 3],
+    /// Shrimps, in the order of [`crate::shrimp::ShrimpSpecies::ALL`].
+    #[serde(default, deserialize_with = "some_species")]
+    pub shrimps: [usize; ShrimpSpecies::ALL.len()],
     /// Animals that stay where they settle, in the order of [`crate::settled::SettledSpecies::ALL`].
     #[serde(default)]
     pub settled: [usize; 3],
     /// Fishes, in the order of [`crate::fish::FishSpecies::ALL`].
-    #[serde(default, deserialize_with = "some_fishes")]
+    #[serde(default, deserialize_with = "some_species")]
     pub fishes: [usize; FishSpecies::ALL.len()],
 }
 
 /// A config from before some species existed lists fewer.
-fn some_fishes<'de, D: serde::Deserializer<'de>>(
+fn some_species<'de, D: serde::Deserializer<'de>, const N: usize>(
     d: D,
-) -> Result<[usize; FishSpecies::ALL.len()], D::Error> {
+) -> Result<[usize; N], D::Error> {
     let given = Vec::<usize>::deserialize(d)?;
     Ok(std::array::from_fn(|k| given.get(k).copied().unwrap_or(0)))
 }
@@ -421,6 +426,23 @@ impl CleanupCrewConfig {
             SnailSpecies::BrittleStar => self.brittle_star_count,
             SnailSpecies::Astraea => self.astraea_count,
             SnailSpecies::Turbo => self.turbo_count,
+        }
+    }
+
+    /// Size (m) that urchins of a species are put in with.
+    pub fn young_urchin_m(&self, species: UrchinSpecies) -> f32 {
+        /// A young long-spined urchin as sold (assumed).
+        const YOUNG_DIADEMA_M: f32 = 0.03;
+        match species {
+            UrchinSpecies::Tripneustes => self.urchin_diameter_m,
+            UrchinSpecies::Diadema => YOUNG_DIADEMA_M,
+        }
+    }
+
+    pub fn urchins_mut(&mut self, species: UrchinSpecies) -> &mut usize {
+        match species {
+            UrchinSpecies::Tripneustes => &mut self.urchin_count,
+            UrchinSpecies::Diadema => &mut self.diadema_count,
         }
     }
 
@@ -464,10 +486,11 @@ impl Default for CleanupCrewConfig {
             astraea_count: 0,
             turbo_count: 0,
             urchin_count: 0,
+            diadema_count: 0,
             urchin_diameter_m: young_urchin_m(),
             cucumber_count: 0,
             cucumber_length_m: small_cucumber_m(),
-            shrimps: [0; 3],
+            shrimps: [0; ShrimpSpecies::ALL.len()],
             settled: [0; 3],
             fishes: [0; FishSpecies::ALL.len()],
         }

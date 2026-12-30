@@ -1,13 +1,16 @@
-//! Collector urchins for the viewer, and the bare trails they leave on the back glass.
+//! Urchins for the viewer, and the bare trails they leave on the back glass.
+
+use std::collections::HashMap;
 
 use godot::classes::image::Format;
 use godot::classes::{ArrayMesh, Image, MultiMesh};
 use godot::prelude::*;
-use reef_core::ReefWorld;
+use reef_core::{ReefWorld, UrchinSpecies};
 use reef_kernels::sdf_math::hash_u32;
+use reef_procgen::diadema::{Spines, Stand};
 use reef_procgen::proc_mesh::smoothstep;
 
-use crate::paint::{cross3, normalize3, to_byte, unit_8};
+use crate::paint::{cross3, normalize3, own_number, to_byte, unit_8, LONGEST_FRAME_S};
 
 /// Pixel of the trail image (m), and how long the glass takes to grow over again (days).
 const PIXEL_M: f32 = 0.002;
@@ -17,6 +20,98 @@ pub fn mesh() -> Gd<ArrayMesh> {
     let mut mesh = ArrayMesh::new_gd();
     crate::procvis::add_proc_surface(&mut mesh, &reef_procgen::urchin::urchin_mesh(1));
     mesh
+}
+
+pub fn diadema_mesh() -> Gd<ArrayMesh> {
+    let mut mesh = ArrayMesh::new_gd();
+    crate::procvis::add_proc_surface(&mut mesh, &reef_procgen::diadema::diadema_mesh());
+    mesh
+}
+
+/// One turned to `up` that heads for `heading`, with its spines, as `diadema.gdshader` takes it.
+fn told(
+    spines: &mut Spines,
+    pos: [f32; 3],
+    [up, heading]: [[f32; 3]; 2],
+    diameter_m: f32,
+    room: &dyn Fn([f32; 3]) -> f32,
+    dt: f32,
+) -> VarDictionary {
+    /// Its spines and feet hold the test this far off the ground, relative to its diameter.
+    const LIFT: f32 = 0.10;
+    let up = normalize3(up);
+    let right = normalize3(cross3(up, heading));
+    let turn = [right, up, cross3(right, up)];
+    let at = Stand {
+        pos: std::array::from_fn(|k| pos[k] + LIFT * diameter_m * up[k]),
+        turn,
+        diameter_m,
+    };
+    let ways = spines.advance(&at, room, dt.clamp(0.0, LONGEST_FRAME_S));
+    let ways: PackedVector4Array = (ways.iter())
+        .map(|w| Vector4::new(w[0], w[1], w[2], w[3]))
+        .collect();
+    let axis = |a: [f32; 3]| Vector3::new(a[0], a[1], a[2]) * diameter_m;
+    let basis = Basis::from_cols(axis(turn[0]), axis(turn[1]), axis(turn[2]));
+    let mut d = VarDictionary::new();
+    let origin = Vector3::new(at.pos[0], at.pos[1], at.pos[2]);
+    d.set("transform", Transform3D::new(basis, origin));
+    d.set("spines", &ways);
+    d
+}
+
+/// The spines of the long-spined urchins.
+#[derive(Default)]
+pub struct Pincushions {
+    spines: HashMap<u32, Spines>,
+}
+
+impl Pincushions {
+    /// Move on by `dt` seconds. A dictionary for each long-spined urchin: `transform`, `spines`, `seed`, `banded`
+    /// and `feet`.
+    pub fn poses(&mut self, world: Option<&ReefWorld>, dt: f32) -> VarArray {
+        /// Banded spines turn black over this range of size (m; by eye), and some keep more of it than others.
+        const BANDED_M: [f32; 2] = [0.022, 0.055];
+        let mut out = VarArray::new();
+        let Some(w) = world else {
+            return out;
+        };
+        let room = |p| crate::snaildrape::ground(w, p);
+        let all = || (w.urchins.urchins.iter()).filter(|u| u.species == UrchinSpecies::Diadema);
+        self.spines.retain(|id, _| all().any(|u| u.id == *id));
+        for u in all() {
+            let spines = self.spines.entry(u.id);
+            let spines = spines.or_insert_with(|| Spines::new(u.id));
+            let turned = [u.normal, u.heading];
+            let mut d = told(spines, u.pos, turned, u.diameter_m, &room, dt);
+            let own = own_number(u.id);
+            let young = 1.0 - smoothstep(BANDED_M[0], BANDED_M[1], u.diameter_m);
+            d.set("seed", own);
+            d.set("banded", young * own);
+            d.set("feet", 1.0_f32);
+            out.push(&d.to_variant());
+        }
+        out
+    }
+}
+
+/// One long-spined urchin on a floor at height 0, for the gallery.
+#[derive(GodotClass)]
+#[class(init, base = RefCounted)]
+pub struct DiademaPuppet {
+    #[init(val = Spines::new(5))]
+    spines: Spines,
+}
+
+#[godot_api]
+impl DiademaPuppet {
+    /// Move on by `dt` seconds: see `Pincushions::poses`.
+    #[func]
+    fn pose(&mut self, pos: Vector3, diameter: f32, dt: f32) -> VarDictionary {
+        let turned = [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let pos = [pos.x, pos.y, pos.z];
+        told(&mut self.spines, pos, turned, diameter, &|p| p[1], dt)
+    }
 }
 
 pub fn place(world: Option<&ReefWorld>, mm: &mut Gd<MultiMesh>) {
@@ -38,7 +133,10 @@ pub fn place(world: Option<&ReefWorld>, mm: &mut Gd<MultiMesh>) {
     const FEET: [f32; 2] = [1.5, 0.5];
     /// Scramble the number of the animal (constants of MurmurHash2 and SHA-256).
     const SCRAMBLE: [u32; 2] = [0x5bd1_e995, 0x3c6e_f372];
-    let urchins = &world.urchins.urchins;
+    let urchins = world.urchins.urchins.iter();
+    let urchins: Vec<_> = urchins
+        .filter(|u| u.species == UrchinSpecies::Tripneustes)
+        .collect();
     if mm.get_instance_count() != urchins.len() as i32 {
         mm.set_instance_count(urchins.len() as i32);
     }

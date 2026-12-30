@@ -1,6 +1,9 @@
-//! Collector urchins (*Tripneustes gratilla*): slow, round grazers of rock, glass and sand that
-//! browse the Sargassum and scrape everything else, crustose corallines included, down to the
-//! bare surface along their path.
+//! Collector urchins (*Tripneustes gratilla*) and long-spined urchins (*Diadema setosum*): round grazers of rock,
+//! glass and sand that browse the Sargassum and scrape everything else, crustose corallines included, down to
+//! the bare surface along their path.
+//!
+//! *D. setosum* spends the day in the darkest hole it can find near by, grazes at night and is back by dawn. It
+//! also eats *Xenia*, as in the real tank that this model is compared with.
 //!
 //! An urchin has soft tissue of fixed composition, a gut and a calcite skeleton. What it eats
 //! passes through the gut; it absorbs what it needs to live and grow, breathes out carbon,
@@ -11,7 +14,12 @@
 //! Sources: growth to ~56 mm in 147 days in culture (Dworjanyn & Byrne 2018) and 60 mm in 5-10
 //! months elsewhere, 1.3 m walked per day (Nojima & Mukai 1985), both as reviewed by Toha et al.
 //! 2017; Sargassum among its preferred foods (Seymour et al. 2013); size-dependent feeding (Westbrook
-//! et al. 2015). Constants marked "assumed" have no measurement of this species behind them.
+//! et al. 2015). For *D. setosum*: growth from young ones in culture, mass from 722 wild ones, and the
+//! way it walks in a night from tagged *D. africanum*, see `docs/sources/urchin-and-cucumber.md`. Constants marked
+//! "assumed" have no measurement of these species behind them; those that no species is named with hold for both.
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 
 use reef_kernels::chem::{SP_CA, SP_DIC, SP_MG, SP_TA};
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
@@ -29,18 +37,82 @@ use crate::ecology::{
 };
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
+use crate::mat_coral::{MatCoralState, MatSpecies};
 use crate::matter::{nh3_wasting, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
 use crate::random::{roll, unit_16};
 use crate::rockwork::Moves;
 use crate::vec3::{cross, dist, normalize, tangent};
 
-/// Largest test diameter (m; Toha et al. 2017) and growth of a small, well-fed urchin (m/day), which
-/// together take it from 5 to 57 mm in 147 days (56 measured, Dworjanyn & Byrne 2018).
-const MAX_DIAMETER_M: f32 = 0.16;
-const GROWTH_M_PER_DAY: f32 = 0.45e-3;
-/// Fresh mass (`g`) = `MASS_A * D^MASS_B`, D in mm (assumed; 25-89 g adults are reported).
-const MASS_A: f32 = 0.00075;
-const MASS_B: f32 = 2.8;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UrchinSpecies {
+    /// Collector urchin, *Tripneustes gratilla*.
+    #[default]
+    Tripneustes,
+    /// Long-spined urchin, *Diadema setosum*.
+    Diadema,
+}
+
+/// Everything that tells one species from the other.
+#[derive(Clone, Copy, Debug)]
+pub struct UrchinTraits {
+    pub name: &'static str,
+    /// Largest test diameter (m) and growth of a small, well-fed one (m/day).
+    pub max_m: f32,
+    pub growth_m_day: f32,
+    /// Fresh mass (`g`) = `mass.0 * D^mass.1`, D in mm.
+    pub mass: (f32, f32),
+    /// Distance walked per day (m) by a 6 cm one; goes with the square root of size. Then how active it is by night
+    /// and by day, against the mean.
+    pub walk_m_day: f32,
+    pub night: f32,
+    pub day: f32,
+    /// Glide speed while walking in real time (m/s), same size.
+    pub glide_m_s: f32,
+    /// It goes back to a hole for the day.
+    pub homes: bool,
+    /// Soft corals that it eats.
+    pub eats: &'static [MatSpecies],
+}
+
+impl UrchinSpecies {
+    pub const ALL: [Self; 2] = [Self::Tripneustes, Self::Diadema];
+
+    pub fn traits(self) -> &'static UrchinTraits {
+        match self {
+            Self::Tripneustes => &UrchinTraits {
+                name: "Collector urchin",
+                // Largest: Toha et al. 2017. Together they take it from 5 to 57 mm in 147 days (56 measured,
+                // Dworjanyn & Byrne 2018)
+                max_m: 0.16,
+                growth_m_day: 0.45e-3,
+                // Assumed; 25-89 g adults are reported
+                mass: (0.00075, 2.8),
+                walk_m_day: 1.3,
+                night: 1.5,
+                day: 0.5,
+                glide_m_s: 0.0006,
+                homes: false,
+                eats: &[],
+            },
+            Self::Diadema => &UrchinTraits {
+                name: "Long-spined urchin",
+                // Largest of a wild population; 0.5 to 9.5 mm in the first three months of culture
+                max_m: 0.089,
+                growth_m_day: 0.105e-3,
+                // Between the two places measured: 72 g at 50 mm
+                mass: (0.00165, 2.73),
+                // 3.7 m a night, at up to 33 cm an hour on average (*D. africanum*)
+                walk_m_day: 3.7,
+                night: 2.0,
+                day: 0.0,
+                glide_m_s: 0.33 / 3600.0,
+                homes: true,
+                eats: &[MatSpecies::Xenia],
+            },
+        }
+    }
+}
+
 /// Soft-tissue carbon (`mol/g` fresh), and its molar C:N and C:P (assumed, usual for echinoids).
 const SOFT_C: f32 = 0.030 / molar_mass::C;
 const MAKEUP: Makeup = Makeup {
@@ -76,13 +148,16 @@ const GROWS_FROM: f32 = 0.85;
 const GROWS_RANGE: f32 = 0.15;
 const STORES: f64 = 1.05;
 
-/// Distance walked per day (m) by a 6 cm urchin; goes with the square root of size. It is most
-/// active at night.
-const WALK_M_PER_DAY: f32 = 1.3;
-const NIGHT: f32 = 1.5;
-const DAY: f32 = 0.5;
-/// Glide speed while walking in real time (m/s), same size.
-const GLIDE_M_S: f32 = 0.0006;
+/// Light, relative to midday, from which on one with a hole goes back to it, and how much faster than at night
+/// (assumed).
+const GOES_HOME_AT: f32 = 0.05;
+const HURRIES: f32 = 2.0;
+/// It looks for a hole this far around (m), and takes one this much further off (m) if it gets only so much less
+/// light (PAR; assumed).
+const HOLE_WITHIN_M: f32 = 0.6;
+const HOLE_M_PER_PAR: f32 = 0.01;
+/// Its mouth reaches a soft coral that stands this far outside its test (m; assumed).
+const CORAL_REACH_M: f32 = 0.012;
 /// Size that both speeds hold for (m).
 const TYPICAL_DIAMETER_M: f32 = 0.06;
 /// How much less a full urchin walks (assumed).
@@ -131,6 +206,8 @@ mod smell {
     pub const DIATOMS: f32 = 0.5;
     pub const CYANO: f32 = 0.05;
     pub const CRUST: f32 = 0.35;
+    /// A soft coral that it eats, for those of its kind that do.
+    pub const CORAL: f32 = 0.5;
     /// How many patches far it is spread.
     pub const PATCHES: usize = 40;
 }
@@ -164,6 +241,9 @@ mod room {
     /// Its size is rounded up to one in so many parts of a metre.
     pub const CLASSES_PER_M: f32 = 500.0;
 }
+
+/// Length of the way over patches in micrometres, so that it can be ordered.
+const UM_PER_M: f32 = 1e6;
 
 /// A new urchin: at least this large (m), at most this share of the largest, on ground at least this
 /// level (y of the normal) and this far from a plant (m).
@@ -206,6 +286,12 @@ pub struct Urchin {
     pub gut: Cnp,
     /// Calcite in test and spines (`mol`).
     pub skeleton_mol: f64,
+    /// Kept apart in a save ([`UrchinState::kinds`]).
+    #[serde(skip)]
+    pub species: UrchinSpecies,
+    /// The hole it goes back to for the day.
+    #[serde(skip)]
+    pub home: Option<usize>,
     walk_left_m: f32,
     scraped_to: [f32; 3],
     rng: u32,
@@ -213,12 +299,12 @@ pub struct Urchin {
 
 impl Urchin {
     pub fn fresh_g(&self) -> f32 {
-        fresh_mass_g(self.diameter_m)
+        fresh_mass_g(self.species, self.diameter_m)
     }
 
     /// Soft tissue relative to a healthy urchin of this size.
     pub fn condition(&self) -> f32 {
-        self.soft.c as f32 / soft_c_mol(self.diameter_m)
+        self.soft.c as f32 / soft_c_mol(self.species, self.diameter_m)
     }
 
     fn intake_g_day(&self) -> f32 {
@@ -245,12 +331,13 @@ impl Urchin {
     }
 }
 
-fn fresh_mass_g(diameter_m: f32) -> f32 {
-    MASS_A * (diameter_m * 1000.0).powf(MASS_B)
+fn fresh_mass_g(species: UrchinSpecies, diameter_m: f32) -> f32 {
+    let (a, b) = species.traits().mass;
+    a * (diameter_m * 1000.0).powf(b)
 }
 
-fn soft_c_mol(diameter_m: f32) -> f32 {
-    fresh_mass_g(diameter_m) * SOFT_C
+fn soft_c_mol(species: UrchinSpecies, diameter_m: f32) -> f32 {
+    fresh_mass_g(species, diameter_m) * SOFT_C
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -285,13 +372,17 @@ pub struct UrchinState {
     corner: Vec<bool>,
     #[serde(skip)]
     walkable_for_m: f32,
+    /// For each species; empty for those that are not there.
     #[serde(skip)]
-    scent: Vec<f32>,
+    scents: [Vec<f32>; UrchinSpecies::ALL.len()],
     /// Balls it has to walk around (centre, radius), and which version of them.
     #[serde(skip)]
     obstacles: Vec<([f32; 3], f32)>,
     #[serde(skip)]
     obstacles_rev: u32,
+    /// How far each patch is from the hole of an urchin, by its number (m).
+    #[serde(skip)]
+    ways: HashMap<u32, (usize, Vec<f32>)>,
 }
 
 /// The parts of the tank an urchin grazes on and gives back to.
@@ -303,9 +394,25 @@ pub struct Pasture<'a> {
     pub macroalga: &'a mut MacroalgaState,
     pub cca: &'a mut CcaState,
     pub ecology: &'a mut EcologyState,
+    pub mat_corals: &'a mut MatCoralState,
 }
 
 impl UrchinState {
+    /// Species and hole of each urchin, in their order, as kept in a save.
+    pub(crate) fn kinds(&self) -> Vec<(UrchinSpecies, Option<usize>)> {
+        self.urchins.iter().map(|u| (u.species, u.home)).collect()
+    }
+
+    pub(crate) fn set_kinds(&mut self, kinds: Vec<(UrchinSpecies, Option<usize>)>) {
+        for (u, (species, home)) in self.urchins.iter_mut().zip(kinds) {
+            (u.species, u.home) = (species, home);
+        }
+    }
+
+    pub fn count(&self, species: UrchinSpecies) -> usize {
+        self.urchins.iter().filter(|u| u.species == species).count()
+    }
+
     /// The rocks were moved, the urchins with them.
     pub(crate) fn rearranged(&mut self, moves: &Moves) {
         let p = &moves.new.patches;
@@ -318,22 +425,26 @@ impl UrchinState {
             (u.patch_idx, u.target_patch_idx, u.last_patch_idx) = (i, i, i);
             u.edge_progress = 0.0;
             u.scraped_to = u.pos;
+            u.home = None;
         }
         self.walkable.clear();
-        self.scent.clear();
+        self.scents = Default::default();
+        self.ways.clear();
     }
 
-    /// Add young urchins of `diameter_m`, or take the largest out, until there are `count`.
+    /// Add young urchins of a species, `diameter_m` across, or take the largest out, until there are `count`.
     pub fn set_count(
         &mut self,
+        species: UrchinSpecies,
         count: usize,
         diameter_m: f32,
         baked: &BakedAquascape,
         macroalga: &MacroalgaState,
         seed: u64,
     ) {
-        while self.urchins.len() > count {
+        while self.count(species) > count {
             let i = (0..self.urchins.len())
+                .filter(|&i| self.urchins[i].species == species)
                 .max_by(|&a, &b| {
                     self.urchins[a]
                         .diameter_m
@@ -344,10 +455,10 @@ impl UrchinState {
             self.exported.add(u.soft);
             self.exported.add(u.gut);
         }
-        if self.urchins.len() >= count {
+        if self.count(species) >= count {
             return;
         }
-        let diameter_m = diameter_m.clamp(LEAST_DIAMETER_M, MOST_OF_MAX * MAX_DIAMETER_M);
+        let diameter_m = diameter_m.clamp(LEAST_DIAMETER_M, MOST_OF_MAX * species.traits().max_m);
         self.refresh_walkable(baked, diameter_m);
         let p = &baked.patches;
         let at = |i: usize| [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
@@ -363,12 +474,12 @@ impl UrchinState {
                         .all(|m| dist(m.anchor, at(i)) > FROM_PLANT_M)
             })
             .collect();
-        while self.urchins.len() < count && !sites.is_empty() {
+        while self.count(species) < count && !sites.is_empty() {
             self.next_id += 1;
             let rng = hash_u32(seed as u32 ^ self.next_id.wrapping_mul(0x2c1b_3c6d));
             let i = sites[rng as usize % sites.len()];
             let normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
-            let soft = MAKEUP.tissue(soft_c_mol(diameter_m) as f64);
+            let soft = MAKEUP.tissue(soft_c_mol(species, diameter_m) as f64);
             self.imported.add(soft);
             self.urchins.push(Urchin {
                 id: self.next_id,
@@ -382,7 +493,9 @@ impl UrchinState {
                 diameter_m,
                 soft,
                 gut: Cnp::default(),
-                skeleton_mol: (fresh_mass_g(diameter_m) * SKELETON / CALCITE_G_MOL) as f64,
+                skeleton_mol: (fresh_mass_g(species, diameter_m) * SKELETON / CALCITE_G_MOL) as f64,
+                species,
+                home: None,
                 walk_left_m: 0.0,
                 scraped_to: at(i),
                 rng,
@@ -400,11 +513,13 @@ impl UrchinState {
         t
     }
 
-    pub fn telemetry(&self) -> UrchinTelemetry {
+    /// State of one species; the Sargassum eaten is that of all.
+    pub fn telemetry(&self, species: UrchinSpecies) -> UrchinTelemetry {
+        let of_kind = || self.urchins.iter().filter(|u| u.species == species);
         UrchinTelemetry {
-            alive: self.urchins.len(),
-            diameter_mm: self.urchins.iter().fold(0.0, |m, u| u.diameter_m.max(m)) * 1000.0,
-            condition: self.urchins.iter().fold(9.0, |m, u| u.condition().min(m)),
+            alive: of_kind().count(),
+            diameter_mm: of_kind().fold(0.0, |m, u| u.diameter_m.max(m)) * 1000.0,
+            condition: of_kind().fold(9.0, |m, u| u.condition().min(m)),
             browsed_g: self.browsed_g as f32,
         }
     }
@@ -436,6 +551,12 @@ impl UrchinState {
                 .filter(|&j| j != k)
                 .map(|j| urchins[j].pos)
                 .collect();
+            if urchins[k].species.traits().homes
+                && urchins[k].home.is_none_or(|h| !self.walkable[h])
+            {
+                let holes: Vec<usize> = urchins.iter().filter_map(|u| u.home).collect();
+                urchins[k].home = self.find_hole(&urchins[k], &holes, tank.baked, tank.light);
+            }
             let u = &mut urchins[k];
             self.forage(u, &others, tank, day, light_mult, dt_s);
             self.metabolize(u, tank, dt_s, flux);
@@ -467,16 +588,22 @@ impl UrchinState {
         dt_s: f32,
     ) {
         let days = dt_s / SECONDS_PER_DAY;
-        let activity = NIGHT + (DAY - NIGHT) * light_mult.clamp(0.0, 1.0);
+        let traits = u.species.traits();
+        let going_home = goes_home(u, light_mult);
+        let activity = traits.night + (traits.day - traits.night) * light_mult.clamp(0.0, 1.0);
         // A full urchin sits still for most of the time
-        let restless = 1.0 - RESTS_WHEN_FULL * u.fullness();
+        let pace = if going_home {
+            HURRIES * traits.night
+        } else {
+            activity * (1.0 - RESTS_WHEN_FULL * u.fullness())
+        };
         // A hungry urchin fills its gut in a few hours
         let mut bite_g = HASTE * u.intake_g_day() * activity * days;
 
         // Short steps: the viewer walks it at frame rate, here it eats along that way
         let walk = dt_s >= VIEWER_STEP_S;
         if walk {
-            u.walk_left_m += WALK_M_PER_DAY * u.size_factor() * activity * restless * days;
+            u.walk_left_m += traits.walk_m_day * u.size_factor() * pace * days;
         }
         loop {
             // Fronds first: it holds on and stays while there is something left to eat
@@ -502,12 +629,17 @@ impl UrchinState {
                 self.scrape(u, moved, tank, day);
             }
             u.scraped_to = u.pos;
+            self.browse_corals(u, tank);
 
             if !walk || u.walk_left_m <= 0.0 {
                 break;
             }
             let (from, start) = (u.patch_idx, u.pos);
-            let next = self.pick_next(u, others, tank.baked);
+            let next = if going_home {
+                self.next_homewards(u, tank.baked)
+            } else {
+                self.pick_next(u, others, tank.baked)
+            };
             if next == from {
                 u.walk_left_m = 0.0;
                 break;
@@ -515,6 +647,81 @@ impl UrchinState {
             step_to(u, next, tank.baked);
             u.walk_left_m -= dist(start, u.pos).max(LEAST_STEP_M);
         }
+    }
+
+    /// Eat of the soft corals within reach, those that its kind eats, until it is full.
+    fn browse_corals(&mut self, u: &mut Urchin, tank: &mut Pasture) {
+        let eats = u.species.traits().eats;
+        let room = (1.0 - u.fullness()) * u.intake_g_day() * GUT_DAYS / G_PER_MOL_C;
+        if eats.is_empty() || room <= 0.0 {
+            return;
+        }
+        let reach = 0.5 * u.diameter_m + CORAL_REACH_M;
+        let got = tank.mat_corals.bite(eats, u.pos, reach, room as f64);
+        self.eaten.add(got);
+        u.gut.add(got);
+    }
+
+    /// The darkest hole near `u` that is not taken.
+    fn find_hole(
+        &self,
+        u: &Urchin,
+        taken: &[usize],
+        baked: &BakedAquascape,
+        light: &LightFieldCache,
+    ) -> Option<usize> {
+        let p = &baked.patches;
+        let at = |i: usize| [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+        let way = self.way_from(u.patch_idx, baked);
+        let mark = |i: usize| -HOLE_M_PER_PAR * light.peak_patch_par[i] - way[i];
+        (0..p.len())
+            .filter(|&i| self.walkable[i] && way[i] < HOLE_WITHIN_M)
+            .filter(|&i| {
+                let clear = pick::APART * u.diameter_m;
+                taken.iter().all(|&h| dist(at(h), at(i)) > clear)
+            })
+            .max_by(|&a, &b| mark(a).total_cmp(&mark(b)))
+    }
+
+    /// Length of the shortest way over walkable ground from patch `from` to all others (m).
+    fn way_from(&self, from: usize, baked: &BakedAquascape) -> Vec<f32> {
+        let p = &baked.patches;
+        let mut best = vec![f32::MAX; p.len()];
+        best[from] = 0.0;
+        let mut open = BinaryHeap::from([(Reverse(0_u32), from)]);
+        while let Some((Reverse(d), i)) = open.pop() {
+            let d = d as f32 / UM_PER_M;
+            if d > best[i] + LEAST_SCRAPE_M {
+                continue;
+            }
+            let first = p.nbr_offsets[i] as usize;
+            for (k, &nb) in p.neighbors(i).iter().enumerate() {
+                let (n, to) = (nb as usize, d + p.nbr_dist_m[first + k]);
+                if self.walkable[n] && to < best[n] {
+                    best[n] = to;
+                    open.push((Reverse((to * UM_PER_M) as u32), n));
+                }
+            }
+        }
+        best
+    }
+
+    /// The next patch on the way to its hole, or the one it is on once it is there.
+    fn next_homewards(&mut self, u: &Urchin, baked: &BakedAquascape) -> usize {
+        let Some(home) = u.home else {
+            return u.patch_idx;
+        };
+        if self.ways.get(&u.id).is_none_or(|w| w.0 != home) {
+            let way = self.way_from(home, baked);
+            self.ways.insert(u.id, (home, way));
+        }
+        let way = &self.ways[&u.id].1;
+        let near = baked.patches.neighbors(u.patch_idx).iter();
+        near.map(|&i| i as usize)
+            .chain([u.patch_idx])
+            .min_by(|&a, &b| way[a].total_cmp(&way[b]))
+            .filter(|&i| way[i] < f32::MAX)
+            .unwrap_or(u.patch_idx)
     }
 
     /// Scrape the last `moved` metres of path: a band under the mouth, sampled by points that each
@@ -625,8 +832,10 @@ impl UrchinState {
         // A well-fed urchin lengthens; a thin one first puts flesh back on
         let ready = ((u.condition() - GROWS_FROM) / GROWS_RANGE).clamp(0.0, 1.0)
             * (omega - 1.0).clamp(0.0, 1.0);
-        let longer = GROWTH_M_PER_DAY * (1.0 - u.diameter_m / MAX_DIAMETER_M).max(0.0) * days;
-        let wanted = (STORES * soft_c_mol(u.diameter_m + longer) as f64 - u.soft.c).max(0.0) + resp;
+        let (species, traits) = (u.species, u.species.traits());
+        let longer = traits.growth_m_day * (1.0 - u.diameter_m / traits.max_m).max(0.0) * days;
+        let full = STORES * soft_c_mol(species, u.diameter_m + longer) as f64;
+        let wanted = (full - u.soft.c).max(0.0) + resp;
 
         let used = Cnp {
             c: (ABSORB[0] * digested.c).min(wanted),
@@ -641,9 +850,9 @@ impl UrchinState {
         water.take_up(out, 0.0);
 
         // Test and spines
-        let before = fresh_mass_g(u.diameter_m);
+        let before = u.fresh_g();
         u.diameter_m += longer * ready;
-        let calcite = ((fresh_mass_g(u.diameter_m) - before) * SKELETON / CALCITE_G_MOL) as f64;
+        let calcite = ((u.fresh_g() - before) * SKELETON / CALCITE_G_MOL) as f64;
         u.skeleton_mol += calcite;
         water.give(SP_CA, -calcite * (1.0 - SKELETON_MG as f64));
         water.give(SP_MG, -calcite * SKELETON_MG as f64);
@@ -658,8 +867,9 @@ impl UrchinState {
     fn pick_next(&self, u: &mut Urchin, others: &[[f32; 3]], baked: &BakedAquascape) -> usize {
         let p = &baked.patches;
         let hunger = 1.0 - u.fullness();
+        let scent = &self.scents[u.species as usize];
         let stuck = !self.walkable[u.patch_idx];
-        let here = self.scent[u.patch_idx].max(1e-6);
+        let here = scent[u.patch_idx].max(1e-6);
         let mut best = (f32::NEG_INFINITY, u.patch_idx);
         for &nb in p.neighbors(u.patch_idx) {
             let i = nb as usize;
@@ -674,9 +884,8 @@ impl UrchinState {
                 .map(|o| (1.0 - dist(*o, q) / (pick::APART * u.diameter_m)).max(0.0))
                 .sum();
             // Even a faint smell shows the way: what counts is which side it is stronger on
-            let nearer =
-                ((self.scent[i].max(1e-6) / here).ln() / -SCENT_FADE.ln()).clamp(-1.0, 1.0);
-            let mut score = hunger * (pick::SMELL * self.scent[i] + pick::UPWIND * nearer)
+            let nearer = ((scent[i].max(1e-6) / here).ln() / -SCENT_FADE.ln()).clamp(-1.0, 1.0);
+            let mut score = hunger * (pick::SMELL * scent[i] + pick::UPWIND * nearer)
                 + pick::AHEAD * ahead
                 - crowd
                 + pick::CHANCE * u.random();
@@ -693,12 +902,25 @@ impl UrchinState {
         best.1
     }
 
-    /// Where the food is, fading over a hand's breadth: urchins smell only what is close.
+    /// Where the food of each species is, fading over a hand's breadth: urchins smell only what is close.
     fn refresh_scent(&mut self, tank: &Pasture) {
+        let here = |s: &UrchinSpecies| self.urchins.iter().any(|u| u.species == *s);
+        self.scents = UrchinSpecies::ALL.map(|s| {
+            if here(&s) {
+                self.scent_for(s, tank)
+            } else {
+                Vec::new()
+            }
+        });
+    }
+
+    fn scent_for(&self, species: UrchinSpecies, tank: &Pasture) -> Vec<f32> {
+        let eats = species.traits().eats;
+        let coral = tank.mat_corals.stands_of(eats, tank.baked.patches.len());
         let p = &tank.baked.patches;
         let n = p.len();
         let e = &tank.ecology;
-        self.scent = (0..n)
+        let mut scent: Vec<f32> = (0..n)
             .map(|i| {
                 if !self.walkable[i] || self.corner[i] {
                     return 0.0;
@@ -728,14 +950,17 @@ impl UrchinState {
                     + smell::TURF * e.algae_cover[ALGAE_TURF * n + i]
                     + smell::DIATOMS * e.algae_cover[ALGAE_DIATOM * n + i]
                     + smell::CYANO * e.algae_cover[ALGAE_CYANO * n + i];
-                smell::PLANT * plant + films + smell::CRUST * tank.cca.total_cover[i]
+                smell::PLANT * plant
+                    + films
+                    + smell::CRUST * tank.cca.total_cover[i]
+                    + smell::CORAL * coral[i]
             })
             .collect();
         for _ in 0..smell::PATCHES {
-            let old = self.scent.clone();
+            let old = scent.clone();
             for i in 0..n {
                 if self.walkable[i] {
-                    self.scent[i] = p
+                    scent[i] = p
                         .neighbors(i)
                         .iter()
                         .map(|&nb| old[nb as usize] * SCENT_FADE)
@@ -743,6 +968,7 @@ impl UrchinState {
                 }
             }
         }
+        scent
     }
 
     /// Tell the urchins what stands on the rock, corals for one; `rev` changes with it.
@@ -763,6 +989,7 @@ impl UrchinState {
             return;
         }
         self.walkable_for_m = diameter_m;
+        self.ways.clear();
         let p = &baked.patches;
         let tank = &baked.field.tank;
         let clear = room::CLEARANCE * diameter_m;
@@ -788,9 +1015,9 @@ impl UrchinState {
     }
 
     /// Frame-rate walk for the viewer, on its own copy of the tank.
-    pub fn advance_visual(&mut self, baked: &BakedAquascape, dt_real_s: f32) {
+    pub fn advance_visual(&mut self, baked: &BakedAquascape, light_mult: f32, dt_real_s: f32) {
         let dt = dt_real_s.clamp(0.0, LONGEST_FRAME_S);
-        if self.walkable.len() != baked.patches.len() || self.scent.len() != self.walkable.len() {
+        if self.walkable.len() != baked.patches.len() {
             return;
         }
         let mut urchins = std::mem::take(&mut self.urchins);
@@ -800,8 +1027,16 @@ impl UrchinState {
                 .map(|j| urchins[j].pos)
                 .collect();
             let u = &mut urchins[k];
+            if self.scents[u.species as usize].len() != self.walkable.len() {
+                continue;
+            }
+            let going_home = goes_home(u, light_mult);
             if u.target_patch_idx == u.patch_idx {
-                u.target_patch_idx = self.pick_next(u, &others, baked);
+                u.target_patch_idx = if going_home {
+                    self.next_homewards(u, baked)
+                } else {
+                    self.pick_next(u, &others, baked)
+                };
                 u.edge_progress = 0.0;
             }
             let (a, b) = (u.patch_idx, u.target_patch_idx);
@@ -812,7 +1047,12 @@ impl UrchinState {
             let facing = |i: usize| [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
             let (pa, pb) = (crossing(u, a, baked), crossing(u, b, baked));
             let len = dist(pa, pb).max(LEAST_EDGE_M);
-            let speed = GLIDE_M_S * u.size_factor() * (1.0 - RESTS_WHEN_FULL * u.fullness());
+            let pace = if going_home {
+                HURRIES
+            } else {
+                1.0 - RESTS_WHEN_FULL * u.fullness()
+            };
+            let speed = u.species.traits().glide_m_s * u.size_factor() * pace;
             u.edge_progress = (u.edge_progress + speed * dt / len).min(1.0);
             let t = u.edge_progress;
             let (na, nb) = (facing(a), facing(b));
@@ -852,6 +1092,11 @@ impl UrchinState {
             }
         }
     }
+}
+
+/// Whether `u` is on its way back to its hole, or stays in it, in `light` relative to midday.
+fn goes_home(u: &Urchin, light: f32) -> bool {
+    u.species.traits().homes && u.home.is_some() && light > GOES_HOME_AT
 }
 
 /// Slide an urchin that sits at `q` away from what is in its way: in the corner between sand and

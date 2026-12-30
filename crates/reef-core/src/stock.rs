@@ -9,13 +9,14 @@ use crate::mat_coral::MatSpecies;
 use crate::settled::SettledSpecies;
 use crate::shrimp::ShrimpSpecies;
 use crate::snail_life::{MAX_SNAILS, MAX_TINY_SNAILS};
+use crate::urchin::UrchinSpecies;
 use crate::world::ReefWorld;
 
 /// An animal or coral, and the part of the model that runs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Snail(SnailSpecies),
-    Urchin,
+    Urchin(UrchinSpecies),
     Stony(StonySpecies),
     Mat(MatSpecies),
     Settled(SettledSpecies),
@@ -40,7 +41,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, settled animals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 51] = [
+pub const STOCK: [Entry; 53] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -130,11 +131,19 @@ pub const STOCK: [Entry; 51] = [
         most: MAX_SNAILS,
     },
     Entry {
-        kind: Kind::Urchin,
+        kind: Kind::Urchin(UrchinSpecies::Tripneustes),
         arg: "urchins",
         help: "Collector urchins (2 cm across at first) in the tank",
         label: "Collector urchins",
         tip: "Tripneustes gratilla, put in 2 cm across. It eats Sargassum and turf and scrapes\ncoralline off rock and glass, leaving a bare trail. Give the Sargassum a few weeks\nto root first: a young one is eaten down to the rock.",
+        most: 5,
+    },
+    Entry {
+        kind: Kind::Urchin(UrchinSpecies::Diadema),
+        arg: "long-spined-urchins",
+        help: "Long-spined urchins (*Diadema setosum*, 3 cm across without spines at first)",
+        label: "Long-spined urchins",
+        tip: "Diadema setosum, put in 3 cm across without its spines. Spends the day in a dark hole and scrapes\nalgae and coralline off rock and glass at night. It also eats Xenia.",
         most: 5,
     },
     Entry {
@@ -394,6 +403,14 @@ pub const STOCK: [Entry; 51] = [
         most: 6,
     },
     Entry {
+        kind: Kind::Shrimp(ShrimpSpecies::Hispidus),
+        arg: "coral-banded-shrimps",
+        help: "Coral banded shrimps (*Stenopus hispidus*, 40 mm long at first)",
+        label: "Coral banded shrimps",
+        tip: "Stenopus hispidus, put in 40 mm long. Lives in pairs of one male and one female and comes out at\nnight. Fights others of its sex and kills other shrimps that have just molted; hunts Stomatella\nand small hermit crabs.",
+        most: 6,
+    },
+    Entry {
         kind: Kind::Fish(FishSpecies::Firefish),
         arg: "firefish",
         help: "Firefish (*Nemateleotris magnifica*, 6 cm long at first; two at most)",
@@ -456,7 +473,7 @@ impl Kind {
     pub fn group(self) -> &'static str {
         match self {
             Kind::Snail(_) => "snail",
-            Kind::Urchin => "urchin",
+            Kind::Urchin(_) => "urchin",
             Kind::Stony(_) => "stony",
             Kind::Mat(_) => "mat",
             Kind::Settled(_) => "settled",
@@ -470,7 +487,7 @@ impl Kind {
     pub fn set(self, world: &mut ReefWorld, n: usize) {
         match self {
             Kind::Snail(species) => world.set_snails(species, n),
-            Kind::Urchin => world.set_urchins(n),
+            Kind::Urchin(species) => world.set_urchins(species, n),
             Kind::Stony(species) => world.set_stony_coral(species, n),
             Kind::Mat(species) => world.set_mat_coral(species, n),
             Kind::Settled(species) => world.set_settled(species, n),
@@ -480,12 +497,12 @@ impl Kind {
         }
     }
 
-    /// How many there are: living snails, settled animals, shrimps and fishes, colonies, the fragments that mats
-    /// have grown from, and urchins and cucumbers as last put in.
+    /// How many there are: living snails, settled animals, urchins, shrimps and fishes, colonies, the fragments
+    /// that mats have grown from, and cucumbers as last put in.
     pub fn count(self, world: &ReefWorld) -> usize {
         match self {
             Kind::Snail(species) => world.ecology.snail_count(species),
-            Kind::Urchin => world.config.cleanup_crew.urchin_count,
+            Kind::Urchin(species) => world.urchins.count(species),
             Kind::Stony(species) => world.corals.count(species),
             Kind::Mat(species) => world.mat_corals.founders(species),
             Kind::Settled(species) => world.settled.count(species),
@@ -509,7 +526,7 @@ mod tests {
         let shrimps = ShrimpSpecies::ALL.map(Kind::Shrimp);
         let fishes = FishSpecies::ALL.map(Kind::Fish);
         let mut all = snails.to_vec();
-        all.push(Kind::Urchin);
+        all.extend(UrchinSpecies::ALL.map(Kind::Urchin));
         all.extend(stony);
         all.extend(mats);
         all.extend(settled);

@@ -289,7 +289,7 @@ fn euphyllia_garden() -> TankConfig {
         cleanup_crew: CleanupCrewConfig {
             trochus_count: 8,
             cerith_count: 0,
-            shrimps: [1, 0, 0],
+            shrimps: [1, 0, 0, 0],
             // Yellow and purple tang, three clownfish, three anthias, two cardinalfish, a wrasse
             fishes: [0, 1, 1, 3, 3, 2, 1],
             ..Default::default()

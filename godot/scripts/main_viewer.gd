@@ -180,7 +180,7 @@ func _on_stock_changed(group: String, telemetry: String) -> void:
 		"snail":
 			_snails.place(_ui.nori_spin.value)
 			_animals.place_crawlers(0.0, _current_light_m)
-		"urchin": _animals.place_urchins()
+		"urchin": _animals.place_urchins(0.0, _current_light_m)
 		"cucumber": _animals.place_cucumbers()
 		"shrimp": _animals.place_shrimps(0.0, _current_light_m)
 		"fish": _animals.place_fishes(0.0)
@@ -974,7 +974,7 @@ func _refresh_meshes() -> void:
 	_snails.place(_ui.nori_spin.value)
 	_stock.count_again()
 
-	_animals.place_urchins()
+	_animals.place_urchins(0.0, _current_light_m)
 	_animals.place_cucumbers()
 	var trail: Image = controller.grazing_trail_image()
 	_reef_shader_mat.set_shader_parameter(
@@ -1055,7 +1055,7 @@ func _process(delta: float) -> void:
 	if _running_time and _ui.speed_opt.selected != 0:
 		controller.advance_snails(delta)
 		_snails.place(_ui.nori_spin.value)
-		_animals.place_urchins()
+		_animals.place_urchins(delta, _current_light_m)
 	if _frames_until_shot > 0:
 		# Wait for queued fast-forwarding and the fine rock mesh before counting down
 		if controller.is_busy() or controller.is_visual_pending():

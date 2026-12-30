@@ -1,7 +1,8 @@
 extends Gallery
-## Close-up gallery of the emerald crab and the brittle star, for judging bodies and gait without building a tank.
+## Close-up gallery of the emerald crab, the brittle star and the long-spined urchin, for judging bodies and gait without building a tank.
 ## Run the scene directly; user args, besides those in gallery.gd:
-##   --view <0..3>        0 = crab, 1 = brittle star, 2 = the crab's empty shell, 3 = both
+##   --view <0..4>        0 = crab, 1 = brittle star, 2 = the crab's empty shell, 3 = both, 4 = long-spined urchin
+##   --size <m>           width of the urchin without its spines
 ##   --angle <deg>        turn the camera around the subject
 ##   --height <deg>       lift the camera
 ##   --walk               they walk, and the camera goes along
@@ -11,7 +12,7 @@ extends Gallery
 # Length of the crab's back and width of the star's disk (m), and how far away the camera stands
 const CRAB := 0.022
 const STAR := 0.018
-const AWAY: Array[float] = [0.15, 0.30, 0.15, 0.32]
+const AWAY: Array[float] = [0.15, 0.30, 0.15, 0.32, 0.26]
 # How fast they walk (m/s)
 const WALKS := 0.008
 # Time for legs and arms to find their place before the first frame
@@ -31,13 +32,26 @@ func _ready() -> void:
 	_puppet.reset(int(number("--seed", 0.37) * 100.0))
 	_crab = _body(ReefController.build_crab_mesh(), "crab_shed" if _view == 2 else "crab", CRAB)
 	_star = _body(ReefController.build_star_mesh(), "brittle_star", STAR)
-	_crab.visible = _view != 1
+	_crab.visible = _view != 1 and _view != 4
 	_star.visible = _view == 1 or _view == 3
 	for i in SETTLE_FRAMES:
 		_pose((i - SETTLE_FRAMES) * FRAME_S, FRAME_S)
 	var target := Vector3(0, 0.004, 0)
+	if _view == 4:
+		_add_urchin(number("--size", 0.035))
+		target.y = 0.03
 	aim(target, AWAY[_view], number("--height", 35.0), number("--angle", 30.0))
 	_off = cam.position
+
+func _add_urchin(size: float) -> void:
+	var body := MeshInstance3D.new()
+	body.mesh = ReefController.build_diadema_mesh()
+	body.material_override = ShaderMaterial.new()
+	var pose: Dictionary = DiademaPuppet.new().pose(Vector3.ZERO, size, FRAME_S)
+	pose["seed"] = number("--seed", 0.37)
+	pose["banded"] = number("--banded", 0.0)
+	AnimalView.dress_diadema(body, pose, 1.0)
+	add_child(body)
 
 func _body(mesh: Mesh, shader: String, length: float) -> MeshInstance3D:
 	var mat := Shaders.material(shader)

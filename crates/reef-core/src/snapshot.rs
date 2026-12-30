@@ -33,7 +33,7 @@ use crate::percolation::{DarcyFlowCache, SandBedChemState};
 use crate::refugium::Refugium;
 use crate::sandbed::SandSurface;
 use crate::settled::SettledState;
-use crate::shrimp::ShrimpState;
+use crate::shrimp::{ShrimpState, ShrimpStateV36};
 use crate::snail_life::{SnailLife, SnailLifeV14, SnailLifeV24, SnailLifeV31, SnailLifeV35};
 use crate::thermal::ThermalState;
 use crate::urchin::UrchinState;
@@ -50,8 +50,8 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// pumps, version 22 more than one species of fish, version 23 which parts of the stony corals are
 /// bare (in older saves none), version 24 hair algae (in older saves none),
 /// version 25 hermit crabs, and version 26 the mucus on the sand, and version 27 what the skimmer took out (in older saves
-/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, version 33 the iron that leaves the sand, version 34 the phosphate on sand and rock, version 35 anemones, giant clams and feather dusters, and version 36 the counts of emerald crabs, brittle stars, *Astraea* and *Turbo*. All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 36;
+/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, version 33 the iron that leaves the sand, version 34 the phosphate on sand and rock, version 35 anemones, giant clams and feather dusters, and version 36 the counts of emerald crabs, brittle stars, *Astraea* and *Turbo*, version 37 coral banded shrimps and which species the urchins are. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 37;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -81,6 +81,7 @@ const VERSION_WITHOUT_IRON: u32 = 32;
 const VERSION_WITHOUT_BOUND_PHOSPHATE: u32 = 33;
 const VERSION_WITHOUT_SETTLED: u32 = 34;
 const VERSION_WITHOUT_CRABS: u32 = 35;
+const VERSION_THREE_SHRIMPS: u32 = 36;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -183,6 +184,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
                 (&world.ecology.iron_from_sand, world.ecology.iron_in_water),
                 (&world.sand_chem.po4_on_grains, &world.bulk_chem.rock_po4),
                 &world.settled,
+                &world.urchins.kinds(),
             ),
         ),
         &mut out,
@@ -231,6 +233,8 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     );
     let mut kinds = Vec::new();
     let mut flesh = Vec::new();
+    // In an older save all are collector urchins
+    let mut urchin_kinds = Vec::new();
     let mut snails: Option<(SnailLife, Vec<(f32, f32)>)> = None;
     let mut settled = SettledState::default();
     let mut shrimps = ShrimpState::default();
@@ -247,7 +251,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     let mut flow = ck.flow;
     let mut cca = ck.cca;
     cca.reserve_mol = vec![0.0; baked.patches.len()];
-    let (macroalga, urchins, cucumbers, mut corals, mat_corals): Living = match version {
+    let (macroalga, mut urchins, cucumbers, mut corals, mat_corals): Living = match version {
         VERSION_WITHOUT_MACROALGA => {
             config.macroalga.sargassum = false;
             Default::default()
@@ -307,7 +311,11 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                 snails = Some((life.into(), eggs));
             }
             if version > VERSION_WITHOUT_SHRIMPS {
-                shrimps = take(&mut rest)?;
+                shrimps = if version > VERSION_THREE_SHRIMPS {
+                    take(&mut rest)?
+                } else {
+                    take::<ShrimpStateV36>(&mut rest)?.into()
+                };
             }
             if version > VERSION_ONE_FISH {
                 fishes = take(&mut rest)?;
@@ -356,10 +364,14 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
             if version > VERSION_WITHOUT_SETTLED {
                 settled = take(&mut rest)?;
             }
+            if version > VERSION_THREE_SHRIMPS {
+                urchin_kinds = take(&mut rest)?;
+            }
             all
         }
     };
     corals.set_kinds(kinds);
+    urchins.set_kinds(urchin_kinds);
     corals.set_flesh(flesh);
 
     let mut ecology = ck.ecology;

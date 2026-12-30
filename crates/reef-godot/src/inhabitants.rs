@@ -86,6 +86,17 @@ impl ReefController {
         urchinvis::place(self.sim.view.as_ref(), &mut mm);
     }
 
+    /// Body of a long-spined urchin, and where they stand after `delta` more seconds: see `Pincushions::poses`.
+    #[func]
+    fn build_diadema_mesh() -> Gd<ArrayMesh> {
+        urchinvis::diadema_mesh()
+    }
+
+    #[func]
+    fn diadema_poses(&mut self, delta: f32) -> VarArray {
+        self.pincushions.poses(self.sim.view.as_ref(), delta)
+    }
+
     /// What the urchins scraped off the back glass, 2 mm per pixel from its lower left corner:
     /// 1 = bare, fading as it is overgrown again. `null` if there is nothing to show.
     #[func]
@@ -134,10 +145,10 @@ impl ReefController {
         settledvis::poses(self.sim.view.as_ref(), light)
     }
 
-    /// Body of a shrimp in one piece, moved by the bones from `shrimp_poses`.
+    /// Body of a shrimp of this species in one piece, moved by the bones from `shrimp_poses`.
     #[func]
-    fn build_shrimp_mesh() -> Gd<ArrayMesh> {
-        shrimpvis::mesh()
+    fn build_shrimp_mesh(species: i64) -> Gd<ArrayMesh> {
+        shrimpvis::mesh(species)
     }
 
     /// Move the shrimps on by `delta` seconds: see `Troupe::poses`.

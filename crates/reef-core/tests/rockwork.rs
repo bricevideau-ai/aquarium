@@ -4,6 +4,7 @@ use reef_core::coral::StonySpecies;
 use reef_core::rockwork::Rider;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::stock::Kind;
+use reef_core::urchin::UrchinSpecies;
 use reef_core::{
     FishSpecies, FlowSolveOptions, LightSolveOptions, ReefWorld, ShrimpSpecies, TankConfig,
 };
@@ -66,7 +67,7 @@ fn rocks_move_with_what_lives_on_them() {
     w.set_stony_coral(StonySpecies::Stylophora, 2);
     w.set_shrimps(ShrimpSpecies::Amboinensis, 1);
     w.set_fishes(FishSpecies::Firefish, 1);
-    w.set_urchins(1);
+    w.set_urchins(UrchinSpecies::Tripneustes, 1);
     w.set_cucumbers(1);
     w.step_seconds(3600.0);
     let nitrate = mean(&w.bulk_chem.conc);

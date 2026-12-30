@@ -32,7 +32,7 @@ use crate::settled::{Ground, Reef, Settled, SettledSpecies, SettledState, Settle
 use crate::showcase::Showcase;
 use crate::shrimp::{Haunt, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
 use crate::thermal::{ThermalState, ThermalTelemetry};
-use crate::urchin::{Pasture, UrchinState, UrchinTelemetry};
+use crate::urchin::{Pasture, UrchinSpecies, UrchinState, UrchinTelemetry};
 use crate::vec3::dist;
 
 /// Most dry food that can be asked for (g/day).
@@ -62,7 +62,8 @@ pub struct WorldTelemetry {
     pub ecology: EcologyTelemetry,
     pub sand: SandSurfaceStats,
     pub macroalga: MacroalgaTelemetry,
-    pub urchins: UrchinTelemetry,
+    /// In the order of [`UrchinSpecies::ALL`].
+    pub urchins: [UrchinTelemetry; UrchinSpecies::ALL.len()],
     pub cucumbers: CucumberTelemetry,
     pub bacteria: BacteriaTelemetry,
     /// Whether what came dead with the rock has had time to rot.
@@ -130,7 +131,7 @@ pub struct ReefWorld {
     pub cucumbers: CucumberState,
     /// Anemones, giant clams and feather duster worms.
     pub settled: SettledState,
-    /// *Lysmata* shrimps, their shed shells and what they have killed.
+    /// Shrimps, their shed shells and what they have killed.
     pub shrimps: ShrimpState,
     /// Fishes; the dead lie among the remains in `shrimps`.
     pub fishes: FishState,
@@ -204,13 +205,16 @@ impl ReefWorld {
             config.aquascape.seed,
         );
         let mut urchins = UrchinState::default();
-        urchins.set_count(
-            config.cleanup_crew.urchin_count,
-            config.cleanup_crew.urchin_diameter_m,
-            &baked,
-            &macroalga,
-            config.aquascape.seed,
-        );
+        for species in UrchinSpecies::ALL {
+            urchins.set_count(
+                species,
+                *config.cleanup_crew.urchins_mut(species),
+                config.cleanup_crew.young_urchin_m(species),
+                &baked,
+                &macroalga,
+                config.aquascape.seed,
+            );
+        }
         let mut cucumbers = CucumberState::default();
         cucumbers.set_count(
             config.cleanup_crew.cucumber_count,
@@ -503,12 +507,13 @@ impl ReefWorld {
         }
     }
 
-    /// Put young collector urchins in, or take the largest out, until there are `count`.
-    pub fn set_urchins(&mut self, count: usize) {
-        self.config.cleanup_crew.urchin_count = count;
+    /// Put young urchins of a species in, or take the largest out, until there are `count`.
+    pub fn set_urchins(&mut self, species: UrchinSpecies, count: usize) {
+        *self.config.cleanup_crew.urchins_mut(species) = count;
         self.urchins.set_count(
+            species,
             count,
-            self.config.cleanup_crew.urchin_diameter_m,
+            self.config.cleanup_crew.young_urchin_m(species),
             &self.baked,
             &self.macroalga,
             self.config.aquascape.seed,
@@ -790,9 +795,10 @@ impl ReefWorld {
     pub fn advance_snails_visual(&mut self, dt_real_s: f32) {
         self.ecology
             .advance_snails_visual(&self.baked, self.config.grown_glass(), dt_real_s);
-        self.urchins.advance_visual(&self.baked, dt_real_s);
         let light = &self.config.light.photoperiod;
         let light_mult = light.intensity_at_hour(self.hour_of_day());
+        self.urchins
+            .advance_visual(&self.baked, light_mult, dt_real_s);
         if !self.fishes.fishes.is_empty() {
             self.prepare_fishes();
             let urchins = self.urchins.urchins.iter();
@@ -1070,6 +1076,7 @@ impl ReefWorld {
                 macroalga: &mut self.macroalga,
                 cca: &mut self.cca,
                 ecology: &mut self.ecology,
+                mat_corals: &mut self.mat_corals,
             },
             day,
             light_now,
@@ -1322,7 +1329,7 @@ impl ReefWorld {
             },
             rotted: self.config.start.live_sand || self.sim_days() >= WorldTelemetry::ROTTING_DAYS,
             macroalga: self.macroalga.telemetry(),
-            urchins: self.urchins.telemetry(),
+            urchins: UrchinSpecies::ALL.map(|s| self.urchins.telemetry(s)),
             cucumbers: self.cucumbers.telemetry(self.sand.porosity),
             settled: SettledSpecies::ALL.map(|s| self.settled.telemetry(s)),
             shrimps: ShrimpSpecies::ALL.map(|s| self.shrimps.telemetry(s)),
