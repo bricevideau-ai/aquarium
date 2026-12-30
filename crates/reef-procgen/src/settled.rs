@@ -420,12 +420,15 @@ mod tests {
         let m = clam_mesh(Detail::Fine);
         let (lo, hi) = m.bounds();
         assert!((0.95..1.15).contains(&(hi[0] - lo[0])));
+        // Only what shows over the rock, near the margins of the shell
+        let near_margin = clam::HIGH - clam::SUNK - 0.05;
         let widest = |part: f32| {
             (m.uvs.iter().zip(&m.positions))
-                .filter(|(uv, p)| uv[0] == part && p[1] > 0.22)
+                .filter(|(uv, p)| uv[0] == part && p[1] > near_margin)
                 .map(|(_, p)| p[2].abs())
                 .fold(0.0, f32::max)
         };
-        assert!(widest(MANTLE) > widest(SHELL));
+        let (mantle, shell) = (widest(MANTLE), widest(SHELL));
+        assert!(mantle > shell, "{mantle} over {shell}");
     }
 }
