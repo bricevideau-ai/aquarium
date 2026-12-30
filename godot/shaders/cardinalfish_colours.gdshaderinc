@@ -27,15 +27,17 @@ float cardinal_spots(vec2 at, float n, float size) {
 vec3 cardinal_skin(float s, float y) {
 	// Silver with a brassy sheen, browner on the back and towards the tail
 	float sheen = noise3(vec3(s * 26.0, y * 20.0, 4.0 + 9.0 * seed));
-	vec3 c = mix(vec3(0.36, 0.27, 0.125), vec3(0.50, 0.43, 0.27), sheen);
+	vec3 c = mix(vec3(0.42, 0.28, 0.075), vec3(0.56, 0.45, 0.20), sheen);
 	c = mix(c, vec3(0.20, 0.145, 0.100), 0.65 * smoothstep(0.02, 0.13, y));
 	c = mix(c, vec3(0.56, 0.50, 0.34), 0.5 * smoothstep(-0.06, -0.14, y));
 	c = mix(c, vec3(0.200, 0.090, 0.045), 0.88 * smoothstep(0.42, 0.52, s));
 	c = mix(c, vec3(0.045, 0.030, 0.024), 0.85 * (1.0 - smoothstep(0.015, 0.05, s + 0.25 * max(-y, 0.0))));
-	// Sparse pale dots, and a row of them along the tail
-	c = mix(c, CARDINAL_WHITE, 0.85 * cardinal_spots(vec2(s, y), 21.0, 0.15) * smoothstep(0.23, 0.26, s) * (1.0 - smoothstep(0.44, 0.47, s)));
-	float row = length(vec2(fract(s * 30.0) - 0.5, (y - 0.006) * 30.0));
-	c = mix(c, CARDINAL_WHITE, (1.0 - smoothstep(0.17, 0.27, row)) * smoothstep(0.46, 0.49, s));
+	// Sparse pale dots, and two rows of them along the root of the tail
+	c = mix(c, CARDINAL_WHITE, 0.90 * cardinal_spots(vec2(s, y), 30.0, 0.13) * smoothstep(0.23, 0.26, s) * (1.0 - smoothstep(0.44, 0.47, s)));
+	float row = length(vec2(fract(s * 34.0) - 0.5, (abs(y) - 0.022) * 34.0));
+	c = mix(c, CARDINAL_WHITE, (1.0 - smoothstep(0.15, 0.25, row)) * smoothstep(0.50, 0.53, s));
+	// Between the rows the skin darkens towards the black lobes of the tail
+	c = mix(c, CARDINAL_BLACK, 0.75 * smoothstep(0.54, 0.66, s) * smoothstep(0.004, 0.010, abs(y)) * (1.0 - smoothstep(0.016, 0.020, abs(y))));
 	// Pale lines run along the edges of the bars
 	float wob = 0.006 * (noise3(vec3(s * 30.0, y * 34.0, 8.0)) - 0.5);
 	float d = cardinal_bars(s, y) + wob;

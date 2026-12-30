@@ -4,7 +4,9 @@
 
 #include "res://shaders/fish_common.gdshaderinc"
 
-// 1 yellow tang, 2 purple tang, 3 clownfish, 4 anthias, 5 cardinalfish, 6 wrasse (reef_procgen::fish_rig::Shape)
+// 1 yellow tang, 2 purple tang, 3 clownfish, 4 anthias, 5 cardinalfish, 6 six-line wrasse, 7 blue tang, 8 foxface,
+// 9 flame angelfish, 10 royal gramma, 11 chromis, 12 yellow wrasse, 13 blenny, 14 watchman goby, 15 mandarin
+// (reef_procgen::fish_rig::Shape)
 uniform int species = 1;
 // 1 for the largest of a group
 uniform float leads = 0.0;
@@ -16,6 +18,15 @@ uniform float night = 0.0;
 #include "res://shaders/anthias_colours.gdshaderinc"
 #include "res://shaders/cardinalfish_colours.gdshaderinc"
 #include "res://shaders/wrasse_colours.gdshaderinc"
+#include "res://shaders/blue_tang_colours.gdshaderinc"
+#include "res://shaders/foxface_colours.gdshaderinc"
+#include "res://shaders/flame_angel_colours.gdshaderinc"
+#include "res://shaders/gramma_colours.gdshaderinc"
+#include "res://shaders/chromis_colours.gdshaderinc"
+#include "res://shaders/yellow_wrasse_colours.gdshaderinc"
+#include "res://shaders/blenny_colours.gdshaderinc"
+#include "res://shaders/goby_colours.gdshaderinc"
+#include "res://shaders/mandarin_colours.gdshaderinc"
 
 vec3 skin(float s, float y) {
 	switch (species) {
@@ -24,6 +35,15 @@ vec3 skin(float s, float y) {
 		case 3: return clown_skin(s, y);
 		case 4: return anthias_skin(s, y);
 		case 5: return cardinal_skin(s, y);
+		case 7: return blue_tang_skin(s, y);
+		case 8: return foxface_skin(s, y);
+		case 9: return flame_angel_skin(s, y);
+		case 10: return gramma_skin(s, y);
+		case 11: return chromis_skin(s, y);
+		case 12: return yellow_wrasse_skin(s, y);
+		case 13: return blenny_skin(s, y);
+		case 14: return goby_skin(s, y);
+		case 15: return mandarin_skin(s, y);
 	}
 	return wrasse_skin(s, y);
 }
@@ -34,6 +54,15 @@ vec3 eye(vec2 at) {
 		case 4: return anthias_eye(at);
 		case 5: return cardinal_eye(at);
 		case 6: return wrasse_eye(at);
+		case 7: return blue_tang_eye(at);
+		case 8: return foxface_eye(at);
+		case 9: return flame_angel_eye(at);
+		case 10: return gramma_eye(at);
+		case 11: return chromis_eye(at);
+		case 12: return yellow_wrasse_eye(at);
+		case 13: return blenny_eye(at);
+		case 14: return goby_eye(at);
+		case 15: return mandarin_eye(at);
 	}
 	return tang_eye(at);
 }
@@ -45,6 +74,15 @@ vec4 fin_colour(int part, float u, float h, float s, float y, float ray) {
 		case 4: return anthias_fin(part, u, h, s, y, ray);
 		case 5: return cardinal_fin(part, u, h, s, y, ray);
 		case 6: return wrasse_fin(part, u, h, s, y, ray);
+		case 7: return blue_tang_fin(part, u, h, s, y, ray);
+		case 8: return foxface_fin(part, u, h, s, y, ray);
+		case 9: return flame_angel_fin(part, u, h, s, y, ray);
+		case 10: return gramma_fin(part, u, h, s, y, ray);
+		case 11: return chromis_fin(part, u, h, s, y, ray);
+		case 12: return yellow_wrasse_fin(part, u, h, s, y, ray);
+		case 13: return blenny_fin(part, u, h, s, y, ray);
+		case 14: return goby_fin(part, u, h, s, y, ray);
+		case 15: return mandarin_fin(part, u, h, s, y, ray);
 	}
 	return tang_fin(part, u, h, s, ray);
 }
@@ -56,6 +94,15 @@ vec4 ray_counts() {
 		case 4: return vec4(26.0, 10.0, 17.0, 17.0);
 		case 5: return vec4(15.0, 15.0, 17.0, 14.0);
 		case 6: return vec4(21.0, 12.0, 13.0, 14.0);
+		case 7: return vec4(28.0, 21.0, 16.0, 16.0);
+		case 8: return vec4(23.0, 16.0, 17.0, 17.0);
+		case 9: return vec4(31.0, 20.0, 17.0, 17.0);
+		case 10: return vec4(22.0, 13.0, 17.0, 17.0);
+		case 11: return vec4(22.0, 12.0, 17.0, 18.0);
+		case 12: return vec4(21.0, 14.0, 13.0, 14.0);
+		case 13: return vec4(31.0, 22.0, 13.0, 14.0);
+		case 14: return vec4(11.0, 10.0, 17.0, 17.0);
+		case 15: return vec4(8.0, 8.0, 10.0, 28.0);
 	}
 	return vec4(29.0, 23.0, 16.0, 15.0);
 }
@@ -65,11 +112,20 @@ vec4 ray_counts() {
 vec3 gill_cover() {
 	switch (species) {
 		case 3: return vec3(0.262, -0.12, 0.10);
-		case 4: return vec3(0.235, -0.10, 0.09);
+		case 4: return vec3(0.221, -0.09, 0.08);
 		case 5: return vec3(0.195, -0.10, 0.09);
 		case 6: return vec3(0.270, -0.09, 0.08);
+		case 7: return vec3(0.205, -0.06, 0.13);
+		case 8: return vec3(0.290, -0.12, 0.12);
+		case 9: return vec3(0.300, -0.07, 0.12);
+		case 10: return vec3(0.262, -0.11, 0.09);
+		case 11: return vec3(0.225, -0.11, 0.10);
+		case 12: return vec3(0.215, -0.08, 0.07);
+		case 13: return vec3(0.215, -0.08, 0.08);
+		case 14: return vec3(0.220, -0.08, 0.05);
+		case 15: return vec3(0.200, -0.05, 0.05);
 	}
-	return vec3(0.335, -0.10, 0.17);
+	return vec3(0.225, -0.11, 0.14);
 }
 
 void vertex() {
@@ -93,9 +149,14 @@ void vertex() {
 		p.y -= up * 0.62 * shut;
 		p.z -= 0.45 * shut;
 		if (species == 4 && part == 3) {
-			// The long third spine of the male anthias
-			float spine = leads * smoothstep(0.55, 1.0, UV.y) * exp(-pow((UV.x - 0.135) / 0.014, 2.0));
-			p += spine * mix(0.4, 1.0, fins) * vec3(0.0, 0.14, -0.060);
+			// The long third spine of the male anthias trails back over the fin
+			float spine = leads * smoothstep(0.35, 1.0, UV.y) * exp(-pow((UV.x - 0.135) / 0.014, 2.0));
+			p += mix(0.4, 1.0, fins) * vec3(0.0, 0.13 * spine, -0.26 * spine * spine);
+		}
+		if (species == 15 && part == 2) {
+			// The male mandarin's first spine is as long as its body is deep
+			float spine = leads * smoothstep(0.4, 1.0, UV.y) * exp(-pow((UV.x - 0.28) / 0.10, 2.0));
+			p += spine * mix(0.4, 1.0, fins) * vec3(0.0, 0.13, -0.060);
 		}
 		p.x += UV.y * UV.y * UV2.y * ripple.y * 0.9 * sin(ripple.x - 9.0 * UV.x + (part == 4 ? 1.3 : 0.0));
 	} else if (part == 5) {
@@ -139,7 +200,7 @@ void fragment() {
 	col = mix(col, vec3(0.62, 0.58, 0.54) * mix(0.6, 1.0, dot(col, vec3(0.33))), 0.75 * dead);
 	ALBEDO = col;
 	ROUGHNESS = rough;
-	SPECULAR = part == 1 ? 0.6 : 0.32;
+	SPECULAR = part == 1 ? 0.6 : 0.24;
 	v_caustic = water_caustic_at(v_world_pos);
 }
 #else
@@ -148,7 +209,7 @@ void fragment() {
 	float u = UV.x;
 	float h = UV.y;
 	vec4 rays = ray_counts();
-	float count = part == 3 ? rays.x : part == 4 ? rays.y : part == 5 ? rays.z : part == 6 ? rays.w : 6.0;
+	float count = part == 3 ? rays.x : part == 4 ? rays.y : part == 5 ? rays.z : part == 6 ? rays.w : part == 8 ? 5.0 : 6.0;
 	float beam = abs(fract(u * count) - 0.5) * 2.0;
 	// Rays fork towards the edge
 	float forked = abs(fract(u * count * 2.0) - 0.5) * 2.0;

@@ -50,8 +50,8 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// pumps, version 22 more than one species of fish, version 23 which parts of the stony corals are
 /// bare (in older saves none), version 24 hair algae (in older saves none),
 /// version 25 hermit crabs, and version 26 the mucus on the sand, and version 27 what the skimmer took out (in older saves
-/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, version 33 the iron that leaves the sand, version 34 the phosphate on sand and rock, version 35 anemones, giant clams and feather dusters, and version 36 the counts of emerald crabs, brittle stars, *Astraea* and *Turbo*, version 37 coral banded shrimps and which species the urchins are. All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 37;
+/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, version 33 the iron that leaves the sand, version 34 the phosphate on sand and rock, version 35 anemones, giant clams and feather dusters, and version 36 the counts of emerald crabs, brittle stars, *Astraea* and *Turbo*, version 37 coral banded shrimps and which species the urchins are, version 38 the counts of nine more fishes that suffocated. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 38;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -82,6 +82,7 @@ const VERSION_WITHOUT_BOUND_PHOSPHATE: u32 = 33;
 const VERSION_WITHOUT_SETTLED: u32 = 34;
 const VERSION_WITHOUT_CRABS: u32 = 35;
 const VERSION_THREE_SHRIMPS: u32 = 36;
+const VERSION_SEVEN_FISHES: u32 = 37;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -353,7 +354,12 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                 film_g = take(&mut rest)?;
             }
             if version > VERSION_WITHOUT_BREATH {
-                fishes.suffocated = take(&mut rest)?;
+                if version > VERSION_SEVEN_FISHES {
+                    fishes.suffocated = take(&mut rest)?;
+                } else {
+                    let first: [u32; 7] = take(&mut rest)?;
+                    fishes.suffocated[..first.len()].copy_from_slice(&first);
+                }
             }
             if version > VERSION_WITHOUT_IRON {
                 iron = take(&mut rest)?;

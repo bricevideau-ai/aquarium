@@ -30,6 +30,7 @@ pub mod crab_rig;
 pub mod fish;
 #[allow(clippy::needless_range_loop)]
 pub mod fish_plan;
+pub mod fish_plan_more;
 pub mod fish_rig;
 pub mod flowerpot;
 #[allow(clippy::needless_range_loop)]

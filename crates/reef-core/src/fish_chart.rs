@@ -7,6 +7,7 @@ use std::collections::BinaryHeap;
 use rayon::prelude::*;
 use reef_procgen::BakedAquascape;
 
+use crate::fish_swim::rest;
 use crate::flow::FlowFieldCache;
 use crate::nearby::Nearby;
 use crate::vec3::{add_scaled, dist, normalize, V3};
@@ -122,6 +123,29 @@ impl Chart {
             b[k] -= LOOK_M;
             self.room_at(baked, a) - self.room_at(baked, b)
         }))
+    }
+
+    /// The ground at most `down` (m) below `q` that a fish can rest on, and the way up from it. `None` if
+    /// it is too steep, or a coral.
+    pub(crate) fn seat(&self, baked: &BakedAquascape, q: V3, down: f32) -> Option<(V3, V3)> {
+        let field = &baked.field;
+        let mut p = q;
+        for _ in 0..rest::LOOKS {
+            let room = self.room_at(baked, p);
+            if room < rest::TOUCH_M {
+                // At the ground the field of its own, not a pane or a coral, is what is near
+                let bare = field
+                    .eval_rock_sdf(p)
+                    .min(p[1] - field.sand_height(p[0], p[2]));
+                let up = self.away(baked, p);
+                return (bare < 2.0 * rest::TOUCH_M && up[1] > rest::LEVEL).then_some((p, up));
+            }
+            p[1] -= room;
+            if q[1] - p[1] > down {
+                return None;
+            }
+        }
+        None
     }
 
     /// Whether the straight way keeps `room` to everything.

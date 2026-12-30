@@ -28,7 +28,21 @@ The six species are those of [Andrea Minnella's reef][dani], which this project 
 | Wrasse, *Pseudocheilinus hexataenia*: largest size | 10 cm | 10 cm ([FishBase][sw]), 7.5 cm ([Fishes of Australia][foa]) | this species |
 | – behaviour | alone, in and out of the rocks, picks at them | shy, among coral branches, small crustaceans (FishBase) | this species |
 
-Outlines and colours were measured on photographs: those of the article for the yellow tang and the anthias, a film of clownfish for these, and observations on [iNaturalist][inat] for the cardinalfish and the wrasse. None of them is in this repository.
+Outlines and colours were measured on photographs of wild fishes on [iNaturalist][inat], laid over a grid from snout to tail, in December 2026. None of them is in this repository. Male anthias differ by region: red-orange with yellow scales in the Red Sea, on the photographs, and magenta in the Pacific, which is drawn here with the yellow spots on the scales.
+
+## What they do with their time
+
+Drawn only; it does not change what they eat. `cargo run --release -p reef-core --example fish_diary` prints what each one does over some minutes, and in which light it goes to bed.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Tangs by day | from place to place all day, alone, 24 to 30 bites a minute with the pauses | move from place to place and graze for much of the day, alone or in loose groups ([Animal Diversity Web][adw]) | this species; no bite rate was found |
+| – a bite | the head flicks aside 0.08 s after the mouth touches | 0.082 ± 0.034 s, *Z. xanthurum* ([Perevolotsky et al. 2020][per]) | this species; how far it turns is by eye |
+| – at night | alone in a crevice; the yellow one darker and greyer with a white band | the same (Animal Diversity Web; [Hobson 1972][hob]) | this species |
+| Bedtime | wrasses first, at 10% of the light at noon, tangs last, at 1.5%, the others at 5% | off Hawaii small wrasses take cover around sunset, surgeonfishes still mill about over the reef 5 to 15 minutes after it (Hobson 1972) | the order; the light is assumed |
+| Clownfish | near their host, a tenth to a third of the time among its tentacles; asleep there | adults active by day ([Schalm et al. 2021][act]) | the time in the host is assumed |
+| Cardinalfish | hover close together before the shelter, go into it when frightened | stable, sedentary groups that hover over the urchins and hide among the spines ([Wikipedia][bcw]) | this species |
+| Wrasse | hunts over rock, never on glass, and slips into its crevice now and then | secretive, stays among coral branches ([Wikipedia][swi]) | this species; how often is assumed |
 
 ## Too little oxygen
 
@@ -87,7 +101,7 @@ With more food than they can eat, a day (`tests/fish.rs`): a clownfish 0.037 g d
 - All daily food: it follows from the assumed rations, not from measurements.
 - Anthias are said to need several small meals a day. Here only the total counts.
 - Tangs of the same genus often fight. Here two of them only keep out of each other's way, and at most one of each species goes in.
-- Not modelled: hunting live plankton, copepods and worms (which the wrasse, cardinalfish and anthias live on in the sea), change of sex, spawning, the cardinalfish's brood in its mouth, fights, diseases.
+- The wrasse picks copepods off the rock as described for the [mandarin](more-reef-fishes.md#how-hunting-works), on half the area (assumed). Not modelled: hunting live plankton and worms (which the wrasse, cardinalfish and anthias live on in the sea), the slime cocoon in which this wrasse sleeps, change of sex, spawning, the cardinalfish's brood in its mouth, fights, diseases.
 
 ## References
 
@@ -95,7 +109,7 @@ With more food than they can eat, a day (`tests/fish.rs`): a clownfish 0.037 g d
 - Abstract: [Nilsson & Östlund-Nilsson 2004][nil04]; [Nilsson et al. 2010][nil10]; [Killberg-Thoreson et al. 2014][kil]; [scavenging in Curaçao][scav], Mar. Freshw. Res. 62, 510
 
 - Read in December 2026: FishBase, [yellow tang][yt], [purple tang][pt], [clownfish][cf], [anthias][an], [cardinalfish][bc], [wrasse][sw]; [Fishes of Australia][foa]; [Wikipedia, Banggai cardinalfish][bcw]; [danireef.com, Andrea Minnella's aquarium][dani]
-- [Perevolotsky et al. 2020][per] film *Z. xanthurum* closing its mouth on filaments and tearing them off with a flick of the head. The flick is not drawn.
+- [Perevolotsky et al. 2020][per] film *Z. xanthurum* closing its mouth on filaments and tearing them off with a flick of the head.
 
 [nil04]: https://pmc.ncbi.nlm.nih.gov/articles/PMC1810002
 [nil07]: https://journals.biologists.com/jeb/article/210/10/1673/9478/Tribute-to-P-L-Lutz-respiratory-ecophysiology-of
@@ -118,6 +132,10 @@ With more food than they can eat, a day (`tests/fish.rs`): a clownfish 0.037 g d
 [foa]: https://fishesofaustralia.net.au/home/species/266
 [bcw]: https://en.wikipedia.org/wiki/Banggai_cardinalfish
 [per]: https://pmc.ncbi.nlm.nih.gov/articles/PMC7735264
+[adw]: https://animaldiversity.org/accounts/Zebrasoma_flavescens
+[hob]: https://spo.nmfs.noaa.gov/sites/default/files/pdf-content/1972/703/hobson.pdf
+[act]: https://pmc.ncbi.nlm.nih.gov/articles/PMC7990958
+[swi]: https://en.wikipedia.org/wiki/Six-line_wrasse
 [inat]: https://www.inaturalist.org
 [dani]: https://www.danireef.com/2023/04/19/euphyllia-on-display-in-andrea-minnellas-stunning-aquarium/
 [gen24]: https://www.frontiersin.org/articles/10.3389/fmars.2024.1330477/full

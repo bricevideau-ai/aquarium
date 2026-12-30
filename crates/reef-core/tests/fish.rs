@@ -172,12 +172,32 @@ fn swim(w: &mut ReefWorld, s: usize, mut each: impl FnMut(&ReefWorld)) {
         w.advance_snails_visual(DT);
         for (f, (pos, nose)) in w.fishes.fishes.iter().zip(before) {
             let pace = gap(f.pos, pos) / DT / f.length_m;
-            assert!(pace < 14.0, "{pace} lengths per second");
+            assert!(
+                pace < 14.0,
+                "{pace} lengths per second, {:?} {pos:?} to {:?} {:?} {:?}",
+                f.species,
+                f.pos,
+                f.motion,
+                f.home
+            );
             assert!(gap(f.nose, nose) < 0.35, "spun round");
             let room = w.baked.field.eval_rock_sdf(f.pos);
-            assert!(room > 0.003, "its middle is {room} m from the rock");
-            let sand = f.pos[1] - w.baked.field.sand_height(f.pos[0], f.pos[2]);
-            assert!(sand > 0.003 && f.pos[1] < 0.36);
+            assert!(
+                room > 0.003,
+                "the middle of {:?} is {room} m from the rock",
+                f.species
+            );
+            let over_sand = |p: [f32; 3]| p[1] - w.baked.field.sand_height(p[0], p[2]);
+            // Right over its bed in the sand it may go down
+            let bed = over_sand(f.home.hole) < 0.0
+                && (f.pos[0] - f.home.hole[0]).hypot(f.pos[2] - f.home.hole[2]) < 0.02;
+            let sand = over_sand(f.pos);
+            assert!(
+                bed || sand > 0.003,
+                "{:?} is {sand} m over the sand",
+                f.species
+            );
+            assert!(f.pos[1] < 0.36);
         }
         each(w);
     }
@@ -327,6 +347,8 @@ fn tangs_roam_the_reef_and_pick_at_it() {
     let (mut bites, mut near, mut tight) = (0, 0, 0);
     let mut open = false;
     let mut steps = 0;
+    let mut flicks = 0;
+    let mut last = ([0.0; 3], [0.0; 3]);
     swim(&mut w, 240, |w| {
         steps += 1;
         let [a, b] = &w.fishes.fishes[..] else {
@@ -342,7 +364,13 @@ fn tangs_roam_the_reef_and_pick_at_it() {
         bites += (gape && !open) as usize;
         open = gape;
         tight += (w.baked.field.eval_rock_sdf(snout) < -0.004) as usize;
+        // The head flicks aside after a bite
+        let still = gap(a.pos, last.0) < 0.05 * a.length_m / 60.0 * 4.0;
+        let turned: f32 = (0..3).map(|k| a.nose[k] * last.1[k]).sum();
+        flicks += (still && turned.clamp(-1.0, 1.0).acos() * 60.0 > 5.0) as usize;
+        last = (a.pos, a.nose);
     });
+    assert!(flicks > 40, "{flicks} steps of tearing");
     assert!(hi[0] - lo[0] > 0.25, "stays between {lo:?} and {hi:?}");
     assert!((20..400).contains(&bites), "{bites} bites in four minutes");
     assert!(near < steps / 50, "{near} of {steps} steps in each other");
@@ -356,6 +384,29 @@ fn tangs_roam_the_reef_and_pick_at_it() {
     swim(&mut w, 90, |_| {});
     for f in &w.fishes.fishes {
         assert!(f.motion.in_hole(), "awake at {:?}, {:?}", f.pos, f.home);
+    }
+}
+
+#[test]
+fn wrasses_go_to_bed_before_tangs() {
+    let mut w = tank(1, 0);
+    w.set_fishes(FishSpecies::YellowTang, 1);
+    w.set_fishes(FishSpecies::Wrasse, 1);
+    // Dusk
+    let photo = w.config.light.photoperiod;
+    let mut minutes = (12 * 60..24 * 60).map(|m| m as f32 / 60.0);
+    let hour = minutes
+        .find(|h| *h > 12.0 && photo.intensity_at_hour(*h) < 0.04)
+        .expect("the lamp goes out");
+    let mut hours_on = hour - w.hour_of_day();
+    if hours_on < 0.0 {
+        hours_on += 24.0;
+    }
+    w.sim_time_s += (hours_on * 3600.0) as f64;
+    swim(&mut w, 60, |_| {});
+    for f in &w.fishes.fishes {
+        let late = f.species == FishSpecies::YellowTang;
+        assert_eq!(f.motion.in_hole(), !late, "{:?}", f.species);
     }
 }
 
@@ -463,6 +514,8 @@ fn scarce_food_is_shared_by_all() {
     ] {
         w.set_fishes(s, 1);
     }
+    // The wrasse would also find these
+    w.ecology.pods_density.fill(0.0);
     keep(&mut w, 2, 0.004);
     let each = |s: FishSpecies| {
         let t = w.fishes.telemetry(s);
@@ -609,4 +662,240 @@ fn a_dead_fish_rots_as_measured() {
     assert!((f[SP_TAN] - all_n).abs() < 1e-3);
     let bones = w.macroalga.litter.p - litter;
     assert!((bones + f[SP_PO4] - all_p).abs() < 1e-3 * all_p);
+}
+
+/// Day after day with `pods` (relative density) and the waste they live in on rock and sand.
+fn keep_with_pods(w: &mut ReefWorld, days: usize, pods: f32) {
+    for _ in 0..days {
+        w.ecology.pods_density.fill(pods);
+        w.ecology.detritus_g_m2.fill(0.3);
+        keep(w, 1, 0.0);
+    }
+}
+
+#[test]
+fn a_mandarin_lives_on_copepods_and_nothing_else() {
+    let mut w = tank(0, 0);
+    w.set_fishes(FishSpecies::Mandarin, 1);
+    w.set_daily_nori_grams(0.0);
+    // Drifting food and nori are no use to it
+    w.ecology.pods_density.fill(0.0);
+    w.ecology.life.nori_g = 1.0;
+    keep(&mut w, 1, 0.2);
+    assert_eq!(w.fishes.telemetry(FishSpecies::Mandarin).eaten_g, 0.0);
+
+    w.ecology.pods_density.fill(0.5);
+    w.ecology.detritus_g_m2.fill(0.3);
+    let waste = |w: &ReefWorld| -> f32 {
+        let area = &w.baked.patches.area_m2;
+        w.ecology
+            .detritus_g_m2
+            .iter()
+            .zip(area)
+            .map(|(d, a)| d * a)
+            .sum()
+    };
+    let before = waste(&w);
+    keep(&mut w, 1, 0.0);
+    let eaten = w.fishes.telemetry(FishSpecies::Mandarin).eaten_g;
+    assert!((0.01..0.07).contains(&eaten), "{eaten} g on the first day");
+    let fewest = w.ecology.pods_density.iter().copied().fold(1.0, f32::min);
+    assert!((0.0..0.5).contains(&fewest), "{fewest} are left");
+    assert!(waste(&w) < before);
+    assert_balanced(&w);
+
+    keep_with_pods(&mut w, 40, 0.5);
+    let t = w.fishes.telemetry(FishSpecies::Mandarin);
+    assert!(t.alive == 1 && t.condition > 0.95, "{t:?}");
+    // Eaten up and not coming back
+    w.ecology.pods_density.fill(0.0);
+    keep(&mut w, 60, 0.2);
+    let t = w.fishes.telemetry(FishSpecies::Mandarin);
+    assert_eq!(t.starved, 1, "{t:?}");
+    assert_balanced(&w);
+}
+
+#[test]
+fn a_blenny_scrapes_films_and_leaves_the_nori() {
+    let mut w = tank(0, 0);
+    w.set_fishes(FishSpecies::Blenny, 1);
+    let n = w.baked.patches.len();
+    for _ in 0..30 {
+        w.ecology.algae_cover[ALGAE_TURF * n..][..n].fill(0.2);
+        w.ecology.life.nori_g = 0.5;
+        keep(&mut w, 1, 0.1);
+        assert_eq!(w.ecology.life.nori_g, 0.5);
+    }
+    let t = w.fishes.telemetry(FishSpecies::Blenny);
+    assert!(t.condition > 0.95 && t.eaten_g > 1.0, "{t:?}");
+    w.ecology.algae_cover.fill(0.0);
+    w.ecology.hair_g_m2.fill(0.0);
+    keep(&mut w, 90, 0.1);
+    assert_eq!(w.fishes.telemetry(FishSpecies::Blenny).starved, 1);
+    assert_balanced(&w);
+}
+
+#[test]
+fn added_fishes_live_on_what_they_are_said_to_need() {
+    let mut w = tank(0, 0);
+    let kinds = [
+        (FishSpecies::BlueTang, 1, 0.25),
+        (FishSpecies::Foxface, 1, 0.22),
+        (FishSpecies::FlameAngel, 1, 0.09),
+        (FishSpecies::RoyalGramma, 1, 0.03),
+        (FishSpecies::Chromis, 7, 0.025),
+        (FishSpecies::YellowWrasse, 2, 0.04),
+        (FishSpecies::WatchmanGoby, 2, 0.03),
+    ];
+    for (s, n, _) in kinds {
+        w.set_fishes(s, n + 1);
+        assert_eq!(w.fishes.count(s), n, "{s:?}");
+    }
+    for _ in 0..30 {
+        w.ecology.life.nori_g = 2.0;
+        keep(&mut w, 1, 0.3);
+    }
+    for (s, n, about) in kinds {
+        let t = w.fishes.telemetry(s);
+        assert!(t.alive == n && t.condition > 0.9, "{s:?} {t:?}");
+        let each = t.eaten_g / 30.0 / n as f64;
+        println!("{s:?} eats {each:.3} g a day");
+        assert!(
+            (0.6 * about..1.5 * about).contains(&each),
+            "{s:?} eats {each:.3} g a day"
+        );
+    }
+    assert_balanced(&w);
+}
+
+#[test]
+fn blenny_goby_and_mandarin_rest_on_the_ground() {
+    let mut w = tank(0, 0);
+    let kinds = [
+        FishSpecies::Blenny,
+        FishSpecies::WatchmanGoby,
+        FishSpecies::Mandarin,
+    ];
+    for s in kinds {
+        w.set_fishes(s, 1);
+    }
+    w.sim_time_s = 5.0 * 3600.0;
+    swim(&mut w, 40, |_| {});
+    let mut sat = [0; 3];
+    let mut on = [[0; 2]; 3];
+    let mut went = [0.0_f32; 3];
+    let from: Vec<_> = w.fishes.fishes.iter().map(|f| f.pos).collect();
+    let seconds = 240;
+    swim(&mut w, seconds, |w| {
+        for (k, f) in w.fishes.fishes.iter().enumerate() {
+            let field = &w.baked.field;
+            let rock = field.eval_rock_sdf(f.pos);
+            let sand = f.pos[1] - field.sand_height(f.pos[0], f.pos[2]);
+            if rock.min(sand) < 0.16 * f.length_m {
+                sat[k] += 1;
+                on[k][(sand < rock) as usize] += 1;
+            }
+            went[k] = went[k].max(gap(f.pos, from[k]));
+        }
+    });
+    for (k, s) in kinds.into_iter().enumerate() {
+        assert!(
+            sat[k] > seconds / 2,
+            "{s:?} rests {} of {seconds} s",
+            sat[k]
+        );
+        assert!(went[k] > 0.05, "{s:?} stays where it is");
+        let [rock, sand] = on[k];
+        let right = if s == FishSpecies::WatchmanGoby {
+            sand > rock
+        } else {
+            rock > sand
+        };
+        assert!(right, "{s:?} rests on rock {rock} s, on sand {sand} s");
+    }
+}
+
+#[test]
+fn a_yellow_wrasse_sleeps_under_the_sand() {
+    let mut w = tank(0, 0);
+    w.set_fishes(FishSpecies::YellowWrasse, 2);
+    w.set_fishes(FishSpecies::WatchmanGoby, 1);
+    let depth = |w: &ReefWorld, k: usize| {
+        let p = w.fishes.fishes[k].pos;
+        w.baked.field.sand_height(p[0], p[2]) - p[1]
+    };
+    w.sim_time_s = 5.0 * 3600.0;
+    swim(&mut w, 60, |_| {});
+    for k in 0..3 {
+        assert!(depth(&w, k) < 0.0, "in the sand by day");
+    }
+    // A fright sends the goby into the sand
+    w.fishes.startle(2);
+    swim(&mut w, 5, |_| {});
+    assert!(depth(&w, 2) > 0.008, "{} m deep", depth(&w, 2));
+
+    w.sim_time_s = 16.0 * 3600.0;
+    swim(&mut w, 90, |_| {});
+    for (k, f) in w.fishes.fishes.iter().enumerate() {
+        assert!(
+            f.motion.in_hole(),
+            "{:?} is awake at {:?}",
+            f.species,
+            f.pos
+        );
+        assert!(depth(&w, k) > 0.008, "{} m deep", depth(&w, k));
+    }
+    // It breathes there, and comes out again in the morning
+    keep(&mut w, 2, 0.1);
+    assert_eq!(w.fishes.fishes.len(), 3);
+    w.sim_time_s = 5.0 * 3600.0;
+    swim(&mut w, 60, |_| {});
+    for k in 0..3 {
+        assert!(depth(&w, k) < 0.0, "still in the sand");
+    }
+}
+
+#[test]
+fn a_royal_gramma_turns_its_belly_to_the_rock() {
+    let mut w = tank(0, 0);
+    w.set_fishes(FishSpecies::RoyalGramma, 1);
+    w.sim_time_s = 5.0 * 3600.0;
+    swim(&mut w, 20, |_| {});
+    let (mut near, mut belly, mut rolled) = (0, 0, 0);
+    swim(&mut w, 300, |w| {
+        let f = &w.fishes.fishes[0];
+        let field = &w.baked.field;
+        let rock = field.eval_rock_sdf(f.pos);
+        let sand = f.pos[1] - field.sand_height(f.pos[0], f.pos[2]);
+        let lean = f.drive().lean;
+        rolled += (lean.abs() > 1.0) as usize;
+        if rock < 0.5 * f.length_m && rock < sand {
+            near += 1;
+            // A point under its belly is nearer to the rock than one over its back
+            let d = f.drive();
+            let at = |y: f32| field.eval_rock_sdf(reef_procgen::fish_rig::place(&d, [0.0, y, 0.0]));
+            belly += (at(-0.2) < at(0.2)) as usize;
+        }
+    });
+    assert!(near > 60, "near the rock for {near} s only");
+    assert!(4 * belly > 3 * near, "belly to it for {belly} of {near} s");
+    assert!(rolled > 15, "never on its side: {rolled} s");
+}
+
+#[test]
+fn chromis_keep_together() {
+    let mut w = tank(0, 0);
+    w.set_fishes(FishSpecies::Chromis, 7);
+    w.sim_time_s = 5.0 * 3600.0;
+    swim(&mut w, 30, |_| {});
+    let mut apart = Vec::new();
+    swim(&mut w, 60, |w| {
+        let f = &w.fishes.fishes;
+        let mid: [f32; 3] =
+            std::array::from_fn(|k| f.iter().map(|f| f.pos[k]).sum::<f32>() / f.len() as f32);
+        apart.extend(f.iter().map(|f| gap(f.pos, mid)));
+    });
+    apart.sort_by(f32::total_cmp);
+    let usual = apart[apart.len() / 2];
+    assert!((0.04..0.25).contains(&usual), "{usual} m from their middle");
 }
