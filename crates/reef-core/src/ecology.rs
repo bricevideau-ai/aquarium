@@ -2185,7 +2185,7 @@ impl EcologyState {
             let strength = (snail.condition - STARVED) / (WEAK - STARVED);
             snail.health = snail.health.min(strength.clamp(harm::HUNGRY, 1.0));
         }
-        self.bury_dead_snails(baked);
+        self.bury_dead_snails(baked, day, dt_days);
         self.breed_snails(baked, light_mult, day, dt_days);
 
         // ------------------------------------------------------------------

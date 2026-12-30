@@ -27,13 +27,13 @@ use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP
 use reef_kernels::ecology::{DetritusParams, ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::rates::{monod, warmth_rate};
 use reef_kernels::sdf_math::hash_u32;
-use reef_kernels::units::{molar_mass, HOURS_PER_DAY};
+use reef_kernels::units::{molar_mass, DAYS_PER_YEAR, HOURS_PER_DAY};
 use reef_kernels::PatchMaterial;
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
 use crate::ecology::{ammonium_share, EcologyState, SnailAgent, SnailSpecies, FILM_G_M2};
-use crate::random::unit_16;
+use crate::random::{unit_16, unit_24};
 
 /// The thin film of bacteria and single-celled algae on every hard surface, coralline crust
 /// included, is what rock grazers live on where no turf is left. It is too thin to be seen or to
@@ -76,8 +76,8 @@ pub const STARVED: f32 = 0.4;
 const FULL: f32 = 1.25;
 /// Share of its ration a full grazer still takes.
 const GRAZES_WHEN_FULL: f32 = 0.3;
-/// Snails of one kind the tank keeps track of; young beyond that are lost. Of dove snails and
-/// the tiny *Collonista* more fit: 240 of the latter weigh as much as three Trochus.
+/// Snails of one kind that can be put in; how many live there later depends on their food alone. Of dove
+/// snails and the tiny *Collonista* more fit: 240 of the latter weigh as much as three Trochus.
 pub const MAX_SNAILS: usize = 60;
 pub const MAX_TINY_SNAILS: usize = 240;
 /// How high above the sand a snail that comes from there sticks its eggs.
@@ -198,8 +198,8 @@ pub struct SnailTraits {
     /// Young that live that long per clutch where there is plenty to eat, and their scale then.
     pub young: f32,
     pub young_scale: f32,
-    /// The most of them the tank keeps track of.
-    pub most: usize,
+    /// How long a full-grown one lives on average (days); unknown for the others, which do not die of age.
+    pub lives_days: Option<f32>,
 }
 
 const TROCHUS: SnailTraits = SnailTraits {
@@ -225,7 +225,7 @@ const TROCHUS: SnailTraits = SnailTraits {
     nursery_days: 0.0,
     young: 0.0,
     young_scale: 0.0,
-    most: MAX_SNAILS,
+    lives_days: None,
 };
 
 const CERITH: SnailTraits = SnailTraits {
@@ -252,7 +252,7 @@ const CERITH: SnailTraits = SnailTraits {
     nursery_days: 75.0,
     young: 1.5,
     young_scale: 0.17,
-    most: MAX_SNAILS,
+    lives_days: None,
 };
 
 const STOMATELLA: SnailTraits = SnailTraits {
@@ -281,7 +281,7 @@ const STOMATELLA: SnailTraits = SnailTraits {
     nursery_days: 30.0,
     young: 3.0,
     young_scale: 0.20,
-    most: MAX_SNAILS,
+    lives_days: None,
 };
 
 const COLUMBELLA: SnailTraits = SnailTraits {
@@ -309,7 +309,8 @@ const COLUMBELLA: SnailTraits = SnailTraits {
     nursery_days: 45.0,
     young: 4.0,
     young_scale: 0.18,
-    most: MAX_TINY_SNAILS,
+    // One to two years, without a source for the family. Any day may be the last
+    lives_days: Some(1.5 * DAYS_PER_YEAR),
 };
 
 const NASSARIUS: SnailTraits = SnailTraits {
@@ -335,7 +336,7 @@ const NASSARIUS: SnailTraits = SnailTraits {
     nursery_days: 0.0,
     young: 0.0,
     young_scale: 0.0,
-    most: MAX_SNAILS,
+    lives_days: None,
 };
 
 /// A hermit crab clears over four times as much turf as a dove snail (Altman-Kurosaki et al. 2018).
@@ -364,7 +365,7 @@ const HERMIT_CRAB: SnailTraits = SnailTraits {
     nursery_days: 0.0,
     young: 0.0,
     young_scale: 0.0,
-    most: MAX_SNAILS,
+    lives_days: None,
 };
 
 /// *Collonista*: up to 6 mm, many below 3 mm, eats films and diatoms at night, multiplies in tanks and
@@ -393,7 +394,7 @@ const COLLONISTA: SnailTraits = SnailTraits {
     nursery_days: 30.0,
     young: 2.0,
     young_scale: 0.25,
-    most: MAX_TINY_SNAILS,
+    lives_days: None,
 };
 
 /// Number of snail species, hermit crabs included.
@@ -744,6 +745,11 @@ pub(crate) struct Day {
     pub cell: usize,
 }
 
+/// Whether snail `id` dies of old age in step number `step`, of which it survives all but the share `chance`.
+fn last_day(id: u32, step: u32, chance: f32) -> bool {
+    unit_24(hash_u32(hash_u32(id) ^ step)) < chance
+}
+
 impl EcologyState {
     /// A starting film on rock and on the panes that are left to grow over.
     pub(crate) fn seed_film(&mut self, baked: &BakedAquascape) {
@@ -1014,13 +1020,16 @@ impl EcologyState {
 
     /// Take the dead out; their bodies are torn apart and drift off as detritus, or sink to the
     /// sand below for the scavengers.
-    pub(crate) fn bury_dead_snails(&mut self, baked: &BakedAquascape) {
+    pub(crate) fn bury_dead_snails(&mut self, baked: &BakedAquascape, day: f64, dt_days: f32) {
         let mut left = 0.0;
         let scavenged = self.has_scavengers();
+        let step = (day / dt_days as f64).round() as u32;
         let mut bodies: Vec<([f32; 3], f32)> = Vec::new();
         let died = &mut self.life.died;
         self.snails.retain(|s| {
-            let lives = s.condition > STARVED && s.health > DEAD_HEALTH;
+            let old = s.species.traits().lives_days.filter(|_| s.mature());
+            let ends = old.is_some_and(|days| last_day(s.id, step, dt_days / days));
+            let lives = s.condition > STARVED && s.health > DEAD_HEALTH && !ends;
             if !lives {
                 let grams = s.condition * s.healthy_tissue_g() + s.eggs_g;
                 if scavenged {
@@ -1155,10 +1164,7 @@ impl EcologyState {
             let luck = unit_16(roll);
             let expected = 2.0 * t.young * food / (food + YOUNG_HALF_FOOD_G_M2);
             let each = t.tissue_g * t.young_scale.powi(3);
-            let room = t.most.saturating_sub(self.snail_count(b.species));
-            let young = ((expected * luck).round() as usize)
-                .min(room)
-                .min((b.eggs_g / each) as usize);
+            let young = ((expected * luck).round() as usize).min((b.eggs_g / each) as usize);
             for k in 0..young {
                 // Young that crawl out of eggs stay near them, Stomatella larvae drift anywhere
                 let site = if t.breeding == Breeding::EggMasses {
@@ -1241,6 +1247,17 @@ mod tests {
 
     /// What the algae of the sand take from the water is all in them, in the sand below, or back in
     /// the water; and they grow in light only.
+    #[test]
+    fn snails_live_as_long_as_their_kind_on_average() {
+        let (lives, hour) = (100.0, 1.0 / 24.0);
+        let ages = (0..2000).map(|id| {
+            let steps = (0..).take_while(|&k| !last_day(id, k, hour / lives));
+            steps.count() as f32 * hour
+        });
+        let mean = ages.sum::<f32>() / 2000.0;
+        assert!((93.0..107.0).contains(&mean), "{mean} days");
+    }
+
     #[test]
     fn sand_algae_keep_their_carbon_and_nitrogen() {
         let flow = FlowSolveOptions {

@@ -263,7 +263,7 @@ fn a_few_collonista_from_live_rock_become_many() {
     keep(&mut w, 100, 0.40, 0.3);
     let e = &w.ecology;
     let many = e.snail_count(SnailSpecies::Collonista);
-    assert!((30..=240).contains(&many), "{many} Collonista");
+    assert!((30..=1000).contains(&many), "{many} Collonista");
     // They stay tiny
     let longest = e.snails.iter().map(|s| s.length_m()).fold(0.0, f32::max);
     assert!((0.004..0.0065).contains(&longest), "{longest} m");
