@@ -144,7 +144,7 @@ pub struct ShellSpecies {
 }
 
 /// Indo-Pacific top shell as sold for reef tanks (*Trochus* / *Tectus*): straight-sided cone of
-/// ~8 flat whorls with an apical angle near 70°, sharp angulated periphery, flat base with a
+/// ~8 flat whorls with an apical angle near 65°, sharp angulated periphery, flat base with a
 /// pearly aperture nearly in the basal plane, granulose spiral cords and oblique red-brown
 /// flames on cream.
 pub fn trochus() -> ShellSpecies {
@@ -153,14 +153,14 @@ pub fn trochus() -> ShellSpecies {
         form: ShellParams {
             turns: 8.0,
             gain_per_turn: 1.30,
-            spire_half_angle_deg: 36.0,
+            spire_half_angle_deg: 32.0,
             // (dr, dz) in units of h from the curve centre: upper suture, flat outer face, keel,
             // gently convex base running in to a narrow umbilicus, columella, roof (hidden).
             profile: vec![
-                [-0.63, 0.87],
+                [-0.545, 0.87],
                 [0.02, 0.04],
-                [0.63, -0.87],
-                [0.69, -0.98],
+                [0.545, -0.87],
+                [0.605, -0.98],
                 [-0.6, -1.12],
                 [-1.9, -1.22],
                 [-3.3, -1.12],
@@ -1694,6 +1694,7 @@ mod tests {
         let t_ratio = t.height_m / (2.0 * t.radius_m);
         let c_ratio = c.height_m / (2.0 * c.radius_m);
         assert!(t_ratio > 0.7 && t_ratio < 1.4, "trochus h/d {t_ratio}");
+        println!("Trochus {t_ratio:.2} as high as wide, cerith {c_ratio:.2}");
         assert!(c_ratio > 2.2, "cerith h/d {c_ratio}");
     }
 

@@ -612,11 +612,9 @@ fn brittle_stars_live_on_waste_and_never_climb_glass() {
     let fed = t.snail_condition[SnailSpecies::BrittleStar as usize];
     assert!(fed > 1.0, "condition {fed}");
     keep(&mut w, 60, 0.0, 0.0);
-    let t = w.telemetry().ecology;
-    assert!(
-        t.alive(SnailSpecies::BrittleStar) == 0
-            || t.snail_condition[SnailSpecies::BrittleStar as usize] < 0.7
-    );
+    // Those that are left live on what the dead leave
+    let left = w.telemetry().ecology.alive(SnailSpecies::BrittleStar);
+    assert!(left < 4, "{left} left without food");
 }
 
 #[test]
