@@ -7,8 +7,8 @@ use godot::classes::{ArrayMesh, Image, MultiMesh};
 use godot::prelude::*;
 use reef_core::{ReefWorld, UrchinSpecies};
 use reef_kernels::sdf_math::hash_u32;
-use reef_procgen::diadema::{Spines, Stand};
-use reef_procgen::proc_mesh::smoothstep;
+use reef_procgen::diadema::{spine_scale, Spines, Stand};
+use reef_procgen::proc_mesh::{length, smoothstep};
 
 use crate::paint::{cross3, normalize3, own_number, to_byte, unit_8, LONGEST_FRAME_S};
 
@@ -72,14 +72,32 @@ impl Pincushions {
     pub fn poses(&mut self, world: Option<&ReefWorld>, dt: f32) -> VarArray {
         /// Banded spines turn black over this range of size (m; by eye), and some keep more of it than others.
         const BANDED_M: [f32; 2] = [0.022, 0.055];
+        /// Longest spine of a grown one with half its shell, in its widths.
+        const REACH: f32 = 3.2;
+        /// Size of a crown of tentacles that is drawn in, against that of an open one (by eye).
+        const SHUT: f32 = 0.6;
         let mut out = VarArray::new();
         let Some(w) = world else {
             return out;
         };
-        let room = |p| crate::snaildrape::ground(w, p);
         let all = || (w.urchins.urchins.iter()).filter(|u| u.species == UrchinSpecies::Diadema);
         self.spines.retain(|id, _| all().any(|u| u.id == *id));
         for u in all() {
+            // Corals and anemones that its spines may reach; tentacles that it comes close to are drawn in
+            let near = w
+                .urchins
+                .bodies_near(u.pos, REACH * spine_scale(u.diameter_m) * u.diameter_m);
+            let [mut near, tentacles] = near;
+            near.extend(
+                (tentacles.into_iter())
+                    .map(|b| (b.0, b.1 * (SHUT + (1.0 - SHUT) * w.polyp_calm(b)))),
+            );
+            let room = |p: [f32; 3]| {
+                let bodies = near
+                    .iter()
+                    .map(|(o, r)| length(std::array::from_fn(|k| o[k] - p[k])) - r);
+                bodies.fold(crate::snaildrape::ground(w, p), f32::min)
+            };
             let spines = self.spines.entry(u.id);
             let spines = spines.or_insert_with(|| Spines::new(u.id));
             let turned = [u.normal, u.heading];

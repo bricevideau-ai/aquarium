@@ -251,6 +251,10 @@ impl Spines {
         /// Step to feel the slope (m), and the shortest that a spine is drawn.
         const SLOPE_M: f32 = 0.0015;
         const SHORTEST: f32 = 0.06;
+        /// Room between a spine and the drawn surface of things, which has finer bumps, and the shortest step along it
+        /// (m).
+        const SKIN_M: f32 = 0.0010;
+        const LEAST_STEP_M: f32 = 0.0005;
         self.time += dt;
         let t = self.time;
         let d = at.diameter_m;
@@ -300,17 +304,19 @@ impl Spines {
                     break;
                 }
             }
-            // Where there is no way round, only as much shows as has room
-            let mut has = SHORTEST;
-            for k in 1..=10 {
-                let share = k as f32 / 10.0;
-                if room(add(root, scale3(way, share * len))) < 0.0 {
-                    break;
-                }
-                has = share;
-            }
             let aim = at.to_body(way);
             now.0 = normalize(add(scale3(now.0, 1.0 - ease), scale3(aim, ease)));
+            // Where there is no way round, only as much shows as has room, felt all along the way it points now
+            let way = at.to_world(now.0);
+            let mut has = SHORTEST * len;
+            while has < len {
+                let gap = room(add(root, scale3(way, has))) - SKIN_M;
+                if gap < 0.0 {
+                    break;
+                }
+                has += gap.max(LEAST_STEP_M);
+            }
+            let has = (has / len).min(1.0);
             now.1 = has.min(lerp(now.1, has, ease));
             [now.0[0], now.0[1], now.0[2], s.len * scale * now.1]
         })
@@ -353,5 +359,35 @@ mod tests {
                 assert!(room(tip) > -0.001, "{tip:?} at {f}");
             }
         }
+    }
+
+    /// Not even a thin branch among the spines is run through, also while the urchin walks by.
+    #[test]
+    fn spines_pass_a_branch_by() {
+        const BRANCH_R: f32 = 0.002;
+        let rod = |p: V3| (p[0] - 0.04).hypot(p[2] - 0.01) - BRANCH_R;
+        let room = |p: V3| p[1].min(rod(p));
+        let mut spines = Spines::new(3);
+        let mut long = 0.0;
+        for f in 0..240 {
+            let stand = Stand {
+                pos: [0.0, 0.003, 0.0001 * f as f32],
+                turn: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                diameter_m: 0.03,
+            };
+            let now = spines.advance(&stand, &room, 1.0 / 60.0);
+            long = now.iter().map(|n| n[3]).sum::<f32>() / now.len() as f32;
+            for (n, rest) in now.iter().zip(super::spines()) {
+                for k in 0..200 {
+                    let along = scale3([n[0], n[1], n[2]], n[3] * k as f32 / 200.0);
+                    let q = scale3(add(rest.root, along), stand.diameter_m);
+                    assert!(rod(add(stand.pos, q)) > 0.0, "through it at {f}");
+                }
+            }
+        }
+        // And they are not just cut short
+        let rest = super::spines();
+        let full = rest.iter().map(|s| s.len).sum::<f32>() / rest.len() as f32 * spine_scale(0.03);
+        assert!(long > 0.75 * full, "{long} of {full}");
     }
 }

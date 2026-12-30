@@ -215,6 +215,13 @@ impl ReefController {
         coralvis::colonies(self.sim.view.as_ref())
     }
 
+    /// How far each polyp of `build_corals` with long tentacles is out for the urchins around (0 to 1), in their order.
+    #[func]
+    fn large_polyp_calm(&self) -> PackedFloat32Array {
+        let calm = self.sim.view.iter().flat_map(coralvis::calm);
+        calm.collect()
+    }
+
     /// A stony coral on a flat rock, without a tank (see `coralvis::sample`).
     #[func]
     fn build_stony_sample(species: i64, size_m: f32, seed: i64) -> VarDictionary {

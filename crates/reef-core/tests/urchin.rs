@@ -341,9 +341,7 @@ fn urchins_eat_nori() {
         u.patch_idx = below;
         u.target_patch_idx = below;
         u.pos = [p.pos_x[below], p.pos_y[below], p.pos_z[below]];
-        for c in &mut w.cca.total_cover {
-            *c = 0.0;
-        }
+        w.cca.total_cover.fill(0.0);
         w.cca.cover.fill(0.0);
         w.ecology.algae_cover.fill(0.0);
         let sheet_g = 0.5;
@@ -354,4 +352,41 @@ fn urchins_eat_nori() {
         assert!(gone > 0.02, "{species:?} ate {gone} g");
         assert!((w.urchins.eaten.c / carbon - 1.0).abs() < 1e-3);
     }
+}
+
+/// Urchins keep out of the tentacles of a torch coral, and one that comes near makes its polyps draw in.
+#[test]
+fn an_urchin_and_a_torch_coral_keep_apart() {
+    use reef_core::coral::StonySpecies;
+    let mut w = fast_world();
+    w.set_stony_coral(StonySpecies::Torch, 2);
+    w.set_urchins(UrchinSpecies::Diadema, 2);
+    // It learns where the corals are in a full step
+    w.step_seconds(3600.0);
+    let crowns = w.corals.tentacles();
+    assert!(!crowns.is_empty());
+    let nearest = |w: &ReefWorld| {
+        let gaps = w.urchins.urchins.iter().flat_map(|u| {
+            let up = 0.4 * u.diameter_m;
+            let at: [f32; 3] = std::array::from_fn(|k| u.pos[k] + up * u.normal[k]);
+            crowns.iter().map(move |(c, r)| {
+                let d = (0..3).map(|k| (at[k] - c[k]).powi(2)).sum::<f32>();
+                d.sqrt() - r - 0.5 * u.diameter_m
+            })
+        });
+        gaps.fold(f32::MAX, f32::min)
+    };
+    for _ in 0..24 * 6 {
+        graze(&mut w, 12);
+        dark(&mut w, 1);
+        assert!(nearest(&w) > 0.0, "{} m into the crown", -nearest(&w));
+    }
+
+    let u = w.urchins.urchins[0].pos;
+    let beside = |gap: f32| ([u[0] + 0.03 + gap, u[1], u[2]], 0.015);
+    let calm = [0.0, 0.02, 0.05].map(|g| w.polyp_calm(beside(g)));
+    assert!(
+        calm[0] < 0.1 && calm[0] < calm[1] && calm[1] < calm[2],
+        "{calm:?}"
+    );
 }

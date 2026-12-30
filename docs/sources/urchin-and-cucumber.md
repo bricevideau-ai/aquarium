@@ -34,7 +34,7 @@ What is not listed here works as in the collector urchin, with the same numbers.
 
 In a tank (one of 3 cm in a lean young tank, 30 days): 112 polyps of *Xenia* without it, 52 with it, and it still lost weight (0.69 of its normal tissue). With 0.15 g of nori a day it was back at 0.85 after 12 more days.
 
-**Assumed**: how far it looks for a hole (0.6 m) and how it weighs distance against darkness, the light at which it turns home, twice its night speed on the way.
+**Assumed**: how far it looks for a hole (0.6 m) and how it weighs distance against darkness, the light at which it turns home, twice its night speed on the way; that both urchins keep half their width off stinging tentacles, and that the polyps of large-polyped corals and anemones draw in when an urchin is nearer than one and a half times its width, and are shut at a quarter.
 
 Not modelled: wearing down rock (0.31 g of limestone a day at 30 mm in the Red Sea, [bioerosion study][bioe]), nibbling at stony corals and mushrooms, which some keepers report, venom, and spawning.
 

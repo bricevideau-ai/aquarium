@@ -239,6 +239,8 @@ mod room {
     pub const PUSHED_OFF: f32 = 0.4;
     /// How near a wall comes to its centre, relative to its radius.
     pub const TOUCHES: f32 = 0.9;
+    /// How far it stays off tentacles that sting (assumed).
+    pub const OFF_STINGS: f32 = 0.5;
     /// How far under the sand a patch may lie (m).
     pub const BURIED_M: f32 = 0.004;
     /// Its size is rounded up to one in so many parts of a metre.
@@ -319,7 +321,7 @@ impl Urchin {
         (self.gut.c as f32 * G_PER_MOL_C / (self.intake_g_day() * GUT_DAYS)).clamp(0.0, 1.0)
     }
 
-    fn centre(&self) -> [f32; 3] {
+    pub(crate) fn centre(&self) -> [f32; 3] {
         std::array::from_fn(|k| {
             self.pos[k] + room::CENTRE_HEIGHT * self.diameter_m * self.normal[k]
         })
@@ -383,13 +385,19 @@ pub struct UrchinState {
     scents: [Vec<f32>; UrchinSpecies::ALL.len()],
     /// Balls it has to walk around (centre, radius), and which version of them.
     #[serde(skip)]
-    obstacles: Vec<([f32; 3], f32)>,
+    obstacles: Vec<Ball>,
+    /// Tentacles that sting, spread out, of large-polyped corals and anemones.
     #[serde(skip)]
-    obstacles_rev: u32,
+    stinging: Vec<Ball>,
+    #[serde(skip)]
+    obstacles_rev: Option<u32>,
     /// How far each patch is from the hole of an urchin, by its number (m).
     #[serde(skip)]
     ways: HashMap<u32, (usize, Vec<f32>)>,
 }
+
+/// Centre and radius (m).
+pub type Ball = ([f32; 3], f32);
 
 /// The parts of the tank an urchin grazes on and gives back to.
 pub struct Pasture<'a> {
@@ -1009,11 +1017,19 @@ impl UrchinState {
         scent
     }
 
-    /// Tell the urchins what stands on the rock, corals for one; `rev` changes with it.
-    pub(crate) fn set_obstacles(&mut self, rev: u32, balls: impl FnOnce() -> Vec<([f32; 3], f32)>) {
-        if rev != self.obstacles_rev {
-            self.obstacles_rev = rev;
-            self.obstacles = balls();
+    /// Bodies that stand on the rock, and spread tentacles, whose surface is within `reach` (m) of `p`.
+    pub fn bodies_near(&self, p: [f32; 3], reach: f32) -> [Vec<Ball>; 2] {
+        [&self.obstacles, &self.stinging].map(|all| {
+            let near = all.iter().filter(|(o, r)| dist(*o, p) < r + reach);
+            near.copied().collect()
+        })
+    }
+
+    /// Tell the urchins what stands on the rock, corals for one, and which tentacles sting; `rev` changes with it.
+    pub(crate) fn set_obstacles(&mut self, rev: u32, balls: impl FnOnce() -> [Vec<Ball>; 2]) {
+        if self.obstacles_rev != Some(rev) {
+            self.obstacles_rev = Some(rev);
+            [self.obstacles, self.stinging] = balls();
             self.walkable.clear();
         }
     }
@@ -1043,7 +1059,11 @@ impl UrchinState {
                     && self
                         .obstacles
                         .iter()
-                        .all(|(o, r)| dist(*o, centre) > r + 0.5 * diameter_m);
+                        .all(|(o, r)| dist(*o, centre) > r + 0.5 * diameter_m)
+                    && self
+                        .stinging
+                        .iter()
+                        .all(|(o, r)| dist(*o, centre) > r + (0.5 + room::OFF_STINGS) * diameter_m);
                 (
                     walkable,
                     dist(q, on) > room::PUSHED_OFF * TRAIL_WIDTH * diameter_m,
