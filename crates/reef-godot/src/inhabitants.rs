@@ -10,7 +10,7 @@ use reef_core::worker::Tweak;
 use reef_core::ReefWorld;
 
 use crate::{
-    coralvis, cucumbervis, fishvis, matvis, plantvis, settledvis, shrimpvis, urchinvis,
+    coralvis, crabvis, cucumbervis, fishvis, matvis, plantvis, settledvis, shrimpvis, urchinvis,
     ReefController,
 };
 #[godot_api(secondary)]
@@ -144,6 +144,28 @@ impl ReefController {
     #[func]
     fn shrimp_poses(&mut self, delta: f32) -> VarArray {
         self.troupe.poses(self.sim.view.as_ref(), delta)
+    }
+
+    /// Bodies of an emerald crab and a brittle star, moved by the bones from `crab_poses` and `star_poses`.
+    #[func]
+    fn build_crab_mesh() -> Gd<ArrayMesh> {
+        crabvis::crab_mesh()
+    }
+
+    #[func]
+    fn build_star_mesh() -> Gd<ArrayMesh> {
+        crabvis::star_mesh()
+    }
+
+    /// Move the crabs or the brittle stars on by `delta` seconds: see `Crawlers::crab_poses`.
+    #[func]
+    fn crab_poses(&mut self, delta: f32) -> VarArray {
+        self.crawlers.crab_poses(self.sim.view.as_ref(), delta)
+    }
+
+    #[func]
+    fn star_poses(&mut self, delta: f32) -> VarArray {
+        self.crawlers.star_poses(self.sim.view.as_ref(), delta)
     }
 
     /// Body (surface 0) and fins (surface 1) of a fish of the shape with this number, moved by the bones from `fish_poses`.

@@ -1,0 +1,185 @@
+//! Emerald crabs and brittle stars for the viewer: their rigs, and the empty shells that the crabs leave.
+
+use std::collections::HashMap;
+
+use godot::classes::ArrayMesh;
+use godot::prelude::*;
+use reef_core::shrimp::RemainsOf;
+use reef_core::{ReefWorld, SnailAgent, SnailSpecies};
+use reef_procgen::stepping::Place;
+use reef_procgen::{brittle_star_rig, crab_rig};
+
+use crate::paint::{own_number, LONGEST_FRAME_S};
+use crate::procvis::add_proc_surface;
+use crate::shrimpvis::packed;
+
+type V3 = [f32; 3];
+
+pub fn crab_mesh() -> Gd<ArrayMesh> {
+    let mut mesh = ArrayMesh::new_gd();
+    add_proc_surface(&mut mesh, &reef_procgen::crab::crab_mesh(1));
+    mesh
+}
+
+pub fn star_mesh() -> Gd<ArrayMesh> {
+    let mut mesh = ArrayMesh::new_gd();
+    add_proc_surface(&mut mesh, &reef_procgen::brittle_star::brittle_star_mesh(1));
+    mesh
+}
+
+/// Where `s` is, and whether it is out for food.
+fn place(w: &ReefWorld, s: &SnailAgent) -> (Place, bool) {
+    let place = Place {
+        pos: s.pos,
+        normal: s.normal,
+        heading: s.heading,
+        length_m: s.length_m(),
+    };
+    (place, !w.ecology.is_hidden(s))
+}
+
+fn told(bones: &[[f32; 8]], at: &Place, seed: f32, shed_days: Option<f32>) -> VarDictionary {
+    let mut d = VarDictionary::new();
+    d.set("bones", &packed(bones));
+    d.set("length", at.length_m);
+    d.set("seed", seed);
+    d.set("shed", shed_days.is_some());
+    d.set("age", shed_days.unwrap_or(0.0));
+    d
+}
+
+#[derive(Default)]
+pub struct Crawlers {
+    crabs: HashMap<u32, crab_rig::Rig>,
+    stars: HashMap<u32, brittle_star_rig::Rig>,
+}
+
+fn living(w: &ReefWorld, species: SnailSpecies) -> impl Iterator<Item = &SnailAgent> {
+    let snails = w.ecology.snails.iter();
+    snails.filter(move |s| s.alive && s.species == species)
+}
+
+impl Crawlers {
+    /// Move the crabs on by `dt` seconds. A dictionary for each crab and each empty shell: `bones`, `length`, `seed`,
+    /// `shed` (an empty shell) and `age` (of that, days).
+    pub fn crab_poses(&mut self, world: Option<&ReefWorld>, dt: f32) -> VarArray {
+        let mut out = VarArray::new();
+        let Some(w) = world else {
+            return out;
+        };
+        let ground = |p: V3| crate::snaildrape::ground(w, p);
+        let dt = dt.clamp(0.0, LONGEST_FRAME_S);
+        let species = SnailSpecies::EmeraldCrab;
+        self.crabs
+            .retain(|id, _| living(w, species).any(|s| s.id == *id));
+        for s in living(w, species) {
+            let (place, about) = place(w, s);
+            let new = || crab_rig::Rig::new(s.id);
+            let rig = self.crabs.entry(s.id).or_insert_with(new);
+            let bones = rig.advance(&crab_rig::Drive { place, about }, &ground, dt);
+            out.push(&told(&bones, &place, own_number(s.id), None).to_variant());
+        }
+        for r in &w.shrimps.remains {
+            if r.of != RemainsOf::CrabMolt {
+                continue;
+            }
+            let (p, i) = (&w.baked.patches, r.patch);
+            let place = Place {
+                pos: [p.pos_x[i], p.pos_y[i], p.pos_z[i]],
+                normal: r.normal,
+                heading: r.heading,
+                length_m: r.length_m,
+            };
+            let bones = crab_rig::Rig::fallen(&place, i as u32, &ground);
+            out.push(&told(&bones, &place, own_number(i as u32), Some(r.age)).to_variant());
+        }
+        out
+    }
+
+    /// The same for the brittle stars.
+    pub fn star_poses(&mut self, world: Option<&ReefWorld>, dt: f32) -> VarArray {
+        let mut out = VarArray::new();
+        let Some(w) = world else {
+            return out;
+        };
+        let ground = |p: V3| crate::snaildrape::ground(w, p);
+        let dt = dt.clamp(0.0, LONGEST_FRAME_S);
+        let species = SnailSpecies::BrittleStar;
+        self.stars
+            .retain(|id, _| living(w, species).any(|s| s.id == *id));
+        for s in living(w, species) {
+            let (place, about) = place(w, s);
+            let new = || brittle_star_rig::Rig::new(s.id);
+            let rig = self.stars.entry(s.id).or_insert_with(new);
+            let bones = rig.advance(&brittle_star_rig::Drive { place, about }, &ground, dt);
+            out.push(&told(&bones, &place, own_number(s.id), None).to_variant());
+        }
+        out
+    }
+}
+
+/// One crab and one brittle star on a floor at height 0, for the gallery.
+#[derive(GodotClass)]
+#[class(init, base = RefCounted)]
+pub struct CrawlerPuppet {
+    #[init(val = crab_rig::Rig::new(7))]
+    crab: crab_rig::Rig,
+    #[init(val = brittle_star_rig::Rig::new(9))]
+    star: brittle_star_rig::Rig,
+}
+
+#[godot_api]
+impl CrawlerPuppet {
+    /// Start over as other individuals.
+    #[func]
+    fn reset(&mut self, seed: i64) {
+        self.crab = crab_rig::Rig::new(seed as u32);
+        self.star = brittle_star_rig::Rig::new(seed as u32);
+    }
+
+    /// Move on by `dt` seconds and return the bones of the crab.
+    #[func]
+    fn crab(
+        &mut self,
+        pos: Vector3,
+        heading: Vector3,
+        length: f32,
+        about: bool,
+        dt: f32,
+    ) -> PackedVector4Array {
+        let place = on_floor(pos, heading, length);
+        let drive = crab_rig::Drive { place, about };
+        packed(&self.crab.advance(&drive, &|p| p[1], dt))
+    }
+
+    /// The same for the brittle star.
+    #[func]
+    fn star(
+        &mut self,
+        pos: Vector3,
+        heading: Vector3,
+        length: f32,
+        about: bool,
+        dt: f32,
+    ) -> PackedVector4Array {
+        let place = on_floor(pos, heading, length);
+        let drive = brittle_star_rig::Drive { place, about };
+        packed(&self.star.advance(&drive, &|p| p[1], dt))
+    }
+
+    /// Bones of the empty shell of a crab on the floor.
+    #[func]
+    fn shed(pos: Vector3, heading: Vector3, length: f32, seed: i64) -> PackedVector4Array {
+        let place = on_floor(pos, heading, length);
+        packed(&crab_rig::Rig::fallen(&place, seed as u32, &|p| p[1]))
+    }
+}
+
+fn on_floor(pos: Vector3, heading: Vector3, length_m: f32) -> Place {
+    Place {
+        pos: [pos.x, pos.y, pos.z],
+        normal: [0.0, 1.0, 0.0],
+        heading: [heading.x, heading.y, heading.z],
+        length_m,
+    }
+}

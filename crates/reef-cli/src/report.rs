@@ -74,7 +74,7 @@ fn water(world: &ReefWorld, w: &WorldTelemetry, days: f32) {
 /// Algae, small life, snails and the surface of the sand.
 fn ecology(w: &WorldTelemetry) {
     println!(
-        "  Phase 3 Ecology: Feed={:.2} g/d | Detritus={:.2} g/m2 | Si={:.1} uM | Diatom={:.1}% Turf={:.1}% Hair={:.1} g/m2 Cyano={:.1}% | Pods={:.2} Infauna={:.2} (Db={:.2}e-9) | Snails={}T+{}C+{}S+{}D+{}N Hermit crabs={} Collonista={}",
+        "  Phase 3 Ecology: Feed={:.2} g/d | Detritus={:.2} g/m2 | Si={:.1} uM | Diatom={:.1}% Turf={:.1}% Hair={:.1} g/m2 Cyano={:.1}% | Pods={:.2} Infauna={:.2} (Db={:.2}e-9)",
         w.ecology.daily_feed_grams,
         w.ecology.mean_detritus_g_m2,
         w.ecology.silicate_umol_l,
@@ -85,19 +85,13 @@ fn ecology(w: &WorldTelemetry) {
         w.ecology.mean_pods_density,
         w.ecology.mean_infauna_density,
         w.ecology.mean_bioturbation_e9,
-        w.ecology.trochus_alive,
-        w.ecology.cerith_alive,
-        w.ecology.stomatella_alive,
-        w.ecology.columbella_alive,
-        w.ecology.nassarius_alive,
-        w.ecology.hermit_crabs_alive,
-        w.ecology.collonista_alive,
     );
     for (k, species) in reef_core::SnailSpecies::ALL.into_iter().enumerate() {
         if w.ecology.snail_condition[k] > 0.0 || w.ecology.snails_died[k] > 0 {
             println!(
-                "  {}: condition {:.2} | {} born, {} died",
+                "  {}: {} | condition {:.2} | {} born, {} died",
                 species.traits().name,
+                w.ecology.snails_alive[k],
                 w.ecology.snail_condition[k],
                 w.ecology.snails_born[k],
                 w.ecology.snails_died[k],

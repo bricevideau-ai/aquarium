@@ -6,8 +6,8 @@
 use crate::hermit::hermit_crab;
 use crate::proc_mesh::*;
 use crate::shell::{
-    cerith, collonista, columbella, ear_shell, grow_shell, nassarius, stomatella, trochus,
-    ShellSpecies,
+    astraea, cerith, collonista, columbella, ear_shell, grow_shell, nassarius, stomatella, trochus,
+    turbo, ShellSpecies,
 };
 use crate::snail_body::{Anatomy, Seat};
 use std::f32::consts::{PI, TAU};
@@ -211,6 +211,51 @@ fn collonista_animal() -> (Anatomy, Posture) {
         mouth_facing: [0.3, -1.0, 0.4],
         clearance: 0.0003,
         forward: 0.0004,
+    };
+    (body, posture)
+}
+
+/// *Lithopoma*: built like *Trochus*, with a shorter, paler foot and a thick lid of lime.
+fn astraea_animal() -> (Anatomy, Posture) {
+    /// Against *Trochus*.
+    const SMALLER: f32 = 0.88;
+    let body = Anatomy {
+        epipodial: 3,
+        operculum_radius: 0.0040,
+        skin: [0.075, 0.062, 0.040],
+        skin_side: [0.24, 0.21, 0.14],
+        sole: [0.62, 0.52, 0.36],
+        operculum: [0.72, 0.68, 0.58],
+        ..trochus_animal().0.grown(SMALLER)
+    };
+    let posture = Posture {
+        lean: 0.22,
+        mouth_facing: [0.3, -1.0, 0.5],
+        clearance: 0.0016,
+        forward: 0.0025,
+    };
+    (body, posture)
+}
+
+/// *Turbo*: the largest of these, a broad dark foot striped along its sides, long tentacles and a thick round lid
+/// of lime.
+fn turbo_animal() -> (Anatomy, Posture) {
+    /// Against *Trochus*.
+    const LARGER: f32 = 1.35;
+    let body = Anatomy {
+        foot_widest: 0.38,
+        operculum_radius: 0.0062,
+        skin: [0.022, 0.024, 0.016],
+        skin_side: [0.085, 0.085, 0.045],
+        sole: [0.58, 0.47, 0.30],
+        operculum: [0.40, 0.40, 0.31],
+        ..trochus_animal().0.grown(LARGER)
+    };
+    let posture = Posture {
+        lean: 0.75,
+        mouth_facing: [0.3, -1.0, 0.4],
+        clearance: 0.0024,
+        forward: 0.0040,
     };
     (body, posture)
 }
@@ -675,6 +720,14 @@ pub fn collonista_snail() -> SnailModel {
     build_snail(collonista(), collonista_animal())
 }
 
+pub fn astraea_snail() -> SnailModel {
+    build_snail(astraea(), astraea_animal())
+}
+
+pub fn turbo_snail() -> SnailModel {
+    build_snail(turbo(), turbo_animal())
+}
+
 /// The ear shell lies flat on the front half of the animal.
 pub fn stomatella_snail() -> SnailModel {
     let (species, body) = (stomatella(), stomatella_body());
@@ -695,8 +748,8 @@ pub fn stomatella_snail() -> SnailModel {
     }
 }
 
-/// All species, in the order of `reef_core::SnailSpecies::ALL`.
-pub const SNAILS: [fn() -> SnailModel; 7] = [
+/// All species with a shell or house, in the order of `reef_core::SnailSpecies::ALL`, which goes on with those without.
+pub const SNAILS: [fn() -> SnailModel; 9] = [
     trochus_snail,
     cerith_snail,
     stomatella_snail,
@@ -704,6 +757,8 @@ pub const SNAILS: [fn() -> SnailModel; 7] = [
     nassarius_snail,
     hermit_crab,
     collonista_snail,
+    astraea_snail,
+    turbo_snail,
 ];
 
 #[cfg(test)]

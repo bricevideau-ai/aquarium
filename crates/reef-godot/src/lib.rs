@@ -14,6 +14,7 @@ use reef_vis::export_vtk_bundle;
 
 mod bedvis;
 mod coralvis;
+mod crabvis;
 mod cucumbervis;
 mod fishvis;
 mod flowvis;
@@ -58,6 +59,7 @@ pub struct ReefController {
     visual_rock: Option<std::sync::Arc<procvis::VisualRock>>,
     snail_drapes: snaildrape::Drapes,
     troupe: shrimpvis::Troupe,
+    crawlers: crabvis::Crawlers,
     school: fishvis::School,
     visual_rock_rx: Option<std::sync::mpsc::Receiver<procvis::VisualRock>>,
     draft: rockdraft::Draft,
@@ -77,6 +79,7 @@ impl INode for ReefController {
             visual_rock: None,
             snail_drapes: snaildrape::Drapes::default(),
             troupe: shrimpvis::Troupe::default(),
+            crawlers: crabvis::Crawlers::default(),
             school: fishvis::School::default(),
             visual_rock_rx: None,
             draft: rockdraft::Draft::default(),

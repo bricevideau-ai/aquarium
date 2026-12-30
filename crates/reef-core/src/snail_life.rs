@@ -21,6 +21,12 @@
 //! shell, walk on rock and sand, pluck algae with their claws and pick up leftovers. They do not
 //! make shell: a growing one moves into a larger empty one, taken to be at hand. Their larvae do
 //! not survive in a tank.
+//!
+//! The emerald crab (*Mithraculus sculptus*) and a brittle star (*Ophiocoma echinata*) live the same way: they
+//! hide under the rock by day and come out at night, the crab to pluck algae and pick up leftovers, the star
+//! to sweep up waste, comb crumbs from the water and gather leftovers. The crab grows only when it molts
+//! ([`Molting`]); the brittle star's skeleton grows along with it. Neither breeds in a tank, nor do *Astraea* and
+//! *Turbo*, whose larvae drift for days.
 
 use crate::hair_algae::detritus_per_g;
 use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
@@ -200,7 +206,28 @@ pub struct SnailTraits {
     pub young_scale: f32,
     /// How long a full-grown one lives on average (days); none where unknown, and it does not die of age.
     pub lives_days: Option<f32>,
+    /// Water (L/h) that one of scale 1 combs for crumbs while it is out.
+    pub combs_l_per_h: f32,
+    pub molts: Option<Molting>,
 }
+
+/// How a crab sheds its shell. It grows into the new one with the tissue it has saved up, and stays hidden
+/// while that is soft.
+#[derive(Clone, Copy, Debug)]
+pub struct Molting {
+    /// Days from one molt to the next at scale 1, longer in proportion for larger ones.
+    pub every_days: f32,
+    /// Share of its tissue that goes with the old shell.
+    pub shed: f32,
+}
+
+/// Days until a new crab shell is hard enough to go out in, and in which it takes up all but exp(-1) of its
+/// lime (assumed, as in [`crate::shrimp`]). Below the condition it puts the molt off.
+const SOFT_DAYS: f32 = 1.0;
+const HARDENING_DAYS: f32 = 0.7;
+const FIT_TO_MOLT: f32 = 0.7;
+/// A bought crab is this far on its way to the next molt: the least, and what chance adds.
+const BOUGHT_MOLT: [f32; 2] = [0.2, 0.6];
 
 const TROCHUS: SnailTraits = SnailTraits {
     name: "Trochus",
@@ -226,6 +253,8 @@ const TROCHUS: SnailTraits = SnailTraits {
     young: 0.0,
     young_scale: 0.0,
     lives_days: Some(3.0 * DAYS_PER_YEAR),
+    combs_l_per_h: 0.0,
+    molts: None,
 };
 
 const CERITH: SnailTraits = SnailTraits {
@@ -253,6 +282,8 @@ const CERITH: SnailTraits = SnailTraits {
     young: 1.5,
     young_scale: 0.17,
     lives_days: Some(1.5 * DAYS_PER_YEAR),
+    combs_l_per_h: 0.0,
+    molts: None,
 };
 
 const STOMATELLA: SnailTraits = SnailTraits {
@@ -282,6 +313,8 @@ const STOMATELLA: SnailTraits = SnailTraits {
     young: 3.0,
     young_scale: 0.20,
     lives_days: None,
+    combs_l_per_h: 0.0,
+    molts: None,
 };
 
 const COLUMBELLA: SnailTraits = SnailTraits {
@@ -311,6 +344,8 @@ const COLUMBELLA: SnailTraits = SnailTraits {
     young_scale: 0.18,
     // One to two years, without a source for the family. Any day may be the last
     lives_days: Some(1.5 * DAYS_PER_YEAR),
+    combs_l_per_h: 0.0,
+    molts: None,
 };
 
 const NASSARIUS: SnailTraits = SnailTraits {
@@ -337,6 +372,8 @@ const NASSARIUS: SnailTraits = SnailTraits {
     young: 0.0,
     young_scale: 0.0,
     lives_days: Some(1.5 * DAYS_PER_YEAR),
+    combs_l_per_h: 0.0,
+    molts: None,
 };
 
 /// A hermit crab clears over four times as much turf as a dove snail (Altman-Kurosaki et al. 2018).
@@ -366,6 +403,8 @@ const HERMIT_CRAB: SnailTraits = SnailTraits {
     young: 0.0,
     young_scale: 0.0,
     lives_days: None,
+    combs_l_per_h: 0.0,
+    molts: None,
 };
 
 /// *Collonista*: up to 6 mm, many below 3 mm, eats films and diatoms at night, multiplies in tanks and
@@ -395,13 +434,124 @@ const COLLONISTA: SnailTraits = SnailTraits {
     young: 2.0,
     young_scale: 0.25,
     lives_days: None,
+    combs_l_per_h: 0.0,
+    molts: None,
 };
 
-/// Number of snail species, hermit crabs included.
+/// *Mithraculus sculptus*. Sizes are lengths of the carapace, up to 4 cm. Fresh mass 0.45 g times the cube of
+/// the length in cm (assumed for a broad, flat crab), a seventh of it dry flesh and another seventh lime
+/// (assumed); upkeep that of a crustacean of that mass, as in [`crate::shrimp`]. It grazes for its mass as much as
+/// the hermit crab, turf and hair algae first (it eats most seaweeds, Stachowicz & Hay 1996), and takes
+/// pellets and flesh over algae when it can choose. Time between molts and speed are assumed.
+const EMERALD_CRAB: SnailTraits = SnailTraits {
+    name: "Emerald crab",
+    length_m: 0.022,
+    max_scale: 1.8,
+    tissue_g: 0.67,
+    shell_g: 0.67,
+    upkeep_per_day: 0.05,
+    // Twice that of a day's work, since it has only the night
+    ration_per_day: 0.50,
+    absorbed: 0.5,
+    graze_m2_per_day: 0.42,
+    bite: [0.40, 1.25, 0.25, 0.50, 0.30, 1.35],
+    speed: 4.0,
+    strides: 4,
+    growth_m_per_day: 0.0,
+    breeding: Breeding::None,
+    mature_scale: 1.0,
+    clutch: 0.0,
+    rest_days: 0.0,
+    hatching_days: 0.0,
+    nursery_days: 0.0,
+    young: 0.0,
+    young_scale: 0.0,
+    lives_days: None,
+    combs_l_per_h: 0.0,
+    molts: Some(Molting {
+        every_days: 60.0,
+        shed: 0.06,
+    }),
+};
+
+/// *Ophiocoma echinata*. Sizes are widths of the disk, up to 32 mm. Tissue and breathing go by those of other
+/// brittle stars for the width of the disk (19 ug C times mm^2.796; 0.6 nmol O2/h times mm^2.60 near 0 C, twice
+/// as fast 10 C warmer), see `docs/sources/crab-star.md`. Skeleton 80% of the dry mass (assumed). Its food
+/// is waste, algae, crumbs and leftovers; ground swept, water combed and growth are assumed.
+const BRITTLE_STAR: SnailTraits = SnailTraits {
+    name: "Brittle star",
+    length_m: 0.018,
+    max_scale: 1.78,
+    tissue_g: 0.154,
+    shell_g: 0.62,
+    upkeep_per_day: 0.032,
+    // It has only the night to eat in
+    ration_per_day: 0.34,
+    absorbed: 0.5,
+    graze_m2_per_day: 0.120,
+    bite: [0.30, 0.30, 0.10, 1.00, 0.20, 0.10],
+    speed: 5.0,
+    strides: 5,
+    growth_m_per_day: 0.0004 / 30.0,
+    breeding: Breeding::None,
+    mature_scale: 1.0,
+    clutch: 0.0,
+    rest_days: 0.0,
+    hatching_days: 0.0,
+    nursery_days: 0.0,
+    young: 0.0,
+    young_scale: 0.0,
+    lives_days: None,
+    combs_l_per_h: 0.3,
+    molts: None,
+};
+
+/// *Lithopoma tectum*, up to 63 mm high in the wild, sold at 2 to 3 cm. Tissue goes with the cube of the length of
+/// a Trochus; upkeep, ration and ground grazed are those of a Trochus for its mass (powers -1/4 and 3/4).
+/// Growth is assumed.
+const ASTRAEA: SnailTraits = SnailTraits {
+    name: "Astraea",
+    length_m: 0.024,
+    max_scale: 2.6,
+    tissue_g: 0.24,
+    shell_g: 3.4,
+    upkeep_per_day: 0.017,
+    ration_per_day: 0.20,
+    graze_m2_per_day: 0.059,
+    bite: [1.40, 1.25, 0.30, 0.35, 1.0, 1.0],
+    speed: 0.8,
+    // Enough of the 4 mm patches for the ground it grazes
+    strides: 4,
+    growth_m_per_day: 0.0015 / 30.0,
+    // 2 to 3 years, from an aquarium site without a source
+    lives_days: Some(2.5 * DAYS_PER_YEAR),
+    ..TROCHUS
+};
+
+/// *Turbo fluctuosus*, 25 to 86 mm, sold at 3 to 4 cm: scaled from a Trochus like *Astraea*. Growth is assumed.
+const TURBO: SnailTraits = SnailTraits {
+    name: "Turbo",
+    length_m: 0.034,
+    max_scale: 2.5,
+    tissue_g: 0.69,
+    shell_g: 9.0,
+    upkeep_per_day: 0.013,
+    ration_per_day: 0.155,
+    graze_m2_per_day: 0.13,
+    bite: [1.25, 1.40, 0.40, 0.35, 0.90, 1.60],
+    speed: 1.3,
+    strides: 8,
+    growth_m_per_day: 0.0025 / 30.0,
+    // 1 to 2 years, from an aquarium site without a source
+    lives_days: Some(1.5 * DAYS_PER_YEAR),
+    ..TROCHUS
+};
+
+/// Number of snail species, crabs and the brittle star included.
 pub const N_SNAILS: usize = SnailSpecies::ALL.len();
 
 impl SnailSpecies {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 11] = [
         Self::Trochus,
         Self::Cerith,
         Self::Stomatella,
@@ -409,16 +559,41 @@ impl SnailSpecies {
         Self::Nassarius,
         Self::HermitCrab,
         Self::Collonista,
+        Self::Astraea,
+        Self::Turbo,
+        Self::EmeraldCrab,
+        Self::BrittleStar,
     ];
 
     /// It looks for pieces of food and dead snails.
     pub fn scavenges(self) -> bool {
-        matches!(self, Self::Nassarius | Self::HermitCrab)
+        matches!(self, Self::Nassarius) || self.on_legs()
     }
 
     /// It hides in the shade of the rock by day and grazes at night.
     pub fn nocturnal(self) -> bool {
-        matches!(self, Self::Stomatella | Self::Collonista)
+        matches!(
+            self,
+            Self::Stomatella | Self::Collonista | Self::EmeraldCrab | Self::BrittleStar
+        )
+    }
+
+    /// It walks on legs or arms: over all of the rock, undersides included, and the sand, but not up glass.
+    pub fn on_legs(self) -> bool {
+        matches!(
+            self,
+            Self::HermitCrab | Self::EmeraldCrab | Self::BrittleStar
+        )
+    }
+
+    /// It crawls up the panes.
+    pub fn climbs_glass(self) -> bool {
+        !self.on_legs() && !self.on_sand()
+    }
+
+    /// It has no shell to crawl under, and is drawn with limbs of its own.
+    pub fn is_bare(self) -> bool {
+        matches!(self, Self::EmeraldCrab | Self::BrittleStar)
     }
 
     /// It lives on the sand and never climbs; the others live on rock and glass.
@@ -435,6 +610,10 @@ impl SnailSpecies {
             Self::Nassarius => &NASSARIUS,
             Self::HermitCrab => &HERMIT_CRAB,
             Self::Collonista => &COLLONISTA,
+            Self::EmeraldCrab => &EMERALD_CRAB,
+            Self::BrittleStar => &BRITTLE_STAR,
+            Self::Astraea => &ASTRAEA,
+            Self::Turbo => &TURBO,
         }
     }
 }
@@ -447,6 +626,19 @@ impl SnailAgent {
 
     pub fn length_m(&self) -> f32 {
         self.species.traits().length_m * self.shell_scale
+    }
+
+    /// It has just molted, and hides until its new shell is hard.
+    pub fn shell_is_soft(&self) -> bool {
+        self.species.traits().molts.is_some() && self.rested_days < SOFT_DAYS
+    }
+
+    /// Days since its last molt that a bought one starts with; `chance` 0..1.
+    pub(crate) fn bought_since_molt(&self, chance: f32) -> f32 {
+        let molts = self.species.traits().molts;
+        molts.map_or(0.0, |m| {
+            (BOUGHT_MOLT[0] + BOUGHT_MOLT[1] * chance) * m.every_days * self.shell_scale
+        })
     }
 
     fn mature(&self) -> bool {
@@ -572,6 +764,18 @@ fn laying_site(from: usize, baked: &BakedAquascape) -> usize {
         .unwrap_or(from)
 }
 
+/// The shell that a crab has just slipped out of.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Shed {
+    pub patch: usize,
+    pub normal: [f32; 3],
+    pub heading: [f32; 3],
+    pub length_m: f32,
+    /// Dry skin (g) and lime (mol).
+    pub skin_g: f32,
+    pub lime_mol: f64,
+}
+
 /// The parts of the snails' lives that saves before version 14 lack.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SnailLife {
@@ -599,6 +803,9 @@ pub struct SnailLife {
     pub nori_out_g: f64,
     /// Fresh food on the sand; only kept while there are scavengers to look for it.
     pub morsels: Vec<Morsel>,
+    /// Shells shed in this step.
+    #[serde(skip)]
+    pub(crate) shed: Vec<Shed>,
 }
 
 /// [`SnailLife`] in older saves, whose counts per species `A` are shorter.
@@ -624,6 +831,8 @@ pub(crate) struct SavedSnailLife<A> {
 pub(crate) type SnailLifeV24 = SavedSnailLife<[u32; 5]>;
 /// In saves of versions 25 to 31, without *Collonista*.
 pub(crate) type SnailLifeV31 = SavedSnailLife<[u32; 6]>;
+/// In saves of versions 32 to 35, without the emerald crab, the brittle star, *Astraea* and *Turbo*.
+pub(crate) type SnailLifeV35 = SavedSnailLife<[u32; 7]>;
 
 impl<A: AsRef<[u32]>> From<SavedSnailLife<A>> for SnailLife {
     fn from(v: SavedSnailLife<A>) -> Self {
@@ -643,6 +852,7 @@ impl<A: AsRef<[u32]>> From<SavedSnailLife<A>> for SnailLife {
             nori_in_g: v.nori_in_g,
             nori_out_g: v.nori_out_g,
             morsels: v.morsels,
+            shed: Vec::new(),
         }
     }
 }
@@ -688,6 +898,7 @@ impl From<SnailLifeV14> for SnailLife {
             nori_in_g: v.nori_in_g,
             nori_out_g: v.nori_out_g,
             morsels: Vec::new(),
+            shed: Vec::new(),
         }
     }
 }
@@ -846,6 +1057,8 @@ impl EcologyState {
         self.stomatella_scent.resize(self.n_patches, 0.0);
         self.nassarius_scent.resize(self.n_patches, 0.0);
         self.hermit_scent.resize(self.n_patches, 0.0);
+        self.emerald_scent.resize(self.n_patches, 0.0);
+        self.star_scent.resize(self.n_patches, 0.0);
         match saved {
             Some((life, eggs)) => {
                 self.life = life;
@@ -917,7 +1130,33 @@ impl EcologyState {
             tissue -= eggs;
             spare -= eggs;
         }
-        if spare > 0.0 && s.shell_scale < t.max_scale {
+        if let Some(m) = t.molts {
+            let hard = |days: f32| 1.0 - (-days.max(0.0) / HARDENING_DAYS).exp();
+            let shell_mol = |scale: f32| t.shell_g * scale.powi(3) / molar_mass::CACO3;
+            if s.rested_days > m.every_days * s.shell_scale && s.condition > FIT_TO_MOLT {
+                // Out of the old shell, and into one that its tissue fills
+                let skin_g = m.shed * tissue;
+                tissue -= skin_g;
+                self.life.exported_g += skin_g as f64;
+                self.life.shed.push(Shed {
+                    patch: s.patch_idx,
+                    normal: s.normal,
+                    heading: s.heading,
+                    length_m: s.length_m(),
+                    skin_g,
+                    lime_mol: shell_mol(s.shell_scale) as f64,
+                });
+                let filled = (tissue / t.tissue_g).cbrt();
+                s.shell_scale = filled.min(t.max_scale).max(s.shell_scale);
+                s.rested_days = 0.0;
+                healthy = s.healthy_tissue_g();
+            } else {
+                let laid = hard(s.rested_days) - hard(s.rested_days - dt);
+                let mol = laid * shell_mol(s.shell_scale);
+                water.calcify(day.cell, mol);
+                self.life.shell_mol += mol as f64;
+            }
+        } else if spare > 0.0 && s.shell_scale < t.max_scale {
             // No shell without lime in the water
             let lime = ((day.ta - LEAST_SHELL_TA) / SHELL_TA_RANGE).clamp(0.0, 1.0);
             let slowing = 1.0 - (s.shell_scale / t.max_scale).powi(3);

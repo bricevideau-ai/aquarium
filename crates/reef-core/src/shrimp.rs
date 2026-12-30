@@ -51,7 +51,7 @@ use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_INVER
 use crate::random::{roll, unit_24, unit_8};
 use crate::rockwork::Moves;
 use crate::shrimp_swim::{Swim, Water};
-use crate::snail_life::Morsel;
+use crate::snail_life::{Morsel, Shed};
 use crate::urchin::Urchin;
 use crate::vec3::{cross, dist, normalize, tangent};
 use reef_kernels::ecology::DetritusParams;
@@ -352,6 +352,8 @@ pub enum RemainsOf {
     Fish(FishSpecies),
     /// Tissue of a dead coral.
     Coral,
+    /// An empty shell of an emerald crab.
+    CrabMolt,
 }
 
 impl RemainsOf {
@@ -359,7 +361,7 @@ impl RemainsOf {
         match self {
             Self::Firefish => Some(FishSpecies::Firefish),
             Self::Fish(species) => Some(species),
-            Self::Molt(_) | Self::Shrimp(_) | Self::Snail | Self::Coral => None,
+            Self::Molt(_) | Self::CrabMolt | Self::Shrimp(_) | Self::Snail | Self::Coral => None,
         }
     }
 
@@ -372,7 +374,7 @@ impl RemainsOf {
     }
 
     fn is_flesh(self) -> bool {
-        !matches!(self, Self::Molt(_))
+        !matches!(self, Self::Molt(_) | Self::CrabMolt)
     }
 }
 
@@ -1012,6 +1014,24 @@ impl ShrimpState {
                 (k, Morsel { patch, grams })
             })
             .collect()
+    }
+
+    /// Shells that crabs have slipped out of lie about like those of shrimps.
+    pub(crate) fn add_crab_molts(&mut self, shed: Vec<Shed>, mol: &DetritusParams) {
+        for s in shed {
+            let food = Cnp::of_food(s.skin_g, mol);
+            self.eaten.add(food);
+            self.remains.push(Remains {
+                of: RemainsOf::CrabMolt,
+                patch: s.patch,
+                normal: s.normal,
+                heading: s.heading,
+                length_m: s.length_m,
+                food,
+                lime_mol: s.lime_mol,
+                age: 0.0,
+            });
+        }
     }
 
     /// Hermit crabs and *Nassarius* have eaten so many grams of some bodies. Flesh holds more

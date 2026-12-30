@@ -11,6 +11,12 @@ var _pellets := MultiMeshInstance3D.new()
 var _shrimps: Array[MeshInstance3D] = []
 var _shrimp_mesh: Mesh
 var _shrimp_shaders: Array[Shader] = []
+## Emerald crabs with their empty shells, and brittle stars
+var _crabs: Array[MeshInstance3D] = []
+var _crab_mesh: Mesh
+var _crab_shaders: Array[Shader] = []
+var _stars: Array[MeshInstance3D] = []
+var _star_mesh: Mesh
 # Fishes, dead ones too: one mesh each (body, fins), moved by its own bones
 var _fishes: Array[MeshInstance3D] = []
 ## By shape, made when first needed
@@ -45,6 +51,9 @@ func _init(controller: ReefController, most_cucumbers: int) -> void:
 
 	_shrimp_mesh = ReefController.build_shrimp_mesh()
 	_shrimp_shaders = [load("res://shaders/shrimp.gdshader"), load("res://shaders/shrimp_shed.gdshader")]
+	_crab_mesh = ReefController.build_crab_mesh()
+	_crab_shaders = [load("res://shaders/crab.gdshader"), load("res://shaders/crab_shed.gdshader")]
+	_star_mesh = ReefController.build_star_mesh()
 
 ## Draw the urchins and pellets of a new tank.
 func build() -> void:
@@ -72,20 +81,9 @@ func place_cucumbers() -> void:
 ## Move the shrimps on by `delta` seconds and lay out what they left behind.
 func place_shrimps(delta: float, light_now: float) -> void:
 	var poses: Array = _controller.shrimp_poses(delta)
-	while _shrimps.size() < poses.size():
-		var fresh := MeshInstance3D.new()
-		fresh.name = "Shrimp%d" % _shrimps.size()
-		fresh.mesh = _shrimp_mesh
-		fresh.material_override = ShaderMaterial.new()
-		# Its bones place it, not the node
-		fresh.custom_aabb = TankFrame.ROOM
-		add_child(fresh)
-		_shrimps.append(fresh)
-	for i in _shrimps.size():
+	_enough(_shrimps, poses.size(), "Shrimp", _shrimp_mesh)
+	for i in poses.size():
 		var body := _shrimps[i]
-		body.visible = i < poses.size()
-		if not body.visible:
-			continue
 		var pose: Dictionary = poses[i]
 		var shed: bool = pose["state"] == 1
 		var mat := body.material_override as ShaderMaterial
@@ -100,6 +98,42 @@ func place_shrimps(delta: float, light_now: float) -> void:
 		mat.set_shader_parameter("seed", pose["seed"])
 		mat.set_shader_parameter("dead", minf(0.4 + pose["age"], 1.0) if pose["state"] == 2 else 0.0)
 		mat.set_shader_parameter("light_intensity", light_now)
+
+## Have a body for each of `count` animals in `bodies`, and hide the others.
+func _enough(bodies: Array[MeshInstance3D], count: int, kind: String, mesh: Mesh) -> void:
+	while bodies.size() < count:
+		var fresh := MeshInstance3D.new()
+		fresh.name = "%s%d" % [kind, bodies.size()]
+		fresh.mesh = mesh
+		fresh.material_override = ShaderMaterial.new()
+		# Its bones place it, not the node
+		fresh.custom_aabb = TankFrame.ROOM
+		add_child(fresh)
+		bodies.append(fresh)
+	for i in bodies.size():
+		bodies[i].visible = i < count
+
+## Move the emerald crabs and brittle stars on by `delta` seconds, and lay out the shells the crabs left.
+func place_crawlers(delta: float, light_now: float) -> void:
+	var crabs: Array = _controller.crab_poses(delta)
+	_enough(_crabs, crabs.size(), "EmeraldCrab", _crab_mesh)
+	for i in crabs.size():
+		var shed: bool = crabs[i]["shed"]
+		_pose_crawler(_crabs[i], crabs[i], _crab_shaders[1 if shed else 0], light_now)
+		_crabs[i].cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if shed
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	var stars: Array = _controller.star_poses(delta)
+	_enough(_stars, stars.size(), "BrittleStar", _star_mesh)
+	for i in stars.size():
+		_pose_crawler(_stars[i], stars[i], load("res://shaders/brittle_star.gdshader"), light_now)
+
+func _pose_crawler(body: MeshInstance3D, pose: Dictionary, shader: Shader, light_now: float) -> void:
+	var mat := body.material_override as ShaderMaterial
+	mat.shader = shader
+	mat.set_shader_parameter("bones", pose["bones"])
+	mat.set_shader_parameter("body_length", pose["length"])
+	mat.set_shader_parameter("seed", pose["seed"])
+	mat.set_shader_parameter("light_intensity", light_now)
 
 ## Shader of the body (`surface` 0) or fins (1) of a fish: the firefish (shape 0) has its own.
 static func fish_shader(shape: int, surface: int) -> Shader:

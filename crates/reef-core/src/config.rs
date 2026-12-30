@@ -366,6 +366,17 @@ pub struct CleanupCrewConfig {
     /// *Collonista*, tiny snails that come with live rock and multiply in the tank.
     #[serde(default)]
     pub collonista_count: usize,
+    /// Emerald crabs (*Mithraculus sculptus*), out on the rock at night.
+    #[serde(default)]
+    pub emerald_crab_count: usize,
+    /// Brittle stars (*Ophiocoma echinata*), out at night.
+    #[serde(default)]
+    pub brittle_star_count: usize,
+    /// *Astraea* (*Lithopoma tectum*) and *Turbo fluctuosus* snails on rock and glass.
+    #[serde(default)]
+    pub astraea_count: usize,
+    #[serde(default)]
+    pub turbo_count: usize,
     /// Collector urchins (*Tripneustes gratilla*), and the test diameter (m) they are put in with.
     #[serde(default)]
     pub urchin_count: usize,
@@ -406,6 +417,10 @@ impl CleanupCrewConfig {
             SnailSpecies::Nassarius => self.nassarius_count,
             SnailSpecies::HermitCrab => self.hermit_crab_count,
             SnailSpecies::Collonista => self.collonista_count,
+            SnailSpecies::EmeraldCrab => self.emerald_crab_count,
+            SnailSpecies::BrittleStar => self.brittle_star_count,
+            SnailSpecies::Astraea => self.astraea_count,
+            SnailSpecies::Turbo => self.turbo_count,
         }
     }
 
@@ -418,6 +433,10 @@ impl CleanupCrewConfig {
             SnailSpecies::Nassarius => &mut self.nassarius_count,
             SnailSpecies::HermitCrab => &mut self.hermit_crab_count,
             SnailSpecies::Collonista => &mut self.collonista_count,
+            SnailSpecies::EmeraldCrab => &mut self.emerald_crab_count,
+            SnailSpecies::BrittleStar => &mut self.brittle_star_count,
+            SnailSpecies::Astraea => &mut self.astraea_count,
+            SnailSpecies::Turbo => &mut self.turbo_count,
         }
     }
 }
@@ -440,6 +459,10 @@ impl Default for CleanupCrewConfig {
             nassarius_count: 0,
             hermit_crab_count: 0,
             collonista_count: 0,
+            emerald_crab_count: 0,
+            brittle_star_count: 0,
+            astraea_count: 0,
+            turbo_count: 0,
             urchin_count: 0,
             urchin_diameter_m: young_urchin_m(),
             cucumber_count: 0,

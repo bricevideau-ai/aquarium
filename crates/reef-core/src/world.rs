@@ -992,6 +992,9 @@ impl ReefWorld {
             dt_s,
             &mut bulk_flux_mol,
         );
+        let shed = std::mem::take(&mut self.ecology.life.shed);
+        self.shrimps
+            .add_crab_molts(shed, &self.ecology.detritus_params);
         let left = self.ecology.life.morsels.drain(own..own + bodies.len());
         let bitten: Vec<_> = (bodies.iter().zip(left))
             .map(|(&(k, was), is)| (k, was.grams - is.grams))

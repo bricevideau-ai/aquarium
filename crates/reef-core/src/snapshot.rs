@@ -34,7 +34,7 @@ use crate::refugium::Refugium;
 use crate::sandbed::SandSurface;
 use crate::settled::SettledState;
 use crate::shrimp::ShrimpState;
-use crate::snail_life::{SnailLife, SnailLifeV14, SnailLifeV24, SnailLifeV31};
+use crate::snail_life::{SnailLife, SnailLifeV14, SnailLifeV24, SnailLifeV31, SnailLifeV35};
 use crate::thermal::ThermalState;
 use crate::urchin::UrchinState;
 use crate::world::ReefWorld;
@@ -50,8 +50,8 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// pumps, version 22 more than one species of fish, version 23 which parts of the stony corals are
 /// bare (in older saves none), version 24 hair algae (in older saves none),
 /// version 25 hermit crabs, and version 26 the mucus on the sand, and version 27 what the skimmer took out (in older saves
-/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, version 33 the iron that leaves the sand, version 34 the phosphate on sand and rock, and version 35 anemones, giant clams and feather dusters. All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 35;
+/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, version 33 the iron that leaves the sand, version 34 the phosphate on sand and rock, version 35 anemones, giant clams and feather dusters, and version 36 the counts of emerald crabs, brittle stars, *Astraea* and *Turbo*. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 36;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -80,6 +80,7 @@ const VERSION_WITHOUT_COLLONISTA: u32 = 31;
 const VERSION_WITHOUT_IRON: u32 = 32;
 const VERSION_WITHOUT_BOUND_PHOSPHATE: u32 = 33;
 const VERSION_WITHOUT_SETTLED: u32 = 34;
+const VERSION_WITHOUT_CRABS: u32 = 35;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -290,8 +291,11 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                 ));
             }
             // Each version appended something: what a save is too old for stays as it is by default
-            if version > VERSION_WITHOUT_COLLONISTA {
+            if version > VERSION_WITHOUT_CRABS {
                 snails = Some(take(&mut rest)?);
+            } else if version > VERSION_WITHOUT_COLLONISTA {
+                let (life, eggs) = take::<(SnailLifeV35, _)>(&mut rest)?;
+                snails = Some((life.into(), eggs));
             } else if version > VERSION_WITHOUT_HERMITS {
                 let (life, eggs) = take::<(SnailLifeV31, _)>(&mut rest)?;
                 snails = Some((life.into(), eggs));

@@ -27,6 +27,10 @@ const NOTES: Dictionary = {
 	"--hermit-crabs": "Rock and sand, eats algae and leftovers",
 	"--nassarius": "Buried until it smells food",
 	"--collonista": "Tiny, under the rock by day",
+	"--astraea": "Grazes rock and glass",
+	"--turbo": "Large, eats much hair algae",
+	"--emerald-crabs": "Out on the rock at night, eats algae and leftovers",
+	"--brittle-stars": "Out at night, sweeps up waste",
 }
 
 var _stock: TankStock

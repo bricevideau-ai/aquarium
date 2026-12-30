@@ -119,15 +119,7 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     }
     let snails: String = SnailSpecies::ALL
         .into_iter()
-        .zip([
-            e.trochus_alive,
-            e.cerith_alive,
-            e.stomatella_alive,
-            e.columbella_alive,
-            e.nassarius_alive,
-            e.hermit_crabs_alive,
-            e.collonista_alive,
-        ])
+        .zip(e.snails_alive)
         .filter(|(s, n)| *n > 0 || e.snails_died[*s as usize] > 0)
         .map(|(s, n)| {
             let k = s as usize;

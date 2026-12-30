@@ -28,7 +28,8 @@ impl ReefController {
     }
 
     /// `MultiMesh` of the snails of a species (index into `SnailSpecies::ALL`: Trochus, Cerith,
-    /// Stomatella, Columbella, Nassarius, hermit crab, Collonista).
+    /// Stomatella, Columbella, Nassarius, hermit crab, Collonista, Astraea, Turbo). The emerald
+    /// crab and the brittle star are not among them: see `crab_poses` and `star_poses`.
     #[func]
     fn build_snail_multimesh(&mut self, species: i32) -> Gd<MultiMesh> {
         let mut mm = MultiMesh::new_gd();
@@ -201,6 +202,10 @@ fn rough_m(species: SnailSpecies) -> f32 {
         SnailSpecies::Nassarius => 0.0030,
         SnailSpecies::HermitCrab => 0.0010,
         SnailSpecies::Collonista => 0.0006,
+        SnailSpecies::Astraea => 0.0022,
+        SnailSpecies::Turbo => 0.0026,
+        // On legs of their own: see crabvis
+        SnailSpecies::EmeraldCrab | SnailSpecies::BrittleStar => 0.0,
     }
 }
 

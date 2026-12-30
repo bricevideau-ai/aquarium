@@ -21,6 +21,10 @@ pub use config::{
 pub use surface_nets::{bake_aquascape, BakedAquascape, SurfaceMesh, SurfacePatchGraph};
 
 // Render-only generators (viewer meshes; the simulation never reads these)
+pub mod brittle_star;
+pub mod brittle_star_rig;
+pub mod crab;
+pub mod crab_rig;
 #[allow(clippy::needless_range_loop)]
 pub mod fish;
 #[allow(clippy::needless_range_loop)]
@@ -30,6 +34,7 @@ pub mod flowerpot;
 #[allow(clippy::needless_range_loop)]
 pub mod hermit;
 pub mod large_polyp;
+mod limbs;
 pub mod mat_coral;
 #[allow(clippy::needless_range_loop)]
 pub mod mushroom;
@@ -50,6 +55,7 @@ pub mod shrimp_rig;
 #[allow(clippy::needless_range_loop)]
 pub mod snail;
 pub mod snail_body;
+pub mod stepping;
 #[allow(clippy::needless_range_loop)]
 pub mod stony;
 pub mod visual_rock;
