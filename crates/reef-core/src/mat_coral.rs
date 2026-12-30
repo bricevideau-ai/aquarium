@@ -1362,6 +1362,7 @@ struct Ground<'a> {
     pumps: &'a [PumpConfig],
     macroalga: &'a MacroalgaState,
     corals: &'a [([f32; 3], f32)],
+    corals_near: Nearby,
     /// Nobody scrapes the back glass clean.
     glass: bool,
     /// The surface patches, and what is known of each once it was asked for (see [`Ground::free`] and
@@ -2344,6 +2345,7 @@ impl<'a> Ground<'a> {
             pumps,
             macroalga,
             corals,
+            corals_near: Nearby::new(corals.iter().copied()),
             glass,
             patches: Nearby::new((0..n).map(|i| (place(baked, i), 0.0))),
             free: vec![OnceCell::new(); n],
@@ -2414,7 +2416,8 @@ impl<'a> Ground<'a> {
                 .plants
                 .iter()
                 .all(|m| dist(m.anchor, q) > ground::SEAWEED_M)
-            && !self.corals.iter().any(|b| touches(q, b))
+            && !(self.corals_near.around(q, ground::CORAL_M).into_iter())
+                .any(|k| touches(q, &self.corals[k]))
             && field.eval_rock_sdf([
                 q[0] + ground::OFF_M * p.norm_x[i],
                 q[1] + ground::OFF_M * p.norm_y[i] + ground::UP_M,

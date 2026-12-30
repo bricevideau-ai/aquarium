@@ -121,6 +121,7 @@ use crate::matter::{
     nh3_wasting, uptake_dues, Cnp, Shortfall, Surroundings, NH3_LC50_ACROPORA,
     NH3_LC50_LARGE_POLYPS, NH3_LC50_PORITID,
 };
+use crate::nearby::Nearby;
 use crate::random::roll;
 use crate::rockwork::Moves;
 use crate::surface_film::MUCUS_N;
@@ -2357,6 +2358,10 @@ impl CoralState {
                 (c.anchor, s[0].max(s[1]) + REACH_MARGIN_M)
             })
             .collect();
+        let nodes: Vec<_> = (self.colonies.iter().flat_map(Colony::nodes))
+            .map(|n| (n.pos, n.radius))
+            .collect();
+        let near = Nearby::new(nodes.iter().copied());
         (self.patch_light, self.blocked) = (0..p.len())
             .into_par_iter()
             .map(|i| {
@@ -2373,10 +2378,8 @@ impl CoralState {
                 if self.colonies.iter().any(|c| dist(q, c.anchor) < c.base_m) {
                     return (0.0, true);
                 }
-                let hit = self
-                    .colonies
-                    .iter()
-                    .any(|c| c.nodes().any(|n| dist(n.pos, above) < n.radius + CLOSED_M));
+                let hit = (near.around(above, CLOSED_M).into_iter())
+                    .any(|k| dist(nodes[k].0, above) < nodes[k].1 + CLOSED_M);
                 (shade.open_at(q, 0.0), hit)
             })
             .unzip();
