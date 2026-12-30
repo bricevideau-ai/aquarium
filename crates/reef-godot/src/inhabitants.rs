@@ -10,7 +10,8 @@ use reef_core::worker::Tweak;
 use reef_core::ReefWorld;
 
 use crate::{
-    coralvis, cucumbervis, fishvis, matvis, plantvis, shrimpvis, urchinvis, ReefController,
+    coralvis, cucumbervis, fishvis, matvis, plantvis, settledvis, shrimpvis, urchinvis,
+    ReefController,
 };
 #[godot_api(secondary)]
 impl ReefController {
@@ -118,6 +119,19 @@ impl ReefController {
     #[func]
     fn update_pellet_multimesh(&self, mut mm: Gd<MultiMesh>) {
         cucumbervis::place_pellets(self.sim.view.as_ref(), &mut mm);
+    }
+
+    /// Body of an anemone, clam or feather duster (0..2), coarse and fine (see `settledvis::meshes`).
+    #[func]
+    fn build_settled_meshes(species: i64) -> VarArray {
+        settledvis::meshes(species)
+    }
+
+    /// Where they stand and how far they want to be out in `light` relative to midday (see
+    /// `settledvis::poses`).
+    #[func]
+    fn settled_poses(&self, light: f32) -> VarArray {
+        settledvis::poses(self.sim.view.as_ref(), light)
     }
 
     /// Body of a shrimp in one piece, moved by the bones from `shrimp_poses`.

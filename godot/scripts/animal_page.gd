@@ -2,25 +2,29 @@ class_name AnimalPage
 extends VBoxContainer
 ## The panel that puts animals in and takes them out: they find their own place.
 
-const GROUPS: Array[String] = ["fish", "shrimp", "urchin", "cucumber", "snail"]
+const GROUPS: Array[String] = ["fish", "shrimp", "settled", "urchin", "cucumber", "snail"]
 ## Where each lives, by its name on the command line.
 const NOTES: Dictionary = {
 	"--firefish": "Hovers over its hole at the foot of the rock",
 	"--yellow-tang": "Roams and grazes, for a large tank",
 	"--purple-tang": "Roams and grazes, for a large tank",
-	"--clownfish": "Around a torch, hammer or toadstool",
+	"--clownfish": "Around an anemone, or a torch or toadstool",
 	"--anthias": "Together in the current",
 	"--cardinalfish": "Hovers before its shelter",
 	"--six-line-wrasse": "In and out of the rocks",
 	"--cleaner-shrimps": "Under a ledge, cleans the fish",
 	"--fire-shrimps": "Hides by day",
 	"--peppermint-shrimps": "In groups, out at night",
+	"--anemones": "Finds its own place, home of clownfish",
+	"--giant-clams": "High on the rock, in strong light",
+	"--feather-dusters": "Combs food out of the water",
 	"--urchins": "Grazes rock and glass",
 	"--cucumbers": "Sifts the sand",
 	"--trochus": "Grazes rock and glass",
 	"--cerith": "Grazes and stirs the sand",
 	"--stomatella": "Under the rock by day",
 	"--columbella": "Rock and glass, breeds fast",
+	"--hermit-crabs": "Rock and sand, eats algae and leftovers",
 	"--nassarius": "Buried until it smells food",
 	"--collonista": "Tiny, under the rock by day",
 }

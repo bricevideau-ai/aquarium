@@ -370,6 +370,7 @@ impl ReefWorld {
         self.macroalga.rearranged(&moves, &self.light);
         self.corals.rearranged(&moves);
         self.mat_corals.rearranged(&moves);
+        self.settled.rearranged(&moves);
         self.urchins.rearranged(&moves);
         self.cucumbers.rearranged(&self.baked, &mut self.sand);
         self.shrimps.rearranged(&moves);

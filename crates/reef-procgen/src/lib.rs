@@ -41,6 +41,7 @@ mod rigid;
 #[allow(clippy::needless_range_loop)]
 pub mod sargassum;
 #[allow(clippy::needless_range_loop)]
+pub mod settled;
 pub mod shell;
 #[allow(clippy::needless_range_loop)]
 pub mod shrimp;

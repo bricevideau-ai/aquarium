@@ -146,6 +146,12 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     out.count("collonista_born", born(Collonista));
     out.count("collonista_died", died(Collonista));
     out.count("hermit_crab_died", died(HermitCrab));
+    let settled = ["anemone", "giant_clam", "feather_duster"];
+    for (q, name) in w.settled.iter().zip(settled) {
+        out.count(&format!("{name}_n"), q.alive);
+        out.number(&format!("{name}_cm"), 2, q.size_cm);
+        out.number(&format!("{name}_condition"), 3, q.condition);
+    }
     for (q, name) in w.shrimps.iter().zip(["cleaner", "fire", "peppermint"]) {
         out.count(&format!("{name}_shrimp_n"), q.alive);
         out.number(&format!("{name}_shrimp_length_mm"), 1, q.length_mm);

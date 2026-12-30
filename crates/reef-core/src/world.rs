@@ -28,6 +28,7 @@ use crate::percolation::{
 };
 use crate::pumps::PumpConfig;
 use crate::sandbed::{SandSurface, SandSurfaceStats};
+use crate::settled::{Ground, Reef, Settled, SettledSpecies, SettledState, SettledTelemetry};
 use crate::showcase::Showcase;
 use crate::shrimp::{Haunt, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
 use crate::thermal::{ThermalState, ThermalTelemetry};
@@ -68,6 +69,8 @@ pub struct WorldTelemetry {
     pub rotted: bool,
     /// In the order of [`ShrimpSpecies::ALL`].
     pub shrimps: [ShrimpTelemetry; ShrimpSpecies::ALL.len()],
+    /// In the order of [`SettledSpecies::ALL`].
+    pub settled: [SettledTelemetry; SettledSpecies::ALL.len()],
     /// In the order of [`FishSpecies::ALL`].
     pub fishes: [FishTelemetry; FishSpecies::ALL.len()],
     /// In the order of `StonySpecies::ALL`.
@@ -125,6 +128,8 @@ pub struct ReefWorld {
     pub urchins: UrchinState,
     /// Black sea cucumbers and the pellets they leave on the sand.
     pub cucumbers: CucumberState,
+    /// Anemones, giant clams and feather duster worms.
+    pub settled: SettledState,
     /// *Lysmata* shrimps, their shed shells and what they have killed.
     pub shrimps: ShrimpState,
     /// Fishes; the dead lie among the remains in `shrimps`.
@@ -233,6 +238,7 @@ impl ReefWorld {
             macroalga,
             urchins,
             cucumbers,
+            settled: SettledState::default(),
             shrimps: ShrimpState::default(),
             fishes: FishState::default(),
             corals: CoralState::default(),
@@ -262,6 +268,12 @@ impl ReefWorld {
             let seed = world.config.aquascape.seed;
             world.cca.overgrow(&world.baked, &world.light, seed);
             world.plant_showcase(showcase.corals);
+        }
+        for species in SettledSpecies::ALL {
+            let n = world.config.cleanup_crew.settled[species as usize];
+            if n > 0 {
+                world.set_settled(species, n);
+            }
         }
         for species in ShrimpSpecies::ALL {
             let n = world.config.cleanup_crew.shrimps[species as usize];
@@ -515,12 +527,56 @@ impl ReefWorld {
         );
     }
 
+    /// Put anemones, clams or feather dusters on the rock, or take the largest out, until there are
+    /// `count`, or as many as find a place.
+    pub fn set_settled(&mut self, species: SettledSpecies, count: usize) {
+        self.config.cleanup_crew.settled[species as usize] = count;
+        let seed = self.config.aquascape.seed;
+        self.on_ground(|settled, ground| settled.set_count(species, count, ground, seed));
+    }
+
+    /// Once a day, let settled animals split and creep on.
+    pub fn settled_look_around(&mut self) {
+        if self.settled.is_restless() {
+            self.on_ground(SettledState::look_around);
+        }
+    }
+
+    /// Let the settled animals look at the tank as it is now, and all others make room for them.
+    fn on_ground(&mut self, look: impl FnOnce(&mut SettledState, &Ground)) {
+        let mut settled = std::mem::take(&mut self.settled);
+        let was = settled.revision;
+        let mut corals = self.corals.obstacles();
+        corals.extend(self.mat_corals.obstacles());
+        let ground = Ground {
+            baked: &self.baked,
+            flow: &self.flow,
+            light: &self.light,
+            chem: &self.bulk_chem,
+            macroalga: &self.macroalga,
+            pumps: &self.config.pumps,
+            shade: [&self.corals.patch_light, &self.mat_corals.patch_light],
+            taken: [&self.corals.blocked, &self.mat_corals.blocked],
+            corals,
+        };
+        look(&mut settled, &ground);
+        let moved = settled.revision != was;
+        self.settled = settled;
+        if moved {
+            self.make_room_for_corals();
+        }
+    }
+
     /// Put grown shrimps of a species in, or take the largest out, until there are `count`.
     pub fn set_shrimps(&mut self, species: ShrimpSpecies, count: usize) {
         self.config.cleanup_crew.shrimps[species as usize] = count;
         self.shrimps.prepare(
             &self.baked,
-            &[&self.corals.blocked, &self.mat_corals.blocked],
+            &[
+                &self.corals.blocked,
+                &self.mat_corals.blocked,
+                &self.settled.blocked,
+            ],
         );
         self.shrimps.set_count(
             species,
@@ -551,7 +607,11 @@ impl ReefWorld {
     pub(crate) fn prepare_shrimps(&mut self) {
         self.shrimps.prepare(
             &self.baked,
-            &[&self.corals.blocked, &self.mat_corals.blocked],
+            &[
+                &self.corals.blocked,
+                &self.mat_corals.blocked,
+                &self.settled.blocked,
+            ],
         );
     }
 
@@ -563,12 +623,13 @@ impl ReefWorld {
         fishes.prepare(&self.baked, &self.flow, || {
             let mut all = self.corals.obstacles();
             all.extend(self.mat_corals.obstacles());
+            all.extend(self.settled.obstacles());
             (all, self.clownfish_hosts())
         });
         self.fishes = fishes;
     }
 
-    /// Crowns that a clownfish takes for an anemone, as balls: torch, hammer and frogspawn corals,
+    /// Crowns that a clownfish lives in, as balls: anemones, then what it takes for one: torch, hammer and frogspawn corals,
     /// then toadstools and Xenia, the larger ones first.
     fn clownfish_hosts(&self) -> Vec<Ball> {
         /// Smaller ones do not hide a fish (m).
@@ -599,7 +660,8 @@ impl ReefWorld {
                 of.push((top, h.crown_m().max(0.01)));
             }
         }
-        let mut hosts = largest_first(tubes.collect());
+        let mut hosts = largest_first(self.settled.anemones());
+        hosts.extend(largest_first(tubes.collect()));
         hosts.extend(largest_first(soft.into_values().map(around).collect()));
         hosts
     }
@@ -622,25 +684,50 @@ impl ReefWorld {
         self.mat_corals
             .clear_around(&self.corals.obstacles(), &self.baked);
         self.make_room_for_corals();
+        self.on_ground(SettledState::make_way);
     }
 
-    /// How far the polyps of a mat coral's head are out now ([`mat_coral::Head::reaching`]), in
-    /// `light` relative to midday.
-    pub fn polyps_reach(&self, head: &crate::mat_coral::Head, light: f32) -> f32 {
+    /// Distance from `p` to the skin of the nearest animal that moves about (m).
+    fn nearest_animal(&self, p: [f32; 3]) -> f32 {
         let snails = self.ecology.snails.iter().filter(|s| s.alive);
         let snails = snails.map(|s| (s.pos, SNAIL_RADIUS_M * s.shell_scale));
         let urchins = self.urchins.urchins.iter();
         let shrimps = self.shrimps.shrimps.iter();
         let fishes = self.fishes.fishes.iter();
-        let near = snails
+        snails
             .chain(urchins.map(|u| (u.pos, u.diameter_m)))
             .chain(shrimps.map(|s| (s.pos, SHRIMP_REACH * s.length_m)))
             .chain(fishes.map(|f| (f.pos, FISH_REACH * f.length_m)))
-            .map(|(p, r)| {
-                let d: f32 = (0..3).map(|k| (p[k] - head.anchor[k]).powi(2)).sum();
-                d.sqrt() - r - head.stalk_radius_m()
-            })
-            .fold(f32::MAX, f32::min);
+            .map(|(q, r)| dist(q, p) - r)
+            .fold(f32::MAX, f32::min)
+    }
+
+    /// How far the crown of a settled animal wants to be out now, `0..1`, in `light` relative to midday.
+    /// A worm shoots into its tube when something comes near, a clam pulls its mantle in and also
+    /// closes a little at night; an anemone does not mind.
+    pub fn settled_reach(&self, a: &Settled, light: f32) -> f32 {
+        /// Distance from the edge of the crown at which they start, and how much nearer something can come until
+        /// they are shut (m); how far a clam and an anemone are out in the dark (assumed).
+        const WARY_M: [f32; 3] = [0.0, 0.010, 0.012];
+        const SHUTS_M: f32 = 0.010;
+        const AT_NIGHT: [f32; 3] = [0.75, 0.45, 1.0];
+        const FLINCHES: [f32; 3] = [0.0, 0.8, 1.0];
+        let k = a.species as usize;
+        let near = self.nearest_animal(a.middle()) - 0.5 * a.size_m;
+        let calm = ((near - WARY_M[k] + SHUTS_M) / SHUTS_M).clamp(0.0, 1.0);
+        /// By this light (against midday) they are out as by day.
+        const DAY: f32 = 0.3;
+        let day = (light / DAY).clamp(0.0, 1.0);
+        let speed = crate::current::speed_at(&self.flow, a.pos, a.up);
+        (1.0 - FLINCHES[k] * (1.0 - calm))
+            * (AT_NIGHT[k] + (1.0 - AT_NIGHT[k]) * day)
+            * a.traits().current.open(speed)
+    }
+
+    /// How far the polyps of a mat coral's head are out now ([`mat_coral::Head::reaching`]), in
+    /// `light` relative to midday.
+    pub fn polyps_reach(&self, head: &crate::mat_coral::Head, light: f32) -> f32 {
+        let near = self.nearest_animal(head.anchor) - head.stalk_radius_m();
         let reach = head.reaching(self.sim_days(), light, near);
         let t = head.traits();
         if t.hides.is_none() {
@@ -668,6 +755,7 @@ impl ReefWorld {
             self.config.aquascape.seed,
         );
         self.make_room_for_corals();
+        self.on_ground(SettledState::make_way);
     }
 
     pub(crate) fn plant_mat(&mut self, species: MatSpecies, i: usize, form: u8, pieces: usize) {
@@ -688,11 +776,12 @@ impl ReefWorld {
         );
     }
 
-    /// Animals walk around the corals as these stand now.
+    /// Animals walk around corals and settled animals as these stand now.
     pub(crate) fn make_room_for_corals(&mut self) {
         self.ecology.refresh_walkable(&self.baked);
         self.ecology.block_patches(&self.corals.blocked);
         self.ecology.block_patches(&self.mat_corals.blocked);
+        self.ecology.block_patches(&self.settled.blocked);
         self.shrimps.corals_changed();
         self.fishes.corals_changed();
     }
@@ -725,7 +814,11 @@ impl ReefWorld {
         // Unknown in a tank just loaded
         self.shrimps.prepare(
             &self.baked,
-            &[&self.corals.blocked, &self.mat_corals.blocked],
+            &[
+                &self.corals.blocked,
+                &self.mat_corals.blocked,
+                &self.settled.blocked,
+            ],
         );
         self.shrimps.advance_visual(
             &self.baked,
@@ -832,8 +925,14 @@ impl ReefWorld {
                 .or(shaded.as_ref())
                 .unwrap_or(&self.light),
         );
-        let benthic_light = under_mats
+        let under_settled = self.settled.shaded_light(
+            (under_mats.as_ref().or(under_corals.as_ref()))
+                .or(shaded.as_ref())
+                .unwrap_or(&self.light),
+        );
+        let benthic_light = under_settled
             .as_ref()
+            .or(under_mats.as_ref())
             .or(under_corals.as_ref())
             .or(shaded.as_ref())
             .unwrap_or(&self.light);
@@ -904,7 +1003,25 @@ impl ReefWorld {
             &mut bulk_flux_mol,
         );
 
-        // 2c'. Corals feed, calcify and grow
+        // 2c'. Anemones, clams and feather dusters feed and grow, then the corals
+        if !self.settled.is_idle() {
+            self.settled.step(
+                &mut Reef {
+                    baked: &self.baked,
+                    flow: &self.flow,
+                    light: &self.light,
+                    chem: &self.bulk_chem,
+                    temp_c: &self.thermal.temp_c,
+                    light_mult: light_now,
+                    shade: [&self.corals.patch_light, &self.mat_corals.patch_light],
+                    ecology: &mut self.ecology,
+                    macroalga: &mut self.macroalga,
+                },
+                dt_s,
+                &mut bulk_flux_mol,
+            );
+            self.settled_look_around();
+        }
         let corals_were = (self.corals.revision, self.mat_corals.revision);
         let mut site = ReefSite {
             baked: &self.baked,
@@ -930,13 +1047,14 @@ impl ReefWorld {
         if (self.corals.revision, self.mat_corals.revision) != corals_were {
             self.make_room_for_corals();
         }
-        let (corals, mats) = (&self.corals, &self.mat_corals);
-        self.urchins
-            .set_obstacles(corals.revision.wrapping_add(mats.revision), || {
-                let mut all = corals.obstacles();
-                all.extend(mats.obstacles());
-                all
-            });
+        let (corals, mats, settled) = (&self.corals, &self.mat_corals, &self.settled);
+        let revision = (corals.revision.wrapping_add(mats.revision)).wrapping_add(settled.revision);
+        self.urchins.set_obstacles(revision, || {
+            let mut all = corals.obstacles();
+            all.extend(mats.obstacles());
+            all.extend(settled.obstacles());
+            all
+        });
 
         // 2c''. Urchins browse the macroalga and scrape algae and corallines off rock and glass
         let day = self.sim_days() as f32;
@@ -973,9 +1091,10 @@ impl ReefWorld {
             &mut bulk_flux_mol,
         );
 
-        // What has died of the corals rots
+        // What has died of the corals and the settled animals rots
         let mats = std::mem::take(&mut self.mat_corals.fallen);
-        for (patch, tissue) in self.corals.fallen.drain(..).chain(mats) {
+        let settled = std::mem::take(&mut self.settled.fallen);
+        for (patch, tissue) in (self.corals.fallen.drain(..).chain(mats)).chain(settled) {
             self.shrimps.lay_out_coral(tissue, patch, &self.baked);
         }
 
@@ -983,7 +1102,11 @@ impl ReefWorld {
         if !self.shrimps.shrimps.is_empty() || !self.shrimps.remains.is_empty() {
             self.shrimps.prepare(
                 &self.baked,
-                &[&self.corals.blocked, &self.mat_corals.blocked],
+                &[
+                    &self.corals.blocked,
+                    &self.mat_corals.blocked,
+                    &self.settled.blocked,
+                ],
             );
             self.shrimps.step(
                 &mut Haunt {
@@ -1027,7 +1150,7 @@ impl ReefWorld {
             dt_s,
         );
 
-        // 2e. Corals, then the macroalga, book what the water could really give them
+        // 2e. Settled animals, corals, then the macroalga, book what the water could really give them
         let n_bulk = self.baked.bulk_dims.len();
         let mut shortfall = std::mem::take(&mut self.bulk_chem.last_shortfall_mol);
         let (mats, plants) = (&self.mat_corals, &self.macroalga);
@@ -1035,6 +1158,13 @@ impl ReefWorld {
             let (x, p) = (mats.asked_of(cell), plants.asked_of(cell));
             std::array::from_fn(|s| x[s] + p[s])
         };
+        let with_corals = |cell: usize| {
+            let (x, c) = (others(cell), self.corals.asked_of(cell));
+            std::array::from_fn(|s| x[s] + c[s])
+        };
+        for (sp, mol) in self.settled.settle(&mut shortfall, with_corals, n_bulk) {
+            self.bulk_chem.exchange_defect_mol[sp] -= mol;
+        }
         for (sp, mol) in self.corals.settle(&mut shortfall, others, n_bulk) {
             self.bulk_chem.exchange_defect_mol[sp] -= mol;
         }
@@ -1049,7 +1179,10 @@ impl ReefWorld {
         let ground: Vec<f32> = (0..self.baked.patches.len())
             .map(|i| {
                 let taken = |b: &[bool]| b.get(i).copied().unwrap_or(false);
-                if taken(&self.corals.blocked) || taken(&self.mat_corals.blocked) {
+                if taken(&self.corals.blocked)
+                    || taken(&self.mat_corals.blocked)
+                    || taken(&self.settled.blocked)
+                {
                     return 0.0;
                 }
                 (1.0 - self.ecology.algae_total[i]).max(0.0)
@@ -1188,6 +1321,7 @@ impl ReefWorld {
             macroalga: self.macroalga.telemetry(),
             urchins: self.urchins.telemetry(),
             cucumbers: self.cucumbers.telemetry(self.sand.porosity),
+            settled: SettledSpecies::ALL.map(|s| self.settled.telemetry(s)),
             shrimps: ShrimpSpecies::ALL.map(|s| self.shrimps.telemetry(s)),
             fishes: FishSpecies::ALL.map(|s| self.fishes.telemetry(s)),
             corals: StonySpecies::ALL.map(|s| self.corals.telemetry(s)),

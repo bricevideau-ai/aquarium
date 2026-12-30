@@ -32,6 +32,7 @@ use crate::obstruction::{water_cells, FlowUpkeep, SavedUpkeep};
 use crate::percolation::{DarcyFlowCache, SandBedChemState};
 use crate::refugium::Refugium;
 use crate::sandbed::SandSurface;
+use crate::settled::SettledState;
 use crate::shrimp::ShrimpState;
 use crate::snail_life::{SnailLife, SnailLifeV14, SnailLifeV24, SnailLifeV31};
 use crate::thermal::ThermalState;
@@ -49,8 +50,8 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// pumps, version 22 more than one species of fish, version 23 which parts of the stony corals are
 /// bare (in older saves none), version 24 hair algae (in older saves none),
 /// version 25 hermit crabs, and version 26 the mucus on the sand, and version 27 what the skimmer took out (in older saves
-/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, version 33 the iron that leaves the sand, and version 34 the phosphate on sand and rock. All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 34;
+/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, version 33 the iron that leaves the sand, version 34 the phosphate on sand and rock, and version 35 anemones, giant clams and feather dusters. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 35;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -78,6 +79,7 @@ const VERSION_WITHOUT_BREATH: u32 = 30;
 const VERSION_WITHOUT_COLLONISTA: u32 = 31;
 const VERSION_WITHOUT_IRON: u32 = 32;
 const VERSION_WITHOUT_BOUND_PHOSPHATE: u32 = 33;
+const VERSION_WITHOUT_SETTLED: u32 = 34;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -110,6 +112,14 @@ struct Checkpoint {
     cca: CcaState,
     ecology: EcologyState,
     sand: SandSurface,
+}
+
+/// Read the next `T` off the front of `rest`.
+fn take<T: for<'a> Deserialize<'a>>(rest: &mut &[u8]) -> io::Result<T> {
+    let (value, left) =
+        postcard::take_from_bytes(rest).map_err(|e| invalid(format!("decode .reef: {e}")))?;
+    *rest = left;
+    Ok(value)
 }
 
 fn invalid(msg: impl Into<String>) -> io::Error {
@@ -171,6 +181,7 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
                 &world.fishes.suffocated,
                 (&world.ecology.iron_from_sand, world.ecology.iron_in_water),
                 (&world.sand_chem.po4_on_grains, &world.bulk_chem.rock_po4),
+                &world.settled,
             ),
         ),
         &mut out,
@@ -220,6 +231,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     let mut kinds = Vec::new();
     let mut flesh = Vec::new();
     let mut snails: Option<(SnailLife, Vec<(f32, f32)>)> = None;
+    let mut settled = SettledState::default();
     let mut shrimps = ShrimpState::default();
     let mut fishes = FishState::default();
     let mut upkeep: Option<SavedUpkeep> = None;
@@ -269,116 +281,76 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         }
         VERSION_ONE_STONY_CORAL => postcard::from_bytes(rest).map_err(living)?,
         _ => {
-            let (all, rest) = postcard::take_from_bytes(rest).map_err(living)?;
-            let (k, rest) = postcard::take_from_bytes(rest).map_err(living)?;
-            kinds = k;
+            let mut rest = rest;
+            let all = take(&mut rest)?;
+            kinds = take(&mut rest)?;
             if version == VERSION_SHRIMP_DRAFT {
                 return Err(invalid(
                     "Version 15 .reef files come from an unfinished build",
                 ));
             }
-            if version == VERSION_THREE_SNAILS {
-                let (life, eggs): (SnailLifeV14, _) = postcard::from_bytes(rest).map_err(living)?;
+            // Each version appended something: what a save is too old for stays as it is by default
+            if version > VERSION_WITHOUT_COLLONISTA {
+                snails = Some(take(&mut rest)?);
+            } else if version > VERSION_WITHOUT_HERMITS {
+                let (life, eggs) = take::<(SnailLifeV31, _)>(&mut rest)?;
+                snails = Some((life.into(), eggs));
+            } else if version > VERSION_THREE_SNAILS {
+                let (life, eggs) = take::<(SnailLifeV24, _)>(&mut rest)?;
                 snails = Some((life.into(), eggs));
             } else if version > VERSION_WITHOUT_SNAIL_LIFE {
-                let rest = if version > VERSION_WITHOUT_COLLONISTA {
-                    let (life, rest) = postcard::take_from_bytes(rest).map_err(living)?;
-                    snails = Some(life);
-                    rest
-                } else if version > VERSION_WITHOUT_HERMITS {
-                    let ((life, eggs), rest): ((SnailLifeV31, _), _) =
-                        postcard::take_from_bytes(rest).map_err(living)?;
-                    snails = Some((life.into(), eggs));
-                    rest
-                } else {
-                    let ((life, eggs), rest): ((SnailLifeV24, _), _) =
-                        postcard::take_from_bytes(rest).map_err(living)?;
-                    snails = Some((life.into(), eggs));
-                    rest
-                };
-                if version > VERSION_WITHOUT_SHRIMPS {
-                    let (s, rest) = postcard::take_from_bytes(rest).map_err(living)?;
-                    shrimps = s;
-                    if version > VERSION_WITHOUT_FISHES {
-                        let rest = if version > VERSION_ONE_FISH {
-                            let (f, rest) = postcard::take_from_bytes(rest).map_err(living)?;
-                            fishes = f;
-                            rest
-                        } else {
-                            let (f, rest): (FishStateV21, _) =
-                                postcard::take_from_bytes(rest).map_err(living)?;
-                            fishes = f.into();
-                            rest
-                        };
-                        if version > VERSION_WITHOUT_CRUST_RESERVE {
-                            let (r, rest) = postcard::take_from_bytes(rest).map_err(living)?;
-                            cca.reserve_mol = r;
-                            if version > VERSION_WITHOUT_UPKEEP {
-                                let (u, rest) = postcard::take_from_bytes(rest).map_err(living)?;
-                                upkeep = Some(u);
-                                if version > VERSION_WITHOUT_SWING {
-                                    let (s, rest) =
-                                        postcard::take_from_bytes(rest).map_err(living)?;
-                                    flow.swing = s;
-                                    if version > VERSION_ALL_FLESH {
-                                        let (f, rest) =
-                                            postcard::take_from_bytes(rest).map_err(living)?;
-                                        flesh = f;
-                                        if version > VERSION_WITHOUT_HAIR {
-                                            let (h, rest) =
-                                                postcard::take_from_bytes(rest).map_err(living)?;
-                                            hair = h;
-                                            if version > VERSION_WITHOUT_MUCUS {
-                                                let (m, rest) = postcard::take_from_bytes(rest)
-                                                    .map_err(living)?;
-                                                mucus_c_mol = m;
-                                                if version > VERSION_WITHOUT_SKIMMER {
-                                                    let (s, rest) = postcard::take_from_bytes(rest)
-                                                        .map_err(living)?;
-                                                    skimmate = s;
-                                                    if version > VERSION_WITHOUT_REFUGIUM {
-                                                        let (r, rest) =
-                                                            postcard::take_from_bytes(rest)
-                                                                .map_err(living)?;
-                                                        refugium = r;
-                                                        if version > VERSION_WITHOUT_DRIFT {
-                                                            let (g, rest) =
-                                                                postcard::take_from_bytes(rest)
-                                                                    .map_err(living)?;
-                                                            drifting_waste_g = g;
-                                                            if version > VERSION_WITHOUT_FILM {
-                                                                let (f, rest) =
-                                                                    postcard::take_from_bytes(rest)
-                                                                        .map_err(living)?;
-                                                                film_g = f;
-                                                                if version > VERSION_WITHOUT_BREATH
-                                                                {
-                                                                    let (n, rest) =
-                                                                        postcard::take_from_bytes(
-                                                                            rest,
-                                                                        )
-                                                                        .map_err(living)?;
-                                                                    fishes.suffocated = n;
-                                                                    if version
-                                                                        > VERSION_WITHOUT_IRON
-                                                                    {
-                                                                        let (fe, rest) = postcard::take_from_bytes(rest).map_err(living)?;
-                                                                        iron = fe;
-                                                                        if version > VERSION_WITHOUT_BOUND_PHOSPHATE { held_po4 = postcard::from_bytes(rest).map_err(living)?; }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                let (life, eggs) = take::<(SnailLifeV14, _)>(&mut rest)?;
+                snails = Some((life.into(), eggs));
+            }
+            if version > VERSION_WITHOUT_SHRIMPS {
+                shrimps = take(&mut rest)?;
+            }
+            if version > VERSION_ONE_FISH {
+                fishes = take(&mut rest)?;
+            } else if version > VERSION_WITHOUT_FISHES {
+                fishes = take::<FishStateV21>(&mut rest)?.into();
+            }
+            if version > VERSION_WITHOUT_CRUST_RESERVE {
+                cca.reserve_mol = take(&mut rest)?;
+            }
+            if version > VERSION_WITHOUT_UPKEEP {
+                upkeep = Some(take(&mut rest)?);
+            }
+            if version > VERSION_WITHOUT_SWING {
+                flow.swing = take(&mut rest)?;
+            }
+            if version > VERSION_ALL_FLESH {
+                flesh = take(&mut rest)?;
+            }
+            if version > VERSION_WITHOUT_HAIR {
+                hair = take(&mut rest)?;
+            }
+            if version > VERSION_WITHOUT_MUCUS {
+                mucus_c_mol = take(&mut rest)?;
+            }
+            if version > VERSION_WITHOUT_SKIMMER {
+                skimmate = take(&mut rest)?;
+            }
+            if version > VERSION_WITHOUT_REFUGIUM {
+                refugium = take(&mut rest)?;
+            }
+            if version > VERSION_WITHOUT_DRIFT {
+                drifting_waste_g = take(&mut rest)?;
+            }
+            if version > VERSION_WITHOUT_FILM {
+                film_g = take(&mut rest)?;
+            }
+            if version > VERSION_WITHOUT_BREATH {
+                fishes.suffocated = take(&mut rest)?;
+            }
+            if version > VERSION_WITHOUT_IRON {
+                iron = take(&mut rest)?;
+            }
+            if version > VERSION_WITHOUT_BOUND_PHOSPHATE {
+                held_po4 = take(&mut rest)?;
+            }
+            if version > VERSION_WITHOUT_SETTLED {
+                settled = take(&mut rest)?;
             }
             all
         }
@@ -397,6 +369,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     ecology.refresh_walkable(&baked);
     ecology.block_patches(&corals.blocked);
     ecology.block_patches(&mat_corals.blocked);
+    ecology.block_patches(&settled.blocked);
     // Reaction rates belong to the model, not to the tank: an older save runs on today's
     let mut bulk_chem = ck.bulk_chem;
     bulk_chem.reaction_params = PoreReactionParams::default();
@@ -432,6 +405,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         macroalga,
         urchins,
         cucumbers,
+        settled,
         shrimps,
         fishes,
         corals,

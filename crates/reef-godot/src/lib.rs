@@ -29,6 +29,7 @@ mod pumps;
 mod rockdraft;
 mod sandvis;
 mod section;
+mod settledvis;
 mod shrimpvis;
 mod snaildrape;
 mod snailvis;
