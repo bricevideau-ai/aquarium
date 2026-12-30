@@ -16,8 +16,8 @@ const MIDDLE: usize = LINKS / 2;
 /// Two pixels of four numbers for each point: its place and its up. The fourth numbers of the first three pixels
 /// tell how deep the shell is, how far it has walked, and whether it is busy.
 const NUMBERS: usize = 8;
-/// Rows of the texture: the most snails of one kind.
-const ROWS: usize = reef_core::snail_life::MAX_TINY_SNAILS;
+/// The texture gets a row for each snail of a kind, and grows by this many when there are more.
+const ROWS: usize = 256;
 /// A body is laid afresh every so many frames, and eases into its new shape.
 const EVERY: u32 = 3;
 const EASE: f32 = 0.35;
@@ -186,9 +186,10 @@ impl Drapes {
         /// Width of a snail that lives on sand, against its length.
         const WIDE: f32 = 0.4;
         let half = half_length(species);
-        let mut pixels = vec![0.0_f32; ROWS * LINKS * NUMBERS];
+        let rows = snails.len().max(1).next_multiple_of(ROWS);
+        let mut pixels = vec![0.0_f32; rows * LINKS * NUMBERS];
         let mut seats = Vec::with_capacity(snails.len());
-        for (row, s) in snails.iter().enumerate().take(ROWS) {
+        for (row, s) in snails.iter().enumerate() {
             let scale = s.shell_scale;
             let step = half * scale / MIDDLE as f32;
             let known = self.lies.get(&s.id).cloned();
@@ -281,14 +282,14 @@ impl Drapes {
     fn show(&mut self, species: SnailSpecies, pixels: &[f32]) {
         let bytes: Vec<u8> = pixels.iter().flat_map(|v| v.to_le_bytes()).collect();
         let bytes = PackedByteArray::from(bytes.as_slice());
-        let size = (2 * LINKS as i32, ROWS as i32);
+        let size = (2 * LINKS as i32, (pixels.len() / (LINKS * NUMBERS)) as i32);
         let format = Format::RGBAF;
         let Some(img) = Image::create_from_data(size.0, size.1, false, format, &bytes) else {
             return;
         };
         match &mut self.textures[species as usize] {
-            Some(t) => t.update(&img),
-            none => *none = ImageTexture::create_from_image(&img),
+            Some(t) if t.get_height() == size.1 => t.update(&img),
+            other => *other = ImageTexture::create_from_image(&img),
         }
     }
 
