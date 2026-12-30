@@ -259,6 +259,11 @@ struct SupportGrid {
 impl SupportGrid {
     /// Node spacing of the connectivity check (m).
     const H: f32 = 0.002;
+    /// Nodes along the sides of the blocks for which the rocks close by are looked up together.
+    const BLOCK: usize = 8;
+    /// Rocks further than this from a block make no difference to where rock is in it (m): several times the
+    /// distance over which rocks melt into each other, and more than any relief is high.
+    const CLEAR_M: f32 = 0.06;
 
     #[inline]
     fn idx(&self, i: usize, j: usize, k: usize) -> usize {
@@ -297,6 +302,28 @@ impl SupportGrid {
             ((hi[1] - lo[1]) / h).ceil() as usize + 1,
             ((hi[2] - lo[2]) / h).ceil() as usize + 1,
         ];
+        // The rocks close to each block
+        let blocks = n.map(|n| n.div_ceil(Self::BLOCK));
+        let block_at = |i: usize, j: usize, k: usize| (k * blocks[1] + j) * blocks[0] + i;
+        let half = 0.5 * (Self::BLOCK - 1) as f32 * h;
+        let close: Vec<Vec<usize>> = (0..blocks[0] * blocks[1] * blocks[2])
+            .into_par_iter()
+            .map(|b| {
+                let at = [
+                    b % blocks[0],
+                    b / blocks[0] % blocks[1],
+                    b / blocks[0] / blocks[1],
+                ];
+                let middle =
+                    std::array::from_fn(|a| lo[a] + (at[a] * Self::BLOCK) as f32 * h + half);
+                let around = half * 3.0_f32.sqrt();
+                let clear =
+                    |piece| AquascapeField::is_clear_of(piece, middle, around, Self::CLEAR_M);
+                (0..field.pieces.len())
+                    .filter(|&i| !clear(&field.pieces[i]))
+                    .collect()
+            })
+            .collect();
         // Core labels, one (x, z) column per task: 1 = core at or below the sand surface
         // (rests on the bed), 2 = other core.
         let columns: Vec<Vec<u8>> = (0..n[0] * n[2])
@@ -315,7 +342,13 @@ impl SupportGrid {
                         if sand > 0.0 {
                             return support::NOT_ROCK;
                         }
-                        let d = field.eval_rock_sdf_raw([x, y, z]).max(sand);
+                        let block = [i, j, k].map(|c| c / Self::BLOCK);
+                        let close = &close[block_at(block[0], block[1], block[2])];
+                        if close.is_empty() {
+                            return support::NOT_ROCK;
+                        }
+                        let d = field.eval_rock_sdf_of(close.iter().copied(), [x, y, z]);
+                        let d = d.max(sand);
                         if d > 0.0 {
                             support::NOT_ROCK
                         } else if d > -core {
@@ -484,9 +517,9 @@ impl AquascapeField {
         y.clamp(min_y, max_y)
     }
 
-    /// Evaluate the signed distance to a single `RockPiece` (negative inside solid rock).
+    /// `p` along the axes of a piece from its middle, and the distance to its base shape, without relief.
     #[inline]
-    pub fn eval_piece_sdf(piece: &RockPiece, p: [f32; 3]) -> f32 {
+    fn eval_base_sdf(piece: &RockPiece, p: [f32; 3]) -> ([f32; 3], f32) {
         let rel = [
             p[0] - piece.position[0],
             p[1] - piece.position[1],
@@ -523,7 +556,34 @@ impl AquascapeField {
                 smin(stem, side, shape::MELT_M)
             }
         };
+        (lp, base)
+    }
 
+    /// Whether the base shape of a piece is further than `clear` from all points within `around` of `p`. It may
+    /// say no although it is, but never the other way round.
+    fn is_clear_of(piece: &RockPiece, p: [f32; 3], around: f32, clear: f32) -> bool {
+        let s = piece.scale;
+        let least = match piece.archetype {
+            // Its distance is an estimate, at least this much outside the ball that holds the shape
+            RockArchetype::Boulder | RockArchetype::Rubble => {
+                let d: [f32; 3] = std::array::from_fn(|a| p[a] - piece.position[a]);
+                let far = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() - around;
+                let [thin, wide] = [s[0].min(s[1]).min(s[2]), s[0].max(s[1]).max(s[2])];
+                thin * (far / wide - 1.0)
+            }
+            // Its feet are thicker than its bow
+            RockArchetype::Arch => {
+                Self::eval_base_sdf(piece, p).1 - around - shape::ARCH_THICK * s[1].min(s[2])
+            }
+            _ => Self::eval_base_sdf(piece, p).1 - around,
+        };
+        least > clear
+    }
+
+    /// Evaluate the signed distance to a single `RockPiece` (negative inside solid rock).
+    #[inline]
+    pub fn eval_piece_sdf(piece: &RockPiece, p: [f32; 3]) -> f32 {
+        let (lp, base) = Self::eval_base_sdf(piece, p);
         // Skip expensive 3D noise far outside the piece
         if base > relief::REACH_M {
             return base;
@@ -581,13 +641,18 @@ impl AquascapeField {
 
     /// Signed distance of the composed pieces before floating fragments are removed.
     fn eval_rock_sdf_raw(&self, p: [f32; 3]) -> f32 {
+        self.eval_rock_sdf_of(0..self.pieces.len(), p)
+    }
+
+    /// The same for some of the pieces, given by their numbers in order.
+    fn eval_rock_sdf_of(&self, pieces: impl Iterator<Item = usize>, p: [f32; 3]) -> f32 {
         let mut best_global = FAR_M;
         // Group smooth-min by cluster_id (small count: typically 1..4 clusters)
         let mut cluster_d = [FAR_M; CLUSTERS];
         let mut cluster_used = [false; CLUSTERS];
 
-        for (i, piece) in self.pieces.iter().enumerate() {
-            let bb = self.piece_aabbs[i];
+        for i in pieces {
+            let (piece, bb) = (&self.pieces[i], self.piece_aabbs[i]);
             // Fast AABB lower bound
             let dx = (bb[0] - p[0]).max(0.0).max(p[0] - bb[3]);
             let dy = (bb[1] - p[1]).max(0.0).max(p[1] - bb[4]);
@@ -1084,6 +1149,49 @@ mod tests {
                     "{preset:?} seed {seed}: removed {:.1} cm^3 of floating rock ({checked} voxels)",
                     field.detached_rock_volume() * 1e6
                 );
+            }
+        }
+    }
+
+    /// Only looking at the rocks close by changes nothing.
+    #[test]
+    fn support_is_the_same_as_with_all_rocks() {
+        for preset in [
+            AquascapePreset::CentralBommie,
+            AquascapePreset::TwinIslandCanyon,
+            AquascapePreset::ReefSlopeLedge,
+        ] {
+            let field = AquascapeField::from_config(
+                TankDimensions::default(),
+                JaubertBedConfig::default(),
+                &AquascapeConfig {
+                    preset,
+                    ..Default::default()
+                },
+            );
+            let g = SupportGrid::build(&field);
+            assert_eq!(g.is_some(), field.support.is_some());
+            let Some(g) = g else { continue };
+            let core = field.attachment.neck_cutoff_mm * 0.5e-3;
+            for id in 0..g.label.len() {
+                let at = [id % g.n[0], id / g.n[0] % g.n[1], id / g.n[0] / g.n[1]];
+                assert_eq!(id, g.idx(at[0], at[1], at[2]));
+                let p: [f32; 3] = std::array::from_fn(|a| g.origin[a] + at[a] as f32 * g.h);
+                let sand = field.sand_height(p[0], p[2]) - FOOT_M - p[1];
+                let d = field.eval_rock_sdf_raw(p).max(sand);
+                let label = match g.label[id] {
+                    support::NOT_ROCK => 0,
+                    support::SKIN => 1,
+                    _ => 2,
+                };
+                let is = if sand > 0.0 || d > 0.0 {
+                    0
+                } else if d > -core {
+                    1
+                } else {
+                    2
+                };
+                assert_eq!(label, is, "{preset:?} at {p:?}: {d}");
             }
         }
     }
