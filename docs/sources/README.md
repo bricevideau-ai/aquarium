@@ -24,6 +24,7 @@ What the simulation takes from published work, what it assumes, and where we hav
 | The current each coral likes | [current-and-corals.md](current-and-corals.md) |
 | Trochus, Astraea, Turbo, ceriths, Stomatella, dove snails, Nassarius, hermit crabs | [snails.md](snails.md) |
 | Emerald crab, brittle star | [crab-star.md](crab-star.md) |
+| Sand-sifting star, serpent star | [sea-stars.md](sea-stars.md) |
 | Collector and long-spined urchins, sea cucumber | [urchin-and-cucumber.md](urchin-and-cucumber.md) |
 | Bubble-tip anemone, giant clam, feather duster | [anemone-clam-worm.md](anemone-clam-worm.md) |
 | Cleaner, fire, peppermint and coral banded shrimp | [shrimps.md](shrimps.md) |

@@ -374,6 +374,9 @@ pub struct CleanupCrewConfig {
     /// Brittle stars (*Ophiocoma echinata*), out at night.
     #[serde(default)]
     pub brittle_star_count: usize,
+    /// Banded serpent stars (*Ophiolepis superba*), out at night.
+    #[serde(default)]
+    pub serpent_star_count: usize,
     /// *Astraea* (*Lithopoma tectum*) and *Turbo fluctuosus* snails on rock and glass.
     #[serde(default)]
     pub astraea_count: usize,
@@ -392,6 +395,9 @@ pub struct CleanupCrewConfig {
     pub cucumber_count: usize,
     #[serde(default = "small_cucumber_m")]
     pub cucumber_length_m: f32,
+    /// Sand-sifting stars (*Archaster typicus*).
+    #[serde(default)]
+    pub sand_star_count: usize,
     /// Shrimps, in the order of [`crate::shrimp::ShrimpSpecies::ALL`].
     #[serde(default, deserialize_with = "some_species")]
     pub shrimps: [usize; ShrimpSpecies::ALL.len()],
@@ -424,6 +430,7 @@ impl CleanupCrewConfig {
             SnailSpecies::Collonista => self.collonista_count,
             SnailSpecies::EmeraldCrab => self.emerald_crab_count,
             SnailSpecies::BrittleStar => self.brittle_star_count,
+            SnailSpecies::SerpentStar => self.serpent_star_count,
             SnailSpecies::Astraea => self.astraea_count,
             SnailSpecies::Turbo => self.turbo_count,
         }
@@ -457,6 +464,7 @@ impl CleanupCrewConfig {
             SnailSpecies::Collonista => &mut self.collonista_count,
             SnailSpecies::EmeraldCrab => &mut self.emerald_crab_count,
             SnailSpecies::BrittleStar => &mut self.brittle_star_count,
+            SnailSpecies::SerpentStar => &mut self.serpent_star_count,
             SnailSpecies::Astraea => &mut self.astraea_count,
             SnailSpecies::Turbo => &mut self.turbo_count,
         }
@@ -483,6 +491,7 @@ impl Default for CleanupCrewConfig {
             collonista_count: 0,
             emerald_crab_count: 0,
             brittle_star_count: 0,
+            serpent_star_count: 0,
             astraea_count: 0,
             turbo_count: 0,
             urchin_count: 0,
@@ -490,6 +499,7 @@ impl Default for CleanupCrewConfig {
             urchin_diameter_m: young_urchin_m(),
             cucumber_count: 0,
             cucumber_length_m: small_cucumber_m(),
+            sand_star_count: 0,
             shrimps: [0; ShrimpSpecies::ALL.len()],
             settled: [0; 3],
             fishes: [0; FishSpecies::ALL.len()],

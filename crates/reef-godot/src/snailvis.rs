@@ -250,7 +250,7 @@ fn rough_m(species: SnailSpecies) -> f32 {
         SnailSpecies::Astraea => 0.0022,
         SnailSpecies::Turbo => 0.0026,
         // On legs of their own: see crabvis
-        SnailSpecies::EmeraldCrab | SnailSpecies::BrittleStar => 0.0,
+        SnailSpecies::EmeraldCrab | SnailSpecies::BrittleStar | SnailSpecies::SerpentStar => 0.0,
     }
 }
 

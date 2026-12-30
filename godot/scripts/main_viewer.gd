@@ -182,6 +182,7 @@ func _on_stock_changed(group: String, telemetry: String) -> void:
 			_animals.place_crawlers(0.0, _current_light_m)
 		"urchin": _animals.place_urchins(0.0, _current_light_m)
 		"cucumber": _animals.place_cucumbers()
+		"sand star": _animals.place_crawlers(0.0, _current_light_m)
 		"shrimp": _animals.place_shrimps(0.0, _current_light_m)
 		"fish": _animals.place_fishes(0.0)
 		"settled": _settled.place(0.0, _current_light_m)

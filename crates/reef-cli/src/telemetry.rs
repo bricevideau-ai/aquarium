@@ -84,6 +84,10 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     out.number("cucumber_length_cm", 2, w.cucumbers.length_cm);
     out.number("cucumber_condition", 3, w.cucumbers.condition);
     out.number("cucumber_sand_kg", 4, w.cucumbers.sand_kg);
+    out.count("sand_stars", w.sand_stars.alive);
+    out.number("sand_star_arm_mm", 2, w.sand_stars.arm_mm);
+    out.number("sand_star_condition", 3, w.sand_stars.condition);
+    out.number("sand_star_worms_g", 4, w.sand_stars.worms_g);
     out.count("corals", stylophora.alive);
     out.number("coral_height_cm", 2, stylophora.height_cm);
     out.number("coral_area_cm2", 1, stylophora.area_cm2);
@@ -152,6 +156,7 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     for (name, species) in [
         ("emerald_crab", EmeraldCrab),
         ("brittle_star", BrittleStar),
+        ("serpent_star", SerpentStar),
         ("astraea", Astraea),
         ("turbo", Turbo),
     ] {

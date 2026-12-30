@@ -424,6 +424,8 @@ pub enum SnailSpecies {
     EmeraldCrab,
     /// *Ophiocoma echinata*, a brittle star: under the rock by day, gathers waste and leftovers at night.
     BrittleStar,
+    /// *Ophiolepis superba*, the banded serpent star: a brittle star with smooth arms that lives the same way.
+    SerpentStar,
 }
 
 /// Where snails of a species can go, and the smell they follow: the mask and the scent of a state
@@ -442,7 +444,7 @@ macro_rules! trail {
             SnailSpecies::Nassarius => (&$($mut)? $eco.cerith_walkable, &$($mut)? $eco.nassarius_scent),
             SnailSpecies::HermitCrab => (&$($mut)? $eco.hermit_walkable, &$($mut)? $eco.hermit_scent),
             SnailSpecies::EmeraldCrab => (&$($mut)? $eco.hermit_walkable, &$($mut)? $eco.emerald_scent),
-            SnailSpecies::BrittleStar => (&$($mut)? $eco.hermit_walkable, &$($mut)? $eco.star_scent),
+            SnailSpecies::BrittleStar | SnailSpecies::SerpentStar => (&$($mut)? $eco.hermit_walkable, &$($mut)? $eco.star_scent),
         }
     };
 }
@@ -1097,8 +1099,11 @@ impl EcologyState {
             let open = |i: usize| self.hermit_walkable[i];
             spread_scent(&mut self.hermit_scent, open, baked, smell::DECAY);
         }
-        let counts =
-            [SnailSpecies::EmeraldCrab, SnailSpecies::BrittleStar].map(|s| self.snail_count(s));
+        let counts = [
+            self.snail_count(SnailSpecies::EmeraldCrab),
+            self.snail_count(SnailSpecies::BrittleStar)
+                + self.snail_count(SnailSpecies::SerpentStar),
+        ];
         for (scent, count) in [&mut self.emerald_scent, &mut self.star_scent]
             .into_iter()
             .zip(counts)

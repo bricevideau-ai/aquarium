@@ -219,7 +219,7 @@ fn stony_corals(w: &WorldTelemetry) {
     }
 }
 
-/// Sea cucumbers, fishes and shrimps.
+/// Sea cucumbers, sand stars, fishes and shrimps.
 fn animals(w: &WorldTelemetry) {
     if w.cucumbers.alive > 0 {
         println!(
@@ -230,6 +230,13 @@ fn animals(w: &WorldTelemetry) {
             w.cucumbers.condition,
             w.cucumbers.sand_kg,
             w.cucumbers.dissolved_g,
+        );
+    }
+    let q = &w.sand_stars;
+    if q.alive + q.starved as usize > 0 {
+        println!(
+            "  Sand stars: {} | largest arm {:.1} mm | condition {:.2} | {:.2} g of worms eaten | {} starved",
+            q.alive, q.arm_mm, q.condition, q.worms_g, q.starved,
         );
     }
     for (q, species) in w.fishes.iter().zip(reef_core::FishSpecies::ALL) {

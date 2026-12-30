@@ -373,6 +373,7 @@ impl ReefWorld {
         self.settled.rearranged(&moves);
         self.urchins.rearranged(&moves);
         self.cucumbers.rearranged(&self.baked, &mut self.sand);
+        self.sand_stars.rearranged(&self.baked, &self.sand);
         self.shrimps.rearranged(&moves);
         let hole_moved = |p: V3| !moves.still(moves.holding(p));
         let homeless: Vec<bool> = self

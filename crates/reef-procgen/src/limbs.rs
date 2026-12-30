@@ -14,6 +14,23 @@ pub(crate) fn bones(a: usize, b: usize, w: f32) -> [f32; 4] {
     [a as f32 / MOST_BONES, b as f32 / MOST_BONES, w, 1.0]
 }
 
+/// Bones that hold a limb at `s` (0..1) of its length, whose `links` follow each other from bone `first` on.
+pub(crate) fn chain(first: usize, links: usize, s: f32) -> [f32; 4] {
+    let at = (s * links as f32).min(links as f32 - 1e-3);
+    let k = at as usize;
+    let t = at - k as f32;
+    // Half with the neighbour at the ends of the link
+    let (other, w) = if t < 0.5 {
+        (k.checked_sub(1), 0.5 - t)
+    } else {
+        (Some(k + 1).filter(|k| *k < links), t - 0.5)
+    };
+    match other {
+        Some(o) => bones(first + k, first + o, w),
+        None => bones(first + k, first + k, 0.0),
+    }
+}
+
 /// One ring of a round organ: centre, radii across and along `up`, second bone's weight.
 pub(crate) struct Ring {
     pub at: V3,

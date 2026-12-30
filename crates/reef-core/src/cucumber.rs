@@ -27,19 +27,20 @@
 
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM};
 use reef_kernels::granular::RHO_GRAIN;
+use reef_kernels::idx_sand;
 use reef_kernels::rates::q10_from;
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::units::{molar_mass, DAYS_PER_YEAR, SECONDS_PER_DAY};
-use reef_kernels::{idx_2d, idx_sand, PatchMaterial};
 use reef_procgen::{BakedAquascape, JaubertBedConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::chemistry::BulkChemState;
-use crate::ecology::{bury_detritus_in_sand, EcologyState, FILM_G_M2, FILM_NP};
+use crate::ecology::{bury_detritus_in_sand, EcologyState, FILM_G_M2};
 use crate::macroalga::MacroalgaState;
 use crate::matter::{nh3_wasting, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
 use crate::percolation::SandBedChemState;
 use crate::random::{roll, unit_24};
+use crate::sand_ground::{clamp_to_tank, dist, mop_up, wrap, Ground, Room};
 use crate::sandbed::SandSurface;
 
 /// Fresh mass (g) = `MASS_A * L^3`, L in cm; growth constant (1/year) and largest length (cm).
@@ -248,15 +249,6 @@ pub struct CucumberTelemetry {
     pub pellets: usize,
 }
 
-/// Where a body of a given width fits on the sand (derived from the geometry).
-#[derive(Clone, Debug, Default)]
-struct Ground {
-    /// Sand patch nearest to each sand cell.
-    patch: Vec<u32>,
-    walkable: Vec<bool>,
-    radius_m: f32,
-}
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CucumberState {
     pub cucumbers: Vec<Cucumber>,
@@ -314,7 +306,8 @@ impl CucumberState {
         }
         let length_m = length_m.clamp(LENGTHS_M[0], LENGTHS_M[1]);
         while self.cucumbers.len() < count {
-            self.ground.refresh(baked, sand, BODY_RADIUS * length_m);
+            self.ground
+                .refresh(baked, sand, Room::ball(BODY_RADIUS * length_m));
             self.next_id += 1;
             let mut rng = hash_u32(seed as u32 ^ self.next_id.wrapping_mul(0x2c1b_3c6d));
             let n = (length_m / PATH_STEP_M).ceil() as usize + 1;
@@ -365,7 +358,7 @@ impl CucumberState {
                     && self.cucumbers.iter().all(|c| {
                         c.path
                             .iter()
-                            .all(|&o| dist(o, q) > 3.0 * self.ground.radius_m)
+                            .all(|&o| dist(o, q) > 3.0 * self.ground.room.side_m)
                     })
             };
             path.iter().all(|&q| free(q)).then_some((path, heading))
@@ -377,7 +370,8 @@ impl CucumberState {
     pub(crate) fn rearranged(&mut self, baked: &BakedAquascape, sand: &mut SandSurface) {
         self.ground = Ground::default();
         for mut c in std::mem::take(&mut self.cucumbers) {
-            self.ground.refresh(baked, sand, BODY_RADIUS * c.length_m());
+            self.ground
+                .refresh(baked, sand, Room::ball(BODY_RADIUS * c.length_m()));
             if !c.path.iter().all(|&q| self.ground.fits(sand, q)) {
                 let Some((path, heading)) = self.find_bed(c.path.len(), sand, &mut c.rng) else {
                     for m in [c.soft, c.gut, c.rectum] {
@@ -448,8 +442,11 @@ impl CucumberState {
                 .flat_map(|j| animals[j].path.iter().copied().step_by(3))
                 .collect();
             let c = &mut animals[k];
-            self.ground
-                .refresh(tank.baked, tank.sand, BODY_RADIUS * c.length_m());
+            self.ground.refresh(
+                tank.baked,
+                tank.sand,
+                Room::ball(BODY_RADIUS * c.length_m()),
+            );
             let way = c.crawl_m_day() * dt_s / SECONDS_PER_DAY;
             let n = (way / PATH_STEP_M).ceil().max(1.0) as usize;
             for i in 0..n {
@@ -478,8 +475,7 @@ impl CucumberState {
     }
 
     fn patch_at(&self, sand: &SandSurface, q: [f32; 2]) -> usize {
-        let (i, k) = sand.cell_at(q[0], q[1]);
-        self.ground.patch[idx_2d(i, k, sand.nx)] as usize
+        self.ground.patch_at(sand, q)
     }
 
     fn water_cell(&self, tank: &SandFlat, q: [f32; 2]) -> usize {
@@ -499,7 +495,7 @@ impl CucumberState {
     /// Move the head by `ds` metres, or turn on the spot where it cannot go on.
     fn crawl(&mut self, c: &mut Cucumber, ds: f32, others: &[[f32; 2]], tank: &SandFlat) {
         const DIRECTIONS: usize = 24;
-        let r = self.ground.radius_m;
+        let r = self.ground.room.side_m;
         let choose = c.since_choice_m > 0.5 * r;
         let whim: [f32; DIRECTIONS] = std::array::from_fn(|_| c.random());
         let step = |h: f32, d: f32| {
@@ -593,7 +589,6 @@ impl CucumberState {
 
         // What lies on it
         let p = &tank.baked.patches;
-        let n = p.len();
         let mol = tank.ecology.detritus_params;
         let mut food = Cnp::default();
         const SAMPLES: usize = 7;
@@ -604,24 +599,7 @@ impl CucumberState {
             let i = self.patch_at(tank.sand, q);
             let area = p.area_m2[i].max(1e-7);
             let part = (way * width / SAMPLES as f32 / area).min(1.0);
-            let e = &mut tank.ecology;
-            let off = e.detritus_g_m2[i] * part * PICK_UP[0];
-            e.detritus_g_m2[i] -= off;
-            let detritus = (off * area) as f64;
-            let mut film = 0.0;
-            for (k, a) in [ALGAE_DIATOM, ALGAE_CYANO].into_iter().enumerate() {
-                let cover = &mut e.algae_cover[a * n + i];
-                let off = *cover * part * PICK_UP[k + 1];
-                *cover -= off;
-                film += (off * FILM_G_M2[a] * area) as f64;
-            }
-            e.refresh_cover_sums(i);
-            // Films are built with 70% of the detritus N and P content (see `ecology`)
-            food.add(Cnp {
-                c: (detritus + film) * mol.mol_c_per_g as f64,
-                n: (detritus + FILM_NP * film) * mol.mol_n_per_g as f64,
-                p: (detritus + FILM_NP * film) * mol.mol_p_per_g as f64,
-            });
+            food.add(mop_up(tank.ecology, tank.baked, i, part, PICK_UP));
         }
 
         // What is buried in it
@@ -706,7 +684,7 @@ impl CucumberState {
             c.rectum_sand[0] -= pellet;
             c.rectum_sand[1] -= fines;
             let tail = c.along(c.length_m());
-            let r = 0.5 * self.ground.radius_m;
+            let r = 0.5 * self.ground.room.side_m;
             let off = [(c.random() - 0.5) * r, (c.random() - 0.5) * r];
             let pos = clamp_to_tank(
                 [tail[0] + off[0], tail[1] + off[1]],
@@ -744,7 +722,8 @@ impl CucumberState {
             return;
         }
         if self.ground.patch.len() != tank.sand.len() {
-            self.ground.refresh(tank.baked, tank.sand, ANY_RADIUS_M);
+            self.ground
+                .refresh(tank.baked, tank.sand, Room::ball(ANY_RADIUS_M));
         }
         let mut kept = Vec::with_capacity(self.pellets.len());
         for p in std::mem::take(&mut self.pellets) {
@@ -769,143 +748,10 @@ impl CucumberState {
     }
 }
 
-impl Ground {
-    /// Is there room for the body around `q`?
-    fn fits(&self, sand: &SandSurface, q: [f32; 2]) -> bool {
-        let (w, d) = (sand.nx as f32 * sand.dx, sand.nz as f32 * sand.dx);
-        if q[0] < 0.0 || q[1] < 0.0 || q[0] >= w || q[1] >= d {
-            return false;
-        }
-        let (i, k) = sand.cell_at(q[0], q[1]);
-        self.walkable[idx_2d(i, k, sand.nx)]
-    }
-
-    fn refresh(&mut self, baked: &BakedAquascape, sand: &SandSurface, radius_m: f32) {
-        // In 1 mm classes, so that a reloaded tank finds the same
-        let radius_m = (radius_m * 1000.0).ceil() / 1000.0;
-        let n = sand.len();
-        if self.walkable.len() == n && self.radius_m == radius_m {
-            return;
-        }
-        self.radius_m = radius_m;
-        let (nx, nz) = (sand.nx, sand.nz);
-        // Rock standing on the sand, or hanging too low over it (against the initial bed)
-        let barred: Vec<usize> = (0..n)
-            .filter(|&c| !sand.open[c] || sand.ceiling[c] - sand.h0[c] < 2.0 * radius_m)
-            .collect();
-        let edge: Vec<[f32; 2]> = barred
-            .iter()
-            .filter(|&&c| {
-                let (i, k) = (c % nx, c / nx);
-                [(1isize, 0isize), (-1, 0), (0, 1), (0, -1)]
-                    .iter()
-                    .any(|&(a, b)| {
-                        let (i, k) = (i as isize + a, k as isize + b);
-                        i >= 0
-                            && k >= 0
-                            && i < nx as isize
-                            && k < nz as isize
-                            && barred
-                                .binary_search(&idx_2d(i as usize, k as usize, nx))
-                                .is_err()
-                    })
-            })
-            .map(|&c| sand.cell_xz(c % nx, c / nx))
-            .collect();
-        let (w, d) = (nx as f32 * sand.dx, nz as f32 * sand.dx);
-        let fits: Vec<bool> = (0..n)
-            .map(|c| {
-                if barred.binary_search(&c).is_ok() {
-                    return false;
-                }
-                let q = sand.cell_xz(c % nx, c / nx);
-                let glass = q[0].min(q[1]).min(w - q[0]).min(d - q[1]);
-                glass > radius_m && edge.iter().all(|&e| dist(e, q) > radius_m)
-            })
-            .collect();
-        // Only the largest connected stretch of sand, so that none is put into a dead pocket
-        let mut label = vec![0u32; n];
-        let (mut count, mut largest) = (0, (0, 0));
-        for start in 0..n {
-            if !fits[start] || label[start] != 0 {
-                continue;
-            }
-            count += 1;
-            label[start] = count;
-            let mut stack = vec![start];
-            let mut size = 0;
-            while let Some(c) = stack.pop() {
-                size += 1;
-                let (i, k) = (c % nx, c / nx);
-                let mut visit = |j: usize| {
-                    if fits[j] && label[j] == 0 {
-                        label[j] = count;
-                        stack.push(j);
-                    }
-                };
-                if i > 0 {
-                    visit(c - 1);
-                }
-                if i + 1 < nx {
-                    visit(c + 1);
-                }
-                if k > 0 {
-                    visit(c - nx);
-                }
-                if k + 1 < nz {
-                    visit(c + nx);
-                }
-            }
-            if size > largest.0 {
-                largest = (size, count);
-            }
-        }
-        self.walkable = label.iter().map(|&l| l != 0 && l == largest.1).collect();
-
-        if self.patch.len() != n {
-            let p = &baked.patches;
-            let on_sand: Vec<usize> = (0..p.len())
-                .filter(|&i| PatchMaterial::from_u8(p.material[i]) == PatchMaterial::SandTop)
-                .collect();
-            self.patch = (0..n)
-                .map(|c| {
-                    let q = sand.cell_xz(c % nx, c / nx);
-                    on_sand
-                        .iter()
-                        .copied()
-                        .min_by(|&a, &b| {
-                            let f = |i: usize| dist([p.pos_x[i], p.pos_z[i]], q);
-                            f(a).total_cmp(&f(b))
-                        })
-                        .unwrap_or(0) as u32
-                })
-                .collect();
-        }
-    }
-}
-
 fn empty_gut(c: &Cucumber, sand: &mut SandSurface) {
     let tail = c.along(c.length_m());
     let [v, f]: [f64; 2] = std::array::from_fn(|k| c.gut_sand[k] + c.rectum_sand[k]);
     sand.cast(tail, GUT_HEAP_M, v as f32, f as f32);
-}
-
-fn clamp_to_tank(q: [f32; 2], room: f32, baked: &BakedAquascape) -> [f32; 2] {
-    let t = &baked.field.tank;
-    [
-        q[0].clamp(room, t.length_x - room),
-        q[1].clamp(room, t.depth_z - room),
-    ]
-}
-
-fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
-}
-
-/// Angle in `-pi..pi`.
-fn wrap(a: f32) -> f32 {
-    use std::f32::consts::{PI, TAU};
-    (a + PI).rem_euclid(TAU) - PI
 }
 
 #[cfg(test)]
@@ -935,7 +781,7 @@ mod tests {
         let mut c = state.cucumbers.remove(0);
         state
             .ground
-            .refresh(&w.baked, &w.sand, BODY_RADIUS * c.length_m());
+            .refresh(&w.baked, &w.sand, Room::ball(BODY_RADIUS * c.length_m()));
         let tank = SandFlat {
             baked: &w.baked,
             bed: &w.config.bed,

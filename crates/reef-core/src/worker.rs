@@ -34,6 +34,7 @@ use crate::planting::CoralId;
 use crate::pumps::PumpConfig;
 use crate::refugium::RefugiumConfig;
 use crate::rockwork::Rider;
+use crate::sand_star::SandStar;
 use crate::shrimp::Shrimp;
 use crate::snapshot::{load_checkpoint, save_checkpoint};
 use crate::stock::Kind;
@@ -137,13 +138,14 @@ pub enum Job {
         /// Corals that come with the rocks.
         riders: Vec<Rider>,
     },
-    /// Step `steps` times by `step_s` seconds. `snails`, `urchins`, `shrimps` and `fishes` carry the
-    /// front-end's visual motion so it continues in the simulated world.
+    /// Step `steps` times by `step_s` seconds. `snails`, `urchins`, `sand_stars`, `shrimps` and `fishes`
+    /// carry the front-end's visual motion so it continues in the simulated world.
     Advance {
         steps: u32,
         step_s: f32,
         snails: Vec<SnailAgent>,
         urchins: Vec<Urchin>,
+        sand_stars: Vec<SandStar>,
         shrimps: Vec<Shrimp>,
         fishes: Vec<Fish>,
     },
@@ -518,6 +520,7 @@ fn run_job(
             step_s,
             snails,
             urchins,
+            sand_stars,
             shrimps,
             fishes,
         } => {
@@ -526,6 +529,7 @@ fn run_job(
                 Some(w) => {
                     w.ecology.adopt_snail_motion(&snails);
                     w.urchins.adopt_motion(&urchins);
+                    w.sand_stars.adopt_motion(&sand_stars);
                     w.shrimps.adopt_motion(&shrimps);
                     w.fishes.adopt_motion(&fishes);
                     run_steps(w, steps, step_s.max(0.1), &mut result);
@@ -656,6 +660,7 @@ impl SimSession {
             Job::Advance {
                 snails,
                 urchins,
+                sand_stars,
                 shrimps,
                 fishes,
                 ..
@@ -664,6 +669,7 @@ impl SimSession {
         ) = (&mut job, self.view.as_ref())
         {
             *urchins = view.urchins.urchins.clone();
+            *sand_stars = view.sand_stars.stars.clone();
             *shrimps = view.shrimps.shrimps.clone();
             *fishes = view.fishes.fishes.clone();
             *snails = view.ecology.snails.clone();
