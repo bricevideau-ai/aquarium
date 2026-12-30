@@ -323,13 +323,19 @@ fn nassarius_live_on_the_daily_meal_and_outlast_a_month_without() {
     let fed = w.telemetry().ecology.snail_condition[4];
     assert!(fed > 0.9, "condition {fed} on the daily meal");
     w.set_daily_feed_grams(0.0);
+    // One may die of age and feed the others, so look at how thin each gets rather than count them
+    let mut thinnest = f32::MAX;
     for _ in 0..30 {
         lay_table(&mut w, 0.0, 0.0);
         day(&mut w);
+        let conditions = w.ecology.snails.iter().map(|s| s.condition);
+        thinnest = conditions.fold(thinnest, f32::min);
     }
-    let t = w.telemetry().ecology;
-    assert_eq!(t.nassarius_alive, 3);
-    assert!(t.snail_condition[4] < fed - 0.1);
+    assert!(w.telemetry().ecology.nassarius_alive > 0);
+    assert!(
+        (STARVED + 0.2..fed - 0.1).contains(&thinnest),
+        "condition {thinnest} without meals"
+    );
 }
 
 #[test]
