@@ -65,6 +65,7 @@ It takes no lime: the tiny needles in its flesh are left out.
 ## Shared assumptions
 
 - The ground under a foot, of stony corals too, gets no light: the coral covers it, and no snail can get there. Before (December 2026), hair algae grew on those spots alone, up to 18 g/m², in a tank with corals on a quarter of the rock.
+- A crown shades another below it by its share of the area, so that small polyps on a ledge hardly darken a large cap. Before (December 2026) the share went by width: 399 *Zoanthus* some 17 cm above a toadstool 19 cm wide left it 1% of the light, where 74% is right. How dark a crown is (optical depth 0.5) is assumed.
 - The current each of them likes has [its own page](current-and-corals.md).
 - Nutrient uptake (half-saturation 4, 3 and 0.8 µmol/L for ammonium, nitrate and phosphate) is copied from the stony corals, where it is assumed as well.
 - Dissolved organic carbon is half saturated at 0.1 mmol/L.
