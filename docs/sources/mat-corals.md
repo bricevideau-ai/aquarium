@@ -68,7 +68,7 @@ It takes no lime: the tiny needles in its flesh are left out.
 - The current each of them likes has [its own page](current-and-corals.md).
 - Nutrient uptake (half-saturation 4, 3 and 0.8 µmol/L for ammonium, nitrate and phosphate) is copied from the stony corals, where it is assumed as well.
 - Dissolved organic carbon is half saturated at 0.1 mmol/L.
-- At most 2000 heads for all mat corals together, for a technical and not a biological reason. Beyond it no head divides, so full-grown ones stop growing and take up little nitrogen. It was 600 until December 2026, which *Zoanthus* alone reached after about 160 days.
+- There is no limit to the number of heads: light, room, food and current decide. Until December 2026 there was one of 600, then of 2000, to keep the simulation fast. Beyond it no head divided, so full-grown ones stopped growing and took up little nitrogen. A tank with corals on half of its rock had reached it.
 
 ## Open doubts
 

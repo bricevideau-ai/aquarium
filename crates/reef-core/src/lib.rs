@@ -24,6 +24,7 @@ pub mod light;
 pub mod macroalga;
 pub mod mat_coral;
 pub mod matter;
+mod nearby;
 pub mod obstruction;
 pub mod percolation;
 pub mod planting;

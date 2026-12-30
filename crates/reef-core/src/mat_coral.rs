@@ -80,6 +80,7 @@
 //!
 //! Constants marked "assumed" have no measurement behind them.
 
+use rayon::prelude::*;
 use reef_kernels::chem::{
     solve_carbonate_system, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
 };
@@ -102,6 +103,7 @@ use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
 use crate::matter::{nh3_wasting, uptake_dues, Cnp, Shortfall, Surroundings, NH3_LC50_SOFT_CORAL};
+use crate::nearby::Nearby;
 use crate::random::{roll, unit_24};
 use crate::rockwork::Moves;
 use crate::vec3::{dist, normalize};
@@ -871,8 +873,6 @@ const BEAT_HALF: f32 = 0.4;
 const FRAGMENTS: usize = 8;
 /// How far apart, at the least, the polyps of a garden are sprinkled (m).
 const SPRINKLED_M: f32 = 0.013;
-/// Heads of all species.
-pub const MAX_HEADS: usize = 2000;
 /// Shade, room and new heads are worked out this often (s).
 const REFRESH_S: f32 = SECONDS_PER_DAY;
 
@@ -956,6 +956,9 @@ const SHADE_EDGE: [f32; 2] = [0.8, 1.5];
 const SHADE_EDGE_M: f32 = 0.02;
 /// The middle of a patch may lie this much further off than a disc on it (m).
 const PATCH_MARGIN_M: f32 = 0.006;
+/// Two heads whose feet are further apart than this (m) never touch, nor does one polyp of a mat lie next to the
+/// other.
+const BESIDE_M: f32 = 0.08;
 
 /// Shade. One crown shades another in full from this far above it (m), and a little if level with it; a wide one more
 /// than a small one, up to `MOST_WIDER` times. `CROWN_DEPTH` is the optical depth for that.
@@ -1430,6 +1433,7 @@ impl MatCoralState {
         while founders < count {
             let k = founders;
             // On the bright, open top of the rock, in the current it likes, away from the others
+            let standing = self.standing();
             let site = (0..baked.patches.len())
                 .filter(|&i| baked.patches.norm_y[i] > choice::LEVEL && ground.suits(i, traits))
                 .filter(|&i| baked.patches.material[i] == PatchMaterial::LiveRock as u8)
@@ -1450,7 +1454,7 @@ impl MatCoralState {
                         i,
                     )
                 })
-                .filter(|&(_, i)| self.has_room(place(baked, i), traits))
+                .filter(|&(_, i)| self.has_room(&standing, place(baked, i), traits))
                 .max_by(|a, b| a.0.total_cmp(&b.0));
             let Some((_, i)) = site else {
                 break;
@@ -1542,6 +1546,7 @@ impl MatCoralState {
         self.heads.push(h);
         // The other polyps of the piece, close around the first and no two of a size
         let middle = place(baked, i);
+        let standing = self.standing();
         for j in 1..pieces as u32 {
             let site = (0..baked.patches.len())
                 .filter(|&i| dist(place(baked, i), middle) < PIECE_SPACINGS * traits.spacing_m[1])
@@ -1550,7 +1555,7 @@ impl MatCoralState {
                     let n = smooth_normal(baked, place(baked, i));
                     spots(baked, i, seed ^ j).map(move |q| (i, q, n))
                 })
-                .filter_map(|(i, q, n)| Some((self.fit(q, n, traits)?, i, q, n)))
+                .filter_map(|(i, q, n)| Some((self.fit(&standing, q, n, traits)?, i, q, n)))
                 .map(|(gap, i, q, n)| {
                     let off = if mixed {
                         let near = self.heads.iter().map(|h| dist(h.anchor, q));
@@ -1750,6 +1755,9 @@ impl MatCoralState {
             return MatCoralTelemetry::default();
         }
         let alone = self.heads.iter().all(|h| h.species == species);
+        let all = (self.heads.iter()).filter(|_| !alone);
+        let nearby = Nearby::new(all.map(|h| (h.anchor, 0.0)));
+        let nearest = |q| nearby.which(q).map(|k| self.heads[k].species);
         let polyps: f32 = heads().map(|h| h.polyps).sum();
         let mean = |f: fn(&Head) -> f32| {
             heads().map(|h| f(h) * h.polyps).sum::<f32>() / polyps.max(1e-6) + 0.0
@@ -1762,8 +1770,7 @@ impl MatCoralState {
                 .iter()
                 .enumerate()
                 .filter(|(i, l)| {
-                    **l < COVERED_LIGHT
-                        && (alone || self.nearest(place(baked, *i)) == Some(species))
+                    **l < COVERED_LIGHT && (alone || nearest(place(baked, *i)) == Some(species))
                 })
                 .map(|(i, _)| baked.patches.area_m2[i] * 1e4)
                 .sum(),
@@ -1775,13 +1782,6 @@ impl MatCoralState {
             doc_mmol: self.doc_mol as f32 * 1e3,
             lime_g: heads().map(Head::lime_mol).sum::<f64>() as f32 * molar_mass::CACO3,
         }
-    }
-
-    /// Species of the head nearest to a point.
-    fn nearest(&self, q: [f32; 3]) -> Option<MatSpecies> {
-        let away = |h: &&Head| dist(h.anchor, q);
-        let near = self.heads.iter().min_by(|a, b| away(a).total_cmp(&away(b)));
-        near.map(|h| h.species)
     }
 
     /// The light field below the crowns, or `None` when there are none.
@@ -2079,18 +2079,33 @@ impl MatCoralState {
         shortfall.missed()
     }
 
-    fn has_room(&self, q: [f32; 3], t: &Traits) -> bool {
-        self.heads
-            .iter()
+    /// Which head stands where, to be asked with [`Self::beside`]. Heads may shrink and new ones may be added
+    /// at the end of the list while it is in use.
+    fn standing(&self) -> Standing {
+        Standing {
+            known: self.heads.len(),
+            near: Nearby::new(self.heads.iter().map(|h| (h.anchor, h.foot_m()))),
+        }
+    }
+
+    /// All heads that something at `q` could touch, and some more.
+    fn beside<'a>(&'a self, all: &Standing, q: [f32; 3]) -> impl Iterator<Item = &'a Head> {
+        let old = all.near.around(q, BESIDE_M).into_iter();
+        old.chain(all.known..self.heads.len())
+            .map(|k| &self.heads[k])
+    }
+
+    fn has_room(&self, all: &Standing, q: [f32; 3], t: &Traits) -> bool {
+        self.beside(all, q)
             .all(|h| dist(h.anchor, q) >= 0.5 * t.spacing_m[0] + h.foot_m())
     }
 
     /// Room for a polyp that packs, at `q` on ground that faces `n`: none, or how loosely it would
     /// lie against the two discs next to it (m, 0 = touching both, as in a honeycomb).
-    fn fit(&self, q: [f32; 3], n: [f32; 3], t: &Traits) -> Option<f32> {
+    fn fit(&self, all: &Standing, q: [f32; 3], n: [f32; 3], t: &Traits) -> Option<f32> {
         let disc = disc_over(q, n, t);
         let mut near = [f32::MAX; 2];
-        for h in &self.heads {
+        for h in self.beside(all, q) {
             let other = h.traits();
             if !other.packs {
                 if dist(h.anchor, q) < 0.5 * t.spacing_m[0] + h.foot_m() {
@@ -2119,10 +2134,8 @@ impl MatCoralState {
     /// takes hold somewhere else.
     fn spread(&mut self, ground: &Ground, days: f32) {
         let baked = ground.baked;
+        let standing = self.standing();
         for k in 0..self.heads.len() {
-            if self.heads.len() >= MAX_HEADS {
-                break;
-            }
             let t = self.heads[k].traits();
             let full = (self.heads[k].polyps / t.divides_at[0]).min(1.0);
             let luck = self.heads[k].random();
@@ -2155,7 +2168,7 @@ impl MatCoralState {
                         spots(baked, i, seed).map(move |q| (i, q, n))
                     })
                     .filter(|&(_, q, n)| loose || dist(disc_over(q, n, t), disc) < t.spacing_m[1])
-                    .filter_map(|(i, q, n)| Some((self.fit(q, n, t)?, i, q, n)))
+                    .filter_map(|(i, q, n)| Some((self.fit(&standing, q, n, t)?, i, q, n)))
                     // Snug against its neighbours, a little towards light and a good current
                     .map(|(gap, i, q, n)| {
                         let score = if loose {
@@ -2172,7 +2185,7 @@ impl MatCoralState {
                     .map(|i| (i, place(baked, i)))
                     .filter(|&(i, q)| {
                         let near = next_to.contains(&dist(q, from));
-                        (near || loose) && ground.suits(i, t) && self.has_room(q, t)
+                        (near || loose) && ground.suits(i, t) && self.has_room(&standing, q, t)
                     })
                     // Close by, towards the light and a good current
                     .map(|(i, q)| {
@@ -2222,33 +2235,37 @@ impl MatCoralState {
         }
         let crowns: Vec<([f32; 3], f32)> =
             self.heads.iter().map(|h| (h.top(), h.crown_m())).collect();
-        for (k, h) in self.heads.iter_mut().enumerate() {
+        let flat = Nearby::new(crowns.iter().map(|(q, r)| ([q[0], 0.0, q[2]], *r)));
+        self.heads.par_iter_mut().enumerate().for_each(|(k, h)| {
             let (q, r) = crowns[k];
-            let over: f32 = crowns
-                .iter()
-                .enumerate()
-                .filter(|(j, _)| *j != k)
-                .map(|(_, (p, s))| {
+            // Those whose crowns overlap it, seen from above
+            let over: f32 = (flat.around([q[0], 0.0, q[2]], r).into_iter())
+                .filter(|&j| j != k)
+                .map(|j| {
+                    let (p, s) = crowns[j];
                     let aside = ((p[0] - q[0]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
                     let above = ((p[1] - q[1]) / SHADES_OVER_M + SHADES_LEVEL).clamp(0.0, 1.0);
                     above * (1.0 - aside / (r + s)).max(0.0) * (s / r).min(MOST_WIDER)
                 })
                 .sum();
             h.open = (-CROWN_DEPTH * over).exp();
-        }
+        });
+        let far = |h: &Head| match h.traits().form {
+            Form::Leather(_) => LEATHER_REACH_M + h.crown_m() + h.stalk_m(),
+            _ => SHADE_REACH_M,
+        };
+        let shades = Nearby::new(self.heads.iter().map(|h| (h.anchor, far(h))));
         let p = &baked.patches;
         (self.patch_light, self.blocked) = (0..p.len())
+            .into_par_iter()
             .map(|i| {
                 let q = place(baked, i);
                 let mut depth = 0.0_f32;
                 let mut hit = false;
-                for (h, (top, r)) in self.heads.iter().zip(&crowns) {
+                for k in shades.around(q, 0.0) {
+                    let (h, (top, r)) = (&self.heads[k], crowns[k]);
                     let d = dist(h.anchor, q);
-                    let far = match h.traits().form {
-                        Form::Leather(_) => LEATHER_REACH_M + r + h.stalk_m(),
-                        _ => SHADE_REACH_M,
-                    };
-                    if d > far {
+                    if d > far(h) {
                         continue;
                     }
                     hit |= d < h.stalk_radius_m() + STALK_MARGIN_M;
@@ -2267,6 +2284,12 @@ impl MatCoralState {
             })
             .unzip();
     }
+}
+
+/// See [`MatCoralState::standing`].
+struct Standing {
+    known: usize,
+    near: Nearby,
 }
 
 /// The species of [`Request::want`].
