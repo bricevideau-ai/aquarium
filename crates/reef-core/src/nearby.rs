@@ -17,21 +17,31 @@ pub(crate) struct Nearby {
     balls: Vec<(V3, f32, u32)>,
     /// A ball around each cube's balls, and where they are in the list.
     cubes: Vec<(V3, f32, std::ops::Range<usize>)>,
+    /// Where each cube is, in order.
+    at: Vec<[i32; 3]>,
+    /// Radius of the largest ball (m).
+    largest: f32,
+}
+
+/// The cube that `q` is in.
+fn cube_of(q: V3) -> [i32; 3] {
+    q.map(|x| (x / CUBE_M).floor() as i32)
 }
 
 impl Nearby {
     pub(crate) fn new(all: impl IntoIterator<Item = (V3, f32)>) -> Self {
         let mut cubes: BTreeMap<[i32; 3], Vec<(V3, f32, u32)>> = BTreeMap::new();
         for (k, (c, r)) in all.into_iter().enumerate() {
-            let at = c.map(|x| (x / CUBE_M).floor() as i32);
-            cubes.entry(at).or_default().push((c, r, k as u32));
+            cubes.entry(cube_of(c)).or_default().push((c, r, k as u32));
         }
         let mut near = Self::default();
         for (at, balls) in cubes {
             let middle = at.map(|i| (i as f32 + 0.5) * CUBE_M);
             let reach = (balls.iter()).fold(f32::MIN, |o, (c, r, _)| o.max(dist(*c, middle) + r));
             let from = near.balls.len();
+            near.largest = (balls.iter()).fold(near.largest, |o, (_, r, _)| o.max(*r));
             near.balls.extend(balls);
+            near.at.push(at);
             near.cubes.push((middle, reach, from..near.balls.len()));
         }
         near
@@ -51,7 +61,8 @@ impl Nearby {
     /// touches are among them.
     pub(crate) fn around(&self, q: V3, within: f32) -> Vec<usize> {
         let close = |c: &V3, r: f32| dist(*c, q) - r <= within + ROUNDING_M;
-        let mut found: Vec<usize> = (self.cubes.iter())
+        let mut found: Vec<usize> = (self.cubes_near(q, within + self.largest + ROUNDING_M))
+            .map(|k| &self.cubes[k])
             .filter(|(middle, reach, _)| dist(*middle, q) - reach <= within + 2.0 * ROUNDING_M)
             .flat_map(|(_, _, list)| &self.balls[list.clone()])
             .filter(|(c, r, _)| close(c, *r))
@@ -59,6 +70,23 @@ impl Nearby {
             .collect();
         found.sort_unstable();
         found
+    }
+
+    /// Numbers of the cubes with a corner or more within `far` of `q`, and some others.
+    fn cubes_near(&self, q: V3, far: f32) -> impl Iterator<Item = usize> + '_ {
+        let [low, high] = [-far, far].map(|d| cube_of(q.map(|x| x + d)));
+        let rows = |a: usize| (high[a] - low[a] + 1).max(0) as usize;
+        // Looking up each row is not worth it when there are about as many rows as cubes
+        let all = rows(0).saturating_mul(rows(1)) > self.cubes.len() / 8;
+        let whole = all.then_some(0..self.cubes.len());
+        let xs = if all { 0..0 } else { low[0]..high[0] + 1 };
+        let row = move |x: i32, y: i32| {
+            let from = self.at.partition_point(|at| *at < [x, y, low[2]]);
+            let on = self.at[from..].iter();
+            from..from + on.take_while(|at| **at <= [x, y, high[2]]).count()
+        };
+        let some = xs.flat_map(move |x| (low[1]..=high[1]).flat_map(move |y| row(x, y)));
+        whole.into_iter().flatten().chain(some)
     }
 
     fn closest(&self, q: V3, most: f32) -> (f32, Option<usize>) {
@@ -92,6 +120,7 @@ mod tests {
         // Two in the same place
         balls.push(balls[5]);
         let near = Nearby::new(balls.iter().copied());
+        let points = Nearby::new(balls.iter().map(|(q, _)| (*q, 0.0)));
         for k in 0..500 {
             let q = if k == 0 { balls[5].0 } else { point(1.0) };
             let away = |b: &(V3, f32)| dist(b.0, q) - b.1;
@@ -102,6 +131,9 @@ mod tests {
             assert_eq!(near.room(q, -1.0), -1.0);
             let inside = (0..balls.len()).filter(|&k| away(&balls[k]) <= 0.01 + ROUNDING_M);
             assert_eq!(near.around(q, 0.01), inside.collect::<Vec<_>>());
+            // Points, for which single rows of cubes are looked up
+            let inside = (0..balls.len()).filter(|&k| dist(balls[k].0, q) <= 0.03 + ROUNDING_M);
+            assert_eq!(points.around(q, 0.03), inside.collect::<Vec<_>>());
         }
         assert_eq!(Nearby::default().which([0.0; 3]), None);
     }

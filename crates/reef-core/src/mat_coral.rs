@@ -80,6 +80,8 @@
 //!
 //! Constants marked "assumed" have no measurement behind them.
 
+use std::cell::OnceCell;
+
 use rayon::prelude::*;
 use reef_kernels::chem::{
     solve_carbonate_system, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
@@ -1322,6 +1324,9 @@ pub struct MatCoralState {
     pub blocked: Vec<bool>,
     #[serde(skip)]
     pending: Vec<Request>,
+    /// Rock and glass under the crowns of each species (cm^2), see [`MatCoralState::covers`].
+    #[serde(skip)]
+    cover_cm2: Option<[f32; MatSpecies::ALL.len()]>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -1359,6 +1364,11 @@ struct Ground<'a> {
     corals: &'a [([f32; 3], f32)],
     /// Nobody scrapes the back glass clean.
     glass: bool,
+    /// The surface patches, and what is known of each once it was asked for (see [`Ground::free`] and
+    /// [`Ground::out`]).
+    patches: Nearby,
+    free: Vec<OnceCell<bool>>,
+    out: Vec<OnceCell<[f32; 3]>>,
 }
 
 impl Pulse {
@@ -1420,15 +1430,7 @@ impl MatCoralState {
         });
         let mut founders = already.min(count);
         let stony = corals.obstacles();
-        let ground = Ground {
-            baked,
-            light,
-            flow,
-            pumps,
-            macroalga,
-            corals: &stony,
-            glass,
-        };
+        let ground = Ground::new(baked, light, flow, pumps, macroalga, &stony, glass);
         let traits = species.traits();
         while founders < count {
             let k = founders;
@@ -1541,21 +1543,23 @@ impl MatCoralState {
         });
         let mut h = settle(species, baked, i, founder as u8, polyps, tissue, seed);
         if traits.packs {
-            h.normal = smooth_normal(baked, h.anchor);
+            h.normal = ground.out(i);
         }
         self.heads.push(h);
         // The other polyps of the piece, close around the first and no two of a size
         let middle = place(baked, i);
         let standing = self.standing();
         for j in 1..pieces as u32 {
-            let site = (0..baked.patches.len())
-                .filter(|&i| dist(place(baked, i), middle) < PIECE_SPACINGS * traits.spacing_m[1])
+            let wide = PIECE_SPACINGS * traits.spacing_m[1];
+            let site = (ground.patches.around(middle, wide).into_iter())
+                .filter(|&i| dist(place(baked, i), middle) < wide)
                 .filter(|&i| ground.suits(i, traits))
                 .flat_map(|i| {
-                    let n = smooth_normal(baked, place(baked, i));
-                    spots(baked, i, seed ^ j).map(move |q| (i, q, n))
+                    let n = ground.out(i);
+                    let beside = self.beside_patch(&standing, baked, i);
+                    spots(baked, i, seed ^ j)
+                        .filter_map(move |q| Some((Self::fit(&beside, q, n, traits)?, i, q, n)))
                 })
-                .filter_map(|(i, q, n)| Some((self.fit(&standing, q, n, traits)?, i, q, n)))
                 .map(|(gap, i, q, n)| {
                     let off = if mixed {
                         let near = self.heads.iter().map(|h| dist(h.anchor, q));
@@ -1643,15 +1647,8 @@ impl MatCoralState {
         if k >= species.traits().most_fragments {
             return;
         }
-        let ground = Ground {
-            baked,
-            light,
-            flow,
-            pumps,
-            macroalga,
-            corals: &corals.obstacles(),
-            glass,
-        };
+        let stony = corals.obstacles();
+        let ground = Ground::new(baked, light, flow, pumps, macroalga, &stony, glass);
         self.add(species, i, k, form, pieces, config, &ground, seed);
         self.set_founders(species, k + 1);
         self.refresh(baked);
@@ -1663,7 +1660,7 @@ impl MatCoralState {
             let p = &baked.patches;
             h.anchor = place(baked, i);
             h.normal = if h.traits().packs {
-                smooth_normal(baked, h.anchor)
+                smooth_normal(baked, h.anchor, 0..p.len())
             } else {
                 [p.norm_x[i], p.norm_y[i], p.norm_z[i]]
             };
@@ -1748,16 +1745,31 @@ impl MatCoralState {
         heads().map(|h| h.beats * h.polyps).sum::<f32>() / polyps.max(1e-6)
     }
 
+    /// Rock and glass under the crowns of each species (cm^2). Ground in the shade of several belongs to the
+    /// head that stands closest.
+    fn covers(&self, baked: &BakedAquascape) -> [f32; MatSpecies::ALL.len()] {
+        let nearby = Nearby::new(self.heads.iter().map(|h| (h.anchor, 0.0)));
+        let of: Vec<_> = (self.patch_light.par_iter().enumerate())
+            .map(|(i, l)| {
+                let covered = *l < COVERED_LIGHT;
+                let nearest = covered.then(|| nearby.which(place(baked, i))).flatten();
+                nearest.map(|k| self.heads[k].species)
+            })
+            .collect();
+        MatSpecies::ALL.map(|species| {
+            (of.iter().enumerate())
+                .filter(|(_, s)| **s == Some(species))
+                .map(|(i, _)| baked.patches.area_m2[i] * 1e4)
+                .sum()
+        })
+    }
+
     /// State of one species; divisions, deaths and carbon are those of all.
     pub fn telemetry(&self, species: MatSpecies, baked: &BakedAquascape) -> MatCoralTelemetry {
         let heads = || self.heads.iter().filter(|h| h.species == species);
         if heads().next().is_none() {
             return MatCoralTelemetry::default();
         }
-        let alone = self.heads.iter().all(|h| h.species == species);
-        let all = (self.heads.iter()).filter(|_| !alone);
-        let nearby = Nearby::new(all.map(|h| (h.anchor, 0.0)));
-        let nearest = |q| nearby.which(q).map(|k| self.heads[k].species);
         let polyps: f32 = heads().map(|h| h.polyps).sum();
         let mean = |f: fn(&Head) -> f32| {
             heads().map(|h| f(h) * h.polyps).sum::<f32>() / polyps.max(1e-6) + 0.0
@@ -1765,15 +1777,7 @@ impl MatCoralState {
         MatCoralTelemetry {
             heads: heads().count(),
             polyps,
-            cover_cm2: self
-                .patch_light
-                .iter()
-                .enumerate()
-                .filter(|(i, l)| {
-                    **l < COVERED_LIGHT && (alone || nearest(place(baked, *i)) == Some(species))
-                })
-                .map(|(i, _)| baked.patches.area_m2[i] * 1e4)
-                .sum(),
+            cover_cm2: self.cover_cm2.unwrap_or_else(|| self.covers(baked))[species as usize],
             beats: self.beats(species),
             condition: mean(Head::condition),
             symbionts: mean(|h| h.symbionts),
@@ -1991,6 +1995,7 @@ impl MatCoralState {
         }
 
         // Too few polyps left: what remains rots
+        let died = self.died;
         let mut k = 0;
         while k < self.heads.len() {
             if self.heads[k].polyps >= self.heads[k].traits().fewest {
@@ -2027,17 +2032,19 @@ impl MatCoralState {
         self.since_refresh_s += dt_s;
         if self.since_refresh_s >= REFRESH_S - 1.0 {
             let stony = corals.obstacles();
-            let ground = Ground {
-                baked: tank.baked,
-                light: tank.light,
-                flow: tank.flow,
+            let ground = Ground::new(
+                tank.baked,
+                tank.light,
+                tank.flow,
                 pumps,
-                macroalga: tank.macroalga,
-                corals: &stony,
+                tank.macroalga,
+                &stony,
                 glass,
-            };
+            );
             self.spread(&ground, self.since_refresh_s / SECONDS_PER_DAY);
             self.refresh(tank.baked);
+        } else if self.died != died || self.cover_cm2.is_none() {
+            self.cover_cm2 = Some(self.covers(tank.baked));
         }
     }
 
@@ -2088,24 +2095,35 @@ impl MatCoralState {
         }
     }
 
-    /// All heads that something at `q` could touch, and some more.
-    fn beside<'a>(&'a self, all: &Standing, q: [f32; 3]) -> impl Iterator<Item = &'a Head> {
-        let old = all.near.around(q, BESIDE_M).into_iter();
+    /// All heads that something within `off` (m) of `q` could touch, and some more.
+    fn beside<'a>(
+        &'a self,
+        all: &Standing,
+        q: [f32; 3],
+        off: f32,
+    ) -> impl Iterator<Item = &'a Head> {
+        let old = all.near.around(q, off + BESIDE_M).into_iter();
         old.chain(all.known..self.heads.len())
             .map(|k| &self.heads[k])
     }
 
     fn has_room(&self, all: &Standing, q: [f32; 3], t: &Traits) -> bool {
-        self.beside(all, q)
+        self.beside(all, q, 0.0)
             .all(|h| dist(h.anchor, q) >= 0.5 * t.spacing_m[0] + h.foot_m())
     }
 
-    /// Room for a polyp that packs, at `q` on ground that faces `n`: none, or how loosely it would
-    /// lie against the two discs next to it (m, 0 = touching both, as in a honeycomb).
-    fn fit(&self, all: &Standing, q: [f32; 3], n: [f32; 3], t: &Traits) -> Option<f32> {
+    /// The heads that a polyp on any of the [`spots`] of patch `i` could touch, and some more.
+    fn beside_patch(&self, all: &Standing, baked: &BakedAquascape, i: usize) -> Vec<&Head> {
+        let off = baked.patches.area_m2[i].sqrt();
+        self.beside(all, place(baked, i), off).collect()
+    }
+
+    /// Room for a polyp that packs, among the heads `beside` it, at `q` on ground that faces `n`: none, or
+    /// how loosely it would lie against the two discs next to it (m, 0 = touching both, as in a honeycomb).
+    fn fit(beside: &[&Head], q: [f32; 3], n: [f32; 3], t: &Traits) -> Option<f32> {
         let disc = disc_over(q, n, t);
         let mut near = [f32::MAX; 2];
-        for h in self.beside(all, q) {
+        for h in beside {
             let other = h.traits();
             if !other.packs {
                 if dist(h.anchor, q) < 0.5 * t.spacing_m[0] + h.foot_m() {
@@ -2133,7 +2151,7 @@ impl MatCoralState {
     /// Large heads divide where there is room next to them, and now and then lose a piece that
     /// takes hold somewhere else.
     fn spread(&mut self, ground: &Ground, days: f32) {
-        let baked = ground.baked;
+        let (baked, p) = (ground.baked, &ground.baked.patches);
         let standing = self.standing();
         for k in 0..self.heads.len() {
             let t = self.heads[k].traits();
@@ -2156,51 +2174,62 @@ impl MatCoralState {
             let chance = |i: usize| unit_24(hash_u32(seed ^ i as u32));
             let good =
                 |i: usize| ground.likes(i, t, choice::PLENTY_PAR_DAUGHTER) + ground.current(i, t);
-            let site = if t.packs {
-                let disc = h.disc();
-                (0..baked.patches.len())
-                    .filter(|&i| {
-                        loose || dist(place(baked, i), from) < t.spacing_m[1] + PATCH_MARGIN_M
-                    })
+            // Where a polyp that packs has room on patch `i`, no further from this one than `far`
+            let disc = h.disc();
+            let (corals, all) = (&*self, &standing);
+            let packed = |i: usize, far: f32| {
+                let n = ground.out(i);
+                let beside = corals.beside_patch(all, baked, i);
+                spots(baked, i, seed)
+                    .filter(move |&q| dist(disc_over(q, n, t), disc) < far)
+                    .filter_map(move |q| Some((Self::fit(&beside, q, n, t)?, q, n)))
+            };
+            let out = |i: usize| [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+            let site = if loose {
+                // Wherever chance takes it: the first place that will do, in the order of its luck
+                let mut order: Vec<_> = (0..p.len()).map(|i| (chance(i), i)).collect();
+                order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
+                (order.into_iter().map(|(_, i)| i))
                     .filter(|&i| ground.suits(i, t))
-                    .flat_map(|i| {
-                        let n = smooth_normal(baked, place(baked, i));
-                        spots(baked, i, seed).map(move |q| (i, q, n))
+                    .find_map(|i| {
+                        if t.packs {
+                            return packed(i, f32::INFINITY).last().map(|(_, q, n)| (i, q, n));
+                        }
+                        let q = place(baked, i);
+                        self.has_room(&standing, q, t).then(|| (i, q, out(i)))
                     })
-                    .filter(|&(_, q, n)| loose || dist(disc_over(q, n, t), disc) < t.spacing_m[1])
-                    .filter_map(|(i, q, n)| Some((self.fit(&standing, q, n, t)?, i, q, n)))
+            } else if t.packs {
+                let near = t.spacing_m[1] + PATCH_MARGIN_M;
+                (ground.patches.around(from, near).into_iter())
+                    .filter(|&i| dist(place(baked, i), from) < near && ground.suits(i, t))
+                    .flat_map(|i| packed(i, t.spacing_m[1]).map(move |(gap, q, n)| (i, gap, q, n)))
                     // Snug against its neighbours, a little towards light and a good current
-                    .map(|(gap, i, q, n)| {
-                        let score = if loose {
-                            chance(i)
-                        } else {
-                            choice::PACKED_GOOD * good(i) + choice::PACKED_CHANCE * chance(i)
-                                - choice::GAP_PER_M * gap
-                        };
-                        (score, i, q, n)
+                    .map(|(i, gap, q, n)| {
+                        let score = choice::PACKED_GOOD * good(i)
+                            + choice::PACKED_CHANCE * chance(i)
+                            - choice::GAP_PER_M * gap;
+                        (score, (i, q, n))
                     })
                     .max_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, site)| site)
             } else {
-                (0..baked.patches.len())
+                (ground.patches.around(from, next_to.end).into_iter())
                     .map(|i| (i, place(baked, i)))
                     .filter(|&(i, q)| {
-                        let near = next_to.contains(&dist(q, from));
-                        (near || loose) && ground.suits(i, t) && self.has_room(&standing, q, t)
+                        next_to.contains(&dist(q, from))
+                            && ground.suits(i, t)
+                            && self.has_room(&standing, q, t)
                     })
                     // Close by, towards the light and a good current
                     .map(|(i, q)| {
-                        let score = if loose {
-                            chance(i)
-                        } else {
-                            good(i) + choice::CHANCE * chance(i)
-                                - choice::NEAR_PER_M * dist(q, from)
-                        };
-                        let p = &baked.patches;
-                        (score, i, q, [p.norm_x[i], p.norm_y[i], p.norm_z[i]])
+                        let score = good(i) + choice::CHANCE * chance(i)
+                            - choice::NEAR_PER_M * dist(q, from);
+                        (score, (i, q, out(i)))
                     })
                     .max_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, site)| site)
             };
-            let Some((_, i, q, n)) = site else {
+            let Some((i, q, n)) = site else {
                 continue;
             };
             let h = &mut self.heads[k];
@@ -2231,6 +2260,7 @@ impl MatCoralState {
         if self.heads.is_empty() {
             self.patch_light.clear();
             self.blocked.clear();
+            self.cover_cm2 = None;
             return;
         }
         let crowns: Vec<([f32; 3], f32)> =
@@ -2283,6 +2313,7 @@ impl MatCoralState {
                 (light, hit)
             })
             .unzip();
+        self.cover_cm2 = Some(self.covers(baked));
     }
 }
 
@@ -2295,7 +2326,31 @@ struct Standing {
 /// The species of [`Request::want`].
 const ASKED: [usize; 4] = [SP_TAN, SP_NO3, SP_PO4, SP_DOC];
 
-impl Ground<'_> {
+impl<'a> Ground<'a> {
+    fn new(
+        baked: &'a BakedAquascape,
+        light: &'a LightFieldCache,
+        flow: &'a FlowFieldCache,
+        pumps: &'a [PumpConfig],
+        macroalga: &'a MacroalgaState,
+        corals: &'a [([f32; 3], f32)],
+        glass: bool,
+    ) -> Self {
+        let n = baked.patches.len();
+        Self {
+            baked,
+            light,
+            flow,
+            pumps,
+            macroalga,
+            corals,
+            glass,
+            patches: Nearby::new((0..n).map(|i| (place(baked, i), 0.0))),
+            free: vec![OnceCell::new(); n],
+            out: vec![OnceCell::new(); n],
+        }
+    }
+
     /// Midday light (`umol/m^2/s`) for a crown over patch `i`.
     fn par(&self, i: usize) -> f32 {
         let (q, p) = (place(self.baked, i), &self.baked.patches);
@@ -2325,6 +2380,19 @@ impl Ground<'_> {
 
     /// Rock or back glass with light and room for a head (other heads apart).
     fn suits(&self, i: usize, t: &Traits) -> bool {
+        self.par(i) > t.dim_par && *self.free[i].get_or_init(|| self.is_free(i))
+    }
+
+    /// Way out of the rock around patch `i`, over the bumps smaller than a polyp.
+    fn out(&self, i: usize) -> [f32; 3] {
+        *self.out[i].get_or_init(|| {
+            let q = place(self.baked, i);
+            smooth_normal(self.baked, q, self.patches.around(q, SMOOTH_OVER_M))
+        })
+    }
+
+    /// Rock or back glass with room for a head (other heads apart).
+    fn is_free(&self, i: usize) -> bool {
         let (p, field) = (&self.baked.patches, &self.baked.field);
         let on = match PatchMaterial::from_u8(p.material[i]) {
             PatchMaterial::LiveRock => p.norm_y[i] > ground::OVERHANG,
@@ -2352,7 +2420,6 @@ impl Ground<'_> {
                 q[1] + ground::OFF_M * p.norm_y[i] + ground::UP_M,
                 q[2] + ground::OFF_M * p.norm_z[i],
             ]) > ground::FREE_M
-            && self.par(i) > t.dim_par
     }
 }
 
@@ -2394,13 +2461,20 @@ fn disc_over(q: [f32; 3], n: [f32; 3], t: &Traits) -> [f32; 3] {
     std::array::from_fn(|k| q[k] + t.lift_m * a[k])
 }
 
-/// Way out of the rock around `q`, over the bumps smaller than a polyp.
-fn smooth_normal(baked: &BakedAquascape, q: [f32; 3]) -> [f32; 3] {
-    const REACH: f32 = 0.014;
+/// Bumps up to about this size do not turn a polyp (m).
+const SMOOTH_OVER_M: f32 = 0.014;
+
+/// Way out of the rock around `q`, over the bumps smaller than a polyp. `near` holds, in order, at least all
+/// patches within [`SMOOTH_OVER_M`].
+fn smooth_normal(
+    baked: &BakedAquascape,
+    q: [f32; 3],
+    near: impl IntoIterator<Item = usize>,
+) -> [f32; 3] {
     let p = &baked.patches;
     let mut n = [0.0, 1e-6, 0.0];
-    for i in 0..p.len() {
-        let w = 1.0 - dist(place(baked, i), q) / REACH;
+    for i in near {
+        let w = 1.0 - dist(place(baked, i), q) / SMOOTH_OVER_M;
         if w > 0.0 {
             let w = w * p.area_m2[i];
             n = [
