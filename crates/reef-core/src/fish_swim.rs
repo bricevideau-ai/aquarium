@@ -10,6 +10,9 @@
 //! fin, and darts into the hole at any threat and at dusk. A tang roams the whole reef by day, stops
 //! every few seconds to pick at rock and glass, and wedges itself into a crevice at night. Speeds and
 //! times are assumed.
+//!
+//! Blennies, gobies and mandarins rest on the ground and move in short hops. The yellow wrasse sleeps
+//! under the sand and the watchman goby dives into it; a royal gramma turns its belly to the rock.
 
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
@@ -45,6 +48,15 @@ pub(crate) enum Shelter {
     Crevice,
     /// The soft crown of a coral that stands in for an anemone, or a crevice where there is none.
     Host,
+    /// Under the sand, or a crevice where the bed is too shallow.
+    Sand,
+}
+
+/// The ground that a species rests on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Perch {
+    Rock,
+    Sand,
 }
 
 /// What a species spends its day with.
@@ -74,6 +86,11 @@ pub(crate) struct Habit {
     pub shoals: bool,
     /// How far a hovering one bobs (a firefish: 1).
     pub bob: f32,
+    /// It rests on this ground instead of hovering, and picks at it now and then if it does not live
+    /// on plankton.
+    pub perch: Option<Perch>,
+    /// It turns its belly to the rock beside or above it.
+    pub belly_to_rock: bool,
 }
 
 impl Habit {
@@ -91,6 +108,8 @@ impl Habit {
         shy: true,
         shoals: true,
         bob: 1.0,
+        perch: None,
+        belly_to_rock: false,
     };
     pub const TANG: Self = Self {
         shelter: Shelter::Crevice,
@@ -106,6 +125,8 @@ impl Habit {
         shy: false,
         shoals: false,
         bob: 1.0,
+        perch: None,
+        belly_to_rock: false,
     };
     pub const CLOWNFISH: Self = Self {
         shelter: Shelter::Host,
@@ -121,6 +142,8 @@ impl Habit {
         shy: false,
         shoals: true,
         bob: 2.5,
+        perch: None,
+        belly_to_rock: false,
     };
     pub const ANTHIAS: Self = Self {
         shelter: Shelter::Crevice,
@@ -136,6 +159,8 @@ impl Habit {
         shy: false,
         shoals: true,
         bob: 1.6,
+        perch: None,
+        belly_to_rock: false,
     };
 
     pub const CARDINALFISH: Self = Self {
@@ -152,6 +177,8 @@ impl Habit {
         shy: true,
         shoals: true,
         bob: 0.8,
+        perch: None,
+        belly_to_rock: false,
     };
     pub const WRASSE: Self = Self {
         shelter: Shelter::Crevice,
@@ -167,6 +194,106 @@ impl Habit {
         shy: false,
         shoals: false,
         bob: 1.0,
+        perch: None,
+        belly_to_rock: false,
+    };
+    pub const BLUE_TANG: Self = Self {
+        stay_s: (0.5, 4.0),
+        picks: 0.15,
+        plankton: true,
+        likes: [0.5, 0.6, 0.5, 0.6],
+        ..Self::TANG
+    };
+    pub const FOXFACE: Self = Self {
+        cruise: 0.9,
+        stay_s: (0.5, 5.0),
+        picks: 0.30,
+        ..Self::TANG
+    };
+    pub const FLAME_ANGEL: Self = Self {
+        shelter: Shelter::Crevice,
+        room: 0.24,
+        range_m: 0.60,
+        cruise: 1.3,
+        turn: 3.0,
+        stay_s: (0.3, 2.5),
+        picks: 0.45,
+        plankton: false,
+        likes: [0.0, -0.5, 0.0, 0.6],
+        snout_up: 0.0,
+        shy: true,
+        shoals: false,
+        bob: 1.0,
+        perch: None,
+        belly_to_rock: false,
+    };
+    pub const ROYAL_GRAMMA: Self = Self {
+        shelter: Shelter::Crevice,
+        room: 0.20,
+        range_m: 0.18,
+        cruise: 1.2,
+        turn: 3.0,
+        stay_s: (6.0, 25.0),
+        picks: 0.0,
+        plankton: true,
+        likes: [0.4, -1.0, 0.0, 0.7],
+        snout_up: 0.0,
+        shy: true,
+        shoals: false,
+        bob: 0.8,
+        perch: None,
+        belly_to_rock: true,
+    };
+    pub const CHROMIS: Self = Self {
+        range_m: 0.35,
+        stay_s: (1.5, 8.0),
+        likes: [1.0, 0.6, 0.9, 0.8],
+        ..Self::ANTHIAS
+    };
+    pub const YELLOW_WRASSE: Self = Self {
+        shelter: Shelter::Sand,
+        picks: 0.40,
+        likes: [0.0, -0.3, -0.3, 0.6],
+        shoals: true,
+        ..Self::WRASSE
+    };
+    pub const BLENNY: Self = Self {
+        shelter: Shelter::Crevice,
+        room: 0.16,
+        range_m: 0.80,
+        cruise: 1.6,
+        turn: 5.0,
+        stay_s: (4.0, 20.0),
+        picks: 0.35,
+        plankton: false,
+        likes: [0.0, 0.3, 0.2, 0.9],
+        snout_up: 0.0,
+        shy: true,
+        shoals: false,
+        bob: 0.0,
+        perch: Some(Perch::Rock),
+        belly_to_rock: false,
+    };
+    pub const WATCHMAN_GOBY: Self = Self {
+        shelter: Shelter::Sand,
+        range_m: 0.20,
+        stay_s: (10.0, 40.0),
+        picks: 0.0,
+        plankton: true,
+        likes: [0.2, 0.2, 0.0, 0.8],
+        shoals: true,
+        perch: Some(Perch::Sand),
+        ..Self::BLENNY
+    };
+    pub const MANDARIN: Self = Self {
+        room: 0.20,
+        cruise: 0.6,
+        turn: 2.0,
+        stay_s: (2.0, 9.0),
+        picks: 0.0,
+        shoals: true,
+        shy: false,
+        ..Self::BLENNY
     };
 
     /// Room (m) that one of this length keeps on its way.
@@ -219,6 +346,10 @@ pub struct Motion {
     /// The way into the surface it picks at, and the bites left there.
     into: V3,
     bites: f32,
+    /// The ground it rests on, and the way up from that.
+    seat: Option<(V3, V3)>,
+    /// Belly to the rock.
+    rolled: bool,
     /// For how long it has got nowhere on its way (s).
     stuck_s: f32,
     dice: Dice,
@@ -262,6 +393,8 @@ pub(crate) struct Sea<'a> {
 pub(crate) struct Swimmer<'a> {
     pub id: u32,
     pub length_m: f32,
+    /// Its middle is this high over the ground when it rests there (m).
+    pub belly_m: f32,
     pub itch: f32,
     pub habit: &'static Habit,
     pub home: &'a Territory,
@@ -338,6 +471,47 @@ mod hover {
     pub const HOLD: f32 = 0.9;
 }
 
+/// Resting on the ground. Lengths without a unit are in body lengths.
+pub(crate) mod rest {
+    /// It props itself up on its pelvic fins by this much.
+    pub const PROPPED: f32 = 0.025;
+    /// The ground is looked for this far down, and found when it is this near (m).
+    pub const LOOK_DOWN: f32 = 1.5;
+    pub const TOUCH_M: f32 = 0.001;
+    pub const LOOKS: usize = 24;
+    /// It does not rest on ground steeper than this (y of its normal).
+    pub const LEVEL: f32 = 0.75;
+    /// How soon it settles, and how fast it goes down at most (1/s, body lengths per second).
+    pub const SETTLES: f32 = 5.0;
+    pub const SINKS: f32 = 1.2;
+    /// Least room beside it, relative to how high its middle lies.
+    pub const BESIDE: f32 = 0.8;
+    pub const PASSING: f32 = 0.7;
+    /// It goes elsewhere when the middle of another is nearer than this share of both lengths.
+    pub const ELBOW: f32 = 0.35;
+    /// It leaves its seat when it is pushed this far off.
+    pub const OFF: f32 = 1.5;
+    /// Snout up from the ground (sine).
+    pub const SNOUT_UP: f32 = 0.10;
+    /// Room (m) on its way when it snaps at something from the ground, and least rise of that way (y).
+    pub const SNAP_ROOM_M: f32 = 0.0045;
+    pub const SNAP_UP: f32 = 0.25;
+    /// Pecks at the ground: how long between them and how long one takes (s), and how far down the snout goes
+    /// (sine).
+    pub const PECK_S: (f32, f32) = (0.8, 3.0);
+    pub const PECK_TAKES_S: f32 = 0.45;
+    pub const PECK_DOWN: f32 = 0.30;
+}
+
+/// Belly to the rock. Lengths are in body lengths.
+mod roll {
+    /// It turns over when the rock is nearer than the first, and back when it is farther than the second.
+    pub const NEAR: f32 = 0.55;
+    pub const FAR: f32 = 0.80;
+    /// The nearest thing is rock if that is no farther than anything else and this (m).
+    pub const ROCK_M: f32 = 0.002;
+}
+
 /// Swimming. Lengths without a unit are in body lengths.
 mod swim {
     /// It slows down before the end of its way: speed for each metre left (1/s).
@@ -396,6 +570,7 @@ mod pick {
     pub const GAPE: f32 = 0.9;
     pub const DIP: f32 = 0.035;
     pub const ALONG: f32 = 0.05;
+    pub const BESIDE_M: f32 = 0.008;
     pub const PACE: f32 = 9.0;
     /// Then it backs off, at this speed (body lengths per second) and this far, and is soon off again (s).
     pub const BACK: f32 = 0.5;
@@ -441,6 +616,11 @@ mod go_in {
     /// Inside it turns round (rad/s), and comes to rest at this pace (1/s).
     pub const TURN_INSIDE: f32 = 5.0;
     pub const REST: f32 = 4.0;
+    /// Into the sand it dives head first at this speed (body lengths per second), snout down this much (sine), and
+    /// starts when it faces that way (cosine).
+    pub const DIVE: f32 = 1.5;
+    pub const DIVE_DOWN: f32 = 0.70;
+    pub const DIVE_FACES: f32 = 0.60;
     /// Its breath moves it: how far (m) and how fast (rad/s).
     pub const BREATH_M: f32 = 0.0006;
     pub const BREATH: f32 = 1.3;
@@ -554,10 +734,28 @@ impl Motion {
         self.fins += (spread - self.fins) * closing(pose::FINS_PACE, dt);
         let lean = if self.asks().is_some() {
             pose::LEAN
+        } else if me.habit.belly_to_rock && self.act == Act::Hover {
+            self.roll_over(me, sea)
         } else {
             0.0
         };
-        self.lean += (lean - self.lean) * closing(pose::LEAN_PACE, dt);
+        let left = (lean - self.lean + PI).rem_euclid(2.0 * PI) - PI;
+        self.lean += left * closing(pose::LEAN_PACE, dt);
+        self.lean = (self.lean + PI).rem_euclid(2.0 * PI) - PI;
+    }
+
+    /// How far it leans to turn its belly to the rock near by (rad).
+    fn roll_over(&mut self, me: &Swimmer, sea: &Sea) -> f32 {
+        let room = sea.chart.room_at(sea.baked, *me.pos);
+        let rock = sea.baked.field.eval_rock_sdf(*me.pos);
+        let near = if self.rolled { roll::FAR } else { roll::NEAR };
+        self.rolled = rock < near * me.length_m && rock < room + roll::ROCK_M;
+        if !self.rolled {
+            return 0.0;
+        }
+        let up = sea.chart.away(sea.baked, *me.pos);
+        let right = normalize(cross([0.0, 1.0, 0.0], *me.nose));
+        dot(up, right).atan2(dot(up, cross(*me.nose, right)))
     }
 
     fn begin(&mut self, me: &mut Swimmer, sea: &Sea) {
@@ -603,6 +801,7 @@ impl Motion {
         self.snap_s -= dt;
         self.clean_s -= dt * (hover::ITCH + me.itch);
         if let Some(&next) = self.way.last() {
+            self.seat = None;
             let left = self.swim_to(me, sea, next, me.habit.cruise, dt);
             if left < hover::CORNER * me.length_m && (self.way.len() > 1 || left < hover::THERE_M) {
                 self.way.pop();
@@ -619,6 +818,7 @@ impl Motion {
                 return;
             }
             let to = me.home.places[self.dice.pick(me.home.places.len())];
+            self.seat = None;
             let wide = me.habit.room_m(me.length_m);
             if let Some(way) = sea.chart.way(sea.baked, *me.pos, to, wide) {
                 self.place = to;
@@ -631,16 +831,21 @@ impl Motion {
             let keen = 1.0 / (hover::KEEN + (sea.food_g / hover::PLENTY_G).min(1.0));
             self.snap_s = self.dice.within(hover::SNAP_S) * keen;
             let aside: V3 = std::array::from_fn(|_| self.dice.between(-1.0, 1.0));
-            let dir = normalize(add_scaled(aside, *me.nose, hover::AHEAD));
+            let mut dir = normalize(add_scaled(aside, *me.nose, hover::AHEAD));
+            let mut room = me.habit.room_m(me.length_m);
+            if self.seat.is_some() {
+                dir = normalize([dir[0], dir[1].abs().max(rest::SNAP_UP), dir[2]]);
+                room = rest::SNAP_ROOM_M;
+            }
             let to = add_scaled(*me.pos, dir, self.dice.within(hover::REACH) * me.length_m);
-            if sea
-                .chart
-                .clear(sea.baked, *me.pos, to, me.habit.room_m(me.length_m))
-            {
+            if sea.chart.clear(sea.baked, *me.pos, to, room) {
                 self.way = vec![to];
                 self.act = Act::Snap;
                 return;
             }
+        }
+        if me.habit.perch.is_some() && self.sit(me, sea, dt) {
+            return;
         }
         let t = self.clock + hover::APART_S * (me.id % hover::APART) as f32;
         let wave = |(size, pace): (f32, f32), ahead: f32| size * (pace * t + ahead).sin();
@@ -656,6 +861,62 @@ impl Motion {
         }
         let to = add_scaled(self.place, ride, 1.0);
         self.swim_to(me, sea, to, hover::HOLD, dt);
+    }
+
+    /// Rest on the ground below, and peck at it. Returns whether there is ground to rest on.
+    fn sit(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) -> bool {
+        let far = |s: &(V3, V3)| dist(s.0, *me.pos) > rest::OFF * me.length_m;
+        if self.seat.as_ref().is_none_or(far) {
+            let down = rest::LOOK_DOWN * me.length_m;
+            self.seat = sea.chart.seat(sea.baked, *me.pos, down);
+        }
+        let Some((ground, up)) = self.seat else {
+            return false;
+        };
+        let mut to = add_scaled(ground, up, me.belly_m);
+        let room = sea.chart.room_at(sea.baked, to);
+        if room < rest::BESIDE * me.belly_m {
+            // Not into what rises beside its seat
+            let off = sea.chart.away(sea.baked, to);
+            to = add_scaled(to, off, me.belly_m - room);
+        }
+        let was = *me.pos;
+        let left = dist(to, was);
+        let most = rest::SINKS * me.length_m * dt;
+        *me.pos = add_scaled(
+            was,
+            normalize(std::array::from_fn(|k| to[k] - was[k])),
+            (left * closing(rest::SETTLES, dt)).min(most),
+        );
+        // In a narrow place it stays where it touches the first bump
+        let room = sea.chart.room_at(sea.baked, *me.pos);
+        if room < rest::PASSING * me.belly_m && room < sea.chart.room_at(sea.baked, was) {
+            *me.pos = was;
+        }
+        self.vel = std::array::from_fn(|k| (me.pos[k] - was[k]) / dt.max(swim::LEAST_S));
+        self.place = *me.pos;
+
+        // Another one was here first
+        let near = |o: &(V3, f32)| dist(o.0, *me.pos) < rest::ELBOW * (o.1 + me.length_m);
+        if sea.others.iter().any(near) {
+            self.stay_s = self.stay_s.min(0.0);
+        }
+
+        // The body along the ground
+        let level = normalize([me.nose[0], 0.0, me.nose[2]]);
+        let along = normalize(add_scaled(level, up, -dot(level, up)));
+        let mut rise = rest::SNOUT_UP;
+        if !me.habit.plankton && self.snap_s <= rest::PECK_TAKES_S {
+            let nod = (PI * (self.snap_s / rest::PECK_TAKES_S).clamp(0.0, 1.0)).sin();
+            rise -= rest::PECK_DOWN * nod;
+            self.gape = self.gape.max(pick::GAPE * nod);
+            if self.snap_s <= 0.0 {
+                self.snap_s = rest::PECK_TAKES_S + self.dice.within(rest::PECK_S);
+            }
+        }
+        let want = normalize(add_scaled(along, up, rise));
+        turn(me.nose, want, me.habit.turn * dt);
+        true
     }
 
     /// Swim towards `to` at up to `lengths` body lengths per second, slowing down before it.
@@ -816,7 +1077,11 @@ impl Motion {
                 // Along a little with every bite
                 let aside = cross([0.0, 1.0, 0.0], self.into);
                 let step = self.dice.between(-pick::ALONG, pick::ALONG) * me.length_m;
-                self.place = add_scaled(self.place, aside, step);
+                let to = add_scaled(self.place, aside, step);
+                // Not up against a bump beside it
+                if sea.chart.room_at(sea.baked, to) > pick::BESIDE_M {
+                    self.place = to;
+                }
             }
         }
         let to = add_scaled(self.place, self.into, pick::DIP * dip * me.length_m);
@@ -848,8 +1113,10 @@ impl Motion {
     fn go_in(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) {
         let fleeing = self.act == Act::Flee;
         let home = me.home;
-        // Into the crown of a coral from above, into a hole straight on
+        // Into the crown of a coral and the sand from above, into a hole straight on
+        let buried = home.is_buried(sea.baked);
         let up = match me.habit.shelter {
+            _ if buried => [0.0, 1.0, 0.0],
             Shelter::Host => normalize(std::array::from_fn(|k| home.mouth[k] - home.hole[k])),
             _ => home.out,
         };
@@ -891,8 +1158,13 @@ impl Motion {
             }
         }
         self.way.clear();
-        // Head first in a fright, else turned round and backwards
-        let want = if fleeing {
+        self.seat = None;
+        // Head first in a fright and into the sand, else turned round and backwards
+        let want = if buried {
+            let level = (1.0 - go_in::DIVE_DOWN * go_in::DIVE_DOWN).sqrt();
+            let out = normalize([home.out[0], 0.0, home.out[2]]);
+            [level * out[0], -go_in::DIVE_DOWN, level * out[2]]
+        } else if fleeing {
             home.out.map(|x| -x)
         } else {
             home.out
@@ -906,12 +1178,19 @@ impl Motion {
         turn(me.nose, want, most * dt);
         let pace = if fleeing {
             DART * go_in::SLOWER
+        } else if buried {
+            if facing > go_in::DIVE_FACES {
+                go_in::DIVE
+            } else {
+                0.0
+            }
         } else {
             BACK_IN * ((facing - go_in::FACES) / go_in::FACES_MORE).clamp(0.0, 1.0)
         } * me.length_m;
         let left = dist(*me.pos, home.hole);
         let aim = match me.habit.shelter {
             Shelter::Hole => home.hole,
+            _ if buried => home.hole,
             _ => add_scaled(
                 home.hole,
                 up,
@@ -924,7 +1203,12 @@ impl Motion {
         for k in 0..3 {
             self.vel[k] += (v * ahead[k] - self.vel[k]) * ease;
         }
-        self.move_by(me, sea, go_in::ROOM * HOLE_ROOM_M, dt);
+        if buried {
+            // The sand gives way
+            *me.pos = add_scaled(*me.pos, self.vel, dt);
+        } else {
+            self.move_by(me, sea, go_in::ROOM * HOLE_ROOM_M, dt);
+        }
         if left < go_in::IN_M {
             self.act = Act::InHole;
             self.hide_s = self.dice.within(go_in::HIDE_S);

@@ -8,6 +8,10 @@ use crate::fish::{
     PELVIC_BONES, PENNANT, PENNANT_BONES, SPINE,
 };
 use crate::fish_plan::{Plan, ANTHIAS, CARDINALFISH, CLOWNFISH, PURPLE_TANG, WRASSE, YELLOW_TANG};
+use crate::fish_plan_more::{
+    BLENNY, BLUE_TANG, CHROMIS, FLAME_ANGEL, FOXFACE, MANDARIN, ROYAL_GRAMMA, WATCHMAN_GOBY,
+    YELLOW_WRASSE,
+};
 use crate::proc_mesh::{
     add, cross, dot, length, lerp, mat_mul, mat_vec, normalize, rot_x, rot_y, rot_z, scale3,
     smoothstep, sub,
@@ -89,6 +93,15 @@ pub enum Shape {
     Anthias,
     Cardinalfish,
     Wrasse,
+    BlueTang,
+    Foxface,
+    FlameAngel,
+    RoyalGramma,
+    Chromis,
+    YellowWrasse,
+    Blenny,
+    WatchmanGoby,
+    Mandarin,
 }
 
 /// How a species swims.
@@ -195,8 +208,58 @@ const WRASSE_GAIT: Gait = Gait {
     hang: 0.0,
 };
 
+/// Rabbitfishes row and swing the hind half of the body.
+const FOXFACE_GAIT: Gait = Gait {
+    behind: 4,
+    tail_from: [0.5, 2.0],
+    row: 1.2,
+    ..TANG_GAIT
+};
+
+/// Dwarf angelfishes scull by turns and flit about with short bursts of the tail.
+const ANGEL_GAIT: Gait = Gait {
+    stride: 0.60,
+    tail_from: [0.6, 2.2],
+    wave: [0.008, 0.26],
+    behind: 4,
+    sculls_per_s: 2.2,
+    hurry: 0.7,
+    row: 1.4,
+    turns: 0.5,
+    wag: [0.010, 0.055],
+    hang: 0.0,
+};
+
+/// Bottom dwellers lie still, and swim in short hops with the whole body.
+const BLENNY_GAIT: Gait = Gait {
+    stride: 0.60,
+    tail_from: [0.3, 1.2],
+    wave: [0.004, 0.36],
+    behind: 2,
+    sculls_per_s: 0.5,
+    hurry: 0.0,
+    row: 0.35,
+    turns: 0.5,
+    wag: [0.0, 0.090],
+    hang: 0.0,
+};
+
+/// It hovers just over the ground on its pectoral fins, which never rest.
+const MANDARIN_GAIT: Gait = Gait {
+    stride: 0.45,
+    tail_from: [1.2, 3.0],
+    wave: [0.006, 0.22],
+    behind: 3,
+    sculls_per_s: 4.5,
+    hurry: 0.5,
+    row: 0.9,
+    turns: 0.5,
+    wag: [0.004, 0.050],
+    hang: 0.0,
+};
+
 impl Shape {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 16] = [
         Self::Firefish,
         Self::YellowTang,
         Self::PurpleTang,
@@ -204,6 +267,15 @@ impl Shape {
         Self::Anthias,
         Self::Cardinalfish,
         Self::Wrasse,
+        Self::BlueTang,
+        Self::Foxface,
+        Self::FlameAngel,
+        Self::RoyalGramma,
+        Self::Chromis,
+        Self::YellowWrasse,
+        Self::Blenny,
+        Self::WatchmanGoby,
+        Self::Mandarin,
     ];
 
     /// Its outlines; the firefish has functions of its own.
@@ -216,17 +288,31 @@ impl Shape {
             Self::Anthias => Some(&ANTHIAS),
             Self::Cardinalfish => Some(&CARDINALFISH),
             Self::Wrasse => Some(&WRASSE),
+            Self::BlueTang => Some(&BLUE_TANG),
+            Self::Foxface => Some(&FOXFACE),
+            Self::FlameAngel => Some(&FLAME_ANGEL),
+            Self::RoyalGramma => Some(&ROYAL_GRAMMA),
+            Self::Chromis => Some(&CHROMIS),
+            Self::YellowWrasse => Some(&YELLOW_WRASSE),
+            Self::Blenny => Some(&BLENNY),
+            Self::WatchmanGoby => Some(&WATCHMAN_GOBY),
+            Self::Mandarin => Some(&MANDARIN),
         }
     }
 
     fn gait(self) -> &'static Gait {
         match self {
             Self::Firefish => &FIREFISH_GAIT,
-            Self::YellowTang | Self::PurpleTang => &TANG_GAIT,
+            Self::YellowTang | Self::PurpleTang | Self::BlueTang => &TANG_GAIT,
             Self::Clownfish => &CLOWNFISH_GAIT,
             Self::Anthias => &ANTHIAS_GAIT,
             Self::Cardinalfish => &CARDINALFISH_GAIT,
-            Self::Wrasse => &WRASSE_GAIT,
+            Self::Wrasse | Self::YellowWrasse => &WRASSE_GAIT,
+            Self::Foxface => &FOXFACE_GAIT,
+            Self::FlameAngel => &ANGEL_GAIT,
+            Self::RoyalGramma | Self::Chromis => &ANTHIAS_GAIT,
+            Self::Blenny | Self::WatchmanGoby => &BLENNY_GAIT,
+            Self::Mandarin => &MANDARIN_GAIT,
         }
     }
 

@@ -36,6 +36,8 @@ pub const PART_ANAL: u32 = 4;
 pub const PART_CAUDAL: u32 = 5;
 pub const PART_PECTORAL: u32 = 6;
 pub const PART_PELVIC: u32 = 7;
+/// The tufts over the eyes of a blenny.
+pub const PART_CIRRUS: u32 = 8;
 
 /// Bones: the head, then one per link of the back; the pennant; two per paired fin.
 pub const SPINE: usize = 12;

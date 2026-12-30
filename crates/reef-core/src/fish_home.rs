@@ -6,7 +6,7 @@ use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
 use crate::fish_chart::{all_ways, current, Chart, STEPS};
-use crate::fish_swim::{Habit, Shelter, ROOM_M};
+use crate::fish_swim::{Habit, Perch, Shelter, ROOM_M};
 use crate::flow::FlowFieldCache;
 use crate::random::Dice;
 use crate::vec3::{add_scaled, dist, normalize, V3};
@@ -97,6 +97,32 @@ mod crevice {
     pub const PLACE_ROOM: f32 = 1.3;
 }
 
+/// A place to dive into the sand. Lengths without a unit are in body lengths.
+mod bury {
+    pub const SEED: u32 = 0x1b87_3593;
+    pub const LOOKS: usize = 1500;
+    /// How deep its middle lies: half of its height, and grains on top of that (m). As much sand is below it.
+    pub const DEEP: f32 = 0.13;
+    pub const COVER_M: f32 = 0.006;
+    /// How far from the panes, so that it does not show through them: this and half of its length (m).
+    pub const FROM_PANE_M: f32 = 0.015;
+    /// Room to the rock under the sand and on the way down, and the least of it (m).
+    pub const FROM_ROCK: f32 = 0.35;
+    pub const SHAFT_M: f32 = 0.020;
+    pub const SHAFT_STEPS: usize = 6;
+    /// Rather near a rock: each metre from it counts this much, those beyond this distance all the same (m).
+    pub const FAR_PER_M: f32 = 6.0;
+    pub const FAR_M: f32 = 0.25;
+    pub const CHANCE: f32 = 0.5;
+    /// The open water over it is looked for in these steps.
+    pub const MOUTH_STEPS: std::ops::Range<i32> = 2..14;
+    pub const MOUTH_STEP: f32 = 0.10;
+    pub const MOUTH_ROOM: f32 = 1.05;
+    pub const PLACE_ROOM: f32 = 1.2;
+    /// So many of the best are looked at for how much of the open water they lead to.
+    pub const TRIED: usize = 12;
+}
+
 /// Where a fish spends the day. What each species likes ([`Habit::likes`]) counts up to 1 before its weight.
 mod place {
     /// Random places looked at, and how many are kept.
@@ -114,6 +140,13 @@ mod place {
     /// How far they are apart, relative to the range of the species, and at most (m).
     pub const APART: f32 = 0.3;
     pub const APART_M: f32 = 0.07;
+    /// The ground for one that rests on it is looked for this far below (m), and it starts this much higher than
+    /// the room it needs.
+    pub const DOWN_M: f32 = 0.15;
+    pub const OVER: f32 = 1.05;
+    /// The ground goes on to this many of four sides, no lower than this share of the room it needs.
+    pub const HELD: f32 = 0.35;
+    pub const HELD_SIDES: usize = 3;
 }
 
 /// The hole of a firefish.
@@ -209,6 +242,8 @@ impl Territory {
             }
             Shelter::Host => Self::host(habit, baked, flow, chart, length_m, kin, taken, seed)
                 .or_else(|| Self::crevice(habit, baked, flow, chart, length_m, kin, taken, seed)),
+            Shelter::Sand => Self::bury(habit, baked, flow, chart, length_m, kin, taken, seed)
+                .or_else(|| Self::crevice(habit, baked, flow, chart, length_m, kin, taken, seed)),
         }
     }
 
@@ -276,6 +311,90 @@ impl Territory {
             }
         }
         None
+    }
+
+    /// Whether it lies under the sand.
+    pub(crate) fn is_buried(&self, baked: &BakedAquascape) -> bool {
+        self.hole[1] < baked.field.sand_height(self.hole[0], self.hole[2])
+    }
+
+    /// A place in the sand near the rocks, under open water.
+    #[allow(clippy::too_many_arguments)]
+    fn bury(
+        habit: &Habit,
+        baked: &BakedAquascape,
+        flow: &FlowFieldCache,
+        chart: &Chart,
+        length_m: f32,
+        kin: Option<V3>,
+        taken: &[V3],
+        seed: u32,
+    ) -> Option<Self> {
+        let kin = kin.filter(|_| habit.shoals);
+        let wide = habit.room_m(length_m);
+        let field = &baked.field;
+        let deep = bury::DEEP * length_m + bury::COVER_M;
+        let edge = bury::FROM_PANE_M + 0.5 * length_m;
+        let mut dice = Dice(seed ^ bury::SEED);
+        let mut found: Vec<(f32, V3, V3)> = Vec::new();
+        for _ in 0..bury::LOOKS {
+            let x = dice.between(edge, field.tank.length_x - edge);
+            let z = dice.between(edge, field.tank.depth_z - edge);
+            let top = field.sand_height(x, z);
+            let hole = [x, top - deep, z];
+            if hole[1] - deep < field.bed.plenum_height_m
+                || (taken.iter()).any(|t| dist(*t, hole) < crevice::APART * length_m)
+                || kin.is_some_and(|k| dist(k, hole) > crevice::TOGETHER_M)
+            {
+                continue;
+            }
+            let mouth = bury::MOUTH_STEPS
+                .map(|k| [x, top + bury::MOUTH_STEP * length_m * k as f32, z])
+                .find(|m| chart.room_at(baked, *m) > bury::MOUTH_ROOM * wide);
+            let Some(mouth) = mouth else {
+                continue;
+            };
+            // Nothing sticks out over it
+            let shaft = (0..=bury::SHAFT_STEPS).any(|k| {
+                let t = k as f32 / bury::SHAFT_STEPS as f32;
+                let q = [x, hole[1] + t * (mouth[1] - hole[1]), z];
+                field.eval_rock_sdf(q) < bury::SHAFT_M.max(bury::FROM_ROCK * length_m)
+            });
+            if shaft {
+                continue;
+            }
+            let far = field.eval_rock_sdf(mouth).min(bury::FAR_M);
+            let score = bury::CHANCE * dice.roll() - bury::FAR_PER_M * far;
+            found.push((score, hole, mouth));
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let roomy = chart.room.iter().filter(|r| **r >= wide).count();
+        found
+            .into_iter()
+            .take(bury::TRIED)
+            .find_map(|(_, hole, mouth)| {
+                let there = chart.reach(mouth, wide);
+                if 2 * there.iter().filter(|t| **t).count() < roomy {
+                    return None;
+                }
+                let turn = std::f32::consts::TAU * dice.roll();
+                let mut t = Self {
+                    hole,
+                    out: [turn.sin(), 0.0, turn.cos()],
+                    mouth,
+                    places: Vec::new(),
+                };
+                t.spread_places(
+                    habit,
+                    baked,
+                    flow,
+                    chart,
+                    &there,
+                    bury::PLACE_ROOM * wide,
+                    &mut dice,
+                );
+                (!t.places.is_empty()).then_some(t)
+            })
     }
 
     /// The best covered place between the rocks from which a fish `length_m` long can reach most of
@@ -394,11 +513,34 @@ impl Territory {
         let mut found: Vec<(f32, V3)> = Vec::new();
         for _ in 0..place::LOOKS {
             let size = [tank.length_x, tank.water_surface_y, tank.depth_z];
-            let p: V3 = std::array::from_fn(|k| {
+            let mut p: V3 = std::array::from_fn(|k| {
                 let from = (self.mouth[k] - habit.range_m).max(0.0);
                 let to = (self.mouth[k] + habit.range_m).min(size[k]);
                 dice.between(from, to)
             });
+            if let Some(perch) = habit.perch {
+                // Right over ground that it rests on
+                let Some((ground, up)) = chart.seat(baked, p, place::DOWN_M) else {
+                    continue;
+                };
+                let sand = ground[1] - baked.field.sand_height(ground[0], ground[2]);
+                let on = match baked.field.eval_rock_sdf(ground) < sand {
+                    true => Perch::Rock,
+                    false => Perch::Sand,
+                };
+                // With ground under most of the body, whichever way it lies
+                let held = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]
+                    .iter()
+                    .filter(|w| {
+                        let side = [ground[0] + w[0] * wide, ground[1], ground[2] + w[1] * wide];
+                        chart.room_at(baked, side) < place::HELD * wide
+                    })
+                    .count();
+                if on != perch || held < place::HELD_SIDES {
+                    continue;
+                }
+                p = add_scaled(ground, up, place::OVER * wide);
+            }
             let room = chart.room_at(baked, p);
             if !there[chart.cell(p)] || room < wide || dist(p, self.mouth) > habit.range_m {
                 continue;
@@ -533,7 +675,8 @@ impl Territory {
             let wide = habit.room_m(length_m);
             let mut all = self.places.iter().chain([&self.mouth]);
             return all.all(|p| chart.room_at(baked, *p) > wide)
-                && chart.clear(baked, self.hole, self.mouth, hole::SHUT * HOLE_ROOM_M);
+                && (self.is_buried(baked)
+                    || chart.clear(baked, self.hole, self.mouth, hole::SHUT * HOLE_ROOM_M));
         }
         chart.clear(baked, self.hole, self.mouth, hole::SHUT * HOLE_ROOM_M)
             && self

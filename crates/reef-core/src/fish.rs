@@ -1,10 +1,15 @@
 //! Fishes: the firefish, a dartfish of up to 9 cm that is often kept in small tanks, two tangs, the
-//! clownfish, the lyretail anthias, the Banggai cardinalfish and the six-line wrasse.
+//! clownfish, the lyretail anthias, the Banggai cardinalfish and the six-line wrasse, and nine more
+//! that reefkeepers often add: blue tang, foxface, flame angelfish, royal gramma, blue-green chromis,
+//! yellow wrasse, lawnmower blenny, yellow watchman goby and mandarin.
 //!
 //! By day a firefish hovers over its hole and eats what drifts by; at night it lies in the hole.
 //! Tangs roam the reef and graze the films on rock and glass, nori and seaweed. Clownfish stay by a
 //! coral that stands in for their anemone; anthias hang together in the current; cardinalfish
-//! hover before their shelter; the wrasse searches the rocks. These eat what drifts by. Food passes through the gut; the fish absorbs what it needs, breathes out carbon,
+//! hover before their shelter; the wrasse searches the rocks. These eat what drifts by. The mandarin and
+//! the wrasses pick copepods and other small animals off rock and sand; the mandarin takes nothing else.
+//!
+//! Food passes through the gut; the fish absorbs what it needs, breathes out carbon,
 //! excretes the nitrogen and phosphorus it does not build in, and drops the rest over the ground
 //! below. It grows all its life, ever more slowly, and one that finds too little gets thin and dies.
 //!
@@ -17,7 +22,8 @@
 //!
 //! Sources: size, mass from length, diet and life in pairs, FishBase; respiration of anemonefish,
 //! Norin et al. 2018 (Proc. R. Soc. B 285, 20180282), its dependence on mass and temperature,
-//! Barneche et al. 2014 (Ecol. Lett. 17, 1067);
+//! Barneche et al. 2014 (Ecol. Lett. 17, 1067); small crustaceans on reefs, Kramer et al. 2014
+//! (MEPS 511, 105);
 //! `docs/sources/firefish.md` and `docs/sources/reef-fishes.md` have them all.
 //! Constants marked "assumed" have no measurement of this species behind them.
 
@@ -35,7 +41,7 @@ use crate::ecology::{
     drop_waste, water_l, EcologyState, DAYLIGHT, FILM_G_M2, FILM_NP, LONGEST_FRAME_S, VIEWER_STEP_S,
 };
 use crate::fish_chart::Chart;
-use crate::fish_swim::{Habit, Motion, Sea, Shelter, Station, Swimmer, Territory};
+use crate::fish_swim::{rest, Habit, Motion, Sea, Shelter, Station, Swimmer, Territory};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
@@ -80,6 +86,12 @@ const DIET_DIGESTED: f64 = 0.80;
 /// turf that it takes off with its bites (assumed).
 const GRAZED_M2: f32 = 0.6;
 const BITTEN: [f32; 3] = [0.5, 0.8, 0.16];
+/// Copepods and the like at their greatest density (`EcologyState::pods_density` of 1), g dry per m2:
+/// Kramer et al. 2014 found 14.4 g wet of crustaceans per m2 of reef, all but 1.9 g of that crabs and
+/// shrimps; a fifth of it is dry (assumed).
+const PODS_G_M2: f32 = 0.38;
+/// Rock and sand that a hunter of 6 cm picks clean of them per day (m2; assumed).
+const HUNTED_M2: f32 = 2.0;
 /// Lengths (m) that the grazed area and the water searched for food hold for; both go with the square.
 const GRAZER_M: f32 = 0.10;
 const HUNTER_M: f32 = 0.06;
@@ -142,6 +154,52 @@ pub enum FishSpecies {
     Cardinalfish,
     /// Six-line wrasse, *Pseudocheilinus hexataenia*.
     Wrasse,
+    /// Blue tang, *Paracanthurus hepatus*.
+    BlueTang,
+    /// Foxface, *Siganus vulpinus*.
+    Foxface,
+    /// Flame angelfish, *Centropyge loricula*.
+    FlameAngel,
+    /// Royal gramma, *Gramma loreto*.
+    RoyalGramma,
+    /// Blue-green chromis, *Chromis viridis*.
+    Chromis,
+    /// Yellow wrasse, *Halichoeres chrysus*.
+    YellowWrasse,
+    /// Lawnmower blenny, *Salarias fasciatus*.
+    Blenny,
+    /// Yellow watchman goby, *Cryptocentrus cinctus*.
+    WatchmanGoby,
+    /// Mandarin, *Synchiropus splendidus*.
+    Mandarin,
+}
+
+/// What a fish grazes besides what drifts by.
+#[derive(Clone, Copy, Debug)]
+pub struct Browse {
+    /// Rock and glass that it goes over, relative to a tang of its length (assumed).
+    films: f32,
+    nori: bool,
+    seaweed: bool,
+}
+
+impl Browse {
+    const EVERYTHING: Self = Self {
+        films: 1.0,
+        nori: true,
+        seaweed: true,
+    };
+    /// Those that also live on other food.
+    const PARTLY: Self = Self {
+        films: 0.5,
+        nori: true,
+        seaweed: false,
+    };
+    const FILMS: Self = Self {
+        films: 1.0,
+        nori: false,
+        seaweed: false,
+    };
 }
 
 /// Everything that tells one species from another.
@@ -166,13 +224,17 @@ pub struct FishTraits {
     /// food, much less of algae).
     digest: f64,
     /// Water (L) that a hungry one of 6 cm clears of food per second in full light: 1.2 for anthias
-    /// in a flume (Genin et al. 2024), a little less for the others and tangs (assumed).
+    /// in a flume (Genin et al. 2024), a little less for the others and tangs (assumed); none for those
+    /// that do not take food from the water.
     search_l_s: f32,
     /// Oxygen (share of what the water holds in air) below which it cannot breathe as much as it
     /// needs, and at which it loses its balance.
     pub breathes: [f32; 2],
-    /// It grazes films, nori and seaweed.
-    grazes: bool,
+    /// It grazes films, nori or seaweed.
+    grazes: Option<Browse>,
+    /// It picks copepods and other small animals off rock and sand, on this area relative to a
+    /// mandarin of its length (assumed).
+    hunts: f32,
     pub shape: Shape,
     pub(crate) habit: Habit,
 }
@@ -189,7 +251,8 @@ const FIREFISH: FishTraits = FishTraits {
     digest: 0.80,
     search_l_s: 1.0,
     breathes: [0.22, 0.08],
-    grazes: false,
+    grazes: None,
+    hunts: 0.0,
     shape: Shape::Firefish,
     habit: Habit::FIREFISH,
 };
@@ -206,7 +269,8 @@ const YELLOW_TANG: FishTraits = FishTraits {
     digest: 0.55,
     search_l_s: 0.5,
     breathes: [0.21, 0.11],
-    grazes: true,
+    grazes: Some(Browse::EVERYTHING),
+    hunts: 0.0,
     shape: Shape::YellowTang,
     habit: Habit::TANG,
 };
@@ -231,7 +295,8 @@ const CLOWNFISH: FishTraits = FishTraits {
     digest: 0.80,
     search_l_s: 1.0,
     breathes: [0.25, 0.09],
-    grazes: false,
+    grazes: None,
+    hunts: 0.0,
     shape: Shape::Clownfish,
     habit: Habit::CLOWNFISH,
 };
@@ -248,7 +313,8 @@ const ANTHIAS: FishTraits = FishTraits {
     digest: 0.80,
     search_l_s: 1.2,
     breathes: [0.25, 0.10],
-    grazes: false,
+    grazes: None,
+    hunts: 0.0,
     shape: Shape::Anthias,
     habit: Habit::ANTHIAS,
 };
@@ -265,7 +331,8 @@ const CARDINALFISH: FishTraits = FishTraits {
     digest: 0.80,
     search_l_s: 1.0,
     breathes: [0.23, 0.08],
-    grazes: false,
+    grazes: None,
+    hunts: 0.0,
     shape: Shape::Cardinalfish,
     habit: Habit::CARDINALFISH,
 };
@@ -283,13 +350,166 @@ const WRASSE: FishTraits = FishTraits {
     digest: 0.80,
     search_l_s: 1.0,
     breathes: [0.25, 0.10],
-    grazes: false,
+    grazes: None,
+    hunts: 0.5,
     shape: Shape::Wrasse,
     habit: Habit::WRASSE,
 };
 
+const BLUE_TANG: FishTraits = FishTraits {
+    name: "Blue tang",
+    stock_m: 0.090,
+    max_m: 0.310,
+    mass: [0.02291, 2.97],
+    digest: 0.65,
+    search_l_s: 1.0,
+    grazes: Some(Browse::PARTLY),
+    shape: Shape::BlueTang,
+    habit: Habit::BLUE_TANG,
+    ..YELLOW_TANG
+};
+
+/// It grows to 25 cm in the wild (without the tail); most stay near 20 cm.
+const FOXFACE: FishTraits = FishTraits {
+    name: "Foxface",
+    stock_m: 0.100,
+    max_m: 0.200,
+    mass: [0.01318, 3.06],
+    breathes: [0.25, 0.10],
+    shape: Shape::Foxface,
+    habit: Habit::FOXFACE,
+    ..YELLOW_TANG
+};
+
+const FLAME_ANGEL: FishTraits = FishTraits {
+    name: "Flame angelfish",
+    stock_m: 0.065,
+    max_m: 0.150,
+    follower: 1.0,
+    most: 1,
+    mass: [0.02951, 2.89],
+    growth_per_year: 0.5,
+    ration: 0.055,
+    digest: 0.65,
+    search_l_s: 0.8,
+    breathes: [0.25, 0.10],
+    grazes: Some(Browse::PARTLY),
+    hunts: 0.0,
+    shape: Shape::FlameAngel,
+    habit: Habit::FLAME_ANGEL,
+};
+
+const ROYAL_GRAMMA: FishTraits = FishTraits {
+    name: "Royal gramma",
+    stock_m: 0.050,
+    max_m: 0.080,
+    follower: 1.0,
+    most: 1,
+    mass: [0.01122, 3.04],
+    growth_per_year: 0.8,
+    ration: 0.045,
+    digest: 0.80,
+    search_l_s: 1.0,
+    breathes: [0.25, 0.10],
+    grazes: None,
+    hunts: 0.0,
+    shape: Shape::RoyalGramma,
+    habit: Habit::ROYAL_GRAMMA,
+};
+
+const CHROMIS: FishTraits = FishTraits {
+    name: "Blue-green chromis",
+    stock_m: 0.045,
+    max_m: 0.100,
+    follower: 0.90,
+    most: 7,
+    mass: [0.02089, 2.90],
+    growth_per_year: 0.8,
+    ration: 0.050,
+    digest: 0.80,
+    search_l_s: 1.2,
+    breathes: [0.25, 0.09],
+    grazes: None,
+    hunts: 0.0,
+    shape: Shape::Chromis,
+    habit: Habit::CHROMIS,
+};
+
+const YELLOW_WRASSE: FishTraits = FishTraits {
+    name: "Yellow wrasse",
+    stock_m: 0.070,
+    max_m: 0.120,
+    follower: 0.85,
+    most: 2,
+    mass: [0.00977, 3.08],
+    growth_per_year: 0.6,
+    ration: 0.050,
+    digest: 0.80,
+    search_l_s: 1.0,
+    breathes: [0.25, 0.10],
+    grazes: None,
+    hunts: 0.5,
+    shape: Shape::YellowWrasse,
+    habit: Habit::YELLOW_WRASSE,
+};
+
+const BLENNY: FishTraits = FishTraits {
+    name: "Lawnmower blenny",
+    stock_m: 0.080,
+    max_m: 0.140,
+    follower: 1.0,
+    most: 1,
+    mass: [0.00851, 3.00],
+    growth_per_year: 0.6,
+    ration: 0.065,
+    digest: 0.55,
+    search_l_s: 0.0,
+    breathes: [0.25, 0.10],
+    grazes: Some(Browse::FILMS),
+    hunts: 0.0,
+    shape: Shape::Blenny,
+    habit: Habit::BLENNY,
+};
+
+const WATCHMAN_GOBY: FishTraits = FishTraits {
+    name: "Yellow watchman goby",
+    stock_m: 0.060,
+    max_m: 0.120,
+    follower: 0.85,
+    most: 2,
+    mass: [0.00741, 3.09],
+    growth_per_year: 0.8,
+    ration: 0.045,
+    digest: 0.80,
+    search_l_s: 0.8,
+    breathes: [0.22, 0.08],
+    grazes: None,
+    hunts: 0.0,
+    shape: Shape::WatchmanGoby,
+    habit: Habit::WATCHMAN_GOBY,
+};
+
+/// Its mass is that of a stout fish without scales; no measurement was found. It takes live prey only.
+const MANDARIN: FishTraits = FishTraits {
+    name: "Mandarin",
+    stock_m: 0.045,
+    max_m: 0.060,
+    follower: 0.80,
+    most: 2,
+    mass: [0.0145, 3.00],
+    growth_per_year: 0.8,
+    ration: 0.050,
+    digest: 0.80,
+    search_l_s: 0.0,
+    breathes: [0.25, 0.10],
+    grazes: None,
+    hunts: 1.0,
+    shape: Shape::Mandarin,
+    habit: Habit::MANDARIN,
+};
+
 impl FishSpecies {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 16] = [
         Self::Firefish,
         Self::YellowTang,
         Self::PurpleTang,
@@ -297,6 +517,15 @@ impl FishSpecies {
         Self::Anthias,
         Self::Cardinalfish,
         Self::Wrasse,
+        Self::BlueTang,
+        Self::Foxface,
+        Self::FlameAngel,
+        Self::RoyalGramma,
+        Self::Chromis,
+        Self::YellowWrasse,
+        Self::Blenny,
+        Self::WatchmanGoby,
+        Self::Mandarin,
     ];
 
     pub const fn traits(self) -> &'static FishTraits {
@@ -308,12 +537,29 @@ impl FishSpecies {
             Self::Anthias => &ANTHIAS,
             Self::Cardinalfish => &CARDINALFISH,
             Self::Wrasse => &WRASSE,
+            Self::BlueTang => &BLUE_TANG,
+            Self::Foxface => &FOXFACE,
+            Self::FlameAngel => &FLAME_ANGEL,
+            Self::RoyalGramma => &ROYAL_GRAMMA,
+            Self::Chromis => &CHROMIS,
+            Self::YellowWrasse => &YELLOW_WRASSE,
+            Self::Blenny => &BLENNY,
+            Self::WatchmanGoby => &WATCHMAN_GOBY,
+            Self::Mandarin => &MANDARIN,
         }
     }
 
     fn fresh_mass_g(self, length_m: f32) -> f32 {
         let [a, b] = self.traits().mass;
         a * (length_m * 100.0).powf(b)
+    }
+
+    /// How high (m) its middle is over the ground when it rests on that.
+    fn belly_m(self, length_m: f32) -> f32 {
+        /// Where the body touches the ground, in body lengths from the snout.
+        const TOUCHES: f32 = 0.35;
+        let deep = (self.traits().shape.plan()).map_or(0.0, |p| -p.bottom(TOUCHES));
+        (deep + rest::PROPPED) * length_m
     }
 
     fn soft_c_mol(self, length_m: f32) -> f32 {
@@ -555,7 +801,7 @@ impl FishState {
         // A hole has to do for the grown fish
         let room = match t.habit.shelter {
             Shelter::Hole => t.max_m,
-            Shelter::Crevice | Shelter::Host => length_m,
+            Shelter::Crevice | Shelter::Host | Shelter::Sand => length_m,
         };
         let others = self.fishes.iter().filter(|o| o.id != id);
         let taken: Vec<V3> = others.map(|o| o.home.hole).collect();
@@ -728,11 +974,14 @@ impl FishState {
             let [needs, falls] = f.species.traits().breathes;
             f.breathless = ((needs - air) / (needs - falls)).max(0.0);
             f.effort = ((BREATHES_EASY - air) / (BREATHES_EASY - needs)).clamp(0.0, 1.0);
-            if f.species.traits().grazes {
-                self.graze(f, tank, light_mult, days);
+            if let Some(browse) = f.species.traits().grazes {
+                self.graze(f, browse, tank, light_mult, days);
             }
         }
         self.feed(&mut fishes, tank, light_mult, days);
+        for f in &mut fishes {
+            self.hunt(f, tank, light_mult, days);
+        }
         for f in &mut fishes {
             self.metabolize(f, tank, days, flux);
             self.be_cleaned(f, tank, light_mult, days);
@@ -780,6 +1029,7 @@ impl FishState {
                 )
             })
             .collect();
+        hungry.retain(|&(_, catch)| catch > 0.0);
         // What the full ones leave goes to the others
         while !hungry.is_empty() {
             let drifting = tank.ecology.suspended_detritus_g;
@@ -806,9 +1056,55 @@ impl FishState {
         f.waste.add(m.scaled(1.0 - digest));
     }
 
+    /// Copepods and other small animals on all rock and sand it can get its mouth to, for the room that
+    /// is left. The model follows their density, not their matter, so that comes out of the waste
+    /// they live in and feed on.
+    fn hunt(&mut self, f: &mut Fish, tank: &mut Waters, light_mult: f32, days: f32) {
+        let sight = (light_mult / SEES_WELL).clamp(0.0, 1.0);
+        let mol = tank.ecology.detritus_params;
+        let room = f.room_g(mol.mol_c_per_g);
+        let keen = f.species.traits().hunts * sight;
+        if keen * room <= 0.0 {
+            return;
+        }
+        let p = &tank.baked.patches;
+        let ground: Vec<usize> = (0..p.len())
+            .filter(|&i| {
+                let at = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+                let up = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+                let m = PatchMaterial::from_u8(p.material[i]);
+                matches!(m, PatchMaterial::LiveRock | PatchMaterial::SandTop)
+                    && self.chart.mouth_reaches(at, up)
+            })
+            .collect();
+        let area: f32 = ground.iter().map(|&i| p.area_m2[i]).sum();
+        let gone_over = HUNTED_M2 * keen * (f.length_m / HUNTER_M).powi(2) * days;
+        let part = 1.0 - (-gone_over / area.max(1e-6)).exp();
+        let e = &mut *tank.ecology;
+        let caught = |e: &EcologyState, i: usize| {
+            (part * PODS_G_M2 * e.pods_density[i]).min(e.detritus_g_m2[i])
+        };
+        let offered: f32 = ground.iter().map(|&i| caught(e, i) * p.area_m2[i]).sum();
+        let share = (room / offered.max(1e-12)).min(1.0);
+        for &i in &ground {
+            let g_m2 = share * caught(e, i);
+            e.detritus_g_m2[i] -= g_m2;
+            e.pods_density[i] = (e.pods_density[i] - g_m2 / PODS_G_M2).max(0.0);
+        }
+        let g = share * offered;
+        self.swallow(f, Cnp::of_food(g, &mol), g, DIET_DIGESTED);
+    }
+
     /// Nori first, then the diatoms and turf on all rock and glass it can get its mouth to, and then
-    /// seaweed.
-    fn graze(&mut self, f: &mut Fish, tank: &mut Waters, light_mult: f32, days: f32) {
+    /// seaweed: what of these its species eats.
+    fn graze(
+        &mut self,
+        f: &mut Fish,
+        browse: Browse,
+        tank: &mut Waters,
+        light_mult: f32,
+        days: f32,
+    ) {
         let sight = (light_mult / SEES_WELL).clamp(0.0, 1.0);
         let mol = tank.ecology.detritus_params;
         let mut room = f.room_g(mol.mol_c_per_g);
@@ -816,11 +1112,13 @@ impl FishState {
             return;
         }
         let digest = f.species.traits().digest;
-        let nori = &mut tank.ecology.life.nori_g;
-        let g = (*nori * (1.0 - (-NORI_PER_DAY * sight * days).exp())).min(room);
-        *nori -= g;
-        room -= g;
-        self.swallow(f, Cnp::of_food(g, &mol), g, digest);
+        if browse.nori {
+            let nori = &mut tank.ecology.life.nori_g;
+            let g = (*nori * (1.0 - (-NORI_PER_DAY * sight * days).exp())).min(room);
+            *nori -= g;
+            room -= g;
+            self.swallow(f, Cnp::of_food(g, &mol), g, digest);
+        }
 
         let p = &tank.baked.patches;
         let n = p.len();
@@ -835,7 +1133,7 @@ impl FishState {
         };
         let pasture: Vec<usize> = (0..n).filter(within).collect();
         let area: f32 = pasture.iter().map(|&i| p.area_m2[i]).sum();
-        let gone_over = GRAZED_M2 * (f.length_m / GRAZER_M).powi(2) * sight * days;
+        let gone_over = GRAZED_M2 * browse.films * (f.length_m / GRAZER_M).powi(2) * sight * days;
         let part = 1.0 - (-gone_over / area.max(1e-6)).exp();
         let e = &mut *tank.ecology;
         let offered: f32 = pasture
@@ -870,6 +1168,9 @@ impl FishState {
         room -= dry as f32;
         self.swallow(f, food, dry as f32, digest);
 
+        if !browse.seaweed {
+            return;
+        }
         // Tough fronds only when it is still hungry, a bite here and there
         let tank_mid = [0.5 * tank.baked.field.tank.length_x, 0.0, 0.0];
         let bite = SEAWEED_SHARE * room.max(0.0) * (1.0 - (-SEAWEED_PER_DAY * sight * days).exp());
@@ -915,7 +1216,7 @@ impl FishState {
         // A roaming fish leaves them anywhere
         let spot = match f.species.traits().habit.shelter {
             Shelter::Hole => f.home.places[0],
-            Shelter::Crevice | Shelter::Host => {
+            Shelter::Crevice | Shelter::Host | Shelter::Sand => {
                 let (n, any) = (f.home.places.len(), f.random());
                 f.home.places[((any * n as f32) as usize).min(n - 1)]
             }
@@ -994,6 +1295,7 @@ impl FishState {
             let mut me = Swimmer {
                 id: f.id,
                 length_m: f.length_m,
+                belly_m: f.species.belly_m(f.length_m),
                 itch: f.itch,
                 habit: &f.species.traits().habit,
                 home: &f.home,
@@ -1064,12 +1366,13 @@ pub(crate) fn flesh_p(c: f64) -> f64 {
     MAKEUP.tissue(c).p * (1.0 - BONY_P)
 }
 
-/// The water cell a fish breathes into: its own, unless rock fills that; then the one before its
-/// hole.
+/// The water cell a fish breathes into: its own, unless rock fills that or it lies in the sand; then
+/// the one before its hole.
 fn open_cell(chem: &BulkChemState, f: &Fish, baked: &BakedAquascape) -> usize {
     let dims = &chem.bulk_dims;
     let (x, y, z) = dims.world_to_clamped_cell(f.pos);
-    if baked.field.eval_rock_sdf(dims.cell_center(x, y, z)) > OPEN_WATER_M {
+    let buried = f.pos[1] < baked.field.sand_height(f.pos[0], f.pos[2]);
+    if !buried && baked.field.eval_rock_sdf(dims.cell_center(x, y, z)) > OPEN_WATER_M {
         return dims.idx(x, y, z);
     }
     let (x, y, z) = dims.world_to_clamped_cell(f.home.mouth);

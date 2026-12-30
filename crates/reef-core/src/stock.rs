@@ -41,7 +41,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, settled animals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 53] = [
+pub const STOCK: [Entry; 62] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -465,6 +465,78 @@ pub const STOCK: [Entry; 53] = [
         label: "Six-line wrasse",
         tip: "Pseudocheilinus hexataenia, put in 5.5 cm long. Slips in and out of the rocks all day and picks at them;\nlives alone. Eats what drifts by, some 0.05 g a day.",
         most: FishSpecies::Wrasse.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::BlueTang),
+        arg: "blue-tang",
+        help: "Blue tang (*Paracanthurus hepatus*, 9 cm long at first; one at most), for a large tank",
+        label: "Blue tang",
+        tip: "Paracanthurus hepatus, put in 9 cm long; it grows to 31 cm. Roams the reef, picks what drifts by out of the water\nand grazes films and nori. A real one needs a tank of 500 litres or more.",
+        most: FishSpecies::BlueTang.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::Foxface),
+        arg: "foxface",
+        help: "Foxface (*Siganus vulpinus*, 10 cm long at first; one at most), for a large tank",
+        label: "Foxface",
+        tip: "Siganus vulpinus, put in 10 cm long; it grows to 20 cm. Grazes films, hair algae, seaweed and nori like a tang;\nfeed it nori in a small tank. Its back fin has venomous spines. It turns blotchy brown at night.",
+        most: FishSpecies::Foxface.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::FlameAngel),
+        arg: "flame-angelfish",
+        help: "Flame angelfish (*Centropyge loricula*, 6.5 cm long at first; one at most)",
+        label: "Flame angelfish",
+        tip: "Centropyge loricula, put in 6.5 cm long. Goes from hole to hole all day and nips films off the rock; also takes\ndrifting food and nori. Real ones may nip at corals, which it does not do here.",
+        most: FishSpecies::FlameAngel.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::RoyalGramma),
+        arg: "royal-gramma",
+        help: "Royal gramma (*Gramma loreto*, 5 cm long at first; one at most)",
+        label: "Royal gramma",
+        tip: "Gramma loreto, put in 5 cm long. Stays under its ledge, belly to the rock, so that it often hangs upside\ndown. Eats what drifts by.",
+        most: FishSpecies::RoyalGramma.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::Chromis),
+        arg: "chromis",
+        help: "Blue-green chromis (*Chromis viridis*, 4.5 cm long at first; seven at most)",
+        label: "Blue-green chromis",
+        tip: "Chromis viridis, put in 4.5 cm long. A shoal hangs in the current over the rocks and snaps at drifting food;\nsleeps between the rocks. Best in groups of three to seven.",
+        most: FishSpecies::Chromis.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::YellowWrasse),
+        arg: "yellow-wrasse",
+        help: "Yellow wrasse (*Halichoeres chrysus*, 7 cm long at first; two at most)",
+        label: "Yellow wrasse",
+        tip: "Halichoeres chrysus, put in 7 cm long. Searches sand and rocks for copepods all day and takes drifting food;\ndives under the sand for the night, so it wants a bed of some 5 cm.",
+        most: FishSpecies::YellowWrasse.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::Blenny),
+        arg: "lawnmower-blenny",
+        help: "Lawnmower blenny (*Salarias fasciatus*, 8 cm long at first; one at most)",
+        label: "Lawnmower blenny",
+        tip: "Salarias fasciatus, put in 8 cm long. Sits on the rocks and hops from place to place, scraping films and hair\nalgae. It eats nothing else here: it starves in a tank that is too clean for it.",
+        most: FishSpecies::Blenny.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::WatchmanGoby),
+        arg: "watchman-goby",
+        help: "Yellow watchman goby (*Cryptocentrus cinctus*, 6 cm long at first; a pair at most)",
+        label: "Yellow watchman goby",
+        tip: "Cryptocentrus cinctus, put in 6 cm long. Rests on the sand near a rock and snaps at what drifts by; dives into\nthe sand when frightened and at night. Real ones share a burrow with a pistol shrimp.",
+        most: FishSpecies::WatchmanGoby.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::Mandarin),
+        arg: "mandarin",
+        help: "Mandarin (*Synchiropus splendidus*, 4.5 cm long at first; a pair at most), for a mature tank",
+        label: "Mandarin",
+        tip: "Synchiropus splendidus, put in 4.5 cm long. Walks over the rocks and picks copepods, and takes no other food.\nIt starves within weeks where they are few: give it a large, mature tank.",
+        most: FishSpecies::Mandarin.traits().most,
     },
 ];
 

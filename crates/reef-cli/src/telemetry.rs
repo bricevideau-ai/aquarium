@@ -183,6 +183,15 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         "anthias",
         "cardinalfish",
         "six_line_wrasse",
+        "blue_tang",
+        "foxface",
+        "flame_angelfish",
+        "royal_gramma",
+        "chromis",
+        "yellow_wrasse",
+        "lawnmower_blenny",
+        "watchman_goby",
+        "mandarin",
     ];
     for (q, name) in w.fishes.iter().zip(names) {
         out.count(&format!("{name}_n"), q.alive);

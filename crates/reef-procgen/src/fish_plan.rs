@@ -4,7 +4,7 @@
 //! The yellow tang and the lyretail anthias are measured on side views of living animals, the
 //! clownfish on a film; `docs/sources/reef-fishes.md` says which numbers are published.
 //!
-//! What sets a species apart is in its [`Plan`]. The numbers in the mesh builder draw the folds of the skin
+//! Nine more plans are in [`crate::fish_plan_more`]. What sets a species apart is in its [`Plan`]. The numbers in the mesh builder draw the folds of the skin
 //! (lips, gill cover, eye socket) and the bow of the fin rays alike for all, by eye.
 //!
 //! All lengths are shares of the whole length, from the snout (`s` = 0) to the end of the tail
@@ -15,8 +15,8 @@ use crate::fish::{
     PELVIC_BONES,
 };
 use crate::fish::{
-    PART_ANAL, PART_BODY, PART_CAUDAL, PART_DORSAL1, PART_DORSAL2, PART_EYE, PART_PECTORAL,
-    PART_PELVIC,
+    PART_ANAL, PART_BODY, PART_CAUDAL, PART_CIRRUS, PART_DORSAL1, PART_DORSAL2, PART_EYE,
+    PART_PECTORAL, PART_PELVIC,
 };
 use crate::proc_mesh::{
     add, grid_indices, grid_normals, icosphere, lerp, normalize, profile, rot_z, scale3,
@@ -80,6 +80,8 @@ pub struct Plan {
     /// Where the stiff head ends, and the length of the links behind it.
     pub neck: f32,
     pub link: f32,
+    /// Height of a little tuft over each eye, if there is one.
+    pub cirri: Option<f32>,
 }
 
 impl Plan {
@@ -324,6 +326,32 @@ impl Plan {
         }
     }
 
+    /// A fan of threads over each eye, `high` body lengths tall.
+    fn cirri(&self, m: &mut ProcMesh, high: f32) {
+        /// Half the angle of the fan (rad), half the width of its foot against its height, and how far it leans out.
+        const FAN: f32 = 0.45;
+        const FOOT: f32 = 0.12;
+        const LEANS: f32 = 0.35;
+        /// How deep it is rooted, against the radius of the eye.
+        const ROOTED: f32 = 0.2;
+        let [s, y, r] = self.eye;
+        for side in [1.0_f32, -1.0] {
+            let y = (y + (1.0 - ROOTED) * r).min(self.top(s) - ROOTED * r);
+            let root = [side * self.breadth(s, y), y, FRONT - s];
+            fin(m, PART_CIRRUS, 20, 6, |u, h| {
+                let v = 2.0 * u - 1.0;
+                let long = h * high * (1.0 - 0.35 * v * v);
+                let turn = FAN * v;
+                let p = [
+                    side * LEANS * long,
+                    long * turn.cos(),
+                    FOOT * high * v + long * turn.sin(),
+                ];
+                (add(root, p), bones(0, 0, 0.0, 0.0), side)
+            });
+        }
+    }
+
     /// Body and eyes.
     pub fn mesh(&self) -> ProcMesh {
         let mut m = ProcMesh::default();
@@ -340,6 +368,9 @@ impl Plan {
         }
         self.paired(&mut m, &self.pectoral, PART_PECTORAL, PECTORAL_BONES);
         self.paired(&mut m, &self.pelvic, PART_PELVIC, PELVIC_BONES);
+        if let Some(high) = self.cirri {
+            self.cirri(&mut m, high);
+        }
         debug_assert!(m.validate().is_ok());
         m
     }
@@ -498,6 +529,7 @@ pub static YELLOW_TANG: Plan = Plan {
     },
     neck: 0.36,
     link: 0.056,
+    cirri: None,
 };
 
 /// Purple tang, *Zebrasoma xanthurum*: somewhat less deep than the yellow one.
@@ -629,6 +661,7 @@ pub static CLOWNFISH: Plan = Plan {
     },
     neck: 0.27,
     link: 0.062,
+    cirri: None,
 };
 
 /// Lyretail anthias, *Pseudanthias squamipinnis*.
@@ -751,6 +784,7 @@ pub static ANTHIAS: Plan = Plan {
     },
     neck: 0.25,
     link: 0.056,
+    cirri: None,
 };
 
 /// Banggai cardinalfish, *Pterapogon kauderni*.
@@ -887,6 +921,7 @@ pub static CARDINALFISH: Plan = Plan {
     },
     neck: 0.21,
     link: 0.05,
+    cirri: None,
 };
 
 /// Six-line wrasse, *Pseudocheilinus hexataenia*.
@@ -1002,6 +1037,7 @@ pub static WRASSE: Plan = Plan {
     },
     neck: 0.26,
     link: 0.06,
+    cirri: None,
 };
 
 #[cfg(test)]

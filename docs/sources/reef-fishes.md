@@ -87,7 +87,7 @@ With more food than they can eat, a day (`tests/fish.rs`): a clownfish 0.037 g d
 - All daily food: it follows from the assumed rations, not from measurements.
 - Anthias are said to need several small meals a day. Here only the total counts.
 - Tangs of the same genus often fight. Here two of them only keep out of each other's way, and at most one of each species goes in.
-- Not modelled: hunting live plankton, copepods and worms (which the wrasse, cardinalfish and anthias live on in the sea), change of sex, spawning, the cardinalfish's brood in its mouth, fights, diseases.
+- The wrasse picks copepods off the rock as described for the [mandarin](more-reef-fishes.md#how-hunting-works), on half the area (assumed). Not modelled: hunting live plankton and worms (which the wrasse, cardinalfish and anthias live on in the sea), change of sex, spawning, the cardinalfish's brood in its mouth, fights, diseases.
 
 ## References
 

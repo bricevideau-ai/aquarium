@@ -1,0 +1,87 @@
+# Blue tang, foxface, flame angelfish, gramma, chromis, yellow wrasse, blenny, goby and mandarin
+
+Code: `reef-core/src/fish.rs` (life), `fish_chart.rs`, `fish_home.rs` and `fish_swim.rs` (movement), `reef-procgen/src/fish_plan_more.rs` and `fish_rig.rs` (bodies), `godot/shaders/*_colours.gdshaderinc` (colours).
+How to read the tables: [README](README.md#how-to-read-these-pages). Respiration, tissue and cleaning are those of the [firefish](firefish.md); suffocation and the rotting of dead fishes those of the [other reef fishes](reef-fishes.md).
+
+Nine fishes that reefkeepers often add. The choice is ours: common in shops, and unlike each other and those already there in what they do.
+
+## From sources
+
+Lengths are from the snout to the end of the tail, unless it says otherwise; mass in g from the length in cm.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Blue tang, *Paracanthurus hepatus*: largest size, mass | 31 cm; 0.02291 × length^2.97 | the same ([FishBase][bt]) | this species |
+| – food | what drifts by; films at half the pace of a yellow tang; nori | zooplankton, and algae now and then (FishBase) | this species; the shares are assumed |
+| Foxface, *Siganus vulpinus*: largest size | **20 cm** | 25 cm without the tail at most, 20 cm usual ([FishBase][ff]) | this species; the usual size, as the record is rare |
+| – mass, food | 0.01318 × length^3.06; films, hair algae, seaweed, nori | the same mass; algae on dead corals (FishBase) | this species |
+| Flame angelfish, *Centropyge loricula*: largest size, mass | 15 cm; 0.02951 × length^2.89 | the same ([FishBase][fa]) | this species |
+| – food, behaviour | films at half the pace of a tang, nori, drifting food; close to its crevice; one to a tank | algae; a male with three to seven females, never far from shelter (FishBase) | this species; one to a tank is our choice, so that none fight |
+| Royal gramma, *Gramma loreto*: largest size, mass | 8 cm; 0.01122 × length^3.04 | the same ([FishBase][rg]) | this species |
+| – behaviour | within 18 cm of its crevice, belly turned to the rock beside or above it | caves and ledges, belly towards the rock, so that it hangs upside down under a roof (FishBase) | this species. It also picks parasites off other fishes there, which it does not here |
+| Blue-green chromis, *Chromis viridis*: largest size, mass | 10 cm; 0.02089 × length^2.90 | the same ([FishBase][ch]) | this species |
+| – behaviour, food | up to seven, together in the current; what drifts by | large groups over branching corals, plankton (FishBase) | this species |
+| Yellow wrasse, *Halichoeres chrysus*: largest size, mass | 12 cm; 0.00977 × length^3.08 | the same ([FishBase][yw]) | this species |
+| – sleep | under the sand, into which it dives head first; in a crevice where the bed is too shallow | buries itself at night and when startled, wants a few inches of sand ([Reef Builders][rb]) | this species, from keepers |
+| – food | drifting food, copepods and other small animals | small crustaceans, worms and mollusks; "will predate heavily on amphipods, copepods, and other microfauna" (Reef Builders) | this species, from keepers; worms and snails are left out |
+| Lawnmower blenny, *Salarias fasciatus*: largest size, mass | 14 cm; 0.00851 × length^3.00 | the same ([FishBase][bl]) | this species |
+| – food | films and hair algae, nothing else | scrapes algae off rock, trophic level 2.0 (FishBase) | this species; the detritus it takes in with them is left out |
+| Yellow watchman goby, *Cryptocentrus cinctus*: largest size, mass | 12 cm; 0.00741 × length^3.09 | 10 cm without the tail, the same mass ([FishBase][go]) | this species; tail added from photographs |
+| – behaviour | rests on the sand near a rock, dives into the sand when frightened and at night | lives in a burrow with a pistol shrimp (FishBase) | this species; **shrimp and burrow are not modelled**, and the sand closes over it |
+| Mandarin, *Synchiropus splendidus*: largest size | 6 cm | 6 cm ([Wikipedia][ma]) | this species |
+| – food | copepods and other small animals on rock and sand, all day; no dry food | copepods, worms, small snails, amphipods and fish eggs in the guts of wild ones; it feeds all day ([Wikipedia][ma], after Sadovy et al. 2001) | this species. Some tank-bred ones learn to take other food |
+| Copepods and other small crustaceans at their greatest density | 0.38 g dry per m² | 14.4 g wet of crustaceans per m² of reef, 12.5 ± 2.0 g of them crabs and shrimps and 0.7 ± 0.1 g harpacticoid copepods ([Kramer et al. 2014][kr14]); the other 1.9 g are what counts here. On open rock with fine algae alone, 0.48 ± 0.05 g of harpacticoids ([Kramer et al. 2012][kr], abstract) | worked out from a reef with much rubble and dead coral, which live rock resembles most. It is a small difference of two large numbers, so it may be off by a factor of two; a fifth of the wet mass is taken as dry |
+
+Outlines and colours were measured on photographs of wild fishes on [iNaturalist][inat]. None of them is in this repository. The numbers of fin rays are those in FishBase.
+
+## How hunting works
+
+The model follows how many small crustaceans live on each patch of rock and sand, not their matter. A hunter goes over an area each day, takes the copepods there, and their number falls by the same share; they come back at 22% a day at most, faster where there is waste and diatoms to eat. The matter that it swallows is taken out of the waste on that patch, in which they live, and never more than lies there. So a mandarin can eat a small tank empty. The six-line wrasse and the yellow wrasse hunt the same animals, on half the area, and compete with it.
+
+## Too little oxygen
+
+As with the [other reef fishes](reef-fishes.md#too-little-oxygen): the blue tang like the tangs measured, the chromis like the damselfishes, the watchman goby like the goby, all others like the average reef fish.
+
+## Assumed
+
+| What | Value |
+| --- | --- |
+| Length when bought | blue tang 9 cm, foxface 10, flame angelfish 6.5, gramma 5, chromis 4.5, yellow wrasse 7, blenny 8, goby 6, mandarin 4.5 |
+| Mass of the mandarin | 0.0145 × length^3; no measurement found |
+| Food digested | 80%; of algae and nori 55% by foxface and blenny, 65% by blue tang and flame angelfish |
+| Most eaten a day at 1 g of fish, × mass^0.76 | blue tang and foxface 70 mg, blenny 65 mg, flame angelfish 55 mg, chromis, yellow wrasse and mandarin 50 mg, gramma and goby 45 mg dry |
+| Water cleared of food by a fish of 6 cm, in full light | chromis 1.2 L/s, blue tang, gramma and yellow wrasse 1, flame angelfish and goby 0.8, foxface 0.5, blenny and mandarin none |
+| Rock and sand hunted over | 2 m² a day by a mandarin of 6 cm, half of that by wrasses of its length |
+| Growth when well fed | 0.5 to 0.8 per year towards the largest size |
+| Swimming, resting, pecking and timing of all movements | by eye |
+
+## What they eat in the model
+
+With more food than they can eat, a day (`tests/fish.rs`): a blue tang 0.26 g dry, a foxface 0.25 g, a flame angelfish 0.11 g, a yellow wrasse 0.04 g, a goby 0.025 g, a gramma and a chromis 0.022 g. The food of a day drifts in while the lamp is at full strength. A blenny lives on films alone where there are plenty and starves within three months where there are none; a mandarin keeps its weight where copepods are half as dense as they can get, and starves within two months without them, whatever else there is to eat.
+
+Check, one run each: in a young tank of 96 L a mandarin of 4.5 cm finds 0.003 g a day and starves after 40 days. In a replay of a real 310 L tank after a year, next to a six-line wrasse that hunts too, it finds 0.009 to 0.017 g a day and loses 2% of its weight in five days, so it about holds its own there. A blenny in the young tank also finds too little: after 40 days it is at half of its weight, near death.
+
+## Open doubts
+
+- How much ground a mandarin covers decides whether it lives, and that area is assumed. No count of its bites or of the copepods it takes in a day was found that we could open.
+- Copepods grow back at a pace assumed for all small crustaceans together.
+- Not modelled: the pistol shrimp and its burrow, angelfishes and blennies that nip at corals, wrasses that eat snails, worms and other small invertebrates, the parasites a gramma or a wrasse picks off, the venom of the foxface, mucus cocoons, changes of sex, spawning, fights.
+
+## References
+
+- Read in December 2026: FishBase, [blue tang][bt], [foxface][ff], [flame angelfish][fa], [royal gramma][rg], [blue-green chromis][ch], [yellow wrasse][yw], [lawnmower blenny][bl], [yellow watchman goby][go]; [Wikipedia, mandarinfish][ma]; [Reef Builders, *Halichoeres chrysus*][rb]
+- [Kramer et al. 2014][kr14], Mar. Ecol. Prog. Ser. 511, 105, results; abstract: [Kramer et al. 2012][kr], Coral Reefs 31
+
+[bt]: https://www.fishbase.se/summary/6017
+[ff]: https://www.fishbase.se/summary/4629
+[fa]: https://www.fishbase.se/summary/7814
+[rg]: https://www.fishbase.se/summary/5281
+[ch]: https://www.fishbase.org/summary/5679
+[yw]: https://www.fishbase.se/summary/4855
+[bl]: https://www.fishbase.se/summary/6058
+[go]: https://www.fishbase.se/summary/7208
+[ma]: https://en.wikipedia.org/wiki/Synchiropus_splendidus
+[rb]: https://reefbuilders.com/2017/03/29/halichoeres-chrysus-a-hardy-little-banana-with-fins-thats-just-right-for-beginners
+[kr]: https://link.springer.com/doi/10.1007/s00338-012-0924-x
+[kr14]: https://researchonline.jcu.edu.au/37688/1/37688%20Kramer%20et%20al%202014.pdf
+[inat]: https://www.inaturalist.org
