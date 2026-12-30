@@ -17,6 +17,8 @@
 
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
+use reef_procgen::fish_rig::{place, Drive, Shape};
+use reef_procgen::visual_rock::{visual_rock_sdf, VisualRockOptions};
 use reef_procgen::BakedAquascape;
 
 use crate::fish_chart::{all_ways, current, Chart};
@@ -405,6 +407,8 @@ pub struct Motion {
     rolled: bool,
     /// For how long it has got nowhere on its way (s).
     stuck_s: f32,
+    /// Where its last stroke brought it.
+    came_to: V3,
     dice: Dice,
     pub(crate) gape: f32,
     pub(crate) fins: f32,
@@ -449,6 +453,7 @@ pub(crate) struct Swimmer<'a> {
     /// Its middle is this high over the ground when it rests there (m).
     pub belly_m: f32,
     pub itch: f32,
+    pub shape: Shape,
     pub habit: &'static Habit,
     pub home: &'a Territory,
     pub pos: &'a mut V3,
@@ -593,6 +598,37 @@ mod swim {
     pub const OFF_M_S: f32 = 0.1;
     /// Shortest step that speeds are worked out from (s).
     pub const LEAST_S: f32 = 1e-4;
+}
+
+/// Keeping snout, tail and fins out of rock, sand and glass.
+mod clear {
+    /// The gap left to them (m), more than the detail of the drawn rock stands out from the rock of the
+    /// simulation, and that of one that rests on the ground.
+    pub const GAP_M: f32 = 0.004;
+    pub const REST_GAP_M: f32 = 0.0015;
+    /// No end is farther from the middle than this (body lengths).
+    pub const REACH: f32 = 0.70;
+    /// It moves off, and turns off, for each metre that an end is too near (1/s), and at most this fast (body
+    /// lengths per second, rad/s), or as fast as it swims.
+    pub const OFF: f32 = 12.0;
+    pub const MOST_OFF: f32 = 1.2;
+    pub const TURNS: f32 = 20.0;
+    pub const MOST_TURN: f32 = 5.0;
+    /// In a hurry it turns off this much faster.
+    pub const QUICKER: f32 = 1.6;
+    /// Ends nearer to the middle than this, along the body, do not turn it (body lengths).
+    pub const ARM: f32 = 0.12;
+    /// The snout, from here on (body lengths ahead of the middle), may touch what it picks at.
+    pub const SNOUT: f32 = 0.33;
+    /// The middle is not pushed nearer to things than this (m), and off them when it is, whatever the ends touch.
+    pub const MIDDLE_M: f32 = 0.006;
+    /// One that rests with an end this much too near (m) leaves within this time (s).
+    pub const UNEASY_M: f32 = 0.0025;
+    pub const UNEASY_S: f32 = 0.5;
+    /// The snout is this far ahead of the middle (body lengths).
+    pub const AHEAD: f32 = 0.40;
+    /// How far the fins stay spread where there is no room.
+    pub const FINS: f32 = 0.35;
 }
 
 /// Picking at rock and glass. Lengths are in body lengths.
@@ -785,6 +821,10 @@ impl Motion {
             Act::Visit => self.visit(me, sea, dt),
             Act::Pick => self.pick(me, sea, dt),
         }
+        let tight = match self.act {
+            Act::Hover | Act::Snap | Act::Pick | Act::Visit => self.keep_clear(me, sea, dt),
+            Act::Flee | Act::Retire | Act::InHole => false,
+        };
         let asleep = sea.light < me.habit.bedtime;
         let spread = match self.act {
             Act::Hover | Act::Visit => 1.0,
@@ -796,6 +836,7 @@ impl Motion {
             Act::InHole if me.habit.shelter == Shelter::Host && !asleep => pose::PICKING,
             Act::InHole => pose::LYING,
         };
+        let spread = if tight { clear::FINS } else { spread };
         self.fins += (spread - self.fins) * closing(pose::FINS_PACE, dt);
         let lean = if self.asks().is_some() {
             pose::LEAN
@@ -807,6 +848,80 @@ impl Motion {
         let left = (lean - self.lean + PI).rem_euclid(2.0 * PI) - PI;
         self.lean += left * closing(pose::LEAN_PACE, dt);
         self.lean = (self.lean + PI).rem_euclid(2.0 * PI) - PI;
+    }
+
+    /// Move and turn off what its snout, tail or fins come too near to. Returns whether they do.
+    fn keep_clear(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) -> bool {
+        let l = me.length_m;
+        let solid = |q: V3| sea.chart.solid_at(sea.baked, q);
+        if solid(*me.pos) > clear::REACH * l + clear::GAP_M {
+            return false;
+        }
+        let rests = self.seat.is_some() && self.act == Act::Hover && self.way.is_empty();
+        let gap = if rests {
+            clear::REST_GAP_M
+        } else {
+            clear::GAP_M
+        };
+        let speed = dist(self.vel, [0.0; 3]) / l;
+        let quick = if speed > HURRY { clear::QUICKER } else { 1.0 };
+        let picking = self.act == Act::Pick && self.way.is_empty();
+        let body = Drive {
+            pos: *me.pos,
+            nose: *me.nose,
+            length_m: l,
+            lean: self.lean,
+            ..Default::default()
+        };
+        // The ends pull together: each by how much it is too near
+        let (mut worst, mut off, mut twist) = (0.0_f32, [0.0; 3], [0.0; 3]);
+        for e in me.shape.ends() {
+            if picking && e.at[2] > clear::SNOUT {
+                continue;
+            }
+            let p = place(&body, e.with(self.fins));
+            let near = gap - solid(p);
+            if near <= 0.0 {
+                continue;
+            }
+            worst = worst.max(near);
+            let away = sea.chart.away_from_solid(sea.baked, p);
+            off = add_scaled(off, away, near);
+            if e.at[2].abs() > clear::ARM {
+                twist = add_scaled(twist, away, near * e.at[2].signum());
+            }
+        }
+        // The middle first of all
+        let near = clear::MIDDLE_M - solid(*me.pos);
+        if near > 0.0 {
+            worst = worst.max(near);
+            off = sea.chart.away_from_solid(sea.baked, *me.pos);
+        }
+        if worst == 0.0 {
+            return false;
+        }
+        let push = (clear::OFF * worst).min(clear::MOST_OFF.max(speed) * l) * dt;
+        if let (true, Some((_, up))) = (rests && near <= 0.0, self.seat) {
+            if worst < clear::UNEASY_M {
+                // Along the ground, not off it
+                off = add_scaled(off, up, -dot(off, up));
+            } else {
+                // No place to lie: it soon goes elsewhere
+                self.stay_s = self.stay_s.min(clear::UNEASY_S);
+            }
+        }
+        let to = add_scaled(*me.pos, normalize(off), push);
+        // Never the middle nearer to things for the sake of the ends
+        if solid(to) > solid(*me.pos).min(clear::MIDDLE_M) {
+            *me.pos = to;
+        }
+        let across = add_scaled(twist, *me.nose, -dot(twist, *me.nose));
+        let size = dist(across, [0.0; 3]);
+        if size > 0.0 {
+            let by = (clear::TURNS * size / l).min(quick * clear::MOST_TURN) * dt;
+            *me.nose = slanted_nose(add_scaled(*me.nose, across, by / size), *me.nose);
+        }
+        true
     }
 
     /// How far it leans to turn its belly to the rock near by (rad).
@@ -907,7 +1022,10 @@ impl Motion {
                 room = rest::SNAP_ROOM_M;
             }
             let to = add_scaled(*me.pos, dir, self.dice.within(hover::REACH) * me.length_m);
-            if sea.chart.clear(sea.baked, *me.pos, to, room) {
+            let mouth = add_scaled(to, dir, clear::AHEAD * me.length_m);
+            if sea.chart.clear(sea.baked, *me.pos, to, room)
+                && sea.chart.solid_at(sea.baked, mouth) > clear::GAP_M
+            {
                 self.way = vec![to];
                 self.act = Act::Snap;
                 return;
@@ -1018,22 +1136,22 @@ impl Motion {
         } else {
             swim::SLACK
         };
-        let was = *me.pos;
         self.move_by(me, sea, slack * me.habit.room_m(l), dt);
 
-        // One that gets nowhere looks for another way
+        // One that gets nowhere, or is pushed back every time, looks for another way
         if me.habit.shelter != Shelter::Hole && !self.way.is_empty() {
-            let got_on = dist(was, *me.pos) > swim::STUCK * l * dt;
+            let got_on = dist(self.came_to, *me.pos) > swim::STUCK * l * dt;
             self.stuck_s = if got_on { 0.0 } else { self.stuck_s + dt };
             if self.stuck_s > swim::STUCK_S {
                 self.stuck_s = 0.0;
                 self.way.clear();
                 self.stay_s = 0.0;
-                if self.act == Act::Pick {
+                if matches!(self.act, Act::Pick | Act::Snap) {
                     self.act = Act::Hover;
                 }
             }
         }
+        self.came_to = *me.pos;
 
         let speed = dist(self.vel, [0.0; 3]);
         let into = into_current(sea.flow, *me.pos, *me.nose, me.habit.snout_up);
@@ -1096,6 +1214,7 @@ impl Motion {
                     .chart
                     .room_at(sea.baked, add_scaled(at, n, pick::SNOUT * me.length_m))
                     < pick::SNOUT_ROOM * me.length_m
+                || !fits(me, sea, stand, n.map(|x| -x))
             {
                 continue;
             }
@@ -1179,6 +1298,12 @@ impl Motion {
             }
         }
         let to = add_scaled(self.place, self.into, pick::DIP * dip * me.length_m);
+        // The mouth on the rock as it is drawn, not in it
+        let snout = me.shape.ends().iter().map(|e| e.at[2]).fold(0.0, f32::max);
+        let mouth = add_scaled(to, *me.nose, snout * me.length_m);
+        let field = &sea.baked.field;
+        let deep = -visual_rock_sdf(field, mouth, &VisualRockOptions::default());
+        let to = add_scaled(to, self.into, -deep.max(0.0));
         let was = *me.pos;
         let ease = closing(pick::PACE, dt);
         *me.pos = std::array::from_fn(|k| was[k] + (to[k] - was[k]) * ease);
@@ -1495,6 +1620,31 @@ fn slanted(v: V3, to: V3) -> V3 {
     let level = if far(v) > LEVEL { v } else { to };
     let k = (1.0 - slant * slant).sqrt() / far(level).max(1e-3);
     normalize([k * level[0], slant, k * level[2]])
+}
+
+/// Whether it can pick from `stand` with its fins and tail clear of everything solid.
+fn fits(me: &Swimmer, sea: &Sea, stand: V3, nose: V3) -> bool {
+    let body = Drive {
+        pos: stand,
+        nose,
+        length_m: me.length_m,
+        ..Default::default()
+    };
+    let behind = me.shape.ends().iter().filter(|e| e.at[2] <= clear::SNOUT);
+    behind.into_iter().all(|e| {
+        let p = place(&body, e.with(pose::PICKING));
+        sea.chart.solid_at(sea.baked, p) > 0.0
+    })
+}
+
+/// `v` as a heading, unless that points nearly straight up or down: then `was`.
+fn slanted_nose(v: V3, was: V3) -> V3 {
+    let v = normalize(v);
+    if v[1].abs() > STEEPEST.max(was[1].abs()) {
+        was
+    } else {
+        v
+    }
 }
 
 /// Like [`turn`], but round sideways and never over its head.

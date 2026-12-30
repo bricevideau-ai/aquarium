@@ -25,6 +25,16 @@ const LOOK_M: f32 = 0.003;
 pub(crate) const STEPS: i32 = 27;
 const STILL: i32 = 13;
 
+/// Which way `room` grows fastest at `q`.
+fn uphill(q: V3, room: impl Fn(V3) -> f32) -> V3 {
+    normalize(std::array::from_fn(|k| {
+        let (mut a, mut b) = (q, q);
+        a[k] += LOOK_M;
+        b[k] -= LOOK_M;
+        room(a) - room(b)
+    }))
+}
+
 /// How a way through open water is chosen.
 mod way {
     /// Where it starts and ends in a tight place, it asks for this share of the room there.
@@ -117,12 +127,20 @@ impl Chart {
 
     /// Away from the nearest solid thing.
     pub(crate) fn away(&self, baked: &BakedAquascape, q: V3) -> V3 {
-        normalize(std::array::from_fn(|k| {
-            let (mut a, mut b) = (q, q);
-            a[k] += LOOK_M;
-            b[k] -= LOOK_M;
-            self.room_at(baked, a) - self.room_at(baked, b)
-        }))
+        uphill(q, |p| self.room_at(baked, p))
+    }
+
+    /// Distance (m) to rock, sand and glass; corals give way.
+    pub(crate) fn solid_at(&self, baked: &BakedAquascape, q: V3) -> f32 {
+        let field = &baked.field;
+        let tank = &field.tank;
+        let walls = (q[0].min(tank.length_x - q[0])).min(q[2].min(tank.depth_z - q[2]));
+        let sand = q[1] - field.sand_height(q[0], q[2]);
+        field.eval_rock_sdf(q).min(sand).min(walls)
+    }
+
+    pub(crate) fn away_from_solid(&self, baked: &BakedAquascape, q: V3) -> V3 {
+        uphill(q, |p| self.solid_at(baked, p))
     }
 
     /// The ground at most `down` (m) below `q` that a fish can rest on, and the way up from it. `None` if

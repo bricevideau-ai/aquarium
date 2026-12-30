@@ -1297,6 +1297,7 @@ impl FishState {
                 length_m: f.length_m,
                 belly_m: f.species.belly_m(f.length_m),
                 itch: f.itch,
+                shape: f.species.traits().shape,
                 habit: &f.species.traits().habit,
                 home: &f.home,
                 pos: &mut f.pos,
