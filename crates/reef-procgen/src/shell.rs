@@ -607,6 +607,152 @@ pub fn collonista() -> ShellSpecies {
     }
 }
 
+/// *Lithopoma tectum*, the "Astraea" of the shops: a tall cone of flat whorls crossed by about 23 slanting folds,
+/// which stand out as blunt knobs around the edge; a flat, scaly base. Whitish to tan under what grows on it.
+pub fn astraea() -> ShellSpecies {
+    /// Folds on a whorl (Wikipedia, *Lithopoma tectum*).
+    const FOLDS: f32 = 23.0;
+    let knobs = |u: f32, width: f32, height: f32| SpiralCord {
+        u,
+        width,
+        height,
+        beads_per_turn: FOLDS,
+        bead_contrast: 0.95,
+    };
+    let scaly = |u: f32| SpiralCord {
+        u,
+        width: 0.10,
+        height: 0.06,
+        beads_per_turn: 2.0 * FOLDS,
+        bead_contrast: 0.6,
+    };
+    let top = trochus();
+    let mut cords = vec![
+        knobs(0.30, 0.20, 0.08),
+        knobs(1.00, 0.30, 0.10),
+        knobs(2.15, 0.50, 0.34),
+    ];
+    cords.extend([3.3, 3.7, 4.1, 4.5, 4.9, 5.3].map(scaly));
+    ShellSpecies {
+        name: "Astraea",
+        form: ShellParams {
+            turns: 6.5,
+            gain_per_turn: 1.42,
+            spire_half_angle_deg: 32.0,
+            cords,
+            axial_ribs_per_turn: FOLDS,
+            axial_rib_height: 0.55,
+            axial_rib_sharpness: 1.2,
+            // Highest at the edge
+            axial_rib_u: [0.2, 3.6],
+            lip_flare: 0.02,
+            wall_thickness: 0.13,
+            size_m: 0.024,
+            profile_samples: 112,
+            growth_samples: 480,
+            // The base is less hollow than in Trochus, without a navel
+            profile: vec![
+                [-0.53, 0.85],
+                [0.00, 0.06],
+                [0.56, -0.80],
+                [0.60, -1.02],
+                [-0.5, -1.22],
+                [-1.5, -1.36],
+                [-2.6, -1.40],
+                [-3.05, -0.85],
+                [-3.05, 0.4],
+                [-2.2, 0.84],
+                [-1.2, 0.84],
+            ],
+            ..top.form
+        },
+        pigment: PigmentParams {
+            pacemaker_rate: 0.0012,
+            substeps: 40,
+            ..top.pigment
+        },
+        palette: ShellPalette {
+            ground: [0.80, 0.76, 0.66],
+            ground_alt: [0.66, 0.60, 0.46],
+            pigment: [0.52, 0.42, 0.30],
+            pigment_alt: [0.44, 0.36, 0.32],
+            spiral_line_strength: 0.10,
+            pattern_u: [0.0, 3.2],
+            mottle: 0.35,
+        },
+    }
+}
+
+/// *Turbo fluctuosus*: a heavy turban of few, swiftly growing round whorls with a low spire, wound with beaded
+/// ridges, those of the shoulder and the middle grown into knobs. Brown to olive, the ridges chequered with
+/// cream; pearl inside.
+pub fn turbo() -> ShellSpecies {
+    let ridge = |u: f32| SpiralCord {
+        u,
+        width: 0.17,
+        height: 0.045,
+        beads_per_turn: 38.0,
+        bead_contrast: 0.7,
+    };
+    let knobs = |u: f32, height: f32| SpiralCord {
+        u,
+        width: 0.34,
+        height,
+        beads_per_turn: 13.0,
+        bead_contrast: 0.9,
+    };
+    let mut cords = vec![knobs(1.35, 0.24), knobs(3.1, 0.13)];
+    cords.extend([0.4, 0.85, 1.85, 2.25, 2.65, 3.6, 4.0, 4.4, 4.8, 5.2].map(ridge));
+    let small = collonista();
+    ShellSpecies {
+        name: "Turbo",
+        form: ShellParams {
+            turns: 4.8,
+            gain_per_turn: 1.95,
+            spire_half_angle_deg: 36.0,
+            // Upper suture, sloping shoulder, round outer wall and base, columella, inner wall (hidden)
+            profile: vec![
+                [-0.56, 0.86],
+                [0.02, 0.66],
+                [0.52, 0.12],
+                [0.68, -0.62],
+                [0.42, -1.36],
+                [-0.25, -1.86],
+                [-1.05, -1.98],
+                [-1.60, -1.50],
+                [-1.75, -0.45],
+                [-1.50, 0.45],
+                [-0.95, 0.86],
+            ],
+            cords,
+            lip_obliquity: 0.40,
+            lip_flare: 0.04,
+            wall_thickness: 0.12,
+            size_m: 0.034,
+            profile_samples: 112,
+            growth_samples: 460,
+            ..small.form
+        },
+        pigment: PigmentParams {
+            diffusion: 0.35,
+            pacemaker_rate: 0.006,
+            substeps: 22,
+            trail: 0.6,
+            ..small.pigment
+        },
+        palette: ShellPalette {
+            // Brown to olive patches netted with dark brown leave cream spots
+            ground: [0.70, 0.62, 0.43],
+            ground_alt: [0.36, 0.28, 0.13],
+            pigment: [0.19, 0.12, 0.07],
+            pigment_alt: [0.15, 0.14, 0.09],
+            spiral_line_strength: 0.40,
+            pattern_u: [0.0, 6.0],
+            mottle: 1.0,
+        },
+    }
+}
+
 /// *Stomatella*: a thin glossy ear of about three whorls, the last of which is nearly the whole
 /// shell. Its surface comes from [`ear_shell`]; the form here only lays out the pigment atlas,
 /// whose columns run around the shell.

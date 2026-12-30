@@ -425,22 +425,22 @@ pub enum SnailSpecies {
 }
 
 /// Where snails of a species can go, and the smell they follow: the mask and the scent of a state
-/// `$eco`, borrowed apart from its other fields.
+/// `$eco`, borrowed apart from its other fields; with `mut` to change them.
 macro_rules! trail {
-    ($eco:ident, $species:expr) => {
+    ($eco:ident, $species:expr $(, $mut:tt)?) => {
         match $species {
             SnailSpecies::Trochus
             | SnailSpecies::Columbella
             | SnailSpecies::Astraea
-            | SnailSpecies::Turbo => (&mut $eco.trochus_walkable, &mut $eco.trochus_scent),
-            SnailSpecies::Cerith => (&mut $eco.cerith_walkable, &mut $eco.cerith_scent),
+            | SnailSpecies::Turbo => (&$($mut)? $eco.trochus_walkable, &$($mut)? $eco.trochus_scent),
+            SnailSpecies::Cerith => (&$($mut)? $eco.cerith_walkable, &$($mut)? $eco.cerith_scent),
             SnailSpecies::Stomatella | SnailSpecies::Collonista => {
-                (&mut $eco.trochus_walkable, &mut $eco.stomatella_scent)
+                (&$($mut)? $eco.trochus_walkable, &$($mut)? $eco.stomatella_scent)
             }
-            SnailSpecies::Nassarius => (&mut $eco.cerith_walkable, &mut $eco.nassarius_scent),
-            SnailSpecies::HermitCrab => (&mut $eco.hermit_walkable, &mut $eco.hermit_scent),
-            SnailSpecies::EmeraldCrab => (&mut $eco.hermit_walkable, &mut $eco.emerald_scent),
-            SnailSpecies::BrittleStar => (&mut $eco.hermit_walkable, &mut $eco.star_scent),
+            SnailSpecies::Nassarius => (&$($mut)? $eco.cerith_walkable, &$($mut)? $eco.nassarius_scent),
+            SnailSpecies::HermitCrab => (&$($mut)? $eco.hermit_walkable, &$($mut)? $eco.hermit_scent),
+            SnailSpecies::EmeraldCrab => (&$($mut)? $eco.hermit_walkable, &$($mut)? $eco.emerald_scent),
+            SnailSpecies::BrittleStar => (&$($mut)? $eco.hermit_walkable, &$($mut)? $eco.star_scent),
         }
     };
 }
@@ -1210,6 +1210,12 @@ impl EcologyState {
 
     /// Smooth real-time visual crawl along `SurfacePatchGraph` edges (called every frame at 60 FPS
     /// so snails glide visibly across the bulbous coral rocks, back glass, and coral pebbles).
+    /// Whether `s` sits in its den, as animals of the night do by day.
+    pub fn is_hidden(&self, s: &SnailAgent) -> bool {
+        let den = || trail!(self, s.species).1.get(s.patch_idx).copied();
+        s.species.nocturnal() && self.daylight && den().is_some_and(|scent| scent >= 1.0)
+    }
+
     pub fn advance_snails_visual(
         &mut self,
         baked: &BakedAquascape,
@@ -1234,7 +1240,6 @@ impl EcologyState {
                 continue;
             }
             let (walk_mask, scent) = trail!(self, snail.species);
-            let (walk_mask, scent) = (&*walk_mask, &*scent);
             if snail.species == SnailSpecies::Nassarius {
                 let up = snail.stays_up(scent[snail.patch_idx], self.daylight);
                 let change = if up { dt / RISING_S } else { -dt / BURYING_S };
@@ -2036,7 +2041,6 @@ impl EcologyState {
                     let climbed = self.climbed(glass_policy);
                     let next_p = {
                         let (walk_mask, scent) = trail!(self, species);
-                        let (walk_mask, scent) = (&*walk_mask, &*scent);
                         pick_next_snail_patch(
                             snail_id,
                             species,
@@ -2183,7 +2187,7 @@ impl EcologyState {
                     self.refresh_cover_sums(tp);
                     // Dim local scent immediately so the snail advances along the algae margin;
                     // it stays with the nori
-                    let (_, scent) = trail!(self, species);
+                    let (_, scent) = trail!(self, species, mut);
                     if !at_nori && species != SnailSpecies::Nassarius {
                         scent[tp] *= smell::GRAZED;
                     }

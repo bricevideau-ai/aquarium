@@ -88,6 +88,25 @@ pub struct Anatomy {
     pub operculum: V3,
 }
 
+impl Anatomy {
+    /// The same animal, `k` times as large.
+    pub fn grown(self, k: f32) -> Self {
+        Self {
+            foot: scale3(self.foot, k),
+            head: scale3(self.head, k),
+            head_radius: k * self.head_radius,
+            snout: scale3(self.snout, k),
+            mouth_disc: k * self.mouth_disc,
+            tentacle_length: k * self.tentacle_length,
+            tentacle_radius: k * self.tentacle_radius,
+            eye_stalk: k * self.eye_stalk,
+            siphon: self.siphon.map(|v| k * v),
+            operculum_radius: k * self.operculum_radius,
+            ..self
+        }
+    }
+}
+
 /// Where the shell sits: the middle of its mouth, how wide that is, and the front end of its
 /// canal, from which the siphon comes.
 #[derive(Clone, Copy, Debug)]

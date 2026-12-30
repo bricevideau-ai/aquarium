@@ -245,3 +245,71 @@ pub(crate) fn plant_leg(body: &Bone, joints: [V3; 4], foot: V3, up: V3, len: f32
         }
     })
 }
+
+/// How quickly a drawn animal follows what it is told (1/s), by eye: its speed, and the slope of the ground.
+const FOLLOWS_VELOCITY: f32 = 10.0;
+const FOLLOWS_UP: f32 = 5.0;
+/// It starts anew after a jump of so many body lengths.
+const JUMPS: f32 = 0.8;
+
+/// Where an animal that keeps to the ground is told to be.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    /// Point on the ground under it, the normal there and where it heads.
+    pub pos: V3,
+    pub normal: V3,
+    pub heading: V3,
+    pub length_m: f32,
+}
+
+/// How an animal gets about: its own clock, what is up for it, and how fast it goes (m/s).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Gone {
+    known: bool,
+    pub time: f32,
+    pub up: V3,
+    pub velocity: V3,
+    last: V3,
+}
+
+impl Gone {
+    /// `seed` keeps animals from moving in step.
+    pub fn new(seed: u32) -> Self {
+        Self {
+            known: false,
+            time: crate::rigid::own_time(seed),
+            up: [0.0, 1.0, 0.0],
+            velocity: [0.0; 3],
+            last: [0.0; 3],
+        }
+    }
+
+    /// Follow to `to` in `dt` seconds. Returns whether it starts anew there.
+    pub fn follow(&mut self, to: &Place, dt: f32) -> bool {
+        let fresh = !self.known || length(sub(to.pos, self.last)) > JUMPS * to.length_m;
+        self.known = true;
+        self.time += dt;
+        if fresh {
+            self.up = to.normal;
+            self.velocity = [0.0; 3];
+        } else if dt > 0.0 {
+            let v = scale3(sub(to.pos, self.last), 1.0 / dt);
+            self.velocity = lerp3(self.velocity, v, eased(FOLLOWS_VELOCITY, dt));
+            self.up = normalize(lerp3(self.up, to.normal, eased(FOLLOWS_UP, dt)));
+        }
+        self.last = to.pos;
+        fresh
+    }
+
+    /// Frame on the ground, turned to `heading`: columns right, up, ahead.
+    pub fn stand(&self, heading: V3) -> M3 {
+        let up = self.up;
+        let ahead = normalize(sub(heading, scale3(up, dot(heading, up))));
+        transpose([cross(up, ahead), up, ahead])
+    }
+}
+
+/// Share of the way that something gone after at `rate` (1/s) comes in `dt` seconds.
+pub(crate) fn eased(rate: f32, dt: f32) -> f32 {
+    1.0 - (-rate * dt).exp()
+}
