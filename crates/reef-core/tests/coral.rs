@@ -244,6 +244,8 @@ fn corals_are_saved_shade_the_rock_and_are_taken_out() {
     let on = w.corals.blocked.iter().filter(|b| **b).count();
     assert!(on > 0, "nothing stands on the rock");
     assert!(w.corals.patch_light.iter().any(|l| *l < 0.6));
+    let foot = w.corals.patch_light.iter().filter(|l| **l == 0.0).count();
+    assert!(foot > 0, "light under the foot of a coral");
     w.step_days(1.0);
     let mut back = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
     assert_eq!(back.corals.colonies.len(), 2);

@@ -872,7 +872,7 @@ const FRAGMENTS: usize = 8;
 /// How far apart, at the least, the polyps of a garden are sprinkled (m).
 const SPRINKLED_M: f32 = 0.013;
 /// Heads of all species.
-pub const MAX_HEADS: usize = 600;
+pub const MAX_HEADS: usize = 2000;
 /// Shade, room and new heads are worked out this often (s).
 const REFRESH_S: f32 = SECONDS_PER_DAY;
 
@@ -1313,7 +1313,7 @@ pub struct MatCoralState {
     /// Changes whenever shade and room were worked out again.
     pub revision: u32,
     since_refresh_s: f32,
-    /// Share of the light left for each surface patch, and whether a stalk stands on it
+    /// Share of the light left for each surface patch (none below a foot), and whether a stalk stands on it
     /// (empty = none).
     pub patch_light: Vec<f32>,
     pub blocked: Vec<bool>,
@@ -2257,7 +2257,13 @@ impl MatCoralState {
                         depth += GROUND_DEPTH * (1.0 - (aside / r).powi(4)).max(0.0);
                     }
                 }
-                ((-depth.min(MOST_GROUND_DEPTH)).exp(), hit)
+                // Nothing grows under a foot, nor can a snail get there
+                let light = if hit {
+                    0.0
+                } else {
+                    (-depth.min(MOST_GROUND_DEPTH)).exp()
+                };
+                (light, hit)
             })
             .unzip();
     }

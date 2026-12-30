@@ -64,10 +64,11 @@ It takes no lime: the tiny needles in its flesh are left out.
 
 ## Shared assumptions
 
+- The ground under a foot, of stony corals too, gets no light: the coral covers it, and no snail can get there. Before (December 2026), hair algae grew on those spots alone, up to 18 g/m², in a tank with corals on a quarter of the rock.
 - The current each of them likes has [its own page](current-and-corals.md).
 - Nutrient uptake (half-saturation 4, 3 and 0.8 µmol/L for ammonium, nitrate and phosphate) is copied from the stony corals, where it is assumed as well.
 - Dissolved organic carbon is half saturated at 0.1 mmol/L.
-- At most 600 heads for all mat corals together. *Zoanthus* reaches this limit after about 160 days, for a technical and not a biological reason.
+- At most 2000 heads for all mat corals together, for a technical and not a biological reason. Beyond it no head divides, so full-grown ones stop growing and take up little nitrogen. It was 600 until December 2026, which *Zoanthus* alone reached after about 160 days.
 
 ## Open doubts
 

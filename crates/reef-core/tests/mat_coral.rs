@@ -160,6 +160,9 @@ fn a_fragment_becomes_a_mat() {
     let on = w.mat_corals.blocked.iter().filter(|b| **b).count();
     assert!(on >= t.heads, "{on} patches under {} stalks", t.heads);
     assert!(w.mat_corals.patch_light.iter().any(|l| *l < 0.3));
+    // No light, so no algae, on the ground under a foot
+    let m = &w.mat_corals;
+    assert!((m.blocked.iter().zip(&m.patch_light)).all(|(b, l)| !b || *l == 0.0));
 }
 
 #[test]
