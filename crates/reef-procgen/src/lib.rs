@@ -6,6 +6,7 @@ pub mod arrange;
 pub mod brain;
 pub mod config;
 pub mod cucumber;
+pub mod diadema;
 #[allow(clippy::needless_range_loop)]
 pub mod grain_pack;
 pub mod leather;

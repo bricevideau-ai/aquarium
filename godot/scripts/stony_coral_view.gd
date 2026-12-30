@@ -100,6 +100,12 @@ const LOOKS: Array = [
 	LargePolypLook.WALL_HAMMER,
 	BrainLook.LOOK,
 ]
+# Polyps draw in for the spines of an urchin, and come out again more slowly (s, assumed)
+const IN_S := 1.5
+const OUT_S := 60.0
+const LOOK_EVERY_S := 0.1
+var _calm := PackedFloat32Array()
+var _calm_wait := 0.0
 var _light_now := 1.0
 # Large polyps of the corals on tubes: their nodes, species and how far they are out by day
 var _large: Array = []
@@ -218,6 +224,30 @@ func move(delta: float) -> void:
 	_sway_clock += delta
 	for mat in _large_mats:
 		mat.set_shader_parameter("sway_clock", _sway_clock)
+	_draw_in(delta)
+
+## Draw in the polyps that an urchin comes too close to.
+func _draw_in(delta: float) -> void:
+	_calm_wait += delta
+	if _large.is_empty() or _calm_wait < LOOK_EVERY_S:
+		return
+	var goals := _controller.large_polyp_calm()
+	if goals.size() != _large.size():
+		# The corals have changed and are not drawn again yet
+		return
+	if _calm.size() != goals.size():
+		_calm = goals.duplicate()
+		_calm_wait = 0.0
+		light(_light_now)
+		return
+	for k in goals.size():
+		var was := _calm[k]
+		if absf(goals[k] - was) < 0.002:
+			continue
+		_calm[k] = lerpf(was, goals[k], 1.0 - exp(-_calm_wait / (IN_S if goals[k] < was else OUT_S)))
+		var head: Array = _large[k]
+		LargePolypLook.open(head[0], head[1], head[2], _light_now, _calm[k])
+	_calm_wait = 0.0
 
 ## Polyps open wide at night and draw in by day.
 func light(lm: float) -> void:
@@ -228,8 +258,9 @@ func light(lm: float) -> void:
 			"extended", lerpf(1.0, 0.40, ReefLight.day(lm)))
 	for mat in _large_mats:
 		mat.set_shader_parameter("light_intensity", lm)
-	for head: Array in _large:
-		LargePolypLook.open(head[0], head[1], head[2], lm)
+	for k in _large.size():
+		var head: Array = _large[k]
+		LargePolypLook.open(head[0], head[1], head[2], lm, _calm[k] if k < _calm.size() else 1.0)
 	for dome: Array in _domes:
 		for node: GeometryInstance3D in dome[0]:
 			node.set_instance_shader_parameter("ease", dome[2].open(dome[1], lm))

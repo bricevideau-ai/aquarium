@@ -7,9 +7,13 @@ var _urchin_mat: ShaderMaterial
 # Black sea cucumbers: one mesh each, bent along its path by its own material, and their pellets
 var _cucumbers: Array[MeshInstance3D] = []
 var _pellets := MultiMeshInstance3D.new()
-# Lysmata shrimps, their shed shells and their dead: one mesh each, moved by its own bones.
+# Long-spined urchins: one mesh each, with its own spines
+var _diademas: Array[MeshInstance3D] = []
+var _diadema_mesh: Mesh
+# Shrimps, their shed shells and their dead: one mesh each, moved by its own bones.
 var _shrimps: Array[MeshInstance3D] = []
-var _shrimp_mesh: Mesh
+## By species, made when first needed
+var _shrimp_meshes: Dictionary = {}
 var _shrimp_shaders: Array[Shader] = []
 ## Emerald crabs with their empty shells, and brittle stars
 var _crabs: Array[MeshInstance3D] = []
@@ -49,7 +53,7 @@ func _init(controller: ReefController, most_cucumbers: int) -> void:
 		add_child(body)
 		_cucumbers.append(body)
 
-	_shrimp_mesh = ReefController.build_shrimp_mesh()
+	_diadema_mesh = ReefController.build_diadema_mesh()
 	_shrimp_shaders = [load("res://shaders/shrimp.gdshader"), load("res://shaders/shrimp_shed.gdshader")]
 	_crab_mesh = ReefController.build_crab_mesh()
 	_crab_shaders = [load("res://shaders/crab.gdshader"), load("res://shaders/crab_shed.gdshader")]
@@ -60,8 +64,25 @@ func build() -> void:
 	_urchins.multimesh = _controller.build_urchin_multimesh()
 	_pellets.multimesh = _controller.build_pellet_multimesh()
 
-func place_urchins() -> void:
+## Move the urchins on by `delta` seconds.
+func place_urchins(delta: float, light_now: float) -> void:
 	_controller.update_urchin_multimesh(_urchins.multimesh)
+	var poses: Array = _controller.diadema_poses(delta)
+	_enough(_diademas, poses.size(), "LongSpinedUrchin", _diadema_mesh)
+	for i in poses.size():
+		dress_diadema(_diademas[i], poses[i], light_now)
+
+## Set a long-spined urchin down as `pose` tells.
+static func dress_diadema(body: MeshInstance3D, pose: Dictionary, light_now: float) -> void:
+	var mat := body.material_override as ShaderMaterial
+	mat.shader = load("res://shaders/diadema.gdshader")
+	body.transform = pose["transform"]
+	# In test diameters: its spines reach far beyond the mesh
+	body.custom_aabb = AABB(Vector3.ONE * -5.0, Vector3.ONE * 10.0)
+	for key: String in pose:
+		if key != "transform":
+			mat.set_shader_parameter(key, pose[key])
+	mat.set_shader_parameter("light_intensity", light_now)
 
 ## Lay the sea cucumbers and their pellets where they are now.
 func place_cucumbers() -> void:
@@ -81,10 +102,14 @@ func place_cucumbers() -> void:
 ## Move the shrimps on by `delta` seconds and lay out what they left behind.
 func place_shrimps(delta: float, light_now: float) -> void:
 	var poses: Array = _controller.shrimp_poses(delta)
-	_enough(_shrimps, poses.size(), "Shrimp", _shrimp_mesh)
+	_enough(_shrimps, poses.size(), "Shrimp", null)
 	for i in poses.size():
 		var body := _shrimps[i]
 		var pose: Dictionary = poses[i]
+		var kind: int = pose["species"]
+		if not _shrimp_meshes.has(kind):
+			_shrimp_meshes[kind] = ReefController.build_shrimp_mesh(kind)
+		body.mesh = _shrimp_meshes[kind]
 		var shed: bool = pose["state"] == 1
 		var mat := body.material_override as ShaderMaterial
 		mat.shader = _shrimp_shaders[1 if shed else 0]

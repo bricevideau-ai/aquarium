@@ -188,10 +188,11 @@ static func nodes(species: int, kind: Dictionary, mat: Material, at: Transform3D
 	return out
 
 ## Open or draw in a polyp for the light `lm`; `expansion` is how well it feels. Caulastrea and Lobophyllia are plump by
-## day and put their tentacles out after dark; the others draw theirs in to about half at night.
-static func open(of: Array[MeshInstance3D], kind: Dictionary, expansion: float, lm: float) -> void:
+## day and put their tentacles out after dark; the others draw theirs in to about half at night. `calm` is 0 for one that
+## an urchin has made draw in.
+static func open(of: Array[MeshInstance3D], kind: Dictionary, expansion: float, lm: float, calm := 1.0) -> void:
 	var day := ReefLight.day(lm)
 	var out_by := 1.0 - day if kind["large"] != 1 else lerpf(0.5, 1.0, day)
 	for node in of:
-		node.set_instance_shader_parameter("ease", out_by)
+		node.set_instance_shader_parameter("ease", out_by * calm)
 		node.set_instance_shader_parameter("plump", expansion)

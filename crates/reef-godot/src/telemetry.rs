@@ -4,7 +4,9 @@ use godot::prelude::*;
 
 use reef_core::coral::StonySpecies;
 use reef_core::mat_coral::{Form, MatSpecies};
-use reef_core::{FishSpecies, ReefWorld, SettledSpecies, ShrimpSpecies, SnailSpecies};
+use reef_core::{
+    FishSpecies, ReefWorld, SettledSpecies, ShrimpSpecies, SnailSpecies, UrchinSpecies,
+};
 pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     let t = &wt.thermal;
     let c = &wt.chem;
@@ -21,18 +23,19 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     } else {
         String::new()
     };
-    let u = &wt.urchins;
-    let urchins = if u.alive > 0 {
-        format!(
-            "\nCollector urchins: {}, largest {:.0} mm, condition {:.0}% | {:.2} g Sargassum eaten",
-            u.alive,
-            u.diameter_mm,
-            u.condition * 100.0,
-            u.browsed_g,
-        )
-    } else {
-        String::new()
-    };
+    let urchins: String = (wt.urchins.iter().zip(UrchinSpecies::ALL))
+        .filter(|(u, _)| u.alive > 0)
+        .map(|(u, species)| {
+            format!(
+                "\n{}s: {}, largest {:.0} mm, condition {:.0}% | {:.2} g Sargassum eaten by all",
+                species.traits().name,
+                u.alive,
+                u.diameter_mm,
+                u.condition * 100.0,
+                u.browsed_g,
+            )
+        })
+        .collect();
     let mut corals = String::new();
     for (species, q) in StonySpecies::ALL.iter().zip(&wt.corals) {
         if q.alive == 0 {

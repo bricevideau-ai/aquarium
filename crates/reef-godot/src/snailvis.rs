@@ -16,7 +16,7 @@ use crate::paint::{own_number, unit_8};
 use crate::{procvis, ReefController};
 #[godot_api(secondary)]
 impl ReefController {
-    /// Put this much nori (`g/day`) on the glass, for snails and tangs.
+    /// Put this much nori (`g/day`) on the glass, for snails, urchins and tangs.
     #[func]
     fn set_daily_nori_grams(&mut self, grams: f32) {
         self.sim.tweak(Tweak::DailyNoriGrams(grams));

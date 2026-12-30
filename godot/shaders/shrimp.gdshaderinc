@@ -1,4 +1,4 @@
-// Lysmata shrimps (reef_procgen::shrimp), moved by the bones of reef_procgen::shrimp_rig.
+// Shrimps (reef_procgen::shrimp), moved by the bones of reef_procgen::shrimp_rig.
 // UV2 = (part, place along the organ), COLOR = (bone, second bone, weight of the second); on the
 // body UV = (from eyes to tail, from back to belly, signed by side).
 // Shaders that define SHED draw the clear empty shell.
@@ -8,7 +8,7 @@ const int BONES = 106;
 // Quaternion and shift of every bone (world metres)
 uniform vec4 bones[212];
 uniform float body_length = 0.045;
-// 0 = L. amboinensis, 1 = L. debelius, 2 = L. wurdemanni
+// 0 = L. amboinensis, 1 = L. debelius, 2 = L. wurdemanni, 3 = Stenopus hispidus
 uniform int species = 0;
 uniform float eggs = 0.0;
 uniform float ripe = 0.0;
@@ -75,6 +75,61 @@ float peppermint(float s, float u, float side) {
 	return r;
 }
 
+// Coral banded shrimp.
+vec3 banded_coat(int part, vec2 uv, float along, vec3 lp) {
+	float s = uv.x;
+	float u = abs(uv.y);
+	vec3 white = vec3(0.86, 0.85, 0.83);
+	vec3 cream = mix(vec3(0.42, 0.34, 0.25), vec3(0.58, 0.51, 0.41), noise3(lp * 30.0));
+	// Dark wine red to orange-red, by individual and in blotches
+	vec3 red = mix(vec3(0.115, 0.004, 0.007), vec3(0.34, 0.022, 0.008), clamp(0.8 * seed + 0.5 * noise3(lp * 42.0) - 0.25, 0.0, 1.0));
+	vec3 violet = vec3(0.045, 0.030, 0.42);
+	float rag = 0.022 * (noise3(vec3(s * 50.0, uv.y * 9.0, seed * 50.0)) - 0.5);
+	if (part == 0) {
+		float x = s + rag;
+		vec3 c = mix(cream, white, smoothstep(0.34, 0.42, x) * 0.4);
+		// White behind the eyes, a red saddle over the front of the back, clear cream behind it
+		c = mix(white, c, smoothstep(0.02, 0.05, x));
+		float saddle = smoothstep(0.045, 0.060, x) * (1.0 - smoothstep(0.185, 0.205, x + 0.05 * u)) * (1.0 - smoothstep(0.60, 0.74, u));
+		c = mix(c, red, saddle);
+		c = mix(c, white, smoothstep(0.205, 0.215, x) * (1.0 - smoothstep(0.235, 0.255, x)) * (1.0 - smoothstep(0.5, 0.6, u)));
+		// A broad band around the middle of the tail and one before the fan, white between them
+		c = mix(c, red, smoothstep(0.455, 0.470, x) * (1.0 - smoothstep(0.615, 0.630, x)));
+		c = mix(c, white, smoothstep(0.615, 0.630, x) * (1.0 - smoothstep(0.715, 0.730, x)));
+		c = mix(c, red, smoothstep(0.715, 0.730, x));
+		// Violet where the legs join
+		return mix(c, violet, smoothstep(0.58, 0.74, u + 0.10 * smoothstep(0.15, 0.30, x)) * (1.0 - smoothstep(0.30, 0.36, x)) * smoothstep(0.08, 0.18, x));
+	}
+	if (part == 15) {
+		// The arms: a clear violet root, then red and white in turn; white tips of the fingers
+		float x = along + rag * 1.6;
+		float r = smoothstep(0.170, 0.185, x) * (1.0 - smoothstep(0.262, 0.277, x));
+		r = max(r, smoothstep(0.375, 0.390, x) * (1.0 - smoothstep(0.505, 0.520, x)));
+		r = max(r, smoothstep(0.640, 0.655, x) * (1.0 - smoothstep(0.735, 0.750, x)));
+		r = max(r, smoothstep(0.825, 0.840, x) * (1.0 - smoothstep(0.915, 0.935, x)));
+		vec3 root = mix(violet, vec3(0.34, 0.29, 0.40), smoothstep(0.02, 0.09, along));
+		return mix(mix(root, white, smoothstep(0.15, 0.18, x)), red, r);
+	}
+	if (part == 12 || part == 13) {
+		// Red fan with white ends
+		return mix(red, white, smoothstep(0.60, 0.66, along + rag * 3.0));
+	}
+	if (part == 1 || part == 5 || part == 4) {
+		return mix(white, cream, 0.2);
+	}
+	if (part == 3) {
+		return mix(red, white, 0.35);
+	}
+	if (part == 6 || part == 7) {
+		return vec3(0.88, 0.88, 0.87);
+	}
+	if (part == 11) {
+		return mix(cream, white, 0.4);
+	}
+	// Clear, bluish white legs, violet at the root
+	return mix(violet, vec3(0.56, 0.58, 0.68), smoothstep(0.02, 0.20, along));
+}
+
 vec3 coat(int part, vec2 uv, vec2 uv2, out float rough, out float sss) {
 	float along = uv2.y;
 	float s = uv.x;
@@ -88,6 +143,11 @@ vec3 coat(int part, vec2 uv, vec2 uv2, out float rough, out float sss) {
 		rough = 0.12;
 		sss = 0.0;
 		vec3 iris = species == 2 ? vec3(0.020, 0.022, 0.020) : vec3(0.026, 0.013, 0.010);
+		if (species == 3) {
+			// Reddish, with a pale ring around the dark middle
+			vec3 eye = mix(vec3(0.16, 0.035, 0.025), vec3(0.62, 0.40, 0.30), line(along - 0.62, 0.07));
+			return mix(eye, vec3(0.004), smoothstep(0.70, 0.76, along));
+		}
 		return mix(iris * 2.6, vec3(0.004), smoothstep(0.35, 0.8, along));
 	}
 	if (part == 14) {
@@ -95,8 +155,14 @@ vec3 coat(int part, vec2 uv, vec2 uv2, out float rough, out float sss) {
 		vec3 fresh = species == 2 ? vec3(0.13, 0.34, 0.05) : vec3(0.30, 0.42, 0.12);
 		if (species == 1) {
 			fresh = vec3(0.24, 0.20, 0.06);
+		} else if (species == 3) {
+			fresh = vec3(0.10, 0.34, 0.26);
 		}
 		return mix(fresh, vec3(0.42, 0.40, 0.33), smoothstep(0.6, 1.0, ripe));
+	}
+	if (species == 3) {
+		rough = 0.38;
+		return banded_coat(part, uv, along, lp);
 	}
 	if (species == 0) {
 		vec3 white = vec3(0.86, 0.84, 0.78);

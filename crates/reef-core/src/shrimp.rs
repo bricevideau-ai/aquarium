@@ -1,5 +1,6 @@
 //! Cleaner shrimps of the genus *Lysmata*: the scarlet cleaner (*L. amboinensis*), the fire shrimp
-//! (*L. debelius*) and the peppermint shrimp (*L. wurdemanni*).
+//! (*L. debelius*) and the peppermint shrimp (*L. wurdemanni*); and the coral banded shrimp (*Stenopus
+//! hispidus*).
 //!
 //! They live on what falls their way: food drifting in the water, detritus, the dead, and now and
 //! then a *Stomatella*; *L. amboinensis* also picks parasites and slime off fishes. Food passes through the gut; a
@@ -15,6 +16,10 @@
 //! *L. amboinensis* and *L. debelius* live in pairs. In a larger group the others kill whichever
 //! has just molted, until two are left. *L. wurdemanni* lives in crowds.
 //!
+//! *S. hispidus* is male or female for life, and lives in pairs of one of each. It defends its place: two of one sex
+//! fight, and shrimps of other kinds that live near it are killed when they have just molted. It walks and hardly
+//! ever swims. That it cleans fishes in the wild is not modelled.
+//!
 //! In the viewer a cleaner swims over to a fish that holds still for it, clings to its side and picks
 //! about for a while (how long is assumed).
 //!
@@ -25,7 +30,8 @@
 //! groups, Wong & Michiels 2011 (Front. Zool. 8, 30); larvae 5-6 months, Fletcher et al. 1995;
 //! mating after the molt, Bauer & Holt 1998 (*L. wurdemanni*); oxygen use, Emmerson 1985 (*Palaemon
 //! pacificus*, with mass^0.832 and a Q10 of 3 near 30 C). That they eat *Stomatella* is known from
-//! aquarium keepers only. Constants marked "assumed" have no measurement of these species behind
+//! aquarium keepers only. *S. hispidus*: molts, incubation and larvae, Gregati et al. 2010; sizes and the half metre
+//! that it keeps to, see `docs/sources/shrimps.md`; what it kills is known from keepers. Constants marked "assumed" have no measurement of these species behind
 //! them.
 
 use std::cmp::Reverse;
@@ -41,7 +47,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chemistry::BulkChemState;
 use crate::ecology::{
-    leave_waste, EcologyState, SnailSpecies, DAYLIGHT, LONGEST_FRAME_S, VIEWER_STEP_S,
+    leave_waste, EcologyState, SnailAgent, SnailSpecies, DAYLIGHT, LONGEST_FRAME_S, VIEWER_STEP_S,
 };
 use crate::fish::{flesh_p, Fish, FishSpecies};
 use crate::fish_swim::Station;
@@ -102,10 +108,8 @@ const STARVED: f32 = 0.5;
 const APPETITE_RANGE: f32 = 0.1;
 const LEAST_APPETITE: f32 = 0.15;
 
-/// Days between molts and until eggs hatch at 28 C, for a 45 mm animal; twice as long 10 C cooler
+/// Temperature that the days between molts and until eggs hatch are given for; twice as long 10 C cooler
 /// (assumed). Small ones molt more often.
-const MOLT_DAYS: f32 = 15.0;
-const HATCH_DAYS: f32 = 13.0;
 const MOLT_AT_C: f32 = 28.0;
 const MOLT_Q10: f32 = 2.0;
 /// Shortest animal that this holds for, relative to 45 mm, and the condition needed to molt (assumed).
@@ -129,11 +133,14 @@ const SOFT_ACTIVITY: f32 = 0.1;
 /// (assumed).
 const LEAST_SHELL_OMEGA: f32 = 0.8;
 const SHELL_OMEGA_RANGE: f32 = 0.7;
-/// Chance that a crowd of a pair-living species kills one that has just molted (assumed).
+/// Chance that a crowd of a pair-living species kills one that has just molted, and that a fierce one kills a
+/// shrimp of another kind then (assumed).
 const KILLED_AT_MOLT: f32 = 0.5;
-/// Eggs of a 42.9 mm shrimp, how that grows with its length, and their share of the soft tissue.
-const EGGS: f32 = 1144.0;
-const EGGS_AT_M: f32 = 0.0429;
+/// A fierce shrimp reaches this far from its home (m): *S. hispidus* was not seen to go further. It leaves those
+/// alone that are longer than itself by this factor (assumed).
+const TERRITORY_M: f32 = 0.5;
+const TOO_LARGE: f32 = 1.3;
+/// How the number of eggs grows with length, and their share of the soft tissue.
 const EGGS_EXP: f32 = 3.6;
 const ROE: f64 = 0.08;
 /// Part of what it has to spare that goes into roe at once, and the least roe worth laying, relative to a
@@ -141,7 +148,7 @@ const ROE: f64 = 0.08;
 const TO_ROE: f64 = 0.5;
 const LEAST_ROE: f64 = 0.3;
 
-/// Times a day a hungry shrimp sets out to catch a *Stomatella*, and the part of it when it is well
+/// Times a day a hungry shrimp sets out to catch a snail, and the part of it when it is well
 /// fed (assumed).
 const HUNTS_PER_DAY: f32 = 0.25;
 const HUNTS_FED: f32 = 0.2;
@@ -274,6 +281,8 @@ pub enum ShrimpSpecies {
     Debelius,
     /// Peppermint shrimp, *L. wurdemanni*.
     Wurdemanni,
+    /// Coral banded shrimp, *Stenopus hispidus*.
+    Hispidus,
 }
 
 /// Everything that tells one species from another.
@@ -288,10 +297,45 @@ pub struct ShrimpTraits {
     pub pairs: bool,
     /// How active it is by day, relative to the night.
     pub by_day: f32,
+    /// Days between molts of a 45 mm animal, and until eggs hatch, at 28 C.
+    pub molt_days: f32,
+    pub hatch_days: f32,
+    /// Eggs of a female, and her length (m).
+    pub eggs: (f32, f32),
+    /// Male or female for life, rather than both at once.
+    pub sexes: bool,
+    /// Kills shrimps of other kinds near its home.
+    pub fierce: bool,
+    /// It takes to the water to get about.
+    pub swims: bool,
+    /// Which snails and hermit crabs it hunts.
+    pub prey: &'static [SnailSpecies],
 }
 
+/// What the three kinds of *Lysmata* have in common.
+const LYSMATA: ShrimpTraits = ShrimpTraits {
+    name: "",
+    stock_m: 0.0,
+    mature_m: 0.0,
+    max_m: 0.0,
+    pairs: false,
+    by_day: 0.1,
+    molt_days: 15.0,
+    hatch_days: 13.0,
+    eggs: (1144.0, 0.0429),
+    sexes: false,
+    fierce: false,
+    swims: true,
+    prey: &[SnailSpecies::Stomatella],
+};
+
 impl ShrimpSpecies {
-    pub const ALL: [Self; 3] = [Self::Amboinensis, Self::Debelius, Self::Wurdemanni];
+    pub const ALL: [Self; 4] = [
+        Self::Amboinensis,
+        Self::Debelius,
+        Self::Wurdemanni,
+        Self::Hispidus,
+    ];
 
     pub fn traits(self) -> &'static ShrimpTraits {
         match self {
@@ -303,6 +347,7 @@ impl ShrimpSpecies {
                 max_m: 0.060,
                 pairs: true,
                 by_day: 0.6,
+                ..LYSMATA
             },
             Self::Debelius => &ShrimpTraits {
                 name: "Fire shrimp",
@@ -310,15 +355,35 @@ impl ShrimpSpecies {
                 mature_m: 0.034,
                 max_m: 0.050,
                 pairs: true,
-                by_day: 0.1,
+                ..LYSMATA
             },
             Self::Wurdemanni => &ShrimpTraits {
                 name: "Peppermint shrimp",
                 stock_m: 0.034,
                 mature_m: 0.030,
                 max_m: 0.050,
-                pairs: false,
+                ..LYSMATA
+            },
+            Self::Hispidus => &ShrimpTraits {
+                name: "Coral banded shrimp",
+                stock_m: 0.040,
+                // Assumed: below the smallest females that carried eggs
+                mature_m: 0.032,
+                max_m: 0.062,
+                pairs: true,
                 by_day: 0.1,
+                // 25.5 and 22.8 days at 26 C, at about 40 mm
+                molt_days: 25.0,
+                hatch_days: 19.8,
+                eggs: (1025.0, 0.040),
+                sexes: true,
+                fierce: true,
+                swims: false,
+                prey: &[
+                    SnailSpecies::Stomatella,
+                    SnailSpecies::Collonista,
+                    SnailSpecies::HermitCrab,
+                ],
             },
         }
     }
@@ -469,6 +534,15 @@ impl Shrimp {
         self.species == ShrimpSpecies::Amboinensis && !self.shell_is_soft()
     }
 
+    /// Whether it can lay eggs once grown: every other one where there are two sexes.
+    pub fn female(&self) -> bool {
+        !self.species.traits().sexes || self.id.is_multiple_of(2)
+    }
+
+    fn hunts(&self, prey: SnailSpecies) -> bool {
+        self.species.traits().prey.contains(&prey)
+    }
+
     fn mature(&self) -> bool {
         self.length_m >= self.species.traits().mature_m
     }
@@ -574,7 +648,7 @@ pub struct ShrimpState {
     pub exported: Cnp,
     pub eaten: Cnp,
     pub returned: Cnp,
-    tally: [Tally; 3],
+    tally: [Tally; ShrimpSpecies::ALL.len()],
     next_id: u32,
     /// Derived from the geometry and the corals; empty until needed.
     #[serde(skip)]
@@ -582,6 +656,35 @@ pub struct ShrimpState {
     /// Ground that corals stand on, found with `walkable`.
     #[serde(skip)]
     corals: Vec<[f32; 3]>,
+}
+
+/// [`ShrimpState`] in saves of versions 17 to 36, with three species.
+#[derive(Deserialize)]
+pub(crate) struct ShrimpStateV36 {
+    shrimps: Vec<Shrimp>,
+    remains: Vec<Remains>,
+    imported: Cnp,
+    exported: Cnp,
+    eaten: Cnp,
+    returned: Cnp,
+    tally: [Tally; 3],
+    next_id: u32,
+}
+
+impl From<ShrimpStateV36> for ShrimpState {
+    fn from(v: ShrimpStateV36) -> Self {
+        Self {
+            shrimps: v.shrimps,
+            remains: v.remains,
+            imported: v.imported,
+            exported: v.exported,
+            eaten: v.eaten,
+            returned: v.returned,
+            tally: std::array::from_fn(|k| v.tally.get(k).copied().unwrap_or_default()),
+            next_id: v.next_id,
+            ..Self::default()
+        }
+    }
 }
 
 /// The parts of the tank a shrimp lives on and gives back to.
@@ -657,6 +760,15 @@ impl ShrimpState {
         }
         while self.count(species) < count {
             self.next_id += 1;
+            if species.traits().sexes {
+                // Of the sex that is missing for a pair
+                let kin = || self.shrimps.iter().filter(|s| s.species == species);
+                let females = kin().filter(|s| s.female()).count();
+                let want_female = 2 * females <= kin().count();
+                if self.next_id.is_multiple_of(2) != want_female {
+                    self.next_id += 1;
+                }
+            }
             let mut rng = hash_u32(seed as u32 ^ self.next_id.wrapping_mul(0x2c1b_3c6d));
             let Some(home) = self.find_home(species, baked, light, rng) else {
                 break;
@@ -897,7 +1009,7 @@ impl ShrimpState {
             let prey = ecology
                 .snails
                 .iter()
-                .filter(|n| n.species == SnailSpecies::Stomatella)
+                .filter(|n| n.alive && s.hunts(n.species))
                 .min_by(|a, b| dist(a.pos, here).total_cmp(&dist(b.pos, here)));
             if let Some(way) =
                 prey.and_then(|n| self.find_route(s.patch_idx, baked, |i| near(i, n.pos)))
@@ -1246,10 +1358,9 @@ impl ShrimpState {
     fn feed_here(&mut self, s: &mut Shrimp, tank: &mut Haunt, share: f32) {
         let here = s.pos;
         if s.hunting {
+            let within = |n: &SnailAgent| n.alive && s.hunts(n.species);
             let prey =
-                tank.ecology.snails.iter().position(|n| {
-                    n.species == SnailSpecies::Stomatella && dist(n.pos, here) < REACH_M
-                });
+                (tank.ecology.snails.iter()).position(|n| within(n) && dist(n.pos, here) < REACH_M);
             if let Some(k) = prey {
                 self.attack(s, k, tank);
             }
@@ -1322,7 +1433,7 @@ impl ShrimpState {
         water.take_up(out, 0.0);
 
         // Eggs ripen on what it has to spare
-        if s.mature() && s.soft.c > normal {
+        if s.female() && s.mature() && s.soft.c > normal {
             let room = (ROE * normal - s.roe.c).max(0.0);
             let roe = MAKEUP.tissue((TO_ROE * (s.soft.c - normal)).min(room));
             s.roe.add(roe);
@@ -1355,20 +1466,40 @@ impl ShrimpState {
             let kin =
                 |(j, o): &(usize, &Shrimp)| *j != k && o.species == species && !dead.contains(j);
             let company = shrimps.iter().enumerate().filter(kin).count();
+            let traits = species.traits();
+            let female = shrimps[k].female();
+            let same_sex = |(_, o): &(usize, &Shrimp)| o.female() == female;
             let mate = shrimps
                 .iter()
                 .enumerate()
                 .filter(kin)
+                .filter(|o| !traits.sexes || !same_sex(o))
                 .any(|(_, o)| o.mature() && o.since_molt > SOFT_DAYS);
+            // Who would kill it when it has just molted
+            let rivals = if traits.sexes {
+                shrimps.iter().enumerate().filter(kin).any(|o| same_sex(&o))
+            } else {
+                traits.pairs && company > 1
+            };
+            let home = at(tank.baked, shrimps[k].home);
+            let length_m = shrimps[k].length_m;
+            let hunted = shrimps.iter().enumerate().any(|(j, o)| {
+                o.species.traits().fierce
+                    && o.species != species
+                    && !dead.contains(&j)
+                    && !o.shell_is_soft()
+                    && length_m < TOO_LARGE * o.length_m
+                    && dist(at(tank.baked, o.home), home) < TERRITORY_M
+            });
             let s = &mut shrimps[k];
             let cell = tank.baked.patches.bulk_cell_idx[s.patch_idx] as usize;
             let warmth = q10_from(MOLT_Q10, tank.temp_c[cell], MOLT_AT_C);
             s.since_molt += days;
-            s.molt +=
-                days * warmth / (MOLT_DAYS * (s.length_m / TYPICAL_LENGTH_M).max(LEAST_MOLT_SIZE));
+            s.molt += days * warmth
+                / (traits.molt_days * (s.length_m / TYPICAL_LENGTH_M).max(LEAST_MOLT_SIZE));
 
             if let Some(c) = &mut s.clutch {
-                c.ripe += days * warmth / HATCH_DAYS;
+                c.ripe += days * warmth / traits.hatch_days;
                 if c.ripe >= 1.0 && night {
                     // The larvae drift off to be eaten, or caught in the pumps
                     tally.larvae += c.eggs;
@@ -1411,14 +1542,19 @@ impl ShrimpState {
             let filled = (s.soft.c as f32 / SOFT_C / MASS_A).cbrt() * 0.01;
             s.length_m = s.length_m.max(most.min(filled));
 
-            if species.traits().pairs && company > 1 && s.random() < KILLED_AT_MOLT {
+            if (rivals || hunted) && s.random() < KILLED_AT_MOLT {
                 tally.killed += 1;
                 dead.push(k);
                 continue;
             }
-            if mate && s.mature() && s.roe.c > LEAST_ROE * ROE * soft_c_mol(s.length_m) as f64 {
+            if mate
+                && female
+                && s.mature()
+                && s.roe.c > LEAST_ROE * ROE * soft_c_mol(s.length_m) as f64
+            {
                 let full = s.roe.c / (ROE * soft_c_mol(s.length_m) as f64);
-                let eggs = EGGS * (s.length_m / EGGS_AT_M).powf(EGGS_EXP) * (full as f32).min(1.0);
+                let (eggs, laid_by_m) = traits.eggs;
+                let eggs = eggs * (s.length_m / laid_by_m).powf(EGGS_EXP) * (full as f32).min(1.0);
                 s.clutch = Some(Clutch {
                     eggs: eggs as u32,
                     tissue: std::mem::take(&mut s.roe),
@@ -1626,7 +1762,7 @@ impl ShrimpState {
 
     /// Swim instead of walking the route just found, mostly where that is a long way round.
     fn maybe_swim(&self, s: &mut Shrimp, water: &Water) {
-        let Some(&goal) = s.route.first() else {
+        let Some(&goal) = s.route.first().filter(|_| s.species.traits().swims) else {
             return;
         };
         let to = at(water.baked, goal as usize);

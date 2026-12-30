@@ -1,4 +1,4 @@
-//! *Lysmata* shrimps for the viewer: their rigs, when a cleaner dances, shed shells and the dead.
+//! Shrimps for the viewer: their rigs, when a cleaner dances, shed shells and the dead.
 
 use std::collections::HashMap;
 
@@ -7,13 +7,29 @@ use godot::prelude::*;
 use reef_core::shrimp::{RemainsOf, Shrimp};
 use reef_core::{ReefWorld, ShrimpSpecies};
 use reef_procgen::fish_rig::seen_from;
+use reef_procgen::shrimp::{Build, LYSMATA, STENOPUS};
 use reef_procgen::shrimp_rig::{Drive, Rig};
 
 use crate::paint::{own_number, LONGEST_FRAME_S};
 
-pub fn mesh() -> Gd<ArrayMesh> {
+fn build(species: ShrimpSpecies) -> &'static Build {
+    match species {
+        ShrimpSpecies::Hispidus => &STENOPUS,
+        ShrimpSpecies::Amboinensis | ShrimpSpecies::Debelius | ShrimpSpecies::Wurdemanni => {
+            &LYSMATA
+        }
+    }
+}
+
+fn numbered(species: i64) -> ShrimpSpecies {
+    ShrimpSpecies::ALL[(species.max(0) as usize).min(ShrimpSpecies::ALL.len() - 1)]
+}
+
+/// Body of the species with this number.
+pub fn mesh(species: i64) -> Gd<ArrayMesh> {
     let mut mesh = ArrayMesh::new_gd();
-    crate::procvis::add_proc_surface(&mut mesh, &reef_procgen::shrimp::shrimp_mesh(1));
+    let body = reef_procgen::shrimp::shrimp_mesh(build(numbered(species)), 1);
+    crate::procvis::add_proc_surface(&mut mesh, &body);
     mesh
 }
 
@@ -43,7 +59,7 @@ fn dance_share(s: &Shrimp, light_mult: f32, asked: bool) -> f32 {
     let keen = match s.species {
         ShrimpSpecies::Amboinensis => 0.30,
         ShrimpSpecies::Debelius => 0.08,
-        ShrimpSpecies::Wurdemanni => 0.0,
+        ShrimpSpecies::Wurdemanni | ShrimpSpecies::Hispidus => 0.0,
     };
     if !s.route.is_empty() || s.shell_is_soft() || light_mult < DARK {
         return 0.0;
@@ -102,7 +118,10 @@ impl Troupe {
                 None => ground(p),
             };
             let asked = fishes.iter().any(|f| f.asks() == Some(s.id));
-            let rig = self.rigs.entry(s.id).or_insert_with(|| Rig::new(s.id));
+            let rig = self
+                .rigs
+                .entry(s.id)
+                .or_insert_with(|| Rig::new(build(s.species), s.id));
             let drive = Drive {
                 pos: s.pos,
                 normal: s.normal,
@@ -155,7 +174,10 @@ impl Troupe {
                 fold: 0.0,
             };
             let mut d = VarDictionary::new();
-            d.set("bones", &packed(&Rig::fallen(&drive, i as u32, &ground)));
+            d.set(
+                "bones",
+                &packed(&Rig::fallen(build(species), &drive, i as u32, &ground)),
+            );
             d.set("species", species as i64);
             d.set("length", r.length_m);
             d.set("eggs", 0.0_f32);
@@ -173,16 +195,16 @@ impl Troupe {
 #[derive(GodotClass)]
 #[class(init, base = RefCounted)]
 pub struct ShrimpPuppet {
-    #[init(val = Rig::new(7))]
+    #[init(val = Rig::new(&LYSMATA, 7))]
     rig: Rig,
 }
 
 #[godot_api]
 impl ShrimpPuppet {
-    /// Start over as another individual.
+    /// Start over as another individual of the species with this number.
     #[func]
-    fn reset(&mut self, seed: i64) {
-        self.rig = Rig::new(seed as u32);
+    fn reset(&mut self, species: i64, seed: i64) {
+        self.rig = Rig::new(build(numbered(species)), seed as u32);
     }
 
     /// Move on by `dt` seconds and return its bones.
@@ -208,9 +230,20 @@ impl ShrimpPuppet {
 
     /// Bones of its empty shell on the floor.
     #[func]
-    fn fallen(pos: Vector3, heading: Vector3, length: f32, seed: i64) -> PackedVector4Array {
+    fn fallen(
+        species: i64,
+        pos: Vector3,
+        heading: Vector3,
+        length: f32,
+        seed: i64,
+    ) -> PackedVector4Array {
         let drive = drive(pos, heading, length, false, false);
-        packed(&Rig::fallen(&drive, seed as u32, &|p| p[1]))
+        packed(&Rig::fallen(
+            build(numbered(species)),
+            &drive,
+            seed as u32,
+            &|p| p[1],
+        ))
     }
 }
 

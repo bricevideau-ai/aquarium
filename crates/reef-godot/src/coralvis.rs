@@ -377,6 +377,18 @@ fn heads_of(c: &Colony, all: &[Pressed]) -> VarArray {
     heads.iter().enumerate().map(head).collect()
 }
 
+/// How far each head of the corals on tubes is out for the urchins around it, in the order of [`colonies`].
+pub fn calm(world: &ReefWorld) -> Vec<f32> {
+    let tubes = world.corals.colonies.iter();
+    tubes
+        .filter(|c| c.alive && c.traits().form == Form::Tubes)
+        .flat_map(|c| {
+            let heads = coral_tubes::heads(c);
+            heads.into_iter().map(|h| world.polyp_calm(h.crown(c)))
+        })
+        .collect()
+}
+
 /// Per colony: `species` (see `StonySpecies`), `mesh`, `polyps` (blocks of them, each as three `MultiMesh`es from coarse to
 /// fine, see `reef_procgen::stony`) or, of a coral on tubes, `heads` ([`heads_of`]), of a dome, `flowers` ([`flowers`]) or `flesh` ([`brain`]), and of both `expansion` (how far these are out by day, 0 to 1), `anchor`, `form` (colour, 0..4), `symbionts` (1 = healthy) and `alive`.
 pub fn colonies(world: Option<&ReefWorld>) -> VarArray {

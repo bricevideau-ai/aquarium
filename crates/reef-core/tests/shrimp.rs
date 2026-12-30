@@ -3,12 +3,13 @@
 use reef_core::matter::Cnp;
 use reef_core::shrimp::{RemainsOf, ShrimpSpecies};
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
+use reef_core::urchin::UrchinSpecies;
 use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, SnailSpecies, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::PatchMaterial;
 
-/// A tank with only the given numbers of cleaner, fire and peppermint shrimps.
-fn tank(shrimps: [usize; 3]) -> ReefWorld {
+/// A tank with only the given numbers of cleaner, fire, peppermint and coral banded shrimps.
+fn tank(shrimps: [usize; 4]) -> ReefWorld {
     let mut cfg = TankConfig::default();
     cfg.cleanup_crew.trochus_count = 0;
     cfg.cleanup_crew.cerith_count = 0;
@@ -78,7 +79,7 @@ fn assert_balanced(w: &ReefWorld) {
 
 #[test]
 fn fed_shrimps_molt_grow_and_carry_eggs() {
-    let mut w = tank([2, 2, 4]);
+    let mut w = tank([2, 2, 4, 0]);
     let before: Vec<f32> = w.shrimps.shrimps.iter().map(|s| s.length_m).collect();
     keep(&mut w, 60, 0.3);
     assert_balanced(&w);
@@ -89,7 +90,7 @@ fn fed_shrimps_molt_grow_and_carry_eggs() {
         assert!(s.length_m < max);
         assert!((0.9..1.3).contains(&s.condition()), "{}", s.condition());
     }
-    for t in w.telemetry().shrimps {
+    for t in &w.telemetry().shrimps[..3] {
         // Every two to three weeks: 0.049 to 0.065 molts a day in adult L. amboinensis
         let per_day = t.molts as f32 / t.alive as f32 / 60.0;
         assert!((0.04..0.10).contains(&per_day), "{per_day} molts a day");
@@ -104,7 +105,7 @@ fn fed_shrimps_molt_grow_and_carry_eggs() {
 
 #[test]
 fn a_lone_shrimp_carries_no_eggs() {
-    let mut w = tank([1, 0, 0]);
+    let mut w = tank([1, 0, 0, 0]);
     keep(&mut w, 45, 0.3);
     let t = w.telemetry().shrimps[0];
     assert!(t.molts >= 2);
@@ -113,7 +114,7 @@ fn a_lone_shrimp_carries_no_eggs() {
 
 #[test]
 fn shrimps_without_food_die_and_rot() {
-    let mut w = tank([1, 0, 1]);
+    let mut w = tank([1, 0, 1, 0]);
     keep(&mut w, 10, 0.0);
     assert_eq!(w.shrimps.shrimps.len(), 2, "dead within 10 days");
     keep(&mut w, 60, 0.0);
@@ -126,17 +127,17 @@ fn shrimps_without_food_die_and_rot() {
 
 #[test]
 fn cleaners_end_up_in_pairs_and_peppermints_do_not() {
-    let mut w = tank([4, 3, 5]);
+    let mut w = tank([4, 3, 5, 0]);
     keep(&mut w, 150, 0.4);
     let t = w.telemetry().shrimps;
-    assert_eq!(t.map(|t| t.alive), [2, 2, 5]);
-    assert_eq!(t.map(|t| t.killed), [2, 1, 0]);
+    assert_eq!(t.map(|t| t.alive), [2, 2, 5, 0]);
+    assert_eq!(t.map(|t| t.killed), [2, 1, 0, 0]);
     assert_balanced(&w);
 }
 
 #[test]
 fn a_molt_borrows_lime_and_leaves_a_shell() {
-    let mut w = tank([1, 0, 0]);
+    let mut w = tank([1, 0, 0, 0]);
     let shell = |w: &ReefWorld| {
         w.shrimps.shrimps[0].shell_mol + w.shrimps.remains.iter().map(|r| r.lime_mol).sum::<f64>()
     };
@@ -161,7 +162,7 @@ fn a_molt_borrows_lime_and_leaves_a_shell() {
 
 #[test]
 fn hungry_shrimps_eat_stomatella() {
-    let mut w = tank([2, 0, 0]);
+    let mut w = tank([2, 0, 0, 0]);
     w.set_snails(SnailSpecies::Stomatella, 8);
     w.set_snails(SnailSpecies::Cerith, 4);
     keep(&mut w, 40, 0.01);
@@ -174,7 +175,7 @@ fn hungry_shrimps_eat_stomatella() {
 
 #[test]
 fn fire_shrimps_hide_by_day_and_all_stand_where_they_fit() {
-    let mut w = tank([2, 2, 3]);
+    let mut w = tank([2, 2, 3, 0]);
     let (mut hidden, mut seen) = (0, 0);
     for _ in 0..24 * 4 {
         live(&mut w, 0.05);
@@ -197,7 +198,7 @@ fn fire_shrimps_hide_by_day_and_all_stand_where_they_fit() {
 
 #[test]
 fn a_saved_tank_goes_on_the_same() {
-    let mut w = tank([2, 1, 3]);
+    let mut w = tank([2, 1, 3, 0]);
     w.set_snails(SnailSpecies::Stomatella, 4);
     w.step_days(3.0);
     let mut back = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
@@ -213,7 +214,7 @@ fn a_saved_tank_goes_on_the_same() {
 
 #[test]
 fn the_viewer_walks_them_smoothly_over_the_ground() {
-    let mut w = tank([2, 0, 2]);
+    let mut w = tank([2, 0, 2, 0]);
     w.step_days(0.1);
     // They must walk in a tank fresh from a save, too
     let mut w = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
@@ -265,7 +266,7 @@ fn clear_of_rock(w: &ReefWorld, k: usize, start: [f32; 3]) {
 
 #[test]
 fn a_frightened_shrimp_flicks_away_and_lands() {
-    let mut w = tank([2, 2, 2]);
+    let mut w = tank([2, 2, 2, 0]);
     w.step_days(0.1);
     w.advance_snails_visual(0.01);
     for k in 0..6 {
@@ -298,9 +299,9 @@ fn a_frightened_shrimp_flicks_away_and_lands() {
 
 #[test]
 fn an_urchin_that_comes_too_close_startles_a_shrimp() {
-    let mut w = tank([1, 0, 0]);
+    let mut w = tank([1, 0, 0, 0]);
     w.step_days(0.1);
-    w.set_urchins(1);
+    w.set_urchins(UrchinSpecies::Tripneustes, 1);
     w.advance_snails_visual(0.01);
     let mut flicked = false;
     for _ in 0..60 * 10 {
@@ -310,4 +311,55 @@ fn an_urchin_that_comes_too_close_startles_a_shrimp() {
         flicked |= swim.is_some_and(|s| s.flicking());
     }
     assert!(flicked);
+}
+
+/// A pair of coral banded shrimps: one of each sex, a molt about every 25 days, and only the female lays.
+#[test]
+fn coral_banded_shrimps_live_as_a_pair_of_both_sexes() {
+    let mut w = tank([0, 0, 0, 2]);
+    let females = |w: &ReefWorld| w.shrimps.shrimps.iter().filter(|s| s.female()).count();
+    assert_eq!((w.shrimps.shrimps.len(), females(&w)), (2, 1));
+    for _ in 0..120 {
+        keep(&mut w, 1, 0.3);
+        assert!(w
+            .shrimps
+            .shrimps
+            .iter()
+            .all(|s| s.female() || s.clutch.is_none()));
+    }
+    assert_balanced(&w);
+    let t = w.telemetry().shrimps[ShrimpSpecies::Hispidus as usize];
+    assert_eq!((t.alive, t.killed, t.starved), (2, 0, 0));
+    // 25.5 days at 26 C and 40 mm; larger ones take longer
+    let every = 2.0 * 120.0 / t.molts as f32;
+    assert!((22.0..36.0).contains(&every), "a molt every {every} days");
+    assert!(
+        (1000..12_000).contains(&t.larvae),
+        "{} larvae hatched",
+        t.larvae
+    );
+
+    // A second pair is one too many: each has a rival of its own sex
+    w.set_shrimps(ShrimpSpecies::Hispidus, 4);
+    assert_eq!(females(&w), 2);
+    keep(&mut w, 150, 0.3);
+    let t = w.telemetry().shrimps[ShrimpSpecies::Hispidus as usize];
+    assert!(t.killed > 0 && t.alive >= 2, "{t:?}");
+    assert_balanced(&w);
+}
+
+/// It kills other shrimps that live near it when they are soft.
+#[test]
+fn a_coral_banded_shrimp_kills_its_neighbours() {
+    let mut w = tank([0, 0, 4, 1]);
+    // All within its reach
+    let home = w.shrimps.shrimps.last().expect("there").home;
+    for s in &mut w.shrimps.shrimps {
+        s.home = home;
+    }
+    keep(&mut w, 60, 0.3);
+    let [_, _, peppermint, banded] = w.telemetry().shrimps;
+    assert!(peppermint.killed > 0, "none killed");
+    assert_eq!(banded.alive, 1);
+    assert_balanced(&w);
 }

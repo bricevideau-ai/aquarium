@@ -75,6 +75,6 @@ pub use pumps::{common_cycle_s, read_pumps, PumpConfig, PumpSchedule};
 pub use settled::{Settled, SettledSpecies, SettledState, SettledTelemetry};
 pub use shrimp::{Shrimp, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
 pub use thermal::{ThermalState, ThermalTelemetry};
-pub use urchin::{Urchin, UrchinState, UrchinTelemetry};
+pub use urchin::{Urchin, UrchinSpecies, UrchinState, UrchinTelemetry};
 pub use wavebox::{StandingWave, WaveBoxConfig};
 pub use world::{ReefWorld, WorldTelemetry};

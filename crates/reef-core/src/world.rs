@@ -32,8 +32,9 @@ use crate::settled::{Ground, Reef, Settled, SettledSpecies, SettledState, Settle
 use crate::showcase::Showcase;
 use crate::shrimp::{Haunt, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
 use crate::thermal::{ThermalState, ThermalTelemetry};
-use crate::urchin::{Pasture, UrchinState, UrchinTelemetry};
+use crate::urchin::{Ball, Pasture, UrchinSpecies, UrchinState, UrchinTelemetry};
 use crate::vec3::dist;
+use reef_procgen::proc_mesh::smoothstep;
 
 /// Most dry food that can be asked for (g/day).
 const MOST_FEED_G_DAY: f32 = 2.5;
@@ -52,7 +53,6 @@ const SHORTEST_TRAIL_M: f32 = 0.002;
 const LONGEST_TRAIL_M: f32 = 0.12;
 
 /// Middle and radius (m).
-type Ball = ([f32; 3], f32);
 
 #[derive(Clone, Debug)]
 pub struct WorldTelemetry {
@@ -62,7 +62,8 @@ pub struct WorldTelemetry {
     pub ecology: EcologyTelemetry,
     pub sand: SandSurfaceStats,
     pub macroalga: MacroalgaTelemetry,
-    pub urchins: UrchinTelemetry,
+    /// In the order of [`UrchinSpecies::ALL`].
+    pub urchins: [UrchinTelemetry; UrchinSpecies::ALL.len()],
     pub cucumbers: CucumberTelemetry,
     pub bacteria: BacteriaTelemetry,
     /// Whether what came dead with the rock has had time to rot.
@@ -130,7 +131,7 @@ pub struct ReefWorld {
     pub cucumbers: CucumberState,
     /// Anemones, giant clams and feather duster worms.
     pub settled: SettledState,
-    /// *Lysmata* shrimps, their shed shells and what they have killed.
+    /// Shrimps, their shed shells and what they have killed.
     pub shrimps: ShrimpState,
     /// Fishes; the dead lie among the remains in `shrimps`.
     pub fishes: FishState,
@@ -204,13 +205,16 @@ impl ReefWorld {
             config.aquascape.seed,
         );
         let mut urchins = UrchinState::default();
-        urchins.set_count(
-            config.cleanup_crew.urchin_count,
-            config.cleanup_crew.urchin_diameter_m,
-            &baked,
-            &macroalga,
-            config.aquascape.seed,
-        );
+        for species in UrchinSpecies::ALL {
+            urchins.set_count(
+                species,
+                *config.cleanup_crew.urchins_mut(species),
+                config.cleanup_crew.young_urchin_m(species),
+                &baked,
+                &macroalga,
+                config.aquascape.seed,
+            );
+        }
         let mut cucumbers = CucumberState::default();
         cucumbers.set_count(
             config.cleanup_crew.cucumber_count,
@@ -481,7 +485,7 @@ impl ReefWorld {
             .change_spectrum(&self.baked, &old, &self.config.light.peak_flux_umol_s);
     }
 
-    /// Put this much nori (`g/day`) on the glass, for snails and tangs.
+    /// Put this much nori (`g/day`) on the glass, for snails, urchins and tangs.
     pub fn set_daily_nori_grams(&mut self, grams: f32) {
         self.config.feeding.nori_g_per_day = grams.clamp(0.0, 1.0);
     }
@@ -503,12 +507,13 @@ impl ReefWorld {
         }
     }
 
-    /// Put young collector urchins in, or take the largest out, until there are `count`.
-    pub fn set_urchins(&mut self, count: usize) {
-        self.config.cleanup_crew.urchin_count = count;
+    /// Put young urchins of a species in, or take the largest out, until there are `count`.
+    pub fn set_urchins(&mut self, species: UrchinSpecies, count: usize) {
+        *self.config.cleanup_crew.urchins_mut(species) = count;
         self.urchins.set_count(
+            species,
             count,
-            self.config.cleanup_crew.urchin_diameter_m,
+            self.config.cleanup_crew.young_urchin_m(species),
             &self.baked,
             &self.macroalga,
             self.config.aquascape.seed,
@@ -615,6 +620,33 @@ impl ReefWorld {
         );
     }
 
+    /// Tell the urchins what stands on the rock now.
+    fn tell_urchins(&mut self) {
+        let (corals, mats, settled) = (&self.corals, &self.mat_corals, &self.settled);
+        let revision = (corals.revision.wrapping_add(mats.revision)).wrapping_add(settled.revision);
+        self.urchins.set_obstacles(revision, || {
+            let mut all = corals.obstacles();
+            all.extend(mats.obstacles());
+            all.extend(settled.obstacles());
+            let mut stinging = corals.tentacles();
+            stinging.extend(settled.anemones());
+            [all, stinging]
+        });
+    }
+
+    /// How far a polyp with tentacles spread over `crown` is out, `0..1`, for the urchins around: it draws in once
+    /// their spines would lie in it, and is shut before their shell gets there (assumed).
+    pub fn polyp_calm(&self, crown: Ball) -> f32 {
+        /// The gap to the shell, against its width, at which it is shut and from which it is fully open.
+        const SHUT_AT: f32 = 0.25;
+        const OPEN_FROM: f32 = 1.5;
+        let gaps = self.urchins.urchins.iter().map(|u| {
+            let gap = dist(u.centre(), crown.0) - crown.1;
+            smoothstep(SHUT_AT, OPEN_FROM, gap / u.diameter_m - 0.5)
+        });
+        gaps.fold(1.0, f32::min)
+    }
+
     pub(crate) fn prepare_fishes(&mut self) {
         if self.fishes.is_prepared() {
             return;
@@ -704,7 +736,7 @@ impl ReefWorld {
 
     /// How far the crown of a settled animal wants to be out now, `0..1`, in `light` relative to midday.
     /// A worm shoots into its tube when something comes near, a clam pulls its mantle in and also
-    /// closes a little at night; an anemone does not mind.
+    /// closes a little at night; an anemone draws in only for an urchin.
     pub fn settled_reach(&self, a: &Settled, light: f32) -> f32 {
         /// Distance from the edge of the crown at which they start, and how much nearer something can come until
         /// they are shut (m); how far a clam and an anemone are out in the dark (assumed).
@@ -719,7 +751,13 @@ impl ReefWorld {
         const DAY: f32 = 0.3;
         let day = (light / DAY).clamp(0.0, 1.0);
         let speed = crate::current::speed_at(&self.flow, a.pos, a.up);
-        (1.0 - FLINCHES[k] * (1.0 - calm))
+        // An anemone minds spines only
+        let pricked = match a.species {
+            SettledSpecies::BubbleTip => self.polyp_calm((a.middle(), 0.5 * a.size_m)),
+            _ => 1.0,
+        };
+        pricked
+            * (1.0 - FLINCHES[k] * (1.0 - calm))
             * (AT_NIGHT[k] + (1.0 - AT_NIGHT[k]) * day)
             * a.traits().current.open(speed)
     }
@@ -790,9 +828,13 @@ impl ReefWorld {
     pub fn advance_snails_visual(&mut self, dt_real_s: f32) {
         self.ecology
             .advance_snails_visual(&self.baked, self.config.grown_glass(), dt_real_s);
-        self.urchins.advance_visual(&self.baked, dt_real_s);
         let light = &self.config.light.photoperiod;
         let light_mult = light.intensity_at_hour(self.hour_of_day());
+        if !self.urchins.urchins.is_empty() {
+            self.tell_urchins();
+        }
+        self.urchins
+            .advance_visual(&self.baked, light_mult, dt_real_s);
         if !self.fishes.fishes.is_empty() {
             self.prepare_fishes();
             let urchins = self.urchins.urchins.iter();
@@ -1050,14 +1092,7 @@ impl ReefWorld {
         if (self.corals.revision, self.mat_corals.revision) != corals_were {
             self.make_room_for_corals();
         }
-        let (corals, mats, settled) = (&self.corals, &self.mat_corals, &self.settled);
-        let revision = (corals.revision.wrapping_add(mats.revision)).wrapping_add(settled.revision);
-        self.urchins.set_obstacles(revision, || {
-            let mut all = corals.obstacles();
-            all.extend(mats.obstacles());
-            all.extend(settled.obstacles());
-            all
-        });
+        self.tell_urchins();
 
         // 2c''. Urchins browse the macroalga and scrape algae and corallines off rock and glass
         let day = self.sim_days() as f32;
@@ -1070,6 +1105,7 @@ impl ReefWorld {
                 macroalga: &mut self.macroalga,
                 cca: &mut self.cca,
                 ecology: &mut self.ecology,
+                mat_corals: &mut self.mat_corals,
             },
             day,
             light_now,
@@ -1322,7 +1358,7 @@ impl ReefWorld {
             },
             rotted: self.config.start.live_sand || self.sim_days() >= WorldTelemetry::ROTTING_DAYS,
             macroalga: self.macroalga.telemetry(),
-            urchins: self.urchins.telemetry(),
+            urchins: UrchinSpecies::ALL.map(|s| self.urchins.telemetry(s)),
             cucumbers: self.cucumbers.telemetry(self.sand.porosity),
             settled: SettledSpecies::ALL.map(|s| self.settled.telemetry(s)),
             shrimps: ShrimpSpecies::ALL.map(|s| self.shrimps.telemetry(s)),

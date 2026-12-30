@@ -150,6 +150,17 @@ pub struct Head {
     pub foot_r: f32,
 }
 
+impl Head {
+    /// Middle and radius of its crown of tentacles.
+    pub fn crown(&self, c: &Colony) -> (V3, f32) {
+        let calice = calice(c.traits());
+        let size = self.r / calice.widest_r;
+        let up = 0.5 * size * calice.crown_m;
+        let at = std::array::from_fn(|k| self.at[k] + up * self.dir[k]);
+        (at, size * calice.crown_r + dist(self.half, [0.0; 3]))
+    }
+}
+
 /// Place and radius of the tube `depth` below the end of branch `i`, on into the one it grew from.
 fn down(c: &Colony, mut i: usize, mut depth: f32) -> (V3, f32) {
     loop {

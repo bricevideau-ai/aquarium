@@ -1967,6 +1967,15 @@ impl CoralState {
         Some(light.dimmed(|i| self.patch_light[i]))
     }
 
+    /// The spread tentacles of the corals with large polyps on tubes: middle and radius of each crown.
+    pub fn tentacles(&self) -> Vec<([f32; 3], f32)> {
+        let tubes = self.colonies.iter();
+        tubes
+            .filter(|c| c.traits().form == Form::Tubes && c.alive)
+            .flat_map(|c| coral_tubes::crowns(c).map(|(at, r, _)| (at, r)))
+            .collect()
+    }
+
     /// Spheres that fill the colonies, for animals to walk around.
     pub fn obstacles(&self) -> Vec<([f32; 3], f32)> {
         self.colonies
