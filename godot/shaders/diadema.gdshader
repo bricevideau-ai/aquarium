@@ -62,17 +62,28 @@ void fragment() {
 		rough = 0.8;
 		col = skin * mix(0.7, 1.6, noise3(v_local * 45.0));
 		// One white spot between each two rays, and blue dots along their edges
-		float ray = abs(fract(UV.x) - 0.5);
-		float spot = length(vec2((fract(UV.x) - 0.5) * 1.2566 * sin(UV.y), UV.y - 0.62));
+		float turn = atan(v_local.z, v_local.x) / 1.2566;
+		float ray = abs(fract(turn) - 0.5);
+		float spot = length(vec2((fract(turn) - 0.5) * 1.2566 * sin(UV.y), UV.y - 0.62));
 		col = mix(col, vec3(0.85, 0.88, 0.92), 1.0 - smoothstep(0.040, 0.055, spot));
-		float row = 1.0 - smoothstep(0.018, 0.035, abs(ray - 0.17) * sin(UV.y) * 1.2566);
-		float dots = smoothstep(0.55, 0.8, sin(UV.y * 62.0));
+		// Small oblong dots, each a little off its row, turned and sized its own way; some are missing
+		float side = floor(turn) * 2.0 + step(0.5, fract(turn));
+		float place = UV.y * 11.0;
+		float n = floor(place);
+		vec4 own = vec4(hash21(vec2(n, side)), hash21(vec2(n + 31.0, side)), hash21(vec2(n + 67.0, side)), hash21(vec2(n + 97.0, side)));
+		vec2 off = vec2((ray - 0.17) * sin(UV.y) * 1.2566 - 0.035 * (own.x - 0.5), (fract(place) - 0.5 - 0.35 * (own.y - 0.5)) / 11.0);
+		float c = cos(3.0 * own.z);
+		float s = sin(3.0 * own.z);
+		off = vec2(c * off.x + s * off.y, (c * off.y - s * off.x) * 0.45);
+		float size = mix(0.005, 0.010, own.w);
+		float row = 1.0;
+		float dots = (1.0 - smoothstep(size * 0.7, size, length(off))) * step(0.2, own.w);
 		float up = smoothstep(0.24, 0.30, UV.y) * (1.0 - smoothstep(0.85, 1.25, UV.y));
 		glow = blue * row * dots * up;
 		col = mix(col, blue, row * dots * up);
 	} else if (part == 1) {
 		// Black with a green or violet sheen; a young one's are banded
-		col = mix(vec3(0.005, 0.010, 0.008), vec3(0.016, 0.006, 0.020), COLOR.b);
+		col = mix(vec3(0.004, 0.018, 0.014), vec3(0.016, 0.006, 0.020), COLOR.b);
 		float band = smoothstep(0.35, 0.55, abs(fract(v_long * 2.6 + COLOR.b) - 0.5) * 2.0);
 		col = mix(col, vec3(0.42, 0.40, 0.42), band * banded * smoothstep(0.08, 0.25, t));
 		rough = 0.30;
@@ -84,11 +95,18 @@ void fragment() {
 	} else {
 		// Purple-grey bubble, finely dotted; its opening is black in a bright orange ring
 		float a = t * 3.14159;
-		col = mix(vec3(0.035, 0.020, 0.060), vec3(0.16, 0.15, 0.22), 0.6 * smoothstep(0.62, 0.80, noise3(v_local * 420.0)));
-		float ring = smoothstep(0.30, 0.36, a) * (1.0 - smoothstep(0.50, 0.60, a));
-		col = mix(col, vec3(0.95, 0.30, 0.02), ring);
-		col = mix(col, vec3(0.002), 1.0 - smoothstep(0.28, 0.34, a));
-		rough = 0.3;
+		float grain = noise3(v_local * 420.0);
+		// The purple is paler and redder around the ring, where the dots crowd
+		float near = 1.0 - smoothstep(0.40, 1.15, a);
+		col = mix(vec3(0.030, 0.012, 0.050), vec3(0.16, 0.055, 0.085), near);
+		col = mix(col, vec3(0.42, 0.30, 0.38), mix(0.25, 0.75, near) * smoothstep(0.55, 0.78, grain));
+		// The ring has ragged edges, is yellow at the hole and fades to red outwards
+		float rag = a + 0.05 * (noise3(v_local * 230.0) - 0.5);
+		col = mix(col, vec3(0.80, 0.12, 0.02), 0.85 * (1.0 - smoothstep(0.40, 0.62, rag)));
+		col = mix(col, vec3(0.98, 0.42, 0.04), 1.0 - smoothstep(0.38, 0.47, rag));
+		float hole = 1.0 - smoothstep(0.29, 0.33, rag);
+		col = mix(col, vec3(0.002), hole);
+		rough = mix(0.3, 1.0, hole);
 	}
 	// Dark between the spines and under the test
 	float ao = part == 1 || part == 2 ? mix(0.35, 1.0, smoothstep(0.0, 0.25, t)) : (part == 4 ? 1.0 : 0.8);
@@ -99,6 +117,6 @@ void fragment() {
 	v_caustic = water_motion_on > 0.5 ? water_caustic_at(v_world_pos) : 1.0;
 	ALBEDO = mix(col * ao, vec3(0.015, 0.065, 0.13), 0.5 * tint);
 	ROUGHNESS = rough;
-	SPECULAR = 0.35;
+	SPECULAR = 0.35 * (1.0 - smoothstep(0.6, 1.0, rough));
 	EMISSION = (col * 0.02 + glow * 0.25) * ao * light_intensity;
 }
