@@ -125,6 +125,13 @@ pub struct ShellPalette {
     /// Strength of irregular blotches over the ground (0..1): `ground_alt` patches netted with
     /// `pigment`, `ground` left as pale spots.
     pub mottle: f32,
+    /// How many times smaller than usual the blotches are, across a whorl and along it.
+    pub fineness: [f32; 2],
+    /// How much the cords are strung with short dashes of pigment (0..1).
+    pub dashes: f32,
+    /// Colours of other individuals of the species, which take turns with the ones above: `ground`, `ground_alt`,
+    /// `pigment`, `pigment_alt`.
+    pub morphs: Vec<[[f32; 3]; 4]>,
 }
 
 /// A shell species preset: form, pigment model and colours.
@@ -137,7 +144,7 @@ pub struct ShellSpecies {
 }
 
 /// Indo-Pacific top shell as sold for reef tanks (*Trochus* / *Tectus*): straight-sided cone of
-/// ~8 flat whorls with an apical angle near 70°, sharp angulated periphery, flat base with a
+/// ~8 flat whorls with an apical angle near 65°, sharp angulated periphery, flat base with a
 /// pearly aperture nearly in the basal plane, granulose spiral cords and oblique red-brown
 /// flames on cream.
 pub fn trochus() -> ShellSpecies {
@@ -146,14 +153,14 @@ pub fn trochus() -> ShellSpecies {
         form: ShellParams {
             turns: 8.0,
             gain_per_turn: 1.30,
-            spire_half_angle_deg: 30.0,
+            spire_half_angle_deg: 32.0,
             // (dr, dz) in units of h from the curve centre: upper suture, flat outer face, keel,
             // gently convex base running in to a narrow umbilicus, columella, roof (hidden).
             profile: vec![
-                [-0.50, 0.87],
+                [-0.545, 0.87],
                 [0.02, 0.04],
-                [0.50, -0.87],
-                [0.56, -0.98],
+                [0.545, -0.87],
+                [0.605, -0.98],
                 [-0.6, -1.12],
                 [-1.9, -1.22],
                 [-3.3, -1.12],
@@ -265,7 +272,7 @@ pub fn trochus() -> ShellSpecies {
             eps: 0.045,
             pacemaker_rate: 0.0004,
             substeps: 80,
-            trail: 0.88,
+            trail: 0.80,
         },
         palette: ShellPalette {
             ground: [0.86, 0.80, 0.69],
@@ -274,7 +281,30 @@ pub fn trochus() -> ShellSpecies {
             pigment_alt: [0.36, 0.25, 0.20],
             spiral_line_strength: 0.15,
             pattern_u: [0.0, 3.2],
-            mottle: 0.0,
+            mottle: 0.55,
+            fineness: [0.9, 2.8],
+            dashes: 0.5,
+            // Wine red on pink, dark purple-grey on greenish white, brown on straw
+            morphs: vec![
+                [
+                    [0.84, 0.76, 0.70],
+                    [0.72, 0.56, 0.52],
+                    [0.44, 0.20, 0.22],
+                    [0.36, 0.14, 0.24],
+                ],
+                [
+                    [0.76, 0.77, 0.68],
+                    [0.60, 0.62, 0.52],
+                    [0.25, 0.18, 0.22],
+                    [0.20, 0.19, 0.17],
+                ],
+                [
+                    [0.82, 0.76, 0.60],
+                    [0.72, 0.60, 0.42],
+                    [0.44, 0.25, 0.14],
+                    [0.50, 0.20, 0.12],
+                ],
+            ],
         },
     }
 }
@@ -316,7 +346,7 @@ pub fn cerith() -> ShellSpecies {
                 SpiralCord {
                     u: 1.55,
                     width: 0.30,
-                    height: 0.16,
+                    height: 0.22,
                     beads_per_turn: 13.0,
                     bead_contrast: 0.95,
                 },
@@ -343,7 +373,7 @@ pub fn cerith() -> ShellSpecies {
                 },
             ],
             axial_ribs_per_turn: 13.0,
-            axial_rib_height: 0.05,
+            axial_rib_height: 0.08,
             axial_rib_sharpness: 2.0,
             axial_rib_u: [0.4, 3.6],
             varix_every_turns: 0.66,
@@ -376,6 +406,29 @@ pub fn cerith() -> ShellSpecies {
             spiral_line_strength: 0.35,
             pattern_u: [0.0, 4.2],
             mottle: 0.0,
+            fineness: [1.0, 1.0],
+            dashes: 0.55,
+            // Orange with white bands, grey-white with brown specks, nearly black
+            morphs: vec![
+                [
+                    [0.62, 0.36, 0.13],
+                    [0.72, 0.48, 0.20],
+                    [0.93, 0.89, 0.80],
+                    [0.88, 0.80, 0.66],
+                ],
+                [
+                    [0.68, 0.63, 0.55],
+                    [0.58, 0.52, 0.43],
+                    [0.36, 0.24, 0.16],
+                    [0.30, 0.22, 0.18],
+                ],
+                [
+                    [0.17, 0.14, 0.12],
+                    [0.26, 0.21, 0.17],
+                    [0.74, 0.69, 0.60],
+                    [0.62, 0.52, 0.42],
+                ],
+            ],
         },
     }
 }
@@ -394,8 +447,8 @@ pub fn columbella() -> ShellSpecies {
         name: "Columbella",
         form: ShellParams {
             turns: 6.5,
-            gain_per_turn: 1.56,
-            spire_half_angle_deg: 32.0,
+            gain_per_turn: 1.50,
+            spire_half_angle_deg: 27.0,
             // Upper suture, swollen shoulder, long body whorl narrowing to the short canal,
             // columella, inner wall (hidden).
             profile: vec![
@@ -457,6 +510,23 @@ pub fn columbella() -> ShellSpecies {
             spiral_line_strength: 0.10,
             pattern_u: [0.0, 8.0],
             mottle: 1.0,
+            fineness: [1.9, 1.9],
+            dashes: 0.0,
+            // Chestnut net on cream, dark brown on grey-white
+            morphs: vec![
+                [
+                    [0.86, 0.79, 0.66],
+                    [0.76, 0.62, 0.42],
+                    [0.42, 0.22, 0.11],
+                    [0.36, 0.18, 0.10],
+                ],
+                [
+                    [0.80, 0.77, 0.70],
+                    [0.62, 0.55, 0.46],
+                    [0.22, 0.14, 0.10],
+                    [0.25, 0.17, 0.14],
+                ],
+            ],
         },
     }
 }
@@ -467,9 +537,10 @@ pub fn nassarius() -> ShellSpecies {
     let cord = |u: f32| SpiralCord {
         u,
         width: 0.16,
-        height: 0.035,
-        beads_per_turn: 0.0,
-        bead_contrast: 0.0,
+        height: 0.07,
+        // Beads where they cross the ribs
+        beads_per_turn: 15.0,
+        bead_contrast: 0.7,
     };
     ShellSpecies {
         name: "Nassarius",
@@ -501,7 +572,7 @@ pub fn nassarius() -> ShellSpecies {
                 .map(cord)
                 .to_vec(),
             axial_ribs_per_turn: 15.0,
-            axial_rib_height: 0.13,
+            axial_rib_height: 0.17,
             axial_rib_sharpness: 1.5,
             axial_rib_u: [0.2, 4.0],
             varix_every_turns: 0.0,
@@ -532,7 +603,24 @@ pub fn nassarius() -> ShellSpecies {
             pigment_alt: [0.40, 0.29, 0.21],
             spiral_line_strength: 0.20,
             pattern_u: [0.0, 4.6],
-            mottle: 0.0,
+            mottle: 0.45,
+            fineness: [1.6, 1.6],
+            dashes: 0.0,
+            // Olive grey, warm brown
+            morphs: vec![
+                [
+                    [0.62, 0.59, 0.49],
+                    [0.50, 0.47, 0.37],
+                    [0.32, 0.27, 0.19],
+                    [0.27, 0.22, 0.17],
+                ],
+                [
+                    [0.74, 0.62, 0.48],
+                    [0.62, 0.48, 0.34],
+                    [0.42, 0.26, 0.16],
+                    [0.36, 0.22, 0.15],
+                ],
+            ],
         },
     }
 }
@@ -603,6 +691,9 @@ pub fn collonista() -> ShellSpecies {
             spiral_line_strength: 0.06,
             pattern_u: [0.0, 5.0],
             mottle: 0.35,
+            fineness: [1.0, 1.0],
+            dashes: 0.0,
+            morphs: vec![],
         },
     }
 }
@@ -679,6 +770,9 @@ pub fn astraea() -> ShellSpecies {
             spiral_line_strength: 0.10,
             pattern_u: [0.0, 3.2],
             mottle: 0.35,
+            fineness: [1.0, 1.0],
+            dashes: 0.0,
+            morphs: vec![],
         },
     }
 }
@@ -749,6 +843,9 @@ pub fn turbo() -> ShellSpecies {
             spiral_line_strength: 0.40,
             pattern_u: [0.0, 6.0],
             mottle: 1.0,
+            fineness: [1.0, 1.0],
+            dashes: 0.0,
+            morphs: vec![],
         },
     }
 }
@@ -786,7 +883,32 @@ pub fn stomatella() -> ShellSpecies {
             pigment_alt: [0.16, 0.12, 0.09],
             spiral_line_strength: 0.0,
             pattern_u: [0.0, 8.0],
-            mottle: 0.0,
+            mottle: 0.75,
+            // Its atlas runs from the apex to the lip, not along whorls
+            fineness: [1.0, 0.06],
+            dashes: 0.0,
+            // Green with dark flecks, wine red, and purple-black with white ones. The skin of the same animal goes with
+            // them: see `colour_spread` in `snail_body.gdshader`
+            morphs: vec![
+                [
+                    [0.33, 0.36, 0.17],
+                    [0.45, 0.44, 0.24],
+                    [0.13, 0.15, 0.08],
+                    [0.78, 0.76, 0.58],
+                ],
+                [
+                    [0.42, 0.13, 0.12],
+                    [0.52, 0.24, 0.20],
+                    [0.82, 0.66, 0.58],
+                    [0.20, 0.06, 0.07],
+                ],
+                [
+                    [0.11, 0.08, 0.12],
+                    [0.19, 0.14, 0.17],
+                    [0.85, 0.83, 0.80],
+                    [0.70, 0.66, 0.68],
+                ],
+            ],
         },
     }
 }
@@ -1431,6 +1553,13 @@ pub fn shell_albedo_atlas(
     const PIGMENT: [f32; 2] = [0.12, 0.6];
     /// Fineness of the bends that give blotches ragged edges, across (per control point) and along (per whorl).
     const RAGGED: [f32; 2] = [2.9, 25.0];
+    /// The waves of pigment are worked out on so many rows, and drawn out over the rows of the picture.
+    const PIGMENT_ROWS: usize = 512;
+    /// Dashes on the cords: how many in a whorl, the levels of noise between which they set in, and how far across a
+    /// cord they reach, in its half-widths.
+    const DASHES: f32 = 90.0;
+    const DASH: [f32; 2] = [-0.10, 0.10];
+    const DASH_REACH: [f32; 2] = [0.8, 1.4];
     let prof = sample_profile(&sp.form.profile, &sp.form.profile_weights, width);
     let n_ctrl = sp.form.profile.len() as f32;
     let mut out = vec![0u8; width * height * variants * 4];
@@ -1441,14 +1570,26 @@ pub fn shell_albedo_atlas(
         let jitter = |k: u32| hash_f32(hash_u32(vseed ^ k));
         pg.pacemaker_rate *= PACEMAKERS_VARY[0] + PACEMAKERS_VARY[1] * jitter(1);
         pg.diffusion *= SPEED_VARIES[0] + SPEED_VARIES[1] * jitter(2);
-        let pig = pigment_pattern(&pg, width, height, vseed);
+        let rows = height.min(PIGMENT_ROWS);
+        let pig = pigment_pattern(&pg, width, rows, vseed);
         let hue_mix = jitter(3);
         let ground_mix = jitter(4) * GROUND_VARIES;
         let pal = &sp.palette;
+        let own = [pal.ground, pal.ground_alt, pal.pigment, pal.pigment_alt];
+        let nth = var % (pal.morphs.len() + 1);
+        let [ground, ground_alt, pigment, pigment_alt] = match nth {
+            0 => own,
+            k => pal.morphs[k - 1],
+        };
         for row in 0..height {
             for col in 0..width {
                 let u = prof[col].2;
-                let mut a = pig[row * width + col];
+                // Between two rows of the pattern
+                let y = (row as f32 + 0.5) * rows as f32 / height as f32 - 0.5;
+                let above = y.max(0.0) as usize;
+                let below = (above + 1).min(rows - 1);
+                let part = (y - above as f32).clamp(0.0, 1.0);
+                let mut a = lerp(pig[above * width + col], pig[below * width + col], part);
                 // Pattern fades outside its region of the generating curve (e.g. trochid base)
                 let in_pat = if u >= pal.pattern_u[0] && u <= pal.pattern_u[1] {
                     1.0
@@ -1467,11 +1608,11 @@ pub fn shell_albedo_atlas(
                 }
                 let between = 1.0 - groove; // 1 on cords
                 let gcol = lerp3(
-                    pal.ground,
-                    pal.ground_alt,
+                    ground,
+                    ground_alt,
                     (ground_mix + 0.25 * (1.0 - between)).min(1.0),
                 );
-                let pcol = lerp3(pal.pigment, pal.pigment_alt, hue_mix);
+                let pcol = lerp3(pigment, pigment_alt, hue_mix);
                 let mut col3 = lerp3(gcol, pcol, smoothstep(PIGMENT[0], PIGMENT[1], a));
                 if pal.mottle > 0.0 {
                     // Blotches keep their size relative to the whorl, so they grow with the shell
@@ -1484,14 +1625,34 @@ pub fn shell_albedo_atlas(
                     // Coarse and fine noise together: amber patches, a net of pigment, and pale spots. Sizes
                     // are per control point and per whorl, by eye
                     let n = |across: f32, along: f32, k: u32| {
-                        value_noise_2d(bent[0] * across, bent[1] * along, vseed ^ k)
+                        value_noise_2d(
+                            bent[0] * across * pal.fineness[0],
+                            bent[1] * along * pal.fineness[1],
+                            vseed ^ k,
+                        )
                     };
                     let amber = smoothstep(-0.45, -0.10, n(1.5, 15.0, 11) + 0.4 * n(3.3, 34.0, 12));
                     let net = smoothstep(-0.10, 0.12, n(1.8, 21.0, 13) + 0.6 * n(4.1, 45.0, 14));
                     let spot = smoothstep(0.36, 0.50, n(2.3, 25.0, 15));
-                    let blotched = lerp3(lerp3(pal.ground, pal.ground_alt, amber), pcol, net);
-                    let blotched = lerp3(blotched, pal.ground, spot);
+                    let blotched = lerp3(lerp3(ground, ground_alt, amber), pcol, net);
+                    let blotched = lerp3(blotched, ground, spot);
                     col3 = lerp3(col3, blotched, pal.mottle * in_pat);
+                }
+                if pal.dashes > 0.0 {
+                    let turn = row as f32 / height as f32 * sp.form.turns;
+                    for (k, c) in sp.form.cords.iter().enumerate() {
+                        let off = loop_dist(u, c.u, n_ctrl) / c.width.max(1e-4);
+                        if off >= DASH_REACH[1] {
+                            continue;
+                        }
+                        let on = 1.0 - smoothstep(DASH_REACH[0], DASH_REACH[1], off);
+                        let n = value_noise_2d(turn * DASHES, k as f32 * 7.3, vseed ^ 31);
+                        col3 = lerp3(
+                            col3,
+                            pcol,
+                            pal.dashes * on * in_pat * smoothstep(DASH[0], DASH[1], n),
+                        );
+                    }
                 }
                 // Spiral lines darken the grooves for patterned species
                 col3 = lerp3(
@@ -1533,6 +1694,7 @@ mod tests {
         let t_ratio = t.height_m / (2.0 * t.radius_m);
         let c_ratio = c.height_m / (2.0 * c.radius_m);
         assert!(t_ratio > 0.7 && t_ratio < 1.4, "trochus h/d {t_ratio}");
+        println!("Trochus {t_ratio:.2} as high as wide, cerith {c_ratio:.2}");
         assert!(c_ratio > 2.2, "cerith h/d {c_ratio}");
     }
 

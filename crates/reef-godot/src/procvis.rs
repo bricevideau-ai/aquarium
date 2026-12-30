@@ -27,7 +27,7 @@ const FEW_TRIANGLES: usize = 2500;
 
 /// Pigment atlas layout: individuals stacked vertically.
 pub const SHELL_TEX_W: usize = 256;
-pub const SHELL_TEX_H: usize = 512;
+pub const SHELL_TEX_H: usize = 1536;
 pub const SHELL_VARIANTS: usize = 4;
 
 /// Model of the species with this index in `SnailSpecies::ALL`.
@@ -129,6 +129,13 @@ pub fn snail_array_mesh(species: i32) -> Gd<ArrayMesh> {
     let mut mesh = ArrayMesh::new_gd();
     add_proc_surface(&mut mesh, &m.shell);
     add_proc_surface(&mut mesh, &m.body);
+    mesh
+}
+
+/// The soft body of a snail or the armour of a hermit crab alone, without the shell.
+pub fn bare_body_mesh(species: i32) -> Gd<ArrayMesh> {
+    let mut mesh = ArrayMesh::new_gd();
+    add_proc_surface(&mut mesh, &snail_model(species).body);
     mesh
 }
 

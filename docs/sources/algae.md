@@ -95,7 +95,7 @@ Filaments that grow tall while the water is rich, on lit rock, sand and glass. T
 | Carbon of dead filaments | a fifth stays solid, a fifth dissolves, three fifths are burnt on the spot | *Ulva* kept dark at 20 °C for 720 days: about 25% solid, 3% dissolved, most of the rest burnt ([nsr 2025][ulva]) | solid part follows from its phosphorus; dissolved part **assumed** higher, because it is what is released on the way |
 | Spores that keep settling | as if 0.1 g/m² were always there | – | **assumed**, set with the pictures |
 | Cut loose by snails | at least half of the filaments on the ground they graze, eaten or not | seven snails and a hermit crab cleared the tank below in weeks, far more than they could eat | **assumed** |
-| Who eats them | snails and tangs as fast as turf, urchins too; ceriths, which leave turf, at 0.75 of the ground they pass (**assumed**) | in the tank below, snails and hermit crabs "made quick work of it" | seen once; no hermit crabs in the model yet |
+| Who eats them | snails, hermit crabs and tangs as fast as turf, urchins too; ceriths, which leave turf, at 0.75 of the ground they pass (**assumed**) | in the tank below, snails and hermit crabs "made quick work of it" | seen once |
 
 The pictures are of one real Jaubert tank about 0.89 m high, started with a few live rocks on 12 September 2012: brown film on day 7, single threads of about 1 cm on day 12, a stand of about 3 cm on day 13, and thick fur of several centimetres on every lit shelf and on the sand on day 24. Heights are read off the pictures by eye.
 

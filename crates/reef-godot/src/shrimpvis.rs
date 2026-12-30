@@ -137,6 +137,7 @@ impl Troupe {
                 RemainsOf::Shrimp(s) => (s, 2),
                 RemainsOf::Snail
                 | RemainsOf::CrabMolt
+                | RemainsOf::HermitMolt
                 | RemainsOf::Firefish
                 | RemainsOf::Fish(_)
                 | RemainsOf::Coral => continue,

@@ -36,6 +36,8 @@ No published figures were found for these, except what Trochus and ceriths eat (
 
 The most a Trochus or cerith eats follows from *Turbo sarmaticus*: 40 to 45 mm animals given soft algae without limit ate 8.1 to 9.5% of their dry body weight a day at 20 °C ([Foster & Hodgson 1998][turbo]). Scaled to our size (mass to the power −1/4, about 1.5 g of dry flesh against 0.12 g, itself **estimated** from shell length) and to 25.5 °C (doubling per 10 °C), that is about 24%. Their digestibility was 9 to 75%, depending on the alga. Full snails go on eating at 30% of this and pass the surplus undigested (**assumed**).
 
+A snail walks on until it has passed over as much ground in a day as the table says, some of it twice. Before December 2026 it went over one spot of rock in ten minutes, and since the spots are only some 4 mm wide, a *Trochus* could not reach its 350 cm².
+
 Also assumed: death below 40% of the normal tissue, weakness below 70%, every other snail a female, 40% of the food sinking in pieces at 18:00 while *Nassarius* are kept, pieces crumbling within a day, and a sense of smell reaching about 45 cm.
 
 ## Collonista
@@ -103,7 +105,7 @@ Small Diogenidae such as *Clibanarius* and *Calcinus*, drawn after photos of *Ca
 | Hair algae in a tank | cleared together with the snails | the project owner's tank, [diary of January 2013](https://lamethodejaubert.forumactif.com/t315-mon-bac-de-400l-en-jaubert) | one tank, six crabs |
 | Leftovers and dead animals | eaten, on the sand | same diary: they came down only for food | hobby |
 
-Assumed: shell of 18 mm, 0.10 g of dry tissue, at most 30% of the tissue eaten a day, half of it absorbed, 1 mm of growth a month, climbs all rock, corners and undersides included, but no glass (hobby experience). A growing crab finds a larger empty shell. Not modelled: molts, fights over shells, attacks on living snails, and the lime in their armour.
+Assumed: shell of 18 mm, 0.10 g of dry tissue, at most 30% of the tissue eaten a day, half of it absorbed, 0.05 g of lime in its armour, a molt every 45 days at 18 mm (longer in proportion for larger ones; no interval for a grown Diogenid was found), after which it keeps still for a day and does not eat, climbs all rock, corners and undersides included, but no glass (hobby experience). It grows only when it molts, as much as it has eaten, and finds a larger empty shell. The cast skin lies about until it is eaten or rots, and gives its lime back. Not modelled: fights over shells, and attacks on living snails.
 
 ## Sources that disagree
 
