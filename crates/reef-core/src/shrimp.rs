@@ -354,6 +354,8 @@ pub enum RemainsOf {
     Coral,
     /// An empty shell of an emerald crab.
     CrabMolt,
+    /// The cast skin of a hermit crab.
+    HermitMolt,
 }
 
 impl RemainsOf {
@@ -361,7 +363,12 @@ impl RemainsOf {
         match self {
             Self::Firefish => Some(FishSpecies::Firefish),
             Self::Fish(species) => Some(species),
-            Self::Molt(_) | Self::CrabMolt | Self::Shrimp(_) | Self::Snail | Self::Coral => None,
+            Self::Molt(_)
+            | Self::CrabMolt
+            | Self::HermitMolt
+            | Self::Shrimp(_)
+            | Self::Snail
+            | Self::Coral => None,
         }
     }
 
@@ -374,7 +381,7 @@ impl RemainsOf {
     }
 
     fn is_flesh(self) -> bool {
-        !matches!(self, Self::Molt(_) | Self::CrabMolt)
+        !matches!(self, Self::Molt(_) | Self::CrabMolt | Self::HermitMolt)
     }
 }
 
@@ -1022,7 +1029,11 @@ impl ShrimpState {
             let food = Cnp::of_food(s.skin_g, mol);
             self.eaten.add(food);
             self.remains.push(Remains {
-                of: RemainsOf::CrabMolt,
+                of: if s.species == SnailSpecies::HermitCrab {
+                    RemainsOf::HermitMolt
+                } else {
+                    RemainsOf::CrabMolt
+                },
                 patch: s.patch,
                 normal: s.normal,
                 heading: s.heading,

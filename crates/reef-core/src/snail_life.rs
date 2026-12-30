@@ -187,7 +187,8 @@ pub struct SnailTraits {
     /// detritus, the film on hard surfaces and hair algae while passing.
     pub graze_m2_per_day: f32,
     pub bite: [f32; 6],
-    /// Crawling speed relative to a Trochus, and surface patches passed in ten minutes of grazing.
+    /// Crawling speed relative to a Trochus, and surface patches passed in ten minutes of grazing: at least so
+    /// many, more if the ground it clears takes more.
     pub speed: f32,
     pub strides: usize,
     /// Fastest growth of the shell (m/day).
@@ -377,15 +378,16 @@ const NASSARIUS: SnailTraits = SnailTraits {
 };
 
 /// A hermit crab clears over four times as much turf as a dove snail (Altman-Kurosaki et al. 2018).
-/// Its upkeep is that of a crustacean of 0.5 g fresh, as in [`crate::shrimp`]. Size, ration and growth are
-/// assumed.
+/// Its upkeep is that of a crustacean of 0.5 g fresh, as in [`crate::shrimp`]. Size, ration, armour and the time
+/// between molts are assumed. A larger one finds an empty shell that fits.
 const HERMIT_CRAB: SnailTraits = SnailTraits {
     name: "Hermit crab",
     // Of the shell it lives in
     length_m: 0.018,
     max_scale: 1.5,
     tissue_g: 0.10,
-    shell_g: 0.0,
+    // Lime in its armour; the hind part of the body is soft
+    shell_g: 0.05,
     upkeep_per_day: 0.05,
     ration_per_day: 0.30,
     absorbed: 0.5,
@@ -393,7 +395,8 @@ const HERMIT_CRAB: SnailTraits = SnailTraits {
     bite: [0.50, 1.25, 0.25, 0.90, 0.40, 1.25],
     speed: 3.0,
     strides: 3,
-    growth_m_per_day: 0.0010 / 30.0,
+    // Only when it molts
+    growth_m_per_day: 0.0,
     breeding: Breeding::None,
     mature_scale: 1.0,
     clutch: 0.0,
@@ -404,7 +407,10 @@ const HERMIT_CRAB: SnailTraits = SnailTraits {
     young_scale: 0.0,
     lives_days: None,
     combs_l_per_h: 0.0,
-    molts: None,
+    molts: Some(Molting {
+        every_days: 45.0,
+        shed: 0.06,
+    }),
 };
 
 /// *Collonista*: up to 6 mm, many below 3 mm, eats films and diatoms at night, multiplies in tanks and
@@ -767,6 +773,7 @@ fn laying_site(from: usize, baked: &BakedAquascape) -> usize {
 /// The shell that a crab has just slipped out of.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Shed {
+    pub species: SnailSpecies,
     pub patch: usize,
     pub normal: [f32; 3],
     pub heading: [f32; 3],
@@ -1139,6 +1146,7 @@ impl EcologyState {
                 tissue -= skin_g;
                 self.life.exported_g += skin_g as f64;
                 self.life.shed.push(Shed {
+                    species: s.species,
                     patch: s.patch_idx,
                     normal: s.normal,
                     heading: s.heading,

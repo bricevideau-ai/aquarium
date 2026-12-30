@@ -535,6 +535,44 @@ fn a_crab_grows_only_when_it_slips_out_of_its_shell() {
 }
 
 #[test]
+fn hermit_crabs_cast_their_skin() {
+    let mut w = tank_of(SnailSpecies::HermitCrab, 1);
+    let size = w.ecology.snails[0].length_m();
+    keep(&mut w, 1, 0.5, 3.0);
+    assert_eq!(w.ecology.snails[0].length_m(), size);
+    w.ecology.snails[0].rested_days = 1000.0;
+    w.step_seconds(3600.0);
+    assert_eq!(w.shrimps.remains[0].of, RemainsOf::HermitMolt);
+    assert!(w.ecology.snails[0].shell_is_soft());
+    assert!(w.ecology.snails[0].length_m() >= size);
+}
+
+#[test]
+fn small_patches_do_not_hold_a_trochus_back() {
+    /// A thin film, too little to fill it (share of the ground covered).
+    const THIN: f32 = 0.02;
+    let mut w = tank_of(SnailSpecies::Trochus, 1);
+    let grazed = |w: &ReefWorld| w.ecology.cumulative_grazed_m2;
+    let (mut hours, mut m2) = (0, 0.0);
+    while hours < 24 {
+        // The same everywhere, whatever it has eaten
+        w.ecology.algae_cover.fill(0.0);
+        let n = w.baked.patches.pos_x.len();
+        w.ecology.algae_cover[ALGAE_TURF * n..(ALGAE_TURF + 1) * n].fill(THIN);
+        let before = grazed(&w);
+        w.step_seconds(3600.0);
+        m2 += (grazed(&w) - before) / THIN as f64;
+        hours += 1;
+    }
+    let sheet = SnailSpecies::Trochus.traits();
+    let size = w.ecology.snails[0].shell_scale;
+    let should = (sheet.graze_m2_per_day * size * size) as f64;
+    println!("{m2:.4} m2 of {should:.4}");
+    // Part of its way leads over ground that it has just grazed
+    assert!(m2 > 0.5 * should && m2 < should, "{m2} of {should}");
+}
+
+#[test]
 fn the_shed_shell_of_a_crab_lies_about_and_dissolves() {
     let mut w = tank_of(SnailSpecies::EmeraldCrab, 1);
     let crab = &mut w.ecology.snails[0];

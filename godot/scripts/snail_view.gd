@@ -15,6 +15,8 @@ var _eggs: MeshInstance3D
 var _egg_masses := PackedInt32Array()
 var _morsel_mesh: MeshInstance3D
 var _morsels := PackedInt32Array()
+## Skins that hermit crabs have cast
+var _skins: MultiMeshInstance3D
 var _controller: ReefController
 
 ## `placed`: nodes that the scene has already, for the first species.
@@ -45,6 +47,11 @@ func _init(controller: ReefController, placed: Array[MultiMeshInstance3D]) -> vo
 	meat.roughness = 0.45
 	_morsel_mesh.material_override = meat
 	add_child(_morsel_mesh)
+	_skins = MultiMeshInstance3D.new()
+	_skins.material_override = Shaders.material("hermit_shed")
+	_skins.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_skins.multimesh = ReefController.build_hermit_skins()
+	add_child(_skins)
 
 ## Draw the snails of a new tank.
 func build() -> void:
@@ -79,6 +86,7 @@ func place(put_in_g: float) -> void:
 	if eggs != _egg_masses:
 		_egg_masses = eggs
 		_eggs.mesh = _controller.build_egg_mesh()
+	_controller.update_hermit_skins(_skins.multimesh)
 	var food: PackedInt32Array = _controller.morsels()
 	if food != _morsels:
 		_morsels = food
@@ -92,5 +100,6 @@ func place(put_in_g: float) -> void:
 	(_nori.material_override as ShaderMaterial).set_shader_parameter("left", clampf(nori.w / maxf(put_in_g, 0.001), 0.0, 1.0))
 
 func light(lm: float) -> void:
+	_skins.material_override.set_shader_parameter("light_intensity", lm)
 	for mat in _shell_mats + _body_mats:
 		mat.set_shader_parameter("light_intensity", lm)

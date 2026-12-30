@@ -49,6 +49,10 @@ const float SHINES_THROUGH = 0.30;
 varying vec3 v_local;
 varying vec3 v_world_pos;
 varying float v_jitter;
+varying float v_variant;
+
+// Skins that go with the shells of `stomatella` in reef-procgen/src/shell.rs: brown, green, wine red, near-black
+const vec3 MORPHS[4] = {vec3(1.0), vec3(0.75, 1.15, 0.7), vec3(1.7, 0.75, 0.75), vec3(0.35, 0.32, 0.38)};
 // Steps the foot has made, and how eagerly the mouth rasps
 varying flat float v_steps;
 varying flat float v_rasping;
@@ -59,6 +63,7 @@ void vertex() {
 	v_local = VERTEX;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_jitter = INSTANCE_CUSTOM.g;
+	v_variant = INSTANCE_CUSTOM.r;
 	// The parts outside the shell are never still: the head searches from side to side and
 	// stretches, the tail follows, tentacles feel about, and waves run along the edge of the foot
 	float t = TIME + v_jitter * 90.0;
@@ -182,8 +187,7 @@ void fragment() {
 	if (region < 0.1 || (region > 0.3 && region < 0.55)) {
 		// Skin: mottled, with pale speckles and a fine wrinkled texture
 		float mott = noise3(lp * 0.9 + v_jitter * 11.0);
-		float morph = fract(v_jitter * 7.3);
-		vec3 tint = morph < 0.4 ? vec3(1.0) : morph < 0.65 ? vec3(0.75, 1.15, 0.7) : morph < 0.85 ? vec3(1.6, 0.95, 0.95) : vec3(0.35);
+		vec3 tint = MORPHS[int(v_variant + 0.5) % 4];
 		col *= mix(vec3(1.0), tint, colour_spread);
 		// Blotches run together into a marbled skin
 		float marble = smoothstep(0.35, 0.65, noise3(lp * 0.55 + 3.0 + v_jitter * 23.0) * 0.6 + noise3(lp * 1.7) * 0.4);

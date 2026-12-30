@@ -301,6 +301,8 @@ const NORI_REACH_M: f32 = 0.03;
 const NORI_PACE: f32 = 4.0;
 /// Most of a patch that is cleared in one visit.
 const MOST_CLEARED: f32 = 0.92;
+/// Patches that a snail grazes from one place: the one it sits on and its neighbours.
+const SWATH_PATCHES: usize = 7;
 /// Size of a bought snail relative to a grown one: the least, and by how much it varies.
 const BOUGHT_SIZE: [f32; 2] = [0.86, 0.30];
 const BOUGHT_HEALTH: f32 = 0.96;
@@ -1208,14 +1210,22 @@ impl EcologyState {
         })
     }
 
-    /// Smooth real-time visual crawl along `SurfacePatchGraph` edges (called every frame at 60 FPS
-    /// so snails glide visibly across the bulbous coral rocks, back glass, and coral pebbles).
     /// Whether `s` sits in its den, as animals of the night do by day.
     pub fn is_hidden(&self, s: &SnailAgent) -> bool {
         let den = || trail!(self, s.species).1.get(s.patch_idx).copied();
         s.species.nocturnal() && self.daylight && den().is_some_and(|scent| scent >= 1.0)
     }
 
+    /// Ground (m^2) that an animal on patch `p` reaches from there.
+    fn swath_m2(&self, p: usize, baked: &BakedAquascape) -> f32 {
+        let patches = &baked.patches;
+        let around = patches.neighbors(p).iter().take(SWATH_PATCHES - 1);
+        let m2 = patches.area_m2[p] + around.map(|&i| patches.area_m2[i as usize]).sum::<f32>();
+        m2.max(1e-6)
+    }
+
+    /// Smooth real-time visual crawl along `SurfacePatchGraph` edges (called every frame at 60 FPS
+    /// so snails glide visibly across the bulbous coral rocks, back glass, and coral pebbles).
     pub fn advance_snails_visual(
         &mut self,
         baked: &BakedAquascape,
@@ -1269,10 +1279,10 @@ impl EcologyState {
                     continue;
                 }
             }
+            let soft = snail.shell_is_soft();
+            let nocturnal = snail.species.nocturnal();
             let hidden = |i: usize| {
-                snail.species.nocturnal()
-                    && self.daylight
-                    && scent.get(i).is_some_and(|s| *s >= 1.0)
+                soft || nocturnal && self.daylight && scent.get(i).is_some_and(|s| *s >= 1.0)
             };
             let pa_cur = [
                 patches.pos_x[snail.patch_idx],
@@ -1996,8 +2006,18 @@ impl EcologyState {
             let health = self.snails[s_idx].health;
 
             // Walk along CSR graph during macro-steps
-            let visit_count = (hops_per_step * traits.strides).max(1);
-            let sub_dt_days = dt_days / visit_count as f32;
+            let vigour = VIGOUR_WEAK + VIGOUR_HEALTHY * health;
+            // A small snail clears its share of what a grown one does
+            let scale = self.snails[s_idx].shell_scale;
+            let clears_m2 = traits.graze_m2_per_day * vigour * scale * scale * dt_days;
+            // It walks on to fresh ground as often as that takes
+            let mut visit_count = (hops_per_step * traits.strides).max(1);
+            if hops_per_step > 0 {
+                let here = self.snails[s_idx].patch_idx;
+                let swath_m2 = self.swath_m2(here, baked);
+                visit_count =
+                    visit_count.max((clears_m2 / (MOST_CLEARED * swath_m2)).ceil() as usize);
+            }
 
             let appetite_g = self.snails[s_idx].appetite_g(dt_days);
             let absorbed = self.snails[s_idx].absorbed();
@@ -2112,7 +2132,7 @@ impl EcologyState {
                 }
 
                 // Graze current patch + immediate walkable neighborhood (represents grazing swath width!)
-                let mut graze_targets = [p; 7];
+                let mut graze_targets = [p; SWATH_PATCHES];
                 let mut n_targets = 1usize;
                 for &nb in patches.neighbors(p) {
                     if n_targets >= graze_targets.len() {
@@ -2128,16 +2148,12 @@ impl EcologyState {
                     }
                 }
 
-                // A small snail clears its share of what a grown one does
-                let scale = self.snails[s_idx].shell_scale;
-                let vigour = VIGOUR_WEAK + VIGOUR_HEALTHY * health;
-                let max_clear_m2 = traits.graze_m2_per_day * vigour * scale * scale * sub_dt_days;
-                let clear_per_patch = max_clear_m2 / n_targets as f32;
+                let clear_per_patch = clears_m2 / visit_count as f32 / n_targets as f32;
 
                 let hair_food = crate::hair_algae::detritus_per_g(&dp);
                 // What it could take off each patch: share of the diatoms, turf, cyano, detritus, film
                 // and hair algae
-                let mut bites = [[0.0_f32; 6]; 7];
+                let mut bites = [[0.0_f32; 6]; SWATH_PATCHES];
                 let mut offered_g = 0.0_f32;
                 for (bite, &tp) in bites.iter_mut().zip(&graze_targets[..n_targets]) {
                     let tp_area = patches.area_m2[tp].max(1e-6);
@@ -2206,7 +2222,8 @@ impl EcologyState {
                         .clamp(0, self.nz as isize - 1) as usize;
                     let col = idx_2d(ix, iz, self.nx);
                     self.snail_stir[col] = (self.snail_stir[col]
-                        + STIR * vigour * scale * scale / traits.strides as f32)
+                        + STIR * vigour * scale * scale * hops_per_step.max(1) as f32
+                            / visit_count as f32)
                         .min(MOST_STIR);
                 }
             }

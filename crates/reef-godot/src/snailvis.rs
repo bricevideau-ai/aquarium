@@ -4,12 +4,15 @@ use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
 
+use reef_core::shrimp::RemainsOf;
 use reef_core::worker::Tweak;
 use reef_core::{ReefWorld, SnailSpecies};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
 
-use crate::paint::unit_8;
+use reef_procgen::proc_mesh::{cross, normalize};
+
+use crate::paint::{own_number, unit_8};
 use crate::{procvis, ReefController};
 #[godot_api(secondary)]
 impl ReefController {
@@ -65,6 +68,48 @@ impl ReefController {
     fn update_snail_multimesh(&mut self, species: i32, mut mm: Gd<MultiMesh>) {
         if let Some(&species) = SnailSpecies::ALL.get(species as usize) {
             self.populate_snail_multimesh(&mut mm, species);
+        }
+    }
+
+    /// `MultiMesh` of the skins that hermit crabs have cast, none at first.
+    #[func]
+    fn build_hermit_skins() -> Gd<MultiMesh> {
+        let mut mm = MultiMesh::new_gd();
+        mm.set_transform_format(TransformFormat::TRANSFORM_3D);
+        mm.set_use_custom_data(true);
+        mm.set_mesh(&procvis::bare_body_mesh(SnailSpecies::HermitCrab as i32));
+        mm
+    }
+
+    /// Lay out the skins that hermit crabs have cast lately.
+    #[func]
+    fn update_hermit_skins(&self, mut mm: Gd<MultiMesh>) {
+        let Some(w) = self.sim.view.as_ref() else {
+            mm.set_instance_count(0);
+            return;
+        };
+        let species = SnailSpecies::HermitCrab;
+        let remains = w.shrimps.remains.iter();
+        let skins: Vec<_> = remains.filter(|r| r.of == RemainsOf::HermitMolt).collect();
+        mm.set_instance_count(skins.len() as i32);
+        let p = &w.baked.patches;
+        for (k, r) in skins.iter().enumerate() {
+            let size = r.length_m / species.traits().length_m;
+            let up = r.normal;
+            let right = normalize(cross(up, r.heading));
+            let ahead = cross(right, up);
+            let lift = rough_m(species) * size.min(1.0);
+            let col = |v: [f32; 3]| Vector3::new(v[0], v[1], v[2]) * size;
+            let i = r.patch;
+            let at = Vector3::new(
+                p.pos_x[i] + up[0] * lift,
+                p.pos_y[i] + up[1] * lift,
+                p.pos_z[i] + up[2] * lift,
+            );
+            let turned = Basis::from_cols(col(right), col(up), col(ahead));
+            mm.set_instance_transform(k as i32, Transform3D::new(turned, at));
+            let own = own_number(i as u32) as f32;
+            mm.set_instance_custom_data(k as i32, Color::from_rgba(0.0, own, 0.0, 1.0));
         }
     }
 
