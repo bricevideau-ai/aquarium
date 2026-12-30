@@ -26,6 +26,7 @@ impl Columns {
 pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     let mut out = Columns::default();
     let condition = |s: SnailSpecies| w.ecology.snail_condition[s as usize];
+    let alive = |s: SnailSpecies| w.ecology.alive(s);
     let born = |s: SnailSpecies| w.ecology.snails_born[s as usize];
     let died = |s: SnailSpecies| w.ecology.snails_died[s as usize];
     /// The species between the first three and *Acropora*, whose columns were added in between.
@@ -62,8 +63,8 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     out.number("pods_density", 3, w.ecology.mean_pods_density);
     out.number("infauna_density", 3, w.ecology.mean_infauna_density);
     out.number("bioturb_e9", 2, w.ecology.mean_bioturbation_e9);
-    out.count("trochus_n", w.ecology.trochus_alive);
-    out.count("cerith_n", w.ecology.cerith_alive);
+    out.count("trochus_n", alive(Trochus));
+    out.count("cerith_n", alive(Cerith));
     out.number("sand_change_rms_mm", 3, w.sand.change_rms_mm);
     out.number("sand_change_max_mm", 2, w.sand.change_max_mm);
     out.number("sand_surface_fines_pct", 2, w.sand.surface_fines_pct);
@@ -122,7 +123,7 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         montipora.calcification,
     );
     out.number("montipora_condition", 3, montipora.condition);
-    out.count("stomatella_n", w.ecology.stomatella_alive);
+    out.count("stomatella_n", alive(Stomatella));
     out.number("trochus_condition", 3, condition(Trochus));
     out.count("trochus_born", born(Trochus));
     out.count("trochus_died", died(Trochus));
@@ -132,20 +133,30 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     out.number("stomatella_condition", 3, condition(Stomatella));
     out.count("stomatella_born", born(Stomatella));
     out.count("stomatella_died", died(Stomatella));
-    out.count("columbella_n", w.ecology.columbella_alive);
+    out.count("columbella_n", alive(Columbella));
     out.number("columbella_condition", 3, condition(Columbella));
     out.count("columbella_born", born(Columbella));
     out.count("columbella_died", died(Columbella));
-    out.count("nassarius_n", w.ecology.nassarius_alive);
+    out.count("nassarius_n", alive(Nassarius));
     out.number("nassarius_condition", 3, condition(Nassarius));
     out.count("nassarius_died", died(Nassarius));
-    out.count("hermit_crab_n", w.ecology.hermit_crabs_alive);
+    out.count("hermit_crab_n", alive(HermitCrab));
     out.number("hermit_crab_condition", 3, condition(HermitCrab));
-    out.count("collonista_n", w.ecology.collonista_alive);
+    out.count("collonista_n", alive(Collonista));
     out.number("collonista_condition", 3, condition(Collonista));
     out.count("collonista_born", born(Collonista));
     out.count("collonista_died", died(Collonista));
     out.count("hermit_crab_died", died(HermitCrab));
+    for (name, species) in [
+        ("emerald_crab", EmeraldCrab),
+        ("brittle_star", BrittleStar),
+        ("astraea", Astraea),
+        ("turbo", Turbo),
+    ] {
+        out.count(&format!("{name}_n"), alive(species));
+        out.number(&format!("{name}_condition"), 3, condition(species));
+        out.count(&format!("{name}_died"), died(species));
+    }
     let settled = ["anemone", "giant_clam", "feather_duster"];
     for (q, name) in w.settled.iter().zip(settled) {
         out.count(&format!("{name}_n"), q.alive);

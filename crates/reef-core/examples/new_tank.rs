@@ -93,7 +93,7 @@ fn main() {
             e.diatom_cover_pct, e.turf_cover_pct, e.cyano_cover_pct,
             b.rock[1], b.rock[2], b.sand[1], b.sand[2], b.sand[3],
             c.plenum_o2_mg_l, e.mean_infauna_density,
-            e.trochus_alive + e.cerith_alive, e.snail_condition[0].min(e.snail_condition[1]), e.mean_snail_health,
+            e.snails_alive[0] + e.snails_alive[1], e.snail_condition[0].min(e.snail_condition[1]), e.mean_snail_health,
             fish.alive, fish.condition, coral.alive, coral.condition, c.ta_dkh,
         ));
     }

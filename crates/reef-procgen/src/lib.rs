@@ -50,6 +50,7 @@ pub mod shrimp_rig;
 #[allow(clippy::needless_range_loop)]
 pub mod snail;
 pub mod snail_body;
+mod stepping;
 #[allow(clippy::needless_range_loop)]
 pub mod stony;
 pub mod visual_rock;

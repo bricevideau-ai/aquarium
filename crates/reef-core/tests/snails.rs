@@ -112,7 +112,7 @@ fn snails_without_food_weaken_and_die() {
 
     keep(&mut w, 60, 0.0, 0.0);
     assert!(w.ecology.snails.is_empty(), "still alive after 85 days");
-    assert_eq!(w.telemetry().ecology.snails_died, [3, 3, 3, 3, 0, 0, 0]);
+    assert_eq!(w.telemetry().ecology.snails_died[..4], [3; 4]);
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn what_snails_are_made_of_is_all_accounted_for() {
         "{left} g of snail out of nothing (ate {})",
         life.eaten_g
     );
-    assert_eq!(life.died, [0; 7]);
+    assert!(life.died.iter().all(|&n| n == 0));
     // Sperm of the Stomatella is all that may have left
     assert!(left < 0.05 * life.imported_g + 0.02, "{left} g lost");
     assert!(life.shell_mol > 0.0);
@@ -139,10 +139,18 @@ fn well_fed_ceriths_and_stomatella_breed_and_trochus_do_not() {
     let mut w = tank([2, 4, 4, 0, 0]);
     keep(&mut w, 110, 0.10, 1.0);
     let t = w.telemetry().ecology;
-    assert_eq!(t.trochus_alive, 2);
+    assert_eq!(t.alive(SnailSpecies::Trochus), 2);
     assert_eq!(t.snails_born[0], 0);
-    assert!(t.cerith_alive > 4, "{} ceriths", t.cerith_alive);
-    assert!(t.stomatella_alive > 4, "{} Stomatella", t.stomatella_alive);
+    assert!(
+        t.alive(SnailSpecies::Cerith) > 4,
+        "{} ceriths",
+        t.alive(SnailSpecies::Cerith)
+    );
+    assert!(
+        t.alive(SnailSpecies::Stomatella) > 4,
+        "{} Stomatella",
+        t.alive(SnailSpecies::Stomatella)
+    );
     // The young are small and grow
     let smallest = |w: &ReefWorld| {
         let of_kind = w.ecology.snails.iter();
@@ -244,7 +252,11 @@ fn dove_snails_multiply_from_capsules_on_rock_and_glass() {
     let mut w = tank([0, 0, 0, 4, 0]);
     keep(&mut w, 60, 0.10, 1.0);
     let t = w.telemetry().ecology;
-    assert!(t.columbella_alive > 6, "{} dove snails", t.columbella_alive);
+    assert!(
+        t.alive(SnailSpecies::Columbella) > 6,
+        "{} dove snails",
+        t.alive(SnailSpecies::Columbella)
+    );
     let broods = &w.ecology.life.broods;
     assert!(broods.iter().any(|b| b.eggs_visible()));
     for b in broods {
@@ -331,7 +343,7 @@ fn nassarius_live_on_the_daily_meal_and_outlast_a_month_without() {
         let conditions = w.ecology.snails.iter().map(|s| s.condition);
         thinnest = conditions.fold(thinnest, f32::min);
     }
-    assert!(w.telemetry().ecology.nassarius_alive > 0);
+    assert!(w.telemetry().ecology.alive(SnailSpecies::Nassarius) > 0);
     assert!(
         (STARVED + 0.2..fed - 0.1).contains(&thinnest),
         "condition {thinnest} without meals"
@@ -476,4 +488,132 @@ fn hermit_crabs_eat_the_dead_and_starve_without_food() {
     assert!(w.ecology.life.eaten_g - before > 0.01);
     keep(&mut w, 40, 0.0, 0.0);
     assert_eq!(w.ecology.life.died[5], 3);
+}
+
+/// A tank with only `n` animals of one species.
+fn tank_of(species: SnailSpecies, n: usize) -> ReefWorld {
+    let mut counts = [0; SnailSpecies::ALL.len()];
+    counts[species as usize] = n;
+    tank(counts)
+}
+
+#[test]
+fn emerald_crabs_hide_by_day_and_graze_by_night() {
+    hide_by_day_and_graze_by_night(tank_of(SnailSpecies::EmeraldCrab, 4));
+}
+
+#[test]
+fn brittle_stars_hide_by_day_and_graze_by_night() {
+    hide_by_day_and_graze_by_night(tank_of(SnailSpecies::BrittleStar, 4));
+}
+
+#[test]
+fn a_crab_grows_only_when_it_slips_out_of_its_shell() {
+    let mut w = tank_of(SnailSpecies::EmeraldCrab, 1);
+    let start = w.ecology.snails[0].length_m();
+    let (mut size, mut steps) = (start, 0);
+    for _ in 0..140 {
+        keep(&mut w, 1, 0.5, 3.0);
+        let now = w.ecology.snails[0].length_m();
+        steps += (now > size) as usize;
+        assert!(now >= size && now < 1.15 * size, "from {size} to {now}");
+        size = now;
+    }
+    println!(
+        "{:.1} mm to {:.1} mm in {steps} molts",
+        1e3 * start,
+        1e3 * size
+    );
+    assert!((1..=4).contains(&steps), "{steps} molts in 140 days");
+    let life = &w.ecology.life;
+    assert_eq!(life.died[SnailSpecies::EmeraldCrab as usize], 0);
+    let left = life.imported_g + life.absorbed_g
+        - life.respired_g
+        - life.exported_g
+        - w.ecology.snail_tissue_g();
+    assert!(left.abs() < 1e-3, "{left} g lost");
+}
+
+#[test]
+fn the_shed_shell_of_a_crab_lies_about_and_dissolves() {
+    let mut w = tank_of(SnailSpecies::EmeraldCrab, 1);
+    let crab = &mut w.ecology.snails[0];
+    crab.rested_days = 1000.0;
+    let at = crab.patch_idx;
+    w.step_seconds(3600.0);
+    let shed = &w.shrimps.remains[0];
+    assert_eq!(shed.of, RemainsOf::CrabMolt);
+    assert!(shed.food.c > 0.0 && shed.lime_mol > 0.0);
+    assert!(w.ecology.snails[0].shell_is_soft());
+    let lime = shed.lime_mol;
+    let p = &w.baked.patches;
+    let (a, b) = (shed.patch, at);
+    let d = (p.pos_x[a] - p.pos_x[b]).hypot(p.pos_z[a] - p.pos_z[b]);
+    assert!(d < 0.2, "{d} m away");
+    // Its new shell takes lime from the water while the old one gives some back
+    w.step_days(1.0);
+    let laid = w.ecology.life.shell_mol;
+    assert!(laid > 0.6 * lime && laid < 1.4 * lime, "{laid} of {lime}");
+    assert!(w.shrimps.remains[0].lime_mol < lime);
+}
+
+#[test]
+fn brittle_stars_live_on_waste_and_never_climb_glass() {
+    let mut w = tank_of(SnailSpecies::BrittleStar, 4);
+    for _ in 0..30 {
+        keep(&mut w, 1, 0.02, 1.0);
+        for s in &w.ecology.snails {
+            let on = PatchMaterial::from_u8(w.baked.patches.material[s.patch_idx]);
+            assert!(matches!(
+                on,
+                PatchMaterial::LiveRock | PatchMaterial::SandTop
+            ));
+        }
+    }
+    let t = w.telemetry().ecology;
+    let fed = t.snail_condition[SnailSpecies::BrittleStar as usize];
+    assert!(fed > 1.0, "condition {fed}");
+    keep(&mut w, 60, 0.0, 0.0);
+    let t = w.telemetry().ecology;
+    assert!(
+        t.alive(SnailSpecies::BrittleStar) == 0
+            || t.snail_condition[SnailSpecies::BrittleStar as usize] < 0.7
+    );
+}
+
+#[test]
+fn a_turbo_eats_more_hair_algae_than_an_astraea() {
+    let eaten = |species| {
+        let mut w = tank_of(species, 4);
+        lay_table(&mut w, 0.0, 0.0);
+        for i in 0..w.ecology.n_patches {
+            let p = &w.baked.patches;
+            let rock = PatchMaterial::from_u8(p.material[i]) == PatchMaterial::LiveRock;
+            w.ecology.hair_g_m2[i] = if rock && p.norm_y[i] > 0.6 { 10.0 } else { 0.0 };
+        }
+        (0..40).for_each(|_| live(&mut w, 3.0));
+        w.ecology.life.eaten_g
+    };
+    let (turbo, astraea) = (eaten(SnailSpecies::Turbo), eaten(SnailSpecies::Astraea));
+    println!("{turbo} g eaten by Turbo, {astraea} g by Astraea");
+    assert!(
+        astraea > 0.1 && turbo > 1.1 * astraea,
+        "{turbo} against {astraea}"
+    );
+}
+
+#[test]
+fn crabs_and_stars_survive_a_save() {
+    let mut w = tank([1; SnailSpecies::ALL.len()]);
+    w.step_days(0.5);
+    let mut back = checkpoint_from_bytes(&checkpoint_to_bytes(&w).unwrap()).unwrap();
+    for w in [&mut w, &mut back] {
+        w.step_days(1.0);
+    }
+    let of = |w: &ReefWorld| -> Vec<_> {
+        let all = w.ecology.snails.iter();
+        all.map(|s| (s.species, s.patch_idx, s.condition, s.rested_days))
+            .collect()
+    };
+    assert_eq!(of(&w), of(&back));
 }

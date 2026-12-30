@@ -1,7 +1,7 @@
 //! A tank set up with dry sand and fresh live rock.
 
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, SnailSpecies, TankConfig};
 use reef_kernels::chem::{GUILD_AERO, GUILD_AOB, GUILD_NOB};
 
 fn fast_world(cfg: TankConfig) -> ReefWorld {
@@ -28,7 +28,7 @@ fn die_off_makes_ammonia_before_the_bacteria_are_there() {
     cfg.start_fresh();
     let mut w = fast_world(cfg);
     assert_eq!(w.telemetry().bacteria.sand, [0.0; 4], "dry sand is dead");
-    assert_eq!(w.telemetry().ecology.trochus_alive, 0);
+    assert_eq!(w.telemetry().ecology.alive(SnailSpecies::Trochus), 0);
 
     let early = w.step_days(1.0);
     let t = w.step_days(3.0);

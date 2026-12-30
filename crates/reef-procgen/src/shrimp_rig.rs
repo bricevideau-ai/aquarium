@@ -10,6 +10,7 @@ use crate::shrimp::{
     jaw_joints, leg_joints, swimmeret, tail_joint, whip, BONES, JAW_BONES, LEGS, LEG_BONES, LINKS,
     SWIMMERETS, SWIM_BONES, TAIL_BONES, WHIPS, WHIP_BONES,
 };
+use crate::stepping::{basis, plant_leg, Foot, Footing, Gait, FOOT_HIGH};
 use std::f32::consts::{PI, TAU};
 
 type V3 = [f32; 3];
@@ -36,8 +37,6 @@ const BEAT: [f32; 2] = [0.42, 0.72];
 /// It counts as standing below this speed, and as walking briskly at this one.
 const STANDS: f32 = 0.02;
 const WALK: f32 = 0.3;
-/// A foot stands at most this far above or below the ground under the body.
-const FOOT_HIGH: f32 = 0.12;
 /// A dead shrimp lies nearly on its side, its bases of the legs this high.
 const FALLEN: f32 = 1.32;
 const FALLEN_Y: f32 = 0.060;
@@ -59,35 +58,18 @@ mod follow {
 }
 
 /// Steps of the walking legs, by eye.
-mod step {
-    /// How long a foot is in the air (s), and how high.
-    pub const STEP_S: f32 = 0.17;
-    pub const HIGH: f32 = 0.055;
-    /// It steps when it is this far from its place, sooner above the speed `WALKS`, and beyond `OFF_MOST` whatever
-    /// its neighbours do.
-    pub const WALKS: f32 = 0.03;
-    pub const OFF_WALKING: f32 = 0.045;
-    pub const OFF: f32 = 0.06;
-    pub const OFF_MOST: f32 = 0.22;
-    /// It sets down ahead of its place by this much, at low speed by so many seconds of the way.
-    pub const AHEAD: f32 = 0.075;
-    pub const AHEAD_FROM: f32 = 0.25;
-    pub const AHEAD_S: f32 = 0.25;
-    /// and beside it by up to this.
-    pub const VARIES: f32 = 0.012;
-    /// Feeling for the ground: this near is touching it, this far down at most, and the longest move up and down.
-    pub const TOUCHES: f32 = 0.006;
-    pub const FEELS_DOWN: f32 = 0.27;
-    pub const FEELS_BACK: f32 = 0.05;
-    pub const FEELS_ON: f32 = 0.08;
-    /// Over an edge it tries these shares of the way from the body to its place, each time going most of the
-    /// distance to the nearest side.
-    pub const CLASPS_AT: [f32; 3] = [1.0, 0.7, 0.45];
-    pub const GOES: f32 = 0.9;
-    /// A hold is good within this reach of the body and this near to touching.
-    pub const REACHES: f32 = 0.34;
-    pub const NEARLY: f32 = 0.02;
-}
+const GAIT: Gait = Gait {
+    step_s: 0.17,
+    high: 0.055,
+    off_walking: 0.045,
+    off: 0.06,
+    off_most: 0.22,
+    ahead: 0.075,
+    ahead_from: 0.25,
+    reaches: 0.34,
+};
+/// Every foot sets down beside its place by up to this.
+const VARIES: f32 = 0.012;
 
 /// How the antennae and antennules trail, by eye.
 mod whips {
@@ -127,22 +109,6 @@ pub struct Drive {
     pub swimming: bool,
     /// How far the tail is folded under the body in an escape, 0..1.
     pub fold: f32,
-}
-
-#[derive(Clone, Copy, Default)]
-struct Foot {
-    at: V3,
-    from: V3,
-    to: V3,
-    /// Part of the step done; 1 = standing.
-    step: f32,
-}
-
-/// Columns: `dir`, and `side` made square to it.
-fn basis(dir: V3, side: V3) -> M3 {
-    let d = normalize(dir);
-    let s = normalize(sub(side, scale3(d, dot(side, d))));
-    transpose([d, s, cross(d, s)])
 }
 
 /// The shortest turn that brings the unit vector `a` to `b`.
@@ -284,7 +250,7 @@ impl Rig {
         }
         for i in 0..FEET {
             let k = i + FIRST_FOOT;
-            let seg = plant_leg(&body, k, self.feet[i].at, up, len);
+            let seg = plant_leg(&body, leg_joints(k), self.feet[i].at, up, len);
             out[LEG_BONES + 3 * k..LEG_BONES + 3 * k + 3].copy_from_slice(&seg);
         }
         self.busy_limbs(&mut out, wide, len);
@@ -355,91 +321,22 @@ impl Rig {
     }
 
     fn walk(&mut self, d: &Drive, stand: M3, ground: &dyn Fn(V3) -> f32, dt: f32, fresh: bool) {
-        use step::*;
         let len = d.length_m;
-        let up = self.up;
-        let find = |p: V3| {
-            // Feel downwards for something to stand on
-            let mut found = false;
-            let mut q = add(p, scale3(up, FOOT_HIGH * len));
-            let mut gone = 0.0;
-            for _ in 0..10 {
-                let gap = ground(q);
-                found = gap.abs() < TOUCHES * len;
-                if found || gone > FEELS_DOWN * len {
-                    break;
-                }
-                let go = gap.clamp(-FEELS_BACK * len, FEELS_ON * len);
-                q = sub(q, scale3(up, go));
-                gone += go;
-            }
-            if found {
-                return q;
-            }
-            // Over an edge: clasp the nearest side of what the body stands on
-            for near in CLASPS_AT {
-                let mut q = lerp3(d.pos, p, near);
-                for _ in 0..8 {
-                    let gap = ground(q);
-                    if gap.abs() < TOUCHES * len {
-                        break;
-                    }
-                    let slope: V3 = std::array::from_fn(|a| {
-                        let mut b = q;
-                        b[a] += SLOPE_M;
-                        ground(b) - gap
-                    });
-                    q = sub(q, scale3(normalize(slope), GOES * gap));
-                }
-                if length(sub(q, d.pos)) < REACHES * len && ground(q).abs() < NEARLY * len {
-                    return q;
-                }
-            }
-            q
-        };
-        let pace = length(self.velocity) / len;
-        let lead = scale3(self.velocity, (AHEAD / pace.max(AHEAD_FROM)).min(AHEAD_S));
-        for i in 0..FEET {
-            let mut rest = leg_joints(i + FIRST_FOOT)[3];
+        let homes = std::array::from_fn(|i| {
+            let rest = leg_joints(i + FIRST_FOOT)[3];
             // Every step lands a bit differently
             let vary = |k: f32| VARIES * ((self.time * 0.7 + 2.4 * i as f32) * k).sin();
-            rest = [rest[0] + vary(1.0), 0.0, rest[2] + vary(1.7)];
-            let home = add(d.pos, mat_vec(stand, scale3(rest, len)));
-            if fresh {
-                let at = find(home);
-                self.feet[i] = Foot {
-                    at,
-                    from: at,
-                    to: at,
-                    step: 1.0,
-                };
-                continue;
-            }
-            if d.swimming {
-                continue;
-            }
-            let foot = self.feet[i];
-            if foot.step < 1.0 {
-                let step = (foot.step + dt / STEP_S).min(1.0);
-                let s = smoothstep(0.0, 1.0, step);
-                let high = HIGH * len * (PI * step).sin();
-                self.feet[i].step = step;
-                self.feet[i].at = add(lerp3(foot.from, foot.to, s), scale3(up, high));
-                continue;
-            }
-            let off = sub(home, foot.at);
-            let off = length(sub(off, scale3(up, dot(off, up)))) / len;
-            // Neighbours wait for each other: the one across, and those before and behind
-            let up_now = |k: usize| self.feet[k].step < 1.0;
-            let wait =
-                up_now(i ^ 1) || (i >= 2 && up_now(i - 2)) || (i + 2 < FEET && up_now(i + 2));
-            let limit = if pace > WALKS { OFF_WALKING } else { OFF };
-            if (off > limit && !wait) || off > OFF_MOST {
-                self.feet[i].from = foot.at;
-                self.feet[i].to = find(add(home, lead));
-                self.feet[i].step = 0.0;
-            }
-        }
+            let rest = [rest[0] + vary(1.0), 0.0, rest[2] + vary(1.7)];
+            add(d.pos, mat_vec(stand, scale3(rest, len)))
+        });
+        let on = Footing {
+            ground,
+            body: d.pos,
+            up: self.up,
+            len,
+        };
+        let dt = (!d.swimming).then_some(dt);
+        GAIT.walk(&mut self.feet, homes, self.velocity, &on, dt, fresh);
     }
 
     /// The hump of the tail, and the swimmerets under it.
@@ -598,63 +495,6 @@ impl Rig {
         }
     }
 }
-
-/// Bones of walking leg `i`, from its base on the body to a foot on the ground.
-fn plant_leg(body: &Bone, i: usize, foot: V3, up: V3, len: f32) -> [Bone; 3] {
-    /// How far out the last segment leans, and the knee, against upright.
-    const SLANT: f32 = 0.33;
-    const KNEE_OUT: f32 = 0.35;
-    /// The leg is never quite straight (share of the length of its first two segments).
-    const STRAIGHT: f32 = 0.985;
-    let rest = leg_joints(i).map(|p| scale3(p, len));
-    let seg = |k: usize| length(sub(rest[k + 1], rest[k]));
-    let (a, b, c) = (seg(0), seg(1), seg(2));
-    let base = add(mat_vec(body.turn, rest[0]), body.shift);
-    let out = normalize(sub(foot, add(base, scale3(up, dot(sub(foot, base), up)))));
-    // The last segment comes down steeply, less so when the foot is far out
-    let mut down = normalize(add(scale3(up, -1.0), scale3(out, SLANT)));
-    let reach = STRAIGHT * (a + b);
-    for _ in 0..6 {
-        let wrist = sub(foot, scale3(down, c));
-        if length(sub(wrist, base)) <= reach {
-            break;
-        }
-        down = normalize(lerp3(down, normalize(sub(foot, base)), 0.35));
-    }
-    let mut wrist = sub(foot, scale3(down, c));
-    let to = sub(wrist, base);
-    let d = length(to).clamp(1.02 * (a - b).abs(), reach);
-    let dir = normalize(to);
-    wrist = add(base, scale3(dir, d));
-    // The knee stands up and out
-    let x = (a * a - b * b + d * d) / (2.0 * d);
-    let h = (a * a - x * x).max(0.0).sqrt();
-    let pole = add(up, scale3(out, KNEE_OUT));
-    let pole = normalize(sub(pole, scale3(dir, dot(pole, dir))));
-    let knee = add(base, add(scale3(dir, x), scale3(pole, h)));
-    let now = [base, knee, wrist, foot];
-
-    let plane = |p: &[V3; 4]| cross(sub(p[1], p[0]), sub(p[2], p[0]));
-    let (n0, n1) = (plane(&rest), cross(pole, dir));
-    // Same hand at rest and now
-    let out0 = [rest[3][0] - rest[0][0], 0.0, rest[3][2] - rest[0][2]];
-    let up_out = cross([0.0, 1.0, 0.0], out0);
-    let n0 = if dot(n0, up_out) < 0.0 {
-        scale3(n0, -1.0)
-    } else {
-        n0
-    };
-    std::array::from_fn(|k| {
-        let was = basis(sub(rest[k + 1], rest[k]), n0);
-        let is = basis(sub(now[k + 1], now[k]), n1);
-        let turn = mat_mul(is, transpose(was));
-        Bone {
-            turn,
-            shift: sub(now[k], mat_vec(turn, rest[k])),
-        }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -40,7 +40,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, settled animals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 47] = [
+pub const STOCK: [Entry; 51] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -96,6 +96,38 @@ pub const STOCK: [Entry; 47] = [
         label: "Collonista",
         tip: "Round snails of up to 6 mm that ride in on live rock. They hide by day, eat the films\non rock and glass at night, and multiply on their own.",
         most: MAX_TINY_SNAILS,
+    },
+    Entry {
+        kind: Kind::Snail(SnailSpecies::Astraea),
+        arg: "astraea",
+        help: "*Astraea* snails (*Lithopoma tectum*) on the rock and glass",
+        label: "Astraea",
+        tip: "A knobbly cone 2 to 3 cm high that grazes turf and films off rock and glass all day.\nIt does not breed in a tank.",
+        most: MAX_SNAILS,
+    },
+    Entry {
+        kind: Kind::Snail(SnailSpecies::Turbo),
+        arg: "turbo",
+        help: "*Turbo fluctuosus* snails on the rock and glass",
+        label: "Turbo",
+        tip: "A large turban snail, 3 to 4 cm when bought, that mows hair algae and turf. It eats several times\nas much as a Trochus and starves where little grows.",
+        most: MAX_SNAILS,
+    },
+    Entry {
+        kind: Kind::Snail(SnailSpecies::EmeraldCrab),
+        arg: "emerald-crabs",
+        help: "Emerald crabs (*Mithraculus sculptus*), out on the rock at night",
+        label: "Emerald crabs",
+        tip: "Mithraculus sculptus hides under the rock by day. At night it plucks hair algae and turf and comes for\nleftovers. It grows by slipping out of its shell, which lies about for some days.",
+        most: MAX_SNAILS,
+    },
+    Entry {
+        kind: Kind::Snail(SnailSpecies::BrittleStar),
+        arg: "brittle-stars",
+        help: "Brittle stars (*Ophiocoma echinata*), out at night",
+        label: "Brittle stars",
+        tip: "Ophiocoma echinata hides under the rock by day. At night it sweeps up waste, combs crumbs out of\nthe water with its spiny arms and gathers leftovers.",
+        most: MAX_SNAILS,
     },
     Entry {
         kind: Kind::Urchin,
