@@ -1,4 +1,4 @@
-# Snails: Trochus, ceriths, Stomatella, dove snails, Nassarius, Collonista; hermit crabs
+# Snails: Trochus, Astraea, Turbo, ceriths, Stomatella, dove snails, Nassarius, Collonista; hermit crabs
 
 Code: `reef-core/src/snail_life.rs` (life, one `SnailTraits` per species), `ecology.rs` (moving and grazing), `reef-procgen/src/` (shells and bodies).
 How to read the tables: [README](README.md#how-to-read-these-pages).
@@ -54,6 +54,26 @@ Tiny top-shells that come with live rock. A tank starts without them. They use t
 **Assumed**: 1 mm of growth a month at best, a clutch every 20 days, two surviving young a clutch. In a tank with plenty of food, ten become over thirty within 100 days, and none lives through 40 days without food (`tests/snails.rs`).
 
 The shell (round, cream with red-brown streaks), the pale body and the white lid are drawn from descriptions, without measurements.
+
+## Astraea and Turbo
+
+*Lithopoma tectum* (the "Astraea" of the shops) and *Turbo fluctuosus* use the code of *Trochus* too.
+
+| What | Astraea | Turbo | Published | Basis |
+| --- | --- | --- | --- | --- |
+| Shell when bought | 24 mm | 34 mm | - | hobby |
+| Largest shell | 62 mm | 85 mm | [63 mm][wast]; [25 to 86 mm][wtur] | these species |
+| Dry flesh | 0.24 g | 0.69 g | - | **estimated** from *Trochus* by length cubed |
+| Upkeep a day | 1.7% | 1.3% | - | **estimated** from *Trochus*, mass to the power −1/4 |
+| Most it eats a day | 20% of its flesh | 15.5% | 8.1 to 9.5% of 1.5 g at 20 °C in *Turbo sarmaticus* ([Foster & Hodgson 1998][turbo]), about 14 to 16% at 25.5 °C and the mass of ours | the same genus for *Turbo* |
+| Ground grazed a day | 590 cm² | 1300 cm² | - | **estimated** from *Trochus*, mass to the power 3/4 |
+| Folds on a whorl | 23 | - | [about 23][wast] | this species |
+| Life once grown | 2.5 years | 1.5 years | 2 to 3 and 1 to 2 years ([Aquarium Breeder][ablives]) | hobby, sources not named |
+| Growth of the shell at best | 1.5 mm a month | 2.5 mm a month | - | assumed |
+
+*Turbo* takes hair algae more readily than *Astraea*, as keepers report; how much more is **assumed**. Neither breeds here. Not modelled: an *Astraea* on its back that cannot right itself.
+
+Their shells are drawn from photos of wild ones on [iNaturalist](https://www.inaturalist.org), by eye.
 
 ## How they look from below, through the glass
 
@@ -121,6 +141,8 @@ Assumed: shell of 18 mm, 0.10 g of dry tissue, at most 30% of the tissue eaten a
 [turbo]: https://www.sciencedirect.com/science/article/abs/pii/S0044848698003159
 [shim]: http://reefkeeping.com/issues/2004-05/rs/index.php
 [aqco]: https://www.aquaticcommunity.com/SwSnails/Collonista.php
+[wast]: https://en.wikipedia.org/wiki/Lithopoma_tectum
+[wtur]: https://en.wikipedia.org/wiki/Turbo_fluctuosus
 [ablives]: https://aquariumbreeder.com/how-long-do-aquarium-and-land-snails-live/
 [trochuslives]: https://www.uog.edu/_resources/files/ml/theses/MLThesis_SmithB.D.pdf
 [cerithlives]: https://pdfs.semanticscholar.org/4d5c/d6fb0cc0b7793dcc72bd294181b3ff03cdde.pdf

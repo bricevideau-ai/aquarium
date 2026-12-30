@@ -36,6 +36,12 @@ const WAVES: f32 = 0.85;
 const CREEPS: f32 = 0.10;
 /// An arm that fishes in the water stands up by this at its end.
 const FISHES: f32 = 1.6;
+/// It fishes in rounds of so many seconds, for this share of each, every arm this much later than the one before.
+const FISHES_EVERY_S: f32 = 20.0;
+const FISHES_FOR: f32 = 0.4;
+const FISHES_LATER: f32 = 0.37;
+/// The points of an arm lie so many radii off the ground.
+const CLEAR: f32 = 1.05;
 
 /// What the brittle star is doing.
 #[derive(Clone, Copy, Debug)]
@@ -135,8 +141,8 @@ impl Rig {
                 leads: if from_leader == 0 { walks } else { 0.0 },
                 // At rest in the dark, two arms fish in the water in turn
                 fishes: {
-                    let turn = (t * 0.05 + 0.37 * i as f32).fract();
-                    if d.about && turn < 0.4 {
+                    let turn = (t / FISHES_EVERY_S + FISHES_LATER * i as f32).fract();
+                    if d.about && turn < FISHES_FOR {
                         1.0 - walks
                     } else {
                         0.0
@@ -222,7 +228,7 @@ impl Rig {
             let held = rows * lift * LIFTS * (PI * s.powf(0.8)).sin()
                 + part.leads * 0.10 * smoothstep(0.5, 1.0, s) * (1.0 + (t * 1.1 + own).sin())
                 + part.fishes * FISHES * s.powi(2);
-            let gap = ground(next) - (1.05 * r + held) * len;
+            let gap = ground(next) - (CLEAR * r + held) * len;
             let next = sub(
                 next,
                 scale3(over, gap.clamp(-OFF * LINK * len, DOWN * LINK * len)),
@@ -303,6 +309,40 @@ mod tests {
         let rig = walk(&|p| p[1], &|_| 0.0);
         let low = rig.arms().iter().flatten().filter(|p| p[1] < 0.004);
         assert!(low.count() > ARMS * LINKS / 3);
+    }
+
+    #[test]
+    fn it_rows_forward() {
+        const DT: f32 = 1.0 / 60.0;
+        const SPEED: f32 = 0.012;
+        const MID: usize = LINKS / 2;
+        let mut rig = Rig::new(3);
+        let mut before = [[0.0; 3]; ARMS];
+        // Way and height of the arms as they swing forward, and as they sweep back
+        let mut high = [0.0; 2];
+        let mut n = [0; 2];
+        for f in 0..900 {
+            let x = SPEED * DT * f as f32;
+            let place = Place {
+                pos: [x, 0.0, 0.0],
+                normal: [0.0, 1.0, 0.0],
+                heading: [1.0, 0.0, 0.0],
+                length_m: LEN,
+            };
+            rig.advance(&Drive { place, about: true }, &|p| p[1], DT);
+            for (i, arm) in rig.arms().iter().enumerate() {
+                let now = [arm[MID][0] - x, arm[MID][1], arm[MID][2]];
+                let on = now[0] - before[i][0];
+                if f > 120 && rig.parts[i].rows.abs() > 0.9 && on.abs() > 0.3 * SPEED * DT {
+                    let k = (on < 0.0) as usize;
+                    high[k] += now[1];
+                    n[k] += 1;
+                }
+                before[i] = now;
+            }
+        }
+        let [forward, back] = [high[0] / n[0] as f32, high[1] / n[1] as f32];
+        assert!(forward > 1.5 * back, "{forward} forward, {back} back");
     }
 
     #[test]

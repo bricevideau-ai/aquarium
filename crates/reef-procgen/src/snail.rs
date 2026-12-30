@@ -244,11 +244,11 @@ fn turbo_animal() -> (Anatomy, Posture) {
     const LARGER: f32 = 1.35;
     let body = Anatomy {
         foot_widest: 0.38,
-        operculum_radius: 0.0078,
+        operculum_radius: 0.0062,
         skin: [0.022, 0.024, 0.016],
         skin_side: [0.085, 0.085, 0.045],
         sole: [0.58, 0.47, 0.30],
-        operculum: [0.70, 0.70, 0.60],
+        operculum: [0.40, 0.40, 0.31],
         ..trochus_animal().0.grown(LARGER)
     };
     let posture = Posture {

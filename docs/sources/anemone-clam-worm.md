@@ -69,4 +69,4 @@ Read in December 2026: Klumpp & Griffiths, Szczebak et al., Scott et al., the Bi
 
 ## Not modelled
 
-Anemones that walk to a better place (ours stays where it is put), sting corals or are drawn into a pump; a clam's hold on the rock (it is drawn as if it had bored in); eggs and larvae of all three; the lime of a dead clam's shell, which is left out of the water's budget.
+Anemones stinging corals or being drawn into a pump; a clam's hold on the rock (it is drawn as if it had bored in); eggs and larvae of all three; the lime of a dead clam's shell, which is left out of the water's budget.
