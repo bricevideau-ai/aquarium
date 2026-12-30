@@ -4,9 +4,11 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
+use rayon::prelude::*;
 use reef_procgen::BakedAquascape;
 
 use crate::flow::FlowFieldCache;
+use crate::nearby::Nearby;
 use crate::vec3::{add_scaled, dist, normalize, V3};
 
 /// Cells of the map of open water (m).
@@ -50,7 +52,7 @@ pub(crate) struct Chart {
     /// Room (m) at the middle of each cell.
     pub(crate) room: Vec<f32>,
     /// Corals, as balls.
-    balls: Vec<(V3, f32)>,
+    balls: Nearby,
     /// Soft crowns that a clownfish may live in, the best first.
     pub(crate) hosts: Vec<(V3, f32)>,
 }
@@ -71,10 +73,11 @@ impl Chart {
         let mut chart = Self {
             n,
             room: Vec::new(),
-            balls,
+            balls: Nearby::new(balls),
             hosts,
         };
         let room = (0..n[0] * n[1] * n[2])
+            .into_par_iter()
             .map(|c| chart.room_at(baked, chart.middle(c)))
             .collect();
         chart.room = room;
@@ -108,9 +111,7 @@ impl Chart {
         let sand = q[1] - field.sand_height(q[0], q[2]);
         let surface = tank.water_surface_y - SURFACE_M - q[1];
         let open = field.eval_rock_sdf(q).min(sand).min(surface).min(walls);
-        self.balls
-            .iter()
-            .fold(open, |o, (c, r)| o.min(dist(*c, q) - r))
+        self.balls.room(q, open)
     }
 
     /// Away from the nearest solid thing.
