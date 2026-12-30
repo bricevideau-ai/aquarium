@@ -7,6 +7,8 @@
 //!    and refines with `warmup_steps + average_steps` to resolve rock wakes, boundary layers,
 //!    and sand-bed dynamic pressure gradients `P_bed(x, z)`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use rayon::prelude::*;
 use reef_kernels::granular::log_law_drag;
 use reef_kernels::lbm::{
@@ -317,6 +319,36 @@ impl PumpClock<'_> {
     }
 }
 
+/// How much of the computer a flow may take while it is solved.
+#[derive(Debug, Default)]
+pub(crate) struct Pace {
+    /// Half of the threads, as long as nobody waits for it.
+    in_background: bool,
+    awaited: AtomicBool,
+}
+
+impl Pace {
+    pub(crate) fn in_background() -> Self {
+        Self {
+            in_background: true,
+            ..Self::default()
+        }
+    }
+
+    /// Somebody waits for the flow from now on.
+    pub(crate) fn hurry(&self) {
+        self.awaited.store(true, Ordering::Relaxed);
+    }
+
+    /// Fewest of `n` parts of a step that one thread takes on.
+    fn least_share(&self, n: usize) -> usize {
+        if !self.in_background || self.awaited.load(Ordering::Relaxed) {
+            return 1;
+        }
+        (n / (rayon::current_num_threads() / 2).max(1)).max(1)
+    }
+}
+
 /// Run LBM iterations on an arbitrary 3D grid with optional initial velocity/density seed.
 #[allow(clippy::too_many_arguments)]
 fn run_lbm_grid(
@@ -330,6 +362,7 @@ fn run_lbm_grid(
     warmup_steps: usize,
     average_steps: usize,
     clock: Option<&PumpClock>,
+    pace: &Pace,
 ) -> LbmAverages {
     let nx = dims.nx as usize;
     let ny = dims.ny as usize;
@@ -376,14 +409,11 @@ fn run_lbm_grid(
         force_z[act.idx] += act.force_lat[2];
     }
 
-    let mut acc_ux = vec![0.0_f32; n_cells];
-    let mut acc_uy = vec![0.0_f32; n_cells];
-    let mut acc_uz = vec![0.0_f32; n_cells];
-    let mut acc_rho = vec![0.0_f32; n_cells];
+    /// Velocity, density, eddy viscosity and square of the speed of a cell, added up over the steps.
+    const SUMS: usize = 6;
+    let mut sums = vec![[0.0_f32; SUMS]; n_cells];
     // Rounding errors of a long sum near 1 would drown the pressure: sum the small differences
     let rho_base = if clock.is_some() { 1.0 } else { 0.0 };
-    let mut acc_nut = vec![0.0_f32; n_cells];
-    let mut acc_u2 = vec![0.0_f32; n_cells];
 
     let total_steps = warmup_steps + average_steps.max(1);
     let slab_size = nx * ny;
@@ -424,10 +454,12 @@ fn run_lbm_grid(
             .zip(uy_buf.par_chunks_mut(slab_size))
             .zip(uz_buf.par_chunks_mut(slab_size))
             .zip(nut_buf.par_chunks_mut(slab_size))
+            .zip(sums.par_chunks_mut(slab_size))
             .enumerate()
+            .with_min_len(pace.least_share(dims.nz as usize))
             .for_each_init(
                 || vec![0.0_f32; row_scratch(nx)],
-                |scratch, (iz, (((((f_slab, rho_s), ux_s), uy_s), uz_s), nut_s))| {
+                |scratch, (iz, ((((((f_slab, rho_s), ux_s), uy_s), uz_s), nut_s), sums))| {
                     for iy in 0..ny {
                         let row = nx * iy..nx * (iy + 1);
                         let mut out = LbmRow {
@@ -442,21 +474,21 @@ fn run_lbm_grid(
                         };
                         lbm_step_row([iy, iz], params, &cells, &f_curr, scratch, &mut out);
                     }
+                    if step < warmup_steps {
+                        return;
+                    }
+                    for (i, sum) in sums.iter_mut().enumerate() {
+                        let u = [ux_s[i], uy_s[i], uz_s[i]];
+                        let u2 = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+                        let now = [u[0], u[1], u[2], rho_s[i] - rho_base, nut_s[i], u2];
+                        for (sum, x) in sum.iter_mut().zip(now) {
+                            *sum += x;
+                        }
+                    }
                 },
             );
 
         std::mem::swap(&mut f_curr, &mut f_next);
-
-        if step >= warmup_steps {
-            for i in 0..n_cells {
-                acc_ux[i] += ux_buf[i];
-                acc_uy[i] += uy_buf[i];
-                acc_uz[i] += uz_buf[i];
-                acc_rho[i] += rho_buf[i] - rho_base;
-                acc_nut[i] += nut_buf[i];
-                acc_u2[i] += ux_buf[i] * ux_buf[i] + uy_buf[i] * uy_buf[i] + uz_buf[i] * uz_buf[i];
-            }
-        }
     }
 
     let final_mass: f64 = rho_buf
@@ -468,13 +500,11 @@ fn run_lbm_grid(
     let mass_drift_rel = ((final_mass - initial_mass).abs() / initial_mass) as f32;
 
     let inv_avg = 1.0 / average_steps.max(1) as f32;
-    for i in 0..n_cells {
-        acc_ux[i] *= inv_avg;
-        acc_uy[i] *= inv_avg;
-        acc_uz[i] *= inv_avg;
-        acc_rho[i] = rho_base + acc_rho[i] * inv_avg;
-        acc_nut[i] *= inv_avg;
-        acc_u2[i] *= inv_avg;
+    let mean = |k: usize| -> Vec<f32> { sums.iter().map(|s| s[k] * inv_avg).collect() };
+    let [acc_ux, acc_uy, acc_uz, mut acc_rho, acc_nut, acc_u2]: [_; SUMS] =
+        std::array::from_fn(mean);
+    for rho in &mut acc_rho {
+        *rho += rho_base;
     }
     // Resolved turbulent kinetic energy over the window: (<|u|^2> - |<u>|^2) / 2
     let acc_tke: Vec<f32> = (0..n_cells)
@@ -1039,6 +1069,18 @@ pub fn solve_flow(
     start: Option<&FlowFieldCache>,
     opts: FlowSolveOptions,
 ) -> FlowFieldCache {
+    solve_flow_at(baked, pumps, shape, start, opts, &Pace::default())
+}
+
+/// [`solve_flow`] with as many threads as `pace` allows. They make no difference to the result.
+pub(crate) fn solve_flow_at(
+    baked: &BakedAquascape,
+    pumps: &[PumpConfig],
+    shape: &WaterShape,
+    start: Option<&FlowFieldCache>,
+    opts: FlowSolveOptions,
+    pace: &Pace,
+) -> FlowFieldCache {
     let dims = baked.lbm_dims;
     let bdims = baked.bulk_dims;
     let nx = dims.nx as usize;
@@ -1144,6 +1186,7 @@ pub fn solve_flow(
                 opts.coarse_steps + COARSE_AVERAGE_STEPS + fine_steps / 2,
             )
             .as_ref(),
+            pace,
         );
 
         // Prolongate coarse 2 cm velocity & density field onto the fine 1 cm grid (trilinear)
@@ -1213,6 +1256,7 @@ pub fn solve_flow(
         warmup_steps,
         average_steps,
         clock(dt_lbm, fine_steps).as_ref(),
+        pace,
     );
 
     // 4. Convert time-averaged lattice quantities into SI physical units
