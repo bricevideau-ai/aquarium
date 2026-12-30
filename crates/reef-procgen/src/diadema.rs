@@ -38,7 +38,7 @@ const UNDERSIDE: f32 = 0.20;
 const ROWS: usize = 11;
 const FROM: f32 = 0.38;
 const TO: f32 = 2.45;
-const WIDEST: f32 = 30.0;
+const WIDEST: f32 = 29.0;
 /// Radius of a long spine at its root.
 const SPINE_R: f32 = 0.0125;
 /// Its length in a grown animal: on top, around the waist and under the test; and how much they differ.
