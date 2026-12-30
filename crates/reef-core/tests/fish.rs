@@ -172,7 +172,14 @@ fn swim(w: &mut ReefWorld, s: usize, mut each: impl FnMut(&ReefWorld)) {
         w.advance_snails_visual(DT);
         for (f, (pos, nose)) in w.fishes.fishes.iter().zip(before) {
             let pace = gap(f.pos, pos) / DT / f.length_m;
-            assert!(pace < 14.0, "{pace} lengths per second");
+            assert!(
+                pace < 14.0,
+                "{pace} lengths per second, {:?} {pos:?} to {:?} {:?} {:?}",
+                f.species,
+                f.pos,
+                f.motion,
+                f.home
+            );
             assert!(gap(f.nose, nose) < 0.35, "spun round");
             let room = w.baked.field.eval_rock_sdf(f.pos);
             assert!(
@@ -340,6 +347,8 @@ fn tangs_roam_the_reef_and_pick_at_it() {
     let (mut bites, mut near, mut tight) = (0, 0, 0);
     let mut open = false;
     let mut steps = 0;
+    let mut flicks = 0;
+    let mut last = ([0.0; 3], [0.0; 3]);
     swim(&mut w, 240, |w| {
         steps += 1;
         let [a, b] = &w.fishes.fishes[..] else {
@@ -355,7 +364,13 @@ fn tangs_roam_the_reef_and_pick_at_it() {
         bites += (gape && !open) as usize;
         open = gape;
         tight += (w.baked.field.eval_rock_sdf(snout) < -0.004) as usize;
+        // The head flicks aside after a bite
+        let still = gap(a.pos, last.0) < 0.05 * a.length_m / 60.0 * 4.0;
+        let turned: f32 = (0..3).map(|k| a.nose[k] * last.1[k]).sum();
+        flicks += (still && turned.clamp(-1.0, 1.0).acos() * 60.0 > 5.0) as usize;
+        last = (a.pos, a.nose);
     });
+    assert!(flicks > 40, "{flicks} steps of tearing");
     assert!(hi[0] - lo[0] > 0.25, "stays between {lo:?} and {hi:?}");
     assert!((20..400).contains(&bites), "{bites} bites in four minutes");
     assert!(near < steps / 50, "{near} of {steps} steps in each other");
@@ -369,6 +384,29 @@ fn tangs_roam_the_reef_and_pick_at_it() {
     swim(&mut w, 90, |_| {});
     for f in &w.fishes.fishes {
         assert!(f.motion.in_hole(), "awake at {:?}, {:?}", f.pos, f.home);
+    }
+}
+
+#[test]
+fn wrasses_go_to_bed_before_tangs() {
+    let mut w = tank(1, 0);
+    w.set_fishes(FishSpecies::YellowTang, 1);
+    w.set_fishes(FishSpecies::Wrasse, 1);
+    // Dusk
+    let photo = w.config.light.photoperiod;
+    let mut minutes = (12 * 60..24 * 60).map(|m| m as f32 / 60.0);
+    let hour = minutes
+        .find(|h| *h > 12.0 && photo.intensity_at_hour(*h) < 0.04)
+        .expect("the lamp goes out");
+    let mut hours_on = hour - w.hour_of_day();
+    if hours_on < 0.0 {
+        hours_on += 24.0;
+    }
+    w.sim_time_s += (hours_on * 3600.0) as f64;
+    swim(&mut w, 60, |_| {});
+    for f in &w.fishes.fishes {
+        let late = f.species == FishSpecies::YellowTang;
+        assert_eq!(f.motion.in_hole(), !late, "{:?}", f.species);
     }
 }
 

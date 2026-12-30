@@ -35,23 +35,22 @@ void vertex() {
 	}
 }
 
-const vec3 ORANGE = vec3(0.86, 0.17, 0.016);
-const vec3 MAROON = vec3(0.13, 0.014, 0.012);
-const vec3 DUSK = vec3(0.030, 0.007, 0.012);
-const vec3 STRIPE = vec3(0.045, 0.16, 0.12);
+const vec3 ORANGE = vec3(0.86, 0.13, 0.010);
+const vec3 MAROON = vec3(0.24, 0.024, 0.008);
+const vec3 DUSK = vec3(0.050, 0.008, 0.016);
+const vec3 STRIPE = vec3(0.040, 0.085, 0.060);
 
 // Pearly in front, orange from the middle on, dusky red at the tail
 vec3 flank_colour(float s, float u) {
 	float wob = 0.05 * (noise3(vec3(s * 14.0, u * 3.0, seed * 30.0)) - 0.5);
 	float x = s + wob + 0.05 * (0.5 - u);
 	vec3 pearl = mix(vec3(0.66, 0.68, 0.70), vec3(0.50, 0.44, 0.62), smoothstep(0.18, 0.48, s) * (1.0 - 0.6 * smoothstep(0.35, 0.8, u)));
-	vec3 c = mix(pearl, vec3(0.80, 0.36, 0.20), smoothstep(0.42, 0.55, x));
-	c = mix(c, ORANGE, smoothstep(0.50, 0.63, x));
-	c = mix(c, vec3(0.42, 0.045, 0.012), smoothstep(0.64, 0.76, x));
-	// Dark specks close up into a dusky blotch before the tail
-	float speck = noise3(vec3(s * 260.0, u * 60.0, seed * 9.0));
-	float dusk = smoothstep(0.60, 0.82, x);
-	c = mix(c, DUSK, smoothstep(0.9 - dusk, 1.55 - dusk, speck + 0.1) * 0.92);
+	vec3 c = mix(pearl, vec3(0.80, 0.36, 0.20), smoothstep(0.38, 0.50, x));
+	c = mix(c, ORANGE, smoothstep(0.45, 0.60, x));
+	c = mix(c, vec3(0.44, 0.040, 0.010), smoothstep(0.66, 0.80, x));
+	// It darkens to a dusky blotch before the tail, the scales a little unevenly
+	float speck = noise3(vec3(s * 260.0, u * 60.0, seed * 9.0)) - 0.5;
+	c = mix(c, DUSK, 0.88 * smoothstep(0.70, 0.86, x + 0.05 * speck));
 	return c;
 }
 
@@ -62,7 +61,7 @@ vec3 skin(float s, float side, out float rough) {
 	vec3 c = flank_colour(s, u);
 	// Yellow-green face, drawn out over the nape
 	vec3 yellow = mix(vec3(0.50, 0.54, 0.045), vec3(0.27, 0.46, 0.10), smoothstep(0.03, 0.12, s));
-	float face = 1.0 - smoothstep(0.075, 0.20, s + 0.20 * (u - 0.25));
+	float face = 1.0 - smoothstep(0.090, 0.22, s + 0.20 * (u - 0.25));
 	c = mix(c, yellow, 0.92 * face);
 	// Rosy sheen on the cheek and gill cover
 	float cheek = exp(-pow((s - 0.135) / 0.035, 2.0) - pow((u - 0.56) / 0.12, 2.0));
@@ -160,7 +159,7 @@ void fragment() {
 	} else if (part == 3 || part == 4) {
 		// Clear and pale in front; behind, orange at the foot, a green line, a black border
 		float back = part == 3 ? smoothstep(0.02, 0.42, u) : smoothstep(0.12, 0.62, u);
-		vec3 pale = vec3(0.74, 0.74, 0.55);
+		vec3 pale = vec3(0.70, 0.50, 0.14);
 		vec3 foot = mix(pale, flank_colour(s, part == 3 ? 0.2 : 0.8), smoothstep(0.05, 0.40, u));
 		float border = mix(0.94, part == 3 ? 0.46 : 0.42, back);
 		col = foot;
@@ -169,16 +168,16 @@ void fragment() {
 		float dark = smoothstep(border - 0.05, border + 0.05, h);
 		col = mix(col, mix(DUSK, MAROON, 0.35 * ray), dark);
 		float at_line = h - border + 0.05;
-		col = mix(col, STRIPE, line(at_line, 0.055) * smoothstep(part == 3 ? 0.20 : 0.45, part == 3 ? 0.40 : 0.60, u));
+		col = mix(col, STRIPE, 0.8 * line(at_line, 0.030) * smoothstep(part == 3 ? 0.20 : 0.45, part == 3 ? 0.40 : 0.60, u));
 		// The very rim glows orange-red
 		col = mix(col, vec3(0.40, 0.05, 0.012), smoothstep(0.955, 0.985, h) * back);
-		alpha = mix(mix(0.42, 0.75, ray), 0.96, max(dark, smoothstep(0.2, 0.55, u)));
+		alpha = mix(mix(0.62, 0.88, ray), 0.96, max(dark, smoothstep(0.2, 0.55, u)));
 		alpha = mix(alpha, 0.98, 1.0 - smoothstep(0.0, 0.10, h));
 	} else if (part == 5) {
 		float v = UV2.y;
-		col = mix(mix(DUSK * 1.6, MAROON * 1.1, h), DUSK, smoothstep(0.35, 0.95, abs(v)) * 0.85);
+		col = mix(mix(DUSK * 1.4, MAROON, h), DUSK, smoothstep(0.35, 0.95, abs(v)) * 0.6);
 		col = mix(col, MAROON * 1.3, 0.35 * ray);
-		col = mix(col, STRIPE, line(abs(v) - mix(0.72, 0.10, smoothstep(0.0, 1.0, h)), 0.050) * (1.0 - smoothstep(0.80, 0.92, h)));
+		col = mix(col, STRIPE, line(abs(v) - mix(0.72, 0.10, smoothstep(0.0, 1.0, h)), 0.028) * (1.0 - smoothstep(0.80, 0.92, h)));
 		col = mix(col, vec3(0.34, 0.045, 0.012), smoothstep(0.965, 0.985, h));
 		alpha = mix(0.97, 0.80, smoothstep(0.6, 1.0, h) * (1.0 - ray));
 	} else if (part == 6) {

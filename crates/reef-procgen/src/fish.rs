@@ -64,7 +64,9 @@ const TIP: f32 = 0.006;
 const MOUTH: [f32; 2] = [0.027, -0.010];
 /// Middle of the eye: distance from the snout and height; its radius, and how far the ball stands out.
 const EYE: [f32; 2] = [0.068, 0.020];
-const EYE_R: f32 = 0.0285;
+const EYE_R: f32 = 0.0310;
+/// Radius of the skin's hole around the eye.
+const SOCKET: f32 = EYE_R + 0.001;
 const EYE_OUT: f32 = 0.0135;
 /// Exponent of the cross-section: a little flatter on the sides than an ellipse (1).
 const KEEL: f32 = 0.88;
@@ -139,15 +141,15 @@ pub(crate) fn blunt(s: f32, long: f32) -> f32 {
 /// width).
 pub fn top(s: f32) -> f32 {
     let line = [
-        (0.0, 0.026),
-        (0.03, 0.044),
-        (0.07, 0.058),
-        (0.12, 0.066),
-        (0.20, 0.073),
-        (0.30, 0.077),
-        (0.45, 0.074),
-        (0.60, 0.065),
-        (0.72, 0.054),
+        (0.00, 0.026),
+        (0.03, 0.046),
+        (0.07, 0.063),
+        (0.12, 0.075),
+        (0.20, 0.085),
+        (0.30, 0.089),
+        (0.45, 0.085),
+        (0.60, 0.072),
+        (0.72, 0.057),
         (0.86, 0.046),
     ];
     TIP + (profile(s, &line) - TIP) * blunt(s, BLUNT)
@@ -155,15 +157,15 @@ pub fn top(s: f32) -> f32 {
 
 pub fn bottom(s: f32) -> f32 {
     let line = [
-        (0.0, -0.016),
-        (0.03, -0.033),
-        (0.07, -0.050),
-        (0.12, -0.062),
-        (0.20, -0.073),
-        (0.30, -0.078),
-        (0.45, -0.073),
-        (0.60, -0.063),
-        (0.72, -0.052),
+        (0.00, -0.016),
+        (0.03, -0.035),
+        (0.07, -0.055),
+        (0.12, -0.070),
+        (0.20, -0.083),
+        (0.30, -0.088),
+        (0.45, -0.083),
+        (0.60, -0.070),
+        (0.72, -0.055),
         (0.86, -0.045),
     ];
     TIP + (profile(s, &line) - TIP) * blunt(s, BLUNT)
@@ -279,7 +281,7 @@ fn body(m: &mut ProcMesh) {
             } else {
                 0.0036 * (back / 0.0022).exp() - 0.0012 * (back / 0.03).exp()
             } * (1.0 - smoothstep(0.022, 0.046, y));
-            let r = ((s - EYE[0]) / 0.0295).hypot((y - EYE[1]) / 0.0295);
+            let r = ((s - EYE[0]) / SOCKET).hypot((y - EYE[1]) / SOCKET);
             let socket =
                 -0.0022 * (-((r - 1.12) / 0.16).powi(2)).exp() * smoothstep(0.3, 0.7, sin.abs());
             let inward = lips + gill + socket;
@@ -415,7 +417,7 @@ fn fins(m: &mut ProcMesh) {
     ] {
         fin(m, part, 92, 8, |u, h| {
             let s = lerp(from, HIND_FINS_TO, u);
-            let high = lerp(0.046, 0.078, smoothstep(0.0, 0.85, u))
+            let high = lerp(0.056, 0.084, smoothstep(0.0, 0.85, u))
                 * (1.0 - 0.42 * u.powi(7))
                 * lerp(0.22, 1.0, smoothstep(-0.03, 0.15, u));
             let foot = if sign > 0.0 {

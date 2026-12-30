@@ -1,7 +1,7 @@
 // Six-line wrasse (reef_procgen::fish_plan::WRASSE). `s` runs from the snout to the end of the tail,
 // `y` is the height above the middle line, both in body lengths.
 
-const vec3 WRASSE_ORANGE = vec3(0.90, 0.170, 0.0);
+const vec3 WRASSE_ORANGE = vec3(0.86, 0.095, 0.0);
 const vec3 WRASSE_GREEN = vec3(0.105, 0.300, 0.008);
 
 // Half the height of the body, a fit to its outline
@@ -10,13 +10,13 @@ float wrasse_half(float s) {
 }
 
 vec3 wrasse_skin(float s, float y) {
-	float t = (y - 0.003) / max(wrasse_half(min(s, 0.81)), 0.01);
+	float t = (y - 0.003) / max(0.95 * wrasse_half(min(s, 0.81)), 0.01);
 	// Violet, bluer on the back and magenta below
-	vec3 c = mix(vec3(0.135, 0.030, 0.350), vec3(0.045, 0.045, 0.400), smoothstep(-0.2, 0.8, t));
+	vec3 c = mix(vec3(0.115, 0.050, 0.420), vec3(0.055, 0.085, 0.370), smoothstep(-0.4, 0.5, t));
 	c = mix(c, vec3(0.33, 0.060, 0.290), smoothstep(-0.35, -0.85, t));
 	// The head is orange to pink, with fine dots on the cheek
 	float head = 1.0 - smoothstep(0.17, 0.33, s + 0.05 * t);
-	vec3 face = mix(vec3(0.44, 0.105, 0.130), vec3(0.58, 0.115, 0.018), smoothstep(-0.2, 0.7, t) + 0.6 * (1.0 - smoothstep(0.03, 0.10, s)));
+	vec3 face = mix(vec3(0.46, 0.130, 0.190), vec3(0.52, 0.110, 0.060), smoothstep(-0.2, 0.7, t) + 0.6 * (1.0 - smoothstep(0.03, 0.10, s)));
 	c = mix(c, face, head);
 	vec2 g = vec2(s * 95.0, y * 95.0);
 	g.y += 0.5 * mod(floor(g.x), 2.0);
@@ -27,10 +27,10 @@ vec3 wrasse_skin(float s, float y) {
 	float near = floor(k + 0.5);
 	float on = step(-0.5, near) * step(near, 5.5);
 	float from = mix(0.12, 0.30, smoothstep(2.0, 4.0, near));
-	float wide = mix(0.13, 0.19, smoothstep(from, 0.45, s));
+	float wide = mix(0.10, 0.155, smoothstep(from, 0.45, s));
 	float e = fwidth(k) + 0.03;
 	float stripe = on * (1.0 - smoothstep(wide - e, wide + e, abs(k - near))) * smoothstep(from, from + 0.05, s);
-	float tail = smoothstep(0.73, 0.83, s);
+	float tail = smoothstep(0.70, 0.80, s);
 	c = mix(c, WRASSE_GREEN, tail);
 	c = mix(c, mix(WRASSE_ORANGE, WRASSE_GREEN * 1.3, 0.8 * tail), 0.95 * stripe);
 	// Small scales
@@ -47,7 +47,7 @@ vec3 wrasse_skin(float s, float y) {
 vec3 wrasse_eye(vec2 at) {
 	float r = length(at);
 	float pupil = length(vec2(at.x - 0.10 * gaze.x, at.y - 0.08 * gaze.y));
-	vec3 iris = mix(vec3(0.52, 0.020, 0.004), vec3(0.72, 0.060, 0.008), noise3(vec3(at * 6.0, 1.0)));
+	vec3 iris = mix(vec3(0.24, 0.008, 0.006), vec3(0.42, 0.022, 0.010), noise3(vec3(at * 6.0, 1.0)));
 	// Two white lines cross it, above and below the pupil
 	float lines = max(line(at.y - 0.52 + 0.10 * at.x * at.x, 0.055), line(at.y + 0.52 - 0.10 * at.x * at.x, 0.055));
 	iris = mix(iris, vec3(0.92, 0.88, 0.86), lines * (1.0 - smoothstep(0.86, 0.94, r)));

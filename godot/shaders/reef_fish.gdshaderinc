@@ -112,7 +112,7 @@ vec4 ray_counts() {
 vec3 gill_cover() {
 	switch (species) {
 		case 3: return vec3(0.262, -0.12, 0.10);
-		case 4: return vec3(0.235, -0.10, 0.09);
+		case 4: return vec3(0.221, -0.09, 0.08);
 		case 5: return vec3(0.195, -0.10, 0.09);
 		case 6: return vec3(0.270, -0.09, 0.08);
 		case 7: return vec3(0.205, -0.06, 0.13);
@@ -125,7 +125,7 @@ vec3 gill_cover() {
 		case 14: return vec3(0.220, -0.08, 0.05);
 		case 15: return vec3(0.200, -0.05, 0.05);
 	}
-	return vec3(0.335, -0.10, 0.17);
+	return vec3(0.225, -0.11, 0.14);
 }
 
 void vertex() {
@@ -149,9 +149,9 @@ void vertex() {
 		p.y -= up * 0.62 * shut;
 		p.z -= 0.45 * shut;
 		if (species == 4 && part == 3) {
-			// The long third spine of the male anthias
-			float spine = leads * smoothstep(0.55, 1.0, UV.y) * exp(-pow((UV.x - 0.135) / 0.014, 2.0));
-			p += spine * mix(0.4, 1.0, fins) * vec3(0.0, 0.14, -0.060);
+			// The long third spine of the male anthias trails back over the fin
+			float spine = leads * smoothstep(0.35, 1.0, UV.y) * exp(-pow((UV.x - 0.135) / 0.014, 2.0));
+			p += mix(0.4, 1.0, fins) * vec3(0.0, 0.13 * spine, -0.26 * spine * spine);
 		}
 		if (species == 15 && part == 2) {
 			// The male mandarin's first spine is as long as its body is deep
@@ -200,7 +200,7 @@ void fragment() {
 	col = mix(col, vec3(0.62, 0.58, 0.54) * mix(0.6, 1.0, dot(col, vec3(0.33))), 0.75 * dead);
 	ALBEDO = col;
 	ROUGHNESS = rough;
-	SPECULAR = part == 1 ? 0.6 : 0.32;
+	SPECULAR = part == 1 ? 0.6 : 0.24;
 	v_caustic = water_caustic_at(v_world_pos);
 }
 #else

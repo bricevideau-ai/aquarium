@@ -19,6 +19,8 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 | Colours | pale front, orange-red to dusky red behind, green stripes on the tail; violet stripe and red edge at the first dorsal fin | the first three in [Tea & Larson 2023][tea]; the rest after photographs | this species |
 | Cleaning | the shrimp dances, the fish holds still within about 10 cm | 10 cm is a usual distance in *Ancylomenes pedersoni* and its clients ([Caves et al. 2018][cav18]) | **other cleaner shrimp, other fish** |
 
+The outline and the place of the colours were measured on photographs of wild ones on iNaturalist in December 2026: 0.17 to 0.20 of the whole length deep (here 0.18), pale up to 0.4 of the length, orange from there and dusky before the tail.
+
 ## Assumed
 
 | What | Value |

@@ -4,8 +4,8 @@
 
 // The violet line from the eye to the root of the pectoral fin
 float anthias_line(float s, float y) {
-	float on = -0.004 - 0.36 * (s - 0.115);
-	return line(y - on, mix(0.0045, 0.0080, smoothstep(0.12, 0.26, s))) * smoothstep(0.106, 0.116, s) * (1.0 - smoothstep(0.255, 0.272, s));
+	float on = -0.006 - 0.36 * (s - 0.108);
+	return line(y - on, mix(0.0045, 0.0080, smoothstep(0.12, 0.26, s))) * smoothstep(0.099, 0.109, s) * (1.0 - smoothstep(0.240, 0.256, s));
 }
 
 vec3 anthias_skin(float s, float y) {
@@ -27,9 +27,9 @@ vec3 anthias_skin(float s, float y) {
 	float low = (1.0 - smoothstep(-0.045, 0.0, y + 0.25 * (s - 0.10))) * (1.0 - smoothstep(0.24, 0.36, s));
 	c = mix(c, vec3(0.70, 0.46, 0.035), 0.8 * low);
 
-	// The male: magenta to purple, a yellow spot on each scale
-	vec3 m = mix(vec3(0.250, 0.030, 0.135), vec3(0.200, 0.006, 0.090), smoothstep(-0.06, 0.06, y));
-	m = mix(m, vec3(0.52, 0.150, 0.060), 0.5 * spot * scaled);
+	// The male: magenta to purple, a yellow spot on each scale of the flank
+	vec3 m = mix(vec3(0.360, 0.040, 0.150), vec3(0.300, 0.012, 0.095), smoothstep(-0.06, 0.06, y));
+	m = mix(m, vec3(0.62, 0.270, 0.045), 0.80 * spot * scaled * (1.0 - smoothstep(0.050, 0.110, y)) * (1.0 - 0.6 * hind));
 	m = mix(m, vec3(0.30, 0.030, 0.085), 0.7 * (1.0 - smoothstep(0.14, 0.30, s)));
 	m = mix(m, vec3(0.42, 0.170, 0.120), 0.7 * low);
 	c = mix(c, m, leads);
@@ -66,7 +66,7 @@ vec4 anthias_fin(int part, float u, float h, float s, float y, float ray) {
 	}
 	if (part == 5) {
 		// The two long lobes are gold, the middle is clear
-		float lobe = smoothstep(0.34, 0.20, min(u, 1.0 - u));
+		float lobe = smoothstep(0.30, 0.18, min(u, 1.0 - u));
 		float clear = (1.0 - lobe) * smoothstep(0.15, 0.60, h);
 		vec3 c = mix(gold, mix(pale, gold, dots), clear);
 		float violet = smoothstep(0.018, 0.006, min(u, 1.0 - u));

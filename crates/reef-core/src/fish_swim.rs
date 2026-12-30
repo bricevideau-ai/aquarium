@@ -9,7 +9,8 @@
 //! short way over its hole, facing the current, feeds on what drifts by, flicks its first dorsal
 //! fin, and darts into the hole at any threat and at dusk. A tang roams the whole reef by day, stops
 //! every few seconds to pick at rock and glass, and wedges itself into a crevice at night. Speeds and
-//! times are assumed.
+//! times are assumed. More on what each does with its time: docs/sources/reef-fishes.md; the example
+//! `fish_diary` measures it.
 //!
 //! Blennies, gobies and mandarins rest on the ground and move in short hops. The yellow wrasse sleeps
 //! under the sand and the watchman goby dives into it; a royal gramma turns its belly to the rock.
@@ -36,8 +37,6 @@ const DART: f32 = 11.0;
 const BACK_IN: f32 = 0.6;
 /// How close a large animal has to come to frighten it (m).
 const FRIGHT_M: f32 = 0.045;
-/// Light relative to midday below which it stays in its hole.
-const DUSK: f32 = 0.06;
 
 /// Where a species hides and sleeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,10 +73,17 @@ pub(crate) struct Habit {
     /// to pick at them instead.
     pub stay_s: (f32, f32),
     pub picks: f32,
+    /// It picks at glass too, and tears what it has bitten off with a flick of its head.
+    pub glass: bool,
+    pub tears: bool,
     /// It snaps at specks in the water even when nobody feeds.
     pub plankton: bool,
     /// What it looks for in a place: a current, room around it, height, the front of the tank.
     pub likes: [f32; 4],
+    /// Light relative to midday below which it stays in its shelter.
+    pub bedtime: f32,
+    /// Share of its moves by day that take it into its shelter for a while.
+    pub looks_in: f32,
     /// How far up the snout of a hovering one points.
     pub snout_up: f32,
     /// It flees from large animals that come close.
@@ -93,6 +99,15 @@ pub(crate) struct Habit {
     pub belly_to_rock: bool,
 }
 
+/// Light relative to midday at which they go to bed. Off Hawaii the small wrasses take cover around sunset,
+/// and surgeonfishes still mill about over the reef 5 to 15 minutes later (Hobson 1972); in the
+/// morning those are also the first and the wrasses the last. The numbers are assumed.
+mod bed {
+    pub const EARLY: f32 = 0.10;
+    pub const BED: f32 = 0.05;
+    pub const LATE: f32 = 0.015;
+}
+
 impl Habit {
     pub const FIREFISH: Self = Self {
         shelter: Shelter::Hole,
@@ -102,8 +117,12 @@ impl Habit {
         turn: 2.6,
         stay_s: (12.0, 45.0),
         picks: 0.0,
+        glass: false,
+        tears: false,
         plankton: true,
         likes: [1.0, 0.4, 0.0, 1.2],
+        bedtime: bed::BED,
+        looks_in: 0.0,
         snout_up: 0.24,
         shy: true,
         shoals: true,
@@ -119,8 +138,12 @@ impl Habit {
         turn: 2.0,
         stay_s: (0.2, 2.5),
         picks: 0.35,
+        glass: true,
+        tears: true,
         plankton: false,
         likes: [0.0, 0.5, 0.2, 0.6],
+        bedtime: bed::LATE,
+        looks_in: 0.0,
         snout_up: 0.0,
         shy: false,
         shoals: false,
@@ -136,8 +159,12 @@ impl Habit {
         turn: 3.5,
         stay_s: (1.0, 8.0),
         picks: 0.0,
+        glass: false,
+        tears: false,
         plankton: true,
         likes: [0.2, 0.2, 0.3, 0.8],
+        bedtime: bed::BED,
+        looks_in: 0.18,
         snout_up: 0.12,
         shy: false,
         shoals: true,
@@ -153,8 +180,12 @@ impl Habit {
         turn: 3.2,
         stay_s: (2.0, 9.0),
         picks: 0.0,
+        glass: false,
+        tears: false,
         plankton: true,
         likes: [1.1, 0.5, 0.9, 0.8],
+        bedtime: bed::BED,
+        looks_in: 0.0,
         snout_up: 0.05,
         shy: false,
         shoals: true,
@@ -171,8 +202,12 @@ impl Habit {
         turn: 2.2,
         stay_s: (6.0, 25.0),
         picks: 0.0,
+        glass: false,
+        tears: false,
         plankton: true,
         likes: [0.1, 0.5, 0.0, 1.0],
+        bedtime: bed::BED,
+        looks_in: 0.0,
         snout_up: 0.0,
         shy: true,
         shoals: true,
@@ -188,8 +223,12 @@ impl Habit {
         turn: 4.0,
         stay_s: (0.2, 1.6),
         picks: 0.55,
+        glass: false,
+        tears: false,
         plankton: true,
-        likes: [0.0, -0.6, 0.0, 0.5],
+        likes: [0.0, -1.2, 0.0, 0.4],
+        bedtime: bed::EARLY,
+        looks_in: 0.07,
         snout_up: 0.0,
         shy: false,
         shoals: false,
@@ -208,6 +247,7 @@ impl Habit {
         cruise: 0.9,
         stay_s: (0.5, 5.0),
         picks: 0.30,
+        tears: false,
         ..Self::TANG
     };
     pub const FLAME_ANGEL: Self = Self {
@@ -218,8 +258,12 @@ impl Habit {
         turn: 3.0,
         stay_s: (0.3, 2.5),
         picks: 0.45,
+        glass: false,
+        tears: false,
         plankton: false,
         likes: [0.0, -0.5, 0.0, 0.6],
+        bedtime: bed::BED,
+        looks_in: 0.0,
         snout_up: 0.0,
         shy: true,
         shoals: false,
@@ -235,8 +279,12 @@ impl Habit {
         turn: 3.0,
         stay_s: (6.0, 25.0),
         picks: 0.0,
+        glass: false,
+        tears: false,
         plankton: true,
         likes: [0.4, -1.0, 0.0, 0.7],
+        bedtime: bed::BED,
+        looks_in: 0.0,
         snout_up: 0.0,
         shy: true,
         shoals: false,
@@ -254,6 +302,7 @@ impl Habit {
         shelter: Shelter::Sand,
         picks: 0.40,
         likes: [0.0, -0.3, -0.3, 0.6],
+        looks_in: 0.0,
         shoals: true,
         ..Self::WRASSE
     };
@@ -265,8 +314,12 @@ impl Habit {
         turn: 5.0,
         stay_s: (4.0, 20.0),
         picks: 0.35,
+        glass: true,
+        tears: false,
         plankton: false,
         likes: [0.0, 0.3, 0.2, 0.9],
+        bedtime: bed::BED,
+        looks_in: 0.0,
         snout_up: 0.0,
         shy: true,
         shoals: false,
@@ -566,6 +619,15 @@ mod pick {
     /// It turns to the patch this much faster than it usually does, and picks when it faces it (cosine).
     pub const TURN: f32 = 1.2;
     pub const FACES: f32 = 0.97;
+    /// Part of a bite (from 1 to 0, the snout touches at 0.5) in which it tears, how far the head goes aside
+    /// (sideways for each length ahead), how fast, and how fast it comes back (rad/s) from where it still nearly
+    /// faces the patch (cosine). *Z. xanthurum* flicks its head 0.08 s after contact (Perevolotsky et al. 2020);
+    /// the rest is by eye.
+    pub const TEAR: std::ops::Range<f32> = 0.15..0.36;
+    pub const TEAR_ASIDE: f32 = 0.38;
+    pub const TEAR_TURN: f32 = 6.0;
+    pub const TEAR_BACK: f32 = 4.5;
+    pub const TORN_FACES: f32 = 0.85;
     /// With each bite: how far the mouth opens, how far the fish goes forward, and moves along at most.
     pub const GAPE: f32 = 0.9;
     pub const DIP: f32 = 0.035;
@@ -702,7 +764,7 @@ impl Motion {
             self.begin(me, sea);
         }
         self.clock += dt;
-        self.flick_pennant(sea, dt);
+        self.flick_pennant(me, sea, dt);
         self.gape = (self.gape - pose::SHUTS * dt).max(0.0);
         let near = |t: &(V3, f32)| dist(t.0, *me.pos) < t.1 + FRIGHT_M;
         if me.habit.shy && sea.threats.iter().any(near) {
@@ -723,12 +785,15 @@ impl Motion {
             Act::Visit => self.visit(me, sea, dt),
             Act::Pick => self.pick(me, sea, dt),
         }
+        let asleep = sea.light < me.habit.bedtime;
         let spread = match self.act {
             Act::Hover | Act::Visit => 1.0,
             Act::Pick => pose::PICKING,
             Act::Snap => pose::SNAPPING,
             Act::Retire => pose::RETIRING,
             Act::Flee => 0.0,
+            // By day it wriggles among the tentacles
+            Act::InHole if me.habit.shelter == Shelter::Host && !asleep => pose::PICKING,
             Act::InHole => pose::LYING,
         };
         self.fins += (spread - self.fins) * closing(pose::FINS_PACE, dt);
@@ -766,7 +831,7 @@ impl Motion {
         self.clean_s = self.dice.within(first::CLEAN_S);
         self.fins = 1.0;
         self.place = *me.pos;
-        if dist(*me.pos, me.home.hole) < first::AT_HOLE_M || sea.light < DUSK {
+        if dist(*me.pos, me.home.hole) < first::AT_HOLE_M || sea.light < me.habit.bedtime {
             self.act = Act::InHole;
             self.hide_s = self.dice.within(first::HIDE_S);
             if dist(*me.pos, me.home.hole) > first::AT_HOLE_M {
@@ -776,9 +841,9 @@ impl Motion {
         self.stay_s = self.dice.within(first::STAY_S);
     }
 
-    fn flick_pennant(&mut self, sea: &Sea, dt: f32) {
+    fn flick_pennant(&mut self, me: &Swimmer, sea: &Sea, dt: f32) {
         self.flick_s -= dt;
-        if self.flick_s > 0.0 || self.act == Act::InHole && sea.light < DUSK {
+        if self.flick_s > 0.0 || self.act == Act::InHole && sea.light < me.habit.bedtime {
             return;
         }
         self.flicks += 1;
@@ -792,7 +857,7 @@ impl Motion {
     }
 
     fn hover(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) {
-        if sea.light < DUSK {
+        if sea.light < me.habit.bedtime {
             self.act = Act::Retire;
             self.way.clear();
             return;
@@ -813,6 +878,10 @@ impl Motion {
         }
         if self.stay_s <= 0.0 {
             self.stay_s = self.dice.within(me.habit.stay_s);
+            if me.habit.looks_in > 0.0 && self.dice.roll() < me.habit.looks_in {
+                self.act = Act::Retire;
+                return;
+            }
             if me.habit.picks > 0.0 && self.dice.roll() < me.habit.picks && self.find_pick(me, sea)
             {
                 return;
@@ -1013,7 +1082,8 @@ impl Motion {
             let i = self.dice.pick(p.len());
             let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
             let grows = PatchMaterial::from_u8(p.material[i]) != PatchMaterial::SandTop;
-            if !grows || n[1].abs() > pick::STEEP {
+            let glass = PatchMaterial::from_u8(p.material[i]) != PatchMaterial::LiveRock;
+            if !grows || glass && !me.habit.glass || n[1].abs() > pick::STEEP {
                 continue;
             }
             let at = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
@@ -1048,7 +1118,7 @@ impl Motion {
 
     /// Swim up to the patch and pick at it, a bite or two a second.
     fn pick(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) {
-        if sea.light < DUSK {
+        if sea.light < me.habit.bedtime {
             self.act = Act::Retire;
             self.way.clear();
             return;
@@ -1065,8 +1135,32 @@ impl Motion {
             }
             return;
         }
-        turn(me.nose, self.into, pick::TURN * me.habit.turn * dt);
-        let ready = dot(*me.nose, self.into) > pick::FACES;
+        // A bite goes from 1 to 0; once the mouth has shut on the algae the head flicks aside
+        let tearing = me.habit.tears && pick::TEAR.contains(&self.bites.rem_euclid(1.0));
+        if tearing {
+            let side = if self.bites.floor().rem_euclid(2.0) < 1.0 {
+                pick::TEAR_ASIDE
+            } else {
+                -pick::TEAR_ASIDE
+            };
+            let aside = cross([0.0, 1.0, 0.0], self.into);
+            let want = normalize(add_scaled(self.into, aside, side));
+            turn(me.nose, want, pick::TEAR_TURN * dt);
+        } else {
+            let pace = if me.habit.tears {
+                pick::TEAR_BACK
+            } else {
+                pick::TURN * me.habit.turn
+            };
+            let near = dot(*me.nose, self.into) > pick::TORN_FACES;
+            let pace = if near {
+                pace
+            } else {
+                pick::TURN * me.habit.turn
+            };
+            turn(me.nose, self.into, pace * dt);
+        }
+        let ready = tearing || dot(*me.nose, self.into) > pick::FACES;
         let mut dip = 0.0;
         if ready {
             let was = self.bites;
@@ -1112,6 +1206,7 @@ impl Motion {
 
     fn go_in(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) {
         let fleeing = self.act == Act::Flee;
+        let from = *me.pos;
         let home = me.home;
         // Into the crown of a coral and the sand from above, into a hole straight on
         let buried = home.is_buried(sea.baked);
@@ -1175,7 +1270,11 @@ impl Motion {
         } else {
             go_in::TURN
         };
-        turn(me.nose, want, most * dt);
+        if me.habit.shelter == Shelter::Hole || buried {
+            turn(me.nose, want, most * dt);
+        } else {
+            turn_level(me.nose, want, most * dt);
+        }
         let pace = if fleeing {
             DART * go_in::SLOWER
         } else if buried {
@@ -1209,6 +1308,12 @@ impl Motion {
         } else {
             self.move_by(me, sea, go_in::ROOM * HOLE_ROOM_M, dt);
         }
+        // One that goes straight on in has swum already in this step
+        let most = DART * me.length_m * dt;
+        let step = dist(*me.pos, from);
+        if step > most {
+            *me.pos = std::array::from_fn(|k| from[k] + (me.pos[k] - from[k]) * most / step);
+        }
         if left < go_in::IN_M {
             self.act = Act::InHole;
             self.hide_s = self.dice.within(go_in::HIDE_S);
@@ -1217,13 +1322,18 @@ impl Motion {
 
     fn lie(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) {
         // Turned round, it looks out
-        turn(me.nose, me.home.out, go_in::TURN_INSIDE * dt);
+        let most = go_in::TURN_INSIDE * dt;
+        if me.habit.shelter == Shelter::Hole {
+            turn(me.nose, me.home.out, most);
+        } else {
+            turn_level(me.nose, me.home.out, most);
+        }
         let ease = closing(go_in::REST, dt);
         let breath = go_in::BREATH_M * (go_in::BREATH * self.clock).sin();
         let to = add_scaled(me.home.hole, me.home.out, breath);
         *me.pos = std::array::from_fn(|k| me.pos[k] + (to[k] - me.pos[k]) * ease);
         self.vel = [0.0; 3];
-        if sea.light < DUSK {
+        if sea.light < me.habit.bedtime {
             self.hide_s = self.hide_s.max(go_in::DAWN_S);
             return;
         }
@@ -1295,7 +1405,7 @@ impl Motion {
                 (self.served && !on_me) || (!self.served && self.waited > cleaner::PATIENCE_S)
             }
         };
-        if done || sea.light < DUSK {
+        if done || sea.light < me.habit.bedtime {
             self.act = Act::Hover;
             self.host = None;
             self.way.clear();
