@@ -28,6 +28,7 @@ var _rock_tool: RockTool
 var _pump_tool: PumpTool
 var _snails: SnailView
 var _animals: AnimalView
+var _settled: SettledView
 var _corals: StonyCoralView
 var _mats: MatCoralView
 var _seed: int = 42
@@ -181,6 +182,7 @@ func _on_stock_changed(group: String, telemetry: String) -> void:
 		"cucumber": _animals.place_cucumbers()
 		"shrimp": _animals.place_shrimps(0.0, _current_light_m)
 		"fish": _animals.place_fishes(0.0)
+		"settled": _settled.place(0.0, _current_light_m)
 		"stony":
 			if _tank_ready:
 				_corals.refresh()
@@ -392,9 +394,10 @@ func _setup_materials() -> void:
 	_snails = SnailView.new(
 		controller, [trochus_multimesh, cerith_multimesh] as Array[MultiMeshInstance3D])
 	_animals = AnimalView.new(controller, _stock.most("cucumber"))
+	_settled = SettledView.new(controller)
 	_corals = StonyCoralView.new(controller)
 	_mats = MatCoralView.new(controller)
-	for view: Node3D in [_snails, _animals, _corals, _mats]:
+	for view: Node3D in [_snails, _animals, _settled, _corals, _mats]:
 		$TankRoot.add_child(view)
 
 	_plant_mat = Shaders.material("sargassum")
@@ -542,7 +545,7 @@ func _setup_rocks() -> void:
 	_ui.add_card(_rock_tool.card())
 	_ui.add_bar(_rock_tool.bar())
 	_rock_tool.shown.connect(func(on):
-		for view: Node3D in [_snails, trochus_multimesh, cerith_multimesh, _animals, _corals, _mats, _plant_instance, _hair]:
+		for view: Node3D in [_snails, trochus_multimesh, cerith_multimesh, _animals, _settled, _corals, _mats, _plant_instance, _hair]:
 			view.visible = not on
 		if _tank_ready:
 			if on and _ui.overlay_opt.selected != 0:
@@ -934,6 +937,7 @@ func _apply_lighting(blend: float) -> void:
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 if not surf_is_overlay else 0.0)
 	_snails.light(lm)
 	_animals.light(lm)
+	_settled.light(lm)
 	_corals.light(lm)
 	_mats.light(lm)
 	_light.shine(lm, _lamps.uv_share(), _lamps.spectrum())
@@ -1037,6 +1041,7 @@ func _process(delta: float) -> void:
 		_update_legend()
 	_animals.place_shrimps(delta, _current_light_m)
 	_animals.place_fishes(delta)
+	_settled.place(delta, _current_light_m)
 	_mats.move(delta, _current_light_m)
 	_corals.move(delta)
 	if _water != null and _water.is_ready:

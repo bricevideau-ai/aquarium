@@ -244,6 +244,21 @@ fn animals(w: &WorldTelemetry) {
             );
         }
     }
+    for (q, species) in w.settled.iter().zip(reef_core::SettledSpecies::ALL) {
+        if q.alive + q.died as usize > 0 {
+            let t = species.traits();
+            let algae = t
+                .algae
+                .map_or(String::new(), |_| format!(", algae {:.2}", q.symbionts));
+            let splits = t
+                .splits_m
+                .map_or(String::new(), |_| format!("{} splits, ", q.splits));
+            println!(
+                "  {}: {} | largest {:.1} cm | condition {:.2}{algae} | {splits}{} died",
+                t.name, q.alive, q.size_cm, q.condition, q.died,
+            );
+        }
+    }
     for (q, species) in w.shrimps.iter().zip(reef_core::ShrimpSpecies::ALL) {
         if q.alive + (q.starved + q.killed) as usize > 0 {
             println!(

@@ -6,6 +6,7 @@ use crate::coral::{StonySpecies, MAX_COLONIES};
 use crate::ecology::SnailSpecies;
 use crate::fish::FishSpecies;
 use crate::mat_coral::MatSpecies;
+use crate::settled::SettledSpecies;
 use crate::shrimp::ShrimpSpecies;
 use crate::snail_life::{MAX_SNAILS, MAX_TINY_SNAILS};
 use crate::world::ReefWorld;
@@ -17,6 +18,7 @@ pub enum Kind {
     Urchin,
     Stony(StonySpecies),
     Mat(MatSpecies),
+    Settled(SettledSpecies),
     Cucumber,
     Shrimp(ShrimpSpecies),
     Fish(FishSpecies),
@@ -37,8 +39,8 @@ pub struct Entry {
 }
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
-/// Snails, stony corals, mat corals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 44] = [
+/// Snails, stony corals, mat corals, settled animals, shrimps and fishes are each in the order of their species' `ALL`.
+pub const STOCK: [Entry; 47] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -304,6 +306,30 @@ pub const STOCK: [Entry; 44] = [
         most: MatSpecies::TreeSinularia.traits().most_fragments,
     },
     Entry {
+        kind: Kind::Settled(SettledSpecies::BubbleTip),
+        arg: "anemones",
+        help: "Bubble-tip anemones (*Entacmaea quadricolor*, 8 cm across at first) on the rock",
+        label: "Bubble-tip anemone",
+        tip: "Entacmaea quadricolor, put in 8 cm across; it can reach 30 cm. It lives on light and on what drifts by, and\nclownfish move into it. It creeps on until light and current suit it, shrinks when it starves, and splits in two\nwhen it has grown large.",
+        most: 6,
+    },
+    Entry {
+        kind: Kind::Settled(SettledSpecies::Crocea),
+        arg: "giant-clams",
+        help: "Boring giant clams (*Tridacna crocea*, 4.5 cm long at first) on the rock",
+        label: "Giant clam",
+        tip: "Tridacna crocea, the smallest giant clam, put in 4.5 cm long; it grows to 15 cm, about 1.5 cm a year at first.\nIt sits high on the rock and slowly starves where the midday light is below about 300 umol/m2/s. It filters\nthe water and builds its shell from calcium and alkalinity. Each one has its own pattern.",
+        most: 6,
+    },
+    Entry {
+        kind: Kind::Settled(SettledSpecies::FeatherDuster),
+        arg: "feather-dusters",
+        help: "Feather duster worms (*Sabellastarte spectabilis*, crown 5 cm wide at first) on the rock",
+        label: "Feather duster",
+        tip: "Sabellastarte spectabilis, a worm in a leathery tube, put in with a crown 5 cm wide. It combs drifting food\nout of the water and draws in when something comes close. A starving one throws its crown off and grows\na new one within weeks.",
+        most: 8,
+    },
+    Entry {
         kind: Kind::Cucumber,
         arg: "cucumbers",
         help: "Black sea cucumbers (8 cm long at first) on the sand",
@@ -364,7 +390,7 @@ pub const STOCK: [Entry; 44] = [
         arg: "clownfish",
         help: "Clownfish (*Amphiprion ocellaris*, 6.5 cm long at first, the others smaller; three at most)",
         label: "Clownfish",
-        tip: "Amphiprion ocellaris, the first put in 6.5 cm long, the others smaller. Stays around a torch, hammer or\nfrogspawn coral, or else a toadstool or Xenia, and sleeps in its tentacles; with none of them, among the\nrocks. Eats what drifts by, some 0.05 g a day each.",
+        tip: "Amphiprion ocellaris, the first put in 6.5 cm long, the others smaller. Stays around a bubble-tip\nanemone, or else a torch, hammer or frogspawn coral, a toadstool or Xenia, and sleeps in its tentacles; with none\nof them, among the rocks. Eats what drifts by, some 0.05 g a day each.",
         most: FishSpecies::Clownfish.traits().most,
     },
     Entry {
@@ -401,6 +427,7 @@ impl Kind {
             Kind::Urchin => "urchin",
             Kind::Stony(_) => "stony",
             Kind::Mat(_) => "mat",
+            Kind::Settled(_) => "settled",
             Kind::Cucumber => "cucumber",
             Kind::Shrimp(_) => "shrimp",
             Kind::Fish(_) => "fish",
@@ -414,13 +441,14 @@ impl Kind {
             Kind::Urchin => world.set_urchins(n),
             Kind::Stony(species) => world.set_stony_coral(species, n),
             Kind::Mat(species) => world.set_mat_coral(species, n),
+            Kind::Settled(species) => world.set_settled(species, n),
             Kind::Cucumber => world.set_cucumbers(n),
             Kind::Shrimp(species) => world.set_shrimps(species, n),
             Kind::Fish(species) => world.set_fishes(species, n),
         }
     }
 
-    /// How many there are: living snails, shrimps and fishes, colonies, the fragments that mats
+    /// How many there are: living snails, settled animals, shrimps and fishes, colonies, the fragments that mats
     /// have grown from, and urchins and cucumbers as last put in.
     pub fn count(self, world: &ReefWorld) -> usize {
         match self {
@@ -428,6 +456,7 @@ impl Kind {
             Kind::Urchin => world.config.cleanup_crew.urchin_count,
             Kind::Stony(species) => world.corals.count(species),
             Kind::Mat(species) => world.mat_corals.founders(species),
+            Kind::Settled(species) => world.settled.count(species),
             Kind::Cucumber => world.config.cleanup_crew.cucumber_count,
             Kind::Shrimp(species) => world.shrimps.count(species),
             Kind::Fish(species) => world.fishes.count(species),
@@ -444,12 +473,14 @@ mod tests {
         let snails = SnailSpecies::ALL.map(Kind::Snail);
         let stony = StonySpecies::ALL.map(Kind::Stony);
         let mats = MatSpecies::ALL.map(Kind::Mat);
+        let settled = SettledSpecies::ALL.map(Kind::Settled);
         let shrimps = ShrimpSpecies::ALL.map(Kind::Shrimp);
         let fishes = FishSpecies::ALL.map(Kind::Fish);
         let mut all = snails.to_vec();
         all.push(Kind::Urchin);
         all.extend(stony);
         all.extend(mats);
+        all.extend(settled);
         all.push(Kind::Cucumber);
         all.extend(shrimps);
         all.extend(fishes);

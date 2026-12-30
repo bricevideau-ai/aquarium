@@ -2226,6 +2226,12 @@ impl CoralState {
         }
     }
 
+    /// Ammonium, nitrate and phosphate (`mol`) that they still ask of cell `bulk`.
+    pub(crate) fn asked_of(&self, bulk: usize) -> [f32; 3] {
+        (self.pending.iter().filter(|r| r.bulk == bulk))
+            .fold([0.0; 3], |a, r| std::array::from_fn(|s| a[s] + r.want[s]))
+    }
+
     /// Book the nutrients the water really gave. `shortfall` holds the part of each cell's net
     /// loss that it could not supply (`sp * n_bulk + cell`, mol); corals and whatever
     /// else asked (`others`, ammonium, nitrate and phosphate per cell) share it by what they asked
