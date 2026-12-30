@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{PumpConfig, TankConfig};
 use crate::coral::{Colony, Form};
 use crate::coral_sheet;
-use crate::flow::{solve_flow, FlowFieldCache, FlowSolveOptions, SEAWATER_NU};
+use crate::flow::{solve_flow_at, FlowFieldCache, FlowSolveOptions, Pace, SEAWATER_NU};
 use crate::mat_coral::Head;
 use crate::percolation::{solve_darcy_flow, DarcyFlowCache};
 use crate::sandbed::SandSurface;
@@ -397,14 +397,14 @@ impl WaterShape {
     }
 }
 
-/// Threads for flows solved in the background: half of the computer, to leave the rest to the
-/// simulation and the viewer.
+/// Threads for flows solved in the background. They only use half of them, to leave the rest of the computer to
+/// the simulation and the viewer, until somebody waits for the flow (see [`Pace`]).
 fn background() -> &'static rayon::ThreadPool {
     static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
     POOL.get_or_init(|| {
         let all = std::thread::available_parallelism().map_or(2, |n| n.get());
         rayon::ThreadPoolBuilder::new()
-            .num_threads((all / 2).max(1))
+            .num_threads(all)
             .thread_name(|i| format!("reef-flow-{i}"))
             .build()
             .expect("threads for the flow")
@@ -417,6 +417,7 @@ struct Task {
     config: TankConfig,
     start: FlowFieldCache,
     opts: FlowSolveOptions,
+    pace: Pace,
     solved: OnceLock<(FlowFieldCache, DarcyFlowCache)>,
 }
 
@@ -426,7 +427,8 @@ impl Task {
             let pumps: &[PumpConfig] = &self.config.pumps;
             background().install(|| {
                 let start = Some(&self.start);
-                let mut flow = solve_flow(&self.baked, pumps, shape, start, self.opts);
+                let mut flow =
+                    solve_flow_at(&self.baked, pumps, shape, start, self.opts, &self.pace);
                 let darcy = solve_darcy_flow(&self.baked, shape, &self.config.bed, &flow);
                 flow.couple_bed_exchange(&darcy.top_bulk_idx, &darcy.q_top);
                 (flow, darcy)
@@ -461,6 +463,7 @@ impl FlowJob {
                 config: config.clone(),
                 start: flow.clone(),
                 opts,
+                pace: Pace::in_background(),
                 solved: OnceLock::new(),
             }),
         };
@@ -469,7 +472,7 @@ impl FlowJob {
         let _ = std::thread::Builder::new()
             .name("reef-flow".into())
             .spawn(move || {
-                own.wait();
+                own.task.solve(&own.shape);
             });
         job
     }
@@ -480,6 +483,7 @@ impl FlowJob {
 
     /// The result, once it is there.
     pub fn wait(&self) -> &(FlowFieldCache, DarcyFlowCache) {
+        self.task.pace.hurry();
         self.task.solve(&self.shape)
     }
 }
