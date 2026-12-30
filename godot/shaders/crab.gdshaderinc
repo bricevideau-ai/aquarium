@@ -42,46 +42,57 @@ void vertex() {
 	}
 }
 
+// Colours of single crabs, linear, measured in photos of wild and kept ones: green, dark bottle green, olive, and the
+// pale sea green of some
+const vec3 GREENS[4] = {vec3(0.048, 0.088, 0.027), vec3(0.024, 0.052, 0.022), vec3(0.105, 0.125, 0.022), vec3(0.215, 0.310, 0.120)};
+// The raised parts of the back, and the tips of the claws
+const vec3 CRESTS[4] = {vec3(0.140, 0.210, 0.060), vec3(0.070, 0.125, 0.045), vec3(0.260, 0.280, 0.080), vec3(0.480, 0.540, 0.300)};
+
 vec3 coat(int part, vec2 uv, float along, out float rough) {
-	// From dark bottle green to the brighter green of some, by eye from photos of wild ones
-	vec3 dark = mix(vec3(0.005, 0.015, 0.004), vec3(0.011, 0.019, 0.004), seed);
-	vec3 bright = mix(vec3(0.018, 0.052, 0.011), vec3(0.046, 0.072, 0.012), seed);
-	vec3 cream = vec3(0.27, 0.29, 0.14);
+	// Which of them, and a little lighter or darker
+	float own = fract(seed * 7.31);
+	int morph = int(own * 3.999);
+	float shade = mix(0.85, 1.2, fract(seed * 23.7));
+	vec3 green = GREENS[morph] * shade;
+	vec3 crest = CRESTS[morph] * shade;
 	float cloud = noise3(v_local * 7.0 + seed * 31.0);
-	rough = 0.24;
+	float fine = noise3(v_local * 38.0);
+	green *= mix(0.78, 1.22, cloud) * mix(0.92, 1.08, fine);
+	rough = 0.34;
 	if (part == EYE) {
 		rough = 0.10;
 		return mix(vec3(0.30, 0.26, 0.10), vec3(0.006), smoothstep(0.62, 0.72, along));
 	}
 	if (part == BACK) {
-		vec3 c = mix(dark, bright, smoothstep(0.1, 0.9, uv.x) * mix(0.5, 1.0, cloud));
-		// Pale scribbles along the furrows, strongest in the middle and at the front
-		float vein = 1.0 - smoothstep(0.015, 0.075, abs(noise3(v_local * 13.0 + seed * 17.0) - 0.5));
-		float where = smoothstep(0.35, 0.65, noise3(v_local * 4.0 - seed * 9.0)) * (1.0 - smoothstep(0.75, 1.0, uv.y));
-		c = mix(c, cream, vein * where * 0.6);
-		return mix(c, vec3(0.22, 0.24, 0.12), smoothstep(1.1, 1.6, uv.y));
+		rough = 0.42;
+		// Paler on the raised parts, most towards the rear and the sides
+		float behind = smoothstep(0.30, 0.75, along + 0.35 * uv.y);
+		vec3 c = mix(green, crest, smoothstep(0.35, 1.0, uv.x + 0.3 * (cloud - 0.5)) * mix(0.25, 0.85, behind));
+		return mix(c, mix(crest, vec3(0.30, 0.27, 0.13), 0.5), smoothstep(1.1, 1.6, uv.y));
 	}
 	if (part == LEG) {
-		// Brownish, and grown over
-		rough = 0.75;
-		vec3 c = mix(vec3(0.045, 0.036, 0.016), vec3(0.14, 0.105, 0.055), noise3(v_local * 19.0));
-		return mix(c, bright, 0.25 * (1.0 - along));
+		// Green at the base, olive brown further out, amber claws at the ends
+		rough = 0.70;
+		vec3 olive = mix(vec3(0.105, 0.085, 0.028), 0.6 * crest, 0.45) * mix(0.75, 1.3, noise3(v_local * 19.0));
+		vec3 c = mix(green, olive, smoothstep(0.25, 0.65, along));
+		return mix(c, vec3(0.36, 0.17, 0.045), smoothstep(0.90, 0.97, along));
 	}
 	if (part == HAIR) {
 		rough = 0.85;
-		return mix(vec3(0.075, 0.052, 0.024), vec3(0.25, 0.19, 0.11), 0.6 * uv.x + 0.4 * along);
+		vec3 tan_hair = mix(vec3(0.150, 0.115, 0.045), vec3(0.34, 0.29, 0.16), 0.6 * uv.x + 0.4 * along);
+		return mix(tan_hair, crest, 0.3);
 	}
-	vec3 c = mix(dark, bright, 0.35 + 0.65 * cloud);
 	if (part == ARM) {
 		// The orange patch at the joint of the hand
 		float joint = smoothstep(0.80, 0.95, along) * smoothstep(0.55, 0.75, noise3(v_local * 9.0));
-		return mix(c, vec3(0.62, 0.13, 0.012), joint);
+		return mix(green, vec3(0.62, 0.13, 0.012), joint);
 	}
 	if (part == FINGER) {
-		// White spoons
-		return mix(c, vec3(0.80, 0.80, 0.70), smoothstep(0.62, 0.78, along));
+		// Paler to the ends, which are white spoons
+		vec3 c = mix(green, crest, smoothstep(0.1, 0.8, along));
+		return mix(c, vec3(0.66, 0.65, 0.50), smoothstep(0.82, 0.92, along));
 	}
-	return c;
+	return green;
 }
 
 void fragment() {

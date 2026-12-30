@@ -34,7 +34,7 @@ Both share the code of the snails: they graze, scavenge, breathe and starve the 
 | Spines | four on either side of a joint | the same | [Animal Diversity Web][adw] |
 | Gait | one arm leads, those beside it row, any arm can lead, and the disk does not turn | the same | [Brown University][brown], on Astley 2012 |
 
-Drawn from photos of wild ones on [iNaturalist](https://www.inaturalist.org), by eye.
+Drawn from photos of wild ones on [iNaturalist](https://www.inaturalist.org), by eye. The colours of the crab (green, bottle green, olive and pale sea green) also follow three pictures from the project owner. In two of those the back is smooth and oval; the model keeps the knobbly back of the wild ones and of the third picture.
 
 ## Not modelled
 

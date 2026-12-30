@@ -14,6 +14,7 @@ use crate::proc_mesh::{
     add, cross, grid_indices, grid_normals, lerp, lerp3, normalize, scale3, smoothstep, sub,
     ProcMesh,
 };
+use reef_kernels::sdf_math::value_noise_2d;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 type V3 = [f32; 3];
@@ -37,12 +38,12 @@ pub const BONES: usize = CLAW_BONES + 6;
 pub const STAND: f32 = 0.20;
 
 /// Half the width and length of the back.
-const HALF: [f32; 2] = [0.53, 0.50];
+const HALF: [f32; 2] = [0.59, 0.50];
 /// Middle of the back, seen from the bases of the legs.
 const MIDDLE_Z: f32 = 0.02;
 /// Height of its edge and of its top above that, and depth of the belly below the edge.
 const EDGE_Y: f32 = 0.06;
-const DOME: f32 = 0.20;
+const DOME: f32 = 0.16;
 const BELLY: f32 = 0.17;
 
 /// Humps on the back: across (mirrored), ahead, radius across and ahead, height. The furrows are what lies between.
@@ -81,11 +82,11 @@ const TEETH: [[f32; 3]; 6] = [
 ];
 
 /// Radii at the joints of a walking leg.
-const LEG_R: [f32; 4] = [0.066, 0.058, 0.046, 0.012];
+const LEG_R: [f32; 4] = [0.062, 0.054, 0.042, 0.010];
 /// Hairs on each walking leg, how long they are, and their radius at the root.
-const HAIRS: usize = 190;
-const HAIR_LEN: [f32; 2] = [0.06, 0.15];
-const HAIR_R: f32 = 0.0065;
+const HAIRS: usize = 200;
+const HAIR_LEN: [f32; 2] = [0.035, 0.10];
+const HAIR_R: f32 = 0.0060;
 
 /// Rest position of the joints of walking leg `i` (pairs from the front; even = right): base, knee, wrist, tip.
 pub fn leg_joints(i: usize) -> [V3; 4] {
@@ -97,16 +98,16 @@ pub fn leg_joints(i: usize) -> [V3; 4] {
     let long = [1.0, 0.95, 0.88, 0.80][pair];
     let at = |out: f32, y: f32| {
         [
-            side * (0.33 + out * long * angle.cos()),
+            side * (0.37 + out * long * angle.cos()),
             y,
             base_z + out * long * angle.sin(),
         ]
     };
     [
         at(0.0, 0.0),
-        at(0.36, 0.13),
-        at(0.58, 0.05),
-        at(0.76, -STAND),
+        at(0.42, 0.14),
+        at(0.68, 0.05),
+        at(0.88, -STAND),
     ]
 }
 
@@ -115,10 +116,10 @@ pub fn leg_joints(i: usize) -> [V3; 4] {
 pub fn claw_joints(right: bool) -> [V3; 4] {
     let side = if right { 1.0 } else { -1.0 };
     [
-        [0.30, 0.00, 0.28],
-        [0.60, 0.02, 0.55],
-        [0.36, -0.03, 0.80],
-        [0.12, -0.08, 0.93],
+        [0.32, 0.00, 0.28],
+        [0.74, 0.03, 0.56],
+        [0.50, -0.02, 0.95],
+        [0.18, -0.07, 1.10],
     ]
     .map(|p| [side * p[0], p[1], p[2]])
 }
@@ -141,14 +142,27 @@ fn edge(a: f32) -> [f32; 2] {
 
 /// Height of the humps at a place on the back.
 fn humps(x: f32, z: f32) -> f32 {
-    HUMPS
+    /// Outlines wander by this much, over waves of this many to a length; grains between the humps.
+    const WANDER: f32 = 0.030;
+    const WAVES: f32 = 11.0;
+    const GRAIN: f32 = 0.007;
+    const GRAINS: f32 = 34.0;
+    let out = x.abs();
+    let bent = |k: u32| WANDER * value_noise_2d(out * WAVES, z * WAVES, k);
+    let (x, z) = (out + bent(5), z + bent(6));
+    let grain = GRAIN * (1.0 + value_noise_2d(out * GRAINS, z * GRAINS, 7));
+    let highest = HUMPS
         .iter()
         .map(|[cx, cz, rx, rz, h]| {
-            let d = ((x.abs() - cx) / rx).powi(2) + ((z - cz) / rz).powi(2);
+            let d = ((x - cx) / rx).powi(2) + ((z - cz) / rz).powi(2);
             // Round tops with clear furrows between them
-            h * (1.0 - 0.42 * d).max(0.0).powf(0.7)
+            // Low and smooth on the front half, sharp behind and at the sides
+            let clear =
+                1.0 - 0.65 * smoothstep(0.02, 0.26, *cz) * (1.0 - smoothstep(0.2, 0.4, *cx));
+            h * clear * (1.0 - 0.42 * d).max(0.0).powf(0.7)
         })
-        .fold(0.0, f32::max)
+        .fold(0.0, f32::max);
+    highest + grain
 }
 
 fn body(m: &mut ProcMesh) {
@@ -156,7 +170,7 @@ fn body(m: &mut ProcMesh) {
     const UNDER: usize = 14;
     const COLS: usize = 128;
     /// Height of the highest hump.
-    const HIGHEST: f32 = 0.05;
+    const HIGHEST: f32 = 0.055;
     let rows = RINGS + UNDER;
     let mut pos = Vec::with_capacity(rows * COLS);
     let mut uv = Vec::with_capacity(rows * COLS);
@@ -251,7 +265,7 @@ fn claw(m: &mut ProcMesh, right: bool) {
     };
     let arm = normalize(sub(wrist, shoulder));
     let elbow = sub(wrist, scale3(arm, 0.06));
-    let thick = |t: f32| [lerp(0.060, 0.088, t), lerp(0.062, 0.092, t)];
+    let thick = |t: f32| [lerp(0.070, 0.100, t), lerp(0.070, 0.100, t)];
     lump(
         m,
         &round(shoulder, elbow, &thick),
@@ -261,7 +275,7 @@ fn claw(m: &mut ProcMesh, right: bool) {
         up,
     );
     // The wrist: a knob of its own
-    let knob = |_: f32| [0.090, 0.088];
+    let knob = |_: f32| [0.108, 0.104];
     let hand_dir = normalize(sub(root, wrist));
     let ends = [
         sub(wrist, scale3(arm, 0.085)),
@@ -278,18 +292,20 @@ fn claw(m: &mut ProcMesh, right: bool) {
     // The hand is deeper than it is thick, and deepest in its middle
     let deep = |t: f32| {
         let k = 0.72 + 0.28 * (PI * (t * 0.9 + 0.08)).sin();
-        [0.150 * k, 0.112 * k]
+        [0.178 * k, 0.138 * k]
     };
     let from = add(wrist, scale3(hand_dir, 0.03));
     let to = add(root, scale3(hand_dir, 0.03));
     lump(m, &round(from, to, &deep), SIDES, PART_HAND, first + 1, up);
     // The fingers gape in the middle and meet at their tips
+    // They begin inside the hand
+    let root = sub(root, scale3(hand_dir, 0.05));
     let along = sub(tip, root);
-    for (bone, side, root_r) in [(first + 1, -1.0, 0.062), (first + 2, 1.0, 0.056)] {
+    for (bone, side, root_r) in [(first + 1, -1.0, 0.078), (first + 2, 1.0, 0.070)] {
         let rings: Vec<(V3, f32, f32)> = (0..=STEPS)
             .map(|i| {
                 let t = i as f32 / STEPS as f32;
-                let gape = 0.066 * (1.0 - t).powf(0.6) + 0.030 * (PI * t).sin();
+                let gape = 0.064 * (1.0 - t).powf(0.6) + 0.030 * (PI * t).sin();
                 let at = add(add(root, scale3(along, 1.06 * t)), scale3(up, side * gape));
                 // Thinner to the end, which widens to a spoon
                 let spoon = 0.012 * smoothstep(0.72, 0.9, t);
@@ -311,7 +327,8 @@ fn hairs(m: &mut ProcMesh, joints: &[V3; 4], first: usize, rng: &mut SplitMix64)
     for _ in 0..HAIRS {
         let k = ((rng.next_f32() * 3.0) as usize).min(2);
         let t = rng.range(
-            if k == 0 { 0.25 } else { 0.0 },
+            // The first segment is nearly bare
+            if k == 0 { 0.55 } else { 0.0 },
             if k == 2 { 0.75 } else { 1.0 },
         );
         let (from, to) = (joints[k], joints[k + 1]);
