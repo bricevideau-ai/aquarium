@@ -106,7 +106,7 @@ pub fn spines() -> Vec<Spine> {
 }
 
 /// Length of the spines relative to those of a grown one, at this test diameter: young ones have the longest,
-/// 4.5 times the test at 9.5 mm (Rahman et al. 2015, see `docs/sources/urchin-and-cucumber.md`).
+/// 4.5 times the test at 9.5 mm (Aminur Rahman et al. 2015, see `docs/sources/urchin-and-cucumber.md`).
 pub fn spine_scale(diameter_m: f32) -> f32 {
     const YOUNG: f32 = 1.8;
     const OVER_M: [f32; 2] = [0.010, 0.050];

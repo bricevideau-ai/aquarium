@@ -82,7 +82,7 @@ vec3 banded_coat(int part, vec2 uv, float along, vec3 lp) {
 	vec3 white = vec3(0.86, 0.85, 0.83);
 	vec3 cream = mix(vec3(0.42, 0.34, 0.25), vec3(0.58, 0.51, 0.41), noise3(lp * 30.0));
 	// Dark wine red to orange-red, by individual and in blotches
-	vec3 red = mix(vec3(0.19, 0.006, 0.010), vec3(0.42, 0.030, 0.010), clamp(0.7 * seed + 0.5 * noise3(lp * 42.0) - 0.1, 0.0, 1.0));
+	vec3 red = mix(vec3(0.115, 0.004, 0.007), vec3(0.34, 0.022, 0.008), clamp(0.8 * seed + 0.5 * noise3(lp * 42.0) - 0.25, 0.0, 1.0));
 	vec3 violet = vec3(0.045, 0.030, 0.42);
 	float rag = 0.022 * (noise3(vec3(s * 50.0, uv.y * 9.0, seed * 50.0)) - 0.5);
 	if (part == 0) {
@@ -107,8 +107,8 @@ vec3 banded_coat(int part, vec2 uv, float along, vec3 lp) {
 		r = max(r, smoothstep(0.375, 0.390, x) * (1.0 - smoothstep(0.505, 0.520, x)));
 		r = max(r, smoothstep(0.640, 0.655, x) * (1.0 - smoothstep(0.735, 0.750, x)));
 		r = max(r, smoothstep(0.825, 0.840, x) * (1.0 - smoothstep(0.915, 0.935, x)));
-		vec3 root = mix(violet, vec3(0.42, 0.37, 0.46), smoothstep(0.02, 0.10, along));
-		return mix(mix(root, white, smoothstep(0.14, 0.17, x)), red, r);
+		vec3 root = mix(violet, vec3(0.34, 0.29, 0.40), smoothstep(0.02, 0.09, along));
+		return mix(mix(root, white, smoothstep(0.15, 0.18, x)), red, r);
 	}
 	if (part == 12 || part == 13) {
 		// Red fan with white ends
@@ -143,6 +143,11 @@ vec3 coat(int part, vec2 uv, vec2 uv2, out float rough, out float sss) {
 		rough = 0.12;
 		sss = 0.0;
 		vec3 iris = species == 2 ? vec3(0.020, 0.022, 0.020) : vec3(0.026, 0.013, 0.010);
+		if (species == 3) {
+			// Reddish, with a pale ring around the dark middle
+			vec3 eye = mix(vec3(0.16, 0.035, 0.025), vec3(0.62, 0.40, 0.30), line(along - 0.62, 0.07));
+			return mix(eye, vec3(0.004), smoothstep(0.70, 0.76, along));
+		}
 		return mix(iris * 2.6, vec3(0.004), smoothstep(0.35, 0.8, along));
 	}
 	if (part == 14) {

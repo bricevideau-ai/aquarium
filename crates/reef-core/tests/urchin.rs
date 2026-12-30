@@ -316,3 +316,42 @@ fn a_long_spined_urchin_eats_xenia() {
     let left = grown(UrchinSpecies::Diadema);
     assert!(left < 0.7, "{left} of the Xenia left");
 }
+
+/// Both kinds eat a sheet of nori that they come across, and all of it goes into them.
+#[test]
+fn urchins_eat_nori() {
+    for species in UrchinSpecies::ALL {
+        let mut w = fast_world();
+        w.set_sargassum(false);
+        w.set_urchins(species, 1);
+        let sheet = w.ecology.nori_patch(&w.baked).expect("a place for it");
+        let u = &mut w.urchins.urchins[0];
+        let p = &w.baked.patches;
+        // On the pane below the sheet, with nothing else to eat
+        let below = (0..p.len())
+            .filter(|&i| p.material[i] == p.material[sheet])
+            .min_by_key(|&i| {
+                let (y, z) = (
+                    p.pos_y[sheet] - 0.10 - p.pos_y[i],
+                    p.pos_z[sheet] - p.pos_z[i],
+                );
+                (y.hypot(z) * 1e6) as u32
+            })
+            .expect("a pane");
+        u.patch_idx = below;
+        u.target_patch_idx = below;
+        u.pos = [p.pos_x[below], p.pos_y[below], p.pos_z[below]];
+        for c in &mut w.cca.total_cover {
+            *c = 0.0;
+        }
+        w.cca.cover.fill(0.0);
+        w.ecology.algae_cover.fill(0.0);
+        let sheet_g = 0.5;
+        w.ecology.life.nori_g = sheet_g;
+        dark(&mut w, 24);
+        let gone = sheet_g - w.ecology.life.nori_g;
+        let carbon = (gone * w.ecology.detritus_params.mol_c_per_g) as f64;
+        assert!(gone > 0.02, "{species:?} ate {gone} g");
+        assert!((w.urchins.eaten.c / carbon - 1.0).abs() < 1e-3);
+    }
+}

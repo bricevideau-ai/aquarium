@@ -1,5 +1,5 @@
 //! Collector urchins (*Tripneustes gratilla*) and long-spined urchins (*Diadema setosum*): round grazers of rock,
-//! glass and sand that browse the Sargassum and scrape everything else, crustose corallines included, down to
+//! glass and sand that browse the Sargassum and a sheet of nori, and scrape everything else, crustose corallines included, down to
 //! the bare surface along their path.
 //!
 //! *D. setosum* spends the day in the darkest hole it can find near by, grazes at night and is back by dawn. It
@@ -184,6 +184,8 @@ const TRAIL_WIDTH: f32 = 0.5;
 const SCRAPE: [f32; 4] = [0.95, 0.85, 0.30, 0.92];
 /// A crust thicker than this (mm) comes off only in part.
 const CRUST_MM: f32 = 0.4;
+/// Half the height of a sheet of nori (m), all of which it can get hold of.
+const NORI_HALF_M: f32 = 0.025;
 /// How far beyond its test the tube feet can hold on to a frond, in diameters (assumed). What a tall
 /// plant carries higher up is out of reach.
 const REACH: f32 = 0.5;
@@ -201,6 +203,7 @@ const TRAIL_DAYS: f32 = 60.0;
 /// and turf, diatoms, cyanobacteria) and coralline crust (assumed).
 mod smell {
     pub const PLANT: f32 = 1.5;
+    pub const NORI: f32 = 1.5;
     pub const HAIR: f32 = 0.8;
     pub const TURF: f32 = 0.8;
     pub const DIATOMS: f32 = 0.5;
@@ -372,6 +375,9 @@ pub struct UrchinState {
     corner: Vec<bool>,
     #[serde(skip)]
     walkable_for_m: f32,
+    /// Where nori hangs, if there is any.
+    #[serde(skip)]
+    nori: Option<[f32; 3]>,
     /// For each species; empty for those that are not there.
     #[serde(skip)]
     scents: [Vec<f32>; UrchinSpecies::ALL.len()],
@@ -542,6 +548,11 @@ impl UrchinState {
             .iter()
             .fold(0.0_f32, |m, u| m.max(u.diameter_m));
         self.refresh_walkable(tank.baked, largest);
+        let p = &tank.baked.patches;
+        self.nori = (tank.ecology.life.nori_g > 0.0)
+            .then(|| tank.ecology.nori_patch(tank.baked))
+            .flatten()
+            .map(|i| [p.pos_x[i], p.pos_y[i], p.pos_z[i]]);
         self.refresh_scent(tank);
         self.trail.retain(|t| day - t.day < TRAIL_DAYS);
 
@@ -606,7 +617,10 @@ impl UrchinState {
             u.walk_left_m += traits.walk_m_day * u.size_factor() * pace * days;
         }
         loop {
-            // Fronds first: it holds on and stays while there is something left to eat
+            // Nori and fronds first: it holds on and stays while there is something left to eat
+            if self.nibble_nori(u, &mut bite_g, tank) {
+                u.walk_left_m = u.walk_left_m.min(LINGERS_M);
+            }
             let reach = (0.5 + REACH) * u.diameter_m;
             let room = (1.0 - u.fullness()) * u.intake_g_day() * GUT_DAYS;
             let got =
@@ -647,6 +661,25 @@ impl UrchinState {
             step_to(u, next, tank.baked);
             u.walk_left_m -= dist(start, u.pos).max(LEAST_STEP_M);
         }
+    }
+
+    /// Eat of the nori if it hangs within reach, `bite_g` at most. Returns whether it is still at it.
+    fn nibble_nori(&mut self, u: &mut Urchin, bite_g: &mut f32, tank: &mut Pasture) -> bool {
+        let Some(at) = self.nori else {
+            return false;
+        };
+        let room = (1.0 - u.fullness()) * u.intake_g_day() * GUT_DAYS;
+        let left = &mut tank.ecology.life.nori_g;
+        let g = bite_g.min(room).min(*left).max(0.0);
+        if g <= 0.0 || dist(u.pos, at) > NORI_HALF_M + (0.5 + REACH) * u.diameter_m {
+            return false;
+        }
+        *left -= g;
+        *bite_g -= g;
+        let got = Cnp::of_food(g, &tank.ecology.detritus_params);
+        self.eaten.add(got);
+        u.gut.add(got);
+        tank.ecology.life.nori_g > 0.0
     }
 
     /// Eat of the soft corals within reach, those that its kind eats, until it is full.
@@ -946,12 +979,17 @@ impl UrchinState {
                 } else {
                     0.0
                 };
+                let nori = match self.nori {
+                    Some(at) if dist(at, q) < NORI_HALF_M => smell::NORI,
+                    _ => 0.0,
+                };
                 let films = smell::HAIR * (1.0 - e.light_under_hair(i))
                     + smell::TURF * e.algae_cover[ALGAE_TURF * n + i]
                     + smell::DIATOMS * e.algae_cover[ALGAE_DIATOM * n + i]
                     + smell::CYANO * e.algae_cover[ALGAE_CYANO * n + i];
                 smell::PLANT * plant
                     + films
+                    + nori
                     + smell::CRUST * tank.cca.total_cover[i]
                     + smell::CORAL * coral[i]
             })

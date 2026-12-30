@@ -3,6 +3,7 @@ extends Gallery
 ## Run the scene directly; user args, besides those in gallery.gd:
 ##   --view <0..4>        0 = crab, 1 = brittle star, 2 = the crab's empty shell, 3 = both, 4 = long-spined urchin
 ##   --size <m>           width of the urchin without its spines
+##   --banded <0..1>      how strongly its spines are banded, as in young ones
 ##   --angle <deg>        turn the camera around the subject
 ##   --height <deg>       lift the camera
 ##   --walk               they walk, and the camera goes along

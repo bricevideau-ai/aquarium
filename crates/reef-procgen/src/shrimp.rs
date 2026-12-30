@@ -536,7 +536,7 @@ fn arm(m: &mut ProcMesh, joints: &[V3; 4], r: &[f32; 4], first: usize, id: f32) 
             .map(|i| {
                 let t = i as f32 / 14.0;
                 let neck = |d: f32| NECK * (1.0 - d / NECK_OVER).max(0.0).powi(2);
-                let thick = lerp(r[k], r[k + 1], smoothstep(0.25, 0.9, t));
+                let thick = lerp(r[k], r[k + 1], smoothstep(0.45, 0.95, t));
                 let bend = if k > 0 { neck(t) } else { 0.0 };
                 Ring {
                     at: lerp3(joints[k], joints[k + 1], t),
@@ -590,7 +590,7 @@ fn arm(m: &mut ProcMesh, joints: &[V3; 4], r: &[f32; 4], first: usize, id: f32) 
 /// Set `count` prickles on the skin of what was drawn since vertex `from`, in its colours.
 fn prickle(m: &mut ProcMesh, rng: &mut SplitMix64, from: usize, count: usize) {
     /// Length and radius (by eye, after photos), and how much they lean forwards.
-    const LONG: [f32; 2] = [0.010, 0.024];
+    const LONG: [f32; 2] = [0.008, 0.019];
     const THICK: f32 = 0.0042;
     const LEANS: f32 = 0.55;
     /// None on the belly, on the face and on the fan (as in `uvs`), and on the fingers.

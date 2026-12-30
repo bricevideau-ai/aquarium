@@ -16,7 +16,7 @@ fn tank(firefish: usize, cleaners: usize) -> ReefWorld {
     let mut cfg = TankConfig::default();
     cfg.cleanup_crew.trochus_count = 0;
     cfg.cleanup_crew.cerith_count = 0;
-    cfg.cleanup_crew.shrimps = [cleaners, 0, 0];
+    cfg.cleanup_crew.shrimps = [cleaners, 0, 0, 0];
     cfg.cleanup_crew.fishes[FishSpecies::Firefish as usize] = firefish;
     ReefWorld::build(
         cfg,

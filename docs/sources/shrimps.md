@@ -1,9 +1,9 @@
-# Lysmata shrimps: cleaner, fire and peppermint
+# Shrimps: cleaner, fire, peppermint and coral banded
 
 Code: `reef-core/src/shrimp.rs` (life), `shrimp_swim.rs` (swimming), `reef-procgen/src/shrimp.rs` and `shrimp_rig.rs` (body, dance).
 How to read the tables: [README](README.md#how-to-read-these-pages).
 
-Species: *Lysmata amboinensis* (cleaner), *L. debelius* (fire), *L. wurdemanni* (peppermint).
+Species: *Lysmata amboinensis* (cleaner), *L. debelius* (fire), *L. wurdemanni* (peppermint), and *Stenopus hispidus* (coral banded shrimp), which has a section of its own.
 
 ## Life
 
@@ -22,6 +22,27 @@ Species: *Lysmata amboinensis* (cleaner), *L. debelius* (fire), *L. wurdemanni* 
 | Eats *Stomatella* | all three | aquarium keepers only ([Ultimate Reef](https://www.ultimatereef.net/threads/peppermint-shrimp-is-eating-stomatellas.714455/), [Manhattan Reefs](https://www.manhattanreefs.com/forum/advanced-reefs/90349-what-eats-stomatella-snails-1.html)) | hobby |
 
 **Assumed**: fresh mass 0.0085 × length³ (g, cm), tissue composition, 2% lime, how much drifting food and detritus it catches, shares digested (75% drifting food, 45% detritus, 85% flesh), one hunt every four days when hungry, snails longer than 30% of the shrimp often escaping, death at half its normal tissue.
+
+## Coral banded shrimp, *Stenopus hispidus*
+
+What is not listed here works as in *Lysmata*, with the same numbers.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Molts | every 25 days at 28 °C and 40 mm; larger ones wait longer, and so do all in cooler water | every 25.5 ± 2.3 days (females) and 26 ± 4.1 (males) at 26 °C ([Gregati et al. 2010][greg]; numbers from the [thesis][gret]); every 3 to 8 weeks ([Animal Diversity Web][adw]); longer waits and smaller steps in larger ones ([Chockley & St. Mary 2003][choc]) | this species |
+| Eggs hatch | after 19.8 days at 28 °C | 22.8 ± 2.1 days at 26 °C (Gregati et al.); 16 days at 28 °C (Animal Diversity Web) | this species; between the two |
+| Eggs | 1025 at 40 mm, more in larger ones | about 1025 larvae a brood, females with a carapace of 11.9 mm on average (Gregati et al.); more eggs in larger ones (Chockley & St. Mary) | this species; total length worked out from the carapace |
+| Largest | 62 mm | 60 to 62 mm (Animal Diversity Web) | this species |
+| Sexes | male or female for life, only females carry eggs | the same (all of the above) | this species |
+| Lives in | pairs of one male and one female; one that has just molted near another of its sex is killed, one time in two | pairs that stay together; fights within a sex (Animal Diversity Web) | this species; the chance is that of *Lysmata* |
+| Room | 0.5 m around its home, it walks and does not swim to places | not seen to move more than 0.5 m (Animal Diversity Web) | this species |
+| Kills other shrimps | those in reach that have just molted and are not 1.3 times its length, one time in two | aquarium keepers only ([Tropical Fish Hobbyist][tfh]) | hobby; both numbers assumed |
+| Hunts | *Stomatella*, *Collonista*, small hermit crabs | small snails and hermit crabs, sometimes (same) | hobby |
+| Active | a tenth as much by day as by night | nocturnal (same; Animal Diversity Web) | this species; the tenth is assumed |
+
+**Assumed**: breeding from 32 mm on. Colours and proportions were judged from photos of wild animals on iNaturalist.
+
+Not modelled: picking parasites off fishes and regrowing lost claws.
 
 ## Dance and signals
 
@@ -51,8 +72,14 @@ None of these was measured on *Lysmata*.
 ## References
 
 - Read in December 2026: [Wong & Michiels 2011][wong], Front. Zool. 8, 30; [Bauer & Holt 1998][baue], Mar. Biol. 132, 223–235; [Becker, Curtis & Grutter 2005][beck], Curr. Biol. 15, 760–764; [Caves, Chen & Johnsen 2019][cav19], Biol. Lett. 15, 20190534; [Caves, Green & Johnsen 2018][cav18], Proc. R. Soc. B 285, 20180800; [Herrera-Amaya et al. 2025][herr], arXiv 2504.04236; [Lou, Tack, Wilhelmus & Li 2024][lou], ASME IMECE2024; [Embryonic development of *Lysmata amboinensis*][embr]
-- Abstract: [Tziouveli 2011][tzio], thesis, James Cook University, doi 10.25903/31gp-e807; [Emmerson 1985][emme], Comp. Biochem. Physiol. A 81, 71–78, doi 10.1016/0300-9629(85)90269-5; [Arnott, Neil & Ansell 1998][arno], J. Exp. Biol. 201, 1771–1784
+- Read in December 2026 for *Stenopus*: [thesis with the study of Gregati et al.][gret] (Portuguese, UNESP); [Animal Diversity Web][adw]; [Tropical Fish Hobbyist][tfh]
+- Abstract: [Gregati et al. 2010][greg], Aquaculture 306, 185–190; [Chockley & St. Mary 2003][choc], J. Crustac. Biol. 23(4); [Tziouveli 2011][tzio], thesis, James Cook University, doi 10.25903/31gp-e807; [Emmerson 1985][emme], Comp. Biochem. Physiol. A 81, 71–78, doi 10.1016/0300-9629(85)90269-5; [Arnott, Neil & Ansell 1998][arno], J. Exp. Biol. 201, 1771–1784
 
+[greg]: https://ri.conicet.gov.ar/handle/11336/16580
+[gret]: https://repositorio.unesp.br/bitstreams/232b517a-dc33-460f-a91d-2c7e5d78014e/download
+[adw]: https://animaldiversity.org/accounts/Stenopus_hispidus/
+[choc]: https://bioone.org/journals/journal-of-crustacean-biology/volume-23/issue-4/C-2392/EFFECTS-OF-BODY-SIZE-ON-GROWTH-SURVIVORSHIP-AND-REPRODUCTION-IN/10.1651/C-2392.full
+[tfh]: https://tfhmagazine.com/articles/saltwater/candy-cane-crustaceans-keeping-coral-banded-shrimp
 [tzio]: https://researchonline.jcu.edu.au/40038
 [wong]: https://doi.org/10.1186/1742-9994-8-30
 [baue]: https://research.nhm.org/pdfs/31515/31515.pdf

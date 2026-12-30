@@ -157,7 +157,7 @@ impl RunArgs {
 pub struct StockArgs {
     #[command(flatten)]
     pub counts: Counts,
-    /// Dried seaweed (nori) clipped to the glass for snails and tangs (g/day); with `--resume`, left as it is unless given.
+    /// Dried seaweed (nori) clipped to the glass for snails, urchins and tangs (g/day); with `--resume`, left as it is unless given.
     #[arg(long)]
     pub nori: Option<f32>,
     /// Scrape the back glass clean every so many days (0 = never); with `--resume`, left as it is unless given.
