@@ -94,8 +94,8 @@ Assumed: shell of 18 mm, 0.10 g of dry tissue, at most 30% of the tissue eaten a
 
 - Dry tissue, food needs and grazed area of any of the five snails or of the hermit crabs.
 - How many young survive in a tank, and how often the dove snails lay. Until December 2026 the tank kept at most 240 of them, and 60 of the other snails. That limit had no biological reason and is gone: food alone decides now. Keepers say the same of their tanks, where hundreds live: they "won't breed past their food source" ([Reef Central][rcdove], [another keeper][rcmicro]). No fish hunts snails here, and no published survival or density of a dove snail was found.
-- How long dove snails live. **Assumed** 1.5 years on average once grown, every day being as likely the last, after the "1 to 2 years" of an unsourced summary; no study was found. The other snails do not die of age.
-- Not modelled: *Trochus* breeding (keepers report it), *Stomatella* dropping its tail, old age, clogged pumps, harm from hydrogen sulfide to buried snails.
+- How long snails live without anything that hunts them. **Assumed** on average, once grown, every day being as likely the last: 3 years for *Trochus*, 1.5 for ceriths, *Nassarius* and dove snails. [Aquarium Breeder][ablives] gives 2 to 3 years, up to 15, for *Trochus*, and 1 to 2, up to 3, for ceriths and *Nassarius*, without naming its sources. Shell growth on real shores says how old the oldest get: 12 to 15 years in the large *Trochus niloticus* ([Smith, Guam][trochuslives]), 1.6 to 4.3 in *Cerithium atratum* ([Petracco et al. 2012][cerithlives], table 1), about 3 to 3.5 in *Nassarius vibex* ([Cabrini][nassalives]). If every day is as likely the last, one in a hundred reaches 4.6 times the average, which fits *Trochus*. On those shores ceriths and *Nassarius* die faster (2.7 to 4.1 a year), but there they are hunted. No study of dove snails was found. *Stomatella*, *Collonista* and hermit crabs do not die of age, for want of a number.
+- Not modelled: *Trochus* breeding (keepers report it), *Stomatella* dropping its tail, clogged pumps, harm from hydrogen sulfide to buried snails.
 
 ## References
 
@@ -121,3 +121,7 @@ Assumed: shell of 18 mm, 0.10 g of dry tissue, at most 30% of the tissue eaten a
 [turbo]: https://www.sciencedirect.com/science/article/abs/pii/S0044848698003159
 [shim]: http://reefkeeping.com/issues/2004-05/rs/index.php
 [aqco]: https://www.aquaticcommunity.com/SwSnails/Collonista.php
+[ablives]: https://aquariumbreeder.com/how-long-do-aquarium-and-land-snails-live/
+[trochuslives]: https://www.uog.edu/_resources/files/ml/theses/MLThesis_SmithB.D.pdf
+[cerithlives]: https://pdfs.semanticscholar.org/4d5c/d6fb0cc0b7793dcc72bd294181b3ff03cdde.pdf
+[nassalives]: https://www.unirio.br/cead/ccbs/ibio/ppgbio/dissertacoes-e-teses/dissertacoes/turma-2011/cabrini-tatiana-medeiros-barbosa-biologia-populacional-de-nassarius-vibex-say-1822-em-uma-praia-protegida-no-sudeste-do-brasil

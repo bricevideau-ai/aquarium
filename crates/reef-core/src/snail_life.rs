@@ -198,7 +198,7 @@ pub struct SnailTraits {
     /// Young that live that long per clutch where there is plenty to eat, and their scale then.
     pub young: f32,
     pub young_scale: f32,
-    /// How long a full-grown one lives on average (days); unknown for the others, which do not die of age.
+    /// How long a full-grown one lives on average (days); none where unknown, and it does not die of age.
     pub lives_days: Option<f32>,
 }
 
@@ -225,7 +225,7 @@ const TROCHUS: SnailTraits = SnailTraits {
     nursery_days: 0.0,
     young: 0.0,
     young_scale: 0.0,
-    lives_days: None,
+    lives_days: Some(3.0 * DAYS_PER_YEAR),
 };
 
 const CERITH: SnailTraits = SnailTraits {
@@ -252,7 +252,7 @@ const CERITH: SnailTraits = SnailTraits {
     nursery_days: 75.0,
     young: 1.5,
     young_scale: 0.17,
-    lives_days: None,
+    lives_days: Some(1.5 * DAYS_PER_YEAR),
 };
 
 const STOMATELLA: SnailTraits = SnailTraits {
@@ -336,7 +336,7 @@ const NASSARIUS: SnailTraits = SnailTraits {
     nursery_days: 0.0,
     young: 0.0,
     young_scale: 0.0,
-    lives_days: None,
+    lives_days: Some(1.5 * DAYS_PER_YEAR),
 };
 
 /// A hermit crab clears over four times as much turf as a dove snail (Altman-Kurosaki et al. 2018).
