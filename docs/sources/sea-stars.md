@@ -10,6 +10,7 @@ Two kinds of star are sold under this name, *Astropecten* and *Archaster*. A pic
 
 | What | In the model | Published | Basis |
 | --- | --- | --- | --- |
+| Sand it stirs | the top millimetre under it, levelled a little; no furrow | works the top of the sand | [Chan et al. 2018][sing]; the depth is assumed |
 | Fresh mass (g) for the length of an arm R (mm) | 0.0007 R^2.499 | the same, for 12 to 81 mm | [Bos et al. 2011][bos] |
 | Growth (mm a month) | 0.178 + 5.734 e^(−0.048 R), when well fed | the same, in the Philippines at 28 to 34 °C | [Bos et al. 2011][bos]. In Singapore they grow far slower ([Chan et al. 2018][sing]) |
 | Length of an arm when bought | 35 mm | mostly 15 to 40 mm on the shore, 79 mm on average in Singapore | [Bos et al. 2011][bos], [Chan et al. 2018][sing]; as sold: assumed |
@@ -26,6 +27,14 @@ Two kinds of star are sold under this name, *Astropecten* and *Archaster*. A pic
 | Starving | burns down to two fifths as much, and dies at 35% of its normal soft tissue | *Pisaster* of 100 g lost 0.12 g a day for up to 467 days at 12 °C | [Monaco et al. 2014][mona]; the shares are assumed |
 
 A small one lasts about 67 days on bare, dead sand at 25 °C (`crates/reef-core/tests/sand_star.rs`). Keepers tell of months.
+
+What they do to a new default tank (96 L, 40 days, `reef-cli run --days 40`, one run each):
+
+| | Worms, of a full bed | Nitrate | Condition of the stars |
+| --- | --- | --- | --- |
+| no star | 80% | 1.6 mg/L | |
+| one sand star, two serpent stars | 57% | 2.7 mg/L | 1.04 and 1.20 |
+| three sand stars | 37% | 4.5 mg/L | the leanest 0.77 and falling |
 
 The model follows how many worms live in the sand, not what they weigh. What a star eats of them therefore comes out of the waste in the sand, which they live on.
 
