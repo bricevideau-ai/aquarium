@@ -57,7 +57,11 @@ func _ready() -> void:
 		_grains.material_override = Shaders.material("coral_pebble")
 		_grains.custom_aabb = AABB(Vector3(-0.2, -0.05, -0.2), Vector3(0.4, 0.1, 0.4))
 		add_child(_grains)
+		# So deep, no light reaches it: it shows as dim sand between the grains
 		ground.position.y = -0.03
+		var dim: StandardMaterial3D = ground.material_override
+		dim.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		dim.albedo_color = SAND.darkened(0.6)
 	for i in SETTLE_FRAMES:
 		_pose((i - SETTLE_FRAMES) * FRAME_S, FRAME_S)
 	var target := Vector3(0, 0.004, 0)

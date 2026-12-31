@@ -65,7 +65,7 @@ Code: `reef-godot/src/loose_sand.rs`, `reef-procgen/src/loose_sand.rs`, `settlin
 | Pull on a grain let go | weight less buoyancy, with water of half its volume dragged along: 5.2 m/s² | added mass of a sphere | textbook value |
 | Weight and drag of grains that lie in the bed | 2% and 12% of the true ones | – | **not physical**: with more, the engine lets grains slip through each other and the star stays bare. Grains in flight have all of both |
 | Friction between grains | 0.5 | – | assumed |
-| How arms and spines lift grains and let them fall on the animal | `carried` in `reef-procgen/src/loose_sand.rs` | – | assumed, tried out until the grains cover the animal. A buried star in 5 mm pebbles stays about 60% covered |
+| How arms and spines lift grains and let them fall on the animal | `carried` in `reef-procgen/src/loose_sand.rs` | – | assumed, tried out until the grains cover the animal. A buried star in 5 mm pebbles stays 50 to 60% covered |
 | Size of the engine's world | 400 units a metre | bodies of 0.1 to 10 units ([Jolt manual][jolt]) | the engine's advice |
 
 ## Open doubts
