@@ -3,8 +3,8 @@ name: CI
 on:
   push:
     branches: [ main ]
+  # Also those that build on another pull request
   pull_request:
-    branches: [ main ]
 
 # A newer push makes the checks of the older one pointless, and frees its machines
 concurrency:
