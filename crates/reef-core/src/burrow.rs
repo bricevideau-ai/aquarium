@@ -54,7 +54,7 @@ const STEP_M: f32 = 0.004;
 /// A mouthful of sand with its pores (m^3 for each m^3 of body length cubed), and how many a day it carries by
 /// daylight while there is much to do.
 const MOUTHFUL: f32 = 5.0e-4;
-const MOUTHFULS_PER_DAY: f32 = 900.0;
+const MOUTHFULS_PER_DAY: f32 = 1800.0;
 /// It gets to work when this much sand is in the way (m^3), or more than this share of the burrow.
 const WORTH_IT: f32 = 0.02;
 

@@ -50,7 +50,7 @@ A hole in a few centimetres of loose sand slides shut. So the goby looks for a r
 | Size | 0.41 to 0.50 L in four tanks, for a goby of 7.8 cm, ramp included; 0.9 to 1.05 mL per cm³ of body length cubed | more than 3 L of water in a burrow 42 cm long, of a pair 13.5 and 15 cm long (same): about 1 mL per cm³ | check, not fitted |
 | Depth | one body length below the rock, unless a screen or the bottom is in the way | – | assumed |
 | Slope of the ramp, and of the sand beside the chamber below the rock | 31° | sand comes to rest at 34° | assumed, a little less than that |
-| Sand carried | 900 mouthfuls in 24 hours of light, each 0.11 mL for a goby of 6 cm (as length³); that is about 40 mL a day | – | **assumed**; no count was found. It takes about 11 days |
+| Sand carried | 1800 mouthfuls in 24 hours of light, each 0.11 mL with its pores for a goby of 6 cm (as length³): 0.14 mL a minute, and some 85 mL in a day of 10 hours. The burrow takes 5 to 6 days | the sand-sifting goby *Valenciennea puellaris* takes about nine mouthfuls a minute, 0.18 cm³ in all ([2019][vp], from the abstract, which gives no length) | **assumed**, close to that. Those are mouthfuls to feed; one that carries sand off is taken to fill its mouth, so ours are larger and fewer. No count was found for a *Cryptocentrus*. A keeper of one in a Jaubert tank called it a real trench digger, and half this rate too slow |
 
 **The screen.** Without anything in the way the goby digs on down to the plenum: in a test its burrow holds 2.9 L of sand, six times as much, and lays the deep sand bare. A coarse window screen halfway down in the sand stops it. This follows a real Jaubert tank: its keeper took coarse window screen so that small burrowers get through and the flow is not impeded. In the model it holds back the goby and all other animals that dig and are larger than worms: snails neither sink nor plough through it, nor stir the sand below. Water, waste, worms and other small life pass. The viewer has a switch for it under *Start a new tank*, and `reef-cli run` has `--no-sand-screen`. Tanks saved before have none.
 
@@ -103,5 +103,6 @@ Check, one run each: in a young tank of 96 L a mandarin of 4.5 cm finds 0.003 g 
 [kr]: https://link.springer.com/doi/10.1007/s00338-012-0924-x
 [kr14]: https://researchonline.jcu.edu.au/37688/1/37688%20Kramer%20et%20al%202014.pdf
 [inat]: https://www.inaturalist.org
+[vp]: https://pubs.geoscienceworld.org/sepm/palaios/article-abstract/34/4/179/569790
 [tn]: https://core.ac.uk/download/483761468.pdf
 [rbg]: https://reefbuilders.com/2015/12/11/the-hardy-colorful-nano-friendly-yellow-watchman-goby

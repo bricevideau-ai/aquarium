@@ -1234,17 +1234,19 @@ impl SandSurface {
         }
         let share = (volume / left).min(1.0);
         let (mut taken, mut fines) = (0.0, 0.0);
+        let mut from = Vec::with_capacity(goals.len());
         for &(c, goal) in goals {
             let c = c as usize;
             let dh = share * (self.h[c] - goal.max(floor)).max(0.0);
             fines += self.remove(c, dh, None) * a;
             taken += dh * a;
+            from.push((c, dh));
         }
         let f = fines / taken.max(f32::MIN_POSITIVE);
         let placed = self.deposit_weighted(heap, taken, f);
         if placed < taken {
-            let back: Vec<(usize, f32)> = goals.iter().map(|g| (g.0 as usize, 1.0)).collect();
-            self.deposit_weighted(&back, taken - placed, f);
+            // The heap is full: the rest goes back to where it came from, as elsewhere there may be no room
+            self.deposit_weighted(&from, taken - placed, f);
         }
         self.counters.animals_m3 += placed as f64;
         placed
