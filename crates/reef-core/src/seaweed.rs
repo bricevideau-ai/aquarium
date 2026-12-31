@@ -716,8 +716,7 @@ impl SeaweedState {
 
         if self.gametes.c > 0.0 {
             let f = 1.0 - (-GAMETES_ROT * dt_s as f64 / SECONDS_PER_DAY as f64).exp();
-            let rot = self.gametes.scaled(f);
-            self.gametes.add(rot.scaled(-1.0));
+            let rot = self.gametes.split_off(f);
             let mut add = |sp: usize, mol: f64| out.give(sp, self.due_cell, mol as f32);
             add(SP_DIC, rot.c);
             add(SP_O2, -rot.c);

@@ -35,7 +35,8 @@ use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
 use crate::matter::{
-    nh3_wasting, uptake_dues, BulkFlux, Cnp, Makeup, Shortfall, NH3_LC50_INVERTEBRATE,
+    asked_by_cell, nh3_wasting, uptake_dues, BulkFlux, Cnp, Makeup, Request, Shortfall,
+    NH3_LC50_INVERTEBRATE,
 };
 use crate::per_species;
 use crate::random::{roll, unit_24};
@@ -475,14 +476,6 @@ pub struct Reef<'a> {
     pub macroalga: &'a mut MacroalgaState,
 }
 
-/// Nutrients asked of a water cell.
-#[derive(Clone, Copy, Debug)]
-struct Request {
-    animal: usize,
-    bulk: usize,
-    want: [f32; 3],
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SettledTelemetry {
     pub alive: usize,
@@ -525,7 +518,8 @@ pub struct SettledState {
     #[serde(skip)]
     pub fallen: Vec<(usize, Cnp)>,
     #[serde(skip)]
-    pending: Vec<Request>,
+    /// What each animal asked of the water: ammonium, nitrate, phosphate.
+    pending: Vec<Request<3>>,
 }
 
 /// [`SettledState`] in saves of versions 35 to 45, with arrays instead of lists.
@@ -762,7 +756,7 @@ impl SettledState {
             let before = a.matter();
             self.live(k, a, reef, dt_s, &mut out);
             self.gained.add(a.matter());
-            self.gained.add(before.scaled(-1.0));
+            self.gained.take_off(before);
         }
         let mut k = 0;
         while k < animals.len() {
@@ -773,12 +767,12 @@ impl SettledState {
                 continue;
             }
             let a = animals.remove(k);
-            self.gained.add(a.matter().scaled(-1.0));
+            self.gained.take_off(a.matter());
             self.fallen.push((a.patch, a.matter()));
             self.died[a.species as usize] += 1;
-            self.pending.retain(|r| r.animal != k);
+            self.pending.retain(|r| r.who != k);
             for r in &mut self.pending {
-                r.animal -= (r.animal > k) as usize;
+                r.who -= (r.who > k) as usize;
             }
             // Give its place back at the next look
             self.since_look_s = LOOKS_EVERY_S;
@@ -869,7 +863,7 @@ impl SettledState {
                     out.take(sp, c, want[s]);
                 }
                 self.pending.push(Request {
-                    animal: k,
+                    who: k,
                     bulk: c,
                     want,
                 });
@@ -886,7 +880,7 @@ impl SettledState {
         // It lives off its flesh when the store is empty
         if a.store.c < 0.0 {
             let burnt = t.makeup.tissue((-a.store.c).min(0.5 * a.soft.c));
-            a.soft.add(burnt.scaled(-1.0));
+            a.soft.take_off(burnt);
             a.store.add(burnt);
         }
 
@@ -895,8 +889,7 @@ impl SettledState {
         /// Condition at which it kills an anemone, which hunger alone only makes smaller. Assumed.
         const POISONED: f32 = 0.35;
         let lost = nh3_wasting(nh3, NH3_LC50_INVERTEBRATE, t.starved.max(POISONED), days);
-        let lost = a.soft.scaled(lost);
-        a.soft.add(lost.scaled(-1.0));
+        let lost = a.soft.split_off(lost);
         let mut water = out.at(home);
         water.take_up(lost, 0.0);
 
@@ -919,7 +912,7 @@ impl SettledState {
             .max(0.0);
         let built = t.makeup.tissue(built);
         a.soft.add(built);
-        a.store.add(built.scaled(-1.0));
+        a.store.take_off(built);
         if a.condition() > GROWS_FROM && longer > 0.0 {
             let was = t.shell_mol(a.size_m);
             // No further than the flesh reaches
@@ -939,7 +932,7 @@ impl SettledState {
             n: (a.store.n - normal.n).max(0.0),
             p: (a.store.p - normal.p).max(0.0),
         };
-        a.store.add(over.scaled(-1.0));
+        a.store.take_off(over);
         // Sugar of the algae as mucus; the worm has none and burns what it cannot use
         if t.algae.is_some() {
             let dissolved = reef.ecology.shed_mucus(over.c);
@@ -955,18 +948,11 @@ impl SettledState {
             if a.condition() < DROPS_CROWN_AT && a.crown > CROWN_GROWN {
                 a.crown = CROWN_STUB;
                 self.crowns_lost += 1;
-                let gone = a.soft.scaled(CROWN_TISSUE);
-                a.soft.add(gone.scaled(-1.0));
+                let gone = a.soft.split_off(CROWN_TISSUE);
                 leave_waste(reef.ecology, reef.macroalga, reef.baked, a.patch, gone);
             }
         }
         self.due_cell = home;
-    }
-
-    /// Ammonium, nitrate and phosphate (`mol`) that they still ask of cell `bulk`.
-    pub(crate) fn asked_of(&self, bulk: usize) -> [f32; 3] {
-        (self.pending.iter().filter(|r| r.bulk == bulk))
-            .fold([0.0; 3], |a, r| std::array::from_fn(|s| a[s] + r.want[s]))
     }
 
     /// Book the nutrients the water really gave; see `CoralState::settle`, which must follow.
@@ -976,23 +962,17 @@ impl SettledState {
         others: impl Fn(usize) -> [f32; 3],
         n_bulk: usize,
     ) -> [(usize, f64); 3] {
-        let asked: Vec<[f32; 3]> = (self.pending.iter())
-            .map(|r| {
-                let (mine, others) = (self.asked_of(r.bulk), others(r.bulk));
-                std::array::from_fn(|s| mine[s] + others[s])
-            })
-            .collect();
+        let pending = std::mem::take(&mut self.pending);
+        let mine = asked_by_cell(&pending, |_| [0.0; 3]);
         let mut shortfall = Shortfall::new(NUTRIENTS, n_bulk, shortfall);
-        for (r, asked) in std::mem::take(&mut self.pending).iter().zip(asked) {
-            let got = shortfall.bear(r.bulk, r.want, asked);
-            let m = Cnp {
-                c: 0.0,
-                n: got[0] + got[1],
-                p: got[2],
-            };
-            self.animals[r.animal].store.add(m);
-            self.gained.add(m);
-            let (ta, o2) = uptake_dues(got[0], got[1], got[2]);
+        for r in &pending {
+            let (others, mine) = (others(r.bulk), mine[&r.bulk]);
+            let asked = std::array::from_fn(|s| mine[s] + others[s]);
+            let [tan, no3, po4] = shortfall.bear(r.bulk, r.want, asked);
+            let got = Cnp::of_nutrients(tan, no3, po4);
+            self.animals[r.who].store.add(got);
+            self.gained.add(got);
+            let (ta, o2) = uptake_dues(tan, no3, po4);
             self.due[0] += ta;
             self.due[1] += o2;
         }

@@ -104,7 +104,9 @@ use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
 pub use crate::mat_coral_traits::{Form, Hides, Lime, MatSpecies, Pulse, Sheds, Traits};
-use crate::matter::{nh3_wasting, uptake_dues, BulkFlux, Cnp, Shortfall};
+use crate::matter::{
+    asked_by_cell, asked_of, nh3_wasting, uptake_dues, BulkFlux, Cnp, Request, Shortfall,
+};
 use crate::nearby::Nearby;
 use crate::random::{roll, unit_24};
 use crate::rockwork::Moves;
@@ -551,14 +553,6 @@ impl Head {
     }
 }
 
-/// What a head asked of its water cell: ammonium, nitrate, phosphate, organic carbon (`mol`).
-#[derive(Clone, Copy, Debug)]
-struct Request {
-    head: usize,
-    bulk: usize,
-    want: [f32; 4],
-}
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MatCoralState {
     pub heads: Vec<Head>,
@@ -587,7 +581,8 @@ pub struct MatCoralState {
     pub patch_light: Vec<f32>,
     pub blocked: Vec<bool>,
     #[serde(skip)]
-    pending: Vec<Request>,
+    /// What each head asked of the water: ammonium, nitrate, phosphate, organic carbon.
+    pending: Vec<Request<4>>,
     /// Rock and glass under the crowns of each species (cm^2), see [`MatCoralState::covers`].
     #[serde(skip)]
     cover_cm2: Option<[f32; MatSpecies::ALL.len()]>,
@@ -1018,12 +1013,11 @@ impl MatCoralState {
                 continue;
             }
             let part = ((most - got.c) / h.tissue.c.max(1e-12)).clamp(0.0, 1.0);
-            let bite = h.tissue.scaled(part);
-            h.tissue.add(bite.scaled(-1.0));
+            let bite = h.tissue.split_off(part);
             h.polyps *= 1.0 - part as f32;
             got.add(bite);
         }
-        self.gained.add(got.scaled(-1.0));
+        self.gained.take_off(got);
         got
     }
 
@@ -1117,10 +1111,8 @@ impl MatCoralState {
 
     /// Ammonium, nitrate and phosphate (`mol`) that the heads in cell `bulk` still ask for.
     pub(crate) fn asked_of(&self, bulk: usize) -> [f32; 3] {
-        self.pending
-            .iter()
-            .filter(|r| r.bulk == bulk)
-            .fold([0.0; 3], |a, r| std::array::from_fn(|s| a[s] + r.want[s]))
+        let [tan, no3, po4, _] = asked_of(&self.pending, bulk);
+        [tan, no3, po4]
     }
 
     /// Photosynthesize, breathe, beat, bud and divide. Nutrients and organic carbon are only asked
@@ -1234,7 +1226,7 @@ impl MatCoralState {
                 fluxes.take(sp, i, w);
             }
             self.pending.push(Request {
-                head: k,
+                who: k,
                 bulk: i,
                 want,
             });
@@ -1242,14 +1234,14 @@ impl MatCoralState {
             // Ammonia wastes the tissue
             let nh3 = tank.chem.nh3_mg_l(i, temp);
             let lost = h.tissue.scaled(nh3_wasting(nh3, t.nh3_lc50, HUNGRY, days));
-            gain.add(lost.scaled(-1.0));
+            gain.take_off(lost);
             fluxes.at(i).take_up(lost, 0.0);
 
             // Surplus carbon leaves as mucus, surplus nutrients as ammonium and phosphate
             h.tissue.add(gain);
             let out = surplus(&h.tissue, &t.tissue, area as f64, days);
-            h.tissue.add(out.scaled(-1.0));
-            gain.add(out.scaled(-1.0));
+            h.tissue.take_off(out);
+            gain.take_off(out);
             self.gained.add(gain);
             let dissolved_c = tank.ecology.shed_mucus(out.c);
             let mut add = |sp: usize, v: f64| fluxes.give(sp, i, v as f32);
@@ -1302,23 +1294,23 @@ impl MatCoralState {
             let falls = h.traits().lime.is_some_and(|l| l.falls);
             let left = if falls { 0.0 } else { h.lime_mol() as f32 };
             fluxes.calcify(home as usize, -left);
-            self.gained.add(h.tissue.scaled(-1.0));
+            self.gained.take_off(h.tissue);
             self.died += 1;
             // The nutrients it asked for are still taken: its neighbours get them
             for r in &mut self.pending {
-                if r.head > k && r.head != usize::MAX {
-                    r.head -= 1;
-                } else if r.head == k {
-                    r.head = usize::MAX;
+                if r.who > k && r.who != usize::MAX {
+                    r.who -= 1;
+                } else if r.who == k {
+                    r.who = usize::MAX;
                 }
             }
         }
-        for r in self.pending.iter().filter(|r| r.head == usize::MAX) {
+        for r in self.pending.iter().filter(|r| r.who == usize::MAX) {
             for (sp, w) in ASKED.into_iter().zip(r.want) {
                 fluxes.give(sp, r.bulk, w);
             }
         }
-        self.pending.retain(|r| r.head != usize::MAX);
+        self.pending.retain(|r| r.who != usize::MAX);
 
         self.since_refresh_s += dt_s;
         if self.since_refresh_s >= REFRESH_S - 1.0 {
@@ -1349,28 +1341,19 @@ impl MatCoralState {
         n_bulk: usize,
     ) -> [(usize, f64); 4] {
         let pending = std::mem::take(&mut self.pending);
-        let mut asked: std::collections::HashMap<usize, [f32; 4]> = Default::default();
-        for r in &pending {
-            let sum = asked.entry(r.bulk).or_insert_with(|| {
-                let m = macroalga.asked_of(r.bulk);
-                [m[0], m[1], m[2], 0.0]
-            });
-            for (a, w) in sum.iter_mut().zip(r.want) {
-                *a += w;
-            }
-        }
+        let asked = asked_by_cell(&pending, |cell| {
+            let [tan, no3, po4] = macroalga.asked_of(cell);
+            [tan, no3, po4, 0.0]
+        });
         let mut shortfall = Shortfall::new(ASKED, n_bulk, shortfall);
         for r in &pending {
-            let got = shortfall.bear(r.bulk, r.want, asked[&r.bulk]);
-            let c = Cnp {
-                c: got[3],
-                n: got[0] + got[1],
-                p: got[2],
-            };
-            self.heads[r.head].tissue.add(c);
-            self.gained.add(c);
-            self.doc_mol += got[3];
-            let (ta, o2) = uptake_dues(got[0], got[1], got[2]);
+            let [tan, no3, po4, doc] = shortfall.bear(r.bulk, r.want, asked[&r.bulk]);
+            let mut got = Cnp::of_nutrients(tan, no3, po4);
+            got.c = doc;
+            self.heads[r.who].tissue.add(got);
+            self.gained.add(got);
+            self.doc_mol += doc;
+            let (ta, o2) = uptake_dues(tan, no3, po4);
             self.due_ta += ta;
             self.due_o2 += o2;
         }
@@ -1532,7 +1515,7 @@ impl MatCoralState {
             let polyps = share * h.polyps;
             let tissue = h.tissue.scaled(share as f64);
             h.polyps -= polyps;
-            h.tissue.add(tissue.scaled(-1.0));
+            h.tissue.take_off(tissue);
             h.random();
             let seed = hash_u32(h.rng ^ 0x7a3d_10c5);
             let mut young = settle(h.species, baked, i, h.founder, polyps, tissue, seed);

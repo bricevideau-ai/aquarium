@@ -54,7 +54,9 @@ use crate::fish::{flesh_p, Fish, FishSpecies};
 use crate::fish_swim::Station;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
-use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
+use crate::matter::{
+    breath, gone_in, nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE,
+};
 use crate::per_species;
 use crate::random::{roll, unit_24, unit_8};
 use crate::rockwork::Moves;
@@ -1269,8 +1271,7 @@ impl ShrimpState {
         for &(k, grams) in bitten.iter().filter(|b| b.1 > 0.0) {
             let r = &mut self.remains[k];
             let kept = Cnp::of_food(grams, food);
-            let bite = r.food.scaled((kept.c / r.food.c).min(1.0));
-            r.food.add(bite.scaled(-1.0));
+            let bite = r.food.split_off((kept.c / r.food.c).min(1.0));
             self.returned.add(bite);
             let mut water = Surroundings {
                 flux,
@@ -1375,7 +1376,7 @@ impl ShrimpState {
                 if r.of.fish().is_some() {
                     lost.p = flesh_p(lost.c).min(r.food.p);
                 }
-                r.food.add(lost.scaled(-1.0));
+                r.food.take_off(lost);
                 let o2 = tank.chem.conc[SP_O2 * n_bulk + cell].max(0.0);
                 let burnt = (1.0 - dissolves) * o2 / (o2 + ROT_HALF_O2);
                 let doc = lost.c * (1.0 - burnt as f64);
@@ -1388,8 +1389,7 @@ impl ShrimpState {
                 self.returned.add(lost);
                 to > FLESH_GONE
             } else {
-                let lost = r.food.scaled(part(ROT_PER_DAY * days));
-                r.food.add(lost.scaled(-1.0));
+                let lost = r.food.split_off(part(ROT_PER_DAY * days));
                 leave_waste(tank.ecology, tank.macroalga, tank.baked, r.patch, lost);
                 self.returned.add(lost);
                 r.age > REMAINS_DAYS
@@ -1494,8 +1494,9 @@ impl ShrimpState {
             .filter(|r| r.food.c > CRUMB_MOL_C)
             .find(|r| dist(tank.baked.patches.pos(r.patch), here) < REACH_M);
         if let Some(r) = meal {
-            let bite = r.food.scaled((room_c * share as f64 / r.food.c).min(1.0));
-            r.food.add(bite.scaled(-1.0));
+            let bite = r
+                .food
+                .split_off((room_c * share as f64 / r.food.c).min(1.0));
             // Counted as eaten when it was killed, shed or laid out
             s.swallow(bite, DIGEST_FLESH);
         }
@@ -1528,14 +1529,11 @@ impl ShrimpState {
     /// Digest, breathe, grow, harden the shell, excrete and defecate.
     fn metabolize(&mut self, s: &mut Shrimp, tank: &mut Haunt, days: f32, flux: &mut [f32]) {
         let cell = tank.baked.patches.bulk_cell_idx[s.patch_idx] as usize;
-        let passed = 1.0 - (-(days / GUT_DAYS) as f64).exp();
+        let passed = gone_in(days, GUT_DAYS);
         let q10 = q10_from(RESP_Q10, tank.temp_c[cell], RESP_AT_C);
         let fed = ((s.condition() - STARVED) / (1.0 - STARVED)).clamp(0.0, 1.0);
-        let resp = (RESP
-            * s.fresh_g().powf(RESP_EXP)
-            * q10
-            * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
-            * days) as f64;
+        let resp =
+            (RESP * s.fresh_g().powf(RESP_EXP) * q10 * breath(RESP_STARVED, fed) * days) as f64;
         let nh3 = tank.chem.nh3_mg_l(cell, tank.temp_c[cell]);
         let resp = resp + s.soft.c * nh3_wasting(nh3, NH3_LC50_INVERTEBRATE, STARVED, days);
         let normal = soft_c_mol(s.length_m) as f64;
@@ -1558,7 +1556,7 @@ impl ShrimpState {
             let room = (ROE * normal - s.roe.c).max(0.0);
             let roe = MAKEUP.tissue((TO_ROE * (s.soft.c - normal)).min(room));
             s.roe.add(roe);
-            s.soft.add(roe.scaled(-1.0));
+            s.soft.take_off(roe);
         }
 
         let omega =
@@ -1643,8 +1641,7 @@ impl ShrimpState {
 
             // Out of the old shell
             tally.molts += 1;
-            let shed = s.soft.scaled(SHED);
-            s.soft.add(shed.scaled(-1.0));
+            let shed = s.soft.split_off(SHED);
             self.remains.push(Remains {
                 of: RemainsOf::Molt(species),
                 patch: s.patch_idx,
