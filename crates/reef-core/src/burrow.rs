@@ -58,6 +58,11 @@ const MOUTHFULS_PER_DAY: f32 = 1800.0;
 /// It gets to work when this much sand is in the way (m^3), or more than this share of the burrow.
 const WORTH_IT: f32 = 0.02;
 
+/// Sand with its pores (m^3) that an animal `length_m` long carries at once.
+pub fn mouthful_m3(length_m: f32) -> f32 {
+    MOUTHFUL * length_m.powi(3)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Burrow {
     /// Middle of the chamber, and the way out (`x, z`).
@@ -287,7 +292,7 @@ impl Burrow {
             return;
         }
         let a_day: f32 = (diggers.iter())
-            .map(|l| MOUTHFUL * l.powi(3) * MOUTHFULS_PER_DAY)
+            .map(|&l| mouthful_m3(l) * MOUTHFULS_PER_DAY)
             .sum();
         let heap: Vec<(usize, f32)> = self.heap.iter().map(|&c| (c as usize, 1.0)).collect();
         self.carried_m3 += sand.dig_to(&self.goals, a_day * dt_s / SECONDS_PER_DAY, &heap);
