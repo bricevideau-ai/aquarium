@@ -26,6 +26,7 @@ use crate::macroalga::{
     fluid_cell, leaf_transfer, quota_limit, room, uptake, water_speed, DIFFUSIVITY_N, DIFFUSIVITY_P,
 };
 use crate::matter::{uptake_dues, BulkFlux, Cnp, Shortfall};
+use crate::per_species;
 use crate::random::{roll, unit_24};
 use crate::rockwork::Moves;
 pub use crate::seaweed_traits::{Form, Grazer, SeaweedSpecies, SeaweedTraits, Spreads, N_SEAWEEDS};
@@ -350,6 +351,7 @@ pub struct SeaweedState {
     /// Lime of dead segments, which end as sand (`mol`). Not followed further.
     pub lime_shed_mol: f64,
     /// Plants that have spawned, by species.
+    #[serde(with = "crate::per_species")]
     pub spawned: [u32; N_SEAWEEDS],
     /// Moles per species still to be given to the water, and where if nothing grows any more.
     due_mol: Vec<f64>,
@@ -367,6 +369,39 @@ pub struct SeaweedState {
     omega: Vec<f32>,
     #[serde(skip)]
     spawning_hour: bool,
+}
+
+/// [`SeaweedState`] in saves of versions 44 and 45, with an array instead of a list.
+#[derive(Deserialize)]
+pub(crate) struct SeaweedStateV45 {
+    tufts: Vec<Tuft>,
+    gametes: Cnp,
+    lime_shed_mol: f64,
+    spawned: [u32; 7],
+    due_mol: Vec<f64>,
+    due_cell: usize,
+    next_id: u32,
+    rng: u32,
+    revision: u32,
+    drawn_g: f32,
+}
+
+impl From<SeaweedStateV45> for SeaweedState {
+    fn from(v: SeaweedStateV45) -> Self {
+        Self {
+            tufts: v.tufts,
+            gametes: v.gametes,
+            lime_shed_mol: v.lime_shed_mol,
+            spawned: per_species::padded(&v.spawned),
+            due_mol: v.due_mol,
+            due_cell: v.due_cell,
+            next_id: v.next_id,
+            rng: v.rng,
+            revision: v.revision,
+            drawn_g: v.drawn_g,
+            ..Self::default()
+        }
+    }
 }
 
 impl SeaweedState {

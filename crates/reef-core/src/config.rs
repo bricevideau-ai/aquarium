@@ -403,22 +403,14 @@ pub struct CleanupCrewConfig {
     #[serde(default)]
     pub sand_star_count: usize,
     /// Shrimps, in the order of [`crate::shrimp::ShrimpSpecies::ALL`].
-    #[serde(default, deserialize_with = "some_species")]
+    #[serde(default, with = "crate::per_species")]
     pub shrimps: [usize; ShrimpSpecies::ALL.len()],
     /// Animals that stay where they settle, in the order of [`crate::settled::SettledSpecies::ALL`].
-    #[serde(default, deserialize_with = "some_species")]
+    #[serde(default, with = "crate::per_species")]
     pub settled: [usize; SettledSpecies::ALL.len()],
     /// Fishes, in the order of [`crate::fish::FishSpecies::ALL`].
-    #[serde(default, deserialize_with = "some_species")]
+    #[serde(default, with = "crate::per_species")]
     pub fishes: [usize; FishSpecies::ALL.len()],
-}
-
-/// A config from before some species existed lists fewer.
-fn some_species<'de, D: serde::Deserializer<'de>, const N: usize>(
-    d: D,
-) -> Result<[usize; N], D::Error> {
-    let given = Vec::<usize>::deserialize(d)?;
-    Ok(std::array::from_fn(|k| given.get(k).copied().unwrap_or(0)))
 }
 
 impl CleanupCrewConfig {

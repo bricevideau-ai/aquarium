@@ -37,6 +37,7 @@ use crate::macroalga::{fluid_cell, MacroalgaState};
 use crate::matter::{
     nh3_wasting, uptake_dues, BulkFlux, Cnp, Makeup, Shortfall, NH3_LC50_INVERTEBRATE,
 };
+use crate::per_species;
 use crate::random::{roll, unit_24};
 use crate::rockwork::Moves;
 use crate::vec3::{add_scaled, dist, normalize, tangent, V3};
@@ -499,9 +500,11 @@ pub struct SettledState {
     pub gained: Cnp,
     pub eaten_g: f64,
     /// Splits, crowns thrown off and deaths by species.
-    pub splits: [u32; 3],
+    #[serde(with = "crate::per_species")]
+    pub splits: [u32; SettledSpecies::ALL.len()],
     pub crowns_lost: u32,
-    pub died: [u32; 3],
+    #[serde(with = "crate::per_species")]
+    pub died: [u32; SettledSpecies::ALL.len()],
     /// Alkalinity and oxygen owed to the water for the nutrients it gave (`mol`), and to which cell.
     due: [f64; 2],
     due_cell: usize,
@@ -518,6 +521,49 @@ pub struct SettledState {
     pub fallen: Vec<(usize, Cnp)>,
     #[serde(skip)]
     pending: Vec<Request>,
+}
+
+/// [`SettledState`] in saves of versions 35 to 45, with arrays instead of lists.
+#[derive(Deserialize)]
+pub(crate) struct SettledStateV45 {
+    animals: Vec<Settled>,
+    imported: Cnp,
+    exported: Cnp,
+    gained: Cnp,
+    eaten_g: f64,
+    splits: [u32; 3],
+    crowns_lost: u32,
+    died: [u32; 3],
+    due: [f64; 2],
+    due_cell: usize,
+    next_id: u32,
+    since_look_s: f32,
+    blocked: Vec<bool>,
+    patch_light: Vec<f32>,
+    revision: u32,
+}
+
+impl From<SettledStateV45> for SettledState {
+    fn from(v: SettledStateV45) -> Self {
+        Self {
+            animals: v.animals,
+            imported: v.imported,
+            exported: v.exported,
+            gained: v.gained,
+            eaten_g: v.eaten_g,
+            splits: per_species::padded(&v.splits),
+            crowns_lost: v.crowns_lost,
+            died: per_species::padded(&v.died),
+            due: v.due,
+            due_cell: v.due_cell,
+            next_id: v.next_id,
+            since_look_s: v.since_look_s,
+            blocked: v.blocked,
+            patch_light: v.patch_light,
+            revision: v.revision,
+            ..Self::default()
+        }
+    }
 }
 
 impl SettledState {

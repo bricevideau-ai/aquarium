@@ -27,6 +27,7 @@ pub mod mat_coral;
 pub mod matter;
 mod nearby;
 pub mod obstruction;
+mod per_species;
 pub mod percolation;
 pub mod planting;
 pub mod pumps;

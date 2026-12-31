@@ -30,6 +30,7 @@
 
 use crate::hair_algae::detritus_per_g;
 use crate::matter::BulkFlux;
+use crate::per_species;
 use reef_kernels::chem::{SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::{DetritusParams, ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::rates::{monod, warmth_rate};
@@ -834,7 +835,9 @@ pub struct SnailLife {
     /// Film of microbes and single-celled algae on rock and glass (`g/m^2` dry), per patch.
     pub film_g_m2: Vec<f32>,
     /// Per species: young that grew big enough to follow, and deaths.
+    #[serde(with = "crate::per_species")]
     pub born: [u32; N_SNAILS],
+    #[serde(with = "crate::per_species")]
     pub died: [u32; N_SNAILS],
     /// Dry matter (g) in animals put in, taken out, eaten, and respired.
     pub imported_g: f64,
@@ -862,7 +865,7 @@ pub struct SnailLife {
     pub(crate) plucked_g: Vec<(u32, f32)>,
 }
 
-/// [`SnailLife`] in older saves, whose counts per species `A` are shorter.
+/// [`SnailLife`] in saves up to version 45, whose counts per species `A` are shorter.
 #[derive(Deserialize)]
 pub(crate) struct SavedSnailLife<A> {
     broods: Vec<Brood>,
@@ -891,14 +894,16 @@ pub(crate) type SnailLifeV35 = SavedSnailLife<[u32; 7]>;
 pub(crate) type SnailLifeV38 = SavedSnailLife<[u32; 11]>;
 /// In saves of versions 39 to 42, without the spiny star snail.
 pub(crate) type SnailLifeV42 = SavedSnailLife<[u32; 12]>;
+/// In saves of versions 43 to 45.
+pub(crate) type SnailLifeV45 = SavedSnailLife<[u32; 13]>;
 
 impl<A: AsRef<[u32]>> From<SavedSnailLife<A>> for SnailLife {
     fn from(v: SavedSnailLife<A>) -> Self {
         Self {
             broods: v.broods,
             film_g_m2: v.film_g_m2,
-            born: widen(v.born.as_ref()),
-            died: widen(v.died.as_ref()),
+            born: per_species::padded(v.born.as_ref()),
+            died: per_species::padded(v.died.as_ref()),
             imported_g: v.imported_g,
             exported_g: v.exported_g,
             eaten_g: v.eaten_g,
@@ -914,11 +919,6 @@ impl<A: AsRef<[u32]>> From<SavedSnailLife<A>> for SnailLife {
             plucked_g: Vec::new(),
         }
     }
-}
-
-/// Counts per species from a save that knew fewer.
-fn widen(a: &[u32]) -> [u32; N_SNAILS] {
-    std::array::from_fn(|k| a.get(k).copied().unwrap_or(0))
 }
 
 /// [`SnailLife`] in saves of version 14, with three species.
@@ -944,8 +944,8 @@ impl From<SnailLifeV14> for SnailLife {
         Self {
             broods: v.broods,
             film_g_m2: v.film_g_m2,
-            born: widen(v.born.as_ref()),
-            died: widen(v.died.as_ref()),
+            born: per_species::padded(v.born.as_ref()),
+            died: per_species::padded(v.died.as_ref()),
             imported_g: v.imported_g,
             exported_g: v.exported_g,
             eaten_g: v.eaten_g,

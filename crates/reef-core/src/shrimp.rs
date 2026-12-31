@@ -55,6 +55,7 @@ use crate::fish_swim::Station;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
 use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
+use crate::per_species;
 use crate::random::{roll, unit_24, unit_8};
 use crate::rockwork::Moves;
 use crate::shrimp_den::{Den, Digging};
@@ -693,6 +694,7 @@ pub struct ShrimpState {
     pub exported: Cnp,
     pub eaten: Cnp,
     pub returned: Cnp,
+    #[serde(with = "crate::per_species")]
     tally: [Tally; ShrimpSpecies::ALL.len()],
     next_id: u32,
     /// Derived from the geometry and the corals; empty until needed.
@@ -703,21 +705,29 @@ pub struct ShrimpState {
     corals: Vec<[f32; 3]>,
 }
 
-/// [`ShrimpState`] in saves of versions 17 to 36, with three species.
+/// [`ShrimpState`] in saves up to version 45, whose tally of `N` species is shorter.
 #[derive(Deserialize)]
-pub(crate) struct ShrimpStateV36 {
+#[serde(bound = "[Tally; N]: Deserialize<'de>")]
+pub(crate) struct SavedShrimpState<const N: usize> {
     shrimps: Vec<Shrimp>,
     remains: Vec<Remains>,
     imported: Cnp,
     exported: Cnp,
     eaten: Cnp,
     returned: Cnp,
-    tally: [Tally; 3],
+    tally: [Tally; N],
     next_id: u32,
 }
 
-impl From<ShrimpStateV36> for ShrimpState {
-    fn from(v: ShrimpStateV36) -> Self {
+/// In saves of versions 17 to 36.
+pub(crate) type ShrimpStateV36 = SavedShrimpState<3>;
+/// In saves of versions 37 to 44, without the pistol shrimp.
+pub(crate) type ShrimpStateV44 = SavedShrimpState<4>;
+/// In saves of version 45.
+pub(crate) type ShrimpStateV45 = SavedShrimpState<5>;
+
+impl<const N: usize> From<SavedShrimpState<N>> for ShrimpState {
+    fn from(v: SavedShrimpState<N>) -> Self {
         Self {
             shrimps: v.shrimps,
             remains: v.remains,
@@ -725,36 +735,7 @@ impl From<ShrimpStateV36> for ShrimpState {
             exported: v.exported,
             eaten: v.eaten,
             returned: v.returned,
-            tally: std::array::from_fn(|k| v.tally.get(k).copied().unwrap_or_default()),
-            next_id: v.next_id,
-            ..Self::default()
-        }
-    }
-}
-
-/// [`ShrimpState`] in saves of versions 37 to 42, without the pistol shrimp.
-#[derive(Deserialize)]
-pub(crate) struct ShrimpStateV42 {
-    shrimps: Vec<Shrimp>,
-    remains: Vec<Remains>,
-    imported: Cnp,
-    exported: Cnp,
-    eaten: Cnp,
-    returned: Cnp,
-    tally: [Tally; 4],
-    next_id: u32,
-}
-
-impl From<ShrimpStateV42> for ShrimpState {
-    fn from(v: ShrimpStateV42) -> Self {
-        Self {
-            shrimps: v.shrimps,
-            remains: v.remains,
-            imported: v.imported,
-            exported: v.exported,
-            eaten: v.eaten,
-            returned: v.returned,
-            tally: std::array::from_fn(|k| v.tally.get(k).copied().unwrap_or_default()),
+            tally: per_species::padded(&v.tally),
             next_id: v.next_id,
             ..Self::default()
         }

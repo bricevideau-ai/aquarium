@@ -260,6 +260,7 @@ pub struct MacroalgaConfig {
     /// Dry mass of the young plant that is put in (`g`).
     pub start_dry_g: f32,
     /// Pieces of each of [`SeaweedSpecies::ALL`] that are put in.
+    #[serde(with = "crate::per_species")]
     pub seaweeds: [usize; N_SEAWEEDS],
 }
 
