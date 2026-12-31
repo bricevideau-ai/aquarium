@@ -583,6 +583,8 @@ pub(crate) mod rest {
     pub const ELBOW: f32 = 0.35;
     /// It leaves its seat when it is pushed this far off.
     pub const OFF: f32 = 1.5;
+    /// It is on guard when no further than this from its burrow (body lengths).
+    pub const GUARDS: f32 = 0.6;
     /// Snout up from the ground (sine).
     pub const SNOUT_UP: f32 = 0.10;
     /// Room (m) on its way when it snaps at something from the ground, and least rise of that way (y).
@@ -852,6 +854,11 @@ impl Motion {
     /// Whether it bites into the sand to dig.
     pub fn bites(&self) -> bool {
         self.act == Act::Dig && self.dig == Digs::Bites
+    }
+
+    /// Whether it goes about its day: neither frightened, nor off to bed, nor in its hole.
+    pub(crate) fn at_ease(&self) -> bool {
+        !matches!(self.act, Act::Flee | Act::Retire | Act::InHole)
     }
 
     pub fn in_hole(&self) -> bool {
@@ -1177,8 +1184,13 @@ impl Motion {
             self.stay_s = self.stay_s.min(0.0);
         }
 
-        // The body along the ground
-        let level = normalize([me.nose[0], 0.0, me.nose[2]]);
+        // The body along the ground; on guard at a burrow it looks out, with its tail to the way in
+        let mut level = normalize([me.nose[0], 0.0, me.nose[2]]);
+        let guarded = |b: &&Burrow| b.is_near(me.pos[0], me.pos[2], rest::GUARDS * me.length_m);
+        let guarded = me.burrow.filter(guarded);
+        if let Some(b) = guarded {
+            level = [b.out[0], 0.0, b.out[1]];
+        }
         let along = normalize(add_scaled(level, up, -dot(level, up)));
         let mut rise = rest::SNOUT_UP;
         if !me.habit.plankton && self.snap_s <= rest::PECK_TAKES_S {
@@ -1190,7 +1202,11 @@ impl Motion {
             }
         }
         let want = normalize(add_scaled(along, up, rise));
-        turn(me.nose, want, me.habit.turn * dt);
+        if guarded.is_some() {
+            turn_level(me.nose, want, me.habit.turn * dt);
+        } else {
+            turn(me.nose, want, me.habit.turn * dt);
+        }
         true
     }
 

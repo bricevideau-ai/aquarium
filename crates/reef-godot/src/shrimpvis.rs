@@ -7,14 +7,17 @@ use godot::prelude::*;
 use reef_core::shrimp::{RemainsOf, Shrimp};
 use reef_core::{ReefWorld, ShrimpSpecies};
 use reef_procgen::fish_rig::seen_from;
-use reef_procgen::shrimp::{Build, LYSMATA, STENOPUS};
+use reef_procgen::shrimp::{Build, ALPHEUS, LYSMATA, STENOPUS};
 use reef_procgen::shrimp_rig::{Drive, Rig};
 
+use crate::fishvis::grains_in;
+use crate::loose_sand::Load;
 use crate::paint::{own_number, LONGEST_FRAME_S};
 
 fn build(species: ShrimpSpecies) -> &'static Build {
     match species {
         ShrimpSpecies::Hispidus => &STENOPUS,
+        ShrimpSpecies::Bellulus => &ALPHEUS,
         ShrimpSpecies::Amboinensis | ShrimpSpecies::Debelius | ShrimpSpecies::Wurdemanni => {
             &LYSMATA
         }
@@ -59,9 +62,9 @@ fn dance_share(s: &Shrimp, light_mult: f32, asked: bool) -> f32 {
     let keen = match s.species {
         ShrimpSpecies::Amboinensis => 0.30,
         ShrimpSpecies::Debelius => 0.08,
-        ShrimpSpecies::Wurdemanni | ShrimpSpecies::Hispidus => 0.0,
+        ShrimpSpecies::Wurdemanni | ShrimpSpecies::Hispidus | ShrimpSpecies::Bellulus => 0.0,
     };
-    if !s.route.is_empty() || s.shell_is_soft() || light_mult < DARK {
+    if keen == 0.0 || !s.route.is_empty() || s.shell_is_soft() || light_mult < DARK {
         return 0.0;
     }
     if asked {
@@ -80,9 +83,29 @@ fn in_bout(clock: f32, share: f32) -> bool {
     share > 0.0 && wave > 1.0 - 2.0 * share
 }
 
+/// What a pistol shrimp pushes ahead of it.
+fn load(w: &ReefWorld, s: &Shrimp) -> Option<Load> {
+    /// Radius of the heap between its claws (body lengths), by eye.
+    const HEAP: f32 = 0.12;
+    let den = s.den.filter(|d| d.holds())?;
+    let (grains, size_m) = grains_in(w, reef_core::burrow::shrimp_load_m3(s.length_m));
+    Some(Load {
+        key: s.id as u64,
+        at: s.claws(),
+        ahead: s.heading,
+        up: s.normal,
+        radius_m: HEAP * s.length_m,
+        grains,
+        size_m,
+        seed: s.id.wrapping_mul(0x9e37_79b9) ^ den.loads(),
+    })
+}
+
 #[derive(Default)]
 pub struct Troupe {
     rigs: HashMap<u32, Rig>,
+    /// Sand that they carry now.
+    pub loads: Vec<Load>,
 }
 
 impl Troupe {
@@ -104,7 +127,9 @@ impl Troupe {
             .intensity_at_hour(w.hour_of_day());
         self.rigs
             .retain(|id, _| w.shrimps.shrimps.iter().any(|s| s.id == *id));
+        self.loads.clear();
         for s in &w.shrimps.shrimps {
+            self.loads.extend(load(w, s));
             // One that cleans a fish stands on that
             let fishes = &w.fishes.fishes;
             let on = s.client.filter(|c| c.on);
@@ -129,6 +154,7 @@ impl Troupe {
                 length_m: s.length_m,
                 swimming: s.swim.is_some(),
                 fold: s.swim.as_ref().map_or(0.0, |w| w.fold()),
+                touches: s.touches(),
                 dancing: s.swim.is_none()
                     && s.client.is_none()
                     && in_bout(rig.time, dance_share(s, light, asked)),
@@ -172,6 +198,7 @@ impl Troupe {
                 brooding: false,
                 swimming: false,
                 fold: 0.0,
+                touches: None,
             };
             let mut d = VarDictionary::new();
             d.set(
@@ -257,6 +284,7 @@ fn drive(pos: Vector3, heading: Vector3, length_m: f32, dancing: bool, brooding:
         brooding,
         swimming: false,
         fold: 0.0,
+        touches: None,
     }
 }
 

@@ -2,15 +2,15 @@ extends Gallery
 ## Close-up gallery of the shrimps, for judging bodies, walk and dance without building a
 ## tank. Run the scene directly; user args,
 ## besides those in gallery.gd:
-##   --view <0..5>        0 = all, 1..4 = one species, 5 = shed shells
+##   --view <0..6>        0 = all, 1..5 = one species, 6 = shed shells
 ##   --angle <deg>        turn the camera around the subject
 ##   --height <deg>       lift the camera
 ##   --dance, --walk, --swim, --flick   what they do (the camera follows a swimmer)
 ##   --eggs               they carry eggs
 
-const LENGTHS: Array[float] = [0.050, 0.045, 0.040, 0.050]
+const LENGTHS: Array[float] = [0.050, 0.045, 0.040, 0.050, 0.042]
 
-const SHED := 5
+const SHED := 6
 
 # Tail flick: seconds between two, how far it throws the shrimp (m) and how fast it comes to rest (s)
 const FLICK_EVERY_S := 1.5
@@ -60,7 +60,7 @@ func _ready() -> void:
 	var away := 0.36
 	if _view >= 1 and _view < SHED:
 		target = _place(_view - 1) + Vector3(0, 0.007, 0.004)
-		away = 0.115 if _view < 4 else 0.19
+		away = 0.19 if _view == 4 else 0.115
 	if _flick:
 		away *= 3.2
 		target += Vector3(0, 0.03, -0.045)
@@ -68,7 +68,7 @@ func _ready() -> void:
 	_off = cam.position - target
 
 func _place(k: int) -> Vector3:
-	return Vector3((k - 1.3) * 0.085, 0, 0)
+	return Vector3((k - 1.8) * 0.085, 0, 0)
 
 func _pose(k: int, dt: float, walked: float) -> void:
 	var at := _place(k) + Vector3(0, 0, walked * LENGTHS[k])

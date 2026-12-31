@@ -205,6 +205,8 @@ impl ReefController {
         for t in self.school.throws.drain(..) {
             self.loose_sand.throw(&t, &bed, &mut pebbles);
         }
+        self.loose_sand
+            .carry(&self.troupe.loads, &bed, &mut pebbles);
         crate::loose_sand::rooms(&self.loose_sand.follow(diggers, &bed, &mut pebbles))
     }
 

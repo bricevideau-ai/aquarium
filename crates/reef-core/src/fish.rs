@@ -36,7 +36,7 @@ use reef_procgen::fish_rig::{place, seen_from, Drive, Shape};
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
-use crate::burrow::Burrow;
+use crate::burrow::{goby_digs_m3_day, shrimp_digs_m3_day, Burrow};
 use crate::chemistry::BulkChemState;
 use crate::ecology::{
     drop_waste, water_l, EcologyState, DAYLIGHT, FILM_G_M2, FILM_NP, LONGEST_FRAME_S, VIEWER_STEP_S,
@@ -50,6 +50,7 @@ use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_FISH}
 use crate::random::{roll, unit_24};
 use crate::sandbed::SandSurface;
 use crate::shrimp::ShrimpState;
+use crate::shrimp_den::{Den, Guard};
 use crate::shrimp_swim::Water;
 use crate::vec3::dist;
 
@@ -735,6 +736,10 @@ const DIVES: f32 = 0.22;
 const GUARD: [f32; 3] = [0.55, 0.80, 0.95];
 const GUARD_OVER: f32 = 1.3;
 const ELSEWHERE: usize = 2;
+/// It still guards the burrow from this far off (body lengths).
+const GUARDS: f32 = 0.6;
+/// Pistol shrimps on their own make a burrow with room for a goby this long (m), should one come.
+const SHRIMPS_MAKE_ROOM_M: f32 = 0.078;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FishState {
@@ -751,12 +756,13 @@ pub struct FishState {
     #[serde(skip)]
     pub(crate) suffocated: [u32; FishSpecies::ALL.len()],
     next_id: u32,
-    /// What the gobies dig, one for each species, shared by a pair; saved apart.
+    /// Burrows, one for each species of goby, shared by a pair; that of pistol shrimps that live alone has none. The
+    /// shrimps live in the first and do the digging there. Saved apart.
     #[serde(skip)]
-    pub(crate) burrows: Vec<(FishSpecies, Burrow)>,
+    pub(crate) burrows: Vec<(Option<FishSpecies>, Burrow)>,
     /// Those that found no place for one in this rockwork.
     #[serde(skip)]
-    no_burrow: Vec<FishSpecies>,
+    no_burrow: Vec<Option<FishSpecies>>,
     /// Derived from the geometry and the corals; empty until needed.
     #[serde(skip)]
     chart: Chart,
@@ -970,19 +976,47 @@ impl FishState {
     }
 
     pub fn burrow(&self, of: FishSpecies) -> Option<&Burrow> {
-        self.burrows.iter().find(|b| b.0 == of).map(|b| &b.1)
+        self.burrows.iter().find(|b| b.0 == Some(of)).map(|b| &b.1)
     }
 
     /// Take the burrow of a save from when all gobies shared one: it is that of the first of them.
     pub(crate) fn set_only_burrow(&mut self, burrow: Option<Burrow>) {
         let first = self.fishes.iter().map(|f| f.species).find(|&s| digs(s));
-        self.burrows = first.zip(burrow).into_iter().collect();
+        self.burrows = burrow.map(|b| (first, b)).into_iter().collect();
     }
 
-    /// The species that have digging to do.
-    pub(crate) fn at_work(&self, sand: &SandSurface) -> Vec<FishSpecies> {
-        let at_work = self.burrows.iter().filter(|b| b.1.needs_work(sand));
-        at_work.map(|b| b.0).collect()
+    /// The species that have digging to do, where no `shrimps` do it for them.
+    pub(crate) fn at_work(&self, sand: &SandSurface, shrimps: bool) -> Vec<FishSpecies> {
+        let own = self.burrows.iter().skip(shrimps as usize);
+        let at_work = own.filter(|b| b.1.needs_work(sand));
+        at_work.filter_map(|b| b.0).collect()
+    }
+
+    /// The burrow of the pistol shrimps, and the gobies that live in it.
+    pub(crate) fn den<'a>(
+        &'a self,
+        baked: &'a BakedAquascape,
+        sand: &SandSurface,
+        light: f32,
+    ) -> Option<Den<'a>> {
+        let (of, burrow) = self.burrows.first().filter(|_| self.is_prepared())?;
+        let gobies = self.fishes.iter().filter(|f| Some(f.species) == *of);
+        Some(Den {
+            burrow,
+            baked,
+            chart: &self.chart,
+            works: burrow.needs_work(sand),
+            day: light > DAYLIGHT,
+            gobies: gobies
+                .map(|f| Guard {
+                    pos: f.pos,
+                    nose: f.nose,
+                    length_m: f.length_m,
+                    watches: f.motion.at_ease()
+                        && burrow.is_near(f.pos[0], f.pos[2], GUARDS * f.length_m),
+                })
+                .collect(),
+        })
     }
 
     /// Take the sand as it lies now, if there is a burrow in it.
@@ -994,45 +1028,68 @@ impl FishState {
         }
     }
 
-    /// The gobies dig their burrow under a rock by day, and live in it once it is deep enough.
+    /// The gobies dig their burrows under a rock by day, and live in them once they are deep enough. Pistol shrimps
+    /// (`shrimps`, their lengths in m) take over the digging in the first one, or make one of their own.
     pub(crate) fn dig(
         &mut self,
         baked: &BakedAquascape,
         sand: &mut SandSurface,
+        shrimps: &[f32],
         light_mult: f32,
         dt_s: f32,
     ) {
         for of in FishSpecies::ALL.into_iter().filter(|&s| digs(s)) {
-            let diggers: Vec<f32> = (self.fishes.iter())
-                .filter(|f| f.species == of)
-                .map(|f| f.length_m)
-                .collect();
-            if diggers.is_empty() {
+            let Some(f) = self.fishes.iter().find(|f| f.species == of) else {
+                continue;
+            };
+            if self.burrow(of).is_some() {
                 continue;
             }
-            if self.burrow(of).is_none() && !self.no_burrow.contains(&of) {
-                self.begin_burrow(of, baked, sand);
+            if let Some(alone) = self.burrows.iter_mut().find(|b| b.0.is_none()) {
+                // It moves in with the shrimps
+                alone.0 = Some(of);
+                continue;
             }
-            let burrow = self.burrows.iter_mut().find(|b| b.0 == of);
-            if let Some((_, burrow)) = burrow.filter(|_| light_mult > DAYLIGHT) {
-                burrow.dig(sand, &diggers, dt_s);
+            // Room for a grown one
+            let length_m = f.length_m.max(GROWN * of.traits().max_m);
+            self.begin_burrow(Some(of), length_m, f.id, baked, sand);
+        }
+        if self.burrows.is_empty() && !shrimps.is_empty() {
+            self.begin_burrow(None, SHRIMPS_MAKE_ROOM_M, 1, baked, sand);
+        }
+        if light_mult > DAYLIGHT {
+            for (k, (of, burrow)) in self.burrows.iter_mut().enumerate() {
+                let a_day: f32 = if k == 0 && !shrimps.is_empty() {
+                    shrimps.iter().map(|&l| shrimp_digs_m3_day(l)).sum()
+                } else {
+                    let gobies = self.fishes.iter().filter(|f| Some(f.species) == *of);
+                    gobies.map(|f| goby_digs_m3_day(f.length_m)).sum()
+                };
+                burrow.dig(sand, a_day, dt_s);
             }
         }
         self.follow_sand(baked, sand);
         for of in FishSpecies::ALL.into_iter().filter(|&s| digs(s)) {
-            self.live_in_burrow(of, baked);
+            let shrimps =
+                !shrimps.is_empty() && self.burrows.first().is_some_and(|b| b.0 == Some(of));
+            self.live_in_burrow(of, shrimps, baked);
         }
     }
 
-    /// The first of a species of goby looks for a place, away from the burrows of the others.
-    fn begin_burrow(&mut self, of: FishSpecies, baked: &BakedAquascape, sand: &mut SandSurface) {
-        let Some(f) = self.fishes.iter().find(|f| f.species == of) else {
+    /// Look for a place for an animal `length_m` long, away from the burrows of the others.
+    fn begin_burrow(
+        &mut self,
+        of: Option<FishSpecies>,
+        length_m: f32,
+        seed: u32,
+        baked: &BakedAquascape,
+        sand: &mut SandSurface,
+    ) {
+        if self.no_burrow.contains(&of) {
             return;
-        };
-        // Room for a grown one
-        let length_m = f.length_m.max(GROWN * of.traits().max_m);
+        }
         let others: Vec<&Burrow> = self.burrows().collect();
-        match Burrow::find(baked, sand, length_m, f.id, &others) {
+        match Burrow::find(baked, sand, length_m, seed, &others) {
             Some(mut b) => {
                 b.begin(baked, sand);
                 self.burrows.push((of, b));
@@ -1041,10 +1098,12 @@ impl FishState {
         }
     }
 
-    /// Where the gobies of a species hide and keep guard, by the state of their burrow.
-    fn live_in_burrow(&mut self, of: FishSpecies, baked: &BakedAquascape) {
+    /// Where the gobies of a species hide and keep guard, by the state of their burrow. With `shrimps` in it they do not
+    /// leave it alone.
+    fn live_in_burrow(&mut self, of: FishSpecies, shrimps: bool, baked: &BakedAquascape) {
         let ground = |x: f32, z: f32| self.chart.sand_y(baked, x, z);
-        let burrow = self.burrows.iter().find(|b| b.0 == of).map(|b| &b.1);
+        let burrow = self.burrows.iter().find(|b| b.0 == Some(of));
+        let burrow = burrow.map(|b| &b.1);
         let housed = burrow.filter(|b| b.open_to(ground) <= 0.0);
         let dug = |p: V3, near: f32| self.burrows.iter().any(|b| b.1.is_near(p[0], p[2], near));
         let pair = self.fishes.iter().filter(|f| f.species == of).count();
@@ -1072,7 +1131,7 @@ impl FishState {
                 burrow.at(s, aside, GUARD_OVER * belly, ground)
             });
             home.places.retain(|&p| !dug(p, 0.5 * f.length_m));
-            home.places.truncate(ELSEWHERE);
+            home.places.truncate(if shrimps { 0 } else { ELSEWHERE });
             for p in &mut home.places {
                 p[1] = ground(p[0], p[2]) + GUARD_OVER * belly;
             }
@@ -1449,7 +1508,7 @@ impl FishState {
         }
         let ground = |x: f32, z: f32| self.chart.sand_y(baked, x, z);
         let housed = self.burrows.iter().filter(|b| b.1.open_to(ground) <= 0.0);
-        let housed: Vec<FishSpecies> = housed.map(|b| b.0).collect();
+        let housed: Vec<FishSpecies> = housed.filter_map(|b| b.0).collect();
         for i in 0..self.fishes.len() {
             let others = self.fishes.iter().filter(|o| o.id != self.fishes[i].id);
             let taken: Vec<u32> = others.filter_map(|o| o.motion.host()).collect();
@@ -1469,7 +1528,8 @@ impl FishState {
                 others: &others,
             };
             let species = self.fishes[i].species;
-            let burrow = self.burrows.iter().find(|b| b.0 == species).map(|b| &b.1);
+            let burrow = self.burrows.iter().find(|b| b.0 == Some(species));
+            let burrow = burrow.map(|b| &b.1);
             let kin = |fishes: &[Fish]| fishes.iter().filter(|f| f.species == species).count();
             let (side, pair) = (kin(&self.fishes[..i]), kin(&self.fishes));
             let f = &mut self.fishes[i];

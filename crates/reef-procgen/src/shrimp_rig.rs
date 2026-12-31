@@ -83,6 +83,8 @@ mod whips {
     /// The most that one link bends against the one before, and in a dead one.
     pub const FOLDS: f32 = 0.30;
     pub const FOLDS_LIMP: f32 = 0.9;
+    /// An antenna turns to what it feels if that lies this much its way (cosine).
+    pub const TOUCHES: f32 = 0.1;
 }
 
 /// What the animal is doing.
@@ -100,6 +102,8 @@ pub struct Drive {
     pub swimming: bool,
     /// How far the tail is folded under the body in an escape, 0..1.
     pub fold: f32,
+    /// It keeps the nearer antenna on this.
+    pub touches: Option<V3>,
 }
 
 /// The shortest turn that brings the unit vector `a` to `b`.
@@ -247,7 +251,7 @@ impl Rig {
             out[LEG_BONES + 3 * k..LEG_BONES + 3 * k + 3].copy_from_slice(&seg);
         }
         self.busy_limbs(&mut out, wide, len);
-        self.trail_whips(&mut out, wide, ground, dt, fresh, len);
+        self.trail_whips(&mut out, wide, d.touches, ground, dt, fresh, len);
         out.map(|b| b.packed())
     }
 
@@ -291,7 +295,7 @@ impl Rig {
                 out[LEG_BONES + 3 * i + k] = bone;
             }
         }
-        rig.trail_whips(&mut out, 0.0, ground, 0.0, true, len);
+        rig.trail_whips(&mut out, 0.0, None, ground, 0.0, true, len);
         out.map(|b| b.packed())
     }
 
@@ -442,6 +446,7 @@ impl Rig {
         &mut self,
         out: &mut [Bone; BONES],
         wide: f32,
+        touches: Option<V3>,
         ground: &dyn Fn(V3) -> f32,
         dt: f32,
         fresh: bool,
@@ -468,6 +473,17 @@ impl Rig {
             // Swept back by the swim
             let bow = scale3(bow, 1.0 + SWEPT * self.swim);
             let mut at = body.at(base, len);
+            // Held straight against what it feels
+            let feels = touches.map(|q| (sub(q, at), length(sub(q, at))));
+            let feels = feels.filter(|(_, far)| i / 2 == 0 && *far < long * len);
+            let feels = feels.map(|(to, far)| mat_vec(transpose(body.turn), scale3(to, 1.0 / far)));
+            let feels = feels.filter(|to| dot(*to, dir) > TOUCHES);
+            let bow = if let Some(to) = feels {
+                way = to;
+                [0.0; 3]
+            } else {
+                bow
+            };
             let mut before = mat_vec(body.turn, way);
             self.whips[i][0] = at;
             for k in 0..LINKS {
@@ -523,7 +539,7 @@ impl Rig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shrimp::{LYSMATA, STENOPUS};
+    use crate::shrimp::{ALPHEUS, LYSMATA, STENOPUS};
 
     fn moved(b: &[f32; 8], x: V3, len: f32) -> V3 {
         let (q, w) = ([b[0], b[1], b[2]], b[3]);
@@ -542,23 +558,26 @@ mod tests {
             brooding: false,
             swimming: false,
             fold: 0.0,
+            touches: None,
         }
     }
 
     /// Legs and whips hold together at their joints, wherever the animal walks.
     #[test]
     fn joints_stay_joined_while_it_walks() {
-        stays_joined(&LYSMATA);
-        stays_joined(&STENOPUS);
+        stays_joined(&LYSMATA, true);
+        stays_joined(&STENOPUS, true);
+        // It does not clean, so it never dances; its legs are too short for the swaying.
+        stays_joined(&ALPHEUS, false);
     }
 
-    fn stays_joined(build: &'static Build) {
+    fn stays_joined(build: &'static Build, dances: bool) {
         let ground = |p: V3| p[1] - 0.002 * (p[0] * 300.0).sin() * (p[2] * 250.0).cos();
         let mut rig = Rig::new(build, 3);
         let (len, dt) = (0.045, 1.0 / 60.0);
         for f in 0..900 {
             let x = 0.35 * len * dt * f.min(600) as f32;
-            let bones = rig.advance(&drive(x, f > 600), &ground, dt);
+            let bones = rig.advance(&drive(x, dances && f > 600), &ground, dt);
             assert!(bones.iter().flatten().all(|v| v.is_finite()));
             for i in 0..LEGS {
                 let j = build.leg_joints(i);

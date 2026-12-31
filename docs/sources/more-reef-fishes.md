@@ -27,7 +27,7 @@ Lengths are from the snout to the end of the tail, unless it says otherwise; mas
 | Lawnmower blenny, *Salarias fasciatus*: largest size, mass | 14 cm; 0.00851 × length^3.00 | the same ([FishBase][bl]) | this species |
 | – food | films and hair algae, nothing else | scrapes algae off rock, trophic level 2.0 (FishBase) | this species; the detritus it takes in with them is left out |
 | Yellow watchman goby, *Cryptocentrus cinctus*: largest size, mass | 12 cm; 0.00741 × length^3.09 | 10 cm without the tail, the same mass ([FishBase][go]) | this species; tail added from photographs |
-| – behaviour | digs a [burrow](#the-burrow-of-the-goby) under a rock, keeps guard on its ramp, and hides and sleeps in it. Until it is deep enough, it dives into the sand | lives in a burrow with a pistol shrimp (FishBase) | this species; **the shrimp is not modelled**. With one, the shrimp digs and the goby keeps guard ([Reef Builders][rbg]) |
+| – behaviour | digs a [burrow](#the-burrow-of-the-goby) under a rock, keeps guard on its ramp, and hides and sleeps in it. Until it is deep enough, it dives into the sand | lives in a burrow with a pistol shrimp (FishBase) | this species. With a [pistol shrimp](shrimps.md#tiger-pistol-shrimp-alpheus-bellulus) in the tank, the shrimp digs and the goby keeps guard ([Reef Builders][rbg]) |
 | Pink-spotted watchman goby, *Cryptocentrus leptocephalus*: largest size, mass | 14.5 cm; 0.00741 × length^3.09 | 12 cm without the tail, the same mass ([FishBase][pg]) | this species; tail added from photographs |
 | – behaviour, food | as the yellow one. Each species digs its own burrow, which a pair shares | "will dig its own burrow under live rock"; pairs share one; small invertebrates; quarrels with other gobies ([TFH Magazine][pgt]) | this species. **Its digging pace is that of the yellow one, for its size**; fights are not modelled |
 | Mandarin, *Synchiropus splendidus*: largest size | 6 cm | 6 cm ([Wikipedia][ma]) | this species |
@@ -87,7 +87,7 @@ Check, one run each: in a young tank of 96 L a mandarin of 4.5 cm finds 0.003 g 
 
 - How much ground a mandarin covers decides whether it lives, and that area is assumed. No count of its bites or of the copepods it takes in a day was found that we could open.
 - Copepods grow back at a pace assumed for all small crustaceans together.
-- Not modelled: the pistol shrimp, angelfishes and blennies that nip at corals, wrasses that eat snails, worms and other small invertebrates, the parasites a gramma or a wrasse picks off, the venom of the foxface, mucus cocoons, changes of sex, spawning, fights.
+- Not modelled: angelfishes and blennies that nip at corals, wrasses that eat snails, worms and other small invertebrates, the parasites a gramma or a wrasse picks off, the venom of the foxface, mucus cocoons, changes of sex, spawning, fights.
 
 ## References
 

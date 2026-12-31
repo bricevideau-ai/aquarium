@@ -26,6 +26,7 @@ const NOTES: Dictionary = {
 	"--fire-shrimps": "Hides by day",
 	"--peppermint-shrimps": "In groups, out at night",
 	"--coral-banded-shrimps": "Under a ledge, out at night, fights other shrimps",
+	"--pistol-shrimps": "Digs a burrow, which a watchman goby shares",
 	"--anemones": "Finds its own place, home of clownfish",
 	"--giant-clams": "High on the rock, in strong light",
 	"--feather-dusters": "Combs food out of the water",

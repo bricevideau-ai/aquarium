@@ -8,7 +8,8 @@ const int BONES = 106;
 // Quaternion and shift of every bone (world metres)
 uniform vec4 bones[212];
 uniform float body_length = 0.045;
-// 0 = L. amboinensis, 1 = L. debelius, 2 = L. wurdemanni, 3 = Stenopus hispidus
+// 0 = L. amboinensis, 1 = L. debelius, 2 = L. wurdemanni, 3 = Stenopus hispidus,
+// 4 = Alpheus bellulus
 uniform int species = 0;
 uniform float eggs = 0.0;
 uniform float ripe = 0.0;
@@ -130,6 +131,65 @@ vec3 banded_coat(int part, vec2 uv, float along, vec3 lp) {
 	return mix(violet, vec3(0.56, 0.58, 0.68), smoothstep(0.02, 0.20, along));
 }
 
+// Tiger pistol shrimp: rust brown with wavy cream marks across, dark hands with pale, orange-tinged fingers,
+// legs ringed in violet and cream, and red antennae.
+vec3 tiger_coat(int part, vec2 uv, float along, vec3 lp) {
+	float s = uv.x;
+	float u = abs(uv.y);
+	vec3 cream = vec3(0.74, 0.66, 0.50);
+	vec3 rust = mix(vec3(0.20, 0.050, 0.014), vec3(0.34, 0.105, 0.032), noise3(lp * 34.0));
+	vec3 dark = vec3(0.060, 0.022, 0.018);
+	if (part == 0) {
+		// Marks across the body, broken up along the sides
+		float wob = noise3(vec3(s * 13.0, uv.y * 3.6, seed * 40.0)) - 0.5;
+		float beat = s < 0.36 ? 13.0 : 12.5;
+		float k = abs(fract(s * beat + 1.7 * wob + 0.25 * u) - 0.5) * 2.0;
+		float broken = noise3(vec3(s * 24.0 + 9.0, uv.y * 7.0, seed * 23.0));
+		float gap = 1.3 * max(0.60 - broken, 0.0);
+		float mark = 1.0 - smoothstep(0.27, 0.36, k + gap);
+		float edge = 1.0 - smoothstep(0.36, 0.62, k + gap);
+		vec3 c = mix(rust, dark, 0.55 * edge * (1.0 - mark));
+		c = mix(c, cream, mark);
+		// The shells of the tail end in a thin dark line
+		c = mix(c, dark, 0.55 * smoothstep(0.93, 0.98, along) * step(0.37, s));
+		return mix(c, cream * 0.9, smoothstep(0.82, 0.98, u) * 0.6);
+	}
+	if (part == 15) {
+		float n = noise3(lp * 19.0 + seed * 11.0);
+		vec3 hand = mix(dark, vec3(0.17, 0.060, 0.032), noise3(lp * 40.0));
+		vec3 c = mix(rust, cream, smoothstep(0.50, 0.58, n));
+		if (along > 0.60) {
+			// White blotches at the wrist and before the fingers
+			float t = (along - 0.60) / 0.40;
+			float pale = smoothstep(0.62, 0.68, n + 0.30 * (1.0 - smoothstep(0.0, 0.14, t)));
+			pale = max(pale, smoothstep(0.62, 0.68, t + 0.30 * (n - 0.5)));
+			c = mix(hand, vec3(0.82, 0.78, 0.72), pale);
+			float warm = smoothstep(0.62, 0.70, t) * (1.0 - smoothstep(0.76, 0.88, t));
+			c = mix(c, vec3(0.78, 0.30, 0.10), 0.55 * warm);
+		}
+		return c;
+	}
+	if (part == 6 || part == 7) {
+		return mix(vec3(0.42, 0.040, 0.018), vec3(0.62, 0.110, 0.045), noise3(vec3(along * 60.0)));
+	}
+	if (part == 8 || part == 9 || part == 10) {
+		float ring = smoothstep(0.42, 0.50, abs(fract(along * 4.5 + 0.2) - 0.5) * 2.0);
+		return mix(vec3(0.66, 0.62, 0.34), vec3(0.13, 0.055, 0.17), ring);
+	}
+	if (part == 12 || part == 13) {
+		float spot = smoothstep(0.50, 0.58, noise3(lp * 55.0 + seed * 9.0));
+		vec3 c = mix(rust, cream, spot);
+		return mix(c, dark, smoothstep(0.80, 0.90, along) * 0.7);
+	}
+	if (part == 3 || part == 1) {
+		return mix(rust, cream, 0.35);
+	}
+	if (part == 11) {
+		return mix(cream, rust, 0.3);
+	}
+	return mix(cream, rust, smoothstep(0.35, 0.65, noise3(lp * 60.0)));
+}
+
 vec3 coat(int part, vec2 uv, vec2 uv2, out float rough, out float sss) {
 	float along = uv2.y;
 	float s = uv.x;
@@ -148,6 +208,10 @@ vec3 coat(int part, vec2 uv, vec2 uv2, out float rough, out float sss) {
 			vec3 eye = mix(vec3(0.16, 0.035, 0.025), vec3(0.62, 0.40, 0.30), line(along - 0.62, 0.07));
 			return mix(eye, vec3(0.004), smoothstep(0.70, 0.76, along));
 		}
+		if (species == 4) {
+			// Pale, with a small dark middle
+			return mix(vec3(0.46, 0.34, 0.22), vec3(0.01), smoothstep(0.78, 0.86, along));
+		}
 		return mix(iris * 2.6, vec3(0.004), smoothstep(0.35, 0.8, along));
 	}
 	if (part == 14) {
@@ -159,6 +223,10 @@ vec3 coat(int part, vec2 uv, vec2 uv2, out float rough, out float sss) {
 			fresh = vec3(0.10, 0.34, 0.26);
 		}
 		return mix(fresh, vec3(0.42, 0.40, 0.33), smoothstep(0.6, 1.0, ripe));
+	}
+	if (species == 4) {
+		rough = 0.34;
+		return tiger_coat(part, uv, along, lp);
 	}
 	if (species == 3) {
 		rough = 0.38;

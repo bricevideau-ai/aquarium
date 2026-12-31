@@ -13,7 +13,7 @@ fn tank(shrimps: [usize; 4]) -> ReefWorld {
     let mut cfg = TankConfig::default();
     cfg.cleanup_crew.trochus_count = 0;
     cfg.cleanup_crew.cerith_count = 0;
-    cfg.cleanup_crew.shrimps = shrimps;
+    cfg.cleanup_crew.shrimps[..4].copy_from_slice(&shrimps);
     ReefWorld::build(
         cfg,
         FlowSolveOptions {
@@ -130,8 +130,8 @@ fn cleaners_end_up_in_pairs_and_peppermints_do_not() {
     let mut w = tank([4, 3, 5, 0]);
     keep(&mut w, 150, 0.4);
     let t = w.telemetry().shrimps;
-    assert_eq!(t.map(|t| t.alive), [2, 2, 5, 0]);
-    assert_eq!(t.map(|t| t.killed), [2, 1, 0, 0]);
+    assert_eq!(t.map(|t| t.alive), [2, 2, 5, 0, 0]);
+    assert_eq!(t.map(|t| t.killed), [2, 1, 0, 0, 0]);
     assert_balanced(&w);
 }
 
@@ -358,7 +358,7 @@ fn a_coral_banded_shrimp_kills_its_neighbours() {
         s.home = home;
     }
     keep(&mut w, 60, 0.3);
-    let [_, _, peppermint, banded] = w.telemetry().shrimps;
+    let [_, _, peppermint, banded, _] = w.telemetry().shrimps;
     assert!(peppermint.killed > 0, "none killed");
     assert_eq!(banded.alive, 1);
     assert_balanced(&w);

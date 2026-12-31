@@ -68,15 +68,9 @@ fn in_sand(f: &Fish) -> Digger {
     }
 }
 
-/// The mouthful of sand that `f` spits out. Speeds and spread are by eye.
-fn mouthful(w: &ReefWorld, f: &Fish) -> Throw {
-    /// The mouth is this far ahead of the middle (body lengths).
-    const MOUTH: f32 = 0.52;
-    /// It leaves the mouth so fast, and rises so fast (m/s). The water slows it down within a few centimetres.
-    const FAST: f32 = 1.2;
-    const RISES: f32 = 0.35;
-    const SPREAD: f32 = 0.35;
-    const SPREAD_L: f32 = 0.03;
+/// How many grains of the bed fill `sand_m3` with the pores between them, and half the height of the smallest and
+/// largest (m).
+pub(crate) fn grains_in(w: &ReefWorld, sand_m3: f32) -> (usize, [f32; 2]) {
     /// Half the height of the smallest and largest grain, against the usual width of a grain; smaller ones than the last
     /// are not drawn one by one (m).
     const SIZES: [f32; 2] = [0.15, 0.36];
@@ -87,14 +81,28 @@ fn mouthful(w: &ReefWorld, f: &Fish) -> Throw {
     let size_m = SIZES.map(|s| (s * bed.grain_diameter_mm * 1e-3).max(LEAST_M));
     let [a, b, c] = grain(0.5 * (size_m[0] + size_m[1]), [0.5; 2]);
     let each = 4.0 / 3.0 * std::f32::consts::PI * a * b * c;
-    let solid = reef_core::burrow::mouthful_m3(f.length_m) * (1.0 - bed.porosity);
+    let solid = sand_m3 * (1.0 - bed.porosity);
+    ((solid / each).clamp(1.0, MOST).round() as usize, size_m)
+}
+
+/// The mouthful of sand that `f` spits out. Speeds and spread are by eye.
+fn mouthful(w: &ReefWorld, f: &Fish) -> Throw {
+    /// The mouth is this far ahead of the middle (body lengths).
+    const MOUTH: f32 = 0.52;
+    /// It leaves the mouth so fast, and rises so fast (m/s). The water slows it down within a few centimetres.
+    const FAST: f32 = 1.2;
+    const RISES: f32 = 0.35;
+    const SPREAD: f32 = 0.35;
+    const SPREAD_L: f32 = 0.03;
+    let sand = reef_core::burrow::mouthful_m3(f.length_m);
+    let (grains, size_m) = grains_in(w, sand);
     let speed = add(scale3(f.nose, FAST), [0.0, RISES, 0.0]);
     Throw {
         from: add(f.pos, scale3(f.nose, MOUTH * f.length_m)),
         speed,
         spread_m: SPREAD_L * f.length_m,
         spread: SPREAD,
-        grains: (solid / each).clamp(1.0, MOST).round() as usize,
+        grains,
         size_m,
         seed: f.id.wrapping_mul(0x9e37_79b9) ^ f.motion.spits(),
     }

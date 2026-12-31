@@ -42,7 +42,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, settled animals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 66] = [
+pub const STOCK: [Entry; 67] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -434,6 +434,14 @@ pub const STOCK: [Entry; 66] = [
         label: "Coral banded shrimps",
         tip: "Stenopus hispidus, put in 40 mm long. Lives in pairs of one male and one female and comes out at\nnight. Fights others of its sex and kills other shrimps that have just molted; hunts Stomatella\nand small hermit crabs.",
         most: 6,
+    },
+    Entry {
+        kind: Kind::Shrimp(ShrimpSpecies::Bellulus),
+        arg: "pistol-shrimps",
+        help: "Tiger pistol shrimps (*Alpheus bellulus*, 35 mm long at first; a pair at most)",
+        label: "Tiger pistol shrimps",
+        tip: "Alpheus bellulus, put in 35 mm long. Digs a burrow under a rock, and shares it with a watchman goby if there\nis one: the shrimp digs, many times faster than the goby, and the goby keeps watch.",
+        most: 2,
     },
     Entry {
         kind: Kind::Fish(FishSpecies::Firefish),

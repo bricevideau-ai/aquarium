@@ -1,6 +1,7 @@
 //! Cleaner shrimps of the genus *Lysmata*: the scarlet cleaner (*L. amboinensis*), the fire shrimp
 //! (*L. debelius*) and the peppermint shrimp (*L. wurdemanni*); and the coral banded shrimp (*Stenopus
-//! hispidus*).
+//! hispidus*). A pistol shrimp (*Alpheus bellulus*), which digs, shares their life; what it does in its burrow is in
+//! [`crate::shrimp_den`].
 //!
 //! They live on what falls their way: food drifting in the water, detritus, the dead, and now and
 //! then a *Stomatella*; *L. amboinensis* also picks parasites and slime off fishes. Food passes through the gut; a
@@ -56,6 +57,7 @@ use crate::macroalga::MacroalgaState;
 use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
 use crate::random::{roll, unit_24, unit_8};
 use crate::rockwork::Moves;
+use crate::shrimp_den::{Den, Digging};
 use crate::shrimp_swim::{Swim, Water};
 use crate::snail_life::{Morsel, Shed};
 use crate::urchin::Urchin;
@@ -283,6 +285,8 @@ pub enum ShrimpSpecies {
     Wurdemanni,
     /// Coral banded shrimp, *Stenopus hispidus*.
     Hispidus,
+    /// Tiger pistol shrimp, *Alpheus bellulus*.
+    Bellulus,
 }
 
 /// Everything that tells one species from another.
@@ -295,8 +299,9 @@ pub struct ShrimpTraits {
     pub max_m: f32,
     /// Lives in pairs and tolerates no third.
     pub pairs: bool,
-    /// How active it is by day, relative to the night.
+    /// How active it is by day and by night.
     pub by_day: f32,
+    pub by_night: f32,
     /// Days between molts of a 45 mm animal, and until eggs hatch, at 28 C.
     pub molt_days: f32,
     pub hatch_days: f32,
@@ -308,6 +313,10 @@ pub struct ShrimpTraits {
     pub fierce: bool,
     /// It takes to the water to get about.
     pub swims: bool,
+    /// It lives in a burrow of its own making, alone or with gobies ([`crate::shrimp_den`]).
+    pub digs: bool,
+    /// How far it goes from home (m).
+    pub trip_m: f32,
     /// Which snails and hermit crabs it hunts.
     pub prey: &'static [SnailSpecies],
 }
@@ -320,21 +329,25 @@ const LYSMATA: ShrimpTraits = ShrimpTraits {
     max_m: 0.0,
     pairs: false,
     by_day: 0.1,
+    by_night: 1.0,
     molt_days: 15.0,
     hatch_days: 13.0,
     eggs: (1144.0, 0.0429),
     sexes: false,
     fierce: false,
     swims: true,
+    digs: false,
+    trip_m: TRIP_M,
     prey: &[SnailSpecies::Stomatella],
 };
 
 impl ShrimpSpecies {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Amboinensis,
         Self::Debelius,
         Self::Wurdemanni,
         Self::Hispidus,
+        Self::Bellulus,
     ];
 
     pub fn traits(self) -> &'static ShrimpTraits {
@@ -384,6 +397,26 @@ impl ShrimpSpecies {
                     SnailSpecies::Collonista,
                     SnailSpecies::HermitCrab,
                 ],
+                ..LYSMATA
+            },
+            Self::Bellulus => &ShrimpTraits {
+                name: "Tiger pistol shrimp",
+                stock_m: 0.035,
+                mature_m: 0.030,
+                max_m: 0.050,
+                pairs: true,
+                // It works while the goby can see
+                by_day: 1.0,
+                by_night: 0.1,
+                molt_days: 20.0,
+                hatch_days: 20.0,
+                eggs: (500.0, 0.040),
+                sexes: true,
+                swims: false,
+                digs: true,
+                trip_m: 0.10,
+                prey: &[],
+                ..LYSMATA
             },
         }
     }
@@ -510,6 +543,9 @@ pub struct Shrimp {
     /// Set while the viewer has it cleaning a fish.
     #[serde(skip)]
     pub client: Option<Client>,
+    /// Set while the viewer has it in its burrow.
+    #[serde(skip)]
+    pub den: Option<Digging>,
     /// Times the simulation itself has moved it (rather than the viewer).
     walks: u32,
     rng: u32,
@@ -578,10 +614,19 @@ impl Shrimp {
         roll(&mut self.rng)
     }
 
+    pub(crate) fn rng(&self) -> u32 {
+        self.rng
+    }
+
+    pub(crate) fn set_rng(&mut self, rng: u32) {
+        self.rng = rng;
+    }
+
     /// Outings per hour now, relative to a wide-awake shrimp.
     fn activity(&self, light_mult: f32) -> f32 {
         let day = light_mult.clamp(0.0, 1.0);
-        let awake = 1.0 + (self.species.traits().by_day - 1.0) * day;
+        let t = self.species.traits();
+        let awake = t.by_night + (t.by_day - t.by_night) * day;
         if self.shell_is_soft() {
             SOFT_ACTIVITY * awake
         } else {
@@ -687,6 +732,35 @@ impl From<ShrimpStateV36> for ShrimpState {
     }
 }
 
+/// [`ShrimpState`] in saves of versions 37 to 42, without the pistol shrimp.
+#[derive(Deserialize)]
+pub(crate) struct ShrimpStateV42 {
+    shrimps: Vec<Shrimp>,
+    remains: Vec<Remains>,
+    imported: Cnp,
+    exported: Cnp,
+    eaten: Cnp,
+    returned: Cnp,
+    tally: [Tally; 4],
+    next_id: u32,
+}
+
+impl From<ShrimpStateV42> for ShrimpState {
+    fn from(v: ShrimpStateV42) -> Self {
+        Self {
+            shrimps: v.shrimps,
+            remains: v.remains,
+            imported: v.imported,
+            exported: v.exported,
+            eaten: v.eaten,
+            returned: v.returned,
+            tally: std::array::from_fn(|k| v.tally.get(k).copied().unwrap_or_default()),
+            next_id: v.next_id,
+            ..Self::default()
+        }
+    }
+}
+
 /// The parts of the tank a shrimp lives on and gives back to.
 pub struct Haunt<'a> {
     pub baked: &'a BakedAquascape,
@@ -731,6 +805,37 @@ impl ShrimpState {
                 s.home
             };
             s.stand_on(at, baked);
+        }
+    }
+
+    /// Lengths (m) of those that dig.
+    pub(crate) fn diggers(&self) -> Vec<f32> {
+        let digs = |s: &&Shrimp| s.species.traits().digs;
+        self.shrimps
+            .iter()
+            .filter(digs)
+            .map(|s| s.length_m)
+            .collect()
+    }
+
+    /// Those that dig live at `mouth`, the way into their burrow.
+    pub(crate) fn live_at(&mut self, mouth: [f32; 3], baked: &BakedAquascape) {
+        /// It has moved when it is this far from where they live (m).
+        const MOVED_M: f32 = 0.03;
+        let near = (0..baked.patches.len())
+            .filter(|&i| self.walkable[i])
+            .map(|i| (dist(at(baked, i), mouth), i))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((far, home)) = near else {
+            return;
+        };
+        for s in &mut self.shrimps {
+            let lives = dist(at(baked, s.home), mouth);
+            if s.species.traits().digs && s.home != home && lives > far + MOVED_M {
+                s.home = home;
+                s.stand_on(home, baked);
+                s.route.clear();
+            }
         }
     }
 
@@ -801,6 +906,7 @@ impl ShrimpState {
                 pause_s: 5.0,
                 swim: None,
                 client: None,
+                den: None,
                 walks: 0,
                 rng,
             };
@@ -1037,17 +1143,18 @@ impl ShrimpState {
             s.home
         } else {
             // Of a few places around its home, the one with most to pick up
+            let trip_m = s.species.traits().trip_m;
             let home = at(baked, s.home);
             let n = baked.patches.len();
             let mut best = (f32::MIN, s.home);
             for _ in 0..60 {
                 let i = ((s.random() * n as f32) as usize).min(n - 1);
                 let far = dist(at(baked, i), home);
-                if !self.walkable[i] || far > TRIP_M {
+                if !self.walkable[i] || far > trip_m {
                     continue;
                 }
                 let food = ecology.detritus_g_m2[i] / (1.0 + ecology.detritus_g_m2[i]);
-                let score = food - far / TRIP_M + 0.5 * s.random();
+                let score = food - far / trip_m + 0.5 * s.random();
                 if score > best.0 {
                     best = (score, i);
                 }
@@ -1333,6 +1440,10 @@ impl ShrimpState {
             }
             self.feed_here(s, tank, 1.0);
         }
+        if s.species.traits().digs {
+            s.stand_on(s.home, tank.baked);
+            s.den = None;
+        }
         s.walks = s.walks.wrapping_add(1);
         s.pause_s = 0.0;
     }
@@ -1569,13 +1680,14 @@ impl ShrimpState {
     }
 
     /// Frame-rate walk for the viewer, on its own copy of the tank.
-    pub fn advance_visual(
+    pub(crate) fn advance_visual(
         &mut self,
         baked: &BakedAquascape,
         ecology: &EcologyState,
         light_mult: f32,
         urchins: &[Urchin],
         fishes: &[Fish],
+        den: Option<&Den>,
         dt_real_s: f32,
     ) {
         let dt = dt_real_s.clamp(0.0, LONGEST_FRAME_S);
@@ -1588,7 +1700,15 @@ impl ShrimpState {
             baked,
             corals: &self.corals,
         };
+        let mut diggers = 0;
         for s in &mut shrimps {
+            if let Some(den) = den.filter(|_| s.species.traits().digs) {
+                s.route.clear();
+                crate::shrimp_den::advance(s, diggers, den, dt);
+                diggers += 1;
+                continue;
+            }
+            s.den = None;
             if self.tend(s, &water, fishes, dt) {
                 continue;
             }
@@ -1837,6 +1957,7 @@ impl ShrimpState {
                 s.pause_s = f.pause_s;
                 s.swim = f.swim.clone();
                 s.client = f.client;
+                s.den = f.den;
                 s.rng = f.rng;
             }
         }

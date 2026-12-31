@@ -96,7 +96,47 @@ pub struct Build {
     eye_r: f32,
     /// Prickles on the body and on each arm.
     prickles: [usize; 2],
+    /// Stalk of the eye: where it grows and ends.
+    eye_stalk: [V3; 2],
+    hand: Hand,
+    /// Size of the left arm against the right one.
+    left_arm: f32,
 }
+
+/// The large claw at the end of an arm. Thickness and distances are relative to its radius `r`.
+struct Hand {
+    r: f32,
+    /// Thickness from the wrist (0) to the tips of the fingers (1).
+    palm: [(f32, f32); 6],
+    /// Where the fingers part, how far apart they root, gape and end, and their radius.
+    fingers_from: f32,
+    apart: [f32; 3],
+    finger_r: f32,
+    /// How blunt they are.
+    blunt: f32,
+    /// The fingers lie above each other rather than side by side.
+    upright: bool,
+}
+
+/// Slender claws with long fingers.
+const SLENDER: Hand = Hand {
+    r: 0.0245,
+    palm: [
+        (0.0, 0.55),
+        (0.08, 0.95),
+        (0.30, 1.16),
+        (0.50, 1.10),
+        (0.58, 0.80),
+        (0.62, 0.05),
+    ],
+    fingers_from: 0.52,
+    apart: [0.52, 0.16, 0.16],
+    finger_r: 0.46,
+    blunt: 3.0,
+    upright: false,
+};
+/// Eyes on short stalks that stand out to the sides.
+const STALKS: [V3; 2] = [[0.018, 0.106, FRONT - 0.012], [0.050, 0.119, FRONT + 0.026]];
 
 /// *Lysmata*: a humped back, a long toothed rostrum and thin legs.
 pub static LYSMATA: Build = Build {
@@ -197,6 +237,9 @@ pub static LYSMATA: Build = Build {
     hump: 1.0,
     eye_r: 0.0205,
     prickles: [0, 0],
+    eye_stalk: STALKS,
+    hand: SLENDER,
+    left_arm: 1.0,
 };
 
 /// *Stenopus hispidus*, after photos: a slender, prickly body high on long thin legs, and a third pair of legs
@@ -298,6 +341,128 @@ pub static STENOPUS: Build = Build {
     hump: 0.55,
     eye_r: 0.0150,
     prickles: [330, 260],
+    eye_stalk: STALKS,
+    hand: SLENDER,
+    left_arm: 1.0,
+};
+
+/// *Alpheus bellulus*, after photos: a stout, round body low on short legs, small eyes under the edge of the shell,
+/// and a first pair of legs that are arms with swollen hands, the right one much larger. It stands on the last three.
+pub static ALPHEUS: Build = Build {
+    joints: [0.36, 0.43, 0.50, 0.58, 0.66, 0.745, 0.84, 1.0],
+    top: [
+        (0.0, 0.122),
+        (0.06, 0.142),
+        (0.16, 0.162),
+        (0.30, 0.170),
+        (0.44, 0.172),
+        (0.55, 0.166),
+        (0.66, 0.150),
+        (0.76, 0.130),
+        (0.86, 0.108),
+    ],
+    bottom: [
+        (0.0, 0.045),
+        (0.06, 0.016),
+        (0.16, -0.006),
+        (0.30, -0.008),
+        (0.44, -0.002),
+        (0.55, 0.008),
+        (0.66, 0.022),
+        (0.76, 0.036),
+        (0.86, 0.048),
+    ],
+    width: [
+        (0.0, 0.048),
+        (0.06, 0.074),
+        (0.16, 0.096),
+        (0.30, 0.108),
+        (0.44, 0.108),
+        (0.55, 0.102),
+        (0.66, 0.090),
+        (0.76, 0.074),
+        (0.86, 0.054),
+    ],
+    plate_hangs: [0.0, 0.008, 0.010, 0.010, 0.008, 0.006, 0.002],
+    rostrum: [0.060, 0.005],
+    legs: [
+        [
+            [0.050, 0.0, 0.090],
+            [0.140, 0.030, 0.125],
+            [0.150, 0.045, 0.225],
+            [0.105, 0.010, 0.780],
+        ],
+        [
+            [0.046, 0.0, 0.050],
+            [0.125, 0.030, 0.140],
+            [0.140, -0.015, 0.230],
+            [0.100, -0.080, 0.290],
+        ],
+        [
+            [0.052, 0.0, 0.010],
+            [0.170, 0.045, 0.070],
+            [0.235, 0.000, 0.100],
+            [0.275, -0.105, 0.115],
+        ],
+        [
+            [0.054, 0.0, -0.030],
+            [0.190, 0.045, -0.040],
+            [0.250, 0.000, -0.055],
+            [0.300, -0.105, -0.060],
+        ],
+        [
+            [0.050, 0.0, -0.070],
+            [0.165, 0.045, -0.140],
+            [0.215, 0.000, -0.185],
+            [0.250, -0.105, -0.225],
+        ],
+    ],
+    leg_r: [
+        [0.0180, 0.0320, 0.0480, 0.0060],
+        [0.0110, 0.0085, 0.0075, 0.0045],
+        [0.0150, 0.0120, 0.0095, 0.0032],
+        [0.0150, 0.0120, 0.0095, 0.0032],
+        [0.0150, 0.0120, 0.0095, 0.0032],
+    ],
+    feet: [2, 3, 4],
+    arms: Some(0),
+    stand: 0.105,
+    jaws: [
+        [0.022, 0.01, 0.115],
+        [0.050, -0.025, 0.190],
+        [0.035, -0.040, 0.260],
+    ],
+    whips: [
+        ([0.055, 0.058, 0.215], 1.60, [0.72, 0.35, 0.60], 0.0078),
+        ([0.030, 0.086, 0.240], 0.62, [0.30, 0.45, 0.85], 0.0056),
+        ([0.020, 0.082, 0.240], 0.48, [0.12, 0.30, 0.95], 0.0046),
+    ],
+    bow: [
+        [0.040, -0.010, -0.080],
+        [0.045, 0.010, -0.040],
+        [0.050, 0.015, -0.030],
+    ],
+    hump: 0.50,
+    eye_r: 0.0130,
+    prickles: [0, 0],
+    eye_stalk: [[0.018, 0.104, FRONT - 0.020], [0.034, 0.120, FRONT - 0.004]],
+    hand: Hand {
+        r: 0.085,
+        palm: [
+            (0.0, 0.45),
+            (0.07, 0.85),
+            (0.28, 1.12),
+            (0.50, 1.10),
+            (0.70, 0.88),
+            (0.77, 0.05),
+        ],
+        fingers_from: 0.63,
+        apart: [0.46, 0.10, 0.22],
+        finger_r: 0.50,
+        blunt: 6.0,
+        upright: true,
+    },
+    left_arm: 0.72,
 };
 
 /// Right (even `i`) or left.
@@ -322,7 +487,21 @@ impl Build {
 
     /// Rest position of the joints of leg `i` (pairs from the front; even = right): base, knee, wrist, tip.
     pub fn leg_joints(&self, i: usize) -> [V3; 4] {
-        self.legs[i / 2].map(|p| on_side(side_of(i), p))
+        let joints = self.legs[i / 2];
+        let size = self.arm_size(i);
+        joints.map(|p| {
+            let p = std::array::from_fn(|k| joints[0][k] + size * (p[k] - joints[0][k]));
+            on_side(side_of(i), p)
+        })
+    }
+
+    /// Size of leg `i`, against how it is given.
+    fn arm_size(&self, i: usize) -> f32 {
+        if self.arms == Some(i / 2) && side_of(i) < 0.0 {
+            self.left_arm
+        } else {
+            1.0
+        }
     }
 
     /// The leg that foot `f` belongs to.
@@ -509,27 +688,13 @@ pub const HAND_FROM: f32 = 0.60;
 
 /// An arm of three pieces with a large claw: a thin root that widens to the elbow, a forearm, and a swollen hand
 /// with two slender fingers.
-fn arm(m: &mut ProcMesh, joints: &[V3; 4], r: &[f32; 4], first: usize, id: f32) {
+fn arm(m: &mut ProcMesh, joints: &[V3; 4], r: &[f32; 4], hand: &Hand, first: usize, id: f32) {
     /// Place along the arm of the elbow, and how much a piece narrows at its joints, over which share of it.
     const ELBOW: f32 = 0.30;
     const NECK: f32 = 0.45;
     const NECK_OVER: f32 = 0.12;
-    /// Flatness of the hand, its thickness along it against that at the wrist, and where the fingers part.
+    /// Flatness of the hand.
     const FLAT: f32 = 0.72;
-    const PALM: [(f32, f32); 6] = [
-        (0.0, 0.55),
-        (0.08, 0.95),
-        (0.30, 1.16),
-        (0.50, 1.10),
-        (0.58, 0.80),
-        (0.62, 0.05),
-    ];
-    const FINGERS_FROM: f32 = 0.52;
-    /// How far apart the fingers root, gape and end, and their radius, against the radius at the wrist.
-    const ROOT: f32 = 0.52;
-    const GAPE: f32 = 0.16;
-    const TIPS: f32 = 0.16;
-    const FINGER_R: f32 = 0.46;
     let marks = [0.0, ELBOW, HAND_FROM];
     for k in 0..2 {
         let rings: Vec<Ring> = (0..=14)
@@ -548,16 +713,21 @@ fn arm(m: &mut ProcMesh, joints: &[V3; 4], r: &[f32; 4], first: usize, id: f32) 
             .collect();
         organ(m, &rings, 10, PART_ARM, id, [0.0, 0.3, 1.0]);
     }
-    let (wrist, tip, wide) = (joints[2], joints[3], r[2]);
+    let (wrist, tip, wide) = (joints[2], joints[3], hand.r);
     let along = |t: f32| lerp(HAND_FROM, 1.0, t);
-    // The fingers part sideways
     let ahead = normalize(sub(tip, wrist));
     let up = [0.0, 1.0, 0.0];
     let aside = normalize(cross(up, ahead));
+    // The way the fingers part, in which the hand is also the wider
+    let aside = if hand.upright {
+        cross(ahead, aside)
+    } else {
+        aside
+    };
     let rings: Vec<Ring> = (0..=20)
         .map(|i| {
-            let t = PALM[5].0 * i as f32 / 20.0;
-            let thick = wide * profile(t, &PALM);
+            let t = hand.palm[5].0 * i as f32 / 20.0;
+            let thick = wide * profile(t, &hand.palm);
             Ring {
                 at: lerp3(wrist, tip, t),
                 r: [thick, FLAT * thick],
@@ -571,10 +741,11 @@ fn arm(m: &mut ProcMesh, joints: &[V3; 4], r: &[f32; 4], first: usize, id: f32) 
         let rings: Vec<Ring> = (0..=10)
             .map(|i| {
                 let k = i as f32 / 10.0;
-                let t = lerp(FINGERS_FROM, 1.0, k);
+                let t = lerp(hand.fingers_from, 1.0, k);
                 // Bowed, so that the tips nearly meet
-                let off = lerp(ROOT, TIPS, k) + GAPE * (PI * k).sin();
-                let thick = wide * FINGER_R * (1.0 - k.powi(3)).max(0.02).powf(0.7);
+                let [root, gape, tips] = hand.apart;
+                let off = lerp(root, tips, k) + gape * (PI * k).sin();
+                let thick = wide * hand.finger_r * (1.0 - k.powf(hand.blunt)).max(0.02).powf(0.7);
                 Ring {
                     at: add(lerp3(wrist, tip, t), scale3(aside, side * off * wide)),
                     r: [thick * 0.8, thick],
@@ -684,10 +855,7 @@ pub fn shrimp_mesh(build: &Build, seed: u64) -> ProcMesh {
     for side in [1.0_f32, -1.0] {
         let x = |p: V3| [side * p[0], p[1], p[2]];
         // Eyes on short stalks
-        let (from, eye) = (
-            x([0.018, 0.106, FRONT - 0.012]),
-            x([0.050, 0.119, FRONT + 0.026]),
-        );
+        let [from, eye] = build.eye_stalk.map(x);
         let rings: Vec<Ring> = (0..=4)
             .map(|i| {
                 let t = i as f32 / 4.0;
@@ -792,7 +960,13 @@ pub fn shrimp_mesh(build: &Build, seed: u64) -> ProcMesh {
         let (first, r) = (LEG_BONES + 3 * i, build.leg_r[i / 2]);
         if build.arms == Some(i / 2) {
             let from = m.vertex_count();
-            arm(&mut m, &build.leg_joints(i), &r, first, i as f32);
+            let small = build.arm_size(i);
+            let hand = Hand {
+                r: build.hand.r * small,
+                ..build.hand
+            };
+            let r = r.map(|r| r * small);
+            arm(&mut m, &build.leg_joints(i), &r, &hand, first, i as f32);
             prickle(&mut m, &mut rng, from, build.prickles[1]);
             continue;
         }
@@ -892,6 +1066,7 @@ mod tests {
     #[test]
     fn shrimp_mesh_is_sound() {
         shrimp_mesh(&STENOPUS, 1).validate().unwrap();
+        shrimp_mesh(&ALPHEUS, 1).validate().unwrap();
         let m = shrimp_mesh(&LYSMATA, 1);
         m.validate().unwrap();
         assert!(m.vertex_count() < 25_000, "{}", m.vertex_count());
@@ -913,7 +1088,7 @@ mod tests {
 
     #[test]
     fn walking_legs_reach_the_ground_under_a_standing_shrimp() {
-        for build in [&LYSMATA, &STENOPUS] {
+        for build in [&LYSMATA, &STENOPUS, &ALPHEUS] {
             for f in 0..6 {
                 let tip = build.leg_joints(build.foot_leg(f))[3];
                 assert!((tip[1] + build.stand).abs() < 1e-6);
