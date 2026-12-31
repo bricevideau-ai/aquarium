@@ -736,7 +736,7 @@ const BY_BURROW_M: f32 = 0.09;
 const DIVES: f32 = 0.22;
 /// Where it keeps guard, as shares of the ramp, and how high the middle of its body is there, relative to when it
 /// lies on the ground. So many other places it keeps.
-const GUARD: [f32; 3] = [0.35, 0.55, 0.75];
+const GUARD: [f32; 3] = [0.55, 0.68, 0.80];
 const GUARD_OVER: f32 = 1.3;
 const ELSEWHERE: usize = 7;
 /// With a shrimp to guard it stays closer to home. It leaves this share of what it catches to the shrimps (assumed).
