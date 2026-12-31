@@ -27,6 +27,7 @@ use crate::percolation::{SandBedChemState, WASTE_DECAY_PER_DAY};
 use crate::random::{unit_16, unit_8};
 use crate::rockwork::Moves;
 use crate::snail_life::{meal_at, Day, SnailLife, Water, FEEDING_HOUR, N_SNAILS, STARVED, WEAK};
+pub use crate::snail_traits::SnailSpecies;
 
 /// Fastest turn of a crawling snail on screen (rad/s, about 60 degrees). Assumed.
 const SNAIL_TURN_RAD_PER_S: f32 = 1.0;
@@ -396,38 +397,6 @@ fn burial_shares(sand: &SandBedChemState, bed: &JaubertBedConfig, col: usize) ->
     let all: f32 = shares.iter().map(|&(_, w)| w).sum();
     shares.iter_mut().for_each(|(_, w)| *w /= all);
     shares
-}
-
-/// Discrete clean-up crew snail species navigating the 2D `SurfacePatchGraph`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum SnailSpecies {
-    /// Banded *Trochus* top-shell: rock & natural back-glass herbivore (grazes diatoms & green turf).
-    Trochus,
-    /// *Cerithium* sand snail: sand-bed detritivore & diatom grazer driving local bioturbation.
-    Cerith,
-    /// *Stomatella*: a flat, slug-like trochid with an ear-shaped shell, on rock and glass at night,
-    /// under the rocks by day.
-    Stomatella,
-    /// *Columbella*, a dove snail: small, on rock and glass, breeds fast from clear egg capsules.
-    Columbella,
-    /// *Nassarius*: a scavenger that lies buried in the sand, siphon out, until it smells food.
-    Nassarius,
-    /// Small hermit crab, on rock and sand but never on glass: grazer and scavenger.
-    HermitCrab,
-    /// *Collonista*: a tiny round top-shell that comes with live rock, out at night like *Stomatella*.
-    Collonista,
-    /// *Lithopoma tectum* (sold as *Astraea*): a knobbly cone that grazes rock and glass.
-    Astraea,
-    /// *Turbo fluctuosus*: a large turban snail that eats much, hair algae above all.
-    Turbo,
-    /// *Mithraculus sculptus*, the emerald crab: under the rock by day, plucks algae and scavenges at night.
-    EmeraldCrab,
-    /// *Ophiocoma echinata*, a brittle star: under the rock by day, gathers waste and leftovers at night.
-    BrittleStar,
-    /// *Ophiolepis superba*, the banded serpent star: a brittle star with smooth arms that lives the same way.
-    SerpentStar,
-    /// *Lithopoma phoebium* (sold as spiny star *Astraea*): with long spines around the edge; lives like *Astraea*.
-    StarSnail,
 }
 
 /// Where snails of a species can go, and the smell they follow: the mask and the scent of a state
