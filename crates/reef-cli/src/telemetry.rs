@@ -159,6 +159,7 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         ("serpent_star", SerpentStar),
         ("astraea", Astraea),
         ("turbo", Turbo),
+        ("star_snail", StarSnail),
     ] {
         out.count(&format!("{name}_n"), alive(species));
         out.number(&format!("{name}_condition"), 3, condition(species));

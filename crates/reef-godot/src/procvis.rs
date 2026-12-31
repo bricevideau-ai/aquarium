@@ -30,7 +30,9 @@ pub const SHELL_TEX_W: usize = 256;
 pub const SHELL_TEX_H: usize = 1536;
 pub const SHELL_VARIANTS: usize = 4;
 
-/// Model of the species with this index in `SnailSpecies::ALL`.
+const _: () = assert!(SNAILS.len() == reef_core::SnailSpecies::SHELLED.len());
+
+/// Model of the species with this index in `SnailSpecies::SHELLED`.
 pub fn snail_model(species: i32) -> &'static SnailModel {
     static MODELS: [OnceLock<SnailModel>; SNAILS.len()] = [const { OnceLock::new() }; SNAILS.len()];
     let k = species.clamp(0, SNAILS.len() as i32 - 1) as usize;

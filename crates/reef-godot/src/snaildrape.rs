@@ -67,7 +67,8 @@ pub struct Drapes {
 
 /// Half the length of the foot at scale 1 (m).
 pub fn half_length(species: SnailSpecies) -> f32 {
-    0.5 * crate::procvis::snail_model(species as i32).foot_length
+    let k = SnailSpecies::SHELLED.iter().position(|&s| s == species);
+    0.5 * crate::procvis::snail_model(k.expect("a shell") as i32).foot_length
 }
 
 /// Distance (m) to the nearest rock, sand or pane.

@@ -42,6 +42,7 @@ const NOTES: Dictionary = {
 	"--collonista": "Tiny, under the rock by day",
 	"--astraea": "Grazes rock and glass",
 	"--turbo": "Large, eats much hair algae",
+	"--star-snails": "Low and spiny, grazes rock and glass",
 	"--emerald-crabs": "Out on the rock at night, eats algae and leftovers",
 	"--brittle-stars": "Out at night, sweeps up waste",
 	"--serpent-stars": "Under the rock, out at night for leftovers",

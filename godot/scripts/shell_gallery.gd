@@ -8,9 +8,9 @@ extends Gallery
 ##                        40+ from the side, 50+ from below, as through the glass
 
 # Where the row of each species stands (m), and how far the camera steps back for one of 10 and more
-const ROWS: Array[float] = [-0.025, 0.025, 0.075, 0.12, 0.165, 0.21, 0.24, 0.30, 0.36]
-const FAR: Array[float] = [0.9, 0.8, 1.2, 0.36, 0.75, 0.75, 0.22, 1.0, 1.4]
-const MIDDLE_X: Array[float] = [-0.03, -0.03, -0.03, -0.041, -0.036, -0.016, -0.047, -0.03, -0.024]
+const ROWS: Array[float] = [-0.025, 0.025, 0.075, 0.12, 0.165, 0.21, 0.24, 0.30, 0.36, 0.42]
+const FAR: Array[float] = [0.9, 0.8, 1.2, 0.36, 0.75, 0.75, 0.22, 1.0, 1.4, 1.0]
+const MIDDLE_X: Array[float] = [-0.03, -0.03, -0.03, -0.041, -0.036, -0.016, -0.047, -0.03, -0.024, -0.03]
 # From where: the side, the front, above, the side, below
 const FROM: Array[Vector3] = [Vector3(-0.035, 0.018, 0.085), Vector3(0.0, 0.018, 0.095), Vector3(0.0, 0.09, 0.03),
 	Vector3(0.06, 0.02, 0.06), Vector3(0.0, -0.09, -0.002)]
