@@ -96,7 +96,7 @@ pub enum PatchMaterial {
 
 ### Configuration Structs (`tank.toml` / Serde)
 - **`AquascapeConfig`**: `seed: u64`, `preset: AquascapePreset` (`CentralBommie`, `TwinIslandCanyon`, `ReefSlopeLedge`), `max_sand_coverage: f32` (default `0.35`), `pieces: Vec<RockPiece>` (auto-populated from preset, later editable manually!).
-- **`JaubertBedConfig`**: `plenum_height_m: f32` (`0.02`), `sand_mean_depth_m: f32` (`0.09`), `grain_diameter_mm: f32` (`3.5`), `porosity: f32` (`0.42`), `mid_screen_depth_m: Option<f32>` (`None`).
+- **`JaubertBedConfig`**: `plenum_height_m: f32` (`0.02`), `sand_mean_depth_m: f32` (`0.09`), `grain_diameter_mm: f32` (`3.5`), `porosity: f32` (`0.42`), `mid_screen_depth_m: Option<f32>` (`0.045`).
 - **`PumpConfig`** (1–2 pumps): `pos`, `aim_dir`, `flow_rate_lph` (`50.0..2500.0`, default two pumps of `400.0 L/h` crossing above the rockwork), `nozzle_radius_m` (`0.006`), `cone_half_angle_deg` (`20.0`), `power_w` (`4.5`), `schedule: PumpSchedule` (`Steady` or `Pulse`).
 - **`LightFixtureConfig`**: `mount_y_m` (`0.55`), `rect_size_xz`, `beam_half_angle_deg` (`50.0`), `peak_photon_flux_5band: [f32; 5]`, `photoperiod` (sunrise/midday/sunset/moonlight curve).
 - **`ThermalEvapConfig`**: `heater_pos`, `heater_power_w` (`75.0`), `target_temp_c` (`25.5`), `hysteresis_c` (`0.2`), `room_temp_c` (`21.5`), `room_rh` (`0.50`), `water_level_mode: WaterLevelMode` (`IdealAutoTopOff` default | `OpenEvaporation`).

@@ -648,7 +648,7 @@ pub struct SandBedChemState {
     pub ph: Vec<f32>,
     /// Derived porewater aragonite saturation state `Omega_arag`.
     pub omega_arag: Vec<f32>,
-    /// Optional bioturbation diffusivity `m^2/s` (modulated by Phase 3-4 infauna; clamped above `mid_screen_depth`).
+    /// Optional bioturbation diffusivity `m^2/s` (modulated by Phase 3-4 infauna).
     pub bioturbation_diff: Vec<f32>,
     /// Water that worms pump through their burrows between the tank and each cell (`m^3/s`).
     #[serde(skip)]
@@ -903,10 +903,8 @@ impl SandBedChemState {
                         ) - 1.0)
                         * d_ref
                         * reach;
-                    let animals = match bed.mid_screen_depth_m {
-                        Some(screen) if depth > screen => 0.0,
-                        _ => self.bioturbation_diff[i],
-                    };
+                    // Small burrowers pass the screen in the bed
+                    let animals = self.bioturbation_diff[i];
                     let v = darcy.vp_mag[i].max(1e-12);
                     let vy2 = (darcy.vp_y[i] / v).powi(2);
                     let vh2 = 1.0 - vy2;

@@ -15,7 +15,7 @@ type V3 = [f32; 3];
 // Lengths are in lengths of an arm, angles in rad. Sizes and rates are by eye.
 
 /// Its back lies this deep once it is quite buried: just under the surface.
-const DEEP: f32 = 0.135;
+pub const DEEP: f32 = 0.135;
 /// Coarse sand has to lie thicker on it before it is out of sight: this much more (m), about one grain. Assumed.
 pub const COARSE_M: f32 = 0.009;
 /// The arms go down before the middle: at this part of the way they are under.

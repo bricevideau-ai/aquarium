@@ -149,7 +149,7 @@ void vertex() {
 void fragment() {
 	float tag = v_uv.x; // 0.0 = coarse aragonite sand, 0.5 = plenum plate/void, 1.0 = hardware/screen
 	// Faces of the section through the reef (section.rs)
-	bool section = (tag > 0.05 && tag < 0.25) || (tag > 0.3 && tag < 0.4);
+	bool section = (tag > 0.05 && tag < 0.25) || (tag > 0.3 && tag < 0.4) || tag > 1.5;
 	if (!section && section_removed(v_world_pos)) {
 		discard;
 	}

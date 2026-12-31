@@ -28,6 +28,30 @@ pub struct VisualRockOptions {
     pub brick: usize,
     /// Scale of all erosion detail (1 = default).
     pub detail: f32,
+    /// Where an animal has dug sand away from the rock.
+    pub bared: Option<Bared>,
+}
+
+/// A pit in the sand beside and below a rock, which is drawn further down there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bared {
+    /// Its middle (`x, z`), its radius, and how far down (m).
+    pub at: [f32; 2],
+    pub radius_m: f32,
+    pub depth_m: f32,
+}
+
+impl VisualRockOptions {
+    /// Height at which the rock over `(x, z)` is closed at its foot (m).
+    fn foot_y(&self, field: &AquascapeField, x: f32, z: f32) -> f32 {
+        /// Over this width the pit fades out (m).
+        const EDGE_M: f32 = 0.01;
+        let bared = self.bared.map_or(0.0, |b| {
+            let inside = b.radius_m - (x - b.at[0]).hypot(z - b.at[1]);
+            b.depth_m * (inside / EDGE_M).clamp(0.0, 1.0)
+        });
+        field.sand_height(x, z) - FOOT_M - bared
+    }
 }
 
 impl Default for VisualRockOptions {
@@ -36,6 +60,7 @@ impl Default for VisualRockOptions {
             cell_m: 0.0016,
             brick: 6,
             detail: 1.0,
+            bared: None,
         }
     }
 }
@@ -225,7 +250,7 @@ const THICKNESS_PROBES_M: [f32; 2] = [0.005, 0.009];
 /// (as the simulation mesh is), plus erosion detail.
 pub fn visual_rock_sdf(field: &AquascapeField, p: [f32; 3], opts: &VisualRockOptions) -> f32 {
     let d_rock = field.eval_rock_sdf(p);
-    let ys = field.sand_height(p[0], p[2]) - FOOT_M;
+    let ys = opts.foot_y(field, p[0], p[2]);
     let d_sim = d_rock.max(ys - p[1]);
     // Detail only matters near the surface; fade it out right at the sand line so rock bases
     // stay sealed into the bed.
@@ -268,7 +293,10 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
     let tank = field.tank;
     let ds = opts.cell_m;
     let b = opts.brick.max(2);
-    let y0 = field.bed.plenum_height_m + field.bed.buried_m();
+    // Further down by whole bricks where sand was dug away, so that the rest is meshed the same
+    let brick_m = b as f32 * ds;
+    let bared = opts.bared.map_or(0.0, |b| b.depth_m.max(0.0));
+    let y0 = field.bed.plenum_height_m + field.bed.buried_m() - (bared / brick_m).ceil() * brick_m;
     let nx = (tank.length_x / ds).ceil() as usize + 1;
     let ny = ((tank.water_surface_y - y0) / ds).ceil() as usize + 1;
     let nz = (tank.depth_z / ds).ceil() as usize + 1;
@@ -289,7 +317,7 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
         .map(|&(ix, jy, kz)| {
             let c = node(ix * b + b / 2, jy * b + b / 2, kz * b + b / 2);
             let d_rock = field.eval_rock_sdf(c);
-            let ys = field.sand_height(c[0], c[2]) - FOOT_M;
+            let ys = opts.foot_y(field, c[0], c[2]);
             let d = d_rock.max(ys - c[1]);
             d.abs() < band
         })
@@ -305,7 +333,7 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
             let c = node(ix * b + b / 2, jy * b + b / 2, kz * b + b / 2);
             let d = field
                 .eval_rock_sdf(c)
-                .max(field.sand_height(c[0], c[2]) - FOOT_M - c[1]);
+                .max(opts.foot_y(field, c[0], c[2]) - c[1]);
             if d < 0.0 {
                 -1.0
             } else {
@@ -558,7 +586,7 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
             let b2 = mesh.normals[q[2] as usize];
             normalize([a[0] + b2[0], a[1] + b2[1], a[2] + b2[2]])
         };
-        if n[1] < CAP_DOWN && c[1] < field.sand_height(c[0], c[2]) + CAP_M {
+        if n[1] < CAP_DOWN && c[1] < opts.foot_y(field, c[0], c[2]) + FOOT_M + CAP_M {
             continue;
         }
         // Split along the shorter diagonal (fewer folded triangles)

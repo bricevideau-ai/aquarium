@@ -25,6 +25,7 @@ use reef_kernels::granular::{
 };
 use reef_kernels::units::{SECONDS_PER_DAY, SECONDS_PER_HOUR};
 use reef_kernels::{idx_2d, idx_3d, CellKind};
+use reef_procgen::config::JaubertBedConfig;
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
@@ -179,6 +180,9 @@ pub struct SandSurface {
     /// How much higher than the initial bed the flow was solved for (m); empty: not at all.
     #[serde(skip)]
     pub(crate) level: Vec<f32>,
+    /// Animals that dig are stopped here by a screen in the sand (m); 0: there is none.
+    #[serde(skip)]
+    pub(crate) stopped_y: f32,
     /// RMS near-bed velocity of the wave box and of pulsing pumps (m/s).
     pub wave_urms: Vec<f32>,
     /// Surface particle biodiffusivity of the last step (m^2/s).
@@ -193,7 +197,7 @@ pub struct SandSurface {
 }
 
 #[inline]
-fn bilinear(field: &[f32], nx: usize, nz: usize, dx: f32, x: f32, z: f32) -> f32 {
+pub(crate) fn bilinear(field: &[f32], nx: usize, nz: usize, dx: f32, x: f32, z: f32) -> f32 {
     let fx = (x / dx - 0.5).clamp(0.0, (nx - 1) as f32);
     let fz = (z / dx - 0.5).clamp(0.0, (nz - 1) as f32);
     let i0 = (fx.floor() as usize).min(nx - 1);
@@ -314,6 +318,7 @@ impl SandSurface {
             bed_u: vec![[0.0; 2]; n],
             bed_z: vec![USUAL_SAMPLE_M; n],
             level: Vec::new(),
+            stopped_y: 0.0,
             wave_urms: vec![0.0; n],
             db_surface: vec![0.0; n],
             fresh: vec![0.0; n],
@@ -321,6 +326,7 @@ impl SandSurface {
             wall,
             counters: SandCounters::default(),
         };
+        s.mind_screen(bed);
         s.refresh_forcing(baked, flow);
         s
     }
@@ -343,8 +349,26 @@ impl SandSurface {
     }
 
     #[inline]
-    fn floor_y(&self) -> f32 {
+    pub(crate) fn floor_y(&self) -> f32 {
         self.base_y + SCREEN_COVER_M
+    }
+
+    /// Remember the screen in the sand of `bed`, if it has one.
+    pub(crate) fn mind_screen(&mut self, bed: &JaubertBedConfig) {
+        /// Grains left lying on it (m).
+        const ON_SCREEN_M: f32 = 0.0035;
+        self.stopped_y = bed.screen_y().map_or(0.0, |y| y + ON_SCREEN_M);
+    }
+
+    /// How far down animals can dig, larger ones than the worms: to the screen, or to the bottom (m).
+    #[inline]
+    pub fn deepest_y(&self) -> f32 {
+        self.floor_y().max(self.stopped_y)
+    }
+
+    /// Sand at `(x, z)` that such an animal can sink into (m).
+    pub fn room_below(&self, x: f32, z: f32) -> f32 {
+        (self.height_at(x, z) - self.deepest_y()).max(0.0)
     }
 
     /// Centre of cell `(i, k)` in world `(x, z)`.
@@ -1106,7 +1130,7 @@ impl SandSurface {
         let mid = [0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1])];
         let reach = 0.5 * len2.sqrt() + 2.0 * width;
         let near = self.cells_within(mid[0], mid[1], reach);
-        let floor = self.floor_y();
+        let floor = self.deepest_y();
         let a = self.dx * self.dx;
         let mut vol = 0.0f32;
         let mut fines = 0.0f32;
@@ -1152,7 +1176,7 @@ impl SandSurface {
         depth: f32,
         spoil_offset: [f32; 2],
     ) -> f32 {
-        let floor = self.floor_y();
+        let floor = self.deepest_y();
         let a = self.dx * self.dx;
         let mut vol = 0.0;
         let mut fines = 0.0;
@@ -1185,10 +1209,60 @@ impl SandSurface {
         vol
     }
 
+    /// An animal starts to dig below a rock: the sand in cell `c`, held in place by the rock until now, lies up
+    /// to `roof` (m), the underside of the rock, and may be taken out.
+    pub(crate) fn open_under(&mut self, c: usize, roof: f32) {
+        self.open[c] = true;
+        self.ceiling[c] = roof;
+        self.h[c] = self.h[c].min(roof);
+        self.h0[c] = self.h0[c].min(roof);
+    }
+
+    /// An animal carries up to `volume` (m^3 of bed) out of the cells in `goals`, each down to its height (m),
+    /// where most is missing the most, and strews it over `heap` (cell, weight). Returns the volume moved.
+    pub(crate) fn dig_to(
+        &mut self,
+        goals: &[(u32, f32)],
+        volume: f32,
+        heap: &[(usize, f32)],
+    ) -> f32 {
+        let a = self.dx * self.dx;
+        let floor = self.floor_y();
+        let left = self.left_to_dig(goals);
+        if left <= 0.0 || volume <= 0.0 {
+            return 0.0;
+        }
+        let share = (volume / left).min(1.0);
+        let (mut taken, mut fines) = (0.0, 0.0);
+        let mut from = Vec::with_capacity(goals.len());
+        for &(c, goal) in goals {
+            let c = c as usize;
+            let dh = share * (self.h[c] - goal.max(floor)).max(0.0);
+            fines += self.remove(c, dh, None) * a;
+            taken += dh * a;
+            from.push((c, dh));
+        }
+        let f = fines / taken.max(f32::MIN_POSITIVE);
+        let placed = self.deposit_weighted(heap, taken, f);
+        if placed < taken {
+            // The heap is full: the rest goes back to where it came from, as elsewhere there may be no room
+            self.deposit_weighted(&from, taken - placed, f);
+        }
+        self.counters.animals_m3 += placed as f64;
+        placed
+    }
+
+    /// Sand (m^3 of bed) that lies higher than the `goals` (cell, height in m).
+    pub(crate) fn left_to_dig(&self, goals: &[(u32, f32)]) -> f32 {
+        let floor = self.floor_y();
+        let over = |&(c, goal): &(u32, f32)| (self.h[c as usize] - goal.max(floor)).max(0.0);
+        goals.iter().map(over).sum::<f32>() * self.dx * self.dx
+    }
+
     /// A flat animal slides over the sand within `radius` of `center`: the top `depth` is mixed under it, and settles
     /// a little deeper in the hollows than on the humps. Returns the volume moved (m^3).
     pub fn rake(&mut self, center: [f32; 2], radius: f32, depth: f32) -> f32 {
-        let floor = self.floor_y();
+        let floor = self.deepest_y();
         let a = self.dx * self.dx;
         let under = self.cells_within(center[0], center[1], radius);
         let (mut vol, mut fines, mut level) = (0.0, 0.0, 0.0);
@@ -1217,7 +1291,7 @@ impl SandSurface {
     /// grains in place and spits the fines out; they resettle around `center + carry`.
     /// Returns the fines volume moved (m^3 of bed).
     pub fn sift(&mut self, center: [f32; 2], radius: f32, depth: f32, carry: [f32; 2]) -> f32 {
-        let floor = self.floor_y();
+        let floor = self.deepest_y();
         let a = self.dx * self.dx;
         let mut fines_vol = 0.0;
         for (c, _) in self.cells_within(center[0], center[1], radius) {
@@ -1300,7 +1374,7 @@ impl SandSurface {
             return [0.0; 2];
         }
         let a = self.dx * self.dx;
-        let floor = self.floor_y();
+        let floor = self.deepest_y();
         let want = volume / (cells.len() as f32 * a);
         let mut taken = [0.0; 2];
         for c in cells {
@@ -1469,6 +1543,7 @@ mod tests {
             bed_u: vec![[0.0; 2]; n],
             bed_z: vec![0.005; n],
             level: Vec::new(),
+            stopped_y: 0.0,
             wave_urms: vec![0.0; n],
             db_surface: vec![0.0; n],
             fresh: vec![0.0; n],
@@ -1610,6 +1685,35 @@ mod tests {
         let deep = fines[top.saturating_sub(12)];
         assert!(deep > INITIAL_FINES, "fines at ~2 cm depth {deep}");
         assert!(age[2] > age[top - 5], "deep slices are older");
+    }
+
+    #[test]
+    fn digging_animals_stop_at_the_screen() {
+        let bed = JaubertBedConfig::default();
+        let mut s = flat(40, 40);
+        s.mind_screen(&bed);
+        let screen = bed.screen_y().unwrap();
+        // Little sand is left over the screen, as in the burrow of a goby
+        s.h.fill(screen + 0.006);
+        for _ in 0..50 {
+            s.plough([0.03, 0.05], [0.07, 0.05], 0.012, 0.0025);
+            s.ingest([0.05, 0.05], 0.01, 1e-6);
+            s.sift([0.05, 0.05], 0.01, 0.003, [0.0, 0.0]);
+        }
+        let lowest = s.h.iter().copied().fold(f32::MAX, f32::min);
+        assert!(lowest < screen + 0.005, "nothing was dug: {lowest}");
+        assert!(
+            lowest > screen,
+            "dug to {lowest}, the screen is at {screen}"
+        );
+        assert!(s.room_below(0.05, 0.05) < 0.0025);
+        // Without it they go on
+        s.mind_screen(&JaubertBedConfig {
+            mid_screen_depth_m: None,
+            ..bed
+        });
+        s.excavate([0.05, 0.05], 0.01, 0.02, [0.03, 0.0]);
+        assert!(s.h.iter().any(|h| *h < screen));
     }
 
     #[test]

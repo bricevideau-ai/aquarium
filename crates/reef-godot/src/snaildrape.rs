@@ -82,9 +82,8 @@ fn to_glass(w: &ReefWorld, p: V3) -> f32 {
 }
 
 fn to_rough(w: &ReefWorld, p: V3) -> f32 {
-    let field = &w.baked.field;
-    let sand = p[1] - field.sand_height(p[0], p[2]);
-    field.eval_rock_sdf(p).min(sand)
+    let sand = p[1] - w.sand.height_at(p[0], p[2]);
+    w.baked.field.eval_rock_sdf(p).min(sand)
 }
 
 /// How far to draw a foot off the ground at `p`: `rough` (m) on rock and sand, whose drawn surface
@@ -94,6 +93,16 @@ pub fn lift(w: &ReefWorld, p: V3, rough: f32) -> f32 {
     const NEARER_M: [f32; 2] = [0.002, 0.006];
     let glass = ((to_rough(w, p) - to_glass(w, p) - NEARER_M[0]) / NEARER_M[1]).clamp(0.0, 1.0);
     rough + (OFF_GLASS_M.min(rough) - rough) * glass
+}
+
+/// Where `s` is, on the sand as it lies now: the simulation keeps its animals on the sand of the first day.
+pub fn whereabouts(w: &ReefWorld, s: &SnailAgent) -> V3 {
+    let sand = reef_kernels::PatchMaterial::SandTop as u8;
+    let [x, mut y, z] = s.pos;
+    if w.baked.patches.material[s.patch_idx] == sand {
+        y += w.sand.change_at(x, z);
+    }
+    [x, y, z]
 }
 
 /// Bring `p` onto the ground; returns it with the direction away from the ground there.
@@ -134,7 +143,7 @@ fn lay(w: &ReefWorld, s: &SnailAgent, step: f32) -> ([(V3, V3); LINKS], V3) {
     const SMOOTHED: usize = 2;
     /// How firmly the shell holds the body square to it: under its middle, and one link before and after.
     const GRIP: [f32; 2] = [0.9, 0.6];
-    let (mid, up) = settle(w, s.pos, s.normal);
+    let (mid, up) = settle(w, whereabouts(w, s), s.normal);
     let ahead = along(s.heading, up);
     let mut at = [(mid, up); LINKS];
     for (way, sign) in [(1isize, 1.0), (-1, -1.0)] {
@@ -236,6 +245,7 @@ impl Drapes {
         }
         for (row, s) in snails.iter().enumerate() {
             let scale = s.shell_scale;
+            let pos = whereabouts(w, s);
             let step = half * scale / MIDDLE as f32;
             let known = self.lies.get(&s.id).cloned();
             let due = known.as_ref().is_none_or(|l| l.age % EVERY == 0);
@@ -255,7 +265,7 @@ impl Drapes {
             if let Some((world, _)) = &fresh {
                 let mut seen = [([0.0; 3], [0.0; 3]); LINKS];
                 for (to, (p, n)) in seen.iter_mut().zip(world) {
-                    *to = (scale3(here(sub(*p, s.pos)), 1.0 / scale), here(*n));
+                    *to = (scale3(here(sub(*p, pos)), 1.0 / scale), here(*n));
                 }
                 links = Some(match links {
                     Some(mut old) => {
@@ -276,17 +286,19 @@ impl Drapes {
             let was = known.as_ref().map_or(goal, |l| l.out);
             let out = was;
             let out = out + (goal - out).clamp(-RISE, RISE);
-            let deep = BURIED_M * (1.0 - out);
+            // Not through a screen in the sand
+            let room = w.sand.room_below(pos[0], pos[2]) / scale;
+            let deep = (BURIED_M * (1.0 - out)).min(room);
             // The siphon stretches by as much as the shell is under the sand
             pixels[row * LINKS * NUMBERS + 3] = deep;
             // Legs keep step with the ground
             let walked = known.as_ref().map_or(0.0, |l| {
-                l.walked + length(sub(s.pos, l.pos)).min(JUMP_M) / scale
+                l.walked + length(sub(pos, l.pos)).min(JUMP_M) / scale
             });
             pixels[row * LINKS * NUMBERS + 7] = walked % WALK_WRAP_M;
             // A snail that sits still does not rasp
             let busy = known.as_ref().map_or(1.0, |l| {
-                let goal = f32::from(length(sub(s.pos, l.pos)) > STILL_M);
+                let goal = f32::from(length(sub(pos, l.pos)) > STILL_M);
                 l.busy + BUSY_EASE * (goal - l.busy)
             });
             pixels[row * LINKS * NUMBERS + 11] = busy;
@@ -299,7 +311,7 @@ impl Drapes {
             let (sin, cos) = (DIGGING_TILT * (4.0 * out * (1.0 - out)).min(1.0)).sin_cos();
             let nose = add(scale3(fwd, cos), scale3(normal, sin));
             let back = add(scale3(normal, cos), scale3(fwd, -sin));
-            let mut foot = add(s.pos, scale3(normal, (sink - deep) * scale));
+            let mut foot = add(pos, scale3(normal, (sink - deep) * scale));
             if species.on_sand() {
                 // Beside the glass, not through it
                 let tank = &w.baked.field.tank;
@@ -324,7 +336,7 @@ impl Drapes {
                 normal,
                 out,
                 age,
-                pos: s.pos,
+                pos,
                 walked,
                 busy,
             };

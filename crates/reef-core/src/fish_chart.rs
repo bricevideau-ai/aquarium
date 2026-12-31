@@ -10,6 +10,7 @@ use reef_procgen::BakedAquascape;
 use crate::fish_swim::rest;
 use crate::flow::FlowFieldCache;
 use crate::nearby::Nearby;
+use crate::sandbed::SandSurface;
 use crate::vec3::{add_scaled, dist, normalize, V3};
 
 /// Cells of the map of open water (m).
@@ -66,6 +67,17 @@ pub(crate) struct Chart {
     balls: Nearby,
     /// Soft crowns that a clownfish may live in, the best first.
     pub(crate) hosts: Vec<(V3, f32)>,
+    /// The sand as it lies now, where an animal digs; otherwise that of the new tank counts, from which it differs
+    /// by millimetres.
+    ground: Option<Ground>,
+}
+
+/// Heights of the sand (m) on a grid `nx` wide, of cells `dx` (m).
+#[derive(Clone, Debug, Default)]
+struct Ground {
+    h: Vec<f32>,
+    nx: usize,
+    dx: f32,
 }
 
 impl Chart {
@@ -86,6 +98,7 @@ impl Chart {
             room: Vec::new(),
             balls: Nearby::new(balls),
             hosts,
+            ground: None,
         };
         let room = (0..n[0] * n[1] * n[2])
             .into_par_iter()
@@ -93,6 +106,51 @@ impl Chart {
             .collect();
         chart.room = room;
         chart
+    }
+
+    /// Height of the sand at `(x, z)` (m).
+    pub(crate) fn sand_y(&self, baked: &BakedAquascape, x: f32, z: f32) -> f32 {
+        match &self.ground {
+            Some(g) => crate::sandbed::bilinear(&g.h, g.nx, g.h.len() / g.nx, g.dx, x, z),
+            None => baked.field.sand_height(x, z),
+        }
+    }
+
+    /// An animal digs: take the sand as it lies now, and map the water over it again where `moved` says so.
+    pub(crate) fn follow_ground(
+        &mut self,
+        baked: &BakedAquascape,
+        sand: &SandSurface,
+        moved: impl Fn(f32, f32) -> bool + Sync,
+    ) {
+        /// It has to have moved by this much (m).
+        const MOVED_M: f32 = 0.003;
+        /// The water up to this far over the sand is mapped again (m).
+        const OVER_M: f32 = 0.08;
+        if let Some(g) = &self.ground {
+            let same = |(a, b): (&f32, &f32)| (a - b).abs() < MOVED_M;
+            if g.h.iter().zip(&sand.h).all(same) {
+                return;
+            }
+        }
+        self.ground = Some(Ground {
+            h: sand.h.clone(),
+            nx: sand.nx,
+            dx: sand.dx,
+        });
+        let room: Vec<f32> = (0..self.room.len())
+            .into_par_iter()
+            .map(|c| {
+                let q = self.middle(c);
+                let near = moved(q[0], q[2]) && q[1] < self.sand_y(baked, q[0], q[2]) + OVER_M;
+                if near {
+                    self.room_at(baked, q)
+                } else {
+                    self.room[c]
+                }
+            })
+            .collect();
+        self.room = room;
     }
 
     pub(crate) fn middle(&self, c: usize) -> V3 {
@@ -119,7 +177,7 @@ impl Chart {
         let field = &baked.field;
         let tank = &field.tank;
         let walls = (q[0].min(tank.length_x - q[0])).min(q[2].min(tank.depth_z - q[2])) - PANE_M;
-        let sand = q[1] - field.sand_height(q[0], q[2]);
+        let sand = q[1] - self.sand_y(baked, q[0], q[2]);
         let surface = tank.water_surface_y - SURFACE_M - q[1];
         let open = field.eval_rock_sdf(q).min(sand).min(surface).min(walls);
         self.balls.room(q, open)
@@ -135,7 +193,7 @@ impl Chart {
         let field = &baked.field;
         let tank = &field.tank;
         let walls = (q[0].min(tank.length_x - q[0])).min(q[2].min(tank.depth_z - q[2]));
-        let sand = q[1] - field.sand_height(q[0], q[2]);
+        let sand = q[1] - self.sand_y(baked, q[0], q[2]);
         field.eval_rock_sdf(q).min(sand).min(walls)
     }
 
@@ -154,7 +212,7 @@ impl Chart {
                 // At the ground the field of its own, not a pane or a coral, is what is near
                 let bare = field
                     .eval_rock_sdf(p)
-                    .min(p[1] - field.sand_height(p[0], p[2]));
+                    .min(p[1] - self.sand_y(baked, p[0], p[2]));
                 let up = self.away(baked, p);
                 return (bare < 2.0 * rest::TOUCH_M && up[1] > rest::LEVEL).then_some((p, up));
             }

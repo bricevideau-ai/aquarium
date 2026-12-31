@@ -344,14 +344,29 @@ impl ReefController {
     /// Re-extract the fine visual rock for the current tank on a helper thread.
     pub(crate) fn start_visual_rock(&mut self) {
         self.visual_rock = None;
+        self.mesh_visual_rock();
+    }
+
+    /// Mesh it again if a goby has begun to dig below it since. The old one is drawn until that is ready.
+    pub(crate) fn follow_burrow(&mut self) {
+        let world = self.sim.view.as_ref();
+        let bared = world.and_then(|w| w.fishes.burrow()).map(|b| b.bared());
+        if bared != self.rock_bared && self.visual_rock_rx.is_none() && self.visual_rock.is_some() {
+            self.mesh_visual_rock();
+        }
+    }
+
+    fn mesh_visual_rock(&mut self) {
         self.visual_rock_rx = None;
         let Some(world) = self.sim.view.as_ref() else {
             return;
         };
         let baked = world.baked.clone();
+        let bared = world.fishes.burrow().map(|b| b.bared());
+        self.rock_bared = bared;
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(procvis::build_visual_rock(&baked));
+            let _ = tx.send(procvis::build_visual_rock(&baked, bared));
         });
         self.visual_rock_rx = Some(rx);
     }

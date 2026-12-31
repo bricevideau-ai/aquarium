@@ -50,7 +50,7 @@ pub fn sand_star_mesh() -> Gd<ArrayMesh> {
 /// Where `s` is, and whether it is out for food.
 fn place(w: &ReefWorld, s: &SnailAgent) -> (Place, bool) {
     let place = Place {
-        pos: s.pos,
+        pos: crate::snaildrape::whereabouts(w, s),
         normal: s.normal,
         heading: s.heading,
         length_m: s.length_m(),
@@ -187,11 +187,14 @@ impl Crawlers {
             };
             let new = || sand_star_rig::Rig::new(s.id);
             let rig = self.sand_stars.entry(s.id).or_insert_with(new);
-            let buried = s.buried;
+            let deeper_m = if coarse { sand_star_rig::COARSE_M } else { 0.0 };
+            // Not through a screen in the sand
+            let room = w.sand.room_below(x, z) / (sand_star_rig::DEEP * s.arm_m + deeper_m);
+            let buried = s.buried.min(room);
             let drive = sand_star_rig::Drive {
                 place,
                 buried,
-                deeper_m: if coarse { sand_star_rig::COARSE_M } else { 0.0 },
+                deeper_m,
             };
             let bones = rig.advance(&drive, &ground, dt);
             let new = Sinking {

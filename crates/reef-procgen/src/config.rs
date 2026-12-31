@@ -43,7 +43,8 @@ pub struct JaubertBedConfig {
     pub live_permeability_fraction: f32,
     /// Porosity of coarse aragonite bed (default 0.42).
     pub porosity: f32,
-    /// Optional mid-bed screen depth below sand surface (`None` until digging fish are added).
+    /// A coarse window screen this far below the surface of the sand (m). It keeps digging fishes and snails out of
+    /// the deep sand; water, waste and small burrowers pass. `None`: no screen.
     pub mid_screen_depth_m: Option<f32>,
 }
 
@@ -57,6 +58,15 @@ impl JaubertBedConfig {
     /// Whether there is water below the sand.
     pub fn has_plenum(&self) -> bool {
         self.plenum_height_m >= LEAST_PLENUM_M
+    }
+
+    /// Height of the screen in the sand (m), if there is one and enough sand over and under it.
+    pub fn screen_y(&self) -> Option<f32> {
+        /// Least sand over and under it (m).
+        const LEAST_M: f32 = 0.015;
+        let depth = self.mid_screen_depth_m?;
+        (depth > LEAST_M && self.sand_mean_depth_m - depth > LEAST_M)
+            .then_some(self.plenum_height_m + self.sand_mean_depth_m - depth)
     }
 
     /// Height of each of the `layers` that the sand is worked out in (m).
@@ -79,7 +89,7 @@ impl Default for JaubertBedConfig {
             grain_diameter_mm: 3.5,
             live_permeability_fraction: 0.05,
             porosity: 0.42,
-            mid_screen_depth_m: None,
+            mid_screen_depth_m: Some(0.045),
         }
     }
 }

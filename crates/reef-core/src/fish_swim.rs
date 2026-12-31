@@ -21,6 +21,7 @@ use reef_procgen::fish_rig::{place, Drive, Shape};
 use reef_procgen::visual_rock::{visual_rock_sdf, VisualRockOptions};
 use reef_procgen::BakedAquascape;
 
+use crate::burrow::Burrow;
 use crate::fish_chart::{all_ways, current, Chart};
 pub use crate::fish_home::Territory;
 use crate::fish_home::HOLE_ROOM_M;
@@ -51,6 +52,9 @@ pub(crate) enum Shelter {
     Host,
     /// Under the sand, or a crevice where the bed is too shallow.
     Sand,
+    /// A burrow that it digs under a rock ([`crate::burrow`]). Until that is deep enough, or where there is no place
+    /// for one, as `Sand`.
+    Burrow,
 }
 
 /// The ground that a species rests on.
@@ -330,7 +334,7 @@ impl Habit {
         belly_to_rock: false,
     };
     pub const WATCHMAN_GOBY: Self = Self {
-        shelter: Shelter::Sand,
+        shelter: Shelter::Burrow,
         range_m: 0.20,
         stay_s: (10.0, 40.0),
         picks: 0.0,
@@ -373,6 +377,22 @@ enum Act {
     InHole,
     /// To a cleaner shrimp, and holding still for it.
     Visit,
+    /// Into its burrow and out again with a mouthful of sand.
+    Dig,
+}
+
+/// A mouthful of sand, step by step.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Digs {
+    /// To the mouth of the burrow.
+    #[default]
+    There,
+    Down,
+    Bites,
+    Up,
+    /// Off to where it spits the sand out.
+    Off,
+    Spits,
 }
 
 /// What a fish is about in the viewer. Not saved.
@@ -407,6 +427,10 @@ pub struct Motion {
     rolled: bool,
     /// For how long it has got nowhere on its way (s).
     stuck_s: f32,
+    /// Digging: what it does now, for how long yet (s), and how many mouthfuls more.
+    dig: Digs,
+    dig_s: f32,
+    loads: u32,
     /// Where its last stroke brought it.
     came_to: V3,
     dice: Dice,
@@ -454,6 +478,12 @@ pub(crate) struct Swimmer<'a> {
     pub belly_m: f32,
     pub itch: f32,
     pub shape: Shape,
+    /// Its burrow, whether it can lie in it yet, and whether there is something to dig there.
+    pub burrow: Option<&'a Burrow>,
+    pub housed: bool,
+    pub works: bool,
+    /// Which side of the burrow is its own (m).
+    pub beside_m: f32,
     pub habit: &'static Habit,
     pub home: &'a Territory,
     pub pos: &'a mut V3,
@@ -676,6 +706,35 @@ mod pick {
     pub const STAY_S: (f32, f32) = (0.0, 0.6);
 }
 
+/// Digging. Lengths are in body lengths.
+mod dig {
+    /// How often it digs rather than going elsewhere, while there is something to dig, and mouthfuls in one go.
+    pub const KEEN: f32 = 0.7;
+    pub const LOADS: (f32, f32) = (3.0, 8.0);
+    /// Out from under the rock it is this far before its edge.
+    pub const OUT: f32 = 0.35;
+    /// From here on it goes in along the bottom.
+    pub const GOES_IN: f32 = 1.0;
+    /// The snout is this far ahead of the middle when it bites.
+    pub const SNOUT: f32 = 0.45;
+    pub const THERE: f32 = 0.08;
+    pub const NEAR: f32 = 0.25;
+    /// How long it takes to fill its mouth, and to spit the sand out (s), and how far its snout goes down (y).
+    pub const BITE_S: f32 = 0.9;
+    pub const SPIT_S: f32 = 0.6;
+    pub const NODS: f32 = 0.35;
+    /// It spits the sand out this far beyond the ramp and to the side, this high over the ground.
+    pub const OFF: (f32, f32) = (0.2, 0.7);
+    pub const ASIDE: f32 = 0.8;
+    pub const OVER: f32 = 0.12;
+    /// How it goes along the bottom: slope felt over this distance, turning (rad/s), facing ahead (cosine) at full
+    /// speed, and how soon it stops (1/s).
+    pub const FEELS: f32 = 0.3;
+    pub const TURN: f32 = 5.0;
+    pub const FACES: f32 = 0.9;
+    pub const STOPS: f32 = 6.0;
+}
+
 /// Into the hole, and lying there. Distances (m) are those of a firefish; they grow with fishes longer than
 /// `LENGTH_M`.
 mod go_in {
@@ -820,15 +879,16 @@ impl Motion {
             Act::InHole => self.lie(me, sea, dt),
             Act::Visit => self.visit(me, sea, dt),
             Act::Pick => self.pick(me, sea, dt),
+            Act::Dig => self.dig(me, sea, dt),
         }
         let tight = match self.act {
             Act::Hover | Act::Snap | Act::Pick | Act::Visit => self.keep_clear(me, sea, dt),
-            Act::Flee | Act::Retire | Act::InHole => false,
+            Act::Flee | Act::Retire | Act::InHole | Act::Dig => false,
         };
         let asleep = sea.light < me.habit.bedtime;
         let spread = match self.act {
             Act::Hover | Act::Visit => 1.0,
-            Act::Pick => pose::PICKING,
+            Act::Pick | Act::Dig => pose::PICKING,
             Act::Snap => pose::SNAPPING,
             Act::Retire => pose::RETIRING,
             Act::Flee => 0.0,
@@ -977,6 +1037,9 @@ impl Motion {
             self.way.clear();
             return;
         }
+        if self.come_out(me, sea, dt) {
+            return;
+        }
         self.stay_s -= dt;
         self.snap_s -= dt;
         self.clean_s -= dt * (hover::ITCH + me.itch);
@@ -995,6 +1058,13 @@ impl Motion {
             self.stay_s = self.dice.within(me.habit.stay_s);
             if me.habit.looks_in > 0.0 && self.dice.roll() < me.habit.looks_in {
                 self.act = Act::Retire;
+                return;
+            }
+            if me.works && self.dice.roll() < dig::KEEN {
+                self.act = Act::Dig;
+                self.dig = Digs::There;
+                self.loads = self.dice.within(dig::LOADS) as u32;
+                self.seat = None;
                 return;
             }
             if me.habit.picks > 0.0 && self.dice.roll() < me.habit.picks && self.find_pick(me, sea)
@@ -1329,12 +1399,185 @@ impl Motion {
         }
     }
 
+    /// Along the bottom of its burrow to `goal`, a distance along the way out (m), at `lengths` body lengths per
+    /// second. Returns how far it is (m).
+    fn glide(&mut self, me: &mut Swimmer, sea: &Sea, goal: f32, lengths: f32, dt: f32) -> f32 {
+        let burrow = me.burrow.expect("a burrow");
+        let l = me.length_m;
+        let ground = |x: f32, z: f32| sea.chart.sand_y(sea.baked, x, z);
+        let [s, aside] = burrow.along(*me.pos);
+        let left = goal - s;
+        // Head first; it turns round before it goes
+        let slope = (ground(
+            me.pos[0] + dig::FEELS * l * burrow.out[0],
+            me.pos[2] + dig::FEELS * l * burrow.out[1],
+        ) - ground(
+            me.pos[0] - dig::FEELS * l * burrow.out[0],
+            me.pos[2] - dig::FEELS * l * burrow.out[1],
+        )) / (2.0 * dig::FEELS * l);
+        let way = left.signum();
+        let heads = normalize([way * burrow.out[0], way * slope, way * burrow.out[1]]);
+        let quick = if lengths > HURRY {
+            swim::TURN
+        } else {
+            dig::TURN
+        };
+        turn_level(me.nose, heads, quick * dt);
+        let faces = (dot(*me.nose, heads) / dig::FACES).clamp(0.0, 1.0).powi(2);
+        let step = (lengths * l * faces * dt).min(left.abs() * closing(dig::STOPS, dt));
+        let own = aside + (me.beside_m - aside) * closing(dig::STOPS, dt);
+        let to = burrow.at(s + way * step, own, me.belly_m, ground);
+        let most = (lengths.max(1.0) * l * dt).max(step);
+        let was = *me.pos;
+        *me.pos = [to[0], was[1] + (to[1] - was[1]).clamp(-most, most), to[2]];
+        self.vel = std::array::from_fn(|k| (me.pos[k] - was[k]) / dt.max(swim::LEAST_S));
+        left.abs()
+    }
+
+    /// Whether it is in its burrow, no more than `out` (body lengths) before the edge of the rock.
+    fn below(me: &Swimmer, sea: &Sea, out: f32) -> bool {
+        me.burrow.is_some_and(|b| {
+            let [s, aside] = b.along(*me.pos);
+            s < b.door_m + out * me.length_m
+                && s > -me.length_m
+                && aside.abs() < me.length_m
+                && me.pos[1] < sea.baked.field.sand_height(me.pos[0], me.pos[2])
+        })
+    }
+
+    /// Out of its burrow first, if it is in there. Returns whether it still is.
+    fn come_out(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) -> bool {
+        if !Self::below(me, sea, dig::OUT) {
+            return false;
+        }
+        let out = me.burrow.expect("a burrow").door_m + 2.0 * dig::OUT * me.length_m;
+        self.glide(me, sea, out, me.habit.cruise, dt);
+        true
+    }
+
+    /// Mouthful after mouthful out of its burrow.
+    fn dig(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) {
+        let l = me.length_m;
+        let Some(burrow) = me.burrow else {
+            self.act = Act::Hover;
+            return;
+        };
+        if sea.light < me.habit.bedtime {
+            self.act = Act::Retire;
+            self.way.clear();
+            return;
+        }
+        let ground = |x: f32, z: f32| sea.chart.sand_y(sea.baked, x, z);
+        let mouth = burrow.door_m + 2.0 * dig::OUT * l;
+        self.dig_s -= dt;
+        match self.dig {
+            Digs::There => {
+                if Self::below(me, sea, dig::OUT) {
+                    self.dig = Digs::Down;
+                    return;
+                }
+                let to = burrow.at(mouth, 0.0, me.belly_m, ground);
+                if self.go_to(me, sea, to, dt) {
+                    self.dig = Digs::Down;
+                }
+            }
+            Digs::Down => {
+                // Its snout at the end of what is open
+                let face = burrow
+                    .open_to(ground)
+                    .max(burrow.lies_at(l) - clear::AHEAD * l);
+                if self.glide(me, sea, face + dig::SNOUT * l, me.habit.cruise, dt) < dig::THERE * l
+                {
+                    self.dig = Digs::Bites;
+                    self.dig_s = dig::BITE_S;
+                }
+            }
+            Digs::Bites => {
+                self.gape = self.gape.max(pose::AJAR);
+                let level = normalize([me.nose[0], 0.0, me.nose[2]]);
+                let want = normalize(add_scaled(level, [0.0, 1.0, 0.0], -dig::NODS));
+                turn(me.nose, want, dig::TURN * dt);
+                if self.dig_s <= 0.0 {
+                    self.gape = 1.0;
+                    self.dig = Digs::Up;
+                }
+            }
+            Digs::Up => {
+                if self.glide(me, sea, mouth, me.habit.cruise, dt) < dig::THERE * l {
+                    self.dig = Digs::Off;
+                    // Beyond the ramp, to one side or the other
+                    let far = burrow.lip_m + self.dice.within(dig::OFF) * l;
+                    let aside = self.dice.between(-dig::ASIDE, dig::ASIDE) * l;
+                    self.place = burrow.at(far, aside, me.belly_m + dig::OVER * l, ground);
+                    if sea.chart.solid_at(sea.baked, self.place) < dig::OVER * l {
+                        self.place =
+                            burrow.at(burrow.lip_m, 0.0, me.belly_m + dig::OVER * l, ground);
+                    }
+                }
+            }
+            Digs::Off => {
+                let to = self.place;
+                if self.go_to(me, sea, to, dt) {
+                    self.dig = Digs::Spits;
+                    self.dig_s = dig::SPIT_S;
+                    self.gape = 1.0;
+                }
+            }
+            Digs::Spits => {
+                self.gape = self.gape.max(pose::AJAR);
+                if self.dig_s <= 0.0 {
+                    self.dig = Digs::There;
+                    self.loads = self.loads.saturating_sub(1);
+                    if self.loads == 0 || !me.works {
+                        self.act = Act::Hover;
+                        self.way.clear();
+                        self.place = *me.pos;
+                        self.stay_s = 0.0;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Swim to `to` through open water. Returns whether it is there.
+    fn go_to(&mut self, me: &mut Swimmer, sea: &Sea, to: V3, dt: f32) -> bool {
+        if self.way.is_empty() {
+            let wide = me.habit.room_m(me.length_m);
+            let way = sea.chart.way(sea.baked, *me.pos, to, wide);
+            self.way = way.unwrap_or_else(|| vec![to]);
+        }
+        let next = *self.way.last().expect("not empty");
+        let left = self.swim_to(me, sea, next, me.habit.cruise, dt);
+        if self.way.is_empty() {
+            // It got stuck, and tries again
+            return dist(to, *me.pos) < dig::NEAR * me.length_m;
+        }
+        if left < dig::NEAR * me.length_m {
+            self.way.pop();
+            return self.way.is_empty();
+        }
+        false
+    }
+
     fn go_in(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) {
         let fleeing = self.act == Act::Flee;
+        if me.housed && Self::below(me, sea, dig::GOES_IN) {
+            let pace = if fleeing {
+                DART * go_in::SLOWER
+            } else {
+                me.habit.cruise
+            };
+            let goal = me.burrow.expect("a burrow").lies_at(me.length_m);
+            if self.glide(me, sea, goal, pace, dt) < go_in::IN_M {
+                self.act = Act::InHole;
+                self.hide_s = self.dice.within(go_in::HIDE_S);
+            }
+            return;
+        }
         let from = *me.pos;
         let home = me.home;
         // Into the crown of a coral and the sand from above, into a hole straight on
-        let buried = home.is_buried(sea.baked);
+        let buried = !me.housed && home.is_buried(sea.baked, sea.chart);
         let up = match me.habit.shelter {
             _ if buried => [0.0, 1.0, 0.0],
             Shelter::Host => normalize(std::array::from_fn(|k| home.mouth[k] - home.hole[k])),
@@ -1463,6 +1706,12 @@ impl Motion {
             return;
         }
         self.hide_s -= dt;
+        if me.housed && self.hide_s <= 0.0 {
+            self.act = Act::Hover;
+            self.way.clear();
+            self.stay_s = 0.0;
+            return;
+        }
         if self.hide_s <= 0.0 && dot(*me.nose, me.home.out) > go_in::LOOKS_OUT {
             self.act = Act::Hover;
             self.place = me.home.places[self.dice.pick(me.home.places.len())];

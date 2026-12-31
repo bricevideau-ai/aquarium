@@ -685,6 +685,7 @@ impl ReefWorld {
             all.extend(self.settled.obstacles());
             (all, self.clownfish_hosts())
         });
+        fishes.follow_sand(&self.baked, &self.sand);
         self.fishes = fishes;
     }
 
@@ -875,12 +876,14 @@ impl ReefWorld {
             self.prepare_fishes();
             let urchins = self.urchins.urchins.iter();
             let threats: Vec<_> = urchins.map(|u| (u.pos, 0.5 * u.diameter_m)).collect();
+            let works = (self.fishes.burrow()).is_some_and(|b| b.needs_work(&self.sand));
             self.fishes.advance_visual(
                 &self.baked,
                 &self.flow,
                 light_mult,
                 self.ecology.suspended_detritus_g,
                 &threats,
+                works,
                 &self.shrimps.stations(),
                 &self.shrimps.water(&self.baked),
                 dt_real_s,
@@ -1200,6 +1203,8 @@ impl ReefWorld {
         // 2c'. Live sand surface: sand snails plough furrows along their path, then bed load,
         //      bioturbation creep, avalanches and the wall layers advance
         self.plough_snail_trails(&snails_before);
+        self.fishes
+            .dig(&self.baked, &mut self.sand, light_now, dt_s);
         self.sand.step(
             dt_s,
             &self.ecology.infauna_density,
