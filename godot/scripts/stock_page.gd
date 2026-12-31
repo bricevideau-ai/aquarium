@@ -1,8 +1,8 @@
-class_name AnimalPage
+class_name StockPage
 extends VBoxContainer
-## The panel that puts animals in and takes them out: they find their own place.
+## A panel that puts animals or seaweeds in and takes them out: they find their own place.
 
-const GROUPS: Array[String] = ["fish", "shrimp", "settled", "urchin", "cucumber", "sand star", "snail"]
+const ANIMALS: Array[String] = ["fish", "shrimp", "settled", "urchin", "cucumber", "sand star", "snail"]
 ## Where each lives, by its name on the command line.
 const NOTES: Dictionary = {
 	"--firefish": "Hovers over its hole at the foot of the rock",
@@ -43,6 +43,13 @@ const NOTES: Dictionary = {
 	"--turbo": "Large, eats much hair algae",
 	"--emerald-crabs": "Out on the rock at night, eats algae and leftovers",
 	"--brittle-stars": "Out at night, sweeps up waste",
+	"--halimeda": "On the rock, takes up calcium and alkalinity",
+	"--caulerpa-racemosa": "Creeps over rock and sand",
+	"--caulerpa-prolifera": "Creeps over sand and low rock",
+	"--chaetomorpha": "A loose ball on sand or level rock, takes up nitrate",
+	"--gracilaria": "A bush on the rock, food for tangs and urchins",
+	"--sea-lettuce": "Fast where nitrate and phosphate are high",
+	"--bubble-algae": "Spreads by spores, eaten by emerald crabs",
 	"--serpent-stars": "Under the rock, out at night for leftovers",
 }
 
@@ -51,9 +58,9 @@ var _numbers: Dictionary = {}
 var _less: Dictionary = {}
 var _more: Dictionary = {}
 
-func _init(stock: TankStock) -> void:
+func _init(stock: TankStock, groups: Array[String]) -> void:
 	_stock = stock
-	for group in GROUPS:
+	for group in groups:
 		for k in stock.list.size():
 			if stock.list[k]["group"] == group:
 				_add_row(k)

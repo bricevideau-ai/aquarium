@@ -109,7 +109,7 @@ fn ecology(w: &WorldTelemetry) {
     );
 }
 
-/// Sargassum and the urchins that eat it.
+/// The seaweeds and the urchins that eat them.
 fn plants(w: &WorldTelemetry) {
     if w.macroalga.branches > 0 {
         println!(
@@ -123,10 +123,23 @@ fn plants(w: &WorldTelemetry) {
             w.macroalga.p_pct,
         );
     }
+    for (q, species) in w.seaweeds.iter().zip(reef_core::SeaweedSpecies::ALL) {
+        if q.tufts + q.spawned as usize > 0 {
+            let lime = match q.lime_g {
+                g if g > 0.0 => format!(" and {g:.1} g lime"),
+                _ => String::new(),
+            };
+            println!(
+                "  {}: {} plants, {} tufts | {:.1} cm | {:.2} g dry{lime} | {:+.1} %/day | N={:.2}% P={:.3}% of dry mass | {} spawned",
+                species.traits().name, q.plants, q.tufts, q.height_cm, q.dry_g,
+                q.growth_pct_day, q.n_pct, q.p_pct, q.spawned,
+            );
+        }
+    }
     for (u, species) in w.urchins.iter().zip(reef_core::UrchinSpecies::ALL) {
         if u.alive > 0 {
             println!(
-                "  {}s: {} | largest {:.1} mm | condition {:.2} | {:.2} g Sargassum eaten by all",
+                "  {}s: {} | largest {:.1} mm | condition {:.2} | {:.2} g seaweed eaten by all",
                 species.traits().name,
                 u.alive,
                 u.diameter_mm,

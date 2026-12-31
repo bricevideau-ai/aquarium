@@ -84,6 +84,9 @@ fn tank_config(args: &RunArgs) -> TankConfig {
     if args.no_sand_screen {
         cfg.bed.mid_screen_depth_m = None;
     }
+    if args.no_sargassum {
+        cfg.macroalga.sargassum = false;
+    }
     if args.fresh {
         cfg.start_fresh();
     }

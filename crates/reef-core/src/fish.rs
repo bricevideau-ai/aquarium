@@ -49,6 +49,7 @@ use crate::macroalga::MacroalgaState;
 use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_FISH};
 use crate::random::{roll, unit_24};
 use crate::sandbed::SandSurface;
+use crate::seaweed::Grazer;
 use crate::shrimp::ShrimpState;
 use crate::shrimp_swim::Water;
 use crate::vec3::dist;
@@ -1289,9 +1290,14 @@ impl FishState {
         // Tough fronds only when it is still hungry, a bite here and there
         let tank_mid = [0.5 * tank.baked.field.tank.length_x, 0.0, 0.0];
         let bite = SEAWEED_SHARE * room.max(0.0) * (1.0 - (-SEAWEED_PER_DAY * sight * days).exp());
-        let got = tank
-            .macroalga
-            .browse(tank_mid, ANYWHERE_M, bite, tank.baked, tank.light);
+        let got = tank.macroalga.browse(
+            tank_mid,
+            ANYWHERE_M,
+            bite,
+            Grazer::Fish,
+            tank.baked,
+            tank.light,
+        );
         self.swallow(f, got, got.c as f32 / mol.mol_c_per_g, digest);
     }
 

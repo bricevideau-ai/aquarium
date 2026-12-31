@@ -30,6 +30,7 @@ mod procvis;
 mod pumps;
 mod rockdraft;
 mod sandvis;
+mod seaweedvis;
 mod section;
 mod settledvis;
 mod shrimpvis;

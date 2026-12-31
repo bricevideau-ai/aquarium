@@ -170,6 +170,13 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         out.number(&format!("{name}_cm"), 2, q.size_cm);
         out.number(&format!("{name}_condition"), 3, q.condition);
     }
+    for (q, species) in w.seaweeds.iter().zip(reef_core::SeaweedSpecies::ALL) {
+        let key = species.traits().key;
+        out.count(&format!("{key}_tufts"), q.tufts);
+        out.number(&format!("{key}_dry_g"), 3, q.dry_g);
+        out.number(&format!("{key}_n_pct"), 2, q.n_pct);
+        out.number(&format!("{key}_p_pct"), 3, q.p_pct);
+    }
     for (q, name) in w
         .shrimps
         .iter()

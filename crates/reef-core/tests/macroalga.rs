@@ -2,6 +2,7 @@
 //! the dark, and saves from before it existed.
 
 use reef_core::matter::Cnp;
+use reef_core::seaweed::Grazer;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes, FORMAT_VERSION};
 use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_NO3, SP_PO4, SP_TA, SP_TAN};
@@ -38,14 +39,21 @@ fn grow(w: &mut ReefWorld, days: usize, missing: f32) -> Cnp {
             &w.config.light,
             &w.bulk_chem,
             &w.thermal.temp_c,
+            &|_| 1.0,
             (h % 24) as f32,
             3600.0,
             &mut flux,
         );
-        let short: Vec<f32> = flux.iter().map(|f| (-f).max(0.0) * missing).collect();
-        let missed = w
-            .macroalga
-            .settle(&short, nb, &ground, &w.baked, &w.light, 3600.0);
+        let mut short: Vec<f32> = flux.iter().map(|f| (-f).max(0.0) * missing).collect();
+        let missed = w.macroalga.settle(
+            &mut short,
+            nb,
+            &w.config.pumps,
+            &ground,
+            &w.baked,
+            &w.light,
+            3600.0,
+        );
         let sum = |sp: usize| {
             flux[sp * nb..(sp + 1) * nb]
                 .iter()
@@ -183,7 +191,9 @@ fn grazed_plants_resprout_and_fertile_ones_reproduce() {
     assert!((m.total().n - first.n - taken.n).abs() < 1e-4 * m.total().n);
 
     let (before, tall) = (w.macroalga.total(), w.macroalga.telemetry());
-    let eaten = w.macroalga.browse(anchor, 1.0, 1e3, &w.baked, &w.light);
+    let eaten = w
+        .macroalga
+        .browse(anchor, 1.0, 1e3, Grazer::Fish, &w.baked, &w.light);
     assert!((before.n - w.macroalga.total().n - eaten.n).abs() < 1e-9);
     assert!((before.c - w.macroalga.total().c - eaten.c).abs() < 1e-7);
     let bare = w.macroalga.telemetry();
@@ -208,6 +218,7 @@ fn a_seedling_eaten_whole_is_gone_with_nothing_lost() {
         &w.config.light,
         &w.bulk_chem,
         &w.thermal.temp_c,
+        &|_| 1.0,
         12.0,
         3600.0,
         &mut flux,
@@ -215,10 +226,19 @@ fn a_seedling_eaten_whole_is_gone_with_nothing_lost() {
     // Its hold on the rock is still soft
     w.macroalga.plants[0].holdfast_g = 0.0;
     let anchor = w.macroalga.plants[0].anchor;
-    let eaten = w.macroalga.browse(anchor, 1.0, 1e3, &w.baked, &w.light);
+    let eaten = w
+        .macroalga
+        .browse(anchor, 1.0, 1e3, Grazer::Fish, &w.baked, &w.light);
     let ground = vec![1.0; w.baked.patches.len()];
-    w.macroalga
-        .settle(&[], nb, &ground, &w.baked, &w.light, 3600.0);
+    w.macroalga.settle(
+        &mut [],
+        nb,
+        &w.config.pumps,
+        &ground,
+        &w.baked,
+        &w.light,
+        3600.0,
+    );
     assert!(w.macroalga.plants.is_empty() && w.macroalga.died == 1);
     let taken: f64 = [SP_TAN, SP_NO3]
         .iter()
@@ -241,7 +261,9 @@ fn a_small_grazer_cannot_drain_a_tall_plant() {
     let anchor = w.macroalga.plants[0].anchor;
     let mut eaten = 0.0;
     for _ in 0..500 {
-        let got = w.macroalga.browse(anchor, 0.04, 0.1, &w.baked, &w.light);
+        let got = w
+            .macroalga
+            .browse(anchor, 0.04, 0.1, Grazer::Fish, &w.baked, &w.light);
         eaten += got.n;
     }
     let after = w.macroalga.telemetry().dry_g;
