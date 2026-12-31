@@ -65,8 +65,6 @@ const MAX_STEPS_PER_JOB: int = 24
 const REDRAW_S: float = 900.0
 # How fast the lamps follow the clock of the tank (1/s)
 const LAMPS_FOLLOW: float = 8.0
-# Grains drawn on top of the sand
-const PEBBLES: int = 9000
 # An arrow of the flow for every so many cells
 const ARROW_STRIDE: int = 4
 # Specks in the water: without and with the live water, and how long one of the latter drifts (s)
@@ -724,7 +722,7 @@ func _on_tank_ready() -> void:
 	_ui.summary.text = controller.get_summary()
 	_ui.telemetry.text = controller.get_telemetry()
 	controller.forget_loose_sand()
-	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(PEBBLES, _ui.bed_opt.selected != 0)
+	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(_ui.bed_opt.selected != 0)
 	if _stock.asked("mat"):
 		controller.set_zoanthus_mixed(_ui.mixed_toggle.button_pressed)
 		controller.set_leather_cm(_ui.leather_spin.value)
@@ -980,7 +978,7 @@ func _refresh_meshes() -> void:
 	sand_pebbles_multimesh.visible = not surf_is_overlay and not (_rock_tool.drawn() and _rock_tool.from_empty)
 	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films); the
 	# grains against the glass are left out when the cutaway shows data
-	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(PEBBLES, bed_is_overlay)
+	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(bed_is_overlay)
 	_snails.place(_ui.nori_spin.value)
 	_stock.count_again()
 

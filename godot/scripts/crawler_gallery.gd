@@ -109,7 +109,7 @@ func _pose(t: float, dt: float) -> void:
 
 ## A star on grains lies on top of them
 func _lift() -> Vector3:
-	return Vector3(0, 0.002, 0) if _dig_s > 0.0 else Vector3.ZERO
+	return Vector3(0, 0.003, 0) if _dig_s > 0.0 else Vector3.ZERO
 
 ## How deep the sand star is at the time `t`
 func _deep(t: float) -> float:

@@ -5,7 +5,8 @@
 #include "res://shaders/fish_common.gdshaderinc"
 
 // 1 yellow tang, 2 purple tang, 3 clownfish, 4 anthias, 5 cardinalfish, 6 six-line wrasse, 7 blue tang, 8 foxface,
-// 9 flame angelfish, 10 royal gramma, 11 chromis, 12 yellow wrasse, 13 blenny, 14 watchman goby, 15 mandarin
+// 9 flame angelfish, 10 royal gramma, 11 chromis, 12 yellow wrasse, 13 blenny, 14 watchman goby, 15 mandarin,
+// 16 pink-spotted goby
 // (reef_procgen::fish_rig::Shape)
 uniform int species = 1;
 // 1 for the largest of a group
@@ -27,6 +28,7 @@ uniform float night = 0.0;
 #include "res://shaders/blenny_colours.gdshaderinc"
 #include "res://shaders/goby_colours.gdshaderinc"
 #include "res://shaders/mandarin_colours.gdshaderinc"
+#include "res://shaders/pink_goby_colours.gdshaderinc"
 
 vec3 skin(float s, float y) {
 	switch (species) {
@@ -44,6 +46,7 @@ vec3 skin(float s, float y) {
 		case 13: return blenny_skin(s, y);
 		case 14: return goby_skin(s, y);
 		case 15: return mandarin_skin(s, y);
+		case 16: return pink_goby_skin(s, y);
 	}
 	return wrasse_skin(s, y);
 }
@@ -63,6 +66,7 @@ vec3 eye(vec2 at) {
 		case 13: return blenny_eye(at);
 		case 14: return goby_eye(at);
 		case 15: return mandarin_eye(at);
+		case 16: return pink_goby_eye(at);
 	}
 	return tang_eye(at);
 }
@@ -83,6 +87,7 @@ vec4 fin_colour(int part, float u, float h, float s, float y, float ray) {
 		case 13: return blenny_fin(part, u, h, s, y, ray);
 		case 14: return goby_fin(part, u, h, s, y, ray);
 		case 15: return mandarin_fin(part, u, h, s, y, ray);
+		case 16: return pink_goby_fin(part, u, h, s, y, ray);
 	}
 	return tang_fin(part, u, h, s, ray);
 }
@@ -101,7 +106,7 @@ vec4 ray_counts() {
 		case 11: return vec4(22.0, 12.0, 17.0, 18.0);
 		case 12: return vec4(21.0, 14.0, 13.0, 14.0);
 		case 13: return vec4(31.0, 22.0, 13.0, 14.0);
-		case 14: return vec4(11.0, 10.0, 17.0, 17.0);
+		case 14: case 16: return vec4(11.0, 10.0, 17.0, 17.0);
 		case 15: return vec4(8.0, 8.0, 10.0, 28.0);
 	}
 	return vec4(29.0, 23.0, 16.0, 15.0);
@@ -124,6 +129,7 @@ vec3 gill_cover() {
 		case 13: return vec3(0.215, -0.08, 0.08);
 		case 14: return vec3(0.220, -0.08, 0.05);
 		case 15: return vec3(0.200, -0.05, 0.05);
+		case 16: return vec3(0.240, -0.08, 0.05);
 	}
 	return vec3(0.225, -0.11, 0.14);
 }

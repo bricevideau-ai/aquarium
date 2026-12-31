@@ -19,6 +19,8 @@ pub mod region {
     pub const TENTACLE: f32 = 0.4;
     pub const SIPHON: f32 = 0.5;
     pub const EYE: f32 = 0.6;
+    /// The pale end of an eye stalk.
+    pub const BULB: f32 = 0.72;
     pub const OPERCULUM: f32 = 0.8;
 }
 
@@ -66,49 +68,68 @@ impl BodyParams {
     }
 }
 
+/// The round whorl of a turban hangs lower over the foot than the edge of a cone (share of its height), by eye.
+const LOW: f32 = 0.6;
+
 /// How a coiled shell is carried.
 #[derive(Clone, Copy, Debug)]
 pub struct Posture {
-    /// Lean of the apex from upright towards the tail (radians).
+    /// Lean of the apex from upright towards the tail and to the right of the animal (radians).
     pub lean: f32,
+    pub lean_right: f32,
     /// Direction the mouth of the shell is turned to, as far as its axis allows.
     pub mouth_facing: [f32; 3],
     /// Height of its lowest point above the ground, and the middle of its mouth from the middle of
     /// the foot (m).
     pub clearance: f32,
     pub forward: f32,
+    /// The shell covers the animal like a hat, head and all: `forward` is then the middle of the shell.
+    pub hat: bool,
 }
 
-/// *Trochus*: a dark, thick foot hidden under the shell but for its edge, a fringe with a few
-/// tentacles, a broad head with a short snout, long tentacles and eyes on stalks.
+impl Posture {
+    /// The same for an animal `k` times as large.
+    fn grown(self, k: f32) -> Self {
+        Self {
+            clearance: k * self.clearance,
+            forward: k * self.forward,
+            ..self
+        }
+    }
+}
+
+/// *Trochus*: a dark, thick foot hidden under the shell, a fringe with a few tentacles, and a broad head right under
+/// the lip, of which only the long tentacles, the stalked eyes and the end of the snout show.
 fn trochus_animal() -> (Anatomy, Posture) {
     let body = Anatomy {
-        foot: [0.0235, 0.0145, 0.0042],
+        foot: [0.0165, 0.0105, 0.0032],
         foot_widest: 0.34,
         tail: 1.15,
         foot_horns: 0.0,
         tail_cirri: 0.0,
-        head: [0.0, 0.0049, 0.0118],
-        head_radius: 0.0021,
-        snout: [0.0042, 0.0020, 0.0020],
-        mouth_disc: 0.0026,
-        tentacle_length: 0.0105,
-        tentacle_radius: 0.00044,
-        eye_stalk: 0.0016,
+        head: [0.0, 0.0020, 0.0082],
+        head_radius: 0.0016,
+        snout: [0.0020, 0.0014, 0.0014],
+        mouth_disc: 0.0017,
+        tentacle_length: 0.0110,
+        tentacle_radius: 0.00032,
+        eye_stalk: 0.0024,
         stalked_eyes: true,
         epipodial: 4,
         siphon: [0.0, 0.0],
-        operculum_radius: 0.0042,
-        skin: [0.030, 0.027, 0.024],
-        skin_side: [0.13, 0.125, 0.085],
+        operculum_radius: 0.0036,
+        skin: [0.014, 0.014, 0.016],
+        skin_side: [0.040, 0.042, 0.048],
         sole: [0.66, 0.56, 0.43],
         operculum: [0.20, 0.11, 0.04],
     };
     let posture = Posture {
-        lean: 0.24,
-        mouth_facing: [0.3, -1.0, 0.5],
-        clearance: 0.0024,
-        forward: 0.0015,
+        lean: 0.12,
+        lean_right: 0.12,
+        mouth_facing: [-1.0, -1.0, 0.0],
+        clearance: 0.0017,
+        forward: 0.0005,
+        hat: true,
     };
     (body, posture)
 }
@@ -122,7 +143,7 @@ fn cerith_animal() -> (Anatomy, Posture) {
         tail: 1.0,
         foot_horns: 0.0004,
         tail_cirri: 0.0,
-        head: [0.0, 0.0030, 0.0062],
+        head: [0.0, 0.0022, 0.0056],
         head_radius: 0.00135,
         snout: [0.0046, 0.00115, 0.00105],
         mouth_disc: 0.0012,
@@ -140,9 +161,11 @@ fn cerith_animal() -> (Anatomy, Posture) {
     };
     let posture = Posture {
         lean: 1.36,
-        mouth_facing: [0.15, -1.0, 0.2],
-        clearance: 0.0012,
-        forward: 0.0008,
+        lean_right: 0.0,
+        mouth_facing: [-0.15, -1.0, 0.2],
+        clearance: 0.0007,
+        forward: 0.0040,
+        hat: false,
     };
     (body, posture)
 }
@@ -151,21 +174,21 @@ fn cerith_animal() -> (Anatomy, Posture) {
 /// with dark specks.
 fn columbella_animal() -> (Anatomy, Posture) {
     let body = Anatomy {
-        foot: [0.0135, 0.0046, 0.0019],
+        foot: [0.0118, 0.0038, 0.0014],
         foot_widest: 0.20,
         tail: 1.3,
         foot_horns: 0.0004,
         tail_cirri: 0.0,
-        head: [0.0, 0.0024, 0.0068],
-        head_radius: 0.00085,
-        snout: [0.0011, 0.00070, 0.00055],
+        head: [0.0, 0.0013, 0.0052],
+        head_radius: 0.00070,
+        snout: [0.0008, 0.00055, 0.00045],
         mouth_disc: 0.0,
-        tentacle_length: 0.0042,
+        tentacle_length: 0.0030,
         tentacle_radius: 0.00020,
-        eye_stalk: 0.0011,
+        eye_stalk: 0.0009,
         stalked_eyes: false,
         epipodial: 0,
-        siphon: [0.0055, 0.00038],
+        siphon: [0.0045, 0.00036],
         operculum_radius: 0.0010,
         skin: [0.40, 0.34, 0.12],
         skin_side: [0.50, 0.24, 0.16],
@@ -174,9 +197,11 @@ fn columbella_animal() -> (Anatomy, Posture) {
     };
     let posture = Posture {
         lean: 1.46,
-        mouth_facing: [0.10, -1.0, 0.1],
-        clearance: 0.0010,
-        forward: 0.0004,
+        lean_right: 0.0,
+        mouth_facing: [0.55, -1.0, 0.1],
+        clearance: 0.0003,
+        forward: 0.0024,
+        hat: false,
     };
     (body, posture)
 }
@@ -184,55 +209,43 @@ fn columbella_animal() -> (Anatomy, Posture) {
 /// *Collonista*: a pale short foot under a shell as wide as it is long, thin tentacles, and a chalky
 /// white lid.
 fn collonista_animal() -> (Anatomy, Posture) {
+    /// Against *Trochus*, by the size of the shell.
+    const SIZE: f32 = 0.24;
+    let (top, carried) = trochus_animal();
     let body = Anatomy {
-        foot: [0.0042, 0.0025, 0.0007],
-        foot_widest: 0.32,
-        tail: 1.1,
-        foot_horns: 0.0,
-        tail_cirri: 0.0,
-        head: [0.0, 0.0010, 0.0023],
-        head_radius: 0.00042,
-        snout: [0.0008, 0.00040, 0.00040],
-        mouth_disc: 0.0005,
-        tentacle_length: 0.0020,
-        tentacle_radius: 0.00009,
-        eye_stalk: 0.0003,
-        stalked_eyes: true,
         epipodial: 3,
-        siphon: [0.0, 0.0],
-        operculum_radius: 0.0008,
         skin: [0.36, 0.33, 0.24],
         skin_side: [0.46, 0.42, 0.32],
         sole: [0.60, 0.55, 0.45],
         operculum: [0.80, 0.78, 0.72],
+        ..top.grown(SIZE)
     };
     let posture = Posture {
-        lean: 0.75,
-        mouth_facing: [0.3, -1.0, 0.4],
-        clearance: 0.0003,
-        forward: 0.0004,
+        lean: 0.30,
+        lean_right: 0.70,
+        clearance: LOW * SIZE * carried.clearance,
+        ..carried.grown(SIZE)
     };
     (body, posture)
 }
 
 /// *Lithopoma*: built like *Trochus*, with a shorter, paler foot and a thick lid of lime.
 fn astraea_animal() -> (Anatomy, Posture) {
-    /// Against *Trochus*.
-    const SMALLER: f32 = 0.88;
+    /// Against *Trochus*, by the size of the shell.
+    const SIZE: f32 = 1.26;
+    let (top, carried) = trochus_animal();
     let body = Anatomy {
         epipodial: 3,
-        operculum_radius: 0.0040,
-        skin: [0.075, 0.062, 0.040],
-        skin_side: [0.24, 0.21, 0.14],
-        sole: [0.62, 0.52, 0.36],
+        skin: [0.27, 0.27, 0.14],
+        skin_side: [0.42, 0.42, 0.27],
+        sole: [0.62, 0.56, 0.38],
         operculum: [0.72, 0.68, 0.58],
-        ..trochus_animal().0.grown(SMALLER)
+        ..top.grown(SIZE)
     };
     let posture = Posture {
-        lean: 0.22,
-        mouth_facing: [0.3, -1.0, 0.5],
-        clearance: 0.0016,
-        forward: 0.0025,
+        // The rim hangs low
+        clearance: 0.0012,
+        ..carried.grown(SIZE)
     };
     (body, posture)
 }
@@ -240,22 +253,25 @@ fn astraea_animal() -> (Anatomy, Posture) {
 /// *Turbo*: the largest of these, a broad dark foot striped along its sides, long tentacles and a thick round lid
 /// of lime.
 fn turbo_animal() -> (Anatomy, Posture) {
-    /// Against *Trochus*.
-    const LARGER: f32 = 1.35;
+    /// Against *Trochus*, by the size of the shell.
+    const SIZE: f32 = 1.79;
+    let (top, _) = trochus_animal();
     let body = Anatomy {
         foot_widest: 0.38,
-        operculum_radius: 0.0062,
-        skin: [0.022, 0.024, 0.016],
-        skin_side: [0.085, 0.085, 0.045],
+        skin: [0.055, 0.040, 0.030],
+        skin_side: [0.30, 0.19, 0.14],
         sole: [0.58, 0.47, 0.30],
         operculum: [0.40, 0.40, 0.31],
-        ..trochus_animal().0.grown(LARGER)
+        ..top.grown(SIZE)
     };
+    // The tip points back, and the mouth lies flat along the foot
     let posture = Posture {
-        lean: 0.75,
-        mouth_facing: [0.3, -1.0, 0.4],
-        clearance: 0.0024,
-        forward: 0.0040,
+        lean: 1.05,
+        lean_right: 0.20,
+        mouth_facing: [0.20, -1.0, 0.0],
+        clearance: 0.0014,
+        forward: 0.0080,
+        hat: false,
     };
     (body, posture)
 }
@@ -269,16 +285,16 @@ fn nassarius_animal() -> (Anatomy, Posture) {
         tail: 1.25,
         foot_horns: 0.0016,
         tail_cirri: 0.0028,
-        head: [0.0, 0.0034, 0.0098],
-        head_radius: 0.0014,
-        snout: [0.0016, 0.0011, 0.0009],
+        head: [0.0, 0.0018, 0.0098],
+        head_radius: 0.0010,
+        snout: [0.0012, 0.0009, 0.0007],
         mouth_disc: 0.0,
-        tentacle_length: 0.0075,
-        tentacle_radius: 0.00034,
-        eye_stalk: 0.0022,
+        tentacle_length: 0.0045,
+        tentacle_radius: 0.00028,
+        eye_stalk: 0.0014,
         stalked_eyes: false,
         epipodial: 0,
-        siphon: [0.0120, 0.00075],
+        siphon: [0.0165, 0.00085],
         operculum_radius: 0.0020,
         skin: [0.40, 0.33, 0.22],
         skin_side: [0.58, 0.49, 0.35],
@@ -286,10 +302,12 @@ fn nassarius_animal() -> (Anatomy, Posture) {
         operculum: [0.26, 0.15, 0.06],
     };
     let posture = Posture {
-        lean: 1.42,
-        mouth_facing: [0.10, -1.0, 0.1],
-        clearance: 0.0014,
-        forward: 0.0010,
+        lean: 1.36,
+        lean_right: 0.0,
+        mouth_facing: [0.45, -1.0, 0.1],
+        clearance: 0.0005,
+        forward: 0.0056,
+        hat: false,
     };
     (body, posture)
 }
@@ -627,12 +645,17 @@ pub struct SnailModel {
 pub(crate) fn carry_shell(species: &ShellSpecies, posture: Posture) -> (ProcMesh, Seat) {
     /// The seat holds on to places this far from the middle of the mouth to its far ends, and the canal is this
     /// far from the front of the lip towards the middle.
-    const ENDS: f32 = 0.55;
+    const ENDS: f32 = 0.35;
     const CANAL: f32 = 0.12;
     let sm = grow_shell(&species.form);
     let mut shell = sm.mesh;
     // Shell frame: apex at origin, axis +Y toward apex, aperture roughly along +X.
-    let apex_dir = normalize([0.0, posture.lean.cos(), -posture.lean.sin()]);
+    let apex_dir = {
+        let (back, up) = posture.lean.sin_cos();
+        let (right, level) = posture.lean_right.sin_cos();
+        // The right of an animal that looks along +Z is -X
+        [-right, up * level, -back * level]
+    };
     // Turn the shell about its axis so that the mouth faces where it should.
     let an = sm.aperture_normal;
     let an_perp = normalize(sub(an, scale3([0.0, 1.0, 0.0], an[1])));
@@ -655,16 +678,42 @@ pub(crate) fn carry_shell(species: &ShellSpecies, posture: Posture) -> (ProcMesh
     shell.transform(r, 1.0, [0.0; 3]);
     let mouth = mat_vec(r, sm.aperture_center);
     let (lo, hi) = shell.bounds();
-    let offset = [
-        // Sideways between the middle of its mouth and the middle of the shell: over the foot, a little to the
-        // right
-        -0.45 * mouth[0] - 0.275 * (lo[0] + hi[0]),
-        posture.clearance - lo[1],
-        posture.forward - mouth[2],
-    ];
+    let middle = [0, 2].map(|k| 0.5 * (lo[k] + hi[k]));
+    let offset = if posture.hat {
+        [
+            -middle[0],
+            posture.clearance - lo[1],
+            posture.forward - middle[1],
+        ]
+    } else {
+        [
+            // Sideways between the middle of its mouth and the middle of the shell: over the foot, a little to the
+            // right
+            -0.45 * mouth[0] - 0.275 * (lo[0] + hi[0]),
+            posture.clearance - lo[1],
+            posture.forward - mouth[2],
+        ]
+    };
     let still = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     shell.transform(still, 1.0, offset);
 
+    if posture.hat {
+        /// The muscle goes up into the shell from this height over its base (share of the height of the shell), as
+        /// wide as this and stretched out to this far from its axis (shares of its radius).
+        const INTO: f32 = 0.12;
+        const WIDE: f32 = 0.40;
+        const REACH: f32 = 0.35;
+        let base = add(offset, scale3(apex_dir, sm.base_y + INTO * sm.height_m));
+        let ends = [-1.0, 1.0].map(|k| add(base, [0.0, 0.0, k * REACH * sm.radius_m]));
+        let seat = Seat {
+            mouth: base,
+            mouth_radius: WIDE * sm.radius_m,
+            mouth_ends: ends,
+            inward: apex_dir,
+            canal: base,
+        };
+        return (shell, seat);
+    }
     let mouth = add(mouth, offset);
     let lip: Vec<[f32; 3]> = sm.lip.iter().map(|p| add(mat_vec(r, *p), offset)).collect();
     let near = lip.iter().map(|p| length(sub(*p, mouth)));
@@ -682,7 +731,8 @@ pub(crate) fn carry_shell(species: &ShellSpecies, posture: Posture) -> (ProcMesh
         mouth,
         mouth_radius,
         mouth_ends,
-        inward: scale3(mat_vec(r, an), -1.0),
+        // Towards the middle of the shell: straight in from a narrow mouth would come out through the lip
+        inward: normalize(sub(scale3(add(lo, hi), 0.5), sub(mouth, offset))),
         canal: lerp3(*front.expect("a lip"), mouth, CANAL),
     };
     (shell, seat)

@@ -255,9 +255,11 @@ pub fn hermit_crab() -> SnailModel {
     species.form.size_m = 0.018;
     let posture = Posture {
         lean: 1.12,
-        mouth_facing: [0.10, -0.6, 1.0],
+        lean_right: 0.0,
+        mouth_facing: [-0.10, -0.6, 1.0],
         clearance: 0.0010,
         forward: 0.0010,
+        hat: false,
     };
     let (shell, seat) = carry_shell(&species, posture);
     SnailModel {

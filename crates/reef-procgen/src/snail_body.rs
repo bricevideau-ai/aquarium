@@ -35,9 +35,15 @@ const CIRRUS_POINTS: usize = 10;
 const CIRRUS_R: f32 = 0.10;
 /// Radius of the eye on a stalk and on the side of a tentacle, against the tentacle; the root of a tentacle with
 /// an eye on it is thicker by this.
-const EYE_ON_STALK: f32 = 0.95;
+const EYE_ON_STALK: f32 = 0.70;
 const EYE_ON_TENTACLE: f32 = 0.62;
 const THICK_ROOT: f32 = 1.35;
+/// The pale end of an eye stalk: its radius against the tentacle, which way the eye looks from its middle (outwards,
+/// up, ahead) and how far out it sits (radii of the tentacle), and its colour (linear RGB).
+const BULB: f32 = 1.45;
+const EYE_LOOKS: V3 = [0.70, 0.30, 0.65];
+const EYE_OUT: f32 = 1.0;
+const BULB_PALE: V3 = [0.27, 0.27, 0.22];
 /// The operculum lies on the back of the foot: how far behind its middle and how high (shares of length and
 /// thickness), half its thickness and length against its radius, and its tilt (rad).
 const OPERCULUM_BACK: f32 = 0.30;
@@ -359,7 +365,7 @@ impl Anatomy {
             let from = add(self.head, [side * 0.72 * r, 0.30 * r, 0.10 * r]);
             (
                 from,
-                add(from, scale3([side * 0.72, 0.62, 0.30], self.eye_stalk)),
+                add(from, scale3([side * 0.60, 0.25, 0.76], self.eye_stalk)),
             )
         } else {
             let path = self.tentacle(side);
@@ -415,6 +421,21 @@ impl Anatomy {
             } else {
                 EYE_ON_TENTACLE
             } * self.tentacle_radius;
+            let eye = if self.stalked_eyes {
+                push_ellipsoid(
+                    &mut mesh,
+                    eye,
+                    [BULB * self.tentacle_radius; 3],
+                    rot_y(0.0),
+                    BULB_PALE,
+                    region::BULB,
+                    0.0,
+                );
+                let out = [side * EYE_LOOKS[0], EYE_LOOKS[1], EYE_LOOKS[2]];
+                add(eye, scale3(out, EYE_OUT * self.tentacle_radius))
+            } else {
+                eye
+            };
             push_ellipsoid(
                 &mut mesh,
                 eye,
@@ -521,7 +542,7 @@ impl Anatomy {
         let radii: Vec<f32> = (0..N)
             .map(|i| {
                 let g = i as f32 / (N - 1) as f32;
-                r * (1.15 - 0.45 * g + 0.30 * smoothstep(0.85, 1.0, g))
+                r * (1.20 - 0.65 * g + 0.15 * smoothstep(0.85, 1.0, g))
             })
             .collect();
         push_tube(mesh, &path, &radii, self.skin_side, region::SIPHON, 12);
@@ -547,7 +568,8 @@ impl Anatomy {
         // Fine enough for the lips and the eye stalks, no finer than can be seen on a small snail
         let cell = (CELL * len).max(CELL_LEAST_M);
         // Room for everything, with three cells to spare
-        let hw = 0.5 * width + self.foot_horns + 3.0 * cell;
+        let hw = (0.5 * width + self.foot_horns).max(seat.mouth[0].abs() + 1.5 * seat.mouth_radius)
+            + 3.0 * cell;
         let top = (self.head[1] + 1.5 * self.head_radius + self.eye_stalk)
             .max(seat.mouth[1] + 2.2 * seat.mouth_radius)
             .max(thick)

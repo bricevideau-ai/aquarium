@@ -15,7 +15,7 @@ extends Gallery
 
 # Body length of each species (m)
 const LENGTHS: Array[float] = [0.062, 0.11, 0.11, 0.07, 0.085, 0.06, 0.06,
-	0.10, 0.12, 0.07, 0.05, 0.05, 0.08, 0.09, 0.065, 0.05]
+	0.10, 0.12, 0.07, 0.05, 0.05, 0.08, 0.09, 0.065, 0.05, 0.10]
 const AT := Vector3(0, 0.05, 0)
 
 # What --shots saves: angle, height (degrees) and distance (m) of the camera
