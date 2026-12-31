@@ -719,6 +719,7 @@ func _on_tank_ready() -> void:
 	_plant_revision = -1
 	_ui.summary.text = controller.get_summary()
 	_ui.telemetry.text = controller.get_telemetry()
+	controller.forget_loose_sand()
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(PEBBLES, _ui.bed_opt.selected != 0)
 	if _stock.asked("mat"):
 		controller.set_zoanthus_mixed(_ui.mixed_toggle.button_pressed)
@@ -1048,6 +1049,7 @@ func _process(delta: float) -> void:
 		_update_legend()
 	_animals.place_shrimps(delta, _current_light_m)
 	_animals.place_crawlers(delta, _current_light_m)
+	_move_loose_sand()
 	_animals.place_fishes(delta)
 	_settled.place(delta, _current_light_m)
 	_mats.move(delta, _current_light_m)
@@ -1085,6 +1087,15 @@ func _process(delta: float) -> void:
 				_inflight_sim_s = steps * quantum
 		# Smoothly update LED, directional light, water, caustics & god-rays every frame (no jerky jumps!)
 		_apply_lighting(minf(delta * LAMPS_FOLLOW, 1.0))
+
+func _physics_process(delta: float) -> void:
+	controller.push_loose_sand(delta)
+
+## Grains make way for animals that dig, and the even ground of the sand for the grains.
+func _move_loose_sand() -> void:
+	var rooms: PackedVector4Array = controller.move_loose_sand(sand_pebbles_multimesh.multimesh)
+	_reef_shader_mat.set_shader_parameter("sand_rooms", rooms)
+	_reef_shader_mat.set_shader_parameter("sand_room_count", rooms.size())
 
 func _save() -> void:
 	_long_job_label = controller.save_checkpoint(ProjectSettings.globalize_path(CHECKPOINT_PATH))

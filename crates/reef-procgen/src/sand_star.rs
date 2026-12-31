@@ -9,9 +9,12 @@
 
 use crate::aquascape::SplitMix64;
 use crate::limbs::{bones, chain, organ, Ring};
+use crate::loose_sand::Block;
 use crate::proc_mesh::{
-    add, grid_indices, grid_normals, lerp, normalize, profile, scale3, smoothstep, ProcMesh,
+    add, grid_indices, grid_normals, lerp, mat_vec, normalize, profile, scale3, smoothstep,
+    ProcMesh,
 };
+use crate::rigid::Bone;
 use std::f32::consts::{PI, TAU};
 
 type V3 = [f32; 3];
@@ -78,6 +81,31 @@ fn back(x: f32, t: f32) -> f32 {
     // Flat where the arms meet
     let falls = FALLS * smoothstep(0.12, 0.45, t);
     profile(t, &HIGH) * (1.0 - falls * (x / w).powi(2)) * (1.0 - 0.5 * end * end)
+}
+
+/// Boxes that stand for its body in loose sand, moved by the `bones` of the rig; `len` is the length of an arm (m).
+pub fn blocks(bones: &[[f32; 8]], len: f32) -> Vec<Block> {
+    /// The links overlap by this share, so that no grain slips between them.
+    const OVERLAP: f32 = 1.1;
+    let block = |b: usize, i: usize, from: f32, to: f32| {
+        let mid = 0.5 * (from + to);
+        let high = 0.5 * profile(mid, &HIGH);
+        let dir = arm_dir(i);
+        let bone = Bone::unpacked(&bones[b]);
+        Block {
+            at: bone.at(add(scale3(dir, mid), [0.0, high, 0.0]), len),
+            axes: [[dir[2], 0.0, -dir[0]], [0.0, 1.0, 0.0], dir].map(|a| mat_vec(bone.turn, a)),
+            half: [profile(mid, &WIDE), high, 0.5 * (to - from) * OVERLAP].map(|v| v * len),
+        }
+    };
+    let arm = |i: usize| {
+        let link = move |k: usize| {
+            let from = ARM_FROM + k as f32 * LINK;
+            block(1 + i * LINKS + k, i, from, from + LINK)
+        };
+        std::iter::once(block(0, i, 0.0, ARM_FROM)).chain((0..LINKS).map(link))
+    };
+    (0..ARMS).flat_map(arm).collect()
 }
 
 fn held(i: usize, t: f32) -> [f32; 4] {

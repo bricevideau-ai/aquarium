@@ -2,14 +2,16 @@
 
 use std::collections::HashMap;
 
-use godot::classes::ArrayMesh;
+use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
 use reef_core::shrimp::RemainsOf;
 use reef_core::{ReefWorld, SnailAgent, SnailSpecies};
 use reef_procgen::brittle_star::{self, Shape};
+use reef_procgen::loose_sand::Work;
 use reef_procgen::stepping::Place;
 use reef_procgen::{brittle_star_rig, crab_rig, sand_star, sand_star_rig};
 
+use crate::loose_sand::{Bed, Digger, LooseSand, Throw};
 use crate::paint::{own_number, LONGEST_FRAME_S};
 use crate::procvis::add_proc_surface;
 use crate::shrimpvis::packed;
@@ -68,12 +70,17 @@ fn told(bones: &[[f32; 8]], at: &Place, seed: f32, shed_days: Option<f32>) -> Va
 
 /// An arm of a sand star that meets rock rises along it by at most this (m).
 const RISES_M: f32 = 0.012;
+/// Coarse grains stand out of the sand: a sand star lies this much higher on them (m, by eye).
+const ON_GRAINS_M: f32 = 0.002;
 
 #[derive(Default)]
 pub struct Crawlers {
     crabs: HashMap<u32, crab_rig::Rig>,
     stars: HashMap<u32, brittle_star_rig::Rig>,
     sand_stars: HashMap<u32, sand_star_rig::Rig>,
+    /// How deep each sand star was in the last frame, and what the grains around them feel.
+    buried: HashMap<u32, Sinking>,
+    pub diggers: Vec<Digger>,
 }
 
 fn living(w: &ReefWorld, species: SnailSpecies) -> impl Iterator<Item = &SnailAgent> {
@@ -150,10 +157,12 @@ impl Crawlers {
         let Some(w) = world else {
             return out;
         };
+        let coarse = w.config.bed.grain_diameter_mm >= crate::pebbles::FINE_SAND_MM;
+        let over = if coarse { ON_GRAINS_M } else { 0.0 };
         let ground = |p: V3| {
             let t = &w.baked.field.tank;
             let glass = p[0].min(t.length_x - p[0]).min(p[2]).min(t.depth_z - p[2]);
-            let sand = p[1] - w.sand.height_at(p[0], p[2]);
+            let sand = p[1] - w.sand.height_at(p[0], p[2]) - over;
             // Against rock and glass only what is above the sand counts: there it slips along them
             sand.min(
                 w.baked
@@ -164,26 +173,99 @@ impl Crawlers {
             )
         };
         let dt = dt.clamp(0.0, LONGEST_FRAME_S);
+        self.diggers.clear();
         let all = &w.sand_stars.stars;
         self.sand_stars
             .retain(|id, _| all.iter().any(|s| s.id == *id));
         for s in all {
             let [x, z] = s.pos;
             let place = Place {
-                pos: [x, w.sand.height_at(x, z), z],
+                pos: [x, w.sand.height_at(x, z) + over, z],
                 normal: [0.0, 1.0, 0.0],
                 heading: [s.heading.cos(), 0.0, s.heading.sin()],
                 length_m: s.arm_m,
             };
             let new = || sand_star_rig::Rig::new(s.id);
             let rig = self.sand_stars.entry(s.id).or_insert_with(new);
+            let deeper_m = if coarse { sand_star_rig::COARSE_M } else { 0.0 };
             // Not through a screen in the sand
-            let room = w.sand.room_below(x, z) / (sand_star_rig::DEEP * s.arm_m);
+            let room = w.sand.room_below(x, z) / (sand_star_rig::DEEP * s.arm_m + deeper_m);
             let buried = s.buried.min(room);
-            let bones = rig.advance(&sand_star_rig::Drive { place, buried }, &ground, dt);
+            let drive = sand_star_rig::Drive {
+                place,
+                buried,
+                deeper_m,
+            };
+            let bones = rig.advance(&drive, &ground, dt);
+            let new = Sinking {
+                deep: buried,
+                covers_s: 0.0,
+            };
+            let work = self.buried.entry(s.id).or_insert(new).to(buried, dt);
+            let digger = star_in_sand(s.id, &place, &bones, work);
+            self.diggers.push(digger);
             out.push(&told(&bones, &place, own_number(s.id), None).to_variant());
         }
         out
+    }
+}
+
+/// Level sand without end.
+struct Tray;
+
+impl Bed for Tray {
+    fn height(&self, _: f32, _: f32) -> f32 {
+        0.0
+    }
+
+    fn open(&self, _: V3) -> bool {
+        true
+    }
+}
+
+/// How deep a sand star is (0..1), and how long it still goes on to cover itself (s).
+#[derive(Default)]
+struct Sinking {
+    deep: f32,
+    covers_s: f32,
+}
+
+impl Sinking {
+    /// It is `deep` now, `dt` seconds later: what is it doing?
+    fn to(&mut self, deep: f32, dt: f32) -> Work {
+        /// Assumed.
+        const COVERS_S: f32 = 20.0;
+        let was = std::mem::replace(&mut self.deep, deep);
+        if deep > was {
+            self.covers_s = COVERS_S;
+            return Work::Digs;
+        }
+        if deep < was {
+            self.covers_s = 0.0;
+            return Work::Sheds;
+        }
+        self.covers_s = (self.covers_s - dt).max(0.0);
+        if self.covers_s > 0.0 {
+            Work::Covers
+        } else {
+            Work::Rests
+        }
+    }
+}
+
+/// A sand star as the grains feel it.
+fn star_in_sand(id: u32, place: &Place, bones: &[[f32; 8]], work: Work) -> Digger {
+    /// Its arms bend and turn within this many lengths of an arm.
+    const ROUND: f32 = 1.0;
+    /// The deepest its belly gets, in lengths of an arm.
+    const DEEP: f32 = 0.14;
+    Digger {
+        key: id as u64,
+        at: place.pos,
+        radius: ROUND * place.length_m,
+        deepest: DEEP * place.length_m + sand_star_rig::COARSE_M,
+        blocks: sand_star::blocks(bones, place.length_m),
+        work,
     }
 }
 
@@ -197,6 +279,9 @@ pub struct CrawlerPuppet {
     star: brittle_star_rig::Rig,
     #[init(val = sand_star_rig::Rig::new(9))]
     sand_star: sand_star_rig::Rig,
+    sinking: Sinking,
+    dug: Option<Digger>,
+    sand: LooseSand,
 }
 
 #[godot_api]
@@ -250,8 +335,67 @@ impl CrawlerPuppet {
         dt: f32,
     ) -> PackedVector4Array {
         let place = on_floor(pos, heading, length);
-        let drive = sand_star_rig::Drive { place, buried };
-        packed(&self.sand_star.advance(&drive, &|p| p[1], dt))
+        let deeper_m = sand_star_rig::COARSE_M;
+        let drive = sand_star_rig::Drive {
+            place,
+            buried,
+            deeper_m,
+        };
+        let bones =
+            self.sand_star
+                .advance(&drive, &|p| p[1] - pos.y, dt.clamp(0.0, LONGEST_FRAME_S));
+        let work = self.sinking.to(buried, dt);
+        self.dug = Some(star_in_sand(0, &place, &bones, work));
+        packed(&bones)
+    }
+
+    /// Lay grains of sand on a tray of half this width (m) around the origin, and let the sand star dig in them.
+    #[func]
+    fn strew(&mut self, wide: f32) -> Gd<MultiMesh> {
+        let (tops, mut colors) = crate::pebbles::tray(wide);
+        let on_top = tops.len();
+        let mut tops: Vec<_> = tops.into_iter().map(Some).collect();
+        let (under, tints) = crate::loose_sand::seen_layers(&Tray, [-wide; 2], [wide; 2]);
+        tops.extend(under);
+        colors.extend(tints);
+        let mm = crate::pebbles::drawn_grains(&tops, &colors);
+        self.sand.clear();
+        self.sand.strewn(tops, on_top);
+        mm
+    }
+
+    /// Move the grains out of the way of the sand star, as `ReefController::move_loose_sand`.
+    #[func]
+    fn move_sand(&mut self, mm: Gd<MultiMesh>) -> PackedVector4Array {
+        let all: Vec<Digger> = self.dug.take().into_iter().collect();
+        crate::loose_sand::rooms(&self.sand.follow(all, &Tray, &mut mm.clone()))
+    }
+
+    #[func]
+    fn push_sand(&mut self, delta: f32) {
+        self.sand.push(delta);
+    }
+
+    /// Throw a mouthful of so many grains.
+    #[func]
+    fn throw_sand(&mut self, mm: Gd<MultiMesh>, from: Vector3, speed: Vector3, grains: i64) {
+        let throw = Throw {
+            from: from.to_array(),
+            speed: speed.to_array(),
+            spread_m: 0.003,
+            spread: 0.3,
+            grains: grains.max(0) as usize,
+            size_m: [0.0008, 0.0018],
+            seed: (from.x * 1e6) as u32,
+        };
+        self.sand.throw(&throw, &Tray, &mut mm.clone());
+    }
+
+    /// How many grains move, and how many are solid.
+    #[func]
+    fn sand_count(&self) -> Vector2i {
+        let [loose, solid] = self.sand.count();
+        Vector2i::new(loose as i32, solid as i32)
     }
 
     /// Bones of the empty shell of a crab on the floor.

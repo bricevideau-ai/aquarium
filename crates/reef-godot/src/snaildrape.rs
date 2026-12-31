@@ -3,11 +3,13 @@
 //! bends the body along it.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use godot::classes::image::Format;
 use godot::classes::{Image, ImageTexture};
 use godot::prelude::*;
 use reef_core::{ReefWorld, SnailAgent, SnailSpecies};
+use reef_procgen::loose_sand::{Block, Work};
 use reef_procgen::proc_mesh::{add, cross, dot, length, normalize, scale3, sub};
 
 /// Points along a body from tail to head, the middle one under the shell.
@@ -35,6 +37,8 @@ const BUSY_EASE: f32 = 0.03;
 /// How far the foot is drawn off a pane (m): only clear of what is painted on the glass.
 const OFF_GLASS_M: f32 = 0.0003;
 
+use crate::loose_sand::Digger;
+
 type V3 = [f32; 3];
 
 /// How one snail lies: where its middle rests, its posture, and the chain as seen from there
@@ -56,6 +60,8 @@ struct Lie {
 #[derive(Default)]
 pub struct Drapes {
     lies: HashMap<u32, Lie>,
+    /// *Nassarius* that are not at rest deep in the sand, as the grains feel them.
+    pub diggers: Vec<Digger>,
     textures: [Option<Gd<ImageTexture>>; reef_core::snail_life::N_SNAILS],
 }
 
@@ -180,6 +186,42 @@ fn ease(a: V3, b: V3) -> V3 {
     add(a, scale3(sub(b, a), EASE))
 }
 
+/// A *Nassarius* of size `scale` as the grains feel it.
+fn in_sand(id: u32, scale: f32, [foot, right, up, nose]: &[V3; 4], work: Work) -> Digger {
+    /// Middle and half the size of the shell at scale 1 (m), round as it is.
+    static SHELL: OnceLock<[V3; 2]> = OnceLock::new();
+    let [middle, half] = SHELL.get_or_init(|| {
+        const ROUND: f32 = 0.85;
+        let shell = &crate::procvis::snail_model(SnailSpecies::Nassarius as i32).shell;
+        let ends = |k: usize| {
+            let all = shell.positions.iter().map(|p| p[k]);
+            all.fold([f32::MAX, f32::MIN], |[a, b], v| [a.min(v), b.max(v)])
+        };
+        let ends = [ends(0), ends(1), ends(2)];
+        [
+            ends.map(|[a, b]| 0.5 * (a + b)),
+            ends.map(|[a, b]| ROUND * 0.5 * (b - a)),
+        ]
+    });
+    /// Sets its numbers apart from those of the sand stars.
+    const SNAILS: u64 = 1 << 32;
+    let level = add(scale3(*right, middle[0]), scale3(*nose, middle[2]));
+    let over = add(level, scale3(*up, middle[1]));
+    let shell = Block {
+        at: add(*foot, scale3(over, scale)),
+        axes: [*right, *up, *nose],
+        half: scale3(*half, scale),
+    };
+    Digger {
+        key: SNAILS | id as u64,
+        at: shell.at,
+        radius: half[2] * scale,
+        deepest: BURIED_M * scale,
+        blocks: vec![shell],
+        work,
+    }
+}
+
 impl Drapes {
     /// Lay `snails` (all of one species) on the ground and return where the shell of each sits:
     /// its foot point and its right, up and forward directions.
@@ -198,6 +240,9 @@ impl Drapes {
         let rows = snails.len().max(1).next_multiple_of(ROWS);
         let mut pixels = vec![0.0_f32; rows * LINKS * NUMBERS];
         let mut seats = Vec::with_capacity(snails.len());
+        if species == SnailSpecies::Nassarius {
+            self.diggers.clear();
+        }
         for (row, s) in snails.iter().enumerate() {
             let scale = s.shell_scale;
             let pos = whereabouts(w, s);
@@ -238,7 +283,8 @@ impl Drapes {
                 SnailSpecies::Nassarius => s.emerged,
                 _ => 1.0,
             };
-            let out = known.as_ref().map_or(goal, |l| l.out);
+            let was = known.as_ref().map_or(goal, |l| l.out);
+            let out = was;
             let out = out + (goal - out).clamp(-RISE, RISE);
             // Not through a screen in the sand
             let room = w.sand.room_below(pos[0], pos[2]) / scale;
@@ -275,6 +321,15 @@ impl Drapes {
                 }
             }
             seats.push([foot, right, back, nose]);
+            if species == SnailSpecies::Nassarius && (out > 0.0 || was > 0.0) {
+                let work = match out - was {
+                    d if d < 0.0 => Work::Digs,
+                    d if d > 0.0 => Work::Sheds,
+                    _ => Work::Rests,
+                };
+                let seat = [foot, right, back, nose];
+                self.diggers.push(in_sand(s.id, scale, &seat, work));
+            }
             let age = known.map_or(row as u32 % EVERY, |l| l.age) + 1;
             let lie = Lie {
                 links,
@@ -312,6 +367,7 @@ impl Drapes {
     /// Forget all snails, for another tank.
     pub fn clear(&mut self) {
         self.lies.clear();
+        self.diggers.clear();
     }
 }
 
