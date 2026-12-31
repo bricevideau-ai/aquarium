@@ -17,6 +17,8 @@ use crate::vec3::{dist, normalize, tangent, V3};
 const WALKS: f32 = 0.45;
 const RUNS: f32 = 5.0;
 const TURNS: f32 = 3.0;
+/// It turns round when it wants to go this much the other way (cosine).
+const TURNS_ROUND: f32 = -0.5;
 /// It is there when it is this near.
 const THERE: f32 = 0.06;
 /// How far its claws reach ahead of its middle, and where they hold the sand.
@@ -40,6 +42,8 @@ const WIDE: f32 = 0.16;
 /// Half the length of a goby, and how far ahead the shrimp begins to give way to it, in lengths of each.
 const GOBY_LONG: f32 = 0.5;
 const GIVES_WAY: f32 = 0.80;
+/// Room beside a goby to turn round in once the sand is dropped, instead of half its width.
+const TURNS_IN: f32 = 0.55;
 /// It goes no further out of its way than this, but waits for the goby to turn.
 const DETOUR: f32 = 1.2;
 /// The slope of the ground is felt over this.
@@ -121,8 +125,8 @@ impl Den<'_> {
     }
 
     /// How far beside the middle it passes at `s`, if it would rather be at `aside` (m): clear of the gobies, however
-    /// they lie. None if one bars the way.
-    fn lane(&self, s: f32, aside: f32, side: f32, l: f32) -> Option<f32> {
+    /// they lie, with `room` (body lengths) for itself. None if one bars the way.
+    fn lane(&self, s: f32, aside: f32, side: f32, l: f32, room: f32) -> Option<f32> {
         let mut lane = aside;
         for g in &self.gobies {
             let body = [-1.0, -0.5, 0.0, 0.5, 1.0].map(|t| {
@@ -138,7 +142,7 @@ impl Den<'_> {
             }) else {
                 continue;
             };
-            let gap = GOBY_WIDE * g.length_m + WIDE * l;
+            let gap = GOBY_WIDE * g.length_m + room * l;
             if lane > low - gap && lane < high + gap {
                 // The outer side, where two lie beside each other
                 let to = if self.gobies.len() > 1 {
@@ -185,7 +189,8 @@ pub(crate) fn advance(s: &mut Shrimp, k: usize, den: &Den, dt: f32) {
         d.left_s = dice.within(PAUSE_S);
     }
     let run = !safe && den.burrow.along(s.pos)[0] > inside[0] + THERE * l;
-    let there = walk(s, den, at_m, facing, side, run, dt);
+    let room = if outside { TURNS_IN } else { WIDE };
+    let there = walk(s, den, at_m, facing, (side, room), run, dt);
     match d.act {
         Act::Rests => {
             if there && safe && d.left_s <= 0.0 {
@@ -253,7 +258,7 @@ fn walk(
     den: &Den,
     to: [f32; 2],
     facing: f32,
-    side: f32,
+    (side, room): (f32, f32),
     run: bool,
     dt: f32,
 ) -> bool {
@@ -262,7 +267,7 @@ fn walk(
     let [along, aside] = den.burrow.along(s.pos);
     let mut left = to[0] - along;
     let there = left.abs() < THERE * l;
-    let lane = den.lane(along, to[1], side, l);
+    let lane = den.lane(along, to[1], side, l, room);
     if lane.is_none() && !run && !there {
         // Its feet stay where they are
         left = 0.0;
@@ -288,7 +293,16 @@ fn walk(
         let up = s.normal;
         let left_of = crate::vec3::cross(up, s.heading);
         let sin: f32 = (0..3).map(|k| want[k] * left_of[k]).sum();
-        let turn = sin.atan2(cos).clamp(-TURNS * dt, TURNS * dt);
+        let mut turn = sin.atan2(cos);
+        let beside = den.gobies.iter().map(|g| den.burrow.along(g.pos));
+        let beside = beside.filter(|g| (g[0] - along).abs() < 2.0 * l);
+        if let Some(g) = beside.last().filter(|_| cos < TURNS_ROUND) {
+            // Its claws go round on the side away from the goby
+            let away = level([0.0, (aside - g[1]).signum()]);
+            let to: f32 = (0..3).map(|k| away[k] * left_of[k]).sum();
+            turn = turn.abs() * to.signum();
+        }
+        let turn = turn.clamp(-TURNS * dt, TURNS * dt);
         let (sn, cs) = turn.sin_cos();
         s.heading = std::array::from_fn(|k| s.heading[k] * cs + left_of[k] * sn);
     }
@@ -418,7 +432,7 @@ mod tests {
         // For a moment, when a goby comes by from behind or flees
         let frames = 60 * seconds;
         assert!(
-            12 * touched < frames,
+            30 * touched <= frames + 200,
             "in the goby in {touched} of {frames} frames"
         );
         out
