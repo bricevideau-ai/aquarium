@@ -594,7 +594,7 @@ pub const STOCK: [Entry; 74] = [
         arg: "chromis",
         help: "Blue-green chromis (*Chromis viridis*, 4.5 cm long at first; seven at most)",
         label: "Blue-green chromis",
-        tip: "Chromis viridis, put in 4.5 cm long. A shoal hangs in the current over the rocks and snaps at drifting food;\nsleeps between the rocks. Best in groups of three to seven.",
+        tip: "Chromis viridis, put in 4.5 cm long. A shoal hangs in the current over the rocks and snaps at drifting food;\nsleeps between the rocks. The largest bullies the others: in a small group the last one stays thin,\nso six or seven do best, and other big fishes help.",
         most: FishSpecies::Chromis.traits().most,
     },
     Entry {

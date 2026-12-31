@@ -72,6 +72,24 @@ A hole in a few centimetres of loose sand slides shut. So the goby looks for a r
 
 Not modelled: what sifting does to the top of the bed. Water that the goby drives through its burrow, oxygen that reaches the sand around it, and the deep sand's own water coming free when it digs. The chemistry of the bed keeps its even thickness.
 
+## The shoal of chromis
+
+The largest leads: when it moves on, the others follow. One that takes fright takes the others with it. It also bullies the others, the smallest most of all. The time it has for that is limited, so in a larger group each gets less of it, and big fishes of other species take up some of it. The bullied starve only if food is scarce as well.
+
+| What | Here | In the literature | Whose number is it? |
+| --- | --- | --- | --- |
+| Distance between them | places 1.9 body lengths apart at best; the nearest one is about 1.5 lengths away in a shoal of 7, 2.9 in a pair | groups of 4 keep 30 to 40% further apart than groups of 16 ([Bacchus et al. 2024][bac]) | by eye |
+| Dives after the first | within 0.03 to 0.2 s | how soon they start does not depend on the size of the group (same) | time **assumed** |
+| One without a shoal | uses 35% more at rest | with its shoal it uses 25.9% less ([Nadler et al. 2016][nad]) | this species |
+| One that is bullied all the time | uses 35% more too, finds half as much, has enough at 0.35 less of its normal weight, and grows 60% slower | the lower ranks of young *Dascyllus albisella* grow more slowly ([Booth 1995][boo]); in small groups of chromis they hide and may stop feeding ([CORAL Magazine][cor]) | numbers **assumed** |
+| Share of the bullying | 1 : 2 : 3 … from the second largest to the smallest, 1 in all | aggression is spread out in groups of 10 to 12, six at the least (CORAL Magazine) | shares **assumed** |
+| Other big fishes | each one more than 1.5 times as long as the bully takes half as much of its attention as its own shoal | a keeper of seven: the bully is "otherwise occupied" | keeper; numbers **assumed** |
+| Chases | up to 3 a minute, of 0.8 to 2 s | no count found for this species | **assumed** |
+
+With plenty of food, after 180 days (`tests/fish.rs` has shorter runs): in a pair the smaller one stays at 0.83 of its normal weight and does not grow, while the larger goes from 4.3 to 6.1 cm. In a shoal of 7 the last one is at 1.07 instead of 1.17 and all grow. With two tangs in the tank it is at 1.11.
+
+*Doubt:* Booth found the opposite of what keepers report: low ranks of *D. albisella* grew slower in larger groups, though the small ones survived better there. Here the keepers' view is used, as those are chromis in tanks. Food that runs short in a larger group does slow all of them.
+
 ## Too little oxygen
 
 As with the [other reef fishes](reef-fishes.md#too-little-oxygen): the blue tang like the tangs measured, the chromis like the damselfishes, the watchman goby like the goby, all others like the average reef fish.
@@ -99,13 +117,18 @@ Check, one run each: in a young tank of 96 L a mandarin of 4.5 cm finds 0.003 g 
 
 - How much ground a mandarin covers decides whether it lives, and that area is assumed. No count of its bites or of the copepods it takes in a day was found that we could open.
 - Copepods grow back at a pace assumed for all small crustaceans together.
-- Not modelled: angelfishes and blennies that nip at corals, wrasses that eat snails, worms and other small invertebrates, the parasites a gramma or a wrasse picks off, the venom of the foxface, mucus cocoons, changes of sex, spawning, fights.
+- Not modelled: angelfishes and blennies that nip at corals, wrasses that eat snails, worms and other small invertebrates, the parasites a gramma or a wrasse picks off, the venom of the foxface, mucus cocoons, changes of sex, spawning, fights other than among chromis.
 
 ## References
 
 - Read in December 2026: [Takegaki & Nakazono 1999][tn]; [Reef Builders, watchman goby][rbg]; FishBase, [blue tang][bt], [foxface][ff], [flame angelfish][fa], [royal gramma][rg], [blue-green chromis][ch], [yellow wrasse][yw], [lawnmower blenny][bl], [yellow watchman goby][go]; [Wikipedia, mandarinfish][ma]; [Reef Builders, *Halichoeres chrysus*][rb]
+- For the chromis: Bacchus et al. 2024, Front. Fish Sci.; Nadler et al. 2016 (results); Booth 1995 (abstract only); CORAL Magazine, "Social fishes for the marine aquarium"
 - [Kramer et al. 2014][kr14], Mar. Ecol. Prog. Ser. 511, 105, results; abstract: [Kramer et al. 2012][kr], Coral Reefs 31
 
+[bac]: https://www.frontiersin.org/articles/10.3389/frish.2023.1294259/full
+[nad]: https://pmc.ncbi.nlm.nih.gov/articles/PMC5047653
+[boo]: https://data.zhenzhi.com/details/1/1008515453
+[cor]: https://www.coralmagazine.com/social-fishes-for-the-marine-aquarium/
 [bt]: https://www.fishbase.se/summary/6017
 [ff]: https://www.fishbase.se/summary/4629
 [fa]: https://www.fishbase.se/summary/7814

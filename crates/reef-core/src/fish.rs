@@ -42,7 +42,7 @@ use crate::ecology::{
     drop_waste, water_l, EcologyState, DAYLIGHT, FILM_G_M2, FILM_NP, LONGEST_FRAME_S, VIEWER_STEP_S,
 };
 use crate::fish_chart::Chart;
-use crate::fish_swim::{rest, Habit, Motion, Sea, Shelter, Station, Swimmer, Territory};
+use crate::fish_swim::{rest, Habit, Motion, Sea, Shelter, Shoal, Station, Swimmer, Territory};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
@@ -50,6 +50,7 @@ use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_FISH}
 use crate::random::{roll, unit_24};
 use crate::sandbed::SandSurface;
 use crate::seaweed::Grazer;
+use crate::shoal::{self, Standing};
 use crate::shrimp::ShrimpState;
 use crate::shrimp_den::{Den, Guard};
 use crate::shrimp_swim::Water;
@@ -615,6 +616,9 @@ pub struct Fish {
     /// How hard it breathes: 0 = at ease, 1 = as hard as it can.
     #[serde(skip)]
     pub effort: f32,
+    /// Its place in the pecking order, if it lives in a shoal.
+    #[serde(skip)]
+    pub standing: Standing,
     /// What it is about in the viewer.
     #[serde(skip)]
     pub motion: Motion,
@@ -646,10 +650,16 @@ impl Fish {
             return 0.0;
         }
         let held = (self.gut.c + self.waste.c) as f32 / mol_c_per_g;
-        let wants = ((FULL - self.condition()) / APPETITE_RANGE).clamp(LEAST_APPETITE, 1.0);
+        let full = FULL - self.standing.thinner();
+        let wants = ((full - self.condition()) / APPETITE_RANGE).clamp(LEAST_APPETITE, 1.0);
         let ration =
             self.species.traits().ration * self.species.fresh_mass_g(self.length_m).powf(RESP_EXP);
         (ration * GUT_DAYS * wants - held).max(0.0)
+    }
+
+    /// Whether it is larger than `o`, or was there first if they are alike.
+    pub(crate) fn outranks(&self, o: &Fish) -> bool {
+        (self.length_m, o.id) > (o.length_m, self.id)
     }
 
     fn random(&mut self) -> f32 {
@@ -932,6 +942,7 @@ impl FishState {
                 pos: home.places[0],
                 nose: [0.0, 0.0, 1.0],
                 breathless: 0.0,
+                standing: Default::default(),
                 effort: 0.0,
                 home,
                 motion: Motion::default(),
@@ -1163,7 +1174,7 @@ impl FishState {
             .iter()
             .filter(|o| o.species == f.species && o.id != f.id)
             .peekable();
-        kin.peek().is_some() && kin.all(|o| (f.length_m, o.id) > (o.length_m, f.id))
+        kin.peek().is_some() && kin.all(|o| f.outranks(o))
     }
 
     /// Map the open water, unless that is known. `corals` gives the corals as balls, and the crowns
@@ -1204,6 +1215,7 @@ impl FishState {
         let days = dt_s / SECONDS_PER_DAY;
         let mut fishes = std::mem::take(&mut self.fishes);
         let open_o2 = tank.chem.mean_water(tank.flow)[SP_O2];
+        shoal::rank(&mut fishes);
         for f in &mut fishes {
             if dt_s >= VIEWER_STEP_S {
                 // Too fast for the viewer: at its place by day, in its hole at night
@@ -1272,7 +1284,8 @@ impl FishState {
                 let size = (f.length_m / HUNTER_M).powi(2);
                 (
                     i,
-                    f.species.traits().search_l_s * sight * size * seconds / water_l,
+                    f.species.traits().search_l_s * f.standing.finds() * sight * size * seconds
+                        / water_l,
                 )
             })
             .collect();
@@ -1461,6 +1474,7 @@ impl FishState {
             * ACTIVE
             * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
             * breath_left(f)
+            * f.standing.breathes()
             * days) as f64;
         let nh3 = tank.chem.nh3_mg_l(cell, tank.temp_c[cell]);
         let resp = resp + f.soft.c * nh3_wasting(nh3, NH3_LC50_FISH, STARVED, days);
@@ -1483,7 +1497,12 @@ impl FishState {
         let filled = ((f.condition() - 1.0) / WELL_FILLED).clamp(0.0, 1.0);
         let left = (f.species.traits().max_m - f.length_m).max(0.0);
         f.length_m += left
-            * (1.0 - (-f.species.traits().growth_per_year / DAYS_PER_YEAR * days * filled).exp());
+            * (1.0
+                - (-f.species.traits().growth_per_year / DAYS_PER_YEAR
+                    * days
+                    * filled
+                    * f.standing.grows())
+                .exp());
 
         // A roaming fish leaves them anywhere
         let spot = match f.species.traits().habit.shelter {
@@ -1546,6 +1565,7 @@ impl FishState {
         if !self.chart.is_drawn() || dt == 0.0 {
             return;
         }
+        shoal::rank(&mut self.fishes);
         let ground = |x: f32, z: f32| self.chart.sand_y(baked, x, z);
         let housed = self.burrows.iter().filter(|b| b.1.open_to(ground) <= 0.0);
         let housed: Vec<FishSpecies> = housed.filter_map(|b| b.0).collect();
@@ -1558,6 +1578,7 @@ impl FishState {
             let of = self.fishes[i].species;
             let strangers = self.fishes.iter().filter(|o| o.species != of);
             let strangers: Vec<_> = strangers.map(|o| (o.pos, o.length_m)).collect();
+            let shoal = self.shoal_of(i);
             let sea = Sea {
                 baked,
                 flow,
@@ -1570,6 +1591,7 @@ impl FishState {
                 water,
                 others: &others,
                 strangers: &strangers,
+                shoal: shoal.as_ref(),
             };
             let species = self.fishes[i].species;
             let burrow = self.burrows.iter().find(|b| b.0 == Some(species));
@@ -1582,6 +1604,7 @@ impl FishState {
                 length_m: f.length_m,
                 belly_m: f.species.belly_m(f.length_m),
                 itch: f.itch,
+                bullied: f.standing.bullied,
                 shape: f.species.traits().shape,
                 burrow,
                 helped: self.helped && self.burrows.first().is_some_and(|b| b.0 == Some(species)),
@@ -1599,6 +1622,24 @@ impl FishState {
                 f.motion.advance(&mut me, &sea, dt / n as f32);
             }
         }
+    }
+
+    /// What fish `i` sees of its shoal, if it has one.
+    fn shoal_of(&self, i: usize) -> Option<Shoal> {
+        let me = &self.fishes[i];
+        if !me.species.traits().habit.schools {
+            return None;
+        }
+        let kin = || self.fishes.iter().filter(|o| o.species == me.species);
+        let first = kin().find(|f| self.leads(f))?;
+        Some(Shoal {
+            leader: (first.id != me.id).then(|| first.motion.as_leader()),
+            mates: kin()
+                .filter(|o| o.id != me.id)
+                .map(|o| o.motion.as_mate(o.id, o.pos, o.standing.bullied))
+                .collect(),
+            chases_s: me.standing.chases_s,
+        })
     }
 
     /// Give fish `k` a fright: it darts into its hole.

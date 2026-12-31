@@ -30,7 +30,9 @@ const STOCK: [(FishSpecies, usize); 7] = [
     (FishSpecies::Cardinalfish, 3),
     (FishSpecies::Wrasse, 1),
 ];
-const ACTS: [&str; 7] = ["Hover", "Snap", "Pick", "Flee", "Retire", "InHole", "Visit"];
+const ACTS: [&str; 10] = [
+    "Hover", "Snap", "Pick", "Flee", "Retire", "InHole", "Visit", "Dig", "Chase", "Dodge",
+];
 
 #[derive(Clone, Default)]
 struct Day {

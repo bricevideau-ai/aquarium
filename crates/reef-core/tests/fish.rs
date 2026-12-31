@@ -182,12 +182,21 @@ fn swim(w: &mut ReefWorld, s: usize, mut each: impl FnMut(&ReefWorld)) {
                 f.motion,
                 f.home
             );
-            assert!(gap(f.nose, nose) < 0.35, "spun round");
+            assert!(
+                gap(f.nose, nose) < 0.35,
+                "{:?} spun round from {nose:?} to {:?}: {:?}",
+                f.species,
+                f.nose,
+                f.motion
+            );
             let room = w.baked.field.eval_rock_sdf(f.pos);
             assert!(
                 room > 0.003,
-                "the middle of {:?} is {room} m from the rock",
-                f.species
+                "the middle of {:?} is {room} m from the rock at {:?}, {:?}, {:?}",
+                f.species,
+                f.pos,
+                f.home,
+                f.motion
             );
             let over_sand = |p: [f32; 3]| p[1] - w.baked.field.sand_height(p[0], p[2]);
             // Right over its bed in the sand it may go down
@@ -901,6 +910,63 @@ fn chromis_keep_together() {
     apart.sort_by(f32::total_cmp);
     let usual = apart[apart.len() / 2];
     assert!((0.04..0.25).contains(&usual), "{usual} m from their middle");
+}
+
+#[test]
+fn chromis_dive_as_one_and_the_largest_chases_the_others() {
+    let mut w = tank(0, 0);
+    w.set_fishes(FishSpecies::Chromis, 7);
+    w.sim_time_s = 5.0 * 3600.0;
+    let mut chases = 0;
+    let mut last = None;
+    swim(&mut w, 180, |w| {
+        let fishes = &w.fishes.fishes;
+        for f in fishes.iter().filter(|f| f.motion.chases().is_some()) {
+            assert!(w.fishes.leads(f), "a small one chases");
+            chases += (last != f.motion.chases()) as usize;
+        }
+        last = fishes.iter().find_map(|f| f.motion.chases());
+    });
+    assert!((2..20).contains(&chases), "{chases} chases in 3 minutes");
+
+    w.fishes.startle(3);
+    swim(&mut w, 2, |_| {});
+    let hidden = w.fishes.fishes.iter().filter(|f| f.motion.in_hole());
+    assert!(hidden.count() >= 6, "they do not follow the one in fright");
+}
+
+/// Condition and length (relative to the largest) of the most bullied chromis after some weeks.
+fn last_of(chromis: usize, tangs: usize, days: usize, drifting: f32) -> (f32, f32) {
+    let mut w = tank(0, 0);
+    w.set_fishes(FishSpecies::Chromis, chromis);
+    w.set_fishes(FishSpecies::YellowTang, tangs);
+    for _ in 0..days {
+        w.ecology.life.nori_g = 2.0;
+        keep(&mut w, 1, drifting);
+    }
+    assert_balanced(&w);
+    let of = w.fishes.fishes.iter();
+    let of: Vec<_> = of.filter(|f| f.species == FishSpecies::Chromis).collect();
+    assert_eq!(of.len(), chromis, "some have died");
+    let last = of
+        .iter()
+        .max_by(|a, b| a.standing.bullied.total_cmp(&b.standing.bullied));
+    let last = last.expect("a chromis");
+    let largest = of.iter().map(|f| f.length_m).fold(0.0, f32::max);
+    (last.condition(), last.length_m / largest)
+}
+
+#[test]
+fn bullied_chromis_stay_thin_less_so_in_a_large_shoal() {
+    const PLENTY: f32 = 0.3;
+    let (pair, short) = last_of(2, 0, 60, PLENTY);
+    let (shoal, shorter) = last_of(7, 0, 60, PLENTY);
+    let (busy, _) = last_of(7, 2, 60, PLENTY);
+    println!("pair {pair:.2} {short:.2}, shoal {shoal:.2} {shorter:.2}, with tangs {busy:.2}");
+    // Thin, but far from starving
+    assert!((0.7..0.95).contains(&pair), "{pair}");
+    assert!(shoal > pair + 0.1 && busy > shoal + 0.01, "{shoal} {busy}");
+    assert!(shorter > short, "{shorter} {short}");
 }
 
 /// Share of the time in which each fish, out of its shelter, has an end of its body or fins in the drawn rock or in

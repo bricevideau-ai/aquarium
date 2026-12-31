@@ -39,6 +39,7 @@ pub mod sandbed;
 pub mod seaweed;
 mod seaweed_traits;
 pub mod settled;
+pub mod shoal;
 pub mod showcase;
 pub mod shrimp;
 pub mod shrimp_den;

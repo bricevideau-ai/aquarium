@@ -96,6 +96,8 @@ pub(crate) struct Habit {
     pub shy: bool,
     /// It hides near others of its species.
     pub shoals: bool,
+    /// They hang and move together with the largest of them, which chases the others ([`crate::shoal`]).
+    pub schools: bool,
     /// How far a hovering one bobs (a firefish: 1).
     pub bob: f32,
     /// It rests on this ground instead of hovering, and picks at it now and then if it does not live
@@ -132,6 +134,7 @@ impl Habit {
         snout_up: 0.24,
         shy: true,
         shoals: true,
+        schools: false,
         bob: 1.0,
         perch: None,
         belly_to_rock: false,
@@ -153,6 +156,7 @@ impl Habit {
         snout_up: 0.0,
         shy: false,
         shoals: false,
+        schools: false,
         bob: 1.0,
         perch: None,
         belly_to_rock: false,
@@ -174,6 +178,7 @@ impl Habit {
         snout_up: 0.12,
         shy: false,
         shoals: true,
+        schools: false,
         bob: 2.5,
         perch: None,
         belly_to_rock: false,
@@ -195,6 +200,7 @@ impl Habit {
         snout_up: 0.05,
         shy: false,
         shoals: true,
+        schools: false,
         bob: 1.6,
         perch: None,
         belly_to_rock: false,
@@ -217,6 +223,7 @@ impl Habit {
         snout_up: 0.0,
         shy: true,
         shoals: true,
+        schools: false,
         bob: 0.8,
         perch: None,
         belly_to_rock: false,
@@ -238,6 +245,7 @@ impl Habit {
         snout_up: 0.0,
         shy: false,
         shoals: false,
+        schools: false,
         bob: 1.0,
         perch: None,
         belly_to_rock: false,
@@ -273,6 +281,7 @@ impl Habit {
         snout_up: 0.0,
         shy: true,
         shoals: false,
+        schools: false,
         bob: 1.0,
         perch: None,
         belly_to_rock: false,
@@ -294,6 +303,7 @@ impl Habit {
         snout_up: 0.0,
         shy: true,
         shoals: false,
+        schools: false,
         bob: 0.8,
         perch: None,
         belly_to_rock: true,
@@ -302,6 +312,8 @@ impl Habit {
         range_m: 0.35,
         stay_s: (1.5, 8.0),
         likes: [1.0, 0.6, 0.9, 0.8],
+        looks_in: 0.0,
+        schools: true,
         ..Self::ANTHIAS
     };
     pub const YELLOW_WRASSE: Self = Self {
@@ -329,6 +341,7 @@ impl Habit {
         snout_up: 0.0,
         shy: true,
         shoals: false,
+        schools: false,
         bob: 0.0,
         perch: Some(Perch::Rock),
         belly_to_rock: false,
@@ -379,6 +392,9 @@ enum Act {
     Visit,
     /// Into its burrow and out again with a mouthful of sand.
     Dig,
+    /// After a smaller one of its shoal, and away from the one that chases it.
+    Chase,
+    Dodge,
 }
 
 /// A mouthful of sand, step by step.
@@ -451,6 +467,16 @@ pub struct Motion {
     /// Whether it has food in its mouth for its shrimp, and how often it has brought some.
     brings: bool,
     brought: u32,
+    /// In a shoal: how often it has led the others on, and the last time that it has followed.
+    trips: u32,
+    followed: Option<u32>,
+    /// Seconds until it follows, until the next chase or the end of this one, and until it dives with the others.
+    follow_s: Option<f32>,
+    chase_s: f32,
+    dive_s: Option<f32>,
+    /// The one it chases, and whether it is in its hole because it was chased there.
+    prey: Option<u32>,
+    driven: bool,
     /// Where its last stroke brought it.
     came_to: V3,
     dice: Dice,
@@ -490,6 +516,8 @@ pub(crate) struct Sea<'a> {
     pub others: &'a [(V3, f32)],
     /// All those of other species.
     pub strangers: &'a [(V3, f32)],
+    /// The rest of its shoal, if it lives in one.
+    pub shoal: Option<&'a Shoal>,
 }
 
 /// The body that is moved.
@@ -499,6 +527,8 @@ pub(crate) struct Swimmer<'a> {
     /// Its middle is this high over the ground when it rests there (m).
     pub belly_m: f32,
     pub itch: f32,
+    /// How much the largest of its shoal bothers it, 0..1.
+    pub bullied: f32,
     pub shape: Shape,
     /// Its burrow, whether it can lie in it yet, and whether there is something to dig there.
     /// Whether pistol shrimps live with it.
@@ -512,6 +542,63 @@ pub(crate) struct Swimmer<'a> {
     pub home: &'a Territory,
     pub pos: &'a mut V3,
     pub nose: &'a mut V3,
+}
+
+/// One of the others in the shoal of a fish.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Mate {
+    pub id: u32,
+    pub pos: V3,
+    /// Where it holds its place, or will.
+    pub place: V3,
+    /// It has taken fright, not just been chased off.
+    pub flees: bool,
+    pub hides: bool,
+    /// The one it chases.
+    pub chases: Option<u32>,
+    pub bullied: f32,
+}
+
+/// The rest of the shoal, for one of its fishes.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Shoal {
+    /// Where the one that leads holds its place, and how often it has led them on. None for that one itself.
+    pub leader: Option<(V3, u32)>,
+    pub mates: Vec<Mate>,
+    /// How often this one chases another (1/s).
+    pub chases_s: f32,
+}
+
+/// Life in a shoal. Lengths without a unit are in body lengths; all but the distance between them is by eye.
+mod school {
+    /// How far they keep from each other, and how flat the shoal is.
+    pub const APART: f32 = 1.9;
+    pub const FLAT: f32 = 0.6;
+    /// So many places are looked at for one beside the others.
+    pub const LOOKS: usize = 10;
+    /// Share of its moves with which the leader takes them elsewhere, and how soon they follow (s).
+    pub const LEADS_ON: f32 = 0.35;
+    pub const FOLLOWS_S: (f32, f32) = (0.05, 0.8);
+    /// They dive within this time (s) of one that takes fright and is this near (m).
+    pub const DIVES_S: (f32, f32) = (0.03, 0.2);
+    pub const SEEN_M: f32 = 1.0;
+    /// A chase lasts so long at most (s), at this speed, and ends this near to the other. That one is faster.
+    pub const CHASE_S: (f32, f32) = (0.8, 2.0);
+    pub const CHASES: f32 = 4.0;
+    pub const CAUGHT: f32 = 0.6;
+    pub const DODGES: f32 = 5.0;
+    /// How fast they turn then (rad/s).
+    pub const TURN: f32 = 8.0;
+    /// It gets away this far, and stays there for a while (s).
+    pub const OFF: (f32, f32) = (2.5, 5.0);
+    pub const OFF_S: (f32, f32) = (3.0, 8.0);
+    /// How much of the direction it takes is chance.
+    pub const CHANCE: f32 = 0.7;
+    pub const DODGING: f32 = 0.3;
+    /// Share of the chases that end in its hole when it is bullied all the time.
+    pub const HIDES: f32 = 0.5;
+    /// How much longer it waits between snaps then.
+    pub const WARY: f32 = 1.5;
 }
 
 impl Swimmer<'_> {
@@ -818,7 +905,7 @@ mod go_in {
     pub const CORNER_M: f32 = 0.012;
     pub const STRAIGHT_ON_M: f32 = 0.014;
     /// How fast it turns, in a fright and calmly (rad/s).
-    pub const TURN_FRIGHT: f32 = 16.0;
+    pub const TURN_FRIGHT: f32 = 14.0;
     pub const TURN: f32 = 2.6;
     /// Speed in a fright, relative to `DART`.
     pub const SLOWER: f32 = 0.7;
@@ -919,6 +1006,11 @@ impl Motion {
         self.brought
     }
 
+    /// The one of its shoal that it is after.
+    pub fn chases(&self) -> Option<u32> {
+        self.prey
+    }
+
     /// Whether the sand it bites is only sifted for food, and falls where it lies.
     pub fn sifts(&self) -> bool {
         self.sifting && self.act == Act::Dig
@@ -995,6 +1087,9 @@ impl Motion {
         if me.on_guard() && (self.sits() || self.sifts()) {
             self.keep_guard(me, sea);
         }
+        if let Some(shoal) = sea.shoal {
+            self.heed(me, sea, shoal, dt);
+        }
         match self.act {
             Act::Hover => self.hover(me, sea, dt),
             Act::Snap => {
@@ -1010,14 +1105,19 @@ impl Motion {
             Act::Visit => self.visit(me, sea, dt),
             Act::Pick => self.pick(me, sea, dt),
             Act::Dig => self.dig(me, sea, dt),
+            Act::Chase => self.chase(me, sea, dt),
+            Act::Dodge => self.dodge(me, sea, dt),
         }
         let tight = match self.act {
-            Act::Hover | Act::Snap | Act::Pick | Act::Visit => self.keep_clear(me, sea, dt),
+            Act::Hover | Act::Snap | Act::Pick | Act::Visit | Act::Chase | Act::Dodge => {
+                self.keep_clear(me, sea, dt)
+            }
             Act::Flee | Act::Retire | Act::InHole | Act::Dig => false,
         };
         let asleep = sea.light < me.habit.bedtime;
         let spread = match self.act {
-            Act::Hover | Act::Visit => 1.0,
+            Act::Hover | Act::Visit | Act::Chase => 1.0,
+            Act::Dodge => school::DODGING,
             Act::Pick | Act::Dig => pose::PICKING,
             Act::Snap => pose::SNAPPING,
             Act::Retire => pose::RETIRING,
@@ -1182,6 +1282,11 @@ impl Motion {
         self.stay_s -= dt;
         self.snap_s -= dt;
         self.clean_s -= dt * (hover::ITCH + me.itch);
+        if let Some(shoal) = sea.shoal {
+            if self.school(me, sea, shoal, dt) {
+                return;
+            }
+        }
         if let Some(&next) = self.way.last() {
             self.seat = None;
             let left = self.swim_to(me, sea, next, me.habit.cruise, dt);
@@ -1233,6 +1338,18 @@ impl Motion {
                 return;
             }
             let mut to = me.home.places[self.dice.pick(me.home.places.len())];
+            if let Some(shoal) = sea.shoal {
+                to = match shoal.leader {
+                    Some((place, _)) => self.beside_others(me, sea, shoal, place),
+                    None if self.dice.roll() > school::LEADS_ON => {
+                        self.beside_others(me, sea, shoal, self.place)
+                    }
+                    None => {
+                        self.trips += 1;
+                        to
+                    }
+                };
+            }
             if self.brings {
                 to = me.home.places[0];
             }
@@ -1246,7 +1363,8 @@ impl Motion {
         if self.snap_s <= 0.0 && (me.habit.plankton || sea.food_g > hover::FOOD_G) {
             // Something drifts by, upstream more often than not
             let keen = 1.0 / (hover::KEEN + (sea.food_g / hover::PLENTY_G).min(1.0));
-            self.snap_s = self.dice.within(hover::SNAP_S) * keen;
+            self.snap_s =
+                self.dice.within(hover::SNAP_S) * keen * (1.0 + school::WARY * me.bullied);
             let aside: V3 = std::array::from_fn(|_| self.dice.between(-1.0, 1.0));
             let mut dir = normalize(add_scaled(aside, *me.nose, hover::AHEAD));
             let mut room = me.habit.room_m(me.length_m);
@@ -1417,7 +1535,9 @@ impl Motion {
         }
         let w = ((speed / l - swim::DRIFTS) / swim::GOES).clamp(0.0, 1.0);
         let want = normalize(std::array::from_fn(|k| w * going[k] + (1.0 - w) * into[k]));
-        let most = if lengths > HURRY {
+        let most = if matches!(self.act, Act::Chase | Act::Dodge) {
+            school::TURN
+        } else if lengths > HURRY {
             swim::TURN
         } else {
             me.habit.turn
@@ -1443,6 +1563,176 @@ impl Motion {
                     swim::PUSH * me.length_m * (1.0 - gap / near) * dt,
                 );
             }
+        }
+    }
+
+    /// Take fright with the others, and get out of the way of the one that chases it.
+    fn heed(&mut self, me: &mut Swimmer, sea: &Sea, shoal: &Shoal, dt: f32) {
+        if self.act == Act::InHole {
+            self.dive_s = None;
+            return;
+        }
+        if matches!(self.act, Act::Flee | Act::Retire) {
+            return;
+        }
+        self.driven = false;
+        let dives = |m: &Mate| m.flees && dist(m.pos, *me.pos) < school::SEEN_M;
+        if self.dive_s.is_none() && shoal.mates.iter().any(dives) {
+            self.dive_s = Some(self.dice.within(school::DIVES_S));
+        }
+        if let Some(left) = &mut self.dive_s {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.dive_s = None;
+                self.prey = None;
+                self.startle();
+                return;
+            }
+        }
+        let bully = shoal.mates.iter().find(|m| m.chases == Some(me.id));
+        let Some(bully) = bully.filter(|_| matches!(self.act, Act::Hover | Act::Snap)) else {
+            return;
+        };
+        self.follow_s = None;
+        if self.dice.roll() < school::HIDES * me.bullied {
+            self.startle();
+            self.driven = true;
+            return;
+        }
+        let away = towards(bully.pos, *me.pos);
+        let wide = me.habit.room_m(me.length_m);
+        let mut best = (0.0, None);
+        for _ in 0..school::LOOKS {
+            let aside: V3 = std::array::from_fn(|_| self.dice.between(-1.0, 1.0));
+            let dir = normalize(add_scaled(away, aside, school::CHANCE));
+            let to = add_scaled(*me.pos, dir, self.dice.within(school::OFF) * me.length_m);
+            let far = dist(to, bully.pos);
+            if far > best.0
+                && sea.chart.room_at(sea.baked, to) > wide
+                && sea.chart.clear(sea.baked, *me.pos, to, wide)
+            {
+                best = (far, Some(to));
+            }
+        }
+        if let Some(to) = best.1 {
+            self.way = vec![to];
+            self.place = to;
+            self.act = Act::Dodge;
+        }
+    }
+
+    fn dodge(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) {
+        let to = self.place;
+        if self.swim_to(me, sea, to, school::DODGES, dt) < hover::CORNER * me.length_m
+            || self.way.is_empty()
+        {
+            self.way.clear();
+            self.act = Act::Hover;
+            self.stay_s = self.dice.within(school::OFF_S);
+        }
+    }
+
+    fn chase(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) {
+        self.chase_s -= dt;
+        let mates = sea.shoal.map_or(&[][..], |s| &s.mates);
+        let prey = mates.iter().find(|m| Some(m.id) == self.prey && !m.hides);
+        let wide = swim::SLACK * me.habit.room_m(me.length_m);
+        let prey = prey.map(|m| m.pos).filter(|&p| {
+            self.chase_s > 0.0
+                && dist(p, *me.pos) > school::CAUGHT * me.length_m
+                && sea.chart.clear(sea.baked, *me.pos, p, wide)
+        });
+        let Some(prey) = prey else {
+            // Back to its place
+            self.prey = None;
+            self.act = Act::Hover;
+            self.chase_s = 0.0;
+            self.way = Self::way(me, sea, self.place).unwrap_or_default();
+            return;
+        };
+        // Not braking for it
+        let to = add_scaled(prey, towards(*me.pos, prey), 2.0 * me.length_m);
+        self.swim_to(me, sea, to, school::CHASES, dt);
+    }
+
+    /// Follow the leader, or chase one of the others. Returns whether it sets out on a chase.
+    fn school(&mut self, me: &mut Swimmer, sea: &Sea, shoal: &Shoal, dt: f32) -> bool {
+        if let Some((place, trips)) = shoal.leader {
+            if self.followed != Some(trips) {
+                self.followed = Some(trips);
+                self.follow_s = Some(self.dice.within(school::FOLLOWS_S));
+            }
+            if let Some(left) = &mut self.follow_s {
+                *left -= dt;
+                if *left <= 0.0 {
+                    self.follow_s = None;
+                    let to = self.beside_others(me, sea, shoal, place);
+                    if let Some(way) = Self::way(me, sea, to) {
+                        self.place = to;
+                        self.way = way;
+                        self.stay_s = self.dice.within(me.habit.stay_s);
+                    }
+                }
+            }
+        }
+        if self.dice.roll() >= shoal.chases_s * dt {
+            return false;
+        }
+        // Rather the smallest
+        let out = |m: &&Mate| !m.hides && m.bullied > 0.0;
+        let all: f32 = shoal.mates.iter().filter(out).map(|m| m.bullied).sum();
+        let mut left = self.dice.roll() * all;
+        let prey = shoal.mates.iter().filter(out).find(|m| {
+            left -= m.bullied;
+            left <= 0.0
+        });
+        self.prey = prey.map(|m| m.id);
+        if self.prey.is_none() {
+            return false;
+        }
+        self.chase_s = self.dice.within(school::CHASE_S);
+        self.way.clear();
+        self.act = Act::Chase;
+        true
+    }
+
+    /// A free place in the shoal that hangs around `middle`.
+    fn beside_others(&mut self, me: &Swimmer, sea: &Sea, shoal: &Shoal, middle: V3) -> V3 {
+        let wide = me.habit.room_m(me.length_m);
+        let apart = school::APART * me.length_m;
+        // A ball with room for all of them
+        let size = apart * (0.75 / PI * (shoal.mates.len() + 1) as f32).cbrt();
+        let mut best = (-1.0, middle);
+        for _ in 0..school::LOOKS {
+            let dir = normalize(std::array::from_fn(|_| self.dice.between(-1.0, 1.0)));
+            let far = size * self.dice.roll().cbrt();
+            let to = add_scaled(middle, [dir[0], school::FLAT * dir[1], dir[2]], far);
+            let free = shoal.mates.iter().filter(|m| !m.hides);
+            let free = free.map(|m| dist(m.place, to)).fold(apart, f32::min);
+            if free > best.0
+                && sea.chart.room_at(sea.baked, to) > wide
+                && sea.chart.clear(sea.baked, middle, to, wide)
+            {
+                best = (free, to);
+            }
+        }
+        best.1
+    }
+
+    /// Where it holds its place, how often it has led its shoal on, and what the others see of it.
+    pub(crate) fn as_leader(&self) -> (V3, u32) {
+        (self.place, self.trips)
+    }
+
+    pub(crate) fn as_mate(&self, id: u32, pos: V3, bullied: f32) -> Mate {
+        Mate {
+            id,
+            pos,
+            place: if self.started { self.place } else { pos },
+            flees: self.act == Act::Flee && !self.driven,
+            hides: matches!(self.act, Act::Flee | Act::Retire | Act::InHole),
+            chases: self.prey,
+            bullied,
         }
     }
 
@@ -1878,7 +2168,8 @@ impl Motion {
         let before = dist(*me.pos, home.mouth);
         let inside =
             aside < go_in::ASIDE_M * size && depth < dist(home.mouth, home.hole) + go_in::OUTSIDE_M;
-        if !inside && before > go_in::AT_MOUTH_M {
+        let swims = !inside && before > go_in::AT_MOUTH_M;
+        if swims {
             if self.way.is_empty() {
                 let wide = me.habit.room_m(me.length_m);
                 let way = sea.chart.way(sea.baked, *me.pos, home.mouth, wide);
@@ -1918,7 +2209,10 @@ impl Motion {
             home.out
         };
         let facing = dot(*me.nose, want);
-        let most = if fleeing {
+        let most = if fleeing && swims {
+            // It has turned already in this step
+            0.0
+        } else if fleeing {
             go_in::TURN_FRIGHT
         } else {
             go_in::TURN
