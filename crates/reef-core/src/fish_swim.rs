@@ -446,6 +446,8 @@ pub struct Motion {
     spits: u32,
     /// Whether it only sifts the sand where it lies, rather than digging.
     sifting: bool,
+    /// The way its snout points where it lies on the ground.
+    lies: V3,
     /// Where its last stroke brought it.
     came_to: V3,
     dice: Dice,
@@ -606,6 +608,10 @@ pub(crate) mod rest {
     pub const OFF: f32 = 1.5;
     /// Snout up from the ground (sine).
     pub const SNOUT_UP: f32 = 0.10;
+    /// It lies on the ground so far ahead of its middle and behind it.
+    pub const SPANS: f32 = 0.4;
+    /// On ground that climbs like this (y of the way ahead) it does not raise its snout any further.
+    pub const STEEP: f32 = 0.35;
     /// Room (m) on its way when it snaps at something from the ground, and least rise of that way (y).
     pub const SNAP_ROOM_M: f32 = 0.0045;
     pub const SNAP_UP: f32 = 0.25;
@@ -1290,8 +1296,19 @@ impl Motion {
             let [x, z] = b.out;
             level = [x * cos + z * sin, 0.0, z * cos - x * sin];
         }
-        let along = normalize(add_scaled(level, up, -dot(level, up)));
-        let mut rise = rest::SNOUT_UP;
+        let mut along = normalize(add_scaled(level, up, -dot(level, up)));
+        if guarded.is_some() {
+            // The ramp under all of it, not just under its middle
+            let reach = rest::SPANS * me.length_m;
+            let under = |far: f32| {
+                let p = add_scaled(*me.pos, level, far);
+                sea.chart.sand_y(sea.baked, p[0], p[2])
+            };
+            let climbs = (under(reach) - under(-reach)) / (2.0 * reach);
+            along = normalize([level[0], climbs, level[2]]);
+        }
+        // Lying uphill it looks up already
+        let mut rise = rest::SNOUT_UP * (1.0 - along[1] / rest::STEEP).clamp(0.0, 1.0);
         if !me.habit.plankton && self.snap_s <= rest::PECK_TAKES_S {
             let nod = (PI * (self.snap_s / rest::PECK_TAKES_S).clamp(0.0, 1.0)).sin();
             rise -= rest::PECK_DOWN * nod;
@@ -1301,6 +1318,7 @@ impl Motion {
             }
         }
         let want = normalize(add_scaled(along, up, rise));
+        self.lies = want;
         if guarded.is_some() {
             turn_level(me.nose, want, me.habit.turn * dt);
         } else {
@@ -1654,7 +1672,11 @@ impl Motion {
             }
             Digs::Bites => {
                 self.gape = self.gape.max(pose::AJAR);
-                let level = normalize([me.nose[0], 0.0, me.nose[2]]);
+                let level = if self.sifting {
+                    self.lies
+                } else {
+                    normalize([me.nose[0], 0.0, me.nose[2]])
+                };
                 let want = normalize(add_scaled(level, [0.0, 1.0, 0.0], -dig::NODS));
                 turn(me.nose, want, dig::TURN * dt);
                 if self.dig_s <= 0.0 {
@@ -1669,8 +1691,7 @@ impl Motion {
             Digs::Sorts => {
                 let chews = 0.5 + 0.5 * (guard::CHEWS * self.dig_s).sin();
                 self.gape = self.gape.max(guard::CHEWS_WIDE * chews);
-                let level = normalize([me.nose[0], rest::SNOUT_UP, me.nose[2]]);
-                turn(me.nose, level, dig::TURN * dt);
+                turn(me.nose, self.lies, dig::TURN * dt);
                 if self.dig_s <= 0.0 {
                     self.dig = Digs::Spits;
                     self.dig_s = dig::SPIT_S;

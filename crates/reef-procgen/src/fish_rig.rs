@@ -69,6 +69,8 @@ const QUIVERS_PER_S: f32 = 6.0;
 const QUIVER: f32 = 0.16;
 /// Propped on its front fins: these links lay the hind part flat again, and the middle comes down by this for each rad.
 const LEVELS_OFF: usize = 3;
+/// It raises its head less and less where its snout points up already, between these (y of the way it points).
+const UPHILL: [f32; 2] = [0.12, 0.42];
 const COMES_DOWN: f32 = 0.10;
 /// The pectoral fins then stand off by this and their tips point down by this (rad); the pelvic fins stand steeper and
 /// further apart by these (rad). Little is left of the sculling.
@@ -670,7 +672,8 @@ impl Rig {
         let hover = 1.0 - cruise;
         let live = if d.dead { 0.0 } else { 1.0 };
         let propped = if gait.props > 0.0 {
-            live * self.propped
+            // Uphill the head is up already
+            live * self.propped * (1.0 - smoothstep(UPHILL[0], UPHILL[1], d.nose[1]))
         } else {
             0.0
         };
