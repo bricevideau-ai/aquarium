@@ -6,9 +6,8 @@ mod common;
 use common::fast_world;
 use reef_core::matter::Cnp;
 use reef_core::seaweed::Grazer;
-use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::ReefWorld;
-use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_NO3, SP_PO4, SP_TA, SP_TAN};
+use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_NO3, SP_PO4, SP_TAN};
 
 /// Step only the plant for `days` in water of constant composition that supplies all but
 /// `missing` of what is asked. Returns what the plant took from the water in all (mol).
