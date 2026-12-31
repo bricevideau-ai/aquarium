@@ -28,6 +28,8 @@ const int BELOW = 2;
 const int SPINE = 3;
 // Width of the small knobs (paxillae) on the back, and large plates along an edge
 const float KNOB = 0.0135;
+// Knobs of the middle row of an arm are so much larger
+const float KEEL = 1.6;
 const float EDGE_PLATES = 46.0;
 
 varying vec3 v_world_pos;
@@ -53,29 +55,48 @@ float blotched(vec3 at) {
 	return smoothstep(0.50, 0.68, 0.55 * spots + 0.30 * (0.5 + 0.5 * bars) + 0.25 * noise3(at * 9.0 + seed * 5.0));
 }
 
-// The knob at `p`: distance from its middle, distance to its edge, and a random number of its own
+// The knob at `p` (across the arm and along it, in widths of a knob): distance to its rim (0 outside .. 1 in its middle), a
+// random number of its own, and 1 in the middle row. They stand in rows along the arm, each half a step on from the next
+// one, so on a hexagonal lattice, and none quite in its place.
 vec3 knob(vec2 p) {
-	// How far they are off a square lattice
-	const float OFF = 0.85;
-	vec2 c = floor(p);
-	float first = 9.0;
-	float second = 9.0;
-	float own = 0.0;
+	const float STEP = 1.1547;
+	// How far they are off it, how much their size differs, and how much wider the middle row is
+	const float OFF = 0.55;
+	const float DIFFER = 0.24;
+	float half_keel = 0.5 * KEEL;
+	float row = abs(p.x) < half_keel ? 0.0 : sign(p.x) * (1.0 + floor(abs(p.x) - half_keel));
+	// Of the lines between knobs, the nearest one: power distances let the large ones take more room
+	float first = 99.0;
+	float second = 99.0;
+	vec3 found = vec3(0.0);
 	for (int i = -1; i <= 1; i++) {
+		float r = row + float(i);
+		bool keel = r == 0.0;
+		float wide = keel ? KEEL : 1.0;
+		float mid_x = keel ? 0.0 : sign(r) * (half_keel + abs(r) - 0.5);
+		float along = STEP * wide;
+		float shift = 0.5 * mod(abs(r), 2.0);
+		float n = floor(p.y / along - shift);
 		for (int j = -1; j <= 1; j++) {
-			vec2 cell = c + vec2(float(i), float(j));
-			vec2 mid = cell + 0.5 + OFF * (vec2(hash21(cell + 7.0), hash21(cell + 19.0)) - 0.5);
-			float d = distance(p, mid);
-			if (d < first) {
+			vec2 cell = vec2(r + 40.0, n + float(j)) + floor(seed * 100.0);
+			vec2 off = OFF * (vec2(hash21(cell + 7.0), hash21(cell + 19.0)) - 0.5);
+			vec2 mid = vec2(mid_x + off.x, (n + float(j) + 0.5 + shift + off.y) * along);
+			float own = hash21(cell);
+			float size = 0.5 * wide * (1.0 + DIFFER * (hash21(cell + 31.0) - 0.5));
+			vec2 d = p - mid;
+			float power = dot(d, d) - size * size;
+			if (power < first) {
 				second = first;
-				first = d;
-				own = hash21(cell);
+				first = power;
+				found = vec3(1.0 - length(d) / (1.12 * size), own, keel ? 1.0 : 0.0);
 			} else {
-				second = min(second, d);
+				second = min(second, power);
 			}
 		}
 	}
-	return vec3(first, second - first, own);
+	// Knobs that touch keep a furrow between them
+	found.x = min(found.x, 0.8 * (second - first));
+	return found;
 }
 
 void fragment() {
@@ -90,20 +111,19 @@ void fragment() {
 	float ao = 1.0;
 	float bump_h = 0.0;
 	if (part == TOP) {
-		// Small knobs, packed without order
-		vec2 at = v_local.xz / KNOB + floor(seed * 100.0);
+		vec2 at = UV / KNOB;
 		vec3 k = knob(at);
-		float own = k.z;
+		float own = k.y;
 		// Seen from afar they run together
 		float near = 1.0 - smoothstep(0.35, 0.9, length(fwidth(v_local.xz)) / KNOB);
 		// Each is a tuft of short blunt spines
 		float tuft = noise3(vec3(at * 5.0, own * 9.0));
-		float round_top = smoothstep(0.0, 0.45, k.y) * (1.0 - smoothstep(0.15, 0.62, k.x));
+		float round_top = smoothstep(0.0, 0.40, k.x);
 		float plate = mix(0.62, round_top * mix(0.55, 1.35, tuft), near);
 		vec3 tint = mix(pale, dark, clamp(marks * 0.9 + (own - 0.5) * 0.45, 0.0, 1.0));
 		// Darker in the middle of the body, and a little paler along the middle of an arm
 		tint = mix(tint, dark, 0.45 * smoothstep(0.17, 0.03, UV.y));
-		tint = mix(tint, white, 0.10 * smoothstep(0.018, 0.006, abs(UV.x)));
+		tint = mix(tint, white, 0.05 * k.z);
 		col = mix(mix(dark, tint, 0.35) * 0.6, tint * mix(0.80, 1.65, own), clamp(plate, 0.0, 1.0));
 		bump_h = near * round_top * mix(0.8, 1.5, own) * mix(0.7, 1.2, tuft);
 		// The outermost row belongs to the edge
