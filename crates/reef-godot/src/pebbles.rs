@@ -13,6 +13,7 @@ use reef_kernels::{idx_2d, idx_sand, PatchMaterial};
 
 use crate::bedvis::sulfide_stain;
 use crate::flowvis::next_rand;
+use crate::loose_sand::{Lying, SPARE};
 use crate::paint::SPREAD;
 use crate::surfacevis::COVERING_G_M2;
 use crate::{procvis, ReefController};
@@ -48,6 +49,82 @@ fn grain_color(pick: f32, tone: f32) -> Color {
     Color::from_rgba(r, g, b, alpha)
 }
 
+/// Colour of a grain from under the sand, by two random numbers.
+pub(crate) fn buried_grain_color([pick, tone]: [f32; 2]) -> Color {
+    grain_color(pick, 0.86 + tone * 0.22)
+}
+
+/// Half the size of the next grain (m): longer than wide, and flat.
+fn grain_half(rng: &mut u32) -> [f32; 3] {
+    let r = grain_radius(rng);
+    [(1.08, 0.72), (0.55, 0.36), (0.80, 0.48)]
+        .map(|(least, more)| r * (least + next_rand(rng) * more))
+}
+
+/// How the next grain is turned: any way about the vertical, and tipped a little.
+fn grain_turn(rng: &mut u32) -> Basis {
+    /// The range in which it is tipped (rad).
+    const TIPPED: f32 = 0.62;
+    let yaw = next_rand(rng) * std::f32::consts::TAU;
+    let pitch = (next_rand(rng) - 0.5) * TIPPED;
+    let roll = (next_rand(rng) - 0.5) * TIPPED;
+    Basis::from_euler(EulerOrder::YXZ, Vector3::new(pitch, yaw, roll))
+}
+
+/// The middle of the next grain stands this share of its height over the sand, give or take (m).
+fn grain_stands(rng: &mut u32, high: f32) -> f32 {
+    const PROUD: f32 = 0.34;
+    const UNEVEN_M: f32 = 0.0015;
+    high * PROUD + (next_rand(rng) - 0.35) * UNEVEN_M
+}
+
+/// Grains on a level tray around the origin, half `wide` (m), for a gallery.
+pub(crate) fn tray(wide: f32) -> (Vec<Lying>, Vec<Color>) {
+    /// One for each square of this size (m), as in the tank.
+    const APART_M: f32 = 0.0052;
+    let n = (wide / APART_M) as i32;
+    let mut rng = SPREAD;
+    let mut grain = |i: i32, j: i32| {
+        let place = |k: i32, r: f32| (k as f32 + r - 0.5) * APART_M;
+        let (x, z) = (place(i, next_rand(&mut rng)), place(j, next_rand(&mut rng)));
+        let half = grain_half(&mut rng);
+        let y = grain_stands(&mut rng, half[1]);
+        let at = Transform3D::new(grain_turn(&mut rng), Vector3::new(x, y, z));
+        let tone = grain_tone(&mut rng);
+        (Lying { at, half }, grain_color(next_rand(&mut rng), tone))
+    };
+    (-n..=n)
+        .flat_map(|i| (-n..=n).map(move |j| (i, j)))
+        .map(|(i, j)| grain(i, j))
+        .unzip()
+}
+
+/// The mesh of all grains: a sphere, which the pebble shader breaks and rounds for each in its own way.
+fn no_grains(cuts: usize) -> Gd<MultiMesh> {
+    let mut mm = MultiMesh::new_gd();
+    mm.set_transform_format(TransformFormat::TRANSFORM_3D);
+    mm.set_use_colors(true);
+    mm.set_use_custom_data(true);
+    let mut mesh = ArrayMesh::new_gd();
+    procvis::add_proc_surface(&mut mesh, &reef_procgen::proc_mesh::icosphere(cuts));
+    mm.set_mesh(&mesh);
+    mm
+}
+
+/// `grains` as a picture, with some to spare.
+pub(crate) fn drawn_grains(grains: &[Lying], colors: &[Color]) -> Gd<MultiMesh> {
+    let mut mm = no_grains(2);
+    let hidden = Transform3D::new(Basis::from_scale(Vector3::ZERO), Vector3::ZERO);
+    mm.set_instance_count((grains.len() + SPARE) as i32);
+    for i in 0..grains.len() + SPARE {
+        let at = grains.get(i).map_or(hidden, |g| g.drawn());
+        mm.set_instance_transform(i as i32, at);
+        mm.set_instance_color(i as i32, colors.get(i).copied().unwrap_or(Color::WHITE));
+        mm.set_instance_custom_data(i as i32, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
+    }
+    mm
+}
+
 /// Sand finer than this is drawn as an even carpet, without single grains.
 pub(crate) const FINE_SAND_MM: f32 = 1.2;
 
@@ -58,11 +135,18 @@ impl ReefController {
     /// and crisp pebble-on-pebble shadows in a single draw call). With `data_cutaway` (a data
     /// overlay on the sand) the grains against the glass are left out: they would cover it.
     #[func]
-    fn build_sand_pebble_multimesh(&self, target_count: i32, data_cutaway: bool) -> Gd<MultiMesh> {
-        let mut mm = MultiMesh::new_gd();
-        mm.set_transform_format(TransformFormat::TRANSFORM_3D);
-        mm.set_use_colors(true);
-        mm.set_use_custom_data(true);
+    fn build_sand_pebble_multimesh(
+        &mut self,
+        target_count: i32,
+        data_cutaway: bool,
+    ) -> Gd<MultiMesh> {
+        // The picture of all grains is coarser from afar
+        let cuts = if procvis::SEEN_FROM_AFAR.load(Relaxed) {
+            1
+        } else {
+            2
+        };
+        let mut mm = no_grains(cuts);
         let Some(world) = self.sim.view.as_ref() else {
             return mm;
         };
@@ -70,16 +154,6 @@ impl ReefController {
         if world.config.bed.grain_diameter_mm < FINE_SAND_MM {
             return mm;
         }
-
-        // Unit icosphere; the pebble shader fractures and rounds every instance differently
-        let cuts = if procvis::SEEN_FROM_AFAR.load(Relaxed) {
-            1
-        } else {
-            2
-        };
-        let mut pebble_mesh = ArrayMesh::new_gd();
-        procvis::add_proc_surface(&mut pebble_mesh, &reef_procgen::proc_mesh::icosphere(cuts));
-        mm.set_mesh(&pebble_mesh);
 
         /// Pebbles on the open sand.
         const FEWEST: i32 = 500;
@@ -95,11 +169,6 @@ impl ReefController {
         /// They bank up this high against the rock, from this far away (m).
         const BANK_M: f32 = 0.0032;
         const BANK_FROM_M: f32 = 0.028;
-        /// The middle of a pebble stands this share of its height over the sand, give or take (m).
-        const PROUD: f32 = 0.34;
-        const UNEVEN_M: f32 = 0.0015;
-        /// The range in which it is tipped (rad).
-        const TIPPED: f32 = 0.62;
         /// Fines begin to hide pebbles at this share of the sand, over the next so much, and hide at most this many.
         const FINES_HIDE: [f32; 2] = [0.06, 0.30];
         const HIDDEN: f32 = 0.85;
@@ -108,7 +177,7 @@ impl ReefController {
         let desired = target_count.clamp(FEWEST, MOST) as usize;
         let mut rng = (world.config.aquascape.seed as u32) ^ SPREAD;
 
-        let mut transforms: Vec<Transform3D> = Vec::with_capacity(desired);
+        let mut tops: Vec<Option<Lying>> = Vec::with_capacity(desired);
         let mut colors: Vec<Color> = Vec::with_capacity(desired);
 
         // Jittered stratified grid + extra scatter so the sand bed has dense, non-overlapping organic relief
@@ -121,11 +190,8 @@ impl ReefController {
             for ix in 0..grid_x {
                 let jx = (next_rand(&mut rng) - 0.5) * STREWN;
                 let jz = (next_rand(&mut rng) - 0.5) * STREWN;
-                let base_r = grain_radius(&mut rng);
-                // Longer than wide, and flat
-                let sx = base_r * (1.08 + next_rand(&mut rng) * 0.72);
-                let sy = base_r * (0.55 + next_rand(&mut rng) * 0.36);
-                let sz = base_r * (0.80 + next_rand(&mut rng) * 0.48);
+                let half = grain_half(&mut rng);
+                let [sx, sy, sz] = half;
 
                 // Pebbles reach the glass, as real grains do, so no bare strip of sand shows
                 // between the last row and the cutaway (which is drawn 1 mm inside the glass)
@@ -148,20 +214,15 @@ impl ReefController {
                 } else {
                     0.0
                 };
-                let y = ys + sy * PROUD + (next_rand(&mut rng) - 0.35) * UNEVEN_M + rock_bank;
+                let y = ys + grain_stands(&mut rng, sy) + rock_bank;
 
-                let yaw = next_rand(&mut rng) * std::f32::consts::TAU;
+                let turn = grain_turn(&mut rng);
                 // Sand surface slope: pebbles lie on it
                 let sn = world.sand.normal_at(x, z);
-                let pitch = (next_rand(&mut rng) - 0.5) * TIPPED;
-                let roll = (next_rand(&mut rng) - 0.5) * TIPPED;
-
                 let tilt = Basis::from_euler(
                     EulerOrder::YXZ,
                     Vector3::new(sn[2].atan2(sn[1]), 0.0, -sn[0].atan2(sn[1])),
                 );
-                let rot = tilt * Basis::from_euler(EulerOrder::YXZ, Vector3::new(pitch, yaw, roll));
-                let scaled = rot * Basis::from_scale(Vector3::new(sx, sy, sz));
 
                 let c_pick = next_rand(&mut rng);
                 let tone = grain_tone(&mut rng);
@@ -170,13 +231,20 @@ impl ReefController {
                 // after every draw so the other pebbles keep their places as the sand changes)
                 let fines_cover = ((world.sand.fines_at(x, z) - FINES_HIDE[0]) / FINES_HIDE[1])
                     .clamp(0.0, HIDDEN);
-                if next_rand(&mut rng) < fines_cover {
-                    continue;
-                }
-                transforms.push(Transform3D::new(scaled, Vector3::new(x, y, z)));
+                let covered = next_rand(&mut rng) < fines_cover;
+                let at = Transform3D::new(tilt * turn, Vector3::new(x, y, z));
+                // One that is covered keeps its number, by which the shader and `loose_sand` know the others
+                tops.push((!covered).then_some(Lying { at, half }));
                 colors.push(col);
             }
         }
+
+        let hidden = Transform3D::new(Basis::from_scale(Vector3::ZERO), Vector3::ZERO);
+        let drawn = |l: &Option<Lying>| l.map_or(hidden, |l| l.drawn());
+        let mut transforms: Vec<Transform3D> = tops.iter().map(drawn).collect();
+        // Some to spare for the sand that animals dig up
+        transforms.resize(tops.len() + SPARE, hidden);
+        colors.resize(tops.len() + SPARE, Color::WHITE);
 
         // Real grains packed against the glass from the plenum to the surface, so the sand seen
         // through the glass is lit like the sand top instead of being a painted backdrop
@@ -191,6 +259,7 @@ impl ReefController {
             mm.set_instance_custom_data(i as i32, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
         }
         self.update_sand_pebble_ecology(mm.clone());
+        self.loose_sand.strewn(tops);
         mm
     }
 

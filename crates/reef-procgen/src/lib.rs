@@ -10,6 +10,7 @@ pub mod diadema;
 #[allow(clippy::needless_range_loop)]
 pub mod grain_pack;
 pub mod leather;
+pub mod loose_sand;
 mod support;
 pub mod surface_nets;
 pub mod urchin;

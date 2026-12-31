@@ -4,6 +4,9 @@ extends Gallery
 ##   --view <0..6>        0 = crab, 1 = brittle star, 2 = the crab's empty shell, 3 = both, 4 = long-spined urchin,
 ##                        5 = serpent star, 6 = sand star
 ##   --buried <0..1>      how deep the sand star is in the sand
+##   --grains <s>         lay grains of sand around the sand star, and let it lie on them for so long (s), then dig in for as
+##                        long, stay for a third of that and come up again; with --buried, it only goes that deep
+##   --throw              a mouthful of sand is thrown on the grains twice a second or so
 ##   --size <m>           width of the urchin without its spines
 ##   --banded <0..1>      how strongly its spines are banded, as in young ones
 ##   --angle <deg>        turn the camera around the subject
@@ -33,6 +36,8 @@ var _star: MeshInstance3D
 var _sand_star: MeshInstance3D
 var _puppet := CrawlerPuppet.new()
 var _off := Vector3.ZERO
+var _grains: MultiMeshInstance3D
+var _dig_s := number("--grains", 0.0)
 
 func _ready() -> void:
 	shot_frame = 12
@@ -46,6 +51,13 @@ func _ready() -> void:
 	_crab.visible = _view in [0, 2, 3]
 	_star.visible = _view in [1, 3, 5]
 	_sand_star.visible = _view == 6
+	if _dig_s > 0.0:
+		_grains = MultiMeshInstance3D.new()
+		_grains.multimesh = _puppet.strew(0.10)
+		_grains.material_override = Shaders.material("coral_pebble")
+		_grains.custom_aabb = AABB(Vector3(-0.2, -0.05, -0.2), Vector3(0.4, 0.1, 0.4))
+		add_child(_grains)
+		ground.position.y = -0.03
 	for i in SETTLE_FRAMES:
 		_pose((i - SETTLE_FRAMES) * FRAME_S, FRAME_S)
 	var target := Vector3(0, 0.004, 0)
@@ -88,8 +100,23 @@ func _pose(t: float, dt: float) -> void:
 	(_crab.material_override as ShaderMaterial).set_shader_parameter("bones", crab)
 	var star: PackedVector4Array = _puppet.star(at + apart, ahead, STAR, _about, dt)
 	(_star.material_override as ShaderMaterial).set_shader_parameter("bones", star)
-	var sand_star: PackedVector4Array = _puppet.sand_star(at, ahead, SAND_STAR, number("--buried", 0.0), dt)
+	var sand_star: PackedVector4Array = _puppet.sand_star(at + _lift(), ahead, SAND_STAR, _deep(t), dt)
 	(_sand_star.material_override as ShaderMaterial).set_shader_parameter("bones", sand_star)
+
+## A star on grains lies on top of them
+func _lift() -> Vector3:
+	return Vector3(0, 0.002, 0) if _dig_s > 0.0 else Vector3.ZERO
+
+## How deep the sand star is at the time `t`
+func _deep(t: float) -> float:
+	var most := number("--buried", 1.0 if _dig_s > 0.0 else 0.0)
+	if _dig_s <= 0.0:
+		return most
+	var u := t / _dig_s
+	return most * (clampf(u - 1.0, 0.0, 1.0) - clampf(u - 7.0 / 3.0, 0.0, 1.0))
+
+func _physics_process(delta: float) -> void:
+	_puppet.push_sand(delta)
 
 func _speed() -> float:
 	return SAND_STAR_WALKS if _view == 6 else WALKS
@@ -97,5 +124,9 @@ func _speed() -> float:
 func _move(dt: float) -> void:
 	var t := frame * dt
 	_pose(t, dt)
+	if _grains:
+		if has("--throw") and frame % 60 == 30:
+			_puppet.throw_sand(_grains.multimesh, Vector3(-0.05 + frame * 1e-6, 0.03, 0.05), Vector3(0.12, 0.06, -0.02), 12)
+		_puppet.move_sand(_grains.multimesh)
 	if _walk:
 		cam.position = _off + Vector3(0, 0, _speed() * t)

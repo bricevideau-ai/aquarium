@@ -21,6 +21,7 @@ mod flowvis;
 mod hairvis;
 mod inhabitants;
 mod landscape;
+mod loose_sand;
 mod matvis;
 mod paint;
 mod pebbles;
@@ -61,6 +62,7 @@ pub struct ReefController {
     troupe: shrimpvis::Troupe,
     pincushions: urchinvis::Pincushions,
     crawlers: crabvis::Crawlers,
+    loose_sand: loose_sand::LooseSand,
     school: fishvis::School,
     visual_rock_rx: Option<std::sync::mpsc::Receiver<procvis::VisualRock>>,
     draft: rockdraft::Draft,
@@ -82,6 +84,7 @@ impl INode for ReefController {
             troupe: shrimpvis::Troupe::default(),
             pincushions: urchinvis::Pincushions::default(),
             crawlers: crabvis::Crawlers::default(),
+            loose_sand: loose_sand::LooseSand::default(),
             school: fishvis::School::default(),
             visual_rock_rx: None,
             draft: rockdraft::Draft::default(),

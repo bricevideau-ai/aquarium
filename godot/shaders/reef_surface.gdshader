@@ -20,6 +20,7 @@ uniform float caustic_speed : hint_range(0.1, 3.0) = 0.85;
 #include "res://shaders/noise.gdshaderinc"
 #include "res://shaders/liquid_caustic.gdshaderinc"
 #include "res://shaders/mesh_channels.gdshaderinc"
+#include "res://shaders/loose_sand.gdshaderinc"
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -218,6 +219,12 @@ void vertex() {
 		float b = coral_bulb_macro(wp);
 		float disp = (b * 0.0085 - 0.0024) * sand_fade;
 		VERTEX += NORMAL * disp;
+		wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	}
+
+	// The surface of the sand
+	if (abs(UV.x * MATERIALS - 1.0) < 0.5) {
+		VERTEX.y -= sand_gives_way(wp);
 		wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	}
 
