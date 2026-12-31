@@ -2,7 +2,7 @@ shader_type spatial;
 render_mode depth_draw_opaque;
 
 // Soft body of the procedural snails (reef_procgen::snail). COLOR = base skin colour (linear),
-// UV2.x = region (0 skin, 0.2 sole, 0.4 tentacle, 0.5 siphon, 0.6 eye, 0.8 operculum), UV2.y = dorsal-ness, or
+// UV2.x = region (0 skin, 0.2 sole, 0.4 tentacle, 0.5 siphon, 0.6 eye, 0.72 end of its stalk, 0.8 operculum), UV2.y = dorsal-ness, or
 // the place along a tentacle or siphon (0 root, 1 tip). COLOR.a = how thick the foot is, 0 at its edge.
 
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
@@ -18,6 +18,8 @@ uniform float colour_spread : hint_range(0.0, 1.0) = 0.0;
 uniform float blotches : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 blotch_color : source_color = vec3(0.16, 0.11, 0.07);
 uniform float rings_on_head : hint_range(0.0, 1.0) = 0.0;
+// Fine wavy dark lines over a pale skin, across the head and along the sides of the foot, and thin rings on the tentacles
+uniform float fine_lines : hint_range(0.0, 1.0) = 0.0;
 
 // Half the length of the foot (m), and how lively the animal moves
 uniform float half_length = 0.012;
@@ -69,7 +71,7 @@ void vertex() {
 	float t = TIME + v_jitter * 90.0;
 	float z = VERTEX.z / half_length;
 	float edge = 1.0 - smoothstep(0.0, 0.10, VERTEX.y / half_length);
-	bool feeler = (UV2.x > 0.3 && UV2.x < 0.45) || (UV2.x > 0.55 && UV2.x < 0.7);
+	bool feeler = (UV2.x > 0.3 && UV2.x < 0.45) || (UV2.x > 0.55 && UV2.x < 0.75);
 	float ahead = max(z - 0.4, 0.0) / 0.6;
 	float behind = max(-z - 0.4, 0.0) / 0.6;
 	float search = sin(t * 0.9) * 0.65 + sin(t * 0.37 + 1.3) * 0.5;
@@ -198,11 +200,23 @@ void fragment() {
 		float snout = smoothstep(0.85, 1.05, lp.z / (half_length * 1000.0)) * step(region, 0.1);
 		float lines = smoothstep(0.35, 0.65, 0.5 + 0.5 * sin(lp.z * 9.0 + 2.0 * noise3(lp * 1.5)));
 		col *= mix(1.0, 0.30 + 0.70 * lines, rings_on_head * snout * UV2.y);
+		if (fine_lines > 0.0 && region < 0.1) {
+			// So many to the length of the animal, by eye
+			vec3 at = v_local / half_length;
+			float wave = noise3(at * 5.0 + v_jitter * 13.0) * 9.0 + noise3(at * 17.0) * 2.5;
+			float on_neck = smoothstep(0.55, 0.8, at.z);
+			float line = 0.5 + 0.5 * sin(mix(at.y * 70.0 + at.z * 30.0, at.z * 150.0, on_neck) + wave);
+			// Broken up on the foot
+			line *= mix(smoothstep(0.25, 0.5, noise3(at * 9.0 + 4.0)), 1.0, on_neck);
+			col *= mix(1.0, 0.03, fine_lines * smoothstep(0.40, 0.60, line));
+		}
 		float spk = smoothstep(0.83, 0.90, noise3(lp * 3.2 + 7.0));
 		col = mix(col, speckle_color * 0.6, spk * speckle_amount * UV2.y);
 		if (region > 0.3 && region < 0.45) {
 			// Banded tentacles
-			col *= mix(0.45, 1.5, smoothstep(0.25, 0.6, abs(fract(UV2.y * 15.0) - 0.5) * 2.0));
+			float band = mix(0.45, 1.5, smoothstep(0.25, 0.6, abs(fract(UV2.y * 15.0) - 0.5) * 2.0));
+			float thin = mix(0.06, 1.35, smoothstep(0.25, 0.45, abs(fract(UV2.y * 22.0) - 0.5) * 2.0));
+			col *= mix(band, thin, fine_lines);
 		}
 		bump_h = noise3(lp * 5.0) * 0.6 + noise3(lp * 13.0) * 0.3;
 	} else if (region < 0.3) {
@@ -228,6 +242,9 @@ void fragment() {
 		float edge = 1.0 - thick;
 		through *= 1.0 + 0.35 * edge + 0.9 * edge * edge * max(v_high, 0.0);
 		col *= mix(vec3(1.0), vec3(0.90, 0.80, 0.78), thick);
+	} else if (region > 0.69 && region < 0.75) {
+		// Pale end of an eye stalk
+		rough = 0.35;
 	} else if (region < 0.7) {
 		// Eye: glossy black
 		col = vec3(0.004);
