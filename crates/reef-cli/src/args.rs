@@ -122,6 +122,9 @@ pub struct RunArgs {
     /// Enable physical water removal & salinity concentration from evaporation (otherwise ideal ATO).
     #[arg(long, default_value_t = false)]
     pub open_evaporation: bool,
+    /// Leave out the coarse window screen halfway down in the sand, which stops a digging goby.
+    #[arg(long)]
+    pub no_sand_screen: bool,
     /// Start with dry sand and fresh live rock on which some life has died, without animals or food.
     #[arg(long, conflicts_with_all = ["resume", "tank"])]
     pub fresh: bool,

@@ -362,6 +362,8 @@ func _take_flag(arg: String) -> void:
 			_view_asked = true
 		"--fresh":
 			_ui.fresh_toggle.set_pressed_no_signal(true)
+		"--no-sand-screen":
+			_ui.screen_toggle.set_pressed_no_signal(false)
 		"--no-sargassum":
 			_ui.plant_toggle.set_pressed_no_signal(false)
 		"--night":
@@ -619,6 +621,7 @@ func _rebuild_tank(with_draft := false) -> void:
 	elif fresh:
 		_own_settings = _stock_settings()
 	controller.set_fresh_start(fresh)
+	controller.set_sand_screen(_ui.screen_toggle.button_pressed)
 	_long_job_label = controller.build_tank(
 		_ui.preset_opt.selected,
 		_seed,
@@ -856,6 +859,7 @@ func _sync_controls_to_tank() -> void:
 	_ui.clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
 	_ui.plant_toggle.set_pressed_no_signal(bool(s.get("sargassum", false)))
 	_ui.fresh_toggle.set_pressed_no_signal(bool(s.get("fresh", false)))
+	_ui.screen_toggle.set_pressed_no_signal(bool(s.get("sand_screen", true)))
 	_wavebox_mm = float(s.get("wavebox_mm", 0.0))
 	_ui.wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
 	_ui.preset_opt.select(int(s["preset"]))

@@ -63,10 +63,14 @@ pub struct ReefController {
     crawlers: crabvis::Crawlers,
     school: fishvis::School,
     visual_rock_rx: Option<std::sync::mpsc::Receiver<procvis::VisualRock>>,
+    /// The pit that the drawn rock was meshed for.
+    rock_bared: Option<reef_procgen::visual_rock::Bared>,
     draft: rockdraft::Draft,
     live_shape: flowvis::LiveShape,
     /// Whether the next tank starts with dry sand and fresh live rock.
     fresh: bool,
+    /// Whether it gets a screen in its sand.
+    sand_screen: bool,
 }
 
 #[godot_api]
@@ -84,9 +88,11 @@ impl INode for ReefController {
             crawlers: crabvis::Crawlers::default(),
             school: fishvis::School::default(),
             visual_rock_rx: None,
+            rock_bared: None,
             draft: rockdraft::Draft::default(),
             live_shape: flowvis::LiveShape::default(),
             fresh: false,
+            sand_screen: true,
         }
     }
 }
@@ -98,6 +104,13 @@ impl ReefController {
     #[func]
     fn set_fresh_start(&mut self, on: bool) {
         self.fresh = on;
+    }
+
+    /// Whether tanks built from now on get a coarse window screen halfway down in the sand, which stops digging
+    /// gobies.
+    #[func]
+    fn set_sand_screen(&mut self, on: bool) {
+        self.sand_screen = on;
     }
 
     /// Start baking a procedural Jaubert reef tank and solving Phase 1 flow/Darcy/light + Phase 2
@@ -154,6 +167,8 @@ impl ReefController {
                 Arrangement::single(cfg.dimensions, cfg.bed.clone(), &cfg.aquascape).pieces;
             cfg.aquascape.max_sand_coverage = 1.0;
         }
+        let halfway = 0.5 * cfg.bed.sand_mean_depth_m;
+        cfg.bed.mid_screen_depth_m = self.sand_screen.then_some(halfway);
         if cfg.showcase.is_none() {
             cfg.pumps = pumps::pumps_of(&pumps, &cfg);
         }
@@ -429,6 +444,8 @@ impl ReefController {
         ) {
             self.seed_flow_particles();
             self.start_visual_rock();
+        } else {
+            self.follow_burrow();
         }
         GString::from(name)
     }
@@ -461,7 +478,7 @@ impl ReefController {
     }
 
     /// Settings of the current tank (for syncing UI controls after loading a checkpoint):
-    /// `feed_g_per_day`, `nori_g_per_day`, `stock` (as `stock_counts`), `fresh`, `sargassum`, `zoanthus_mixed`, `leather_cm`, `wavebox_mm`, `preset`, `seed`, `clean_back_glass`, `scrape_back_glass_days`, `wipe_glass_days`,
+    /// `feed_g_per_day`, `nori_g_per_day`, `stock` (as `stock_counts`), `fresh`, `sand_screen`, `sargassum`, `zoanthus_mixed`, `leather_cm`, `wavebox_mm`, `preset`, `seed`, `clean_back_glass`, `scrape_back_glass_days`, `wipe_glass_days`,
     /// `rock_attachment_mm` (as passed to `build_tank`).
     #[func]
     fn get_tank_settings(&self) -> VarDictionary {
@@ -516,6 +533,7 @@ impl ReefController {
             "clean_back_glass",
             cfg.glass_algae_policy.back == PanePolicy::Cleaned,
         );
+        d.set("sand_screen", cfg.bed.mid_screen_depth_m.is_some());
         d.set("fresh", !cfg.start.live_sand);
         d.set("sargassum", !world.macroalga.plants.is_empty());
         d.set("zoanthus_mixed", world.config.mat_corals.zoanthus_mixed);

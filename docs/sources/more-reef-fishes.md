@@ -27,7 +27,7 @@ Lengths are from the snout to the end of the tail, unless it says otherwise; mas
 | Lawnmower blenny, *Salarias fasciatus*: largest size, mass | 14 cm; 0.00851 × length^3.00 | the same ([FishBase][bl]) | this species |
 | – food | films and hair algae, nothing else | scrapes algae off rock, trophic level 2.0 (FishBase) | this species; the detritus it takes in with them is left out |
 | Yellow watchman goby, *Cryptocentrus cinctus*: largest size, mass | 12 cm; 0.00741 × length^3.09 | 10 cm without the tail, the same mass ([FishBase][go]) | this species; tail added from photographs |
-| – behaviour | rests on the sand near a rock, dives into the sand when frightened and at night | lives in a burrow with a pistol shrimp (FishBase) | this species; **shrimp and burrow are not modelled**, and the sand closes over it |
+| – behaviour | digs a [burrow](#the-burrow-of-the-goby) under a rock, keeps guard on its ramp, and hides and sleeps in it. Until it is deep enough, it dives into the sand | lives in a burrow with a pistol shrimp (FishBase) | this species; **the shrimp is not modelled**. With one, the shrimp digs and the goby keeps guard ([Reef Builders][rbg]) |
 | Mandarin, *Synchiropus splendidus*: largest size | 6 cm | 6 cm ([Wikipedia][ma]) | this species |
 | – food | copepods and other small animals on rock and sand, all day; no dry food | copepods, worms, small snails, amphipods and fish eggs in the guts of wild ones; it feeds all day ([Wikipedia][ma], after Sadovy et al. 2001) | this species. Some tank-bred ones learn to take other food |
 | Copepods and other small crustaceans at their greatest density | 0.38 g dry per m² | 14.4 g wet of crustaceans per m² of reef, 12.5 ± 2.0 g of them crabs and shrimps and 0.7 ± 0.1 g harpacticoid copepods ([Kramer et al. 2014][kr14]); the other 1.9 g are what counts here. On open rock with fine algae alone, 0.48 ± 0.05 g of harpacticoids ([Kramer et al. 2012][kr], abstract) | worked out from a reef with much rubble and dead coral, which live rock resembles most. It is a small difference of two large numbers, so it may be off by a factor of two; a fifth of the wet mass is taken as dry |
@@ -37,6 +37,24 @@ Outlines and colours were measured on photographs of wild fishes on [iNaturalist
 ## How hunting works
 
 The model follows how many small crustaceans live on each patch of rock and sand, not their matter. A hunter goes over an area each day, takes the copepods there, and their number falls by the same share; they come back at 22% a day at most, faster where there is waste and diatoms to eat. The matter that it swallows is taken out of the waste on that patch, in which they live, and never more than lies there. So a mandarin can eat a small tank empty. The six-line wrasse and the yellow wrasse hunt the same animals, on half the area, and compete with it.
+
+## The burrow of the goby
+
+Code: `reef-core/src/burrow.rs`; the sand itself is in [sand-bed.md](sand-bed.md).
+
+A hole in a few centimetres of loose sand slides shut. So the goby looks for a rock that reaches only a little way into the sand and digs from its edge to below it: the rock is the roof, and a ramp leads down from the open sand. It carries the sand off by the mouthful, strews it beyond the ramp, and digs out what slides back. The sand it moves is that of the simulation, and none is lost.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Where | under the edge of a rock, chamber 4 to 10 cm in | the long-finned goby *Valenciennea longipinnis* digs under coral pavement and rubble ([Takegaki & Nakazono 1999][tn]) | another goby that digs alone |
+| Size | 0.41 to 0.50 L in four tanks, for a goby of 7.8 cm, ramp included; 0.9 to 1.05 mL per cm³ of body length cubed | more than 3 L of water in a burrow 42 cm long, of a pair 13.5 and 15 cm long (same): about 1 mL per cm³ | check, not fitted |
+| Depth | one body length below the rock, unless a screen or the bottom is in the way | – | assumed |
+| Slope of the ramp, and of the sand beside the chamber below the rock | 31° | sand comes to rest at 34° | assumed, a little less than that |
+| Sand carried | 900 mouthfuls in 24 hours of light, each 0.11 mL for a goby of 6 cm (as length³); that is about 40 mL a day | – | **assumed**; no count was found. It takes about 11 days |
+
+**The screen.** Without anything in the way the goby digs on down to the plenum: in a test its burrow holds 2.9 L of sand, six times as much, and lays the deep sand bare. A coarse window screen halfway down in the sand stops it. This follows a real Jaubert tank: its keeper took coarse window screen so that small burrowers get through and the flow is not impeded. In the model, too, it holds back nothing but the goby. The viewer has a switch for it under *Start a new tank*, and `reef-cli run` has `--no-sand-screen`. Tanks saved before have none.
+
+Not modelled: water that the goby drives through its burrow, oxygen that reaches the sand around it, and the deep sand's own water coming free when it digs. The chemistry of the bed keeps its even thickness.
 
 ## Too little oxygen
 
@@ -65,11 +83,11 @@ Check, one run each: in a young tank of 96 L a mandarin of 4.5 cm finds 0.003 g 
 
 - How much ground a mandarin covers decides whether it lives, and that area is assumed. No count of its bites or of the copepods it takes in a day was found that we could open.
 - Copepods grow back at a pace assumed for all small crustaceans together.
-- Not modelled: the pistol shrimp and its burrow, angelfishes and blennies that nip at corals, wrasses that eat snails, worms and other small invertebrates, the parasites a gramma or a wrasse picks off, the venom of the foxface, mucus cocoons, changes of sex, spawning, fights.
+- Not modelled: the pistol shrimp, angelfishes and blennies that nip at corals, wrasses that eat snails, worms and other small invertebrates, the parasites a gramma or a wrasse picks off, the venom of the foxface, mucus cocoons, changes of sex, spawning, fights.
 
 ## References
 
-- Read in December 2026: FishBase, [blue tang][bt], [foxface][ff], [flame angelfish][fa], [royal gramma][rg], [blue-green chromis][ch], [yellow wrasse][yw], [lawnmower blenny][bl], [yellow watchman goby][go]; [Wikipedia, mandarinfish][ma]; [Reef Builders, *Halichoeres chrysus*][rb]
+- Read in December 2026: [Takegaki & Nakazono 1999][tn]; [Reef Builders, watchman goby][rbg]; FishBase, [blue tang][bt], [foxface][ff], [flame angelfish][fa], [royal gramma][rg], [blue-green chromis][ch], [yellow wrasse][yw], [lawnmower blenny][bl], [yellow watchman goby][go]; [Wikipedia, mandarinfish][ma]; [Reef Builders, *Halichoeres chrysus*][rb]
 - [Kramer et al. 2014][kr14], Mar. Ecol. Prog. Ser. 511, 105, results; abstract: [Kramer et al. 2012][kr], Coral Reefs 31
 
 [bt]: https://www.fishbase.se/summary/6017
@@ -85,3 +103,5 @@ Check, one run each: in a young tank of 96 L a mandarin of 4.5 cm finds 0.003 g 
 [kr]: https://link.springer.com/doi/10.1007/s00338-012-0924-x
 [kr14]: https://researchonline.jcu.edu.au/37688/1/37688%20Kramer%20et%20al%202014.pdf
 [inat]: https://www.inaturalist.org
+[tn]: https://core.ac.uk/download/483761468.pdf
+[rbg]: https://reefbuilders.com/2015/12/11/the-hardy-colorful-nano-friendly-yellow-watchman-goby

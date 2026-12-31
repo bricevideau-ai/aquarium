@@ -246,8 +246,11 @@ impl Territory {
             }
             Shelter::Host => Self::host(habit, baked, flow, chart, length_m, kin, taken, seed)
                 .or_else(|| Self::crevice(habit, baked, flow, chart, length_m, kin, taken, seed)),
-            Shelter::Sand => Self::bury(habit, baked, flow, chart, length_m, kin, taken, seed)
-                .or_else(|| Self::crevice(habit, baked, flow, chart, length_m, kin, taken, seed)),
+            Shelter::Sand | Shelter::Burrow => {
+                Self::bury(habit, baked, flow, chart, length_m, kin, taken, seed).or_else(|| {
+                    Self::crevice(habit, baked, flow, chart, length_m, kin, taken, seed)
+                })
+            }
         }
     }
 
@@ -318,8 +321,8 @@ impl Territory {
     }
 
     /// Whether it lies under the sand.
-    pub(crate) fn is_buried(&self, baked: &BakedAquascape) -> bool {
-        self.hole[1] < baked.field.sand_height(self.hole[0], self.hole[2])
+    pub(crate) fn is_buried(&self, baked: &BakedAquascape, chart: &Chart) -> bool {
+        self.hole[1] < chart.sand_y(baked, self.hole[0], self.hole[2])
     }
 
     /// A place in the sand near the rocks, under open water.
@@ -344,7 +347,7 @@ impl Territory {
         for _ in 0..bury::LOOKS {
             let x = dice.between(edge, field.tank.length_x - edge);
             let z = dice.between(edge, field.tank.depth_z - edge);
-            let top = field.sand_height(x, z);
+            let top = chart.sand_y(baked, x, z);
             let hole = [x, top - deep, z];
             if hole[1] - deep < field.bed.plenum_height_m
                 || (taken.iter()).any(|t| dist(*t, hole) < crevice::APART * length_m)
@@ -527,7 +530,7 @@ impl Territory {
                 let Some((ground, up)) = chart.seat(baked, p, place::DOWN_M) else {
                     continue;
                 };
-                let sand = ground[1] - baked.field.sand_height(ground[0], ground[2]);
+                let sand = ground[1] - chart.sand_y(baked, ground[0], ground[2]);
                 let on = match baked.field.eval_rock_sdf(ground) < sand {
                     true => Perch::Rock,
                     false => Perch::Sand,
@@ -685,7 +688,7 @@ impl Territory {
             let wide = habit.room_m(length_m);
             let mut all = self.places.iter().chain([&self.mouth]);
             return all.all(|p| chart.room_at(baked, *p) > wide)
-                && (self.is_buried(baked)
+                && (self.is_buried(baked, chart)
                     || chart.clear(baked, self.hole, self.mouth, hole::SHUT * HOLE_ROOM_M));
         }
         chart.clear(baked, self.hole, self.mouth, hole::SHUT * HOLE_ROOM_M)

@@ -81,7 +81,7 @@ where:
 $$D_{\text{eff}}(x, y, z) = \frac{D_{\text{mol}}}{\theta^2} + \alpha_L |\mathbf{v}_p| + D_{\text{bio}}(x, y, z)$$
 - $\theta^2 \approx 1 - 2\ln\phi$: tortuosity factor.
 - $\alpha_L |\mathbf{v}_p|$: mechanical dispersion from pore flow around coarse aragonite grains.
-- $D_{\text{bio}}$: bioturbation diffusivity (near zero in Phase 2 bare start; driven by sand microfauna/worms/snails in Phases 3–4, and clamped to zero below `mid_screen_depth` whenever a double screen is enabled!).
+- $D_{\text{bio}}$: bioturbation diffusivity (near zero in Phase 2 bare start; driven by sand microfauna/worms/snails in Phases 3–4; small burrowers pass the window screen in the bed).
 - **Numerical integration:** Because vertical spacing is fine (`5 mm`), vertical diffusion is integrated **semi-implicitly (Thomas tridiagonal solver per column)**—unconditionally stable even at large ecological timesteps (`dt = 5–60 min`)!
 
 ### 3.3 Live Rock Internal Pores (1D Radial Shells)

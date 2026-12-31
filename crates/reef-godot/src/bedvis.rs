@@ -161,37 +161,44 @@ impl ReefController {
             }
         }
 
-        // Fiberglass mesh screen divider accent line at Y = plenum_y on all 4 sides
+        // The screens in the bed, seen edge on along all four panes: the one that carries the sand, and the one halfway
+        // down that stops digging fishes
         let screen_col = SCREEN_COLOR;
-        let py0 = plenum_y - SCREEN_HALF_M;
-        let py1 = plenum_y + SCREEN_HALF_M;
         let hw_uv = Vector2::new(1.0, 0.5);
-        push_quad(
-            &mut verts,
-            &mut norms,
-            &mut colors,
-            &mut uvs,
-            [0.0, py0, tank.depth_z - SCREEN_INSET_M],
-            [tank.length_x, py0, tank.depth_z - SCREEN_INSET_M],
-            [tank.length_x, py1, tank.depth_z - SCREEN_INSET_M],
-            [0.0, py1, tank.depth_z - SCREEN_INSET_M],
-            [0.0, 0.0, 1.0],
-            screen_col,
-            hw_uv,
-        );
-        push_quad(
-            &mut verts,
-            &mut norms,
-            &mut colors,
-            &mut uvs,
-            [tank.length_x - SCREEN_INSET_M, py0, 0.0],
-            [tank.length_x - SCREEN_INSET_M, py0, tank.depth_z],
-            [tank.length_x - SCREEN_INSET_M, py1, tank.depth_z],
-            [tank.length_x - SCREEN_INSET_M, py1, 0.0],
-            [1.0, 0.0, 0.0],
-            screen_col,
-            hw_uv,
-        );
+        let halfway = world.config.bed.screen_y();
+        let screens = [
+            Some((plenum_y, SCREEN_HALF_M)),
+            halfway.map(|y| (y, WINDOW_HALF_M)),
+        ];
+        for (y, half) in screens.into_iter().flatten() {
+            let (py0, py1) = (y - half, y + half);
+            push_quad(
+                &mut verts,
+                &mut norms,
+                &mut colors,
+                &mut uvs,
+                [0.0, py0, tank.depth_z - SCREEN_INSET_M],
+                [tank.length_x, py0, tank.depth_z - SCREEN_INSET_M],
+                [tank.length_x, py1, tank.depth_z - SCREEN_INSET_M],
+                [0.0, py1, tank.depth_z - SCREEN_INSET_M],
+                [0.0, 0.0, 1.0],
+                screen_col,
+                hw_uv,
+            );
+            push_quad(
+                &mut verts,
+                &mut norms,
+                &mut colors,
+                &mut uvs,
+                [tank.length_x - SCREEN_INSET_M, py0, 0.0],
+                [tank.length_x - SCREEN_INSET_M, py0, tank.depth_z],
+                [tank.length_x - SCREEN_INSET_M, py1, tank.depth_z],
+                [tank.length_x - SCREEN_INSET_M, py1, 0.0],
+                [1.0, 0.0, 0.0],
+                screen_col,
+                hw_uv,
+            );
+        }
 
         // Submersible pump housing + directional nozzle + mounting bracket
         for pump in &world.config.pumps {
@@ -385,6 +392,8 @@ const INSET_M: f32 = 0.001;
 /// The screen between plenum and sand: colour, half its thickness and distance from the glass (m).
 pub(crate) const SCREEN_COLOR: Color = Color::from_rgb(0.24, 0.30, 0.36);
 const SCREEN_HALF_M: f32 = 0.0018;
+/// The same of the window screen halfway down in the sand.
+pub(crate) const WINDOW_HALF_M: f32 = 0.0005;
 const SCREEN_INSET_M: f32 = 0.0004;
 const CYLINDER_SIDES: usize = 12;
 /// Diffusivities are shown in 1e-9 m^2/s.

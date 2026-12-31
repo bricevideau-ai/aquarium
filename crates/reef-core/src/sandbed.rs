@@ -193,7 +193,7 @@ pub struct SandSurface {
 }
 
 #[inline]
-fn bilinear(field: &[f32], nx: usize, nz: usize, dx: f32, x: f32, z: f32) -> f32 {
+pub(crate) fn bilinear(field: &[f32], nx: usize, nz: usize, dx: f32, x: f32, z: f32) -> f32 {
     let fx = (x / dx - 0.5).clamp(0.0, (nx - 1) as f32);
     let fz = (z / dx - 0.5).clamp(0.0, (nz - 1) as f32);
     let i0 = (fx.floor() as usize).min(nx - 1);
@@ -343,7 +343,7 @@ impl SandSurface {
     }
 
     #[inline]
-    fn floor_y(&self) -> f32 {
+    pub(crate) fn floor_y(&self) -> f32 {
         self.base_y + SCREEN_COVER_M
     }
 
@@ -1183,6 +1183,54 @@ impl SandSurface {
         }
         self.counters.animals_m3 += vol as f64;
         vol
+    }
+
+    /// An animal starts to dig below a rock: the sand in cell `c`, held in place by the rock until now, lies up
+    /// to `roof` (m), the underside of the rock, and may be taken out.
+    pub(crate) fn open_under(&mut self, c: usize, roof: f32) {
+        self.open[c] = true;
+        self.ceiling[c] = roof;
+        self.h[c] = self.h[c].min(roof);
+        self.h0[c] = self.h0[c].min(roof);
+    }
+
+    /// An animal carries up to `volume` (m^3 of bed) out of the cells in `goals`, each down to its height (m),
+    /// where most is missing the most, and strews it over `heap` (cell, weight). Returns the volume moved.
+    pub(crate) fn dig_to(
+        &mut self,
+        goals: &[(u32, f32)],
+        volume: f32,
+        heap: &[(usize, f32)],
+    ) -> f32 {
+        let a = self.dx * self.dx;
+        let floor = self.floor_y();
+        let left = self.left_to_dig(goals);
+        if left <= 0.0 || volume <= 0.0 {
+            return 0.0;
+        }
+        let share = (volume / left).min(1.0);
+        let (mut taken, mut fines) = (0.0, 0.0);
+        for &(c, goal) in goals {
+            let c = c as usize;
+            let dh = share * (self.h[c] - goal.max(floor)).max(0.0);
+            fines += self.remove(c, dh, None) * a;
+            taken += dh * a;
+        }
+        let f = fines / taken.max(f32::MIN_POSITIVE);
+        let placed = self.deposit_weighted(heap, taken, f);
+        if placed < taken {
+            let back: Vec<(usize, f32)> = goals.iter().map(|g| (g.0 as usize, 1.0)).collect();
+            self.deposit_weighted(&back, taken - placed, f);
+        }
+        self.counters.animals_m3 += placed as f64;
+        placed
+    }
+
+    /// Sand (m^3 of bed) that lies higher than the `goals` (cell, height in m).
+    pub(crate) fn left_to_dig(&self, goals: &[(u32, f32)]) -> f32 {
+        let floor = self.floor_y();
+        let over = |&(c, goal): &(u32, f32)| (self.h[c as usize] - goal.max(floor)).max(0.0);
+        goals.iter().map(over).sum::<f32>() * self.dx * self.dx
     }
 
     /// A sand-sifter takes a mouthful (`depth` of surface sand over `radius`), keeps the coarse

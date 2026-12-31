@@ -81,6 +81,9 @@ fn tank_config(args: &RunArgs) -> TankConfig {
     if let Some(showcase) = showcase {
         cfg = (showcase.config)();
     }
+    if args.no_sand_screen {
+        cfg.bed.mid_screen_depth_m = None;
+    }
     if args.fresh {
         cfg.start_fresh();
     }

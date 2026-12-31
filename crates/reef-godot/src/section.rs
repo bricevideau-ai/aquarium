@@ -20,7 +20,7 @@ const TAG_SAND: f32 = 0.1;
 /// `UV.x` tag of the plenum void when it shows data.
 const TAG_PLENUM: f32 = 0.35;
 /// `UV.x` tag of plain coloured parts.
-const TAG_PLAIN: f32 = 1.0;
+const TAG_PLAIN: f32 = 2.0;
 
 /// A vertical plane across the tank, seen from the side `sign` points to.
 #[derive(Clone, Copy, Debug)]
@@ -332,24 +332,31 @@ pub fn sand_face(
             ],
         );
     }
-    // The screen between plenum and sand, a hair in front of both
+    // The screen between plenum and sand and the one in the sand, a hair in front of both
     let front = SectionPlane {
         pos: plane.pos + plane.sign * HAIR_M,
         ..*plane
     };
     let screen = crate::bedvis::SCREEN_COLOR;
     let (u0, u1) = (EDGE_INSET_M, len - EDGE_INSET_M);
-    let (y0, y1) = (s.base_y - SCREEN_HALF_M, s.base_y + SCREEN_HALF_M);
-    soup.quad(
-        &front,
-        TAG_PLAIN,
-        [
-            (u0, y0, screen, Vector2::ZERO),
-            (u1, y0, screen, Vector2::ZERO),
-            (u1, y1, screen, Vector2::ZERO),
-            (u0, y1, screen, Vector2::ZERO),
-        ],
-    );
+    let halfway = world.config.bed.screen_y();
+    let halfway = halfway.map(|y| (y, crate::bedvis::WINDOW_HALF_M));
+    for (y, half) in [Some((s.base_y, SCREEN_HALF_M)), halfway]
+        .into_iter()
+        .flatten()
+    {
+        let (y0, y1) = (y - half, y + half);
+        soup.quad(
+            &front,
+            TAG_PLAIN,
+            [
+                (u0, y0, screen, Vector2::ZERO),
+                (u1, y0, screen, Vector2::ZERO),
+                (u1, y1, screen, Vector2::ZERO),
+                (u0, y1, screen, Vector2::ZERO),
+            ],
+        );
+    }
     let mut mesh = ArrayMesh::new_gd();
     soup.add_to(&mut mesh);
     mesh
@@ -358,9 +365,11 @@ pub fn sand_face(
 /// The solid inside of the rock where `plane` cuts it.
 pub fn rock_face(world: &ReefWorld, rock: &ProcMesh, plane: &SectionPlane) -> Gd<ArrayMesh> {
     let field = &world.baked.field;
+    // Where the sand was dug away from the rock, the rock ends lower down
     let ground = |u: f32| {
         let p = plane.point(u, 0.0);
-        field.sand_height(p[0], p[2]) + ROCK_TUCK_M
+        let now = world.sand.height_at(p[0], p[2]);
+        field.sand_height(p[0], p[2]).min(now) + ROCK_TUCK_M
     };
     let mut soup = Soup::default();
     // The rock reaches a little into the sand: there the sand face covers it

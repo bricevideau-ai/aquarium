@@ -21,7 +21,7 @@ Anchoring the simulation to a single real-world biotope keeps water parameters, 
   - `0.000 – 0.020 m` (`2 cm`): **Plenum void** (supported by egg-crate/spacers)
   - `0.020 m`: **Bottom mesh screen** (permeable to water/solutes/microbes, impermeable to coarse aragonite)
   - `0.020 – 0.110 m` (`~9 cm`): **Coarse aragonite sand bed** (`2–5 mm` grain size, porosity `ϕ ≈ 0.42`, slightly contoured top surface)
-  - `mid_screen_depth: Option<f32>`: **Optional mid-bed screen** (`None` initially; enabled later when burrowing fish are introduced)
+  - `mid_screen_depth: Option<f32>`: **Mid-bed window screen** that stops digging gobies (4.5 cm down by default)
   - `0.110 – 0.370 m` (`~26 cm`): **Open water column** (`~62 L` open water + `~14 L` sand/plenum pore water ≈ `~76 L` net water)
   - `0.370 – 0.400 m` (`3 cm`): **Top headspace / glass rim**
 

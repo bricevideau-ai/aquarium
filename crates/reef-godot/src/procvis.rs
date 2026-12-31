@@ -604,10 +604,21 @@ pub fn rock_options(baked: &reef_procgen::BakedAquascape) -> VisualRockOptions {
 }
 
 /// Build the visual rock for a baked aquascape (run off the main thread: ~1 s).
-pub fn build_visual_rock(baked: &reef_procgen::BakedAquascape) -> VisualRock {
+///
+/// `bared`: where a goby has dug sand away from it.
+pub fn build_visual_rock(
+    baked: &reef_procgen::BakedAquascape,
+    bared: Option<reef_procgen::visual_rock::Bared>,
+) -> VisualRock {
     use reef_kernels::PatchMaterial;
     use reef_procgen::visual_rock::build_visual_rock_mesh;
-    let mesh = build_visual_rock_mesh(&baked.field, &rock_options(baked));
+    let mesh = build_visual_rock_mesh(
+        &baked.field,
+        &VisualRockOptions {
+            bared,
+            ..rock_options(baked)
+        },
+    );
     /// Size of a bucket of the spatial hash of the simulation's live-rock vertices (m), and how many of them away a
     /// vertex is looked for.
     const BUCKET_M: f32 = 0.006;
