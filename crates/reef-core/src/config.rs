@@ -382,6 +382,9 @@ pub struct CleanupCrewConfig {
     pub astraea_count: usize,
     #[serde(default)]
     pub turbo_count: usize,
+    /// Spiny star snails (*Lithopoma phoebium*).
+    #[serde(default)]
+    pub star_snail_count: usize,
     /// Collector urchins (*Tripneustes gratilla*), and the test diameter (m) they are put in with.
     #[serde(default)]
     pub urchin_count: usize,
@@ -433,6 +436,7 @@ impl CleanupCrewConfig {
             SnailSpecies::SerpentStar => self.serpent_star_count,
             SnailSpecies::Astraea => self.astraea_count,
             SnailSpecies::Turbo => self.turbo_count,
+            SnailSpecies::StarSnail => self.star_snail_count,
         }
     }
 
@@ -467,6 +471,7 @@ impl CleanupCrewConfig {
             SnailSpecies::SerpentStar => &mut self.serpent_star_count,
             SnailSpecies::Astraea => &mut self.astraea_count,
             SnailSpecies::Turbo => &mut self.turbo_count,
+            SnailSpecies::StarSnail => &mut self.star_snail_count,
         }
     }
 }
@@ -494,6 +499,7 @@ impl Default for CleanupCrewConfig {
             serpent_star_count: 0,
             astraea_count: 0,
             turbo_count: 0,
+            star_snail_count: 0,
             urchin_count: 0,
             diadema_count: 0,
             urchin_diameter_m: young_urchin_m(),

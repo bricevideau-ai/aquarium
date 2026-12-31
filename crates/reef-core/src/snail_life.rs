@@ -564,11 +564,26 @@ const TURBO: SnailTraits = SnailTraits {
     ..TROCHUS
 };
 
+/// *Lithopoma phoebium*, up to 76 mm in the wild, sold at 13 to 25 mm. The spines are a quarter of its width; without
+/// them it is as wide as a *Trochus*, so flesh, shell, upkeep and ground grazed are those of *Trochus* (estimated).
+/// The rest is as in *Astraea*.
+const STAR_SNAIL: SnailTraits = SnailTraits {
+    name: "Spiny star snail",
+    length_m: 0.025,
+    max_scale: 3.0,
+    // The shops say that it likes hair algae best (amount assumed)
+    bite: [1.40, 1.25, 0.30, 0.35, 1.0, 1.25],
+    speed: 0.8,
+    growth_m_per_day: ASTRAEA.growth_m_per_day,
+    lives_days: ASTRAEA.lives_days,
+    ..TROCHUS
+};
+
 /// Number of snail species, crabs and the brittle star included.
 pub const N_SNAILS: usize = SnailSpecies::ALL.len();
 
 impl SnailSpecies {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Trochus,
         Self::Cerith,
         Self::Stomatella,
@@ -581,6 +596,21 @@ impl SnailSpecies {
         Self::EmeraldCrab,
         Self::BrittleStar,
         Self::SerpentStar,
+        Self::StarSnail,
+    ];
+
+    /// Those that carry a shell, in the order of `reef_procgen::snail::SNAILS` and of the viewer's lists.
+    pub const SHELLED: [Self; 10] = [
+        Self::Trochus,
+        Self::Cerith,
+        Self::Stomatella,
+        Self::Columbella,
+        Self::Nassarius,
+        Self::HermitCrab,
+        Self::Collonista,
+        Self::Astraea,
+        Self::Turbo,
+        Self::StarSnail,
     ];
 
     /// It looks for pieces of food and dead snails.
@@ -640,6 +670,7 @@ impl SnailSpecies {
             Self::SerpentStar => &SERPENT_STAR,
             Self::Astraea => &ASTRAEA,
             Self::Turbo => &TURBO,
+            Self::StarSnail => &STAR_SNAIL,
         }
     }
 }
@@ -862,6 +893,8 @@ pub(crate) type SnailLifeV31 = SavedSnailLife<[u32; 6]>;
 pub(crate) type SnailLifeV35 = SavedSnailLife<[u32; 7]>;
 /// In saves of versions 36 to 38, without the serpent star.
 pub(crate) type SnailLifeV38 = SavedSnailLife<[u32; 11]>;
+/// In saves of versions 39 to 42, without the spiny star snail.
+pub(crate) type SnailLifeV42 = SavedSnailLife<[u32; 12]>;
 
 impl<A: AsRef<[u32]>> From<SavedSnailLife<A>> for SnailLife {
     fn from(v: SavedSnailLife<A>) -> Self {

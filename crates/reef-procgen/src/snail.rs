@@ -6,8 +6,8 @@
 use crate::hermit::hermit_crab;
 use crate::proc_mesh::*;
 use crate::shell::{
-    astraea, cerith, collonista, columbella, ear_shell, grow_shell, nassarius, stomatella, trochus,
-    turbo, ShellSpecies,
+    astraea, cerith, collonista, columbella, ear_shell, grow_shell, nassarius, star, stomatella,
+    trochus, turbo, ShellSpecies,
 };
 use crate::snail_body::{Anatomy, Seat};
 use std::f32::consts::{PI, TAU};
@@ -248,6 +248,20 @@ fn astraea_animal() -> (Anatomy, Posture) {
         ..carried.grown(SIZE)
     };
     (body, posture)
+}
+
+/// *Lithopoma phoebium*: the skin and lid of *Astraea* on an animal hardly smaller than *Trochus*, under a spiny shell.
+fn star_animal() -> (Anatomy, Posture) {
+    /// Against *Astraea*, by the width of the shell without its spines.
+    const SIZE: f32 = 0.77;
+    let (body, carried) = astraea_animal();
+    let posture = Posture {
+        lean: 0.16,
+        lean_right: 0.16,
+        clearance: 0.0002,
+        ..carried.grown(SIZE)
+    };
+    (body.grown(SIZE), posture)
 }
 
 /// *Turbo*: the largest of these, a broad dark foot striped along its sides, long tentacles and a thick round lid
@@ -778,6 +792,10 @@ pub fn turbo_snail() -> SnailModel {
     build_snail(turbo(), turbo_animal())
 }
 
+pub fn star_snail() -> SnailModel {
+    build_snail(star(), star_animal())
+}
+
 /// The ear shell lies flat on the front half of the animal.
 pub fn stomatella_snail() -> SnailModel {
     let (species, body) = (stomatella(), stomatella_body());
@@ -798,8 +816,8 @@ pub fn stomatella_snail() -> SnailModel {
     }
 }
 
-/// All species with a shell or house, in the order of `reef_core::SnailSpecies::ALL`, which goes on with those without.
-pub const SNAILS: [fn() -> SnailModel; 9] = [
+/// All species with a shell or house, in the order of `reef_core::SnailSpecies::SHELLED`.
+pub const SNAILS: [fn() -> SnailModel; 10] = [
     trochus_snail,
     cerith_snail,
     stomatella_snail,
@@ -809,6 +827,7 @@ pub const SNAILS: [fn() -> SnailModel; 9] = [
     collonista_snail,
     astraea_snail,
     turbo_snail,
+    star_snail,
 ];
 
 #[cfg(test)]

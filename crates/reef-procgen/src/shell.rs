@@ -25,6 +25,8 @@ use std::f32::consts::{PI, TAU};
 
 /// Side of the shell, in `uv2.y` for the shader.
 const REGION_OUTER: f32 = 0.0;
+/// Outer side of the newest shell.
+const REGION_FRESH: f32 = 0.2;
 const REGION_LIP: f32 = 0.5;
 const REGION_INNER: f32 = 1.0;
 /// Relief given to the lip and to the pillar, in `uv2.x`.
@@ -43,6 +45,22 @@ pub struct SpiralCord {
     pub beads_per_turn: f32,
     /// 0..1: how much of the cord height is concentrated in the beads.
     pub bead_contrast: f32,
+}
+
+/// A row of long, blunt spines around the edge of each whorl, which the next whorl leaves standing.
+#[derive(Clone, Copy, Debug)]
+pub struct Spines {
+    /// Position on the generating curve, and half-width of the root there (control points).
+    pub u: f32,
+    pub width: f32,
+    pub per_turn: f32,
+    /// Length in units of the local whorl half-height, and how much it varies from one to the next (0..1).
+    pub length: f32,
+    pub uneven: f32,
+    /// Half-width of the root along the whorl, as a share of the distance between two.
+    pub share: f32,
+    /// How much they point to the tip of the shell (rise over run), their ends more than their roots.
+    pub rise: f32,
 }
 
 /// Parameters of one shell form. Lengths are relative; the mesh is scaled to `size_m`.
@@ -64,6 +82,7 @@ pub struct ShellParams {
     /// spire. Missing entries default to 1.
     pub profile_weights: Vec<f32>,
     pub cords: Vec<SpiralCord>,
+    pub spines: Option<Spines>,
     /// Axial ribs per whorl and their height (units of `h`), sharpness exponent.
     pub axial_ribs_per_turn: f32,
     pub axial_rib_height: f32,
@@ -82,6 +101,8 @@ pub struct ShellParams {
     pub lip_slant_over: f32,
     /// Outer lip thickening (units of `h`) over the last fraction of a whorl.
     pub lip_flare: f32,
+    /// Newest part of the shell (whorls), still smooth and pale.
+    pub fresh_turns: f32,
     /// Shell wall thickness at the lip (units of `h`).
     pub wall_thickness: f32,
     /// Whorls at the apex that stay smooth (protoconch).
@@ -251,6 +272,7 @@ pub fn trochus() -> ShellSpecies {
                     bead_contrast: 0.0,
                 },
             ],
+            spines: None,
             axial_ribs_per_turn: 0.0,
             axial_rib_height: 0.0,
             axial_rib_sharpness: 1.0,
@@ -262,6 +284,7 @@ pub fn trochus() -> ShellSpecies {
             lip_lead_u: 0.0,
             lip_slant_over: 3.0,
             lip_flare: 0.03,
+            fresh_turns: 0.0,
             wall_thickness: 0.10,
             protoconch_turns: 1.2,
             pillar: false,
@@ -376,6 +399,7 @@ pub fn cerith() -> ShellSpecies {
                     bead_contrast: 0.0,
                 },
             ],
+            spines: None,
             axial_ribs_per_turn: 13.0,
             axial_rib_height: 0.08,
             axial_rib_sharpness: 2.0,
@@ -386,6 +410,7 @@ pub fn cerith() -> ShellSpecies {
             lip_lead_u: 2.0,
             lip_slant_over: 5.5,
             lip_flare: 0.05,
+            fresh_turns: 0.0,
             wall_thickness: 0.14,
             protoconch_turns: 1.6,
             pillar: false,
@@ -482,6 +507,7 @@ pub fn columbella() -> ShellSpecies {
                 thread(5.4),
                 thread(5.7),
             ],
+            spines: None,
             axial_ribs_per_turn: 0.0,
             axial_rib_height: 0.0,
             axial_rib_sharpness: 1.0,
@@ -492,6 +518,7 @@ pub fn columbella() -> ShellSpecies {
             lip_lead_u: 2.6,
             lip_slant_over: 6.5,
             lip_flare: 0.16,
+            fresh_turns: 0.0,
             wall_thickness: 0.26,
             protoconch_turns: 1.5,
             pillar: true,
@@ -577,6 +604,7 @@ pub fn nassarius() -> ShellSpecies {
             cords: [0.5, 0.95, 1.4, 1.85, 2.3, 2.75, 3.2, 3.65, 4.1, 4.55, 5.0]
                 .map(cord)
                 .to_vec(),
+            spines: None,
             axial_ribs_per_turn: 15.0,
             axial_rib_height: 0.17,
             axial_rib_sharpness: 1.5,
@@ -587,6 +615,7 @@ pub fn nassarius() -> ShellSpecies {
             lip_lead_u: 2.6,
             lip_slant_over: 6.5,
             lip_flare: 0.12,
+            fresh_turns: 0.0,
             wall_thickness: 0.18,
             protoconch_turns: 1.8,
             pillar: true,
@@ -664,6 +693,7 @@ pub fn collonista() -> ShellSpecies {
             ],
             profile_weights: vec![2.0, 2.5, 3.0, 3.0, 2.5, 2.0, 1.2, 0.8, 0.4, 0.2, 0.2],
             cords: [0.8, 1.4, 2.0, 2.6, 3.2, 3.8, 4.4].map(thread).to_vec(),
+            spines: None,
             axial_ribs_per_turn: 0.0,
             axial_rib_height: 0.0,
             axial_rib_sharpness: 1.0,
@@ -675,6 +705,7 @@ pub fn collonista() -> ShellSpecies {
             lip_lead_u: 0.0,
             lip_slant_over: 3.0,
             lip_flare: 0.05,
+            fresh_turns: 0.0,
             wall_thickness: 0.16,
             protoconch_turns: 1.2,
             pillar: false,
@@ -740,12 +771,14 @@ pub fn astraea() -> ShellSpecies {
             gain_per_turn: 1.42,
             spire_half_angle_deg: 32.0,
             cords,
+            spines: None,
             axial_ribs_per_turn: FOLDS,
             axial_rib_height: 0.55,
             axial_rib_sharpness: 1.2,
             // Highest at the edge
             axial_rib_u: [0.2, 3.6],
             lip_flare: 0.02,
+            fresh_turns: 0.0,
             wall_thickness: 0.13,
             size_m: 0.024,
             profile_samples: 112,
@@ -782,6 +815,97 @@ pub fn astraea() -> ShellSpecies {
             fineness: [1.0, 1.0],
             dashes: 0.0,
             morphs: vec![],
+        },
+    }
+}
+
+/// *Lithopoma phoebium*, the spiny star "Astraea": a broad cone with a row of long triangular spines around the
+/// edge of each whorl, rough with slanting folds above and rows of scales on its flat base.
+pub fn star() -> ShellSpecies {
+    /// Spines on a whorl: 12 to 17 (Bailey-Matthews museum).
+    const SPINES: f32 = 12.0;
+    let beads = |u: f32, width: f32, height: f32, per_turn: f32| SpiralCord {
+        u,
+        width,
+        height,
+        beads_per_turn: per_turn,
+        bead_contrast: 0.85,
+    };
+    let kin = astraea();
+    let mut cords = vec![
+        beads(0.35, 0.18, 0.09, 2.0 * SPINES),
+        beads(0.85, 0.16, 0.08, 3.0 * SPINES),
+        beads(1.35, 0.16, 0.08, 3.0 * SPINES),
+    ];
+    cords.extend([3.25, 3.65, 4.05, 4.45, 4.85, 5.25].map(|u| beads(u, 0.11, 0.10, 4.0 * SPINES)));
+    ShellSpecies {
+        name: "Spiny star",
+        form: ShellParams {
+            turns: 4.5,
+            gain_per_turn: 1.75,
+            spire_half_angle_deg: 38.0,
+            cords,
+            spines: Some(Spines {
+                u: 2.5,
+                width: 1.15,
+                per_turn: SPINES,
+                length: 1.6,
+                uneven: 0.35,
+                share: 0.44,
+                rise: 0.15,
+            }),
+            axial_ribs_per_turn: SPINES,
+            axial_rib_height: 0.22,
+            axial_rib_sharpness: 1.2,
+            axial_rib_u: [0.2, 3.2],
+            fresh_turns: 0.07,
+            // Across with its spines
+            size_m: 0.025,
+            profile_samples: 120,
+            growth_samples: 660,
+            profile: vec![
+                [-0.56, 0.83],
+                [0.12, 0.46],
+                [0.56, -0.15],
+                [0.62, -0.88],
+                [0.05, -1.45],
+                [-0.7, -1.70],
+                [-1.3, -1.60],
+                [-1.85, -1.00],
+                [-1.85, 0.2],
+                [-1.5, 0.78],
+                [-1.05, 0.88],
+            ],
+            ..kin.form
+        },
+        pigment: kin.pigment,
+        palette: ShellPalette {
+            ground: [0.76, 0.72, 0.60],
+            ground_alt: [0.60, 0.56, 0.42],
+            pigment: [0.42, 0.40, 0.26],
+            pigment_alt: [0.50, 0.38, 0.26],
+            // Olive, straw, reddish and grey ones
+            morphs: vec![
+                [
+                    [0.80, 0.73, 0.56],
+                    [0.68, 0.58, 0.40],
+                    [0.55, 0.40, 0.22],
+                    [0.48, 0.36, 0.24],
+                ],
+                [
+                    [0.78, 0.68, 0.60],
+                    [0.66, 0.50, 0.42],
+                    [0.55, 0.32, 0.25],
+                    [0.42, 0.34, 0.28],
+                ],
+                [
+                    [0.72, 0.72, 0.66],
+                    [0.54, 0.56, 0.46],
+                    [0.34, 0.37, 0.26],
+                    [0.40, 0.34, 0.30],
+                ],
+            ],
+            ..kin.palette
         },
     }
 }
@@ -830,6 +954,7 @@ pub fn turbo() -> ShellSpecies {
             cords,
             lip_obliquity: 0.8,
             lip_flare: 0.04,
+            fresh_turns: 0.0,
             wall_thickness: 0.12,
             size_m: 0.034,
             profile_samples: 112,
@@ -1135,6 +1260,33 @@ fn sculpture(p: &ShellParams, u: f32, turn: f32, n_ctrl: f32) -> f32 {
     d * smoothstep(p.protoconch_turns * 0.6, p.protoconch_turns + 0.8, turn)
 }
 
+/// How far a spine takes a point outwards and towards the tip (units of `h`).
+fn spine(p: &ShellParams, u: f32, turn: f32, n_ctrl: f32) -> [f32; 2] {
+    /// How hollow the sides of the cone are, how blunt its end (share of its root), and how much steeper the end of
+    /// a spine rises than its root.
+    const HOLLOW: f32 = 1.5;
+    const BLUNT: f32 = 0.35;
+    const CURL: f32 = 1.5;
+    /// They start small on the first whorls after the smooth ones.
+    const GROW_IN_TURNS: f32 = 1.5;
+    let Some(s) = p.spines else {
+        return [0.0; 2];
+    };
+    let at = turn * s.per_turn;
+    let across = loop_dist(u, s.u, n_ctrl) / s.width;
+    let along = (at.fract() - 0.5).abs() / s.share;
+    let off = (across * across + along * along).sqrt();
+    if off >= 1.0 {
+        return [0.0; 2];
+    }
+    let own = 1.0 - s.uneven * hash_f32(hash_u32(at as u32));
+    let grown = smoothstep(p.protoconch_turns, p.protoconch_turns + GROW_IN_TURNS, turn);
+    let blunt = |x: f32| (x * x + BLUNT * BLUNT).sqrt() - BLUNT;
+    let up = (1.0 - blunt(off) / blunt(1.0)).powf(HOLLOW);
+    let out = s.length * own * grown * up;
+    [out, s.rise * out * (1.0 + CURL * up)]
+}
+
 /// Result of growing a shell.
 #[derive(Clone, Debug)]
 pub struct ShellMesh {
@@ -1206,17 +1358,33 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
     // Per-column end of growth: the lip is oblique, leading at `lip_lead_u`.
     let theta_end: Vec<f32> = prof.iter().map(|(_, _, u)| -lip_lag(p, *u)).collect();
 
-    let point = |th: f32, k: usize, extra: f32| -> ([f32; 3], f32) {
+    // 1 at the lip, 0 where the shell is no longer new
+    let fresh = |to_lip: f32| {
+        if p.fresh_turns > 0.0 {
+            1.0 - smoothstep(0.5 * p.fresh_turns, p.fresh_turns, to_lip)
+        } else {
+            0.0
+        }
+    };
+    let point = |th: f32, k: usize, inner: Option<f32>| -> ([f32; 3], f32) {
         let (pt, nrm, u) = prof[k];
         let g = (th * cot_alpha).exp();
         let turn = (th - theta_min) / TAU;
-        let mut d = sculpture(p, u, turn, n_ctrl);
         let to_lip = (theta_end[k] - th) / TAU;
+        let carved = sculpture(p, u, turn, n_ctrl) * (1.0 - fresh(to_lip));
+        let mut d = carved;
         d += p.lip_flare * (1.0 - smoothstep(0.0, FLARE_OVER, to_lip));
         let relief = d;
-        d += extra;
-        let r = center[0] + h * (pt[0] + nrm[0] * d);
-        let z = center[1] + h * (pt[1] + nrm[1] * d);
+        // The inner wall runs smoothly at its depth under the sculpture
+        let out = match inner {
+            Some(depth) => {
+                d -= carved + depth;
+                [0.0; 2]
+            }
+            None => spine(p, u, turn, n_ctrl),
+        };
+        let r = center[0] + h * (pt[0] + nrm[0] * d + out[0]);
+        let z = center[1] + h * (pt[1] + nrm[1] * d + out[1]);
         // Dextral coiling: seen from the apex the whorls run clockwise, so the aperture lies on
         // the right when the apex points up and the aperture faces the viewer.
         let (s, c) = th.sin_cos();
@@ -1231,7 +1399,7 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
         let _ = r;
         for k in 0..cols {
             let th = theta_min + (theta_end[k] - theta_min) * tv;
-            let (q, rel) = point(th, k, 0.0);
+            let (q, rel) = point(th, k, None);
             outer.push(q);
             relief.push(rel);
         }
@@ -1241,11 +1409,7 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
     for &tv in tau.iter() {
         for k in 0..cols {
             let th = theta_min + (theta_end[k] - theta_min) * tv;
-            let (q, _) = point(
-                th,
-                k,
-                -p.wall_thickness - sculpture(p, prof[k].2, (th - theta_min) / TAU, n_ctrl),
-            );
+            let (q, _) = point(th, k, Some(p.wall_thickness));
             inner.push(q);
         }
     }
@@ -1289,11 +1453,15 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
     for r in 0..rows {
         for k in 0..cols {
             let i = r * cols + k;
+            let new = fresh((theta_end[k] - theta_min) * (1.0 - tau[r]) / TAU);
             mesh.push_vertex(
                 outer[i],
                 n_out[i],
                 [k as f32 / cols as f32, tau[r]],
-                [(relief[i] / max_rel).clamp(0.0, 1.0), REGION_OUTER],
+                [
+                    (relief[i] / max_rel).clamp(0.0, 1.0),
+                    REGION_OUTER + (REGION_FRESH - REGION_OUTER) * new,
+                ],
                 [1.0, 1.0, 1.0, 1.0],
             );
         }
@@ -1724,6 +1892,11 @@ mod tests {
         let c_ratio = c.height_m / (2.0 * c.radius_m);
         assert!(t_ratio > 0.7 && t_ratio < 1.4, "trochus h/d {t_ratio}");
         println!("Trochus {t_ratio:.2} as high as wide, cerith {c_ratio:.2}");
+        // Spiny star, spines included: about 0.5 in the owner's photo
+        let s = grow_shell(&star().form);
+        let s_ratio = s.height_m / (2.0 * s.radius_m);
+        println!("Spiny star {s_ratio:.2}");
+        assert!((0.45..0.62).contains(&s_ratio), "star h/d {s_ratio}");
         assert!(c_ratio > 2.2, "cerith h/d {c_ratio}");
     }
 
@@ -1736,6 +1909,7 @@ mod tests {
             nassarius(),
             collonista(),
             astraea(),
+            star(),
             turbo(),
         ] {
             let s = grow_shell(&sp.form);
