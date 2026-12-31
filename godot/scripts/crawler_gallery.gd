@@ -1,21 +1,27 @@
 extends Gallery
-## Close-up gallery of the emerald crab, the brittle star and the long-spined urchin, for judging bodies and gait without building a tank.
+## Close-up gallery of the emerald crab, the brittle stars, the sand star and the long-spined urchin, for judging bodies and gait without building a tank.
 ## Run the scene directly; user args, besides those in gallery.gd:
-##   --view <0..4>        0 = crab, 1 = brittle star, 2 = the crab's empty shell, 3 = both, 4 = long-spined urchin
+##   --view <0..6>        0 = crab, 1 = brittle star, 2 = the crab's empty shell, 3 = both, 4 = long-spined urchin,
+##                        5 = serpent star, 6 = sand star
+##   --buried <0..1>      how deep the sand star is in the sand
 ##   --size <m>           width of the urchin without its spines
 ##   --banded <0..1>      how strongly its spines are banded, as in young ones
 ##   --angle <deg>        turn the camera around the subject
 ##   --height <deg>       lift the camera
+##   --away <m>           how far away it stands
 ##   --walk               they walk, and the camera goes along
 ##   --hidden             they sit still, as in their den
 ##   --seed <0..1>        another individual
 
-# Length of the crab's back and width of the star's disk (m), and how far away the camera stands
+# Length of the crab's back, width of the brittle stars' disk and length of the sand star's arm (m), and how far away
+# the camera stands
 const CRAB := 0.022
 const STAR := 0.018
-const AWAY: Array[float] = [0.15, 0.30, 0.15, 0.32, 0.26]
+const SAND_STAR := 0.035
+const AWAY: Array[float] = [0.15, 0.30, 0.15, 0.32, 0.26, 0.24, 0.19]
 # How fast they walk (m/s)
 const WALKS := 0.008
+const SAND_STAR_WALKS := 0.0004
 # Time for legs and arms to find their place before the first frame
 const SETTLE_FRAMES := 150
 
@@ -24,24 +30,29 @@ var _walk := has("--walk")
 var _about := not has("--hidden")
 var _crab: MeshInstance3D
 var _star: MeshInstance3D
+var _sand_star: MeshInstance3D
 var _puppet := CrawlerPuppet.new()
 var _off := Vector3.ZERO
 
 func _ready() -> void:
 	shot_frame = 12
 	build_stage(0.8, SAND, Color(0.55, 0.65, 0.75))
-	_puppet.reset(int(number("--seed", 0.37) * 100.0))
+	var kind := 1 if _view == 5 else 0
+	_puppet.reset(int(number("--seed", 0.37) * 100.0), kind)
 	_crab = _body(ReefController.build_crab_mesh(), "crab_shed" if _view == 2 else "crab", CRAB)
-	_star = _body(ReefController.build_star_mesh(), "brittle_star", STAR)
-	_crab.visible = _view != 1 and _view != 4
-	_star.visible = _view == 1 or _view == 3
+	_star = _body(ReefController.build_star_mesh(kind), "brittle_star", STAR)
+	(_star.material_override as ShaderMaterial).set_shader_parameter("serpent", kind == 1)
+	_sand_star = _body(ReefController.build_sand_star_mesh(), "sand_star", SAND_STAR)
+	_crab.visible = _view in [0, 2, 3]
+	_star.visible = _view in [1, 3, 5]
+	_sand_star.visible = _view == 6
 	for i in SETTLE_FRAMES:
 		_pose((i - SETTLE_FRAMES) * FRAME_S, FRAME_S)
 	var target := Vector3(0, 0.004, 0)
 	if _view == 4:
 		_add_urchin(number("--size", 0.035))
 		target.y = 0.03
-	aim(target, AWAY[_view], number("--height", 35.0), number("--angle", 30.0))
+	aim(target, number("--away", AWAY[_view]), number("--height", 35.0), number("--angle", 30.0))
 	_off = cam.position
 
 func _add_urchin(size: float) -> void:
@@ -67,7 +78,7 @@ func _body(mesh: Mesh, shader: String, length: float) -> MeshInstance3D:
 
 func _pose(t: float, dt: float) -> void:
 	var ahead := Vector3(0, 0, 1)
-	var at := ahead * WALKS * t if _walk else Vector3.ZERO
+	var at := ahead * _speed() * t if _walk else Vector3.ZERO
 	var apart := Vector3(0.06, 0, 0) if _view == 3 else Vector3.ZERO
 	var crab: PackedVector4Array
 	if _view == 2:
@@ -77,9 +88,14 @@ func _pose(t: float, dt: float) -> void:
 	(_crab.material_override as ShaderMaterial).set_shader_parameter("bones", crab)
 	var star: PackedVector4Array = _puppet.star(at + apart, ahead, STAR, _about, dt)
 	(_star.material_override as ShaderMaterial).set_shader_parameter("bones", star)
+	var sand_star: PackedVector4Array = _puppet.sand_star(at, ahead, SAND_STAR, number("--buried", 0.0), dt)
+	(_sand_star.material_override as ShaderMaterial).set_shader_parameter("bones", sand_star)
+
+func _speed() -> float:
+	return SAND_STAR_WALKS if _view == 6 else WALKS
 
 func _move(dt: float) -> void:
 	var t := frame * dt
 	_pose(t, dt)
 	if _walk:
-		cam.position = _off + Vector3(0, 0, WALKS * t)
+		cam.position = _off + Vector3(0, 0, _speed() * t)

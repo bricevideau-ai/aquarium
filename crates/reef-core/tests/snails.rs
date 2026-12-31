@@ -508,6 +508,11 @@ fn brittle_stars_hide_by_day_and_graze_by_night() {
 }
 
 #[test]
+fn serpent_stars_hide_by_day_and_graze_by_night() {
+    hide_by_day_and_graze_by_night(tank_of(SnailSpecies::SerpentStar, 4));
+}
+
+#[test]
 fn a_crab_grows_only_when_it_slips_out_of_its_shell() {
     let mut w = tank_of(SnailSpecies::EmeraldCrab, 1);
     let start = w.ecology.snails[0].length_m();
@@ -597,7 +602,16 @@ fn the_shed_shell_of_a_crab_lies_about_and_dissolves() {
 
 #[test]
 fn brittle_stars_live_on_waste_and_never_climb_glass() {
-    let mut w = tank_of(SnailSpecies::BrittleStar, 4);
+    live_on_waste_and_never_climb_glass(SnailSpecies::BrittleStar);
+}
+
+#[test]
+fn serpent_stars_live_on_waste_and_never_climb_glass() {
+    live_on_waste_and_never_climb_glass(SnailSpecies::SerpentStar);
+}
+
+fn live_on_waste_and_never_climb_glass(species: SnailSpecies) {
+    let mut w = tank_of(species, 4);
     for _ in 0..30 {
         keep(&mut w, 1, 0.02, 1.0);
         for s in &w.ecology.snails {
@@ -609,11 +623,11 @@ fn brittle_stars_live_on_waste_and_never_climb_glass() {
         }
     }
     let t = w.telemetry().ecology;
-    let fed = t.snail_condition[SnailSpecies::BrittleStar as usize];
+    let fed = t.snail_condition[species as usize];
     assert!(fed > 1.0, "condition {fed}");
     keep(&mut w, 60, 0.0, 0.0);
     // Those that are left live on what the dead leave
-    let left = w.telemetry().ecology.alive(SnailSpecies::BrittleStar);
+    let left = w.telemetry().ecology.alive(species);
     assert!(left < 4, "{left} left without food");
 }
 

@@ -1185,6 +1185,34 @@ impl SandSurface {
         vol
     }
 
+    /// A flat animal slides over the sand within `radius` of `center`: the top `depth` is mixed under it, and settles
+    /// a little deeper in the hollows than on the humps. Returns the volume moved (m^3).
+    pub fn rake(&mut self, center: [f32; 2], radius: f32, depth: f32) -> f32 {
+        let floor = self.floor_y();
+        let a = self.dx * self.dx;
+        let under = self.cells_within(center[0], center[1], radius);
+        let (mut vol, mut fines, mut level) = (0.0, 0.0, 0.0);
+        for &(c, _) in &under {
+            let dh = depth.min((self.h[c] - floor).max(0.0));
+            fines += self.remove(c, dh, None);
+            vol += dh * a;
+            level += self.h[c] / under.len() as f32;
+        }
+        if vol <= 0.0 {
+            return 0.0;
+        }
+        let back: Vec<_> = (under.iter())
+            .map(|&(c, _)| (c, depth + (level - self.h[c]).clamp(-depth, depth)))
+            .collect();
+        let f = fines * a / vol;
+        let placed = self.deposit_weighted(&back, vol, f);
+        if placed < vol {
+            self.deposit_weighted(&back, vol - placed, f);
+        }
+        self.counters.animals_m3 += vol as f64;
+        vol
+    }
+
     /// A sand-sifter takes a mouthful (`depth` of surface sand over `radius`), keeps the coarse
     /// grains in place and spits the fines out; they resettle around `center + carry`.
     /// Returns the fines volume moved (m^3 of bed).
@@ -1492,6 +1520,21 @@ mod tests {
         // A pit is still there, a cone not deeper than the repose allows
         let (i, k) = s.cell_at(0.06, 0.06);
         assert!(s.h[idx_2d(i, k, s.nx)] < 0.105);
+    }
+
+    #[test]
+    fn raking_levels_the_sand_and_loses_none() {
+        let mut s = flat(40, 40);
+        s.plough([0.02, 0.05], [0.08, 0.05], 0.008, 0.0025);
+        let (volume, fines) = (s.total_volume_m3(), s.total_fines_m3());
+        let rough = |s: &SandSurface| s.stats().change_max_mm;
+        let before = rough(&s);
+        for i in 0..200 {
+            s.rake([0.02 + 0.003 * (i % 21) as f32, 0.05], 0.015, 0.001);
+        }
+        assert!(rough(&s) < 0.5 * before, "{before} to {}", rough(&s));
+        assert!((s.total_volume_m3() - volume).abs() < 1e-6 * volume);
+        assert!((s.total_fines_m3() - fines).abs() < 1e-4 * fines);
     }
 
     #[test]

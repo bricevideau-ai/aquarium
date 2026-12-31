@@ -32,6 +32,8 @@ pub mod pumps;
 mod random;
 pub mod refugium;
 pub mod rockwork;
+pub(crate) mod sand_ground;
+pub mod sand_star;
 pub mod sandbed;
 pub mod settled;
 pub mod showcase;
@@ -72,6 +74,7 @@ pub use percolation::{
     kozeny_carman_permeability, solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState,
 };
 pub use pumps::{common_cycle_s, read_pumps, PumpConfig, PumpSchedule};
+pub use sand_star::{SandStar, SandStarState, SandStarTelemetry};
 pub use settled::{Settled, SettledSpecies, SettledState, SettledTelemetry};
 pub use shrimp::{Shrimp, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
 pub use thermal::{ThermalState, ThermalTelemetry};

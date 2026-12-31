@@ -15,12 +15,14 @@ var _shrimps: Array[MeshInstance3D] = []
 ## By species, made when first needed
 var _shrimp_meshes: Dictionary = {}
 var _shrimp_shaders: Array[Shader] = []
-## Emerald crabs with their empty shells, and brittle stars
+## Emerald crabs with their empty shells, brittle stars of both kinds, and sand stars
 var _crabs: Array[MeshInstance3D] = []
 var _crab_mesh: Mesh
 var _crab_shaders: Array[Shader] = []
 var _stars: Array[MeshInstance3D] = []
-var _star_mesh: Mesh
+var _star_meshes: Array[Mesh] = []
+var _sand_stars: Array[MeshInstance3D] = []
+var _sand_star_mesh: Mesh
 # Fishes, dead ones too: one mesh each (body, fins), moved by its own bones
 var _fishes: Array[MeshInstance3D] = []
 ## By shape, made when first needed
@@ -57,7 +59,8 @@ func _init(controller: ReefController, most_cucumbers: int) -> void:
 	_shrimp_shaders = [load("res://shaders/shrimp.gdshader"), load("res://shaders/shrimp_shed.gdshader")]
 	_crab_mesh = ReefController.build_crab_mesh()
 	_crab_shaders = [load("res://shaders/crab.gdshader"), load("res://shaders/crab_shed.gdshader")]
-	_star_mesh = ReefController.build_star_mesh()
+	_star_meshes = [ReefController.build_star_mesh(0), ReefController.build_star_mesh(1)]
+	_sand_star_mesh = ReefController.build_sand_star_mesh()
 
 ## Draw the urchins and pellets of a new tank.
 func build() -> void:
@@ -138,7 +141,7 @@ func _enough(bodies: Array[MeshInstance3D], count: int, kind: String, mesh: Mesh
 	for i in bodies.size():
 		bodies[i].visible = i < count
 
-## Move the emerald crabs and brittle stars on by `delta` seconds, and lay out the shells the crabs left.
+## Move the emerald crabs, brittle stars and sand stars on by `delta` seconds, and lay out the shells the crabs left.
 func place_crawlers(delta: float, light_now: float) -> void:
 	var crabs: Array = _controller.crab_poses(delta)
 	_enough(_crabs, crabs.size(), "EmeraldCrab", _crab_mesh)
@@ -148,9 +151,16 @@ func place_crawlers(delta: float, light_now: float) -> void:
 		_crabs[i].cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if shed
 			else GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
 	var stars: Array = _controller.star_poses(delta)
-	_enough(_stars, stars.size(), "BrittleStar", _star_mesh)
+	_enough(_stars, stars.size(), "BrittleStar", null)
 	for i in stars.size():
+		var kind: int = stars[i]["kind"]
+		_stars[i].mesh = _star_meshes[kind]
 		_pose_crawler(_stars[i], stars[i], load("res://shaders/brittle_star.gdshader"), light_now)
+		(_stars[i].material_override as ShaderMaterial).set_shader_parameter("serpent", kind == 1)
+	var sand_stars: Array = _controller.sand_star_poses(delta)
+	_enough(_sand_stars, sand_stars.size(), "SandStar", _sand_star_mesh)
+	for i in sand_stars.size():
+		_pose_crawler(_sand_stars[i], sand_stars[i], load("res://shaders/sand_star.gdshader"), light_now)
 
 func _pose_crawler(body: MeshInstance3D, pose: Dictionary, shader: Shader, light_now: float) -> void:
 	var mat := body.material_override as ShaderMaterial

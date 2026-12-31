@@ -3,13 +3,12 @@
 //! along the ground and forward through the water, while the others trail (Astley 2012, *Ophiocoma echinata*).
 //! The arms lie along whatever they meet.
 
-use crate::brittle_star::{arm_dir, arm_radii, ARMS, ARM_FROM, BONES, LINK, LINKS};
+use crate::brittle_star::{arm_dir, Shape, ARMS, ARM_FROM, BONES, LINKS};
 use crate::proc_mesh::{
-    add, cross, dot, length, lerp, lerp3, mat_mul, mat_vec, normalize, scale3, smoothstep, sub,
-    uphill,
+    add, cross, dot, length, lerp, lerp3, mat_vec, normalize, scale3, smoothstep, sub, uphill,
 };
 use crate::rigid::{transpose, Bone};
-use crate::stepping::{basis, eased, Gone, Place};
+use crate::stepping::{eased, hang, Gone, Place};
 use std::f32::consts::{PI, TAU};
 
 type V3 = [f32; 3];
@@ -61,6 +60,7 @@ struct Part {
 }
 
 pub struct Rig {
+    shape: &'static Shape,
     gone: Gone,
     /// Where arm 0 points.
     front: V3,
@@ -73,10 +73,11 @@ pub struct Rig {
 }
 
 impl Rig {
-    pub fn new(seed: u32) -> Self {
+    pub fn new(shape: &'static Shape, seed: u32) -> Self {
         let gone = Gone::new(seed);
         let a = gone.time;
         Self {
+            shape,
             gone,
             front: [a.sin(), 0.0, a.cos()],
             leader: 0,
@@ -142,7 +143,7 @@ impl Rig {
                 // At rest in the dark, two arms fish in the water in turn
                 fishes: {
                     let turn = (t / FISHES_EVERY_S + FISHES_LATER * i as f32).fract();
-                    if d.about && turn < FISHES_FOR {
+                    if d.about && self.shape.fishes && turn < FISHES_FOR {
                         1.0 - walks
                     } else {
                         0.0
@@ -171,7 +172,15 @@ impl Rig {
                 let ease = if k == 0 { 1.0 } else { ease };
                 self.arms[i][k] = lerp3(self.arms[i][k], place, ease);
             }
-            self.hang(i, &mut out, up, len);
+            let links = &mut out[1 + i * LINKS..][..LINKS];
+            hang(
+                links,
+                &self.arms[i],
+                arm_dir(i),
+                [ARM_FROM, self.shape.link()],
+                up,
+                len,
+            );
         }
         out.map(|b| b.packed())
     }
@@ -191,6 +200,7 @@ impl Rig {
         /// How far up follows the ground from link to link.
         const TIPS: f32 = 0.55;
         let t = self.gone.time;
+        let link = self.shape.link();
         let part = self.parts[i];
         // Back along the ground for the first half of the stroke, forward above it for the second
         let (swing, lift) = if self.stroke < 0.5 {
@@ -222,19 +232,19 @@ impl Rig {
             dir = normalize(dir);
             let side = cross(over, dir);
             dir = add(scale3(dir, turn.cos()), scale3(side, turn.sin()));
-            let next = add(at, scale3(dir, LINK * len));
+            let next = add(at, scale3(dir, link * len));
             // Down to the ground, but for what is held up
-            let [_, r] = arm_radii((k + 1) as f32 / LINKS as f32);
+            let [_, r] = self.shape.arm_radii((k + 1) as f32 / LINKS as f32);
             let held = rows * lift * LIFTS * (PI * s.powf(0.8)).sin()
                 + part.leads * 0.10 * smoothstep(0.5, 1.0, s) * (1.0 + (t * 1.1 + own).sin())
                 + part.fishes * FISHES * s.powi(2);
             let gap = ground(next) - (CLEAR * r + held) * len;
             let next = sub(
                 next,
-                scale3(over, gap.clamp(-OFF * LINK * len, DOWN * LINK * len)),
+                scale3(over, gap.clamp(-OFF * link * len, DOWN * link * len)),
             );
             let step = normalize(sub(next, at));
-            at = add(at, scale3(step, LINK * len));
+            at = add(at, scale3(step, link * len));
             points[k + 1] = at;
             dir = step;
             let slope = uphill(ground, at);
@@ -244,39 +254,19 @@ impl Rig {
         }
         points
     }
-
-    /// Turn the links of arm `i` along its points.
-    fn hang(&self, i: usize, out: &mut [Bone; BONES], up: V3, len: f32) {
-        let rest = arm_dir(i);
-        let was = basis(rest, [0.0, 1.0, 0.0]);
-        let mut over = up;
-        for k in 0..LINKS {
-            let (a, b) = (self.arms[i][k], self.arms[i][k + 1]);
-            let along = normalize(sub(b, a));
-            let flat = sub(over, scale3(along, dot(over, along)));
-            if length(flat) > 1e-3 {
-                over = normalize(flat);
-            }
-            let turn = mat_mul(basis(along, over), transpose(was));
-            let root = scale3(rest, (ARM_FROM + LINK * k as f32) * len);
-            out[1 + i * LINKS + k] = Bone {
-                turn,
-                shift: sub(a, mat_vec(turn, root)),
-            };
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brittle_star::OPHIOCOMA;
 
     const LEN: f32 = 0.018;
 
     fn walk(ground: &dyn Fn(V3) -> f32, height: &dyn Fn(f32) -> f32) -> Rig {
         const DT: f32 = 1.0 / 60.0;
         const SPEED: f32 = 0.012;
-        let mut rig = Rig::new(3);
+        let mut rig = Rig::new(&OPHIOCOMA, 3);
         for f in 0..900 {
             let x = SPEED * DT * f as f32;
             let place = Place {
@@ -295,7 +285,7 @@ mod tests {
                 for (k, p) in arm.iter().enumerate() {
                     assert!(ground(*p) > -0.0025, "in the ground at {k}: {p:?}");
                     if k > 0 {
-                        let l = length(sub(*p, arm[k - 1])) / (LINK * LEN);
+                        let l = length(sub(*p, arm[k - 1])) / (OPHIOCOMA.link() * LEN);
                         assert!((0.6..1.4).contains(&l), "link {k} is {l} long");
                     }
                 }
@@ -316,7 +306,7 @@ mod tests {
         const DT: f32 = 1.0 / 60.0;
         const SPEED: f32 = 0.012;
         const MID: usize = LINKS / 2;
-        let mut rig = Rig::new(3);
+        let mut rig = Rig::new(&OPHIOCOMA, 3);
         let mut before = [[0.0; 3]; ARMS];
         // Way and height of the arms as they swing forward, and as they sweep back
         let mut high = [0.0; 2];

@@ -21,6 +21,7 @@ pub enum Kind {
     Mat(MatSpecies),
     Settled(SettledSpecies),
     Cucumber,
+    SandStar,
     Shrimp(ShrimpSpecies),
     Fish(FishSpecies),
 }
@@ -41,7 +42,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, settled animals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 62] = [
+pub const STOCK: [Entry; 64] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -128,6 +129,14 @@ pub const STOCK: [Entry; 62] = [
         help: "Brittle stars (*Ophiocoma echinata*), out at night",
         label: "Brittle stars",
         tip: "Ophiocoma echinata hides under the rock by day. At night it sweeps up waste, combs crumbs out of\nthe water with its spiny arms and gathers leftovers.",
+        most: MAX_SNAILS,
+    },
+    Entry {
+        kind: Kind::Snail(SnailSpecies::SerpentStar),
+        arg: "serpent-stars",
+        help: "Banded serpent stars (*Ophiolepis superba*), out at night",
+        label: "Serpent stars",
+        tip: "Ophiolepis superba, a brittle star with smooth, banded arms and a black star on its back. It hides under the\nrock by day, and comes out at night for waste and leftovers.",
         most: MAX_SNAILS,
     },
     Entry {
@@ -379,6 +388,14 @@ pub const STOCK: [Entry; 62] = [
         most: 3,
     },
     Entry {
+        kind: Kind::SandStar,
+        arg: "sand-stars",
+        help: "Sand-sifting stars (*Archaster typicus*, 7 cm across at first), for a large, mature sand bed",
+        label: "Sand-sifting star",
+        tip: "Archaster typicus, put in 7 cm across; it can reach 15 cm and more. Buried half of the time, then out for some\nhours, by day or night, gliding over the sand. It cleans off waste, films of algae and leftovers, and eats some\nof the worms that keep the sand alive. Keepers tell that it starves in small or very clean tanks.",
+        most: 3,
+    },
+    Entry {
         kind: Kind::Shrimp(ShrimpSpecies::Amboinensis),
         arg: "cleaner-shrimps",
         help: "Scarlet cleaner shrimps (*Lysmata amboinensis*, 42 mm long at first)",
@@ -550,6 +567,7 @@ impl Kind {
             Kind::Mat(_) => "mat",
             Kind::Settled(_) => "settled",
             Kind::Cucumber => "cucumber",
+            Kind::SandStar => "sand star",
             Kind::Shrimp(_) => "shrimp",
             Kind::Fish(_) => "fish",
         }
@@ -564,6 +582,7 @@ impl Kind {
             Kind::Mat(species) => world.set_mat_coral(species, n),
             Kind::Settled(species) => world.set_settled(species, n),
             Kind::Cucumber => world.set_cucumbers(n),
+            Kind::SandStar => world.set_sand_stars(n),
             Kind::Shrimp(species) => world.set_shrimps(species, n),
             Kind::Fish(species) => world.set_fishes(species, n),
         }
@@ -579,6 +598,7 @@ impl Kind {
             Kind::Mat(species) => world.mat_corals.founders(species),
             Kind::Settled(species) => world.settled.count(species),
             Kind::Cucumber => world.config.cleanup_crew.cucumber_count,
+            Kind::SandStar => world.sand_stars.stars.len(),
             Kind::Shrimp(species) => world.shrimps.count(species),
             Kind::Fish(species) => world.fishes.count(species),
         }
@@ -603,6 +623,7 @@ mod tests {
         all.extend(mats);
         all.extend(settled);
         all.push(Kind::Cucumber);
+        all.push(Kind::SandStar);
         all.extend(shrimps);
         all.extend(fishes);
         assert_eq!(STOCK.map(|e| e.kind).to_vec(), all);

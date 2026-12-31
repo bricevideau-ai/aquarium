@@ -2,7 +2,7 @@ class_name AnimalPage
 extends VBoxContainer
 ## The panel that puts animals in and takes them out: they find their own place.
 
-const GROUPS: Array[String] = ["fish", "shrimp", "settled", "urchin", "cucumber", "snail"]
+const GROUPS: Array[String] = ["fish", "shrimp", "settled", "urchin", "cucumber", "sand star", "snail"]
 ## Where each lives, by its name on the command line.
 const NOTES: Dictionary = {
 	"--firefish": "Hovers over its hole at the foot of the rock",
@@ -31,6 +31,7 @@ const NOTES: Dictionary = {
 	"--urchins": "Grazes rock and glass",
 	"--long-spined-urchins": "In a dark hole by day, grazes at night",
 	"--cucumbers": "Sifts the sand",
+	"--sand-stars": "In the sand, for a large, mature bed",
 	"--trochus": "Grazes rock and glass",
 	"--cerith": "Grazes and stirs the sand",
 	"--stomatella": "Under the rock by day",
@@ -42,6 +43,7 @@ const NOTES: Dictionary = {
 	"--turbo": "Large, eats much hair algae",
 	"--emerald-crabs": "Out on the rock at night, eats algae and leftovers",
 	"--brittle-stars": "Out at night, sweeps up waste",
+	"--serpent-stars": "Under the rock, out at night for leftovers",
 }
 
 var _stock: TankStock
