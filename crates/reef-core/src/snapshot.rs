@@ -416,7 +416,7 @@ pub fn load_checkpoint(path: impl AsRef<Path>) -> io::Result<ReefWorld> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FlowSolveOptions, LightSolveOptions};
+    use crate::{FlowSolveOptions, LightSolveOptions, SeaweedSpecies};
 
     fn tank() -> ReefWorld {
         ReefWorld::build(
@@ -448,6 +448,10 @@ mod tests {
 
         let older = checkpoint_from_bytes(&without(&bytes, "sargassum")).unwrap();
         assert!(!same.macroalga.plants.is_empty() && older.macroalga.plants.is_empty());
+        let mut older = checkpoint_from_bytes(&without(&bytes, "seaweeds")).unwrap();
+        older.set_seaweed(SeaweedSpecies::Ulva, 1);
+        older.step_seconds(3600.0);
+        assert_eq!(older.macroalga.seaweeds.tufts.len(), 1);
         let broken = checkpoint_from_bytes(&without(&bytes, "ecology"));
         assert!(broken.unwrap_err().to_string().contains("no ecology"));
 
