@@ -9,8 +9,8 @@ use crate::fish::{
 };
 use crate::fish_plan::{Plan, ANTHIAS, CARDINALFISH, CLOWNFISH, PURPLE_TANG, WRASSE, YELLOW_TANG};
 use crate::fish_plan_more::{
-    BLENNY, BLUE_TANG, CHROMIS, FLAME_ANGEL, FOXFACE, MANDARIN, ROYAL_GRAMMA, WATCHMAN_GOBY,
-    YELLOW_WRASSE,
+    BLENNY, BLUE_TANG, CHROMIS, FLAME_ANGEL, FOXFACE, MANDARIN, PINK_GOBY, ROYAL_GRAMMA,
+    WATCHMAN_GOBY, YELLOW_WRASSE,
 };
 use crate::proc_mesh::{
     add, cross, dot, length, lerp, mat_mul, mat_vec, normalize, rot_x, rot_y, rot_z, scale3,
@@ -103,6 +103,7 @@ pub enum Shape {
     Blenny,
     WatchmanGoby,
     Mandarin,
+    PinkGoby,
 }
 
 /// How a species swims.
@@ -260,7 +261,7 @@ const MANDARIN_GAIT: Gait = Gait {
 };
 
 impl Shape {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Firefish,
         Self::YellowTang,
         Self::PurpleTang,
@@ -277,6 +278,7 @@ impl Shape {
         Self::Blenny,
         Self::WatchmanGoby,
         Self::Mandarin,
+        Self::PinkGoby,
     ];
 
     /// Its outlines; the firefish has functions of its own.
@@ -298,6 +300,7 @@ impl Shape {
             Self::Blenny => Some(&BLENNY),
             Self::WatchmanGoby => Some(&WATCHMAN_GOBY),
             Self::Mandarin => Some(&MANDARIN),
+            Self::PinkGoby => Some(&PINK_GOBY),
         }
     }
 
@@ -312,7 +315,7 @@ impl Shape {
             Self::Foxface => &FOXFACE_GAIT,
             Self::FlameAngel => &ANGEL_GAIT,
             Self::RoyalGramma | Self::Chromis => &ANTHIAS_GAIT,
-            Self::Blenny | Self::WatchmanGoby => &BLENNY_GAIT,
+            Self::Blenny | Self::WatchmanGoby | Self::PinkGoby => &BLENNY_GAIT,
             Self::Mandarin => &MANDARIN_GAIT,
         }
     }

@@ -748,6 +748,7 @@ fn added_fishes_live_on_what_they_are_said_to_need() {
         (FishSpecies::Chromis, 7, 0.025),
         (FishSpecies::YellowWrasse, 2, 0.04),
         (FishSpecies::WatchmanGoby, 2, 0.03),
+        (FishSpecies::PinkGoby, 2, 0.05),
     ];
     for (s, n, _) in kinds {
         w.set_fishes(s, n + 1);
@@ -942,7 +943,7 @@ fn fishes_keep_snout_tail_and_fins_out_of_the_rock() {
     let tanks: [&[FishSpecies]; 3] = [
         &[YellowTang, Clownfish, Anthias, Cardinalfish, Wrasse],
         &[PurpleTang, FlameAngel, RoyalGramma, Chromis, YellowWrasse],
-        &[BlueTang, Foxface, Blenny, WatchmanGoby, Mandarin],
+        &[BlueTang, Foxface, Blenny, WatchmanGoby, Mandarin, PinkGoby],
     ];
     std::thread::scope(|s| {
         let all = tanks.map(|t| s.spawn(move || clips(t)));

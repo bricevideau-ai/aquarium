@@ -197,6 +197,7 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         "lawnmower_blenny",
         "watchman_goby",
         "mandarin",
+        "pink_spotted_goby",
     ];
     for (q, name) in w.fishes.iter().zip(names) {
         out.count(&format!("{name}_n"), q.alive);
