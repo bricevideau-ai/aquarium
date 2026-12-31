@@ -77,6 +77,14 @@ The shell (round, cream with red-brown streaks), the pale body and the white lid
 
 Their shells are drawn from photos of wild ones on [iNaturalist](https://www.inaturalist.org), by eye.
 
+## How the shell sits on the animal
+
+All these snails coil to the right, as nearly all snails do: with the tip up and the opening towards you, the opening is on the right. Until the end of December 2026 the model drew them mirrored.
+
+In *Trochus*, *Astraea* and *Collonista* the lip slants strongly and lies over the head like the brim of a hat. Only the tentacles, the eyes on their stalks and the end of the snout show, and the foot is shorter than the shell is wide. In *Turbo* the tip points back and the mouth lies flat along the foot. The dove snail, *Nassarius* and the ceriths carry the shell lengthwise, its front end over the head.
+
+This follows five pictures from the project owner: a *Trochus*, an *Astraea* (thin dark lines on pale skin, ringed tentacles, dark eyes at the end of pale stalks), a *Turbo*, a dove snail and a *Nassarius*; and photos of crawling *Calliostoma annulatum*, a related top snail, on [iNaturalist](https://www.inaturalist.org). Angles, heights and colours are set by eye. The *Astraea* in the picture has long spines around its edge; ours keeps the blunt knobs of *Lithopoma tectum*. The dove snail in the picture has a white foot; ours keeps the colours of the owner's own.
+
 ## How they look from below, through the glass
 
 Code: `godot/shaders/snail_body.gdshader` and `reef-procgen/src/snail_body.rs`. Only the picture: nothing here changes what a snail eats or where it goes.

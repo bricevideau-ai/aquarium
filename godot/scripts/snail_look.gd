@@ -21,7 +21,7 @@ const BODY := [
 	{"blotches": 0.30, "blotch_color": Color(0.45, 0.42, 0.38), "speckle_color": Color(0.20, 0.19, 0.18), "speckle_amount": 1.0},
 	{},
 	{"blotches": 0.35, "blotch_color": Color(0.22, 0.16, 0.10), "speckle_amount": 0.3},
-	{"blotches": 0.5, "blotch_color": Color(0.12, 0.09, 0.05), "speckle_amount": 0.4, "pedal_waves": 1.0},
+	{"fine_lines": 1.0, "speckle_amount": 0.2, "pedal_waves": 1.0},
 	{"rings_on_head": 0.6, "blotches": 0.6, "blotch_color": Color(0.05, 0.05, 0.03), "speckle_amount": 0.5, "pedal_waves": 1.0},
 ]
 const HERMIT_CRAB := 5

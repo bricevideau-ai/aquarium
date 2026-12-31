@@ -76,8 +76,10 @@ pub struct ShellParams {
     /// Obliquity of the aperture: how far (radians of growth) the columellar side of the lip
     /// lags behind the outer lip. 0 = lip in a radial plane.
     pub lip_obliquity: f32,
-    /// Control-point parameter of the most advanced point of the lip.
+    /// Control-point parameter of the most advanced point of the lip, and how far along the profile from there it
+    /// lags the full [`Self::lip_obliquity`] behind (control points).
     pub lip_lead_u: f32,
+    pub lip_slant_over: f32,
     /// Outer lip thickening (units of `h`) over the last fraction of a whorl.
     pub lip_flare: f32,
     /// Shell wall thickness at the lip (units of `h`).
@@ -144,7 +146,7 @@ pub struct ShellSpecies {
 }
 
 /// Indo-Pacific top shell as sold for reef tanks (*Trochus* / *Tectus*): straight-sided cone of
-/// ~8 flat whorls with an apical angle near 65°, sharp angulated periphery, flat base with a
+/// ~8 flat whorls with an apical angle near 66°, sharp angulated periphery, flat base with a
 /// pearly aperture nearly in the basal plane, granulose spiral cords and oblique red-brown
 /// flames on cream.
 pub fn trochus() -> ShellSpecies {
@@ -152,99 +154,99 @@ pub fn trochus() -> ShellSpecies {
         name: "Trochus",
         form: ShellParams {
             turns: 8.0,
-            gain_per_turn: 1.30,
-            spire_half_angle_deg: 32.0,
+            gain_per_turn: 1.36,
+            spire_half_angle_deg: 33.0,
             // (dr, dz) in units of h from the curve centre: upper suture, flat outer face, keel,
             // gently convex base running in to a narrow umbilicus, columella, roof (hidden).
             profile: vec![
-                [-0.545, 0.87],
-                [0.02, 0.04],
-                [0.545, -0.87],
-                [0.605, -0.98],
-                [-0.6, -1.12],
+                [-0.56, 0.86],
+                [0.04, 0.05],
+                [0.56, -0.86],
+                [0.62, -0.97],
+                [-0.5, -1.08],
                 [-1.9, -1.22],
                 [-3.3, -1.12],
                 [-3.85, -0.75],
                 [-3.85, 0.4],
-                [-2.4, 0.86],
-                [-1.2, 0.86],
+                [-2.4, 0.78],
+                [-1.2, 0.78],
             ],
             profile_weights: vec![4.0, 4.0, 3.0, 1.6, 1.4, 1.2, 0.8, 0.25, 0.2, 0.2, 0.2],
             cords: vec![
                 SpiralCord {
                     u: 0.15,
                     width: 0.13,
-                    height: 0.10,
+                    height: 0.06,
                     beads_per_turn: 30.0,
                     bead_contrast: 0.9,
                 },
                 SpiralCord {
                     u: 0.55,
                     width: 0.12,
-                    height: 0.07,
+                    height: 0.042,
                     beads_per_turn: 36.0,
                     bead_contrast: 0.85,
                 },
                 SpiralCord {
                     u: 1.0,
                     width: 0.12,
-                    height: 0.07,
+                    height: 0.042,
                     beads_per_turn: 38.0,
                     bead_contrast: 0.85,
                 },
                 SpiralCord {
                     u: 1.45,
                     width: 0.12,
-                    height: 0.08,
+                    height: 0.048,
                     beads_per_turn: 38.0,
                     bead_contrast: 0.85,
                 },
                 SpiralCord {
                     u: 2.2,
                     width: 0.22,
-                    height: 0.12,
+                    height: 0.072,
                     beads_per_turn: 24.0,
                     bead_contrast: 0.6,
                 },
                 SpiralCord {
                     u: 3.6,
                     width: 0.07,
-                    height: 0.04,
+                    height: 0.024,
                     beads_per_turn: 0.0,
                     bead_contrast: 0.0,
                 },
                 SpiralCord {
                     u: 4.0,
                     width: 0.07,
-                    height: 0.04,
+                    height: 0.024,
                     beads_per_turn: 0.0,
                     bead_contrast: 0.0,
                 },
                 SpiralCord {
                     u: 4.4,
                     width: 0.07,
-                    height: 0.04,
+                    height: 0.024,
                     beads_per_turn: 0.0,
                     bead_contrast: 0.0,
                 },
                 SpiralCord {
                     u: 4.8,
                     width: 0.07,
-                    height: 0.04,
+                    height: 0.024,
                     beads_per_turn: 0.0,
                     bead_contrast: 0.0,
                 },
                 SpiralCord {
                     u: 5.2,
                     width: 0.07,
-                    height: 0.04,
+                    height: 0.024,
                     beads_per_turn: 0.0,
                     bead_contrast: 0.0,
                 },
                 SpiralCord {
                     u: 5.6,
                     width: 0.07,
-                    height: 0.03,
+                    height: 0.018,
                     beads_per_turn: 0.0,
                     bead_contrast: 0.0,
                 },
@@ -255,8 +257,10 @@ pub fn trochus() -> ShellSpecies {
             axial_rib_u: [0.0, 3.0],
             varix_every_turns: 0.0,
             varix_height: 0.0,
-            lip_obliquity: 0.8,
-            lip_lead_u: 2.6,
+            lip_obliquity: 1.35,
+            // Leads at the suture, so that the slanting lip lies over the head like the brim of a hat
+            lip_lead_u: 0.0,
+            lip_slant_over: 3.0,
             lip_flare: 0.03,
             wall_thickness: 0.10,
             protoconch_turns: 1.2,
@@ -266,22 +270,22 @@ pub fn trochus() -> ShellSpecies {
             growth_samples: 340,
         },
         pigment: PigmentParams {
-            diffusion: 6.0,
+            diffusion: 30.0,
             a: 0.75,
             b: 0.06,
             eps: 0.045,
-            pacemaker_rate: 0.0004,
-            substeps: 80,
-            trail: 0.80,
+            pacemaker_rate: 0.004,
+            substeps: 110,
+            trail: 0.55,
         },
         palette: ShellPalette {
-            ground: [0.86, 0.80, 0.69],
-            ground_alt: [0.78, 0.70, 0.58],
-            pigment: [0.50, 0.12, 0.10],
-            pigment_alt: [0.36, 0.25, 0.20],
+            ground: [0.84, 0.82, 0.76],
+            ground_alt: [0.70, 0.66, 0.60],
+            pigment: [0.34, 0.08, 0.12],
+            pigment_alt: [0.26, 0.09, 0.14],
             spiral_line_strength: 0.15,
             pattern_u: [0.0, 3.2],
-            mottle: 0.55,
+            mottle: 0.25,
             fineness: [0.9, 2.8],
             dashes: 0.5,
             // Wine red on pink, dark purple-grey on greenish white, brown on straw
@@ -380,6 +384,7 @@ pub fn cerith() -> ShellSpecies {
             varix_height: 0.10,
             lip_obliquity: 0.15,
             lip_lead_u: 2.0,
+            lip_slant_over: 5.5,
             lip_flare: 0.05,
             wall_thickness: 0.14,
             protoconch_turns: 1.6,
@@ -485,6 +490,7 @@ pub fn columbella() -> ShellSpecies {
             varix_height: 0.0,
             lip_obliquity: 0.12,
             lip_lead_u: 2.6,
+            lip_slant_over: 6.5,
             lip_flare: 0.16,
             wall_thickness: 0.26,
             protoconch_turns: 1.5,
@@ -579,6 +585,7 @@ pub fn nassarius() -> ShellSpecies {
             varix_height: 0.0,
             lip_obliquity: 0.10,
             lip_lead_u: 2.6,
+            lip_slant_over: 6.5,
             lip_flare: 0.12,
             wall_thickness: 0.18,
             protoconch_turns: 1.8,
@@ -663,8 +670,10 @@ pub fn collonista() -> ShellSpecies {
             axial_rib_u: [0.0, 4.0],
             varix_every_turns: 0.0,
             varix_height: 0.0,
-            lip_obliquity: 0.45,
-            lip_lead_u: 2.6,
+            lip_obliquity: 0.9,
+            // Leads at the suture, so that the slanting lip lies over the head like the brim of a hat
+            lip_lead_u: 0.0,
+            lip_slant_over: 3.0,
             lip_flare: 0.05,
             wall_thickness: 0.16,
             protoconch_turns: 1.2,
@@ -819,7 +828,7 @@ pub fn turbo() -> ShellSpecies {
                 [-0.95, 0.86],
             ],
             cords,
-            lip_obliquity: 0.40,
+            lip_obliquity: 0.8,
             lip_flare: 0.04,
             wall_thickness: 0.12,
             size_m: 0.034,
@@ -946,7 +955,7 @@ pub fn ear_shell(length_m: f32) -> ProcMesh {
         let v = size(r);
         for k in 0..SEGS {
             let a = k as f32 / SEGS as f32 * TAU;
-            let whorl = (v.ln() / GAIN.ln() + a / TAU).rem_euclid(1.0);
+            let whorl = (v.ln() / GAIN.ln() - a / TAU).rem_euclid(1.0);
             // Each whorl bulges and dips into the suture, which fades out on the body whorl
             let coil = 1.0 - smoothstep(0.45, 0.95, v);
             let bulge = (whorl * PI).sin().sqrt() * 0.42 * v.powf(0.7) * coil;
@@ -1076,6 +1085,12 @@ fn loop_dist(a: f32, b: f32, n: f32) -> f32 {
     d.min(n - d)
 }
 
+/// How far the lip at profile parameter `u` is behind its most advanced point (radians of growth).
+fn lip_lag(p: &ShellParams, u: f32) -> f32 {
+    let off = loop_dist(u, p.lip_lead_u, p.profile.len() as f32);
+    p.lip_obliquity * smoothstep(0.0, 1.0, off / p.lip_slant_over)
+}
+
 /// Sculpture displacement (units of `h`) at profile parameter `u` and growth turn `turn`
 /// (whorls from the apex).
 fn sculpture(p: &ShellParams, u: f32, turn: f32, n_ctrl: f32) -> f32 {
@@ -1189,13 +1204,7 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
     }
 
     // Per-column end of growth: the lip is oblique, leading at `lip_lead_u`.
-    let theta_end: Vec<f32> = prof
-        .iter()
-        .map(|(_, _, u)| {
-            let d = loop_dist(*u, p.lip_lead_u, n_ctrl) / (n_ctrl * 0.5);
-            -p.lip_obliquity * smoothstep(0.0, 1.0, d)
-        })
-        .collect();
+    let theta_end: Vec<f32> = prof.iter().map(|(_, _, u)| -lip_lag(p, *u)).collect();
 
     let point = |th: f32, k: usize, extra: f32| -> ([f32; 3], f32) {
         let (pt, nrm, u) = prof[k];
@@ -1211,7 +1220,7 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
         // Dextral coiling: seen from the apex the whorls run clockwise, so the aperture lies on
         // the right when the apex points up and the aperture faces the viewer.
         let (s, c) = th.sin_cos();
-        ([g * r * c, g * z, -g * r * s], relief)
+        ([g * r * c, g * z, g * r * s], relief)
     };
 
     let mut mesh = ProcMesh::default();
@@ -1290,6 +1299,21 @@ pub fn grow_shell(p: &ShellParams) -> ShellMesh {
         }
     }
     grid_indices(&mut mesh, base_outer, rows, cols, true);
+    // The first whorl is closed at its tip
+    let tip = outer[..cols]
+        .iter()
+        .fold([0.0; 3], |a, q| add(a, scale3(*q, 1.0 / cols as f32)));
+    let tip_at = mesh.vertex_count() as u32;
+    mesh.push_vertex(
+        tip,
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0],
+        [0.0, REGION_OUTER],
+        [1.0; 4],
+    );
+    for k in 0..cols as u32 {
+        mesh.push_tri_oriented(tip_at, base_outer + k, base_outer + (k + 1) % cols as u32);
+    }
     // The inner wall is only ever visible through the last whorl; skip the hidden spire.
     let first_inner_row = rows.saturating_sub(rows / 3);
     let base_inner = mesh.vertex_count() as u32;
@@ -1555,6 +1579,9 @@ pub fn shell_albedo_atlas(
     const RAGGED: [f32; 2] = [2.9, 25.0];
     /// The waves of pigment are worked out on so many rows, and drawn out over the rows of the picture.
     const PIGMENT_ROWS: usize = 512;
+    /// Flames of colour lean the other way on the whorls than the slanting lip that lays them down: so much of its
+    /// slant (1 = all) is taken back, by eye.
+    const STEEPER: f32 = 1.3;
     /// Dashes on the cords: how many in a whorl, the levels of noise between which they set in, and how far across a
     /// cord they reach, in its half-widths.
     const DASHES: f32 = 90.0;
@@ -1584,8 +1611,10 @@ pub fn shell_albedo_atlas(
         for row in 0..height {
             for col in 0..width {
                 let u = prof[col].2;
+                let grown = (row as f32 + 0.5) / height as f32
+                    * (1.0 - STEEPER * lip_lag(&sp.form, u) / (TAU * sp.form.turns));
                 // Between two rows of the pattern
-                let y = (row as f32 + 0.5) * rows as f32 / height as f32 - 0.5;
+                let y = grown * rows as f32 - 0.5;
                 let above = y.max(0.0) as usize;
                 let below = (above + 1).min(rows - 1);
                 let part = (y - above as f32).clamp(0.0, 1.0);
@@ -1616,7 +1645,7 @@ pub fn shell_albedo_atlas(
                 let mut col3 = lerp3(gcol, pcol, smoothstep(PIGMENT[0], PIGMENT[1], a));
                 if pal.mottle > 0.0 {
                     // Blotches keep their size relative to the whorl, so they grow with the shell
-                    let turn = row as f32 / height as f32 * sp.form.turns;
+                    let turn = grown * sp.form.turns;
                     // Bent coordinates give the blotches ragged edges
                     let bent = [
                         u + 0.30 * value_noise_2d(u * RAGGED[0], turn * RAGGED[1], vseed ^ 21),
@@ -1696,6 +1725,24 @@ mod tests {
         assert!(t_ratio > 0.7 && t_ratio < 1.4, "trochus h/d {t_ratio}");
         println!("Trochus {t_ratio:.2} as high as wide, cerith {c_ratio:.2}");
         assert!(c_ratio > 2.2, "cerith h/d {c_ratio}");
+    }
+
+    #[test]
+    fn shells_coil_to_the_right() {
+        for sp in [
+            trochus(),
+            cerith(),
+            columbella(),
+            nassarius(),
+            collonista(),
+            astraea(),
+            turbo(),
+        ] {
+            let s = grow_shell(&sp.form);
+            let (at, on) = (s.aperture_center, s.aperture_normal);
+            // Seen from the apex they grow clockwise, from +X (right) to +Z (towards the viewer)
+            assert!(at[0] * on[2] - at[2] * on[0] > 0.0, "{}", sp.name);
+        }
     }
 
     #[test]
