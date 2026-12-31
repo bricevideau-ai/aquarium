@@ -17,13 +17,14 @@ use reef_kernels::chem::{PoreReactionParams, N_SPECIES};
 use reef_procgen::{bake_aquascape, AquascapeField};
 use serde::{Deserialize, Serialize};
 
+use crate::burrow::Burrow;
 use crate::cca::CcaState;
 use crate::chemistry::BulkChemState;
 use crate::config::TankConfig;
 use crate::coral::CoralState;
 use crate::cucumber::CucumberState;
 use crate::ecology::EcologyState;
-use crate::fish::{FishState, FishStateV21};
+use crate::fish::{FishSpecies, FishState, FishStateV21};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{MacroalgaState, MacroalgaStateV8};
@@ -35,7 +36,7 @@ use crate::sand_star::SandStarState;
 use crate::sandbed::SandSurface;
 use crate::seaweed::SeaweedState;
 use crate::settled::SettledState;
-use crate::shrimp::{ShrimpState, ShrimpStateV36};
+use crate::shrimp::{ShrimpState, ShrimpStateV36, ShrimpStateV42};
 use crate::snail_life::{
     SnailLife, SnailLifeV14, SnailLifeV24, SnailLifeV31, SnailLifeV35, SnailLifeV38, SnailLifeV42,
 };
@@ -54,8 +55,8 @@ const MAGIC: &[u8; 4] = b"REEF";
 /// pumps, version 22 more than one species of fish, version 23 which parts of the stony corals are
 /// bare (in older saves none), version 24 hair algae (in older saves none),
 /// version 25 hermit crabs, and version 26 the mucus on the sand, and version 27 what the skimmer took out (in older saves
-/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, version 33 the iron that leaves the sand, version 34 the phosphate on sand and rock, version 35 anemones, giant clams and feather dusters, and version 36 the counts of emerald crabs, brittle stars, *Astraea* and *Turbo*, version 37 coral banded shrimps and which species the urchins are, version 38 the counts of nine more fishes that suffocated, version 39 sand stars and the counts of serpent stars, version 40 the burrow of the gobies, version 41 the count of pink-spotted gobies that suffocated, version 42 a burrow for each species of goby (in older saves they share one), version 43 the counts of spiny star snails, and version 44 the seaweeds other than the *Sargassum*. All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 44;
+/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, version 33 the iron that leaves the sand, version 34 the phosphate on sand and rock, version 35 anemones, giant clams and feather dusters, and version 36 the counts of emerald crabs, brittle stars, *Astraea* and *Turbo*, version 37 coral banded shrimps and which species the urchins are, version 38 the counts of nine more fishes that suffocated, version 39 sand stars and the counts of serpent stars, version 40 the burrow of the gobies, version 41 the count of pink-spotted gobies that suffocated, version 42 a burrow for each species of goby (in older saves they share one), version 43 the counts of spiny star snails, version 44 the seaweeds other than the *Sargassum*, and version 45 the counts of pistol shrimps and the burrow of those that live alone. All of them still load. Version 15 was an unfinished build of the shrimps.
+pub const FORMAT_VERSION: u32 = 45;
 const VERSION_WITHOUT_MACROALGA: u32 = 7;
 const VERSION_ONE_MACROALGA: u32 = 8;
 const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
@@ -93,6 +94,7 @@ const VERSION_SIXTEEN_FISHES: u32 = 40;
 const VERSION_ONE_BURROW: u32 = 41;
 const VERSION_WITHOUT_STAR_SNAILS: u32 = 42;
 const VERSION_WITHOUT_SEAWEEDS: u32 = 43;
+const VERSION_FOUR_SHRIMPS: u32 = 44;
 
 #[derive(Serialize)]
 struct CheckpointRef<'a> {
@@ -333,8 +335,10 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                 snails = Some((life.into(), eggs));
             }
             if version > VERSION_WITHOUT_SHRIMPS {
-                shrimps = if version > VERSION_THREE_SHRIMPS {
+                shrimps = if version > VERSION_FOUR_SHRIMPS {
                     take(&mut rest)?
+                } else if version > VERSION_THREE_SHRIMPS {
+                    take::<ShrimpStateV42>(&mut rest)?.into()
                 } else {
                     take::<ShrimpStateV36>(&mut rest)?.into()
                 };
@@ -401,8 +405,12 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
                 sand_stars = take(&mut rest)?;
             }
             if version > VERSION_WITHOUT_BURROW {
-                if version > VERSION_ONE_BURROW {
+                if version > VERSION_FOUR_SHRIMPS {
                     fishes.burrows = take(&mut rest)?;
+                } else if version > VERSION_ONE_BURROW {
+                    let of_gobies: Vec<(FishSpecies, Burrow)> = take(&mut rest)?;
+                    let of_gobies = of_gobies.into_iter();
+                    fishes.burrows = of_gobies.map(|(s, b)| (Some(s), b)).collect();
                 } else {
                     fishes.set_only_burrow(take(&mut rest)?);
                 }

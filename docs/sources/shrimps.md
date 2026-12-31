@@ -1,9 +1,9 @@
-# Shrimps: cleaner, fire, peppermint and coral banded
+# Shrimps: cleaner, fire, peppermint, coral banded and pistol
 
 Code: `reef-core/src/shrimp.rs` (life), `shrimp_swim.rs` (swimming), `reef-procgen/src/shrimp.rs` and `shrimp_rig.rs` (body, dance).
 How to read the tables: [README](README.md#how-to-read-these-pages).
 
-Species: *Lysmata amboinensis* (cleaner), *L. debelius* (fire), *L. wurdemanni* (peppermint), and *Stenopus hispidus* (coral banded shrimp), which has a section of its own.
+Species: *Lysmata amboinensis* (cleaner), *L. debelius* (fire), *L. wurdemanni* (peppermint), and *Stenopus hispidus* (coral banded shrimp) and *Alpheus bellulus* (tiger pistol shrimp), which have sections of their own.
 
 ## Life
 
@@ -44,6 +44,26 @@ What is not listed here works as in *Lysmata*, with the same numbers.
 
 Not modelled: picking parasites off fishes and regrowing lost claws.
 
+## Tiger pistol shrimp, *Alpheus bellulus*
+
+Code: `shrimp_den.rs` (what it does in the burrow), `burrow.rs` (the burrow, [shared with the gobies](more-reef-fishes.md#the-burrow-of-the-goby)). What is not listed here works as in *Lysmata*, with the same numbers.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Largest | 50 mm from the eyes to the end of the tail | 4 to 5 cm without the antennae ([Wikipedia][wiki]) | this species |
+| How fast it digs | an animal of 42 mm carries out 1.0 mL of sand a minute, as length³, by daylight: its burrow of 0.5 L is done in under two days | five animals with a carapace of 13 to 19 mm made burrows of 0.16 to 0.26 L, 31 to 36 cm long and 4.4 to 5.5 cm deep, in coral sand 7 cm deep; the volume grew more slowly after 90 minutes, and most were done after 210 ([CT scans, 2022][ct]) | this species, 0.2 L in three hours; body length worked out from the carapace. They had no goby and dug under a plate |
+| Shape of the burrow | that of a goby's: a chamber below a rock and a ramp, with room for a goby of 7.8 cm | a tunnel 13 to 16 mm wide, straight or branched (same); openings near stones and shells | **simplified**: the sand is a surface, which can hold no tunnel in the open |
+| A load | 0.5 mL with its pores (length³), pushed ahead with the claws, two or three times a minute | it pushes the sand out (watched by many; no numbers found) | assumed, to fit the rate |
+| Lives with | the first of the watchman gobies in the tank, or alone; two shrimps share one burrow | *Cryptocentrus cinctus* among others ([Wikipedia][wiki], [LiveAquaria][la]); *C. cinctus* and *C. leptocephalus* carry food into the burrow for their shrimps ([Coral Reefs, 2014][cr]) | this species |
+| Who digs | the shrimp; the goby stops digging and keeps guard | the same (all of the above) | this species |
+| When it comes out | by day, and only while a goby is at the burrow and at ease; it runs in when the goby takes fright or goes to bed. The goby lies on the ramp with its tail to the way in, and the shrimp walks around it. Alone, it comes out by day | the shrimp comes out after the goby, and only if some part of the fish, mostly its tail, is on or in the entrance ([field study][dje]) | **another species**, *A. djeddensis* with *Ctenogobiops feroculus* |
+| Antenna | on the tail of the goby, when that is near | kept on the goby while it works outside ([reefs.com][rs]) | several species |
+| Food | what drifts by, waste and leftovers within 10 cm of the way in | small invertebrates, detritus, algae and carcasses near the burrow; what the goby brings, and its droppings ([Wikipedia][wiki]) | this species; what the goby brings is left out |
+
+**Assumed**: breeding from 30 mm on, 500 eggs at 40 mm that hatch after 20 days, a molt every 20 days, male or female for life, pace, rests and all other times. Its fresh mass is reckoned as that of the slender *Lysmata*, too little for so stout an animal. Colours and proportions were judged from photos of wild animals on iNaturalist.
+
+Not modelled: the shot of the large claw and what it kills with it, closing the entrance at night, and propping it up with shells and stones. The goby's side, with the tail that warns the shrimp, is [here](more-reef-fishes.md#the-burrow-of-the-goby).
+
 ## Dance and signals
 
 | What | In the model | Published | Basis |
@@ -75,6 +95,12 @@ None of these was measured on *Lysmata*.
 - Read in December 2026 for *Stenopus*: [thesis with the study of Gregati et al.][gret] (Portuguese, UNESP); [Animal Diversity Web][adw]; [Tropical Fish Hobbyist][tfh]
 - Abstract: [Gregati et al. 2010][greg], Aquaculture 306, 185–190; [Chockley & St. Mary 2003][choc], J. Crustac. Biol. 23(4); [Tziouveli 2011][tzio], thesis, James Cook University, doi 10.25903/31gp-e807; [Emmerson 1985][emme], Comp. Biochem. Physiol. A 81, 71–78, doi 10.1016/0300-9629(85)90269-5; [Arnott, Neil & Ansell 1998][arno], J. Exp. Biol. 201, 1771–1784
 
+[wiki]: https://en.wikipedia.org/wiki/Tiger_pistol_shrimp
+[ct]: https://www.ncbi.nlm.nih.gov/pmc/articles/PMC9423611/
+[la]: https://www.liveaquaria.com/PIC/article.cfm?aid=336
+[cr]: https://link.springer.com/doi/10.1007/s00338-014-1143-4
+[dje]: https://core.ac.uk/download/218562365.pdf
+[rs]: https://reefs.com/magazine/aquarium-fish-sharing-a-small-house-without-conflicts-the-pistol-shrimp-and-the-shrimpgoby-s-life/
 [greg]: https://ri.conicet.gov.ar/handle/11336/16580
 [gret]: https://repositorio.unesp.br/bitstreams/232b517a-dc33-460f-a91d-2c7e5d78014e/download
 [adw]: https://animaldiversity.org/accounts/Stenopus_hispidus/

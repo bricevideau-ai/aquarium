@@ -1,6 +1,8 @@
-//! What a watchman goby digs, day by day: `cargo run --release -p reef-core --example goby_burrow -- [seed] [days] [layout 0..2] [0: no screen] [out.reef, or -] [1: pink-spotted]`
+//! What a watchman goby digs, day by day: `cargo run --release -p reef-core --example goby_burrow -- [seed] [days] [layout 0..2] [0: no screen] [out.reef, or -] [1: pink-spotted] [pistol shrimps]`
 
-use reef_core::{FishSpecies, FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+use reef_core::{
+    FishSpecies, FlowSolveOptions, LightSolveOptions, ReefWorld, ShrimpSpecies, TankConfig,
+};
 use reef_procgen::config::AquascapePreset;
 
 fn main() {
@@ -21,6 +23,7 @@ fn main() {
         FishSpecies::WatchmanGoby
     };
     cfg.cleanup_crew.fishes[goby as usize] = 1;
+    cfg.cleanup_crew.shrimps[ShrimpSpecies::Bellulus as usize] = arg(7).unwrap_or(0) as usize;
     let mut w = ReefWorld::build(
         cfg,
         FlowSolveOptions {

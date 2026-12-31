@@ -60,6 +60,26 @@ const MOUTHFULS_PER_DAY: f32 = 1800.0;
 /// It gets to work when this much sand is in the way (m^3), or more than this share of the burrow.
 const WORTH_IT: f32 = 0.02;
 
+/// Sand with its pores that a pistol shrimp carries out in a day of light, and in one load (m^3 for each m^3 of body
+/// length cubed). *Alpheus bellulus* some 4 cm long made burrows of 0.16 to 0.26 L in 90 to 210 minutes
+/// (docs/sources/shrimps.md).
+const SHRIMP_A_DAY: f32 = 20.0;
+const SHRIMP_LOAD: f32 = 7.0e-3;
+
+/// What a goby and a pistol shrimp `length_m` long carry out in 24 hours of light (m^3).
+pub(crate) fn goby_digs_m3_day(length_m: f32) -> f32 {
+    mouthful_m3(length_m) * MOUTHFULS_PER_DAY
+}
+
+pub(crate) fn shrimp_digs_m3_day(length_m: f32) -> f32 {
+    SHRIMP_A_DAY * length_m.powi(3)
+}
+
+/// Sand with its pores (m^3) that a pistol shrimp `length_m` long pushes ahead of it.
+pub fn shrimp_load_m3(length_m: f32) -> f32 {
+    SHRIMP_LOAD * length_m.powi(3)
+}
+
 /// Sand with its pores (m^3) that an animal `length_m` long carries at once.
 pub fn mouthful_m3(length_m: f32) -> f32 {
     MOUTHFUL * length_m.powi(3)
@@ -288,6 +308,11 @@ impl Burrow {
         clear(self, other) && clear(other, self)
     }
 
+    #[cfg(test)]
+    pub(crate) fn goals(&self) -> &[(u32, f32)] {
+        &self.goals
+    }
+
     /// Begin: the sand under the rock may be taken out from now on.
     pub(crate) fn begin(&mut self, baked: &BakedAquascape, sand: &mut SandSurface) {
         for &(c, goal) in &self.goals {
@@ -306,14 +331,11 @@ impl Burrow {
         sand.left_to_dig(&self.goals) > WORTH_IT * self.size_m3
     }
 
-    /// `diggers` (body lengths, m) work on it for `dt_s` of daylight.
-    pub(crate) fn dig(&mut self, sand: &mut SandSurface, diggers: &[f32], dt_s: f32) {
+    /// Animals that carry out `a_day` (m^3) in 24 hours work on it for `dt_s`.
+    pub(crate) fn dig(&mut self, sand: &mut SandSurface, a_day: f32, dt_s: f32) {
         if !self.needs_work(sand) {
             return;
         }
-        let a_day: f32 = (diggers.iter())
-            .map(|&l| mouthful_m3(l) * MOUTHFULS_PER_DAY)
-            .sum();
         let heap: Vec<(usize, f32)> = self.heap.iter().map(|&c| (c as usize, 1.0)).collect();
         self.carried_m3 += sand.dig_to(&self.goals, a_day * dt_s / SECONDS_PER_DAY, &heap);
     }
@@ -416,7 +438,8 @@ mod tests {
     /// `days` of digging without a break, and sand that slides.
     fn dig(w: &mut ReefWorld, days: usize) {
         for _ in 0..24 * days {
-            w.fishes.dig(&w.baked, &mut w.sand, 1.0, 3600.0);
+            w.fishes
+                .dig(&w.baked, &mut w.sand, &w.shrimps.diggers(), 1.0, 3600.0);
             w.sand.avalanche(200);
         }
     }
@@ -426,7 +449,7 @@ mod tests {
         for (screen, deep) in [(Some(0.045), false), (None, true)] {
             let mut w = tank(1, screen);
             dig(&mut w, 0);
-            w.fishes.dig(&w.baked, &mut w.sand, 0.0, 1.0);
+            w.fishes.dig(&w.baked, &mut w.sand, &[], 0.0, 1.0);
             let before = w.sand.total_volume_m3();
             let b = w
                 .fishes

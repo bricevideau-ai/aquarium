@@ -184,7 +184,8 @@ impl ReefController {
     /// Move the shrimps on by `delta` seconds: see `Troupe::poses`.
     #[func]
     fn shrimp_poses(&mut self, delta: f32) -> VarArray {
-        self.troupe.poses(self.sim.view.as_ref(), delta)
+        self.troupe
+            .poses(self.sim.view.as_ref(), &self.loose_sand, delta)
     }
 
     /// Bodies of an emerald crab, a brittle star (`kind` 0) or serpent star (1) and a sand star, moved by the bones from
@@ -235,6 +236,8 @@ impl ReefController {
         for t in self.school.throws.drain(..) {
             self.loose_sand.throw(&t, &bed, &mut pebbles);
         }
+        self.loose_sand
+            .carry(&self.troupe.loads, &bed, &mut pebbles);
         crate::loose_sand::rooms(&self.loose_sand.follow(diggers, &bed, &mut pebbles))
     }
 
@@ -265,7 +268,8 @@ impl ReefController {
     /// Move the rigs of the fishes on by `delta` seconds: see `School::poses`.
     #[func]
     fn fish_poses(&mut self, delta: f32) -> VarArray {
-        self.school.poses(self.sim.view.as_ref(), delta)
+        self.school
+            .poses(self.sim.view.as_ref(), &self.loose_sand, delta)
     }
 
     /// Give fish `k` a fright, or (`clean`) send it to a cleaner shrimp.

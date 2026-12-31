@@ -938,11 +938,16 @@ impl ReefWorld {
         let day = self.sim_days() as f32;
         self.sand_stars
             .advance_visual(&self.baked, &self.sand, &self.ecology, day, dt_real_s);
+        let diggers = !self.shrimps.diggers().is_empty();
+        if diggers {
+            self.prepare_fishes();
+        }
         if !self.fishes.fishes.is_empty() {
             self.prepare_fishes();
             let urchins = self.urchins.urchins.iter();
             let threats: Vec<_> = urchins.map(|u| (u.pos, 0.5 * u.diameter_m)).collect();
-            let works = self.fishes.at_work(&self.sand);
+            let works = self.fishes.at_work(&self.sand, diggers);
+            self.fishes.helped = diggers;
             self.fishes.advance_visual(
                 &self.baked,
                 &self.flow,
@@ -973,6 +978,10 @@ impl ReefWorld {
             light_mult,
             &self.urchins.urchins,
             &self.fishes.fishes,
+            self.fishes
+                .den(&self.baked, &self.sand, light_mult)
+                .filter(|_| diggers)
+                .as_ref(),
             dt_real_s,
         );
     }
@@ -1276,8 +1285,18 @@ impl ReefWorld {
         // 2c'. Live sand surface: sand snails plough furrows along their path, then bed load,
         //      bioturbation creep, avalanches and the wall layers advance
         self.plough_snail_trails(&snails_before);
+        let diggers = self.shrimps.diggers();
+        if !diggers.is_empty() {
+            self.prepare_fishes();
+        }
         self.fishes
-            .dig(&self.baked, &mut self.sand, light_now, dt_s);
+            .dig(&self.baked, &mut self.sand, &diggers, light_now, dt_s);
+        let den = self.fishes.burrows().next().filter(|_| !diggers.is_empty());
+        let mouth = den.map(|b| b.at(b.lip_m, 0.0, 0.0, |x, z| self.sand.height_at(x, z)));
+        if let Some(mouth) = mouth {
+            self.prepare_shrimps();
+            self.shrimps.live_at(mouth, &self.baked);
+        }
         self.sand.step(
             dt_s,
             &self.ecology.infauna_density,

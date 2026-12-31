@@ -149,6 +149,10 @@ void vertex() {
 		float cover = smoothstep(gill.x - 0.10, gill.x - 0.01, s) * (1.0 - smoothstep(gill.x, gill.x + 0.008, s))
 			* smoothstep(gill.y, gill.y + 0.04, VERTEX.y) * (1.0 - smoothstep(gill.z - 0.05, gill.z, VERTEX.y));
 		p.x += sign(VERTEX.x) * cover * 0.0040 * breath;
+		// The floor of the throat goes down with the breath, from behind the chin to the end of the gill cover
+		float throat = smoothstep(0.05, 0.13, s) * (1.0 - smoothstep(gill.x - 0.03, gill.x + 0.01, s))
+			* (1.0 - smoothstep(-0.05, -0.01, VERTEX.y));
+		p.y -= 0.0040 * breath * throat;
 	} else if (part == 2 || part == 3 || part == 4) {
 		float up = part == 4 ? -1.0 : 1.0;
 		float shut = (1.0 - fins) * UV.y * UV2.y;

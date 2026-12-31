@@ -41,6 +41,7 @@ mod seaweed_traits;
 pub mod settled;
 pub mod showcase;
 pub mod shrimp;
+pub mod shrimp_den;
 pub mod shrimp_swim;
 pub mod skimmer;
 pub mod snail_life;

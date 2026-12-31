@@ -27,7 +27,7 @@ Lengths are from the snout to the end of the tail, unless it says otherwise; mas
 | Lawnmower blenny, *Salarias fasciatus*: largest size, mass | 14 cm; 0.00851 × length^3.00 | the same ([FishBase][bl]) | this species |
 | – food | films and hair algae, nothing else | scrapes algae off rock, trophic level 2.0 (FishBase) | this species; the detritus it takes in with them is left out |
 | Yellow watchman goby, *Cryptocentrus cinctus*: largest size, mass | 12 cm; 0.00741 × length^3.09 | 10 cm without the tail, the same mass ([FishBase][go]) | this species; tail added from photographs |
-| – behaviour | digs a [burrow](#the-burrow-of-the-goby) under a rock, keeps guard on its ramp, and hides and sleeps in it. Until it is deep enough, it dives into the sand | lives in a burrow with a pistol shrimp (FishBase) | this species; **the shrimp is not modelled**. With one, the shrimp digs and the goby keeps guard ([Reef Builders][rbg]) |
+| – behaviour | digs a [burrow](#the-burrow-of-the-goby) under a rock, keeps guard on its ramp, and hides and sleeps in it. Until it is deep enough, it dives into the sand | lives in a burrow with a pistol shrimp (FishBase) | this species. With a [pistol shrimp](shrimps.md#tiger-pistol-shrimp-alpheus-bellulus) in the tank, the shrimp digs and the goby keeps guard ([Reef Builders][rbg]) |
 | Pink-spotted watchman goby, *Cryptocentrus leptocephalus*: largest size, mass | 14.5 cm; 0.00741 × length^3.09 | 12 cm without the tail, the same mass ([FishBase][pg]) | this species; tail added from photographs |
 | – behaviour, food | as the yellow one. Each species digs its own burrow, which a pair shares | "will dig its own burrow under live rock"; pairs share one; small invertebrates; quarrels with other gobies ([TFH Magazine][pgt]) | this species. **Its digging pace is that of the yellow one, for its size**; fights are not modelled |
 | Mandarin, *Synchiropus splendidus*: largest size | 6 cm | 6 cm ([Wikipedia][ma]) | this species |
@@ -58,7 +58,19 @@ A hole in a few centimetres of loose sand slides shut. So the goby looks for a r
 
 **The screen.** Without anything in the way the goby digs on down to the plenum: in a test its burrow holds 2.9 L of sand, six times as much, and lays the deep sand bare. A coarse window screen halfway down in the sand stops it. This follows a real Jaubert tank: its keeper took coarse window screen so that small burrowers get through and the flow is not impeded. In the model it holds back the goby and all other animals that dig and are larger than worms: snails neither sink nor plough through it, nor stir the sand below. Water, waste, worms and other small life pass. The viewer has a switch for it under *Start a new tank*, and `reef-cli run` has `--no-sand-screen`. Tanks saved before have none.
 
-Not modelled: water that the goby drives through its burrow, oxygen that reaches the sand around it, and the deep sand's own water coming free when it digs. The chemistry of the bed keeps its even thickness.
+**On guard.** With the burrow done, or a shrimp to dig it, the goby lies in the entrance and does what the next table says. Its catch counts in the simulation; the sand it sifts is only drawn.
+
+| What it does | Here | In the literature | Whose number is it? |
+| --- | --- | --- | --- |
+| How it lies | propped on its pectoral and pelvic fins, head up by 10° (less where it lies uphill), tail on the ground; the blenny by 6° | a keeper of the pink-spotted goby: they rest on their front fins, the head slightly raised | keeper; angles by eye |
+| Looks out | away from the burrow, now this way, now that way (up to 18° aside), and changes place every 5 to 14 s | "pose at the entrance to its burrow, ever alert for danger" ([TFH Magazine][pgt]) | times and angles by eye |
+| Warns | quivers its tail when a fish of another species at least 0.8 of its length comes near; a shrimp stays in for 3 to 8 s | flicks its tail when a predator comes, and the shrimp retreats ([LiveAquaria][lb]) | distance and times **assumed** |
+| Sifts sand | 4 to 5 mouthfuls a minute, a fifth of its time. Alone it goes all over the tank for that, with a shrimp on short trips. Grains finer than 0.02 of its length leave through the gills, coarser ones it spits out | takes "mouthfuls of newly turned sand", sorts them and spits out the rest; "occasionally", not as well as true sifters (LiveAquaria). *Valenciennea puellaris*, a true sifter: about nine a minute ([2019][vp]). A keeper's pink-spotted goby shifted sand all day all over the tank; fine sand went out through its gills, grains too coarse for that it spat out | keeper; the rate and the limit are **assumed**. No study was found that gives the hours a *Cryptocentrus* spends on guard or feeding |
+| Finds | copepods and other small animals of the sand, on half the area of a mandarin and never on rock, besides food that drifts by | small crustaceans on the ground near the burrow, and drifting ones (LiveAquaria) | area **assumed**, as for the wrasses |
+| Feeds its shrimp | with pistol shrimps in its burrow, a quarter of what it catches, as far as they have room; drawn with food held in its mouth on the way home | this species was "reported to introduce items such as algae and bivalves into burrows"; *Amblyeleotris latifasciata* let its shrimp take a crab from its mouth ([2014][bw]) | this species; the share is **assumed** |
+| Breathes | as often as other fishes, the gill covers 4 times as wide, throat and mouth moving along | – | by eye |
+
+Not modelled: what sifting does to the top of the bed. Water that the goby drives through its burrow, oxygen that reaches the sand around it, and the deep sand's own water coming free when it digs. The chemistry of the bed keeps its even thickness.
 
 ## Too little oxygen
 
@@ -87,7 +99,7 @@ Check, one run each: in a young tank of 96 L a mandarin of 4.5 cm finds 0.003 g 
 
 - How much ground a mandarin covers decides whether it lives, and that area is assumed. No count of its bites or of the copepods it takes in a day was found that we could open.
 - Copepods grow back at a pace assumed for all small crustaceans together.
-- Not modelled: the pistol shrimp, angelfishes and blennies that nip at corals, wrasses that eat snails, worms and other small invertebrates, the parasites a gramma or a wrasse picks off, the venom of the foxface, mucus cocoons, changes of sex, spawning, fights.
+- Not modelled: angelfishes and blennies that nip at corals, wrasses that eat snails, worms and other small invertebrates, the parasites a gramma or a wrasse picks off, the venom of the foxface, mucus cocoons, changes of sex, spawning, fights.
 
 ## References
 
@@ -114,4 +126,6 @@ Check, one run each: in a young tank of 96 L a mandarin of 4.5 cm finds 0.003 g 
 [la]: https://www.liveaquaria.com/PIC/article.cfm?aid=336
 [vp]: https://pubs.geoscienceworld.org/sepm/palaios/article-abstract/34/4/179/569790
 [tn]: https://core.ac.uk/download/483761468.pdf
+[lb]: https://www.liveaquaria.com/blogs/stocking-your-aquarium/strange-burrow-fellows-shrimpgobies-family-gobiidae-and-snapping-shrimp
+[bw]: https://link.springer.com/doi/10.1007/s00338-014-1143-4
 [rbg]: https://reefbuilders.com/2015/12/11/the-hardy-colorful-nano-friendly-yellow-watchman-goby

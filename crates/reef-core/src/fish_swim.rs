@@ -335,8 +335,8 @@ impl Habit {
     };
     pub const WATCHMAN_GOBY: Self = Self {
         shelter: Shelter::Burrow,
-        range_m: 0.20,
-        stay_s: (10.0, 40.0),
+        range_m: 3.0,
+        stay_s: (2.0, 8.0),
         picks: 0.0,
         plankton: true,
         likes: [0.2, 0.2, 0.0, 0.8],
@@ -389,6 +389,8 @@ enum Digs {
     There,
     Down,
     Bites,
+    /// Sorts what it has in its mouth for food, where it lies on guard.
+    Sorts,
     Up,
     /// Off to where it spits the sand out.
     Off,
@@ -413,6 +415,13 @@ pub struct Motion {
     flick_s: f32,
     hide_s: f32,
     clean_s: f32,
+    /// On guard: where it looks (rad off the way out), for how long yet, and whether something large was near.
+    look: f32,
+    look_s: f32,
+    company: bool,
+    /// For how long yet its shrimp heeds its warning (s), and how many warnings it has given.
+    alarm_s: f32,
+    pub(crate) warnings: u32,
     /// Flicks still to come in this bout.
     bout: u32,
     clock: f32,
@@ -435,6 +444,13 @@ pub struct Motion {
     loads: u32,
     /// Mouthfuls of sand it has spat out so far.
     spits: u32,
+    /// Whether it only sifts the sand where it lies, rather than digging.
+    sifting: bool,
+    /// The way its snout points where it lies on the ground.
+    lies: V3,
+    /// Whether it has food in its mouth for its shrimp, and how often it has brought some.
+    brings: bool,
+    brought: u32,
     /// Where its last stroke brought it.
     came_to: V3,
     dice: Dice,
@@ -472,6 +488,8 @@ pub(crate) struct Sea<'a> {
     pub water: &'a Water<'a>,
     /// Fishes (middle, length) that it makes way for.
     pub others: &'a [(V3, f32)],
+    /// All those of other species.
+    pub strangers: &'a [(V3, f32)],
 }
 
 /// The body that is moved.
@@ -483,6 +501,8 @@ pub(crate) struct Swimmer<'a> {
     pub itch: f32,
     pub shape: Shape,
     /// Its burrow, whether it can lie in it yet, and whether there is something to dig there.
+    /// Whether pistol shrimps live with it.
+    pub helped: bool,
     pub burrow: Option<&'a Burrow>,
     pub housed: bool,
     pub works: bool,
@@ -492,6 +512,14 @@ pub(crate) struct Swimmer<'a> {
     pub home: &'a Territory,
     pub pos: &'a mut V3,
     pub nose: &'a mut V3,
+}
+
+impl Swimmer<'_> {
+    /// Whether it is at its burrow.
+    fn on_guard(&self) -> bool {
+        let near = guard::GUARDS * self.length_m;
+        (self.burrow).is_some_and(|b| b.is_near(self.pos[0], self.pos[2], near))
+    }
 }
 
 /// Faster than this many body lengths per second it is in a hurry.
@@ -585,6 +613,10 @@ pub(crate) mod rest {
     pub const OFF: f32 = 1.5;
     /// Snout up from the ground (sine).
     pub const SNOUT_UP: f32 = 0.10;
+    /// It lies on the ground so far ahead of its middle and behind it.
+    pub const SPANS: f32 = 0.4;
+    /// On ground that climbs like this (y of the way ahead) it does not raise its snout any further.
+    pub const STEEP: f32 = 0.35;
     /// Room (m) on its way when it snaps at something from the ground, and least rise of that way (y).
     pub const SNAP_ROOM_M: f32 = 0.0045;
     pub const SNAP_UP: f32 = 0.25;
@@ -593,6 +625,34 @@ pub(crate) mod rest {
     pub const PECK_S: (f32, f32) = (0.8, 3.0);
     pub const PECK_TAKES_S: f32 = 0.45;
     pub const PECK_DOWN: f32 = 0.30;
+}
+
+/// On guard at its burrow. Times and angles are by eye.
+mod guard {
+    /// It is on guard when no further than this from its burrow (body lengths).
+    pub const GUARDS: f32 = 0.6;
+    /// It looks one way for so long (s), at most this far aside (rad), and stays in one place for so long (s).
+    pub const LOOKS_S: (f32, f32) = (0.8, 3.5);
+    pub const ASIDE: f32 = 0.32;
+    pub const STAYS_S: (f32, f32) = (5.0, 14.0);
+    /// It warns of a fish at least this long, against its own length, that comes nearer than this share of both lengths,
+    /// and its shrimp stays in for so long (s).
+    pub const LARGE: f32 = 0.8;
+    pub const NEAR: f32 = 1.0;
+    pub const HEEDED_S: (f32, f32) = (3.0, 8.0);
+    /// How often it sifts the sand before it when it has lain still for so long (away from its burrow, the last), mouthfuls in one go, how long it sorts
+    /// one (s), and how fast (rad/s) and wide its mouth works then. By eye; keepers see it shift sand all day.
+    pub const SIFTS: f32 = 0.7;
+    pub const LOADS: (f32, f32) = (1.0, 4.0);
+    pub const SIFTS_AWAY: f32 = 0.95;
+    pub const SORTS_S: f32 = 1.6;
+    pub const CHEWS: f32 = 14.0;
+    pub const CHEWS_WIDE: f32 = 0.35;
+    /// Its mouth while it carries food to its shrimp.
+    pub const HOLDS: f32 = 0.3;
+    /// It comes and goes over a point before the ramp, so far beyond it and so high (body lengths).
+    pub const BEFORE: f32 = 0.3;
+    pub const OVER: f32 = 0.35;
 }
 
 /// Belly to the rock. Lengths are in body lengths.
@@ -854,6 +914,54 @@ impl Motion {
         self.act == Act::Dig && self.dig == Digs::Bites
     }
 
+    /// How often it has brought food to its shrimp since it was first seen.
+    pub fn brought(&self) -> u32 {
+        self.brought
+    }
+
+    /// Whether the sand it bites is only sifted for food, and falls where it lies.
+    pub fn sifts(&self) -> bool {
+        self.sifting && self.act == Act::Dig
+    }
+
+    /// Whether it goes about its day: neither frightened, nor off to bed, nor in its hole, nor giving a warning.
+    pub(crate) fn at_ease(&self) -> bool {
+        !matches!(self.act, Act::Flee | Act::Retire | Act::InHole) && self.alarm_s <= 0.0
+    }
+
+    /// Whether it rests on the ground.
+    pub(crate) fn sits(&self) -> bool {
+        let sorts = self.sifts() && self.dig != Digs::Bites;
+        self.seat.is_some() && (self.act == Act::Hover || sorts)
+    }
+
+    /// On guard it looks out now this way, now that way. Returns where it looks (rad off the way out).
+    fn look_around(&mut self, dt: f32) -> f32 {
+        self.look_s -= dt;
+        if self.look_s <= 0.0 {
+            self.look_s = self.dice.within(guard::LOOKS_S);
+            self.look = self.dice.between(-guard::ASIDE, guard::ASIDE);
+        }
+        self.look
+    }
+
+    /// It warns with its tail when a fish of its size or larger comes near, and leaves the sand alone.
+    fn keep_guard(&mut self, me: &Swimmer, sea: &Sea) {
+        let near = |o: &(V3, f32)| {
+            o.1 > guard::LARGE * me.length_m
+                && dist(o.0, *me.pos) < guard::NEAR * (o.1 + me.length_m)
+        };
+        let company = sea.strangers.iter().any(near);
+        if company && !self.company {
+            self.warnings += 1;
+            self.alarm_s = self.dice.within(guard::HEEDED_S);
+            if self.sifts() {
+                self.act = Act::Hover;
+            }
+        }
+        self.company = company;
+    }
+
     pub fn in_hole(&self) -> bool {
         self.act == Act::InHole
     }
@@ -877,11 +985,15 @@ impl Motion {
             self.begin(me, sea);
         }
         self.clock += dt;
+        self.alarm_s -= dt;
         self.flick_pennant(me, sea, dt);
         self.gape = (self.gape - pose::SHUTS * dt).max(0.0);
         let near = |t: &(V3, f32)| dist(t.0, *me.pos) < t.1 + FRIGHT_M;
         if me.habit.shy && sea.threats.iter().any(near) {
             self.startle();
+        }
+        if me.on_guard() && (self.sits() || self.sifts()) {
+            self.keep_guard(me, sea);
         }
         match self.act {
             Act::Hover => self.hover(me, sea, dt),
@@ -1058,6 +1170,15 @@ impl Motion {
         if self.come_out(me, sea, dt) {
             return;
         }
+        if self.brings {
+            self.gape = self.gape.max(guard::HOLDS);
+            if self.seat.is_some() && me.on_guard() {
+                // It opens its mouth, and the shrimp takes it
+                self.gape = 1.0;
+                self.brings = false;
+                self.brought += 1;
+            }
+        }
         self.stay_s -= dt;
         self.snap_s -= dt;
         self.clean_s -= dt * (hover::ITCH + me.itch);
@@ -1073,7 +1194,12 @@ impl Motion {
             return;
         }
         if self.stay_s <= 0.0 {
-            self.stay_s = self.dice.within(me.habit.stay_s);
+            let stays = if me.on_guard() {
+                guard::STAYS_S
+            } else {
+                me.habit.stay_s
+            };
+            self.stay_s = self.dice.within(stays);
             if me.habit.looks_in > 0.0 && self.dice.roll() < me.habit.looks_in {
                 self.act = Act::Retire;
                 return;
@@ -1081,18 +1207,37 @@ impl Motion {
             if me.works && self.dice.roll() < dig::KEEN {
                 self.act = Act::Dig;
                 self.dig = Digs::There;
+                self.sifting = false;
                 self.loads = self.dice.within(dig::LOADS) as u32;
                 self.seat = None;
+                return;
+            }
+            let calm = self.seat.is_some() && self.alarm_s <= 0.0 && !self.brings;
+            let keen = if me.on_guard() {
+                guard::SIFTS
+            } else {
+                guard::SIFTS_AWAY
+            };
+            // Having sifted here, it moves on
+            let done = std::mem::take(&mut self.sifting);
+            if calm && !done && me.habit.shelter == Shelter::Burrow && self.dice.roll() < keen {
+                self.act = Act::Dig;
+                self.dig = Digs::Bites;
+                self.dig_s = dig::BITE_S;
+                self.sifting = true;
+                self.loads = self.dice.within(guard::LOADS) as u32;
                 return;
             }
             if me.habit.picks > 0.0 && self.dice.roll() < me.habit.picks && self.find_pick(me, sea)
             {
                 return;
             }
-            let to = me.home.places[self.dice.pick(me.home.places.len())];
+            let mut to = me.home.places[self.dice.pick(me.home.places.len())];
+            if self.brings {
+                to = me.home.places[0];
+            }
             self.seat = None;
-            let wide = me.habit.room_m(me.length_m);
-            if let Some(way) = sea.chart.way(sea.baked, *me.pos, to, wide) {
+            if let Some(way) = Self::way(me, sea, to) {
                 self.place = to;
                 self.way = way;
             }
@@ -1177,10 +1322,27 @@ impl Motion {
             self.stay_s = self.stay_s.min(0.0);
         }
 
-        // The body along the ground
-        let level = normalize([me.nose[0], 0.0, me.nose[2]]);
-        let along = normalize(add_scaled(level, up, -dot(level, up)));
-        let mut rise = rest::SNOUT_UP;
+        // The body along the ground; on guard at a burrow it looks out, with its tail to the way in
+        let mut level = normalize([me.nose[0], 0.0, me.nose[2]]);
+        let guarded = me.burrow.filter(|_| me.on_guard());
+        if let Some(b) = guarded {
+            let (sin, cos) = self.look_around(dt).sin_cos();
+            let [x, z] = b.out;
+            level = [x * cos + z * sin, 0.0, z * cos - x * sin];
+        }
+        let mut along = normalize(add_scaled(level, up, -dot(level, up)));
+        if guarded.is_some() {
+            // The ramp under all of it, not just under its middle
+            let reach = rest::SPANS * me.length_m;
+            let under = |far: f32| {
+                let p = add_scaled(*me.pos, level, far);
+                sea.chart.sand_y(sea.baked, p[0], p[2])
+            };
+            let climbs = (under(reach) - under(-reach)) / (2.0 * reach);
+            along = normalize([level[0], climbs, level[2]]);
+        }
+        // Lying uphill it looks up already
+        let mut rise = rest::SNOUT_UP * (1.0 - along[1] / rest::STEEP).clamp(0.0, 1.0);
         if !me.habit.plankton && self.snap_s <= rest::PECK_TAKES_S {
             let nod = (PI * (self.snap_s / rest::PECK_TAKES_S).clamp(0.0, 1.0)).sin();
             rise -= rest::PECK_DOWN * nod;
@@ -1190,7 +1352,12 @@ impl Motion {
             }
         }
         let want = normalize(add_scaled(along, up, rise));
-        turn(me.nose, want, me.habit.turn * dt);
+        self.lies = want;
+        if guarded.is_some() {
+            turn_level(me.nose, want, me.habit.turn * dt);
+        } else {
+            turn(me.nose, want, me.habit.turn * dt);
+        }
         true
     }
 
@@ -1539,12 +1706,31 @@ impl Motion {
             }
             Digs::Bites => {
                 self.gape = self.gape.max(pose::AJAR);
-                let level = normalize([me.nose[0], 0.0, me.nose[2]]);
+                let level = if self.sifting {
+                    self.lies
+                } else {
+                    normalize([me.nose[0], 0.0, me.nose[2]])
+                };
                 let want = normalize(add_scaled(level, [0.0, 1.0, 0.0], -dig::NODS));
                 turn(me.nose, want, dig::TURN * dt);
                 if self.dig_s <= 0.0 {
                     self.gape = 1.0;
                     self.dig = Digs::Up;
+                    if self.sifting {
+                        self.dig = Digs::Sorts;
+                        self.dig_s = guard::SORTS_S;
+                    }
+                }
+            }
+            Digs::Sorts => {
+                let chews = 0.5 + 0.5 * (guard::CHEWS * self.dig_s).sin();
+                self.gape = self.gape.max(guard::CHEWS_WIDE * chews);
+                turn(me.nose, self.lies, dig::TURN * dt);
+                if self.dig_s <= 0.0 {
+                    self.dig = Digs::Spits;
+                    self.dig_s = dig::SPIT_S;
+                    self.spits += 1;
+                    self.gape = 1.0;
                 }
             }
             Digs::Up => {
@@ -1586,15 +1772,55 @@ impl Motion {
                 self.gape = self.gape.max(open);
                 if self.dig_s <= 0.0 {
                     self.dig = Digs::There;
+                    if self.sifting {
+                        self.dig = Digs::Bites;
+                        self.dig_s = dig::BITE_S;
+                    }
                     self.loads = self.loads.saturating_sub(1);
-                    if self.loads == 0 || !me.works {
+                    if self.loads == 0 || !(me.works || self.sifting) {
                         self.act = Act::Hover;
                         self.way.clear();
                         self.place = *me.pos;
-                        self.stay_s = 0.0;
+                        // From further off it brings what it has found to its shrimp
+                        self.brings = self.sifting && me.helped && !me.on_guard();
+                        self.stay_s = if self.brings {
+                            0.0
+                        } else if self.sifting {
+                            self.dice.within(guard::STAYS_S)
+                        } else {
+                            0.0
+                        };
                     }
                 }
             }
+        }
+    }
+
+    /// The way to `to`, its end first. Into its burrow and out of it that leads along the ramp.
+    fn way(me: &Swimmer, sea: &Sea, to: V3) -> Option<Vec<V3>> {
+        let l = me.length_m;
+        let from = *me.pos;
+        let wide = me.habit.room_m(l);
+        let straight = |a: V3, b: V3| sea.chart.way(sea.baked, a, b, wide);
+        let Some(burrow) = me.burrow else {
+            return straight(from, to);
+        };
+        let ground = |x: f32, z: f32| sea.chart.sand_y(sea.baked, x, z);
+        let home = |p: V3| burrow.is_near(p[0], p[2], 0.0);
+        let before = burrow.lip_m + guard::BEFORE * l;
+        let before = burrow.at(before, 0.0, me.belly_m + guard::OVER * l, ground);
+        match (home(from), home(to)) {
+            (true, false) => {
+                let mut way = straight(before, to)?;
+                way.push(before);
+                Some(way)
+            }
+            (false, true) => {
+                let mut way = straight(from, before)?;
+                way.insert(0, to);
+                Some(way)
+            }
+            _ => straight(from, to),
         }
     }
 

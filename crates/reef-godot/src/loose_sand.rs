@@ -18,6 +18,7 @@ use std::f32::consts::TAU;
 use crate::flowvis::next_rand;
 use reef_kernels::granular::{settling_m_s, sinks_off_m_s2};
 use reef_procgen::loose_sand::{self as grains, Block, Work};
+use reef_procgen::proc_mesh::cross;
 use reef_procgen::sand_cover::SEEN_M;
 
 type V3 = [f32; 3];
@@ -74,6 +75,27 @@ pub struct Throw {
     pub seed: u32,
 }
 
+/// Sand that an animal carries in its claws.
+pub struct Load {
+    pub key: u64,
+    /// Middle of the load (m), and the ways ahead and up.
+    pub at: V3,
+    pub ahead: V3,
+    pub up: V3,
+    /// Radius of the heap (m), grains in it, and half the height of the smallest and largest (m).
+    pub radius_m: f32,
+    pub grains: usize,
+    pub size_m: [f32; 2],
+    pub seed: u32,
+}
+
+/// Grains on their way with an animal, by their drawn numbers.
+struct Held {
+    /// How each lies in the load.
+    grains: Vec<(usize, Transform3D, V3)>,
+    at: Transform3D,
+}
+
 /// Sand that is ready for grains to fall on, and for how long still (s).
 struct Landing {
     at: V3,
@@ -102,6 +124,78 @@ impl Lying {
 
     fn middle(&self) -> V3 {
         self.at.origin.to_array()
+    }
+}
+
+/// Width of the squares by which grains are looked up (m).
+const SQUARE_M: f32 = 0.008;
+
+fn square(v: f32) -> i32 {
+    (v / SQUARE_M).floor() as i32
+}
+
+/// Grains that an animal stands on.
+#[derive(Default)]
+pub struct Stones(Vec<Lying>);
+
+impl Stones {
+    /// Distance (m) from `p` to the nearest of them, less than 0 within one. Nearly right close to it.
+    pub fn distance(&self, p: V3) -> f32 {
+        let p = Vector3::from_array(p);
+        let to = |l: &Lying| {
+            let q = (l.at.basis.transposed() * (p - l.at.origin)).to_array();
+            let k = |power: i32| -> f32 {
+                let sum: f32 = (0..3).map(|i| (q[i] / l.half[i].powi(power)).powi(2)).sum();
+                sum.sqrt()
+            };
+            let (near, steep) = (k(1), k(2));
+            if steep < 1e-6 {
+                -l.half[1]
+            } else {
+                near * (near - 1.0) / steep
+            }
+        };
+        self.0.iter().map(to).fold(f32::MAX, f32::min)
+    }
+
+    /// Height (m) of the highest of them at `x`, `z`.
+    pub fn top(&self, x: f32, z: f32) -> Option<f32> {
+        let of = |l: &Lying| {
+            // Where a plumb line leaves the ellipsoid
+            let turned = l.at.basis.transposed();
+            let from = (turned * (Vector3::new(x, l.at.origin.y, z) - l.at.origin)).to_array();
+            let up = (turned * Vector3::UP).to_array();
+            let dot =
+                |a: V3, b: V3| -> f32 { (0..3).map(|i| a[i] * b[i] / l.half[i].powi(2)).sum() };
+            let (a, b, c) = (dot(up, up), dot(from, up), dot(from, from) - 1.0);
+            let root = b * b - a * c;
+            (root > 0.0).then(|| l.at.origin.y + (root.sqrt() - b) / a)
+        };
+        self.0.iter().filter_map(of).reduce(f32::max)
+    }
+}
+
+/// How high an animal is drawn over the smooth sand that it lives on, to stand on the grains.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Raised {
+    pub by_m: f32,
+    known: bool,
+}
+
+impl Raised {
+    /// Follow `to` (m): quickly up a stone, more slowly down.
+    pub fn follow(&mut self, to: f32, dt: f32) -> f32 {
+        const UP_PER_S: f32 = 14.0;
+        const DOWN_PER_S: f32 = 5.0;
+        let rate = if to > self.by_m { UP_PER_S } else { DOWN_PER_S };
+        let share = if self.known {
+            1.0 - (-rate * dt).exp()
+        } else {
+            1.0
+        };
+        self.known = true;
+        self.by_m += (to - self.by_m) * share;
+        self.by_m
     }
 }
 
@@ -144,12 +238,15 @@ pub struct LooseSand {
     /// Drawn numbers of grains under the sand that are not in use.
     spare: Vec<usize>,
     landings: Vec<Landing>,
+    held: HashMap<u64, Held>,
     /// Cells whose grain has been laid.
     laid: HashSet<[i32; 3]>,
     /// Those that dig, for [`LooseSand::push`].
     at_work: Vec<(Vec<Block>, Work)>,
     /// The drawn grains changed since the last frame.
     redraw: bool,
+    /// Numbers of the grains strewn on top, by squares of `SQUARE_M`.
+    squares: HashMap<[i32; 2], Vec<u32>>,
 }
 
 /// Grains in the bed have these shares of their weight in water and of its drag: with all of it the engine lets them slip
@@ -204,8 +301,10 @@ impl LooseSand {
     pub fn clear(&mut self) {
         self.let_go();
         self.tops.clear();
+        self.squares.clear();
         self.moved.clear();
         self.spare.clear();
+        self.held.clear();
     }
 
     fn let_go(&mut self) {
@@ -248,9 +347,37 @@ impl LooseSand {
             let [x, _, z] = lies.middle();
             lies.at.origin.y = bed.height(x, z) + *over;
         }
+        self.squares.clear();
+        for (slot, lies) in tops.iter().take(on_top).enumerate() {
+            if let Some(l) = lies {
+                let [x, _, z] = l.middle();
+                self.squares
+                    .entry([x, z].map(square))
+                    .or_default()
+                    .push(slot as u32);
+            }
+        }
         self.tops = tops;
         self.on_top = on_top;
         self.redraw = true;
+    }
+
+    /// The drawn grains within `radius` (m) of `at` that lie on the bed, for what stands on them.
+    pub fn stones(&self, at: V3, radius: f32) -> Stones {
+        let near = |l: &Lying| level(l.middle(), at) < radius + l.half[0].max(l.half[2]);
+        let [x, z] = [at[0], at[2]].map(|v| [square(v - radius), square(v + radius)]);
+        let squares = (x[0]..=x[1]).flat_map(|i| (z[0]..=z[1]).map(move |k| [i, k]));
+        let strewn = squares
+            .filter_map(|s| self.squares.get(&s))
+            .flatten()
+            .map(|&slot| slot as usize)
+            .filter(|slot| !self.solids.contains_key(slot) && !self.moved.contains_key(slot))
+            .filter_map(|slot| self.tops[slot]);
+        let moved = (self.moved.iter())
+            .filter(|(slot, _)| !self.solids.contains_key(slot))
+            .map(|(_, m)| m.0);
+        let solid = self.solids.values().filter(|s| !s.flies).map(|s| s.lies);
+        Stones(strewn.chain(moved).chain(solid).filter(near).collect())
     }
 
     /// How many grains move at the moment, and how many are solid.
@@ -322,8 +449,6 @@ impl LooseSand {
             at: t.lands(bed),
             left_s: LANDS_S,
         });
-        let mut ps = PhysicsServer3D::singleton();
-        let space = self.space();
         let mut rng = t.seed | 1;
         for _ in 0..t.grains {
             let Some(slot) = self.unused() else { return };
@@ -333,21 +458,95 @@ impl LooseSand {
             let turn = Basis::from_euler(EulerOrder::YXZ, Vector3::new(r(), r(), r()) * TAU);
             let at = Vector3::from_array(t.from) + Vector3::from_array(off);
             let at = Transform3D::new(turn, at);
-            let mut s = solid(&mut ps, space, Lying { at, half }, false, Some(slot));
-            s.flies = true;
-            s.loose = true;
-            free_to_move(&mut ps, s.body, true);
-            weigh(&mut ps, s.body, half, true);
             let pace: V3 =
                 std::array::from_fn(|k| t.speed[k] * (1.0 + (2.0 * r() - 1.0) * t.spread));
-            ps.body_set_state(
-                s.body,
-                BodyState::LINEAR_VELOCITY,
-                &units(pace).to_variant(),
-            );
             mm.set_instance_color(slot as i32, crate::pebbles::buried_grain_color([r(), r()]));
-            self.solids.insert(slot, s);
+            self.let_fly(slot, Lying { at, half }, pace);
         }
+    }
+
+    /// Draw the grains that animals carry. A load that is no longer among them has been let go: its grains slide off
+    /// ahead and come to rest.
+    pub fn carry(&mut self, loads: &[Load], bed: &dyn Bed, mm: &mut Gd<MultiMesh>) {
+        /// They leave the claws at this speed (m/s), pushed on by the animal. By eye.
+        const PUSHED: f32 = 0.06;
+        if self.tops.is_empty() {
+            return;
+        }
+        let gone: Vec<u64> = (self.held.keys().copied())
+            .filter(|k| loads.iter().all(|l| l.key != *k))
+            .collect();
+        for held in gone
+            .iter()
+            .filter_map(|k| self.held.remove(k))
+            .collect::<Vec<_>>()
+        {
+            let at = held.at.origin.to_array();
+            self.landings.push(Landing {
+                at: [at[0], bed.height(at[0], at[2]), at[2]],
+                left_s: LANDS_S,
+            });
+            let speed = held.at.basis.col_c() * PUSHED;
+            for (slot, lies, half) in held.grains {
+                let at = held.at * lies;
+                self.let_fly(slot, Lying { at, half }, speed.to_array());
+            }
+        }
+        for l in loads {
+            let [x, y, z] = [cross(l.up, l.ahead), l.up, l.ahead].map(Vector3::from_array);
+            let at = Transform3D::new(
+                Basis::from_cols(x, y, z).orthonormalized(),
+                Vector3::from_array(l.at),
+            );
+            if !self.held.contains_key(&l.key) {
+                let mut rng = l.seed | 1;
+                let mut grains = Vec::new();
+                for _ in 0..l.grains {
+                    let Some(slot) = self.unused() else { break };
+                    let mut r = || next_rand(&mut rng);
+                    let size = l.size_m[0] + r() * (l.size_m[1] - l.size_m[0]);
+                    let half = grains::shape(size, [r(), r()]);
+                    // A low heap
+                    let off = Vector3::new(2.0 * r() - 1.0, 0.7 * r() - 0.35, 2.0 * r() - 1.0);
+                    let turn =
+                        Basis::from_euler(EulerOrder::YXZ, Vector3::new(r(), r(), r()) * TAU);
+                    let color = crate::pebbles::buried_grain_color([r(), r()]);
+                    mm.set_instance_color(slot as i32, color);
+                    grains.push((slot, Transform3D::new(turn, off * l.radius_m), half));
+                }
+                self.held.insert(l.key, Held { grains, at });
+            }
+            let Some(held) = self.held.get_mut(&l.key) else {
+                continue;
+            };
+            held.at = at;
+            for (slot, lies, half) in &held.grains {
+                let lies = Lying {
+                    at: at * *lies,
+                    half: *half,
+                };
+                mm.set_instance_transform(*slot as i32, lies.drawn());
+                let bare = Color::from_rgba(0.0, 0.0, 0.0, 0.0);
+                mm.set_instance_custom_data(*slot as i32, bare);
+            }
+        }
+    }
+
+    /// Give a grain in the water a body that moves at `pace` (m/s).
+    fn let_fly(&mut self, slot: usize, lies: Lying, pace: V3) {
+        let mut ps = PhysicsServer3D::singleton();
+        let space = self.space();
+        let mut s = solid(&mut ps, space, lies, false, Some(slot));
+        s.flies = true;
+        s.loose = true;
+        free_to_move(&mut ps, s.body, true);
+        weigh(&mut ps, s.body, lies.half, true);
+        ps.body_set_state(
+            s.body,
+            BodyState::LINEAR_VELOCITY,
+            &units(pace).to_variant(),
+        );
+        self.solids.insert(slot, s);
     }
 
     /// A drawn number for a new grain, that of an old one from below if need be.
