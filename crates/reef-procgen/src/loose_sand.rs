@@ -139,8 +139,6 @@ pub struct Filler {
 pub fn filler(at: [i32; 3]) -> Filler {
     /// Smallest one against the largest that fits, and how far it is off the middle (share of the free room).
     const LEAST: f32 = 0.80;
-    /// Every other layer is moved by half a cell.
-    const SHIFT: f32 = 0.5;
     let r = |k: i32| unit(at, k);
     let size = |k: i32| LEAST + (1.0 - LEAST) * r(k);
     let half = [
@@ -148,10 +146,17 @@ pub fn filler(at: [i32; 3]) -> Filler {
         0.5 * LAYER_M * size(1),
         0.5 * CELL_M * size(2),
     ];
-    let shift = if at[1] % 2 == 0 { 0.0 } else { SHIFT };
+    // Each row is moved along itself, and rows cross those of the next layer: no straight gap to look into.
+    let (row, along) = if at[1] % 2 == 0 {
+        (at[2], 0)
+    } else {
+        (at[0], 2)
+    };
+    let mut shift = [0.0; 3];
+    shift[along] = unit([row, at[1], 0], 6);
     Filler {
-        x: (at[0] as f32 + 0.5 + shift) * CELL_M,
-        z: (at[2] as f32 + 0.5 + shift) * CELL_M,
+        x: (at[0] as f32 + 0.5 + shift[0]) * CELL_M,
+        z: (at[2] as f32 + 0.5 + shift[2]) * CELL_M,
         depth: FIRST_M + at[1] as f32 * LAYER_M,
         half,
         yaw: r(3) * std::f32::consts::TAU,
