@@ -405,6 +405,7 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
     let mut sand = ck.sand;
     baked.patches.bulk_cell_idx = water_cells(&baked, &upkeep.shape, &flow);
     sand.follow(&upkeep.shape, baked.lbm_dims.dx);
+    sand.mind_screen(&config.bed);
     let mut sand_chem = ck.sand_chem;
     sand_chem.po4_on_grains = held_po4.0;
     sand_chem.lay_rocks(&baked, &config.bed);

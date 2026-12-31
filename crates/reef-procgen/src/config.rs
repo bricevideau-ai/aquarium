@@ -43,8 +43,8 @@ pub struct JaubertBedConfig {
     pub live_permeability_fraction: f32,
     /// Porosity of coarse aragonite bed (default 0.42).
     pub porosity: f32,
-    /// A coarse window screen this far below the surface of the sand (m). It keeps digging fishes out of the deep
-    /// sand; water, waste and small burrowers pass. `None`: no screen.
+    /// A coarse window screen this far below the surface of the sand (m). It keeps digging fishes and snails out of
+    /// the deep sand; water, waste and small burrowers pass. `None`: no screen.
     pub mid_screen_depth_m: Option<f32>,
 }
 

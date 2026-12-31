@@ -3,13 +3,12 @@
 //! In a few centimetres of loose sand nothing holds a hole open: it slides in at its angle of repose. Below a
 //! rock only the sides are sand. The animal carries the sand out by the mouthful and strews it around; what slides
 //! back in it digs out again. It would go on down to the bottom of the bed: a screen in the sand
-//! ([`JaubertBedConfig::screen_y`]) stops it there.
+//! ([`SandSurface::deepest_y`]) stops it there.
 //!
 //! Lengths without a unit are in body lengths. The numbers are assumed, see docs/sources/more-reef-fishes.md.
 
 use reef_kernels::idx_2d;
 use reef_kernels::units::SECONDS_PER_DAY;
-use reef_procgen::config::JaubertBedConfig;
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
@@ -32,8 +31,7 @@ const DEEP: f32 = 1.0;
 const UNDER: std::ops::Range<f32> = 0.5..1.3;
 /// Slope of the ramp (degrees), a little less than that at which the sand comes to rest.
 const RAMP_DEG: f32 = 31.0;
-/// Grains lie on the screen this deep (m), and the drawn rock may bulge out this much (m).
-const ON_SCREEN_M: f32 = 0.0035;
+/// The drawn rock may bulge out this much (m).
 const BULGE_M: f32 = 0.003;
 /// How much of what is to be dug under the rock may be blocked by it.
 const BLOCKED: f32 = 0.15;
@@ -97,13 +95,6 @@ fn underside(baked: &BakedAquascape, x: f32, z: f32, from: f32, to: f32) -> Opti
     None
 }
 
-/// How deep an animal can dig in this bed (m).
-pub fn deepest_y(bed: &JaubertBedConfig, sand: &SandSurface) -> f32 {
-    let bottom = sand.floor_y();
-    bed.screen_y()
-        .map_or(bottom, |y| bottom.max(y + ON_SCREEN_M))
-}
-
 impl Burrow {
     /// The best place for an animal `length_m` long, below the edge of a rock that does not reach too deep. `None`
     /// if there is none.
@@ -113,7 +104,7 @@ impl Burrow {
         length_m: f32,
         seed: u32,
     ) -> Option<Self> {
-        let deepest = deepest_y(&baked.field.bed, sand);
+        let deepest = sand.deepest_y();
         let high = (HIGH * length_m).max(HIGH_M);
         let half = (HALF_WIDE * length_m).max(HALF_WIDE_M);
         // The rock over each cell of closed sand

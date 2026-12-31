@@ -53,7 +53,7 @@ What a rock fills within the bed holds no sand, water, waste or bacteria. A rock
 
 Rock and glass act as walls. A test checks that every operation keeps the volume of sand.
 
-Animals that dig in other ways (worms that carry fines up, as in [Rhoads & Stanley 1965](https://archives.datapages.com/data/sepm/journals/v33-37/data/035/035004/0956.htm)) are prepared in the code but no such animal is in the tank. A goby digs under rocks, down to a window screen halfway down in the sand: [the burrow of the goby](more-reef-fishes.md#the-burrow-of-the-goby).
+Animals that dig in other ways (worms that carry fines up, as in [Rhoads & Stanley 1965](https://archives.datapages.com/data/sepm/journals/v33-37/data/035/035004/0956.htm)) are prepared in the code but no such animal is in the tank. A goby digs under rocks, down to a window screen halfway down in the sand, which stops snails, cucumbers and other larger animals as well (`SandSurface::deepest_y`): [the burrow of the goby](more-reef-fishes.md#the-burrow-of-the-goby).
 
 ## Open doubts
 

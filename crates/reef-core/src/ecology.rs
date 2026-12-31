@@ -2374,6 +2374,10 @@ impl EcologyState {
                 // Write coupled bioturbation diffusivity into Phase 2 Jaubert SandBedChemState!
                 let inf = self.infauna_density[col];
                 let stir = self.snail_stir[col];
+                // Snails are too large for the screen in the sand
+                let snails_reach = bed.screen_y().map_or(f32::MAX, |y| {
+                    bed.plenum_height_m + bed.sand_mean_depth_m - y
+                });
                 for k in 0..n_layers {
                     let depth_below_top = if k == 0 {
                         bed.sand_mean_depth_m + 0.5 * bed.plenum_height_m
@@ -2381,8 +2385,15 @@ impl EcologyState {
                         ((top_k - k) as f32 + 0.5) * dy_sand
                     };
                     let sidx = idx_sand(ix, k, iz, self.nx, self.nz);
-                    sand_chem.bioturbation_diff[sidx] =
-                        bioturbation_diffusivity_m2_s(inf, depth_below_top, stir);
+                    sand_chem.bioturbation_diff[sidx] = bioturbation_diffusivity_m2_s(
+                        inf,
+                        depth_below_top,
+                        if depth_below_top < snails_reach {
+                            stir
+                        } else {
+                            0.0
+                        },
+                    );
                 }
             }
         }

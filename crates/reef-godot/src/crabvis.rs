@@ -30,7 +30,7 @@ pub fn star_mesh() -> Gd<ArrayMesh> {
 /// Where `s` is, and whether it is out for food.
 fn place(w: &ReefWorld, s: &SnailAgent) -> (Place, bool) {
     let place = Place {
-        pos: s.pos,
+        pos: crate::snaildrape::whereabouts(w, s),
         normal: s.normal,
         heading: s.heading,
         length_m: s.length_m(),

@@ -31,7 +31,7 @@ const SHOWCASE := 4
 var preset_opt := OptionButton.new()
 var rock_neck_spin := UiKit.number(20.0, 0.1, "mm")
 var screen_toggle := UiKit.check("Window screen in the sand", true,
-	"A coarse screen halfway down in the sand. A watchman goby digs its burrow down to it and no deeper.\nWater, worms and waste pass through it. It is laid when a new tank is built.")
+	"A coarse screen halfway down in the sand. A watchman goby digs its burrow down to it and no deeper,\nand snails stay above it too. Water, worms and waste pass through it. It is laid when a new tank is built.")
 var fresh_toggle := UiKit.check("Dry sand, fresh live rock", false,
 	"Start from scratch: sand without life, and live rock on which a little died on the way. Ammonia rises,\nthen nitrite, then algae. It has no animals, corals or food: put them in once the tank has cycled,\na few at a time. The numbers of the water tell when.")
 var rebuild_btn: Button
