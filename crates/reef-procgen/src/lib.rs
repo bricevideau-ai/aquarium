@@ -52,6 +52,7 @@ pub mod sand_star;
 pub mod sand_star_rig;
 #[allow(clippy::needless_range_loop)]
 pub mod sargassum;
+pub mod seaweed;
 pub mod settled;
 pub mod shell;
 #[allow(clippy::needless_range_loop)]

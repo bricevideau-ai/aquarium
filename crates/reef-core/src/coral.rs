@@ -2432,6 +2432,7 @@ impl CoralState {
                 || q[1] < baked.field.sand_height(q[0], q[2]) + site::SAND_M
                 || pumps.iter().any(|c| aside(c.position) < site::PUMP_M)
                 || macroalga.plants.iter().any(|m| aside(m.anchor) < SPACING_M)
+                || macroalga.seaweeds.is_near(q, SPACING_M)
                 || self.colonies.iter().any(|c| dist(c.anchor, q) < SPACING_M)
             {
                 continue;

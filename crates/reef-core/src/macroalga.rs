@@ -41,6 +41,7 @@ use crate::light::LightFieldCache;
 use crate::matter::Cnp;
 use crate::random::{roll, unit_16};
 use crate::rockwork::Moves;
+use crate::seaweed::{Grazer, Ground, SeaweedSpecies, SeaweedState, Waters, N_SEAWEEDS};
 use crate::vec3::dist;
 
 /// Structural carbon (`mol/g` dry): 28% of dry mass.
@@ -86,8 +87,8 @@ const PMAX_BY_N: f32 = 0.6;
 const HALF_DIC: f32 = 0.3;
 const DIC_NORM: f32 = 1.15;
 /// Diffusion of ammonium or nitrate, and of phosphate, in seawater (`m^2/s`).
-const DIFFUSIVITY_N: f32 = 1.8e-9;
-const DIFFUSIVITY_P: f32 = 0.8e-9;
+pub(crate) const DIFFUSIVITY_N: f32 = 1.8e-9;
+pub(crate) const DIFFUSIVITY_P: f32 = 0.8e-9;
 /// Speed (m/s) that leaves feel at least, as they sway.
 const LEAST_SPEED_M_S: f32 = 0.002;
 /// Share of that respiration kept by leaves in deep shade (assumed; shade-grown tissue respires less).
@@ -222,6 +223,8 @@ const SAND_M: f32 = 0.01;
 const LOOK_STEP_M: f32 = 0.015;
 /// Embryos: ground as level as this (y of its normal), with this much water above it, and free of rock by this
 /// much (m).
+/// Room that it needs beside another seaweed (m, assumed).
+const BESIDE_TUFT_M: f32 = 0.015;
 const EMBRYO_LEVEL: f32 = 0.2;
 const EMBRYO_HEADROOM_M: f32 = 0.06;
 const EMBRYO_FREE_M: f32 = 0.006;
@@ -256,6 +259,8 @@ pub struct MacroalgaConfig {
     pub sargassum: bool,
     /// Dry mass of the young plant that is put in (`g`).
     pub start_dry_g: f32,
+    /// Pieces of each of [`SeaweedSpecies::ALL`] that are put in.
+    pub seaweeds: [usize; N_SEAWEEDS],
 }
 
 impl Default for MacroalgaConfig {
@@ -263,6 +268,7 @@ impl Default for MacroalgaConfig {
         Self {
             sargassum: true,
             start_dry_g: DEFAULT_START_G,
+            seaweeds: [0; N_SEAWEEDS],
         }
     }
 }
@@ -432,6 +438,9 @@ pub struct MacroalgaState {
     pub died: u32,
     /// Light passing the canopy, per bulk cell (1 = unshaded). Empty = no shade.
     pub canopy_light: Vec<f32>,
+    /// All others than the *Sargassum* (saved on their own, see [`crate::snapshot`]).
+    #[serde(skip)]
+    pub seaweeds: SeaweedState,
     #[serde(skip)]
     pending: Vec<CellShare>,
     #[serde(skip)]
@@ -452,19 +461,20 @@ pub struct MacroalgaTelemetry {
 }
 
 /// Growth limitation by one nutrient: 0 at the subsistence content, 1 from the critical one.
-fn quota_limit(q: f32, [sub, crit, _]: [f32; 3]) -> f32 {
+pub(crate) fn quota_limit(q: f32, [sub, crit, _]: [f32; 3]) -> f32 {
     ((q - sub) / (crit - sub)).clamp(0.0, 1.0)
 }
 
 /// Uptake slows as the tissue fills up.
-fn room(q: f32, [sub, _, max]: [f32; 3]) -> f32 {
+pub(crate) fn room(q: f32, [sub, _, max]: [f32; 3]) -> f32 {
     ((max - q) / (max - sub)).clamp(0.0, 1.0)
 }
 
-/// Uptake (`mol/g/s`) from bulk concentration `c` through a leaf boundary layer of transfer
-/// velocity `k` (m/s): the flux through the layer equals Michaelis-Menten uptake at the surface.
-fn uptake(vmax: f32, ks: f32, c: f32, k: f32) -> f32 {
-    let g = (2.0 * LEAF_AREA_M2_PER_G * k) as f64; // both faces, m^3/g/s
+/// Uptake (`mol/g/s`) from bulk concentration `c` through the boundary layer of leaves, which lets
+/// `through` pass one of their two faces (transfer velocity times leaf area, `m^3/g/s`): the flux
+/// through the layer equals Michaelis-Menten uptake at the surface.
+pub(crate) fn uptake(vmax: f32, ks: f32, c: f32, through: f32) -> f32 {
+    let g = (2.0 * through) as f64;
     let (v, ks, c) = (vmax as f64, ks as f64, c.max(0.0) as f64);
     if v <= 0.0 || c <= 0.0 {
         return 0.0;
@@ -475,13 +485,13 @@ fn uptake(vmax: f32, ks: f32, c: f32, k: f32) -> f32 {
     (2.0 * g * c * v / (b + disc)) as f32
 }
 
-/// Boundary-layer transfer velocity (m/s) over a leaf (laminar flat plate).
-fn leaf_transfer(speed_ms: f32, diffusivity: f32) -> f32 {
+/// Boundary-layer transfer velocity (m/s) over a leaf of length `leaf_m` (laminar flat plate).
+pub(crate) fn leaf_transfer(speed_ms: f32, diffusivity: f32, leaf_m: f32) -> f32 {
     /// Viscosity of warm seawater (`m^2/s`), and the factor of a laminar flat plate.
     const NU: f32 = 0.95e-6;
     const LAMINAR_PLATE: f32 = 0.664;
-    let re = speed_ms.max(LEAST_SPEED_M_S) * LEAF_LEN_M / NU;
-    LAMINAR_PLATE * re.sqrt() * (NU / diffusivity).cbrt() * diffusivity / LEAF_LEN_M
+    let re = speed_ms.max(LEAST_SPEED_M_S) * leaf_m / NU;
+    LAMINAR_PLATE * re.sqrt() * (NU / diffusivity).cbrt() * diffusivity / leaf_m
 }
 
 fn unit(seed: u32, k: u32) -> f32 {
@@ -555,21 +565,59 @@ impl MacroalgaState {
         if let Some(cell) = litter_cell {
             self.litter_cell = cell;
         }
+        self.seaweeds.rearranged(moves);
         self.refresh_canopy(light);
     }
 
     /// Take all plants out of the tank, with everything they hold.
-    pub fn remove_sargassum(&mut self) {
+    pub fn remove_sargassum(&mut self, light: &LightFieldCache) {
         for plant in self.plants.drain(..) {
             self.exported.add(plant.content());
         }
-        self.canopy_light.clear();
         self.pending.clear();
+        self.refresh_canopy(light);
     }
 
-    /// Carbon, nitrogen and phosphorus the plant and its litter hold, or still owe the water.
+    /// Put pieces of a seaweed in, or take the largest out with all that has grown from them, until
+    /// there are `count`. `open` is how far each patch is open to them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_seaweed(
+        &mut self,
+        species: SeaweedSpecies,
+        count: usize,
+        baked: &BakedAquascape,
+        light: &LightFieldCache,
+        pumps: &[PumpConfig],
+        open: &[f32],
+        seed: u64,
+    ) {
+        let anchors = self.anchors();
+        let ground = Ground {
+            baked,
+            light,
+            canopy: &self.canopy_light,
+            pumps,
+            open,
+            sargassum: &anchors,
+        };
+        let [came, went] = self.seaweeds.set_count(species, count, &ground, seed);
+        self.imported.add(came);
+        self.exported.add(went);
+        self.refresh_canopy(light);
+    }
+
+    fn anchors(&self) -> Vec<[f32; 3]> {
+        self.plants.iter().map(|p| p.anchor).collect()
+    }
+
+    /// Whether the foot of a *Sargassum* is within `reach` of `at`, or that of another seaweed.
+    pub(crate) fn is_near(&self, at: [f32; 3], reach: f32) -> bool {
+        self.plants.iter().any(|p| dist(p.anchor, at) < reach) || self.seaweeds.is_near(at, reach)
+    }
+
+    /// Carbon, nitrogen and phosphorus the plants and their litter hold, or still owe the water.
     pub fn total(&self) -> Cnp {
-        let mut t = Cnp::default();
+        let mut t = self.seaweeds.total();
         for p in &self.plants {
             t.add(p.content());
         }
@@ -602,22 +650,28 @@ impl MacroalgaState {
         self.plants.iter().map(|p| p.leaves_within(at, reach)).sum()
     }
 
-    /// A grazer at `at` bites off up to `max_g` (dry) of the leaves within `reach`. Returns what
+    /// The same for all that `grazer` eats, each kind counted as far as it is liked.
+    pub(crate) fn food_within(&self, at: [f32; 3], reach: f32, grazer: Grazer) -> f32 {
+        self.leaves_within(at, reach) + self.seaweeds.food_within(at, reach, grazer)
+    }
+
+    /// `grazer` at `at` bites off up to `max_g` (dry) of the leaves within `reach`. Returns what
     /// it swallowed.
     pub fn browse(
         &mut self,
         at: [f32; 3],
         reach: f32,
         max_g: f32,
+        grazer: Grazer,
         baked: &BakedAquascape,
         light: &LightFieldCache,
     ) -> Cnp {
-        let near = self.leaves_within(at, reach);
-        let mut eaten = Cnp::default();
+        let near = self.food_within(at, reach, grazer);
         if near <= 0.0 || max_g <= 0.0 {
-            return eaten;
+            return Cnp::default();
         }
         let take = (max_g / near).min(1.0);
+        let mut eaten = self.seaweeds.browse(at, reach, take, grazer);
         let mut reshaped = false;
         for p in &mut self.plants {
             let share = p.leaves_within(at, reach) * take;
@@ -635,10 +689,20 @@ impl MacroalgaState {
 
     /// Ammonium, nitrate and phosphate the plants asked of water cell `bulk` this step (`mol`).
     pub(crate) fn asked_of(&self, bulk: usize) -> [f32; 3] {
-        self.pending
-            .iter()
-            .filter(|c| c.bulk == bulk)
-            .fold([0.0; 3], |a, c| [a[0] + c.nh4, a[1] + c.no3, a[2] + c.po4])
+        let (a, b) = (self.sargassum_asked(bulk), self.seaweeds.asked_of(bulk));
+        [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+    }
+
+    /// The same of the *Sargassum* alone, and carbon.
+    fn sargassum_asked(&self, bulk: usize) -> [f32; 4] {
+        (self.pending.iter().filter(|c| c.bulk == bulk)).fold([0.0; 4], |a, c| {
+            [
+                a[0] + c.nh4,
+                a[1] + c.no3,
+                a[2] + c.po4,
+                a[3] + c.c.max(0.0),
+            ]
+        })
     }
 
     /// Add organic matter (feces, a dead animal) to what rots on the ground.
@@ -664,7 +728,7 @@ impl MacroalgaState {
     /// comes down from a wide panel and off the glass and sand, so it is averaged over rays from
     /// straight up to 45 degrees: a plant standing alone is also lit from the side.
     fn refresh_canopy(&mut self, light: &LightFieldCache) {
-        if self.plants.is_empty() {
+        if self.plants.is_empty() && self.seaweeds.tufts.is_empty() {
             self.canopy_light.clear();
             return;
         }
@@ -683,6 +747,10 @@ impl MacroalgaState {
                 }
             }
         }
+        self.seaweeds.fronds(d.dx, |q, area| {
+            let (x, y, z) = d.world_to_clamped_cell(q);
+            density[d.idx(x, y, z)] += area / d.dx.powi(3);
+        });
         const TILT: f32 = std::f32::consts::FRAC_1_SQRT_2;
         let rays: [[f32; 3]; 9] = std::array::from_fn(|i| {
             let az = i as f32 * std::f32::consts::FRAC_PI_4;
@@ -727,6 +795,7 @@ impl MacroalgaState {
 
     /// Ask the water for this step's carbon and nutrients and return what is due from the last
     /// step. [`Self::settle`] must follow once the water has been transported.
+    /// `coral_shade` is the share of light that corals leave to each surface patch.
     #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
@@ -735,6 +804,7 @@ impl MacroalgaState {
         light_cfg: &LightFixtureConfig,
         chem: &BulkChemState,
         bulk_temp_c: &[f32],
+        coral_shade: &dyn Fn(usize) -> f32,
         hour_of_day: f32,
         dt_s: f32,
         out_bulk_flux_mol: &mut [f32],
@@ -805,8 +875,8 @@ impl MacroalgaState {
                 );
                 let speed = water_speed(flow, p);
                 let (k_n, k_p) = (
-                    leaf_transfer(speed, DIFFUSIVITY_N),
-                    leaf_transfer(speed, DIFFUSIVITY_P),
+                    LEAF_AREA_M2_PER_G * leaf_transfer(speed, DIFFUSIVITY_N, LEAF_LEN_M),
+                    LEAF_AREA_M2_PER_G * leaf_transfer(speed, DIFFUSIVITY_P, LEAF_LEN_M),
                 );
                 let (vn, vp) = (VMAX_N * f_t * room(qn, QN), VMAX_P * f_t * room(qp, QP));
                 let nh4 = uptake(vn, KS_N, conc(SP_TAN), k_n);
@@ -827,6 +897,22 @@ impl MacroalgaState {
             pending.append(&mut cells);
         }
         self.pending = pending;
+        if !self.seaweeds.is_idle() {
+            self.seaweeds.step(
+                &Waters {
+                    flow,
+                    light,
+                    canopy: &self.canopy_light,
+                    chem,
+                    temp_c: bulk_temp_c,
+                    coral_shade,
+                },
+                light_mult,
+                hour_of_day,
+                dt_s,
+                out_bulk_flux_mol,
+            );
+        }
 
         // Rotting leaves
         if self.litter.c + self.litter.n + self.litter.p > 0.0 {
@@ -873,15 +959,21 @@ impl MacroalgaState {
     #[allow(clippy::too_many_arguments)]
     pub fn settle(
         &mut self,
-        shortfall: &[f32],
+        shortfall: &mut [f32],
         n_bulk: usize,
+        pumps: &[PumpConfig],
         ground: &[f32],
         baked: &BakedAquascape,
         light: &LightFieldCache,
         dt_s: f32,
     ) -> Vec<(usize, f64)> {
+        let mut all_missed = Vec::new();
+        if !self.seaweeds.is_idle() {
+            all_missed
+                .extend(self.settle_seaweeds(shortfall, n_bulk, pumps, ground, baked, light, dt_s));
+        }
         if self.plants.is_empty() {
-            return Vec::new();
+            return all_missed;
         }
         let days = dt_s / SECONDS_PER_DAY;
         self.due_mol.resize(reef_kernels::chem::N_SPECIES, 0.0);
@@ -944,7 +1036,44 @@ impl MacroalgaState {
         if reshaped {
             self.refresh_canopy(light);
         }
-        (0..4).map(|k| (SPECIES[k], missed[k])).collect()
+        all_missed.extend((0..4).map(|k| (SPECIES[k], missed[k])));
+        all_missed
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn settle_seaweeds(
+        &mut self,
+        shortfall: &mut [f32],
+        n_bulk: usize,
+        pumps: &[PumpConfig],
+        open: &[f32],
+        baked: &BakedAquascape,
+        light: &LightFieldCache,
+        dt_s: f32,
+    ) -> [(usize, f64); 4] {
+        let anchors = self.anchors();
+        let mut seaweeds = std::mem::take(&mut self.seaweeds);
+        let was = seaweeds.revision;
+        if let (true, Some(t)) = (self.plants.is_empty(), seaweeds.tufts.first()) {
+            self.litter_cell = baked.patches.bulk_cell_idx[t.patch];
+        }
+        let ground = Ground {
+            baked,
+            light,
+            canopy: &self.canopy_light,
+            pumps,
+            open,
+            sargassum: &anchors,
+        };
+        let asked = |cell: usize| self.sargassum_asked(cell);
+        let mut rots = Cnp::default();
+        let missed = seaweeds.settle(shortfall, asked, n_bulk, &ground, dt_s, &mut rots);
+        self.litter.add(rots);
+        self.seaweeds = seaweeds;
+        if self.seaweeds.revision != was {
+            self.refresh_canopy(light);
+        }
+        missed
     }
 
     fn random(&mut self) -> f32 {
@@ -1014,6 +1143,9 @@ impl MacroalgaState {
             || tank.water_surface_y - q[1] < EMBRYO_HEADROOM_M
             || q[1] < baked.field.sand_height(q[0], q[2]) + SAND_M
         {
+            return 0.0;
+        }
+        if self.seaweeds.is_near(q, BESIDE_TUFT_M) {
             return 0.0;
         }
         let open = (1..4).all(|k| {

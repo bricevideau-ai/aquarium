@@ -8,7 +8,7 @@ signal days_asked(days: float)
 signal save_asked
 signal load_asked
 
-const TABS: Array[String] = ["Look", "Landscape", "Corals", "Animals", "Care", "Measure"]
+const TABS: Array[String] = ["Look", "Landscape", "Corals", "Seaweeds", "Animals", "Care", "Measure"]
 const SPEEDS: Array[String] = ["Paused", "Real time", "1 minute / second", "1 hour / second", "1 day / second"]
 const DAYS: Array[int] = [7, 30, 90]
 
@@ -112,6 +112,7 @@ func _init() -> void:
 	_add_legend()
 	_add_landscape()
 	_add_page("Corals", "", UiKit.PAGE_WIDTH)
+	_add_page("Seaweeds", "Seaweeds find their own place and spread from there", 360.0)
 	_add_page("Animals", "Animals find their own place", 360.0)
 	_add_care()
 	_add_measure()

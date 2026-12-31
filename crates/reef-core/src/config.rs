@@ -614,6 +614,7 @@ impl TankConfig {
             ..Default::default()
         };
         self.macroalga.sargassum = false;
+        self.macroalga.seaweeds = Default::default();
         self.corals = Default::default();
         self.mat_corals = Default::default();
     }

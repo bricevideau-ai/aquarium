@@ -583,7 +583,7 @@ pub struct EcologyState {
     pub(crate) star_scent: Vec<f32>,
     /// It is day for the animals that hide from light.
     #[serde(skip)]
-    daylight: bool,
+    pub(crate) daylight: bool,
     #[serde(skip)]
     pub life: SnailLife,
     pub detritus_params: DetritusParams,
@@ -2032,6 +2032,13 @@ impl EcologyState {
             let absorbed = self.snails[s_idx].absorbed();
             let mut total_eaten_g = 0.0_f32;
             let soft = self.snails[s_idx].shell_is_soft();
+            // What it has plucked off the seaweeds this hour
+            let mut plucked = self.life.plucked_g.iter();
+            if let Some(&(_, g)) = plucked.find(|(id, _)| *id == snail_id) {
+                let p = self.snails[s_idx].patch_idx;
+                total_eaten_g += g;
+                self.detritus_g_m2[p] += g * (1.0 - absorbed) / patches.area_m2[p].max(1e-6);
+            }
             if traits.combs_l_per_h > 0.0 && !(species.nocturnal() && self.daylight) {
                 let size = self.snails[s_idx].shell_scale;
                 let litres = traits.combs_l_per_h * size * size * HOURS_PER_DAY * dt_days;
@@ -2554,7 +2561,7 @@ pub(crate) fn drop_waste(
 }
 
 /// The part of `m` that is ordinary detritus (g); the tough rest is left on patch `i`.
-fn split_waste(
+pub(crate) fn split_waste(
     ecology: &EcologyState,
     macroalga: &mut MacroalgaState,
     baked: &BakedAquascape,

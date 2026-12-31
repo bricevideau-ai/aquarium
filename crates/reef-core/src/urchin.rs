@@ -41,6 +41,7 @@ use crate::mat_coral::{MatCoralState, MatSpecies};
 use crate::matter::{nh3_wasting, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
 use crate::random::{roll, unit_16};
 use crate::rockwork::Moves;
+use crate::seaweed::Grazer;
 use crate::vec3::{cross, dist, normalize, tangent};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -631,9 +632,14 @@ impl UrchinState {
             }
             let reach = (0.5 + REACH) * u.diameter_m;
             let room = (1.0 - u.fullness()) * u.intake_g_day() * GUT_DAYS;
-            let got =
-                tank.macroalga
-                    .browse(u.centre(), reach, bite_g.min(room), tank.baked, tank.light);
+            let got = tank.macroalga.browse(
+                u.centre(),
+                reach,
+                bite_g.min(room),
+                Grazer::Urchin,
+                tank.baked,
+                tank.light,
+            );
             if got.c > 0.0 {
                 let g = got.c as f32 * G_PER_MOL_C;
                 bite_g -= g;
@@ -968,11 +974,7 @@ impl UrchinState {
                 }
                 let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
                 // Only leaves it can get hold of count
-                let near_plant = tank
-                    .macroalga
-                    .plants
-                    .iter()
-                    .any(|m| dist(m.anchor, q) < PLANT_SMELL_M);
+                let near_plant = tank.macroalga.is_near(q, PLANT_SMELL_M);
                 let plant = if near_plant {
                     let up = room::CENTRE_HEIGHT * self.walkable_for_m;
                     let centre = [
@@ -980,9 +982,11 @@ impl UrchinState {
                         q[1] + up * p.norm_y[i],
                         q[2] + up * p.norm_z[i],
                     ];
-                    let g = tank
-                        .macroalga
-                        .leaves_within(centre, (0.5 + REACH) * self.walkable_for_m);
+                    let g = tank.macroalga.food_within(
+                        centre,
+                        (0.5 + REACH) * self.walkable_for_m,
+                        Grazer::Urchin,
+                    );
                     (g / GOOD_BITE_G).min(1.0)
                 } else {
                     0.0

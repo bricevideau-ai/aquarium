@@ -864,6 +864,9 @@ pub struct SnailLife {
     /// Shells shed in this step.
     #[serde(skip)]
     pub(crate) shed: Vec<Shed>,
+    /// Seaweed plucked in this step: who by, and what it is worth as ordinary food (g).
+    #[serde(skip)]
+    pub(crate) plucked_g: Vec<(u32, f32)>,
 }
 
 /// [`SnailLife`] in older saves, whose counts per species `A` are shorter.
@@ -915,6 +918,7 @@ impl<A: AsRef<[u32]>> From<SavedSnailLife<A>> for SnailLife {
             nori_out_g: v.nori_out_g,
             morsels: v.morsels,
             shed: Vec::new(),
+            plucked_g: Vec::new(),
         }
     }
 }
@@ -961,6 +965,7 @@ impl From<SnailLifeV14> for SnailLife {
             nori_out_g: v.nori_out_g,
             morsels: Vec::new(),
             shed: Vec::new(),
+            plucked_g: Vec::new(),
         }
     }
 }
@@ -1236,6 +1241,17 @@ impl EcologyState {
         self.life.eaten_g += eaten_g as f64;
         self.life.absorbed_g += absorbed as f64;
         self.life.respired_g += burnt as f64;
+    }
+
+    /// Emerald crabs that are about, in the dark and in a hard shell: which, on which patch, where, and what
+    /// each would eat in `dt_days` (g).
+    pub(crate) fn crabs_out(&self, dt_days: f32) -> Vec<(u32, usize, [f32; 3], f32)> {
+        let crabs = self.snails.iter().filter(|s| {
+            s.species == SnailSpecies::EmeraldCrab && !self.daylight && !s.shell_is_soft()
+        });
+        crabs
+            .map(|s| (s.id, s.patch_idx, s.pos, s.appetite_g(dt_days)))
+            .collect()
     }
 
     /// Take out snail `k`, killed by a predator. Returns its dry matter (g).
