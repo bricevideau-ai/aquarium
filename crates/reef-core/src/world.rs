@@ -947,6 +947,7 @@ impl ReefWorld {
             let urchins = self.urchins.urchins.iter();
             let threats: Vec<_> = urchins.map(|u| (u.pos, 0.5 * u.diameter_m)).collect();
             let works = self.fishes.at_work(&self.sand, diggers);
+            self.fishes.helped = diggers;
             self.fishes.advance_visual(
                 &self.baked,
                 &self.flow,

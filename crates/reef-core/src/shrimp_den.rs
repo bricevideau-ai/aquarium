@@ -516,27 +516,64 @@ mod tests {
         assert_eq!(watch(&mut w, 1), [0], "out in spite of the warning");
     }
 
-    /// Its burrow done, the goby lies on guard there and shifts sand all day, with a shrimp or without.
+    /// A goby sifts sand for food: all over the tank alone, and nearer home with a shrimp, to which it brings some.
     #[test]
-    fn a_goby_on_guard_keeps_shifting_sand() {
+    fn a_goby_shifts_sand_for_food() {
         for (shrimps, days) in [(0, 7), (1, 3)] {
             let mut w = tank(1, shrimps);
             hours(&mut w, 24 * days);
             let burrow = w.fishes.burrows().next().expect("a place").clone();
             assert!(!burrow.needs_work(&w.sand), "not done yet");
             watch(&mut w, 5);
-            let (before, mut near, mut sifts) = (w.fishes.fishes[0].motion.spits(), 0, 0);
-            const FRAMES: usize = 60 * 60;
+            const MINUTES: usize = 3;
+            const FRAMES: usize = 60 * 60 * MINUTES;
+            let (mut near, mut far, mut away) = (0, 0.0_f32, 0);
+            let mut spat = w.fishes.fishes[0].motion.spits();
+            let before = spat;
             for _ in 0..FRAMES {
                 w.advance_snails_visual(1.0 / 60.0);
                 let f = &w.fishes.fishes[0];
-                near += burrow.is_near(f.pos[0], f.pos[2], 0.6 * f.length_m) as usize;
-                sifts += f.motion.sifts() as usize;
+                let at_home = burrow.is_near(f.pos[0], f.pos[2], 0.6 * f.length_m);
+                near += at_home as usize;
+                far = far.max(burrow.along(f.pos)[0].hypot(burrow.along(f.pos)[1]));
+                away += (f.motion.spits() > spat && !at_home) as usize;
+                spat = f.motion.spits();
             }
-            let spat = w.fishes.fishes[0].motion.spits() - before;
-            println!("{shrimps} shrimps: {spat} mouthfuls in 1 min, near {near}, sifts {sifts} of {FRAMES} frames");
-            assert!(spat >= 2, "{spat} mouthfuls in a minute");
-            assert!(2 * near > FRAMES, "{near} frames at the burrow");
+            let brought = w.fishes.fishes[0].motion.brought();
+            let share = near as f32 / FRAMES as f32;
+            let spat = spat - before;
+            println!("{shrimps} shrimps: {spat} mouthfuls, {away} away, up to {far} m; home {share}; brought {brought}");
+            assert!(spat as usize >= 2 * MINUTES, "{spat} mouthfuls");
+            assert!(away > 0, "none away from home");
+            if shrimps > 0 {
+                assert!(share > 0.5, "on guard for {share} of the time");
+                assert!(brought > 0);
+            } else {
+                assert!(far > 0.2, "never further than {far} m");
+                assert_eq!(brought, 0);
+            }
         }
+    }
+
+    /// A hungry shrimp gets what its goby catches, and no carbon is lost on the way.
+    #[test]
+    fn the_goby_feeds_the_shrimp() {
+        let mut w = tank(1, 1);
+        hours(&mut w, 26);
+        let g_c = w.ecology.detritus_params.mol_c_per_g;
+        let s = &mut w.shrimps.shrimps[0];
+        let held = s.gut.c + s.waste.c;
+        let food = crate::matter::Cnp {
+            c: 0.1 * held,
+            ..Default::default()
+        };
+        (w.shrimps.shrimps[0].gut, w.shrimps.shrimps[0].waste) = Default::default();
+        assert_eq!(w.shrimps.be_brought(food, g_c), 1.0);
+        let s = &w.shrimps.shrimps[0];
+        assert!((s.gut.c + s.waste.c - food.c).abs() < 1e-3 * food.c);
+
+        let f = &w.fishes;
+        let left = f.imported.c + f.eaten.c - f.exported.c - f.returned.c;
+        assert!((left - f.total().c).abs() < 1e-6 * f.eaten.c.max(f.imported.c));
     }
 }

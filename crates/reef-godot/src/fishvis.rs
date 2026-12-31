@@ -85,8 +85,9 @@ pub(crate) fn grains_in(w: &ReefWorld, sand_m3: f32) -> (usize, [f32; 2]) {
     ((solid / each).clamp(1.0, MOST).round() as usize, size_m)
 }
 
-/// The mouthful of sand that `f` spits out. Speeds and spread are by eye.
-fn mouthful(w: &ReefWorld, f: &Fish) -> Throw {
+/// The mouthful of sand that `f` lets go: spat out, or through the gills if it only sifted it and the grains are fine
+/// enough. Speeds and spread are by eye.
+fn mouthful(w: &ReefWorld, f: &Fish) -> Vec<Throw> {
     /// The mouth is this far ahead of the middle (body lengths).
     const MOUTH: f32 = 0.52;
     /// It leaves the mouth so fast, and rises so fast (m/s). The water slows it down within a few centimetres.
@@ -94,13 +95,40 @@ fn mouthful(w: &ReefWorld, f: &Fish) -> Throw {
     const RISES: f32 = 0.35;
     /// Sand that it only sifted dribbles out, slower by this.
     const DRIBBLES: f32 = 0.2;
+    /// Grains finer than this (body lengths, assumed) pass its gills. They leave behind the gill covers, this far to
+    /// the side, up and ahead of its middle (body lengths), so fast (m/s).
+    const GILLS: f32 = 0.02;
+    const GILL: V3 = [0.08, -0.03, 0.17];
+    const OOZES: f32 = 0.10;
     const SPREAD: f32 = 0.35;
     const SPREAD_L: f32 = 0.03;
     let sand = reef_core::burrow::mouthful_m3(f.length_m);
     let (grains, size_m) = grains_in(w, sand);
     let speed = add(scale3(f.nose, FAST), [0.0, RISES, 0.0]);
     let speed = scale3(speed, if f.motion.sifts() { DRIBBLES } else { 1.0 });
-    Throw {
+    let coarsest_m = GILLS * f.length_m;
+    if f.motion.sifts() && w.config.bed.grain_diameter_mm * 1e-3 < coarsest_m {
+        let right = normalize(cross([0.0, 1.0, 0.0], f.nose));
+        return [-1.0, 1.0]
+            .map(|side| Throw {
+                from: add(
+                    add(f.pos, scale3(f.nose, GILL[2] * f.length_m)),
+                    [
+                        side * GILL[0] * f.length_m * right[0],
+                        GILL[1] * f.length_m,
+                        side * GILL[0] * f.length_m * right[2],
+                    ],
+                ),
+                speed: add(scale3(right, side * OOZES), scale3(f.nose, -0.5 * OOZES)),
+                spread_m: SPREAD_L * f.length_m,
+                spread: SPREAD,
+                grains: grains.div_ceil(2),
+                size_m,
+                seed: f.id.wrapping_mul(0x9e37_79b9) ^ f.motion.spits() ^ (side > 0.0) as u32,
+            })
+            .into();
+    }
+    vec![Throw {
         from: add(f.pos, scale3(f.nose, MOUTH * f.length_m)),
         speed,
         spread_m: SPREAD_L * f.length_m,
@@ -108,7 +136,7 @@ fn mouthful(w: &ReefWorld, f: &Fish) -> Throw {
         grains,
         size_m,
         seed: f.id.wrapping_mul(0x9e37_79b9) ^ f.motion.spits(),
-    }
+    }]
 }
 
 /// How far (m) a fish that rests on the sand has to be raised to lie on the grains.
@@ -182,7 +210,7 @@ impl School {
             let spits = f.motion.spits();
             let before = self.spits.insert(f.id, spits);
             if before.is_some_and(|b| b < spits) {
-                self.throws.push(mouthful(w, f));
+                self.throws.extend(mouthful(w, f));
             }
             let rig = self.rigs.entry(f.id).or_insert_with(|| Rig::new(f.id));
             let mut drive = f.drive();

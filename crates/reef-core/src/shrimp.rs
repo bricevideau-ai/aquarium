@@ -1327,6 +1327,23 @@ impl ShrimpState {
         true
     }
 
+    /// A goby brings food to the pistol shrimps. Returns which share of it they have room for.
+    pub(crate) fn be_brought(&mut self, food: Cnp, g_c: f32) -> f64 {
+        let mut fed: Vec<&mut Shrimp> = self.shrimps.iter_mut().collect();
+        fed.retain(|s| s.species.traits().digs);
+        let room: f64 = fed.iter().map(|s| (s.room_g(g_c) * g_c) as f64).sum();
+        if room <= 0.0 || food.c <= 0.0 {
+            return 0.0;
+        }
+        let part = (room / food.c).min(1.0);
+        for s in fed {
+            let own = (s.room_g(g_c) * g_c) as f64 / room;
+            s.swallow(food.scaled(part * own), DIGEST_FLESH);
+        }
+        self.eaten.add(food.scaled(part));
+        part
+    }
+
     /// The water that shrimps swim through.
     pub(crate) fn water<'a>(&'a self, baked: &'a BakedAquascape) -> Water<'a> {
         let corals = &self.corals;

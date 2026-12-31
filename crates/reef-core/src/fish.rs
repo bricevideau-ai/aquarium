@@ -491,7 +491,7 @@ const WATCHMAN_GOBY: FishTraits = FishTraits {
     search_l_s: 0.8,
     breathes: [0.22, 0.08],
     grazes: None,
-    hunts: 0.0,
+    hunts: 0.5,
     shape: Shape::WatchmanGoby,
     habit: Habit::WATCHMAN_GOBY,
 };
@@ -509,7 +509,7 @@ const PINK_GOBY: FishTraits = FishTraits {
     search_l_s: 0.8,
     breathes: [0.22, 0.08],
     grazes: None,
-    hunts: 0.0,
+    hunts: 0.5,
     shape: Shape::PinkGoby,
     habit: Habit::WATCHMAN_GOBY,
 };
@@ -738,7 +738,10 @@ const DIVES: f32 = 0.22;
 /// lies on the ground. So many other places it keeps.
 const GUARD: [f32; 3] = [0.35, 0.55, 0.75];
 const GUARD_OVER: f32 = 1.3;
-const ELSEWHERE: usize = 2;
+const ELSEWHERE: usize = 7;
+/// With a shrimp to guard it stays closer to home. It leaves this share of what it catches to the shrimps (assumed).
+const ELSEWHERE_HELPED: usize = 1;
+const BRINGS: f64 = 0.25;
 /// It still guards the burrow from this far off (body lengths).
 const GUARDS: f32 = 0.6;
 /// Pistol shrimps on their own make a burrow with room for a goby this long (m), should one come.
@@ -758,6 +761,9 @@ pub struct FishState {
     /// Like `tally`; saved apart from it.
     #[serde(skip)]
     pub(crate) suffocated: [u32; FishSpecies::ALL.len()],
+    /// Whether pistol shrimps live in the first burrow. For the viewer.
+    #[serde(skip)]
+    pub(crate) helped: bool,
     next_id: u32,
     /// Burrows, one for each species of goby, shared by a pair; that of pistol shrimps that live alone has none. The
     /// shrimps live in the first and do the digging there. Saved apart.
@@ -793,6 +799,7 @@ impl From<FishStateV21> for FishState {
             returned: old.returned,
             tally: old.tally.to_vec(),
             suffocated: Default::default(),
+            helped: false,
             next_id: old.next_id,
             burrows: Vec::new(),
             no_burrow: Vec::new(),
@@ -1128,13 +1135,14 @@ impl FishState {
             let Some(burrow) = burrow else {
                 continue;
             };
-            // On guard on the ramp most of the time, and further off now and then
+            // On guard on the ramp, and between that off to sift the sand of the tank for food
             let guard = GUARD.map(|s| {
                 let s = burrow.door_m + s * (burrow.lip_m - burrow.door_m);
                 burrow.at(s, aside, GUARD_OVER * belly, ground)
             });
             home.places.retain(|&p| !dug(p, 0.5 * f.length_m));
-            home.places.truncate(if shrimps { 0 } else { ELSEWHERE });
+            home.places
+                .truncate(if shrimps { ELSEWHERE_HELPED } else { ELSEWHERE });
             for p in &mut home.places {
                 p[1] = ground(p[0], p[2]) + GUARD_OVER * belly;
             }
@@ -1213,9 +1221,13 @@ impl FishState {
                 self.graze(f, browse, tank, light_mult, days);
             }
         }
+        let before: Vec<[Cnp; 2]> = fishes.iter().map(|f| [f.gut, f.waste]).collect();
         self.feed(&mut fishes, tank, light_mult, days);
         for f in &mut fishes {
             self.hunt(f, tank, light_mult, days);
+        }
+        for (f, had) in fishes.iter_mut().zip(before) {
+            self.bring_food(f, had, tank);
         }
         for f in &mut fishes {
             self.metabolize(f, tank, days, flux);
@@ -1284,6 +1296,26 @@ impl FishState {
         }
     }
 
+    /// A goby carries some of what it has just caught to the shrimps in its burrow. `had` is what was in its gut
+    /// and its waste before.
+    fn bring_food(&mut self, f: &mut Fish, had: [Cnp; 2], tank: &mut Waters) {
+        let shared = self.burrows.first().is_some_and(|b| b.0 == Some(f.species));
+        if !shared {
+            return;
+        }
+        let mut caught = [f.gut, f.waste];
+        for (new, old) in caught.iter_mut().zip(had) {
+            new.add(old.scaled(-1.0));
+        }
+        let mut food = caught[0];
+        food.add(caught[1]);
+        let g_c = tank.ecology.detritus_params.mol_c_per_g;
+        let part = tank.shrimps.be_brought(food.scaled(BRINGS), g_c) * BRINGS;
+        f.gut.add(caught[0].scaled(-part));
+        f.waste.add(caught[1].scaled(-part));
+        self.returned.add(food.scaled(part));
+    }
+
     fn swallow(&mut self, f: &mut Fish, m: Cnp, dry_g: f32, digest: f64) {
         self.eaten.add(m);
         self.tally(f.species).eaten_g += dry_g as f64;
@@ -1308,7 +1340,7 @@ impl FishState {
                 let at = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
                 let up = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
                 let m = PatchMaterial::from_u8(p.material[i]);
-                matches!(m, PatchMaterial::LiveRock | PatchMaterial::SandTop)
+                (m == PatchMaterial::SandTop || m == PatchMaterial::LiveRock && !digs(f.species))
                     && self.chart.mouth_reaches(at, up)
             })
             .collect();
@@ -1552,6 +1584,7 @@ impl FishState {
                 itch: f.itch,
                 shape: f.species.traits().shape,
                 burrow,
+                helped: self.helped && self.burrows.first().is_some_and(|b| b.0 == Some(species)),
                 housed: housed.contains(&species),
                 works: works.contains(&species),
                 beside_m: beside_m(side, pair, f.length_m),

@@ -335,8 +335,8 @@ impl Habit {
     };
     pub const WATCHMAN_GOBY: Self = Self {
         shelter: Shelter::Burrow,
-        range_m: 0.20,
-        stay_s: (10.0, 40.0),
+        range_m: 3.0,
+        stay_s: (2.0, 8.0),
         picks: 0.0,
         plankton: true,
         likes: [0.2, 0.2, 0.0, 0.8],
@@ -448,6 +448,9 @@ pub struct Motion {
     sifting: bool,
     /// The way its snout points where it lies on the ground.
     lies: V3,
+    /// Whether it has food in its mouth for its shrimp, and how often it has brought some.
+    brings: bool,
+    brought: u32,
     /// Where its last stroke brought it.
     came_to: V3,
     dice: Dice,
@@ -498,6 +501,8 @@ pub(crate) struct Swimmer<'a> {
     pub itch: f32,
     pub shape: Shape,
     /// Its burrow, whether it can lie in it yet, and whether there is something to dig there.
+    /// Whether pistol shrimps live with it.
+    pub helped: bool,
     pub burrow: Option<&'a Burrow>,
     pub housed: bool,
     pub works: bool,
@@ -635,13 +640,19 @@ mod guard {
     pub const LARGE: f32 = 0.8;
     pub const NEAR: f32 = 1.0;
     pub const HEEDED_S: (f32, f32) = (3.0, 8.0);
-    /// How often it sifts the sand before it when it has lain still for so long, mouthfuls in one go, how long it sorts
+    /// How often it sifts the sand before it when it has lain still for so long (away from its burrow, the last), mouthfuls in one go, how long it sorts
     /// one (s), and how fast (rad/s) and wide its mouth works then. By eye; keepers see it shift sand all day.
-    pub const SIFTS: f32 = 0.5;
-    pub const LOADS: (f32, f32) = (1.0, 3.0);
+    pub const SIFTS: f32 = 0.7;
+    pub const LOADS: (f32, f32) = (1.0, 4.0);
+    pub const SIFTS_AWAY: f32 = 0.95;
     pub const SORTS_S: f32 = 1.6;
     pub const CHEWS: f32 = 14.0;
     pub const CHEWS_WIDE: f32 = 0.35;
+    /// Its mouth while it carries food to its shrimp.
+    pub const HOLDS: f32 = 0.3;
+    /// It comes and goes over a point before the ramp, so far beyond it and so high (body lengths).
+    pub const BEFORE: f32 = 0.3;
+    pub const OVER: f32 = 0.35;
 }
 
 /// Belly to the rock. Lengths are in body lengths.
@@ -903,6 +914,11 @@ impl Motion {
         self.act == Act::Dig && self.dig == Digs::Bites
     }
 
+    /// How often it has brought food to its shrimp since it was first seen.
+    pub fn brought(&self) -> u32 {
+        self.brought
+    }
+
     /// Whether the sand it bites is only sifted for food, and falls where it lies.
     pub fn sifts(&self) -> bool {
         self.sifting && self.act == Act::Dig
@@ -1154,6 +1170,15 @@ impl Motion {
         if self.come_out(me, sea, dt) {
             return;
         }
+        if self.brings {
+            self.gape = self.gape.max(guard::HOLDS);
+            if self.seat.is_some() && me.on_guard() {
+                // It opens its mouth, and the shrimp takes it
+                self.gape = 1.0;
+                self.brings = false;
+                self.brought += 1;
+            }
+        }
         self.stay_s -= dt;
         self.snap_s -= dt;
         self.clean_s -= dt * (hover::ITCH + me.itch);
@@ -1187,8 +1212,15 @@ impl Motion {
                 self.seat = None;
                 return;
             }
-            let calm = self.seat.is_some() && self.alarm_s <= 0.0;
-            if calm && me.on_guard() && self.dice.roll() < guard::SIFTS {
+            let calm = self.seat.is_some() && self.alarm_s <= 0.0 && !self.brings;
+            let keen = if me.on_guard() {
+                guard::SIFTS
+            } else {
+                guard::SIFTS_AWAY
+            };
+            // Having sifted here, it moves on
+            let done = std::mem::take(&mut self.sifting);
+            if calm && !done && me.habit.shelter == Shelter::Burrow && self.dice.roll() < keen {
                 self.act = Act::Dig;
                 self.dig = Digs::Bites;
                 self.dig_s = dig::BITE_S;
@@ -1200,10 +1232,12 @@ impl Motion {
             {
                 return;
             }
-            let to = me.home.places[self.dice.pick(me.home.places.len())];
+            let mut to = me.home.places[self.dice.pick(me.home.places.len())];
+            if self.brings {
+                to = me.home.places[0];
+            }
             self.seat = None;
-            let wide = me.habit.room_m(me.length_m);
-            if let Some(way) = sea.chart.way(sea.baked, *me.pos, to, wide) {
+            if let Some(way) = Self::way(me, sea, to) {
                 self.place = to;
                 self.way = way;
             }
@@ -1747,7 +1781,11 @@ impl Motion {
                         self.act = Act::Hover;
                         self.way.clear();
                         self.place = *me.pos;
-                        self.stay_s = if self.sifting {
+                        // From further off it brings what it has found to its shrimp
+                        self.brings = self.sifting && me.helped && !me.on_guard();
+                        self.stay_s = if self.brings {
+                            0.0
+                        } else if self.sifting {
                             self.dice.within(guard::STAYS_S)
                         } else {
                             0.0
@@ -1755,6 +1793,34 @@ impl Motion {
                     }
                 }
             }
+        }
+    }
+
+    /// The way to `to`, its end first. Into its burrow and out of it that leads along the ramp.
+    fn way(me: &Swimmer, sea: &Sea, to: V3) -> Option<Vec<V3>> {
+        let l = me.length_m;
+        let from = *me.pos;
+        let wide = me.habit.room_m(l);
+        let straight = |a: V3, b: V3| sea.chart.way(sea.baked, a, b, wide);
+        let Some(burrow) = me.burrow else {
+            return straight(from, to);
+        };
+        let ground = |x: f32, z: f32| sea.chart.sand_y(sea.baked, x, z);
+        let home = |p: V3| burrow.is_near(p[0], p[2], 0.0);
+        let before = burrow.lip_m + guard::BEFORE * l;
+        let before = burrow.at(before, 0.0, me.belly_m + guard::OVER * l, ground);
+        match (home(from), home(to)) {
+            (true, false) => {
+                let mut way = straight(before, to)?;
+                way.push(before);
+                Some(way)
+            }
+            (false, true) => {
+                let mut way = straight(from, before)?;
+                way.insert(0, to);
+                Some(way)
+            }
+            _ => straight(from, to),
         }
     }
 
