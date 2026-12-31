@@ -893,8 +893,8 @@ pub(crate) type SnailLifeV31 = SavedSnailLife<[u32; 6]>;
 pub(crate) type SnailLifeV35 = SavedSnailLife<[u32; 7]>;
 /// In saves of versions 36 to 38, without the serpent star.
 pub(crate) type SnailLifeV38 = SavedSnailLife<[u32; 11]>;
-/// In saves of versions 39 to 41, without the spiny star snail.
-pub(crate) type SnailLifeV41 = SavedSnailLife<[u32; 12]>;
+/// In saves of versions 39 to 42, without the spiny star snail.
+pub(crate) type SnailLifeV42 = SavedSnailLife<[u32; 12]>;
 
 impl<A: AsRef<[u32]>> From<SavedSnailLife<A>> for SnailLife {
     fn from(v: SavedSnailLife<A>) -> Self {
