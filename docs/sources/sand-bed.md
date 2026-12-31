@@ -61,7 +61,7 @@ Code: `reef-godot/src/loose_sand.rs`, `reef-procgen/src/loose_sand.rs`, `settlin
 
 | What | In the model | Published | Basis |
 | --- | --- | --- | --- |
-| Speed at which a grain sinks | Ferguson & Church 2004, constants 18 and 1.0 for natural sand: 0.32 m/s at 5 mm | Ferguson & Church 2004 | published fit, constants read in [a notebook that uses it][sylv]. It is for one grain in still water; the drag here grows with the speed, not with its square, so that a grain gets up to speed a little too slowly |
+| Speed at which a grain sinks | Ferguson & Church 2004, constants 18 and 1.0 for natural sand: 0.32 m/s at 5 mm | [Ferguson & Church 2004](https://doi.org/10.1306/051204740933) | published fit, constants read in [a notebook that uses it][sylv]. It is for one grain in still water; the drag here grows with the speed, not with its square, so that a grain gets up to speed a little too slowly |
 | Pull on a grain let go | weight less buoyancy, with water of half its volume dragged along: 5.2 m/s² | added mass of a sphere | textbook value |
 | Weight and drag of grains that lie in the bed | 2% and 12% of the true ones | – | **not physical**: with more, the engine lets grains slip through each other and the star stays bare. Grains in flight have all of both |
 | Friction between grains | 0.5 | – | assumed |
