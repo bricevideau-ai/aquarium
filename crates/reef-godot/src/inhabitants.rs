@@ -190,6 +190,32 @@ impl ReefController {
         self.crawlers.sand_star_poses(self.sim.view.as_ref(), delta)
     }
 
+    /// Let the grains `pebbles` (from `build_sand_pebble_multimesh`) make way for the animals that dig, as they stand after
+    /// `sand_star_poses`. Returns where the even ground must make room for grains: middle (x, z), radius and depth (m).
+    #[func]
+    fn move_loose_sand(&mut self, pebbles: Gd<MultiMesh>) -> PackedVector4Array {
+        let Some(world) = self.sim.view.as_ref() else {
+            return PackedVector4Array::new();
+        };
+        let bed = crate::loose_sand::TankBed(world);
+        let mut pebbles = pebbles;
+        let mut diggers = std::mem::take(&mut self.crawlers.diggers);
+        diggers.extend(self.snail_drapes.diggers.iter().cloned());
+        crate::loose_sand::rooms(&self.loose_sand.follow(diggers, &bed, &mut pebbles))
+    }
+
+    /// What the feet and spines of the animals do to the grains, for one step of the physics engine.
+    #[func]
+    fn push_loose_sand(&mut self, delta: f32) {
+        self.loose_sand.push(delta);
+    }
+
+    /// Lay all grains back, for another tank.
+    #[func]
+    fn forget_loose_sand(&mut self) {
+        self.loose_sand.clear();
+    }
+
     /// Body (surface 0) and fins (surface 1) of a fish of the shape with this number, moved by the bones from `fish_poses`.
     #[func]
     fn build_fish_mesh(shape: i64) -> Gd<ArrayMesh> {

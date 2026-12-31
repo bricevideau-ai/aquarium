@@ -37,6 +37,21 @@ impl Bone {
         }
     }
 
+    pub fn unpacked(b: &[f32; 8]) -> Bone {
+        let [x, y, z, w, ..] = *b;
+        let row = |a: V3| a.map(|v| 2.0 * v);
+        let [mut r0, mut r1, mut r2] = [
+            row([-y * y - z * z, x * y - z * w, x * z + y * w]),
+            row([x * y + z * w, -x * x - z * z, y * z - x * w]),
+            row([x * z - y * w, y * z + x * w, -x * x - y * y]),
+        ];
+        (r0[0], r1[1], r2[2]) = (r0[0] + 1.0, r1[1] + 1.0, r2[2] + 1.0);
+        Bone {
+            turn: [r0, r1, r2],
+            shift: [b[4], b[5], b[6]],
+        }
+    }
+
     /// Quaternion (x, y, z, w) and shift.
     pub fn packed(&self) -> [f32; 8] {
         let q = quat(self.turn);

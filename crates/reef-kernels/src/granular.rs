@@ -40,6 +40,23 @@ pub fn submerged_sg() -> f32 {
     RHO_GRAIN / RHO_W - 1.0
 }
 
+/// Speed (m/s) at which a grain `d_m` wide sinks in still water, once drag holds its weight less buoyancy: Ferguson &
+/// Church 2004, with their numbers for natural sand.
+pub fn settling_m_s(d_m: f32) -> f32 {
+    const VISCOUS: f32 = 18.0;
+    const DRAG: f32 = 1.0;
+    let pull = submerged_sg() * G;
+    let rough = (0.75 * DRAG * pull * d_m.powi(3)).sqrt();
+    pull * d_m * d_m / (VISCOUS * NU_W + rough)
+}
+
+/// Acceleration (m/s^2) of a grain let go in water: its weight less buoyancy, and it takes along water of half its volume
+/// (added mass of a sphere).
+pub fn sinks_off_m_s2() -> f32 {
+    const ADDED: f32 = 0.5;
+    G * (RHO_GRAIN - RHO_W) / (RHO_GRAIN + ADDED * RHO_W)
+}
+
 /// Dimensionless grain size `D* = d ((s-1) g / nu^2)^(1/3)`.
 #[inline]
 pub fn dimensionless_grain_size(d_m: f32) -> f32 {
@@ -190,6 +207,14 @@ pub fn wall_zone_mean_porosity(eps_b: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sand of 0.2 mm sinks at 2 cm/s or so, and coral rubble of 5 mm at 0.3 m/s.
+    #[test]
+    fn grains_sink_as_measured() {
+        assert!((0.015..0.03).contains(&settling_m_s(0.0002)));
+        assert!((0.28..0.36).contains(&settling_m_s(0.005)));
+        assert!((4.5..6.0).contains(&sinks_off_m_s2()));
+    }
 
     fn bed() -> TwoClassBed {
         TwoClassBed {

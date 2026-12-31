@@ -55,6 +55,19 @@ Rock and glass act as walls. A test checks that every operation keeps the volume
 
 Animals that dig in other ways (worms that carry fines up, as in [Rhoads & Stanley 1965](https://archives.datapages.com/data/sepm/journals/v33-37/data/035/035004/0956.htm), or gobies, [Takegaki & Nakazono 1999](https://core.ac.uk/download/483761468.pdf)) are prepared in the code but no such animal is in the tank.
 
+## Loose grains around animals that dig (drawing only)
+
+Code: `reef-godot/src/loose_sand.rs`, `reef-procgen/src/loose_sand.rs`, `settling_m_s` in `reef-kernels/src/granular.rs`. Near a star or snail that goes into coarse sand, each drawn pebble is a body in Jolt, the physics engine that comes with Godot; so are pebbles that an animal throws. None of this changes the simulated bed.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Speed at which a grain sinks | Ferguson & Church 2004, constants 18 and 1.0 for natural sand: 0.32 m/s at 5 mm | [Ferguson & Church 2004](https://doi.org/10.1306/051204740933) | published fit, constants read in [a notebook that uses it][sylv]. It is for one grain in still water; the drag here grows with the speed, not with its square, so that a grain gets up to speed a little too slowly |
+| Pull on a grain let go | weight less buoyancy, with water of half its volume dragged along: 5.2 m/s² | added mass of a sphere | textbook value |
+| Weight and drag of grains that lie in the bed | 2% and 12% of the true ones | – | **not physical**: with more, the engine lets grains slip through each other and the star stays bare. Grains in flight have all of both |
+| Friction between grains | 0.5 | – | assumed |
+| How arms and spines lift grains and let them fall on the animal | `carried` in `reef-procgen/src/loose_sand.rs` | – | assumed, tried out until the grains cover the animal. A buried star in 5 mm pebbles stays about 60% covered |
+| Size of the engine's world | 400 units a metre | bodies of 0.1 to 10 units ([Jolt manual][jolt]) | the engine's advice |
+
 ## Open doubts
 
 - How clogged a live coarse bed is. The plenum's oxygen, the nitrate and the sulfide all depend on it.
@@ -70,8 +83,10 @@ Animals that dig in other ways (worms that carry fines up, as in [Rhoads & Stanl
 - Read in December 2026: [Rasheed et al. 2004][rash], Estuar. Coast. Shelf Sci. 59, 139–150; [Brovelli et al.][brov]; [Jacques & Vermeulen 1957][jacq], report UCRL-8029
 - Abstract: [O'Connor & Harvey 2008][oconn], Water Resour. Res. 44, W12423, doi 10.1029/2008WR007160; [Chandler et al. 2016][chan], Water Resour. Res. 52, 3493–3509, doi 10.1002/2015WR018274
 - Used when this part was written, not reread: all others linked above
-- Not opened: Taylor & Jaffé 1990, Water Resour. Res. 26, 2153–2159; Soulsby & Whitehouse 1997 (through Apsley); Benenati & Brosilow 1962 (through Negrini)
+- Not opened: Ferguson & Church 2004, J. Sediment. Res. 74, 933–937; Taylor & Jaffé 1990, Water Resour. Res. 26, 2153–2159; Soulsby & Whitehouse 1997 (through Apsley); Benenati & Brosilow 1962 (through Negrini)
 
+[sylv]: https://github.com/zsylvester/notebooks/blob/master/grain_settling.ipynb
+[jolt]: https://github.com/jrouwe/JoltPhysics/blob/master/Docs/Architecture.md
 [scheldt]: https://bg.copernicus.org/articles/17/1701/2020/bg-17-1701-2020.html
 [powi]: https://www.frontiersin.org/articles/10.3389/fmars.2018.00472
 [jaub]: http://www.jaubert-microcean.com/BEST_MICROCEAN_fr/MICROCEAN_files/Proceedings%20CHS%202007.pdf
