@@ -819,7 +819,7 @@ pub fn astraea() -> ShellSpecies {
     }
 }
 
-/// *Lithopoma phoebium*, the spiny star "Astraea": a low, broad cone with a row of long triangular spines around the
+/// *Lithopoma phoebium*, the spiny star "Astraea": a broad cone with a row of long triangular spines around the
 /// edge of each whorl, rough with slanting folds above and rows of scales on its flat base.
 pub fn star() -> ShellSpecies {
     /// Spines on a whorl: 12 to 17 (Bailey-Matthews museum).
@@ -841,15 +841,15 @@ pub fn star() -> ShellSpecies {
     ShellSpecies {
         name: "Spiny star",
         form: ShellParams {
-            turns: 4.2,
+            turns: 4.5,
             gain_per_turn: 1.75,
-            spire_half_angle_deg: 50.0,
+            spire_half_angle_deg: 38.0,
             cords,
             spines: Some(Spines {
                 u: 2.5,
                 width: 1.15,
                 per_turn: SPINES,
-                length: 1.7,
+                length: 1.6,
                 uneven: 0.35,
                 share: 0.44,
                 rise: 0.15,
@@ -862,19 +862,19 @@ pub fn star() -> ShellSpecies {
             // Across with its spines
             size_m: 0.025,
             profile_samples: 120,
-            growth_samples: 620,
+            growth_samples: 660,
             profile: vec![
-                [-0.77, 0.64],
-                [-0.05, 0.26],
-                [0.68, -0.20],
-                [0.74, -0.80],
-                [-0.1, -1.24],
-                [-1.1, -1.48],
-                [-1.9, -1.46],
-                [-2.5, -0.85],
-                [-2.5, 0.2],
-                [-2.0, 0.65],
-                [-1.4, 0.72],
+                [-0.56, 0.83],
+                [0.12, 0.46],
+                [0.56, -0.15],
+                [0.62, -0.88],
+                [0.05, -1.45],
+                [-0.7, -1.70],
+                [-1.3, -1.60],
+                [-1.85, -1.00],
+                [-1.85, 0.2],
+                [-1.5, 0.78],
+                [-1.05, 0.88],
             ],
             ..kin.form
         },
@@ -1892,6 +1892,11 @@ mod tests {
         let c_ratio = c.height_m / (2.0 * c.radius_m);
         assert!(t_ratio > 0.7 && t_ratio < 1.4, "trochus h/d {t_ratio}");
         println!("Trochus {t_ratio:.2} as high as wide, cerith {c_ratio:.2}");
+        // Spiny star, spines included: about 0.5 in the owner's photo
+        let s = grow_shell(&star().form);
+        let s_ratio = s.height_m / (2.0 * s.radius_m);
+        println!("Spiny star {s_ratio:.2}");
+        assert!((0.45..0.62).contains(&s_ratio), "star h/d {s_ratio}");
         assert!(c_ratio > 2.2, "cerith h/d {c_ratio}");
     }
 

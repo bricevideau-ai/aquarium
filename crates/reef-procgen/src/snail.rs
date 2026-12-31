@@ -250,7 +250,7 @@ fn astraea_animal() -> (Anatomy, Posture) {
     (body, posture)
 }
 
-/// *Lithopoma phoebium*: the skin and lid of *Astraea* on an animal hardly smaller than *Trochus*, under a low shell.
+/// *Lithopoma phoebium*: the skin and lid of *Astraea* on an animal hardly smaller than *Trochus*, under a spiny shell.
 fn star_animal() -> (Anatomy, Posture) {
     /// Against *Astraea*, by the width of the shell without its spines.
     const SIZE: f32 = 0.77;
@@ -258,7 +258,7 @@ fn star_animal() -> (Anatomy, Posture) {
     let posture = Posture {
         lean: 0.16,
         lean_right: 0.16,
-        clearance: 0.0008,
+        clearance: 0.0002,
         ..carried.grown(SIZE)
     };
     (body.grown(SIZE), posture)

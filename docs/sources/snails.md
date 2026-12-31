@@ -90,7 +90,7 @@ Their shells are drawn from photos of wild ones on [iNaturalist](https://www.ina
 | Dry flesh, upkeep, ration, ground grazed | those of *Trochus* | - | **estimated**: without its spines it is about as wide |
 | Growth, life once grown | those of *Astraea* | - | assumed |
 
-It does not breed here. Not modelled: like *Astraea*, it can hardly right itself when it lies on its back. The length and lift of the spines, the height of the cone and the colours are drawn by eye from photos of wild ones on [iNaturalist](https://www.inaturalist.org).
+It does not breed here. Not modelled: like *Astraea*, it can hardly right itself when it lies on its back. The shell is half as high as it is wide with its spines, measured in the owner's photo. The length and lift of the spines and the colours are drawn by eye from that and from photos of wild ones on [iNaturalist](https://www.inaturalist.org).
 
 ## How the shell sits on the animal
 

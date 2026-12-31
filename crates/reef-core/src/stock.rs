@@ -144,7 +144,7 @@ pub const STOCK: [Entry; 66] = [
         arg: "star-snails",
         help: "Spiny star snails (*Lithopoma phoebium*) on the rock and glass",
         label: "Spiny star snails",
-        tip: "A low Astraea with long spines around its edge, up to 2.5 cm across when bought. It grazes hair algae\nand films off rock and glass all day, and does not breed in a tank.",
+        tip: "An Astraea with long spines around its edge, up to 2.5 cm across when bought. It grazes hair algae\nand films off rock and glass all day, and does not breed in a tank.",
         most: MAX_SNAILS,
     },
     Entry {

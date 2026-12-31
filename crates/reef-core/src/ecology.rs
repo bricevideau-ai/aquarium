@@ -426,7 +426,7 @@ pub enum SnailSpecies {
     BrittleStar,
     /// *Ophiolepis superba*, the banded serpent star: a brittle star with smooth arms that lives the same way.
     SerpentStar,
-    /// *Lithopoma phoebium* (sold as spiny star *Astraea*): low, with long spines around the edge; lives like *Astraea*.
+    /// *Lithopoma phoebium* (sold as spiny star *Astraea*): with long spines around the edge; lives like *Astraea*.
     StarSnail,
 }
 
