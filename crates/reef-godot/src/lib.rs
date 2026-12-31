@@ -66,7 +66,7 @@ pub struct ReefController {
     school: fishvis::School,
     visual_rock_rx: Option<std::sync::mpsc::Receiver<procvis::VisualRock>>,
     /// The pit that the drawn rock was meshed for.
-    rock_bared: Option<reef_procgen::visual_rock::Bared>,
+    rock_bared: Vec<reef_procgen::visual_rock::Bared>,
     draft: rockdraft::Draft,
     live_shape: flowvis::LiveShape,
     /// Whether the next tank starts with dry sand and fresh live rock.
@@ -91,7 +91,7 @@ impl INode for ReefController {
             loose_sand: loose_sand::LooseSand::default(),
             school: fishvis::School::default(),
             visual_rock_rx: None,
-            rock_bared: None,
+            rock_bared: Vec::new(),
             draft: rockdraft::Draft::default(),
             live_shape: flowvis::LiveShape::default(),
             fresh: false,

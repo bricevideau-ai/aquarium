@@ -20,7 +20,7 @@ use crate::aquascape::{AquascapeField, FOOT_M};
 use crate::proc_mesh::{normalize, ProcMesh};
 
 /// Fine-grid meshing options.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct VisualRockOptions {
     /// Fine grid spacing (m).
     pub cell_m: f32,
@@ -28,8 +28,8 @@ pub struct VisualRockOptions {
     pub brick: usize,
     /// Scale of all erosion detail (1 = default).
     pub detail: f32,
-    /// Where an animal has dug sand away from the rock.
-    pub bared: Option<Bared>,
+    /// Where animals have dug sand away from the rock.
+    pub bared: Vec<Bared>,
 }
 
 /// A pit in the sand beside and below a rock, which is drawn further down there.
@@ -46,10 +46,11 @@ impl VisualRockOptions {
     fn foot_y(&self, field: &AquascapeField, x: f32, z: f32) -> f32 {
         /// Over this width the pit fades out (m).
         const EDGE_M: f32 = 0.01;
-        let bared = self.bared.map_or(0.0, |b| {
+        let bared = self.bared.iter().map(|b| {
             let inside = b.radius_m - (x - b.at[0]).hypot(z - b.at[1]);
             b.depth_m * (inside / EDGE_M).clamp(0.0, 1.0)
         });
+        let bared = bared.fold(0.0, f32::max);
         field.sand_height(x, z) - FOOT_M - bared
     }
 }
@@ -60,7 +61,7 @@ impl Default for VisualRockOptions {
             cell_m: 0.0016,
             brick: 6,
             detail: 1.0,
-            bared: None,
+            bared: Vec::new(),
         }
     }
 }
@@ -281,7 +282,9 @@ pub fn visual_rock_sdf(field: &AquascapeField, p: [f32; 3], opts: &VisualRockOpt
     let thin = ((depth - THIN_M) / (full - THIN_M)).clamp(THIN_DETAIL, 1.0);
     let o = VisualRockOptions {
         detail: opts.detail * fade * thin,
-        ..*opts
+        cell_m: opts.cell_m,
+        brick: opts.brick,
+        bared: Vec::new(),
     };
     erosion_detail(p, d_rock, (field.seed as u32) ^ DETAIL_SALT, &o).max(ys - p[1])
 }
@@ -295,7 +298,7 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
     let b = opts.brick.max(2);
     // Further down by whole bricks where sand was dug away, so that the rest is meshed the same
     let brick_m = b as f32 * ds;
-    let bared = opts.bared.map_or(0.0, |b| b.depth_m.max(0.0));
+    let bared = opts.bared.iter().map(|b| b.depth_m).fold(0.0, f32::max);
     let y0 = field.bed.plenum_height_m + field.bed.buried_m() - (bared / brick_m).ceil() * brick_m;
     let nx = (tank.length_x / ds).ceil() as usize + 1;
     let ny = ((tank.water_surface_y - y0) / ds).ceil() as usize + 1;
