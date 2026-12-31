@@ -89,6 +89,9 @@ mod crevice {
     /// The open water before it is looked for at these distances, with this much room relative to what the fish
     /// keeps on its way.
     pub const MOUTH: [f32; 4] = [0.5, 0.8, 1.1, 1.5];
+    /// Rock is no nearer to the way out than this, looked at in such steps (m).
+    pub const EXIT_ROCK_M: f32 = 0.005;
+    pub const EDGE_M: f32 = 0.001;
     pub const MOUTH_ROOM: f32 = 1.05;
     /// So many are kept, and so many of the best looked at for how much of the open water they lead to.
     pub const KEPT: usize = 60;
@@ -466,9 +469,14 @@ impl Territory {
                         .iter()
                         .map(|r| add_scaled(q, w, *r * length_m))
                         .find(|m| chart.room_at(baked, *m) >= crevice::MOUTH_ROOM * wide)?;
-                    chart
-                        .clear(baked, q, mouth, crevice::EXIT_ROOM * snug)
-                        .then_some((w, mouth))
+                    let clear = chart.clear(baked, q, mouth, crevice::EXIT_ROOM * snug);
+                    // Edges of the rock can be too thin for the steps of that
+                    let steps = (dist(q, mouth) / crevice::EDGE_M).ceil().max(1.0);
+                    let edge = (0..=steps as usize).any(|k| {
+                        let p = add_scaled(q, w, k as f32 / steps * dist(q, mouth));
+                        baked.field.eval_rock_sdf(p) < crevice::EXIT_ROCK_M
+                    });
+                    (clear && !edge).then_some((w, mouth))
                 });
             if let Some((out, mouth)) = exit {
                 found.push((score, q, out, mouth));
