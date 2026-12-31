@@ -50,7 +50,7 @@ It lives as the [brittle star](crab-star.md) does, with these differences:
 | When it is out | at night, under the rock by day | the same | [LiveAquaria][live], [Reeflings][ree] |
 | Flesh, upkeep, growth, gait | those of the brittle star for the width of the disk | not found | assumed |
 
-Both are drawn from photos of wild ones on [iNaturalist](https://www.inaturalist.org) and one picture each from the project owner, by eye. The knobs on the back of *Archaster* stand on a hexagonal lattice along each arm, each a little off its place and of its own size, with a middle row of larger ones, as the project owner describes them.
+Both are drawn from photos of wild ones on [iNaturalist](https://www.inaturalist.org) and one picture each from the project owner, by eye. The knobs on the back of *Archaster* stand on a hexagonal lattice along each arm, each a little off its place and of its own size, more so in the middle of the body. Those of the middle row are nearly twice as wide across the arm. This follows the picture from the project owner; on many wild ones sand hides it.
 
 ## Not modelled
 

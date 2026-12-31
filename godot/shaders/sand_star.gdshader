@@ -27,9 +27,9 @@ const int SIDE = 1;
 const int BELOW = 2;
 const int SPINE = 3;
 // Width of the small knobs (paxillae) on the back, and large plates along an edge
-const float KNOB = 0.0135;
-// Knobs of the middle row of an arm are so much larger
-const float KEEL = 1.6;
+const float KNOB = 0.0160;
+// Those of the middle row of an arm are so much wider, across the arm
+const float KEEL = 1.9;
 const float EDGE_PLATES = 46.0;
 
 varying vec3 v_world_pos;
@@ -60,9 +60,9 @@ float blotched(vec3 at) {
 // one, so on a hexagonal lattice, and none quite in its place.
 vec3 knob(vec2 p) {
 	const float STEP = 1.1547;
-	// How far they are off it, how much their size differs, and how much wider the middle row is
-	const float OFF = 0.55;
-	const float DIFFER = 0.24;
+	// How far they are off it, on an arm and in the middle of the body, and how much their size differs
+	const vec2 OFF = vec2(0.32, 0.60);
+	const float DIFFER = 0.20;
 	float half_keel = 0.5 * KEEL;
 	float row = abs(p.x) < half_keel ? 0.0 : sign(p.x) * (1.0 + floor(abs(p.x) - half_keel));
 	// Of the lines between knobs, the nearest one: power distances let the large ones take more room
@@ -74,16 +74,16 @@ vec3 knob(vec2 p) {
 		bool keel = r == 0.0;
 		float wide = keel ? KEEL : 1.0;
 		float mid_x = keel ? 0.0 : sign(r) * (half_keel + abs(r) - 0.5);
-		float along = STEP * wide;
+		float along = STEP;
 		float shift = 0.5 * mod(abs(r), 2.0);
 		float n = floor(p.y / along - shift);
 		for (int j = -1; j <= 1; j++) {
 			vec2 cell = vec2(r + 40.0, n + float(j)) + floor(seed * 100.0);
-			vec2 off = OFF * (vec2(hash21(cell + 7.0), hash21(cell + 19.0)) - 0.5);
+			vec2 off = mix(OFF.y, OFF.x, smoothstep(0.10, 0.28, (n + float(j)) * along * KNOB)) * (vec2(hash21(cell + 7.0), hash21(cell + 19.0)) - 0.5);
 			vec2 mid = vec2(mid_x + off.x, (n + float(j) + 0.5 + shift + off.y) * along);
 			float own = hash21(cell);
-			float size = 0.5 * wide * (1.0 + DIFFER * (hash21(cell + 31.0) - 0.5));
-			vec2 d = p - mid;
+			float size = 0.5 * (1.0 + DIFFER * (hash21(cell + 31.0) - 0.5));
+			vec2 d = (p - mid) / vec2(wide, 1.0);
 			float power = dot(d, d) - size * size;
 			if (power < first) {
 				second = first;
@@ -119,12 +119,12 @@ void fragment() {
 		// Each is a tuft of short blunt spines
 		float tuft = noise3(vec3(at * 5.0, own * 9.0));
 		float round_top = smoothstep(0.0, 0.40, k.x);
-		float plate = mix(0.62, round_top * mix(0.55, 1.35, tuft), near);
-		vec3 tint = mix(pale, dark, clamp(marks * 0.9 + (own - 0.5) * 0.45, 0.0, 1.0));
+		float plate = mix(0.62, round_top * mix(0.75, 1.30, tuft), near);
+		vec3 tint = mix(pale, dark, clamp(marks * 0.9 + (own - 0.5) * 0.25, 0.0, 1.0));
 		// Darker in the middle of the body, and a little paler along the middle of an arm
 		tint = mix(tint, dark, 0.45 * smoothstep(0.17, 0.03, UV.y));
 		tint = mix(tint, white, 0.05 * k.z);
-		col = mix(mix(dark, tint, 0.35) * 0.6, tint * mix(0.80, 1.65, own), clamp(plate, 0.0, 1.0));
+		col = mix(mix(dark, tint, 0.15) * 0.6, tint * mix(1.05, 1.65, own), clamp(plate, 0.0, 1.0));
 		bump_h = near * round_top * mix(0.8, 1.5, own) * mix(0.7, 1.2, tuft);
 		// The outermost row belongs to the edge
 		float rim = smoothstep(0.016, 0.008, UV2.y - abs(UV.x)) * step(0.19, UV.y);
