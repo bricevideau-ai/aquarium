@@ -60,6 +60,7 @@ fn worker_matches_direct_stepping_and_keeps_tweaks() {
         step_s: 3600.0,
         snails: Vec::new(),
         urchins: Vec::new(),
+        sand_stars: Vec::new(),
         shrimps: Vec::new(),
         fishes: Vec::new(),
     });
@@ -84,6 +85,7 @@ fn worker_matches_direct_stepping_and_keeps_tweaks() {
         step_s,
         snails: Vec::new(),
         urchins: Vec::new(),
+        sand_stars: Vec::new(),
         shrimps: Vec::new(),
         fishes: Vec::new(),
     };

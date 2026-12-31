@@ -27,6 +27,7 @@ use crate::percolation::{
     solve_darcy_flow, solve_jaubert_darcy_flow, DarcyFlowCache, SandBedChemState,
 };
 use crate::pumps::PumpConfig;
+use crate::sand_star::{SandStarState, SandStarTelemetry};
 use crate::sandbed::{SandSurface, SandSurfaceStats};
 use crate::settled::{Ground, Reef, Settled, SettledSpecies, SettledState, SettledTelemetry};
 use crate::showcase::Showcase;
@@ -43,6 +44,8 @@ const MOST_FEED_G_DAY: f32 = 2.5;
 const SNAIL_RADIUS_M: f32 = 0.006;
 const SHRIMP_REACH: f32 = 0.3;
 const FISH_REACH: f32 = 0.2;
+/// The same for a sand star on the sand, relative to the length of its arms.
+const STAR_REACH: f32 = 0.6;
 /// Share of the seaweed's embryos that a full cover of coralline crust sheds (assumed).
 const CRUST_REPELS: f32 = 0.6;
 /// A sand snail of about 2.5 cm (scale 1) ploughs a furrow about as wide as its shell aperture (m). A way
@@ -65,6 +68,7 @@ pub struct WorldTelemetry {
     /// In the order of [`UrchinSpecies::ALL`].
     pub urchins: [UrchinTelemetry; UrchinSpecies::ALL.len()],
     pub cucumbers: CucumberTelemetry,
+    pub sand_stars: SandStarTelemetry,
     pub bacteria: BacteriaTelemetry,
     /// Whether what came dead with the rock has had time to rot.
     pub rotted: bool,
@@ -129,6 +133,8 @@ pub struct ReefWorld {
     pub urchins: UrchinState,
     /// Black sea cucumbers and the pellets they leave on the sand.
     pub cucumbers: CucumberState,
+    /// Sea stars that live in the sand.
+    pub sand_stars: SandStarState,
     /// Anemones, giant clams and feather duster worms.
     pub settled: SettledState,
     /// Shrimps, their shed shells and what they have killed.
@@ -223,6 +229,14 @@ impl ReefWorld {
             &mut sand,
             config.aquascape.seed,
         );
+        let mut sand_stars = SandStarState::default();
+        sand_stars.set_count(
+            config.cleanup_crew.sand_star_count,
+            crate::sand_star::BOUGHT_ARM_M,
+            &baked,
+            &sand,
+            config.aquascape.seed,
+        );
 
         let mut world = Self {
             config,
@@ -242,6 +256,7 @@ impl ReefWorld {
             macroalga,
             urchins,
             cucumbers,
+            sand_stars,
             settled: SettledState::default(),
             shrimps: ShrimpState::default(),
             fishes: FishState::default(),
@@ -532,6 +547,18 @@ impl ReefWorld {
         );
     }
 
+    /// Put sand-sifting stars in, or take the largest out, until there are `count`, or as many as find room.
+    pub fn set_sand_stars(&mut self, count: usize) {
+        self.config.cleanup_crew.sand_star_count = count;
+        self.sand_stars.set_count(
+            count,
+            crate::sand_star::BOUGHT_ARM_M,
+            &self.baked,
+            &self.sand,
+            self.config.aquascape.seed,
+        );
+    }
+
     /// Put anemones, clams or feather dusters on the rock, or take the largest out, until there are
     /// `count`, or as many as find a place.
     pub fn set_settled(&mut self, species: SettledSpecies, count: usize) {
@@ -727,8 +754,14 @@ impl ReefWorld {
         let urchins = self.urchins.urchins.iter();
         let shrimps = self.shrimps.shrimps.iter();
         let fishes = self.fishes.fishes.iter();
+        let stars = self.sand_stars.stars.iter().filter(|s| s.buried < 0.5);
+        let stars = stars.map(|s| {
+            let [x, z] = s.pos;
+            ([x, self.sand.height_at(x, z), z], STAR_REACH * s.arm_m)
+        });
         snails
             .chain(urchins.map(|u| (u.pos, u.diameter_m)))
+            .chain(stars)
             .chain(shrimps.map(|s| (s.pos, SHRIMP_REACH * s.length_m)))
             .chain(fishes.map(|f| (f.pos, FISH_REACH * f.length_m)))
             .map(|(q, r)| dist(q, p) - r)
@@ -836,6 +869,9 @@ impl ReefWorld {
         }
         self.urchins
             .advance_visual(&self.baked, light_mult, dt_real_s);
+        let day = self.sim_days() as f32;
+        self.sand_stars
+            .advance_visual(&self.baked, &self.sand, &self.ecology, day, dt_real_s);
         if !self.fishes.fishes.is_empty() {
             self.prepare_fishes();
             let urchins = self.urchins.urchins.iter();
@@ -1117,21 +1153,21 @@ impl ReefWorld {
         );
 
         // 2c'''. Sea cucumbers mop up the sand and leave it as pellets
-        self.cucumbers.step(
-            &mut SandFlat {
-                baked: &self.baked,
-                bed: &self.config.bed,
-                chem: &self.bulk_chem,
-                temp_c: &self.thermal.temp_c,
-                sand: &mut self.sand,
-                sand_chem: &mut self.sand_chem,
-                ecology: &mut self.ecology,
-                macroalga: &mut self.macroalga,
-            },
-            day,
-            dt_s,
-            &mut bulk_flux_mol,
-        );
+        let mut flat = SandFlat {
+            baked: &self.baked,
+            bed: &self.config.bed,
+            chem: &self.bulk_chem,
+            temp_c: &self.thermal.temp_c,
+            sand: &mut self.sand,
+            sand_chem: &mut self.sand_chem,
+            ecology: &mut self.ecology,
+            macroalga: &mut self.macroalga,
+        };
+        self.cucumbers
+            .step(&mut flat, day, dt_s, &mut bulk_flux_mol);
+        // Sand stars plough through it and eat what lives there
+        self.sand_stars
+            .step(&mut flat, day, dt_s, &mut bulk_flux_mol);
 
         // What has died of the corals and the settled animals rots
         let mats = std::mem::take(&mut self.mat_corals.fallen);
@@ -1365,6 +1401,7 @@ impl ReefWorld {
             macroalga: self.macroalga.telemetry(),
             urchins: UrchinSpecies::ALL.map(|s| self.urchins.telemetry(s)),
             cucumbers: self.cucumbers.telemetry(self.sand.porosity),
+            sand_stars: self.sand_stars.telemetry(),
             settled: SettledSpecies::ALL.map(|s| self.settled.telemetry(s)),
             shrimps: ShrimpSpecies::ALL.map(|s| self.shrimps.telemetry(s)),
             fishes: FishSpecies::ALL.map(|s| self.fishes.telemetry(s)),

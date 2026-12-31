@@ -46,8 +46,10 @@ pub mod polyp;
 pub mod proc_mesh;
 mod rigid;
 #[allow(clippy::needless_range_loop)]
-pub mod sargassum;
+pub mod sand_star;
+pub mod sand_star_rig;
 #[allow(clippy::needless_range_loop)]
+pub mod sargassum;
 pub mod settled;
 pub mod shell;
 #[allow(clippy::needless_range_loop)]

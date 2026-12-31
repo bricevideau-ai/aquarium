@@ -157,18 +157,24 @@ impl ReefController {
         self.troupe.poses(self.sim.view.as_ref(), delta)
     }
 
-    /// Bodies of an emerald crab and a brittle star, moved by the bones from `crab_poses` and `star_poses`.
+    /// Bodies of an emerald crab, a brittle star (`kind` 0) or serpent star (1) and a sand star, moved by the bones from
+    /// `crab_poses`, `star_poses` and `sand_star_poses`.
     #[func]
     fn build_crab_mesh() -> Gd<ArrayMesh> {
         crabvis::crab_mesh()
     }
 
     #[func]
-    fn build_star_mesh() -> Gd<ArrayMesh> {
-        crabvis::star_mesh()
+    fn build_star_mesh(kind: i64) -> Gd<ArrayMesh> {
+        crabvis::star_mesh(kind)
     }
 
-    /// Move the crabs or the brittle stars on by `delta` seconds: see `Crawlers::crab_poses`.
+    #[func]
+    fn build_sand_star_mesh() -> Gd<ArrayMesh> {
+        crabvis::sand_star_mesh()
+    }
+
+    /// Move the crabs, the brittle stars or the sand stars on by `delta` seconds: see `Crawlers::crab_poses`.
     #[func]
     fn crab_poses(&mut self, delta: f32) -> VarArray {
         self.crawlers.crab_poses(self.sim.view.as_ref(), delta)
@@ -177,6 +183,11 @@ impl ReefController {
     #[func]
     fn star_poses(&mut self, delta: f32) -> VarArray {
         self.crawlers.star_poses(self.sim.view.as_ref(), delta)
+    }
+
+    #[func]
+    fn sand_star_poses(&mut self, delta: f32) -> VarArray {
+        self.crawlers.sand_star_poses(self.sim.view.as_ref(), delta)
     }
 
     /// Body (surface 0) and fins (surface 1) of a fish of the shape with this number, moved by the bones from `fish_poses`.

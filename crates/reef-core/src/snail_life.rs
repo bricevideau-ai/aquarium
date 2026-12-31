@@ -512,6 +512,17 @@ const BRITTLE_STAR: SnailTraits = SnailTraits {
     molts: None,
 };
 
+/// *Ophiolepis superba*, up to 27 mm across the disk and 30 cm from tip to tip. It lives on waste and carrion. Not
+/// known to comb the water, so it does not; for the rest that of the brittle star, whose tissue goes with the disk.
+const SERPENT_STAR: SnailTraits = SnailTraits {
+    name: "Serpent star",
+    max_scale: 1.5,
+    // More of a scavenger (assumed)
+    bite: [0.20, 0.10, 0.10, 1.00, 0.20, 0.05],
+    combs_l_per_h: 0.0,
+    ..BRITTLE_STAR
+};
+
 /// *Lithopoma tectum*, up to 63 mm high in the wild, sold at 2 to 3 cm. Tissue goes with the cube of the length of
 /// a Trochus; upkeep, ration and ground grazed are those of a Trochus for its mass (powers -1/4 and 3/4).
 /// Growth is assumed.
@@ -557,7 +568,7 @@ const TURBO: SnailTraits = SnailTraits {
 pub const N_SNAILS: usize = SnailSpecies::ALL.len();
 
 impl SnailSpecies {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Trochus,
         Self::Cerith,
         Self::Stomatella,
@@ -569,6 +580,7 @@ impl SnailSpecies {
         Self::Turbo,
         Self::EmeraldCrab,
         Self::BrittleStar,
+        Self::SerpentStar,
     ];
 
     /// It looks for pieces of food and dead snails.
@@ -580,7 +592,11 @@ impl SnailSpecies {
     pub fn nocturnal(self) -> bool {
         matches!(
             self,
-            Self::Stomatella | Self::Collonista | Self::EmeraldCrab | Self::BrittleStar
+            Self::Stomatella
+                | Self::Collonista
+                | Self::EmeraldCrab
+                | Self::BrittleStar
+                | Self::SerpentStar
         )
     }
 
@@ -588,7 +604,7 @@ impl SnailSpecies {
     pub fn on_legs(self) -> bool {
         matches!(
             self,
-            Self::HermitCrab | Self::EmeraldCrab | Self::BrittleStar
+            Self::HermitCrab | Self::EmeraldCrab | Self::BrittleStar | Self::SerpentStar
         )
     }
 
@@ -599,7 +615,10 @@ impl SnailSpecies {
 
     /// It has no shell to crawl under, and is drawn with limbs of its own.
     pub fn is_bare(self) -> bool {
-        matches!(self, Self::EmeraldCrab | Self::BrittleStar)
+        matches!(
+            self,
+            Self::EmeraldCrab | Self::BrittleStar | Self::SerpentStar
+        )
     }
 
     /// It lives on the sand and never climbs; the others live on rock and glass.
@@ -618,6 +637,7 @@ impl SnailSpecies {
             Self::Collonista => &COLLONISTA,
             Self::EmeraldCrab => &EMERALD_CRAB,
             Self::BrittleStar => &BRITTLE_STAR,
+            Self::SerpentStar => &SERPENT_STAR,
             Self::Astraea => &ASTRAEA,
             Self::Turbo => &TURBO,
         }
@@ -840,6 +860,8 @@ pub(crate) type SnailLifeV24 = SavedSnailLife<[u32; 5]>;
 pub(crate) type SnailLifeV31 = SavedSnailLife<[u32; 6]>;
 /// In saves of versions 32 to 35, without the emerald crab, the brittle star, *Astraea* and *Turbo*.
 pub(crate) type SnailLifeV35 = SavedSnailLife<[u32; 7]>;
+/// In saves of versions 36 to 38, without the serpent star.
+pub(crate) type SnailLifeV38 = SavedSnailLife<[u32; 11]>;
 
 impl<A: AsRef<[u32]>> From<SavedSnailLife<A>> for SnailLife {
     fn from(v: SavedSnailLife<A>) -> Self {

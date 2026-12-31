@@ -309,6 +309,27 @@ impl Gone {
     }
 }
 
+/// Turn the `links` of an arm along its `points` (m), one more than there are links. At rest it lies straight along
+/// `rest`, from so far from the middle on, in links of such a length: `lies`, in body lengths of `len` m.
+pub(crate) fn hang(links: &mut [Bone], points: &[V3], rest: V3, lies: [f32; 2], up: V3, len: f32) {
+    let was = basis(rest, [0.0, 1.0, 0.0]);
+    let mut over = up;
+    for (k, link) in links.iter_mut().enumerate() {
+        let (a, b) = (points[k], points[k + 1]);
+        let along = normalize(sub(b, a));
+        let flat = sub(over, scale3(along, dot(over, along)));
+        if length(flat) > 1e-3 {
+            over = normalize(flat);
+        }
+        let turn = mat_mul(basis(along, over), transpose(was));
+        let root = scale3(rest, (lies[0] + lies[1] * k as f32) * len);
+        *link = Bone {
+            turn,
+            shift: sub(a, mat_vec(turn, root)),
+        };
+    }
+}
+
 /// Share of the way that something gone after at `rate` (1/s) comes in `dt` seconds.
 pub(crate) fn eased(rate: f32, dt: f32) -> f32 {
     1.0 - (-rate * dt).exp()
