@@ -319,7 +319,7 @@ impl ReefController {
         const BELOW_ZERO_M: f32 = 0.001;
         let count = pebble_mm.get_instance_count();
         for i in 0..count {
-            if self.loose_sand.from_below(i as usize) {
+            if self.loose_sand.is_from_below(i as usize) {
                 // No films, and no glass to be shaded by
                 pebble_mm.set_instance_custom_data(i, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
                 continue;

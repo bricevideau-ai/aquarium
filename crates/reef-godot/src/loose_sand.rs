@@ -246,7 +246,7 @@ impl LooseSand {
     }
 
     /// Whether the drawn grain with this number belongs under the sand.
-    pub fn from_below(&self, slot: usize) -> bool {
+    pub fn is_from_below(&self, slot: usize) -> bool {
         (self.on_top..self.tops.len() + SPARE).contains(&slot)
     }
 
@@ -613,7 +613,7 @@ impl LooseSand {
             .or_else(|| self.moved.get(&slot).copied())
             .or_else(strewn);
         mm.set_instance_transform(slot as i32, lies.map_or(hidden(), |l| l.drawn()));
-        if self.from_below(slot) {
+        if self.is_from_below(slot) {
             // No films on grains from below
             mm.set_instance_custom_data(slot as i32, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
         }
