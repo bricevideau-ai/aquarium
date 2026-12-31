@@ -876,14 +876,14 @@ impl ReefWorld {
             self.prepare_fishes();
             let urchins = self.urchins.urchins.iter();
             let threats: Vec<_> = urchins.map(|u| (u.pos, 0.5 * u.diameter_m)).collect();
-            let works = (self.fishes.burrow()).is_some_and(|b| b.needs_work(&self.sand));
+            let works = self.fishes.at_work(&self.sand);
             self.fishes.advance_visual(
                 &self.baked,
                 &self.flow,
                 light_mult,
                 self.ecology.suspended_detritus_g,
                 &threats,
-                works,
+                &works,
                 &self.shrimps.stations(),
                 &self.shrimps.water(&self.baked),
                 dt_real_s,
