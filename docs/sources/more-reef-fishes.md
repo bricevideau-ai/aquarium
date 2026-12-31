@@ -18,7 +18,7 @@ Lengths are from the snout to the end of the tail, unless it says otherwise; mas
 | Flame angelfish, *Centropyge loricula*: largest size, mass | 15 cm; 0.02951 × length^2.89 | the same ([FishBase][fa]) | this species |
 | – food, behaviour | films at half the pace of a tang, nori, drifting food; close to its crevice; one to a tank | algae; a male with three to seven females, never far from shelter (FishBase) | this species; one to a tank is our choice, so that none fight |
 | Royal gramma, *Gramma loreto*: largest size, mass | 8 cm; 0.01122 × length^3.04 | the same ([FishBase][rg]) | this species |
-| – behaviour | within 18 cm of its crevice, belly turned to the rock beside or above it | caves and ledges, belly towards the rock, so that it hangs upside down under a roof (FishBase) | this species. It also picks parasites off other fishes there, which it does not here |
+| – behaviour | within 18 cm of its crevice, belly turned to the rock beside or above it, and seldom more than 2 cm from it | caves and ledges, belly towards the rock, so that it hangs upside down under a roof (FishBase) | this species. It also picks parasites off other fishes there, which it does not here |
 | Blue-green chromis, *Chromis viridis*: largest size, mass | 10 cm; 0.02089 × length^2.90 | the same ([FishBase][ch]) | this species |
 | – behaviour, food | up to seven, together in the current; what drifts by | large groups over branching corals, plankton (FishBase) | this species |
 | Yellow wrasse, *Halichoeres chrysus*: largest size, mass | 12 cm; 0.00977 × length^3.08 | the same ([FishBase][yw]) | this species |

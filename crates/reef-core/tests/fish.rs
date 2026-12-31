@@ -10,6 +10,8 @@ use reef_core::{
 };
 use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_O2, SP_PO4, SP_TAN};
 use reef_kernels::ecology::ALGAE_TURF;
+use reef_procgen::fish_rig::place;
+use reef_procgen::visual_rock::{visual_rock_sdf, VisualRockOptions};
 
 /// A tank with only firefish and cleaner shrimps.
 fn tank(firefish: usize, cleaners: usize) -> ReefWorld {
@@ -898,4 +900,58 @@ fn chromis_keep_together() {
     apart.sort_by(f32::total_cmp);
     let usual = apart[apart.len() / 2];
     assert!((0.04..0.25).contains(&usual), "{usual} m from their middle");
+}
+
+/// Share of the time in which each fish, out of its shelter, has an end of its body or fins in the drawn rock or in
+/// the sand, and how deep (m) at worst.
+fn clips(species: &[FishSpecies]) -> Vec<(FishSpecies, f32, f32)> {
+    const TOUCHES_M: f32 = 0.0015;
+    let mut w = tank(0, 0);
+    for &s in species {
+        w.set_fishes(s, 1);
+    }
+    w.sim_time_s = 5.0 * 3600.0;
+    swim(&mut w, 10, |_| {});
+    let look = VisualRockOptions::default();
+    let mut seen = vec![(0, 0, 0.0_f32); w.fishes.fishes.len()];
+    swim(&mut w, 150, |w| {
+        let field = &w.baked.field;
+        for (f, (steps, inside, worst)) in w.fishes.fishes.iter().zip(&mut seen) {
+            if f.motion.in_hole() {
+                continue;
+            }
+            let d = f.drive();
+            let deep = d.shape.ends().iter().map(|e| {
+                let p = place(&d, e.with(d.fins));
+                (field.sand_height(p[0], p[2]) - p[1]).max(-visual_rock_sdf(field, p, &look))
+            });
+            let deep = deep.fold(f32::MIN, f32::max);
+            *steps += 1;
+            *inside += (deep > TOUCHES_M) as usize;
+            *worst = worst.max(deep);
+        }
+    });
+    let all = w.fishes.fishes.iter().zip(seen);
+    all.map(|(f, (n, k, worst))| (f.species, k as f32 / n.max(1) as f32, worst))
+        .collect()
+}
+
+#[test]
+fn fishes_keep_snout_tail_and_fins_out_of_the_rock() {
+    use FishSpecies::*;
+    let tanks: [&[FishSpecies]; 3] = [
+        &[YellowTang, Clownfish, Anthias, Cardinalfish, Wrasse],
+        &[PurpleTang, FlameAngel, RoyalGramma, Chromis, YellowWrasse],
+        &[BlueTang, Foxface, Blenny, WatchmanGoby, Mandarin],
+    ];
+    std::thread::scope(|s| {
+        let all = tanks.map(|t| s.spawn(move || clips(t)));
+        for (species, share, worst) in all.into_iter().flat_map(|t| t.join().expect("a tank")) {
+            println!("{species:?}: {share:.3} of the time, {:.1} mm", 1e3 * worst);
+            assert!(
+                share < 0.05,
+                "{species:?} is in the rock {share} of the time"
+            );
+        }
+    });
 }

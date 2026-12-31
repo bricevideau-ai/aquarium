@@ -1,10 +1,24 @@
 //! What each fish does with its time in the viewer: a table to hold against descriptions of the real
-//! ones. `cargo run --release -p reef-core --example fish_diary -- [seed] [seconds]`
+//! ones. `cargo run --release -p reef-core --example fish_diary -- [seed] [seconds] [1 for the fishes added later]`
 
 use reef_core::coral::StonySpecies;
 use reef_core::fish::FishSpecies;
 use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+use reef_procgen::fish_rig::place;
+use reef_procgen::visual_rock::{visual_rock_sdf, VisualRockOptions};
 
+/// The fishes added later.
+const LATER: [(FishSpecies, usize); 9] = [
+    (FishSpecies::BlueTang, 1),
+    (FishSpecies::Foxface, 1),
+    (FishSpecies::FlameAngel, 1),
+    (FishSpecies::RoyalGramma, 1),
+    (FishSpecies::Chromis, 3),
+    (FishSpecies::YellowWrasse, 1),
+    (FishSpecies::Blenny, 1),
+    (FishSpecies::WatchmanGoby, 1),
+    (FishSpecies::Mandarin, 1),
+];
 /// One firefish pair, both tangs, and the usual groups of the others.
 const STOCK: [(FishSpecies, usize); 7] = [
     (FishSpecies::Firefish, 2),
@@ -29,7 +43,12 @@ struct Day {
     rock: f32,
     home: f32,
     mate: f32,
+    /// Steps in which it is deeper in the drawn rock than `CLIPS_M`, by what it does, and the deepest (m).
+    clips: [usize; ACTS.len()],
+    deepest: f32,
 }
+
+const CLIPS_M: f32 = 0.0015;
 
 fn gap(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt()
@@ -40,7 +59,12 @@ fn main() {
     let (seed, seconds) = (arg(1).unwrap_or(42), arg(2).unwrap_or(240));
     let mut cfg = TankConfig::default();
     cfg.aquascape.seed = seed as _;
-    for (species, n) in STOCK {
+    let stock = if arg(3) == Some(1) {
+        &LATER[..]
+    } else {
+        &STOCK[..]
+    };
+    for &(species, n) in stock {
         cfg.cleanup_crew.fishes[species as usize] = n;
     }
     let mut w = ReefWorld::build(
@@ -71,14 +95,36 @@ fn main() {
         (d.lo, d.hi) = (f.pos, f.pos);
     }
     let steps = 30 * seconds as usize;
-    for _ in 0..steps {
+    let look = VisualRockOptions::default();
+    for step_of in 0..steps {
         let before: Vec<_> = w.fishes.fishes.iter().map(|f| f.pos).collect();
         w.advance_snails_visual(DT);
         for (i, f) in w.fishes.fishes.iter().enumerate() {
             let d = &mut days[i];
             let act = format!("{:?}", f.motion);
             let act = ACTS.iter().position(|a| act.contains(&format!("act: {a}")));
-            d.acts[act.expect("an act")] += 1;
+            let act = act.expect("an act");
+            d.acts[act] += 1;
+            if step_of % 5 == 0 {
+                let (field, drive) = (&w.baked.field, f.drive());
+                let deep = drive.shape.ends().iter().map(|e| {
+                    let p = place(&drive, e.with(drive.fins));
+                    let sand = field.sand_height(p[0], p[2]) - p[1];
+                    let rock = field.eval_rock_sdf(p);
+                    // The detail of the drawn rock is thin
+                    let rock = if rock > 0.01 {
+                        rock
+                    } else {
+                        visual_rock_sdf(field, p, &look)
+                    };
+                    (-rock).max(sand)
+                });
+                let deep = deep.fold(f32::MIN, f32::max);
+                d.clips[act] += (deep > CLIPS_M) as usize;
+                if ACTS[act] != "InHole" && ACTS[act] != "Retire" && ACTS[act] != "Flee" {
+                    d.deepest = d.deepest.max(deep);
+                }
+            }
             let step = gap(f.pos, before[i]) / f.length_m;
             d.way += step;
             d.still += (step / DT < 0.2) as usize;
@@ -118,6 +164,23 @@ fn main() {
             100.0 * mean(d.home),
             mean(d.mate),
             acts.join(" "),
+        );
+    }
+    println!(
+        "in the rock or sand, % of the time in each act {ACTS:?}, deepest outside its shelter (mm)"
+    );
+    for (d, f) in days.iter().zip(&w.fishes.fishes) {
+        let share = (0..ACTS.len()).map(|k| {
+            format!(
+                "{:3.0}",
+                500.0 * d.clips[k] as f32 / d.acts[k].max(1) as f32
+            )
+        });
+        println!(
+            "{:15} {}  {:5.1}",
+            format!("{:?}", f.species),
+            share.collect::<Vec<_>>().join(" "),
+            1000.0 * d.deepest
         );
     }
     // Evening: who goes in at which light

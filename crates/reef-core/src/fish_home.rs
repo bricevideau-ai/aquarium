@@ -147,6 +147,10 @@ mod place {
     /// The ground goes on to this many of four sides, no lower than this share of the room it needs.
     pub const HELD: f32 = 0.35;
     pub const HELD_SIDES: usize = 3;
+    /// One that turns its belly to the rock stays this near to it, relative to the room it needs, with nothing else
+    /// nearer than the rock by more than this (m).
+    pub const BY_ROCK: f32 = 1.8;
+    pub const ROCK_M: f32 = 0.002;
 }
 
 /// The hole of a firefish.
@@ -544,6 +548,12 @@ impl Territory {
             let room = chart.room_at(baked, p);
             if !there[chart.cell(p)] || room < wide || dist(p, self.mouth) > habit.range_m {
                 continue;
+            }
+            if habit.belly_to_rock {
+                let rock = baked.field.eval_rock_sdf(p);
+                if rock > place::BY_ROCK * wide || rock > room + place::ROCK_M {
+                    continue;
+                }
             }
             let v = dist(current(flow, p), [0.0; 3]);
             let drift = drift(

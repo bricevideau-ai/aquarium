@@ -18,6 +18,7 @@ use crate::proc_mesh::{
 };
 use crate::rigid::{own_time, transpose, Bone, M3};
 use std::f32::consts::{PI, TAU};
+use std::sync::OnceLock;
 
 type V3 = [f32; 3];
 
@@ -352,6 +353,79 @@ impl Shape {
             Some(plan) => plan.flank(s, side),
             None => fish::flank(s, side),
         }
+    }
+}
+
+/// A point where the fish reaches furthest out, fins included (body lengths, straight fish).
+#[derive(Clone, Copy, Debug)]
+pub struct End {
+    pub at: V3,
+    /// How far folding its fins draws the point in.
+    pub folds: V3,
+}
+
+impl End {
+    /// Where it is with the fins spread by `fins` (0..1).
+    pub fn with(&self, fins: f32) -> V3 {
+        add(self.at, scale3(self.folds, 1.0 - fins))
+    }
+}
+
+impl Shape {
+    /// The points that touch things first: the furthest ones of body and fins in directions all around it. The
+    /// pennant of a firefish and the paired fins are left out, they give way.
+    pub fn ends(self) -> &'static [End] {
+        static ENDS: OnceLock<Vec<Vec<End>>> = OnceLock::new();
+        &ENDS.get_or_init(|| Self::ALL.iter().map(|s| s.find_ends()).collect())[self as usize]
+    }
+
+    fn find_ends(self) -> Vec<End> {
+        /// Directions around it, seen from the side.
+        const ROUND: usize = 14;
+        let (body, fins) = match self.plan() {
+            Some(p) => (p.mesh(), p.fins()),
+            None => (fish::fish_mesh(), fish::fish_fins()),
+        };
+        // How far the shader folds fins of the back and belly down and back, and the tail together
+        let [down, back] = match self {
+            Self::Firefish => [0.82, 0.35],
+            _ => [0.62, 0.45],
+        };
+        const TAIL: f32 = 0.38;
+        let mut all: Vec<End> = Vec::new();
+        for m in [&body, &fins] {
+            for (i, &at) in m.positions.iter().enumerate() {
+                let extra = m.uvs[i][1] * m.uv2s[i][1];
+                let folds = match (m.uv2s[i][0] + 0.5) as u32 {
+                    fish::PART_BODY => [0.0; 3],
+                    fish::PART_DORSAL2 => [0.0, -down * extra, -back * extra],
+                    fish::PART_ANAL => [0.0, down * extra, -back * extra],
+                    fish::PART_CAUDAL => [0.0, -TAIL * m.uvs[i][1] * at[1], 0.0],
+                    _ => continue,
+                };
+                all.push(End { at, folds });
+            }
+        }
+        let furthest = |way: V3| {
+            let far = |e: &&End| dot(e.at, way);
+            *all.iter()
+                .max_by(|a, b| far(a).total_cmp(&far(b)))
+                .expect("a mesh")
+        };
+        let mut ends: Vec<End> = Vec::new();
+        let round = (0..ROUND).map(|k| {
+            let a = TAU * k as f32 / ROUND as f32;
+            [0.0, a.sin(), a.cos()]
+        });
+        for way in round.chain([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]]) {
+            let e = furthest(way);
+            /// Points nearer to each other than this count as one.
+            const SAME: f32 = 0.03;
+            if ends.iter().all(|o| length(sub(o.at, e.at)) > SAME) {
+                ends.push(e);
+            }
+        }
+        ends
     }
 }
 
