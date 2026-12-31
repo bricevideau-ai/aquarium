@@ -653,6 +653,18 @@ fn a_turbo_eats_more_hair_algae_than_an_astraea() {
 }
 
 #[test]
+fn star_snails_live_on_algae_and_starve_without() {
+    let mut w = tank_of(SnailSpecies::StarSnail, 4);
+    keep(&mut w, 20, 1.0, 0.0);
+    let t = w.telemetry().ecology;
+    let fed = t.snail_condition[SnailSpecies::StarSnail as usize];
+    assert!(fed > 1.0, "condition {fed}");
+    keep(&mut w, 90, 0.0, 0.0);
+    let left = w.telemetry().ecology.alive(SnailSpecies::StarSnail);
+    assert!(left < 4, "{left} left without food");
+}
+
+#[test]
 fn crabs_and_stars_survive_a_save() {
     let mut w = tank([1; SnailSpecies::ALL.len()]);
     w.step_days(0.5);

@@ -44,7 +44,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, settled animals, seaweeds, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 72] = [
+pub const STOCK: [Entry; 73] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -139,6 +139,14 @@ pub const STOCK: [Entry; 72] = [
         help: "Banded serpent stars (*Ophiolepis superba*), out at night",
         label: "Serpent stars",
         tip: "Ophiolepis superba, a brittle star with smooth, banded arms and a black star on its back. It hides under the\nrock by day, and comes out at night for waste and leftovers.",
+        most: MAX_SNAILS,
+    },
+    Entry {
+        kind: Kind::Snail(SnailSpecies::StarSnail),
+        arg: "star-snails",
+        help: "Spiny star snails (*Lithopoma phoebium*) on the rock and glass",
+        label: "Spiny star snails",
+        tip: "An Astraea with long spines around its edge, up to 2.5 cm across when bought. It grazes hair algae\nand films off rock and glass all day, and does not breed in a tank.",
         most: MAX_SNAILS,
     },
     Entry {
@@ -602,7 +610,7 @@ pub const STOCK: [Entry; 72] = [
         arg: "watchman-goby",
         help: "Yellow watchman goby (*Cryptocentrus cinctus*, 6 cm long at first; a pair at most)",
         label: "Yellow watchman goby",
-        tip: "Cryptocentrus cinctus, put in 6 cm long. Rests on the sand near a rock and snaps at what drifts by; dives into\nthe sand when frightened and at night. Real ones share a burrow with a pistol shrimp.",
+        tip: "Cryptocentrus cinctus, put in 6 cm long. Rests on the sand near a rock and snaps at what drifts by; digs\na burrow under a rock, alone or as a pair. Real gobies of this genus quarrel: keep one species of them in a tank.",
         most: FishSpecies::WatchmanGoby.traits().most,
     },
     Entry {
@@ -618,7 +626,7 @@ pub const STOCK: [Entry; 72] = [
         arg: "pink-spotted-goby",
         help: "Pink-spotted watchman goby (*Cryptocentrus leptocephalus*, 8 cm long at first; a pair at most)",
         label: "Pink-spotted watchman goby",
-        tip: "Cryptocentrus leptocephalus, put in 8 cm long. Lives like the yellow one but grows larger, to 14.5 cm, and moves\nmuch more sand: it digs a burrow under a rock and keeps guard on its ramp.",
+        tip: "Cryptocentrus leptocephalus, put in 8 cm long. Lives like the yellow one but grows larger, to 14.5 cm, and moves\nmuch more sand: it digs a burrow under a rock and keeps guard on its ramp. Better not kept with the yellow one: they quarrel.",
         most: FishSpecies::PinkGoby.traits().most,
     },
 ];

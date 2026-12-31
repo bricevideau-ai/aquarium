@@ -426,6 +426,8 @@ pub enum SnailSpecies {
     BrittleStar,
     /// *Ophiolepis superba*, the banded serpent star: a brittle star with smooth arms that lives the same way.
     SerpentStar,
+    /// *Lithopoma phoebium* (sold as spiny star *Astraea*): with long spines around the edge; lives like *Astraea*.
+    StarSnail,
 }
 
 /// Where snails of a species can go, and the smell they follow: the mask and the scent of a state
@@ -436,6 +438,7 @@ macro_rules! trail {
             SnailSpecies::Trochus
             | SnailSpecies::Columbella
             | SnailSpecies::Astraea
+            | SnailSpecies::StarSnail
             | SnailSpecies::Turbo => (&$($mut)? $eco.trochus_walkable, &$($mut)? $eco.trochus_scent),
             SnailSpecies::Cerith => (&$($mut)? $eco.cerith_walkable, &$($mut)? $eco.cerith_scent),
             SnailSpecies::Stomatella | SnailSpecies::Collonista => {
@@ -1125,6 +1128,7 @@ impl EcologyState {
             SnailSpecies::Trochus,
             SnailSpecies::Columbella,
             SnailSpecies::Astraea,
+            SnailSpecies::StarSnail,
             SnailSpecies::Turbo,
         ];
         if climbers.iter().any(|&s| self.snail_count(s) > 0) {

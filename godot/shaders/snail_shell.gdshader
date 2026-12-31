@@ -2,8 +2,8 @@ shader_type spatial;
 render_mode depth_draw_opaque, cull_disabled;
 
 // Procedurally grown gastropod shell (reef_procgen::shell). UV = (position on the generating
-// curve, growth from apex 0 to lip 1); UV2 = (sculpture relief 0..1, region: 0 outer, 0.5 lip,
-// 1 inner wall). The pigment atlas holds `variants` individuals stacked vertically; each
+// curve, growth from apex 0 to lip 1); UV2 = (sculpture relief 0..1, region: 0 outer, to 0.2 where it is
+// newest, 0.5 lip, 1 inner wall). The pigment atlas holds `variants` individuals stacked vertically; each
 // MultiMesh instance picks one with INSTANCE_CUSTOM.r and adds colour jitter (g) and algal
 // fouling (b).
 
@@ -103,6 +103,10 @@ void fragment() {
 		float cca = smoothstep(0.62 - 0.2 * least_fouling, 0.70 - 0.2 * least_fouling, fbm3(lp * 0.9 + 3.7 + v_jitter * 9.0))
 				* (1.0 - (1.0 - least_fouling) * smoothstep(0.35, 0.9, UV.y));
 		col = mix(col, vec3(0.55, 0.22, 0.38) * mix(0.8, 1.1, grain), cca * foul);
+		// The newest shell is pale, and nothing grows on it yet
+		float newest = region > 0.25 ? 0.0 : smoothstep(0.0, 0.2, region);
+		foul *= 1.0 - newest;
+		col = mix(col, vec3(0.80, 0.76, 0.58), 0.75 * newest);
 		rough = mix(0.38, 0.70, film * foul) + (1.0 - smoothstep(0.0, 0.22, UV.y)) * 0.25;
 		rough = mix(rough, 0.16, gloss * (1.0 - film * foul));
 		if (region > 0.25) {

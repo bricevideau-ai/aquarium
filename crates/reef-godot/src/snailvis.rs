@@ -30,8 +30,7 @@ impl ReefController {
         }
     }
 
-    /// `MultiMesh` of the snails of a species (index into `SnailSpecies::ALL`: Trochus, Cerith,
-    /// Stomatella, Columbella, Nassarius, hermit crab, Collonista, Astraea, Turbo). The emerald
+    /// `MultiMesh` of the snails of a species (index into `SnailSpecies::SHELLED`). The emerald
     /// crab and the brittle star are not among them: see `crab_poses` and `star_poses`.
     #[func]
     fn build_snail_multimesh(&mut self, species: i32) -> Gd<MultiMesh> {
@@ -66,7 +65,7 @@ impl ReefController {
     /// Fast per-frame transform refresh without rebuilding geometry.
     #[func]
     fn update_snail_multimesh(&mut self, species: i32, mut mm: Gd<MultiMesh>) {
-        if let Some(&species) = SnailSpecies::ALL.get(species as usize) {
+        if let Some(&species) = SnailSpecies::SHELLED.get(species as usize) {
             self.populate_snail_multimesh(&mut mm, species);
         }
     }
@@ -117,7 +116,7 @@ impl ReefController {
     /// instance of its multimesh.
     #[func]
     fn snail_drape_texture(&self, species: i32) -> Option<Gd<godot::classes::ImageTexture>> {
-        let species = SnailSpecies::ALL.get(species as usize)?;
+        let species = SnailSpecies::SHELLED.get(species as usize)?;
         self.snail_drapes.texture(*species)
     }
 
@@ -247,7 +246,7 @@ fn rough_m(species: SnailSpecies) -> f32 {
         SnailSpecies::Nassarius => 0.0030,
         SnailSpecies::HermitCrab => 0.0010,
         SnailSpecies::Collonista => 0.0006,
-        SnailSpecies::Astraea => 0.0022,
+        SnailSpecies::Astraea | SnailSpecies::StarSnail => 0.0022,
         SnailSpecies::Turbo => 0.0026,
         // On legs of their own: see crabvis
         SnailSpecies::EmeraldCrab | SnailSpecies::BrittleStar | SnailSpecies::SerpentStar => 0.0,

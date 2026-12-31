@@ -1,4 +1,4 @@
-# Snails: Trochus, Astraea, Turbo, ceriths, Stomatella, dove snails, Nassarius, Collonista; hermit crabs
+# Snails: Trochus, Astraea, spiny star snail, Turbo, ceriths, Stomatella, dove snails, Nassarius, Collonista; hermit crabs
 
 Code: `reef-core/src/snail_life.rs` (life, one `SnailTraits` per species), `ecology.rs` (moving and grazing), `reef-procgen/src/` (shells and bodies).
 How to read the tables: [README](README.md#how-to-read-these-pages).
@@ -77,13 +77,28 @@ The shell (round, cream with red-brown streaks), the pale body and the white lid
 
 Their shells are drawn from photos of wild ones on [iNaturalist](https://www.inaturalist.org), by eye.
 
+## Spiny star snail
+
+*Lithopoma phoebium*, the long-spined "Astraea" of the shops, picked from the project owner's photo of one. It lives as *Astraea* does, with the figures of *Trochus* where size matters.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Shell when bought | 25 mm across with its spines | 13 to 25 mm ([LiveAquaria][lasp]) | hobby, this species |
+| Largest shell | 75 mm | 70 mm ([Bailey-Matthews museum][bmsm]), 76 mm ([Animalia][anph]) | this species |
+| Spines on a whorl | 12 | 12 to 17, triangular, worn down in some (same museum) | this species |
+| Food | films, turf and hair algae; hair algae as readily as *Trochus* | prefers hair algae, also takes cyanobacteria and diatoms ([LiveAquaria][lasp]) | hobby; amounts **assumed** |
+| Dry flesh, upkeep, ration, ground grazed | those of *Trochus* | - | **estimated**: without its spines it is about as wide |
+| Growth, life once grown | those of *Astraea* | - | assumed |
+
+It does not breed here. Not modelled: like *Astraea*, it can hardly right itself when it lies on its back. The shell is half as high as it is wide with its spines, measured in the owner's photo. The length and lift of the spines and the colours are drawn by eye from that and from photos of wild ones on [iNaturalist](https://www.inaturalist.org).
+
 ## How the shell sits on the animal
 
 All these snails coil to the right, as nearly all snails do: with the tip up and the opening towards you, the opening is on the right. Until the end of December 2026 the model drew them mirrored.
 
-In *Trochus*, *Astraea* and *Collonista* the lip slants strongly and lies over the head like the brim of a hat. Only the tentacles, the eyes on their stalks and the end of the snout show, and the foot is shorter than the shell is wide. In *Turbo* the tip points back and the mouth lies flat along the foot. The dove snail, *Nassarius* and the ceriths carry the shell lengthwise, its front end over the head.
+In *Trochus*, *Astraea*, the spiny star snail and *Collonista* the lip slants strongly and lies over the head like the brim of a hat. Only the tentacles, the eyes on their stalks and the end of the snout show, and the foot is shorter than the shell is wide. In *Turbo* the tip points back and the mouth lies flat along the foot. The dove snail, *Nassarius* and the ceriths carry the shell lengthwise, its front end over the head.
 
-This follows five pictures from the project owner: a *Trochus*, an *Astraea* (thin dark lines on pale skin, ringed tentacles, dark eyes at the end of pale stalks), a *Turbo*, a dove snail and a *Nassarius*; and photos of crawling *Calliostoma annulatum*, a related top snail, on [iNaturalist](https://www.inaturalist.org). Angles, heights and colours are set by eye. The *Astraea* in the picture has long spines around its edge; ours keeps the blunt knobs of *Lithopoma tectum*. The dove snail in the picture has a white foot; ours keeps the colours of the owner's own.
+This follows five pictures from the project owner: a *Trochus*, an *Astraea* (thin dark lines on pale skin, ringed tentacles, dark eyes at the end of pale stalks), a *Turbo*, a dove snail and a *Nassarius*; and photos of crawling *Calliostoma annulatum*, a related top snail, on [iNaturalist](https://www.inaturalist.org). Angles, heights and colours are set by eye. The *Astraea* in the picture has long spines around its edge: it is our spiny star snail. The dove snail in the picture has a white foot; ours keeps the colours of the owner's own.
 
 ## How they look from below, through the glass
 
@@ -151,6 +166,9 @@ Assumed: shell of 18 mm, 0.10 g of dry tissue, at most 30% of the tissue eaten a
 [turbo]: https://www.sciencedirect.com/science/article/abs/pii/S0044848698003159
 [shim]: http://reefkeeping.com/issues/2004-05/rs/index.php
 [aqco]: https://www.aquaticcommunity.com/SwSnails/Collonista.php
+[lasp]: https://www.liveaquaria.com/products/spiny-star-astraea
+[bmsm]: https://www.shellmuseum.org/post/2019/04/19/the-longspine-star-snail
+[anph]: https://www.animalia.bio/lithopoma-phoebium
 [wast]: https://en.wikipedia.org/wiki/Lithopoma_tectum
 [wtur]: https://en.wikipedia.org/wiki/Turbo_fluctuosus
 [ablives]: https://aquariumbreeder.com/how-long-do-aquarium-and-land-snails-live/

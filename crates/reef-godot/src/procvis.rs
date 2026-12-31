@@ -30,7 +30,9 @@ pub const SHELL_TEX_W: usize = 256;
 pub const SHELL_TEX_H: usize = 1536;
 pub const SHELL_VARIANTS: usize = 4;
 
-/// Model of the species with this index in `SnailSpecies::ALL`.
+const _: () = assert!(SNAILS.len() == reef_core::SnailSpecies::SHELLED.len());
+
+/// Model of the species with this index in `SnailSpecies::SHELLED`.
 pub fn snail_model(species: i32) -> &'static SnailModel {
     static MODELS: [OnceLock<SnailModel>; SNAILS.len()] = [const { OnceLock::new() }; SNAILS.len()];
     let k = species.clamp(0, SNAILS.len() as i32 - 1) as usize;
@@ -605,10 +607,10 @@ pub fn rock_options(baked: &reef_procgen::BakedAquascape) -> VisualRockOptions {
 
 /// Build the visual rock for a baked aquascape (run off the main thread: ~1 s).
 ///
-/// `bared`: where a goby has dug sand away from it.
+/// `bared`: where gobies have dug sand away from it.
 pub fn build_visual_rock(
     baked: &reef_procgen::BakedAquascape,
-    bared: Option<reef_procgen::visual_rock::Bared>,
+    bared: Vec<reef_procgen::visual_rock::Bared>,
 ) -> VisualRock {
     use reef_kernels::PatchMaterial;
     use reef_procgen::visual_rock::build_visual_rock_mesh;

@@ -47,6 +47,8 @@ const WAYS: usize = 16;
 const TO_FRONT: f32 = 1.0;
 const AT_FRONT: f32 = 0.6;
 const CHANCE: f32 = 0.5;
+/// Far from the burrows of others rather than near, for each tank length (or width, if that is more) in between.
+const FROM_OTHERS: f32 = 3.0;
 const SEED: u32 = 0x51ed_270b;
 /// Samples along the axis (m).
 const STEP_M: f32 = 0.004;
@@ -101,13 +103,14 @@ fn underside(baked: &BakedAquascape, x: f32, z: f32, from: f32, to: f32) -> Opti
 }
 
 impl Burrow {
-    /// The best place for an animal `length_m` long, below the edge of a rock that does not reach too deep. `None`
-    /// if there is none.
+    /// The best place for an animal `length_m` long, below the edge of a rock that does not reach too deep, and out of
+    /// the way of the burrows of `others`. `None` if there is none.
     pub(crate) fn find(
         baked: &BakedAquascape,
         sand: &SandSurface,
         length_m: f32,
         seed: u32,
+        others: &[&Burrow],
     ) -> Option<Self> {
         let deepest = sand.deepest_y();
         let high = (HIGH * length_m).max(HIGH_M);
@@ -135,17 +138,24 @@ impl Burrow {
                     continue;
                 }
                 let chamber = sand.cell_xz(i, k);
+                let away = others
+                    .iter()
+                    .map(|o| (chamber[0] - o.chamber[0]).hypot(chamber[1] - o.chamber[1]));
+                let away =
+                    away.reduce(f32::min).unwrap_or(0.0) / (sand.nx.max(sand.nz) as f32 * sand.dx);
                 for w in 0..WAYS {
                     let turn = std::f32::consts::TAU * w as f32 / WAYS as f32;
                     let out = [turn.sin(), turn.cos()];
                     let score = TO_FRONT * out[1]
                         + AT_FRONT * chamber[1] / (sand.nz as f32 * sand.dx)
-                        + CHANCE * dice.roll();
+                        + CHANCE * dice.roll()
+                        + FROM_OTHERS * away;
                     if best.as_ref().is_some_and(|b| b.0 >= score) {
                         continue;
                     }
                     let place = (chamber, out);
                     if let Some(b) = Self::here(sand, &under, place, deepest, high, half, length_m)
+                        .filter(|b| others.iter().all(|o| b.is_apart(o)))
                     {
                         best = Some((score, b));
                     }
@@ -268,6 +278,16 @@ impl Burrow {
         })
     }
 
+    /// Whether neither is dug where the other is, nor strews its sand there.
+    fn is_apart(&self, other: &Self) -> bool {
+        let digs = |b: &Self, c: u32| b.goals.binary_search_by_key(&c, |g| g.0).is_ok();
+        let clear = |a: &Self, b: &Self| {
+            let cells = a.goals.iter().map(|g| g.0).chain(a.heap.iter().copied());
+            cells.into_iter().all(|c| !digs(b, c))
+        };
+        clear(self, other) && clear(other, self)
+    }
+
     /// Begin: the sand under the rock may be taken out from now on.
     pub(crate) fn begin(&mut self, baked: &BakedAquascape, sand: &mut SandSurface) {
         for &(c, goal) in &self.goals {
@@ -358,9 +378,21 @@ mod tests {
     use crate::flow::FlowSolveOptions;
     use crate::light::LightSolveOptions;
     use crate::world::ReefWorld;
+    use reef_procgen::config::AquascapePreset;
 
     fn tank(gobies: usize, screen: Option<f32>) -> ReefWorld {
+        tank_with(TankConfig::default().aquascape.preset, gobies, 0, screen)
+    }
+
+    fn tank_with(
+        preset: AquascapePreset,
+        gobies: usize,
+        pink: usize,
+        screen: Option<f32>,
+    ) -> ReefWorld {
         let mut cfg = TankConfig::default();
+        cfg.aquascape.preset = preset;
+        cfg.cleanup_crew.fishes[FishSpecies::PinkGoby as usize] = pink;
         cfg.bed.mid_screen_depth_m = screen;
         cfg.cleanup_crew.fishes[FishSpecies::WatchmanGoby as usize] = gobies;
         let flow = FlowSolveOptions {
@@ -396,7 +428,11 @@ mod tests {
             dig(&mut w, 0);
             w.fishes.dig(&w.baked, &mut w.sand, 0.0, 1.0);
             let before = w.sand.total_volume_m3();
-            let b = w.fishes.burrow().expect("a place").clone();
+            let b = w
+                .fishes
+                .burrow(FishSpecies::WatchmanGoby)
+                .expect("a place")
+                .clone();
             assert!(
                 b.open_to(|x, z| w.sand.height_at(x, z)) > 0.0,
                 "open from the start"
@@ -407,7 +443,11 @@ mod tests {
                 (after / before - 1.0).abs() < 1e-4,
                 "{before} to {after} m3 of sand"
             );
-            let b = w.fishes.burrow().expect("still there").clone();
+            let b = w
+                .fishes
+                .burrow(FishSpecies::WatchmanGoby)
+                .expect("still there")
+                .clone();
             let left = w.sand.left_to_dig(&b.goals) / b.size_m3;
             println!(
                 "{screen:?}: size {} L, carried {} L, {left} left",
@@ -437,7 +477,11 @@ mod tests {
         const DT: f32 = 1.0 / 60.0;
         let mut w = tank(2, Some(0.045));
         dig(&mut w, 3);
-        let burrow = w.fishes.burrow().expect("a place").clone();
+        let burrow = w
+            .fishes
+            .burrow(FishSpecies::WatchmanGoby)
+            .expect("a place")
+            .clone();
         // It is seen at work: in the pit, and spitting sand beyond the ramp
         let (mut down, mut out, mut home) = (0, 0, 0);
         let mut check = |w: &mut ReefWorld, seconds: usize| {
@@ -499,5 +543,35 @@ mod tests {
             down > 60 && out > 60,
             "{down} steps down there, {out} beyond the ramp"
         );
+    }
+
+    /// The yellow and the pink-spotted goby in one tank, and what a save keeps of it.
+    #[test]
+    fn each_species_digs_its_own_burrow() {
+        // Two islands, each with a rock to dig under
+        let mut w = tank_with(AquascapePreset::TwinIslandCanyon, 1, 1, Some(0.045));
+        dig(&mut w, 8);
+        let of = [FishSpecies::WatchmanGoby, FishSpecies::PinkGoby];
+        let [yellow, pink] = of.map(|s| w.fishes.burrow(s).expect("a place").clone());
+        assert!(yellow.is_apart(&pink));
+        for (b, s) in [&yellow, &pink].into_iter().zip(of) {
+            let left = w.sand.left_to_dig(&b.goals) / b.size_m3;
+            println!("{s:?}: {:?}, {} L, {left} left", b.chamber, 1e3 * b.size_m3);
+            assert!(left < 0.05, "{left} of it left to dig");
+            let f = w.fishes.fishes.iter().find(|f| f.species == s).unwrap();
+            assert!(
+                b.along(f.home.hole)[0].abs() < 0.05,
+                "{s:?} lives elsewhere"
+            );
+        }
+        let bytes = crate::snapshot::checkpoint_to_bytes(&w).unwrap();
+        let back = crate::snapshot::checkpoint_from_bytes(&bytes).unwrap();
+        for (b, s) in [&yellow, &pink].into_iter().zip(of) {
+            assert_eq!(back.fishes.burrow(s).expect("saved").chamber, b.chamber);
+        }
+        // With the shared burrow of an older save, the second one goes to look for its own
+        w.fishes.set_only_burrow(Some(yellow.clone()));
+        assert!(w.fishes.burrow(FishSpecies::PinkGoby).is_none());
+        assert_eq!(w.fishes.burrows().next().unwrap().chamber, yellow.chamber);
     }
 }
