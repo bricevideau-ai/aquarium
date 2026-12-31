@@ -201,6 +201,10 @@ impl ReefController {
         let mut pebbles = pebbles;
         let mut diggers = std::mem::take(&mut self.crawlers.diggers);
         diggers.extend(self.snail_drapes.diggers.iter().cloned());
+        diggers.extend(self.school.diggers.iter().cloned());
+        for t in self.school.throws.drain(..) {
+            self.loose_sand.throw(&t, &bed, &mut pebbles);
+        }
         crate::loose_sand::rooms(&self.loose_sand.follow(diggers, &bed, &mut pebbles))
     }
 
@@ -208,6 +212,12 @@ impl ReefController {
     #[func]
     fn push_loose_sand(&mut self, delta: f32) {
         self.loose_sand.push(delta);
+    }
+
+    /// How many grains of sand fly through the water, thrown by a goby (for films).
+    #[func]
+    fn flying_sand(&self) -> i64 {
+        self.loose_sand.flying() as i64
     }
 
     /// Lay all grains back, for another tank.

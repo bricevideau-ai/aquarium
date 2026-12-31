@@ -357,7 +357,7 @@ impl CrawlerPuppet {
         let laid = crate::pebbles::tray(wide);
         let mm = crate::pebbles::drawn_grains(&laid);
         self.sand.clear();
-        self.sand.strewn(laid.lies, laid.on_top);
+        self.sand.strewn(laid.lies, laid.on_top, &Tray);
         mm
     }
 

@@ -392,6 +392,8 @@ enum Digs {
     Up,
     /// Off to where it spits the sand out.
     Off,
+    /// Turns to where the sand has room.
+    Turns,
     Spits,
 }
 
@@ -431,6 +433,8 @@ pub struct Motion {
     dig: Digs,
     dig_s: f32,
     loads: u32,
+    /// Mouthfuls of sand it has spat out so far.
+    spits: u32,
     /// Where its last stroke brought it.
     came_to: V3,
     dice: Dice,
@@ -722,11 +726,15 @@ mod dig {
     /// How long it takes to fill its mouth, and to spit the sand out (s), and how far its snout goes down (y).
     pub const BITE_S: f32 = 0.9;
     pub const SPIT_S: f32 = 0.6;
+    /// First it turns to where the sand has room: so far it flies, with so much around it (m), and so long at most (s).
+    pub const FLIES_M: f32 = 0.035;
+    pub const ROOM_M: f32 = 0.008;
+    pub const TURN_S: f32 = 1.5;
     pub const NODS: f32 = 0.35;
     /// It spits the sand out this far beyond the ramp and to the side, this high over the ground.
     pub const OFF: (f32, f32) = (0.2, 0.7);
     pub const ASIDE: f32 = 0.8;
-    pub const OVER: f32 = 0.12;
+    pub const OVER: f32 = 0.30;
     /// How it goes along the bottom: slope felt over this distance, turning (rad/s), facing ahead (cosine) at full
     /// speed, and how soon it stops (1/s).
     pub const FEELS: f32 = 0.3;
@@ -834,6 +842,16 @@ impl Motion {
     /// The shrimp it is with or on its way to.
     pub(crate) fn host(&self) -> Option<u32> {
         self.host
+    }
+
+    /// How many mouthfuls of sand it has spat out since it was first seen.
+    pub fn spits(&self) -> u32 {
+        self.spits
+    }
+
+    /// Whether it bites into the sand to dig.
+    pub fn bites(&self) -> bool {
+        self.act == Act::Dig && self.dig == Digs::Bites
     }
 
     pub fn in_hole(&self) -> bool {
@@ -1455,6 +1473,33 @@ impl Motion {
         true
     }
 
+    /// The way it spits the sand: ahead, or as near to that as it can without hitting a pane or rock.
+    fn free_side(me: &Swimmer, sea: &Sea) -> V3 {
+        /// Looked at in steps of so much to both sides (rad).
+        const STEP: f32 = std::f32::consts::PI / 6.0;
+        let level = normalize([me.nose[0], 0.0, me.nose[2]]);
+        let ways = (0..12).map(|k: i32| STEP * ((k + 1) / 2) as f32 * [1.0, -1.0][k as usize % 2]);
+        let ways = ways.map(|a| {
+            let (s, c) = a.sin_cos();
+            [
+                c * level[0] + s * level[2],
+                0.0,
+                c * level[2] - s * level[0],
+            ]
+        });
+        let room = |way: &V3| {
+            let far = dig::SNOUT * me.length_m + dig::FLIES_M;
+            let at = |k: f32| {
+                sea.chart
+                    .solid_at(sea.baked, add_scaled(*me.pos, *way, k * far))
+            };
+            at(0.5).min(at(1.0))
+        };
+        let free = ways.clone().find(|w| room(w) > dig::ROOM_M);
+        let most = || ways.max_by(|a, b| room(a).total_cmp(&room(b)));
+        free.or_else(most).unwrap_or(level)
+    }
+
     /// Mouthful after mouthful out of its burrow.
     fn dig(&mut self, me: &mut Swimmer, sea: &Sea, dt: f32) {
         let l = me.length_m;
@@ -1518,13 +1563,27 @@ impl Motion {
             Digs::Off => {
                 let to = self.place;
                 if self.go_to(me, sea, to, dt) {
+                    self.dig = Digs::Turns;
+                    self.dig_s = dig::TURN_S;
+                    self.into = Self::free_side(me, sea);
+                }
+            }
+            Digs::Turns => {
+                turn(me.nose, self.into, dig::TURN * dt);
+                if self.dig_s <= 0.0 || dot(*me.nose, self.into) > dig::FACES {
                     self.dig = Digs::Spits;
                     self.dig_s = dig::SPIT_S;
+                    self.spits += 1;
                     self.gape = 1.0;
                 }
             }
             Digs::Spits => {
-                self.gape = self.gape.max(pose::AJAR);
+                let open = if self.dig_s > 0.5 * dig::SPIT_S {
+                    1.0
+                } else {
+                    pose::AJAR
+                };
+                self.gape = self.gape.max(open);
                 if self.dig_s <= 0.0 {
                     self.dig = Digs::There;
                     self.loads = self.loads.saturating_sub(1);

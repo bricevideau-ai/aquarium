@@ -4,10 +4,14 @@ use std::collections::HashMap;
 
 use godot::classes::ArrayMesh;
 use godot::prelude::*;
+use reef_core::fish::Fish;
 use reef_core::ReefWorld;
 use reef_procgen::fish;
 use reef_procgen::fish_rig::{Drive, Pose, Rig, Shape};
+use reef_procgen::loose_sand::{shape as grain, Block, Work};
+use reef_procgen::proc_mesh::{add, cross, normalize, scale3};
 
+use crate::loose_sand::{Digger, Throw};
 use crate::paint::{own_number, LONGEST_FRAME_S};
 
 /// A fish of the shape with this number: surface 0 is the body with its eyes, surface 1 the fins.
@@ -21,6 +25,8 @@ pub fn mesh(shape: i64) -> Gd<ArrayMesh> {
     crate::procvis::add_proc_surface(&mut mesh, &fins);
     mesh
 }
+
+type V3 = [f32; 3];
 
 fn shape_of(number: i64) -> Shape {
     Shape::ALL[(number.max(0) as usize).min(Shape::ALL.len() - 1)]
@@ -38,9 +44,70 @@ fn uniforms(p: &Pose) -> VarDictionary {
     d
 }
 
+/// The snout of a goby that bites into the sand, as the grains feel it. The rest of it glides over them.
+fn in_sand(f: &Fish) -> Digger {
+    /// Half the size of its snout: across, up and along, and how far ahead of the middle that is (body lengths).
+    const HALF: V3 = [0.06, 0.06, 0.09];
+    const AHEAD: f32 = 0.40;
+    /// Sets its numbers apart from those of the other diggers.
+    const FISHES: u64 = 2 << 32;
+    let right = normalize(cross([0.0, 1.0, 0.0], f.nose));
+    let at = add(f.pos, scale3(f.nose, AHEAD * f.length_m));
+    let snout = Block {
+        at,
+        axes: [right, cross(f.nose, right), f.nose],
+        half: scale3(HALF, f.length_m),
+    };
+    Digger {
+        key: FISHES | f.id as u64,
+        at,
+        radius: snout.half[2],
+        deepest: 0.0,
+        blocks: vec![snout],
+        work: Work::Rests,
+    }
+}
+
+/// The mouthful of sand that `f` spits out. Speeds and spread are by eye.
+fn mouthful(w: &ReefWorld, f: &Fish) -> Throw {
+    /// The mouth is this far ahead of the middle (body lengths).
+    const MOUTH: f32 = 0.52;
+    /// It leaves the mouth so fast, and rises so fast (m/s). The water slows it down within a few centimetres.
+    const FAST: f32 = 1.2;
+    const RISES: f32 = 0.35;
+    const SPREAD: f32 = 0.35;
+    const SPREAD_L: f32 = 0.03;
+    /// Half the height of the smallest and largest grain, against the usual width of a grain; smaller ones than the last
+    /// are not drawn one by one (m).
+    const SIZES: [f32; 2] = [0.15, 0.36];
+    const LEAST_M: f32 = 0.0006;
+    /// So many grains at most.
+    const MOST: f32 = 40.0;
+    let bed = &w.config.bed;
+    let size_m = SIZES.map(|s| (s * bed.grain_diameter_mm * 1e-3).max(LEAST_M));
+    let [a, b, c] = grain(0.5 * (size_m[0] + size_m[1]), [0.5; 2]);
+    let each = 4.0 / 3.0 * std::f32::consts::PI * a * b * c;
+    let solid = reef_core::burrow::mouthful_m3(f.length_m) * (1.0 - bed.porosity);
+    let speed = add(scale3(f.nose, FAST), [0.0, RISES, 0.0]);
+    Throw {
+        from: add(f.pos, scale3(f.nose, MOUTH * f.length_m)),
+        speed,
+        spread_m: SPREAD_L * f.length_m,
+        spread: SPREAD,
+        grains: (solid / each).clamp(1.0, MOST).round() as usize,
+        size_m,
+        seed: f.id.wrapping_mul(0x9e37_79b9) ^ f.motion.spits(),
+    }
+}
+
 #[derive(Default)]
 pub struct School {
     rigs: HashMap<u32, Rig>,
+    /// How many mouthfuls of sand each has spat out.
+    spits: HashMap<u32, u32>,
+    /// Those with their snout in the sand, and sand spat out since the grains were last moved.
+    pub diggers: Vec<Digger>,
+    pub throws: Vec<Throw>,
 }
 
 impl School {
@@ -65,7 +132,18 @@ impl School {
         let night = 1.0 - (light / DUSK).clamp(0.0, 1.0);
         self.rigs
             .retain(|id, _| w.fishes.fishes.iter().any(|f| f.id == *id));
+        self.spits
+            .retain(|id, _| w.fishes.fishes.iter().any(|f| f.id == *id));
+        self.diggers.clear();
         for f in &w.fishes.fishes {
+            if f.motion.bites() {
+                self.diggers.push(in_sand(f));
+            }
+            let spits = f.motion.spits();
+            let before = self.spits.insert(f.id, spits);
+            if before.is_some_and(|b| b < spits) {
+                self.throws.push(mouthful(w, f));
+            }
             let rig = self.rigs.entry(f.id).or_insert_with(|| Rig::new(f.id));
             let drive = f.drive();
             let mut d = uniforms(&rig.advance(&drive, dt.clamp(0.0, LONGEST_FRAME_S)));
