@@ -115,6 +115,9 @@ pub const LAYER_M: f32 = 0.0041;
 /// The middle of the first layer lies this deep: just under the grains on top.
 pub const FIRST_M: f32 = 0.0031;
 
+/// So many layers are drawn in the whole tank: one sees no deeper between the grains on top.
+pub const SEEN_LAYERS: i32 = 2;
+
 /// How many layers reach `deep`.
 pub fn layers(deep: f32) -> i32 {
     ((deep - FIRST_M) / LAYER_M).ceil().max(0.0) as i32 + 1

@@ -13,7 +13,7 @@ use reef_kernels::{idx_2d, idx_sand, PatchMaterial};
 
 use crate::bedvis::sulfide_stain;
 use crate::flowvis::next_rand;
-use crate::loose_sand::{Lying, SPARE};
+use crate::loose_sand::{seen_layers, Lying, TankBed, SPARE};
 use crate::paint::SPREAD;
 use crate::surfacevis::COVERING_G_M2;
 use crate::{procvis, ReefController};
@@ -112,12 +112,13 @@ fn no_grains(cuts: usize) -> Gd<MultiMesh> {
 }
 
 /// `grains` as a picture, with some to spare.
-pub(crate) fn drawn_grains(grains: &[Lying], colors: &[Color]) -> Gd<MultiMesh> {
+pub(crate) fn drawn_grains(grains: &[Option<Lying>], colors: &[Color]) -> Gd<MultiMesh> {
     let mut mm = no_grains(2);
     let hidden = Transform3D::new(Basis::from_scale(Vector3::ZERO), Vector3::ZERO);
     mm.set_instance_count((grains.len() + SPARE) as i32);
     for i in 0..grains.len() + SPARE {
-        let at = grains.get(i).map_or(hidden, |g| g.drawn());
+        let at = grains.get(i).copied().flatten();
+        let at = at.map_or(hidden, |g| g.drawn());
         mm.set_instance_transform(i as i32, at);
         mm.set_instance_color(i as i32, colors.get(i).copied().unwrap_or(Color::WHITE));
         mm.set_instance_custom_data(i as i32, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
@@ -239,6 +240,11 @@ impl ReefController {
             }
         }
 
+        let on_top = tops.len();
+        let size = [tank.length_x, tank.depth_z];
+        let (under, tints) = seen_layers(&TankBed(world), [0.0; 2], size);
+        tops.extend(under);
+        colors.extend(tints);
         let hidden = Transform3D::new(Basis::from_scale(Vector3::ZERO), Vector3::ZERO);
         let drawn = |l: &Option<Lying>| l.map_or(hidden, |l| l.drawn());
         let mut transforms: Vec<Transform3D> = tops.iter().map(drawn).collect();
@@ -258,8 +264,8 @@ impl ReefController {
             mm.set_instance_color(i as i32, colors[i]);
             mm.set_instance_custom_data(i as i32, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
         }
+        self.loose_sand.strewn(tops, on_top);
         self.update_sand_pebble_ecology(mm.clone());
-        self.loose_sand.strewn(tops);
         mm
     }
 
@@ -313,6 +319,11 @@ impl ReefController {
         const BELOW_ZERO_M: f32 = 0.001;
         let count = pebble_mm.get_instance_count();
         for i in 0..count {
+            if self.loose_sand.from_below(i as usize) {
+                // No films, and no glass to be shaded by
+                pebble_mm.set_instance_custom_data(i, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
+                continue;
+            }
             let xform = pebble_mm.get_instance_transform(i);
             let p = xform.origin;
             let ix = ((p.x / dx).floor() as isize).clamp(0, nx as isize - 1) as usize;

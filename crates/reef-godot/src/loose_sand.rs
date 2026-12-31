@@ -16,19 +16,17 @@ use godot::prelude::*;
 use std::f32::consts::TAU;
 
 use crate::flowvis::next_rand;
+use reef_kernels::granular::{settling_m_s, sinks_off_m_s2};
 use reef_procgen::loose_sand::{self as grains, Block, Work};
 
 type V3 = [f32; 3];
 
 /// Units of the engine in a metre: a grain is 1 to 4 units wide.
 const UNITS: f32 = 400.0;
-/// Pull on a grain (units/s^2), 1% of the true one: grains sink through water slowly, and the engine likes 0 to 10 or so.
-const PULL: f32 = 40.0;
 /// Rubbing between grains, and between grains and the smooth skin of an animal. Assumed.
 const ROUGH: f32 = 0.5;
 const SMOOTH: f32 = 0.2;
-/// Water slows a grain and its turning by this (1/s). Assumed.
-const DRAG: f32 = 2.0;
+/// Water slows the turning of a grain by this (1/s). Assumed.
 const TURN_DRAG: f32 = 4.0;
 /// Grains move this far from an animal (m); around them so wide a ring holds still, and grains are let go this much
 /// further out.
@@ -45,8 +43,6 @@ const BELOW_M: f32 = 0.006;
 /// Drawn grains under the sand that are kept for this, at most.
 pub const SPARE: usize = 3000;
 
-/// Thrown grains of coral sand sink at this speed (m/s): `TERMINAL_M_S` in `reef_procgen::grain_pack`.
-const SINKS_M_S: f32 = 0.15;
 /// The sand stays ready for thrown grains for so long (s).
 const LANDS_S: f32 = 6.0;
 
@@ -119,6 +115,8 @@ struct Solid {
     flies: bool,
     /// It has been seen moving since it was let go.
     awoke: bool,
+    /// It was thrown and has come down.
+    fell: bool,
     /// Its number in the drawn grains; rock has none.
     slot: Option<usize>,
 }
@@ -137,6 +135,8 @@ pub struct LooseSand {
     bodies: HashMap<u64, Body>,
     /// Drawn grains of the surface as they were strewn, `None` where fines hide them.
     tops: Vec<Option<Lying>>,
+    /// So many of them are not of the layers under the surface.
+    on_top: usize,
     /// Grains that no longer lie where they were strewn, or came up from below.
     moved: HashMap<usize, Lying>,
     /// Drawn numbers of grains under the sand that are not in use.
@@ -148,6 +148,24 @@ pub struct LooseSand {
     at_work: Vec<(Vec<Block>, Work)>,
     /// The drawn grains changed since the last frame.
     redraw: bool,
+}
+
+/// Grains in the bed have these shares of their weight in water and of its drag: with all of it the engine lets them slip
+/// through each other, at 60 steps a second, and the feet of a star no longer lift them. Tried out: of the shares tried,
+/// these cover a star best. Grains that fly have all of both.
+const LIGHTER: f32 = 0.02;
+const CALMER: f32 = 0.12;
+
+/// Pull on a grain in the bed (units/s^2).
+fn pull() -> f32 {
+    LIGHTER * sinks_off_m_s2() * UNITS
+}
+
+/// How much water slows a grain of half the size `half` (1/s): so much that it sinks as fast as it should. True drag grows
+/// with the square of the speed; the engine knows only this kind.
+fn drag(half: V3) -> f32 {
+    let wide = 2.0 * (half[0] * half[1] * half[2]).cbrt();
+    sinks_off_m_s2() / settling_m_s(wide)
 }
 
 fn units(v: V3) -> Vector3 {
@@ -169,6 +187,34 @@ fn placed(b: &Block) -> Transform3D {
 
 fn level(a: V3, b: V3) -> f32 {
     (a[0] - b[0]).hypot(a[2] - b[2])
+}
+
+fn filling(f: &grains::Filler, mid: V3) -> Lying {
+    let turn = Basis::from_axis_angle(Vector3::UP, f.yaw);
+    Lying {
+        at: Transform3D::new(turn, Vector3::from_array(mid)),
+        half: f.half,
+    }
+}
+
+/// The layers under the grains on top that are drawn in the whole tank between two corners
+/// (x, z), with their colours. `None` in rock.
+pub fn seen_layers(
+    bed: &dyn Bed,
+    from: [f32; 2],
+    to: [f32; 2],
+) -> (Vec<Option<Lying>>, Vec<Color>) {
+    let cell = |l: f32| (l / grains::CELL_M).floor() as i32;
+    let ([ax, az], [bx, bz]) = (from.map(cell), to.map(cell));
+    let layers = (0..grains::SEEN_LAYERS)
+        .flat_map(|k| (ax - 1..=bx).flat_map(move |i| (az - 1..=bz).map(move |j| [i, k, j])));
+    let grain = |at| {
+        let f = grains::filler(at);
+        let mid = [f.x, bed.height(f.x, f.z) - f.depth, f.z];
+        let lies = bed.open(mid).then(|| filling(&f, mid));
+        (lies, crate::pebbles::buried_grain_color(f.looks))
+    };
+    layers.map(grain).unzip()
 }
 
 impl LooseSand {
@@ -199,13 +245,19 @@ impl LooseSand {
         }
     }
 
-    /// The grains of the surface were strewn again. They are numbered as before: the grains that moved stay so.
-    pub fn strewn(&mut self, tops: Vec<Option<Lying>>) {
+    /// Whether the drawn grain with this number belongs under the sand.
+    pub fn from_below(&self, slot: usize) -> bool {
+        (self.on_top..self.tops.len() + SPARE).contains(&slot)
+    }
+
+    /// The grains of the surface were strewn again, the first `on_top` of `tops`, and those of the layers under it. They are numbered as before: the grains that moved stay so.
+    pub fn strewn(&mut self, tops: Vec<Option<Lying>>, on_top: usize) {
         if tops.len() != self.tops.len() {
             self.clear();
             self.spare = (tops.len()..tops.len() + SPARE).rev().collect();
         }
         self.tops = tops;
+        self.on_top = on_top;
         self.redraw = true;
     }
 
@@ -230,7 +282,7 @@ impl LooseSand {
         if self.tops.is_empty() || (all.is_empty() && self.solids.is_empty() && !self.redraw) {
             return Vec::new();
         }
-        let mut changed = self.read();
+        let mut changed = self.read(bed);
         let mut look = false;
         self.bodies.retain(|key, b| {
             let stays = all.iter().any(|d| d.key == *key);
@@ -288,8 +340,7 @@ impl LooseSand {
             s.flies = true;
             s.loose = true;
             free_to_move(&mut ps, s.body, true);
-            let sinks = (SINKS_M_S * UNITS * DRAG / PULL).to_variant();
-            ps.body_set_param(s.body, BodyParameter::GRAVITY_SCALE, &sinks);
+            weigh(&mut ps, s.body, half, true);
             let pace: V3 =
                 std::array::from_fn(|k| t.speed[k] * (1.0 + (2.0 * r() - 1.0) * t.spread));
             ps.body_set_state(
@@ -322,7 +373,7 @@ impl LooseSand {
                 let a = grains::carried(s.lies.middle(), blocks, *work);
                 if a != [0.0; 3] {
                     let [x, y, z] = s.lies.half.map(|h| h * UNITS);
-                    let force = Vector3::new(a[0], a[1], a[2]) * (PULL * x * y * z);
+                    let force = Vector3::new(a[0], a[1], a[2]) * (pull() * x * y * z);
                     ps.body_apply_central_force(s.body, force);
                 }
             }
@@ -330,8 +381,10 @@ impl LooseSand {
     }
 
     /// Where the engine has moved the loose grains.
-    fn read(&mut self) -> HashSet<usize> {
-        let ps = PhysicsServer3D::singleton();
+    fn read(&mut self, bed: &dyn Bed) -> HashSet<usize> {
+        /// A thrown grain this near to the sand touches it (m).
+        const NEAR_M: f32 = 0.004;
+        let mut ps = PhysicsServer3D::singleton();
         let mut changed = HashSet::new();
         for (slot, s) in self.solids.iter_mut().filter(|(_, s)| s.loose) {
             let asleep = ps.body_get_state(s.body, BodyState::SLEEPING);
@@ -347,6 +400,11 @@ impl LooseSand {
             };
             s.lies.at = Transform3D::new(now.basis, now.origin / UNITS);
             changed.insert(*slot);
+            let [x, y, z] = s.lies.middle();
+            if s.flies && !s.fell && y < bed.height(x, z) + NEAR_M {
+                s.fell = true;
+                weigh(&mut ps, s.body, s.lies.half, false);
+            }
         }
         changed
     }
@@ -356,7 +414,7 @@ impl LooseSand {
             let mut ps = PhysicsServer3D::singleton();
             let space = ps.space_create();
             ps.space_set_active(space, true);
-            ps.area_set_param(space, AreaParameter::GRAVITY, &PULL.to_variant());
+            ps.area_set_param(space, AreaParameter::GRAVITY, &pull().to_variant());
             let down = Vector3::DOWN.to_variant();
             ps.area_set_param(space, AreaParameter::GRAVITY_VECTOR, &down);
             space
@@ -436,9 +494,9 @@ impl LooseSand {
             free(&mut ps, s.body, s.shape);
             changed.insert(slot);
             let [x, y, z] = s.lies.middle();
-            // The even ground of the sand covers what lies deeper than this share of its height
-            const SEEN: f32 = 0.6;
-            let seen = y + SEEN * s.lies.half[1] > bed.height(x, z);
+            // Deeper than the layers that are always drawn nobody sees it
+            const SEEN_M: f32 = grains::FIRST_M + grains::LAYER_M;
+            let seen = y > bed.height(x, z) - SEEN_M;
             if slot < self.tops.len() || seen {
                 self.moved.insert(slot, s.lies);
             } else {
@@ -494,18 +552,15 @@ impl LooseSand {
                             continue;
                         }
                         let mid = [f.x, bed.height(f.x, f.z) - f.depth, f.z];
-                        let turn = Basis::from_axis_angle(Vector3::UP, f.yaw);
-                        let lies = Lying {
-                            at: Transform3D::new(turn, Vector3::from_array(mid)),
-                            half: f.half,
-                        };
+                        let lies = filling(&f, mid);
                         if !bed.open(mid) {
                             self.laid.insert(at);
                             self.rock
                                 .insert(at, solid(&mut ps, space, lies, true, None));
                             continue;
                         }
-                        if k < 0 {
+                        if k < grains::SEEN_LAYERS {
+                            // One of `tops`
                             continue;
                         }
                         self.laid.insert(at);
@@ -558,7 +613,7 @@ impl LooseSand {
             .or_else(|| self.moved.get(&slot).copied())
             .or_else(strewn);
         mm.set_instance_transform(slot as i32, lies.map_or(hidden(), |l| l.drawn()));
-        if slot >= self.tops.len() {
+        if self.from_below(slot) {
             // No films on grains from below
             mm.set_instance_custom_data(slot as i32, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
         }
@@ -576,7 +631,7 @@ impl Bed for TankBed<'_> {
     fn open(&self, p: V3) -> bool {
         let t = &self.0.baked.field.tank;
         let glass = p[0].min(t.length_x - p[0]).min(p[2]).min(t.depth_z - p[2]);
-        glass > 0.0 && self.0.baked.field.eval_rock_sdf(p) > 0.0
+        glass > 0.5 * grains::CELL_M && self.0.baked.field.eval_rock_sdf(p) > 0.0
     }
 }
 
@@ -593,6 +648,15 @@ fn reach_down(d: &Digger) -> f32 {
 fn free(ps: &mut Gd<PhysicsServer3D>, body: Rid, shape: Rid) {
     ps.free_rid(body);
     ps.free_rid(shape);
+}
+
+/// Give a grain all its weight in water and all the drag, or the shares it has in the bed.
+fn weigh(ps: &mut Gd<PhysicsServer3D>, body: Rid, half: V3, flies: bool) {
+    let (weight, slows) = if flies { (1.0, 1.0) } else { (LIGHTER, CALMER) };
+    let scale = weight / LIGHTER;
+    ps.body_set_param(body, BodyParameter::GRAVITY_SCALE, &scale.to_variant());
+    let slows = slows * drag(half);
+    ps.body_set_param(body, BodyParameter::LINEAR_DAMP, &slows.to_variant());
 }
 
 /// Let a grain move, or hold it.
@@ -650,7 +714,7 @@ fn solid(
     for (what, value) in [
         (BodyParameter::MASS, mass),
         (BodyParameter::FRICTION, ROUGH),
-        (BodyParameter::LINEAR_DAMP, DRAG),
+        (BodyParameter::LINEAR_DAMP, CALMER * drag(lies.half)),
         (BodyParameter::ANGULAR_DAMP, TURN_DRAG),
     ] {
         ps.body_set_param(body, what, &value.to_variant());
@@ -663,6 +727,7 @@ fn solid(
         fixed,
         flies: false,
         awoke: false,
+        fell: false,
         slot,
     }
 }
@@ -673,13 +738,17 @@ impl Throw {
         const STEP_S: f32 = 0.01;
         const LONGEST_S: f32 = 5.0;
         let (mut p, mut v) = (self.from, self.speed);
+        let slows = drag(grains::shape(
+            0.5 * (self.size_m[0] + self.size_m[1]),
+            [0.5; 2],
+        ));
         for _ in 0..(LONGEST_S / STEP_S) as usize {
             if p[1] < bed.height(p[0], p[2]) || !bed.open(p) {
                 break;
             }
             for k in 0..3 {
-                let pull = if k == 1 { -SINKS_M_S * DRAG } else { 0.0 };
-                v[k] += (pull - DRAG * v[k]) * STEP_S;
+                let pull = if k == 1 { -sinks_off_m_s2() } else { 0.0 };
+                v[k] += (pull - slows * v[k]) * STEP_S;
                 p[k] += v[k] * STEP_S;
             }
         }

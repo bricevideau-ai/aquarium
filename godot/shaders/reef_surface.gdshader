@@ -223,7 +223,7 @@ void vertex() {
 	}
 
 	// The surface of the sand
-	if (abs(UV.x * MATERIALS - 1.0) < 0.5) {
+	if (!overlay_mode && !fine_sand && abs(UV.x * MATERIALS - 1.0) < 0.5) {
 		VERTEX.y -= sand_gives_way(wp);
 		wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	}

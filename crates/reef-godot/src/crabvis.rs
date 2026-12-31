@@ -349,10 +349,15 @@ impl CrawlerPuppet {
     /// Lay grains of sand on a tray of half this width (m) around the origin, and let the sand star dig in them.
     #[func]
     fn strew(&mut self, wide: f32) -> Gd<MultiMesh> {
-        let (tops, colors) = crate::pebbles::tray(wide);
+        let (tops, mut colors) = crate::pebbles::tray(wide);
+        let on_top = tops.len();
+        let mut tops: Vec<_> = tops.into_iter().map(Some).collect();
+        let (under, tints) = crate::loose_sand::seen_layers(&Tray, [-wide; 2], [wide; 2]);
+        tops.extend(under);
+        colors.extend(tints);
         let mm = crate::pebbles::drawn_grains(&tops, &colors);
         self.sand.clear();
-        self.sand.strewn(tops.into_iter().map(Some).collect());
+        self.sand.strewn(tops, on_top);
         mm
     }
 
