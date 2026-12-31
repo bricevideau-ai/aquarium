@@ -31,10 +31,6 @@ pub const SP_PO4: usize = 8;
 pub const SP_DOC: usize = 9;
 pub const SP_H2S: usize = 10;
 
-pub const SPECIES_NAMES: [&str; N_SPECIES] = [
-    "O2", "DIC", "TA", "Ca", "Mg", "TAN", "NO2", "NO3", "PO4", "DOC", "H2S",
-];
-
 /// Four microbial functional guilds per pore cell, as a share (`0..1`) of what a mature bed holds.
 /// The last one holds all that live without oxygen, on nitrate or, more slowly, on sulfate.
 pub const N_GUILDS: usize = 4;

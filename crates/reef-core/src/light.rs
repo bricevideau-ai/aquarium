@@ -78,6 +78,18 @@ pub struct LightSolveOptions {
     pub seed: u32,
 }
 
+impl LightSolveOptions {
+    /// The usual light with so many rays per patch and cell; few of them for tests.
+    pub fn samples(direct: u32, bounce: u32, volume: u32) -> Self {
+        Self {
+            direct_samples: direct,
+            bounce_samples: bounce,
+            volume_samples: volume,
+            ..Default::default()
+        }
+    }
+}
+
 impl Default for LightSolveOptions {
     fn default() -> Self {
         Self {
@@ -516,11 +528,7 @@ pub fn solve_spectral_light(
         .into_par_iter()
         .map(|i| {
             let mut rng = hash_u32((i as u32).wrapping_mul(PATCH_SALT) ^ opts.seed);
-            let n = [
-                baked.patches.norm_x[i],
-                baked.patches.norm_y[i],
-                baked.patches.norm_z[i],
-            ];
+            let n = baked.patches.normal(i);
             let p = [
                 baked.patches.pos_x[i] + n[0] * OFF_PATCH_M,
                 baked.patches.pos_y[i] + n[1] * OFF_PATCH_M,

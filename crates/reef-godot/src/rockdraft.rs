@@ -554,20 +554,10 @@ impl ReefController {
 
 /// How finely the viewer solves the flow.
 pub fn flow_quality() -> FlowSolveOptions {
-    FlowSolveOptions {
-        coarse_steps: 9000,
-        warmup_steps: 380,
-        average_steps: 200,
-        ..Default::default()
-    }
+    FlowSolveOptions::steps(9000, 380, 200)
 }
 
 /// How finely the viewer solves the light.
 pub fn light_quality() -> LightSolveOptions {
-    LightSolveOptions {
-        direct_samples: 16,
-        bounce_samples: 20,
-        volume_samples: 6,
-        ..Default::default()
-    }
+    LightSolveOptions::samples(16, 20, 6)
 }

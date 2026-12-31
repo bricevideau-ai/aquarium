@@ -169,7 +169,7 @@ impl ReefWorld {
                 PatchMaterial::LiveRock | PatchMaterial::SandTop
             )
         };
-        let away = |i: usize| dist([q.pos_x[i], q.pos_y[i], q.pos_z[i]], p);
+        let away = |i: usize| dist(q.pos(i), p);
         (0..q.len())
             .filter(on_ground)
             .min_by(|&a, &b| away(a).total_cmp(&away(b)))
@@ -213,8 +213,8 @@ impl ReefWorld {
     /// `None` if `kind` is no coral.
     pub fn spot_for(&self, kind: Kind, i: usize, moving: Option<CoralId>) -> Option<Spot> {
         let p = &self.baked.patches;
-        let at = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
-        let normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+        let at = p.pos(i);
+        let normal = p.normal(i);
         let above: V3 =
             std::array::from_fn(|k| at[k] + LIGHT_OFF_M * normal[k] + [0.0, LIGHT_UP_M, 0.0][k]);
         let cell = {
@@ -283,13 +283,13 @@ impl ReefWorld {
     fn refusal(&self, kind: Kind, i: usize) -> Option<Refusal> {
         let (p, field) = (&self.baked.patches, &self.baked.field);
         let tank = &field.tank;
-        let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+        let q = p.pos(i);
         let needs = match kind {
             Kind::Stony(_) => STONY_NEEDS,
             Kind::Mat(s) if matches!(s.traits().form, Form::Leather(_)) => LEATHER_NEEDS,
             _ => MAT_NEEDS,
         };
-        let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+        let n = p.normal(i);
         let over: V3 =
             std::array::from_fn(|k| q[k] + OFF_ROCK_M * n[k] + [0.0, needs.tall_m, 0.0][k]);
         let side = q[0].min(tank.length_x - q[0]);

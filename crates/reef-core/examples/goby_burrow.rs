@@ -26,18 +26,8 @@ fn main() {
     cfg.cleanup_crew.shrimps[ShrimpSpecies::Bellulus as usize] = arg(7).unwrap_or(0) as usize;
     let mut w = ReefWorld::build(
         cfg,
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
+        FlowSolveOptions::steps(300, 80, 30),
+        LightSolveOptions::samples(8, 8, 4),
     );
     println!("screen at {:?} m", w.config.bed.screen_y());
     for day in 0..=arg(2).unwrap_or(10) {

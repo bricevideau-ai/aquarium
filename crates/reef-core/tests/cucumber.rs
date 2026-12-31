@@ -1,37 +1,14 @@
 //! Black sea cucumbers: sand and atoms kept, clean tracks, slow growth, shrinking when hungry.
 
+mod common;
+
+use common::{fast_world, sand_patches};
 use reef_core::cucumber::SandFlat;
 use reef_core::matter::Cnp;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+use reef_core::ReefWorld;
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_DIC, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::ALGAE_DIATOM;
-use reef_kernels::PatchMaterial;
-
-fn fast_world() -> ReefWorld {
-    ReefWorld::build(
-        TankConfig::default(),
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
-}
-
-fn sand_patches(w: &ReefWorld) -> Vec<usize> {
-    let m = &w.baked.patches.material;
-    (0..m.len())
-        .filter(|&i| PatchMaterial::from_u8(m[i]) == PatchMaterial::SandTop)
-        .collect()
-}
 
 /// Step only the cucumbers, with `detritus` (g/m^2) raining on the sand every hour; returns what
 /// they gave to the water, per species (mol).

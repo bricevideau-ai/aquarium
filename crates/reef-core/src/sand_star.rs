@@ -15,7 +15,7 @@ use reef_kernels::chem::{SP_CA, SP_DIC, SP_MG, SP_TA};
 use reef_kernels::rates::q10_from;
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::units::{molar_mass, DAYS_PER_YEAR, HOURS_PER_DAY, SECONDS_PER_DAY};
-use reef_kernels::{idx_2d, idx_sand};
+use reef_kernels::{cell_2d, idx_2d, idx_sand};
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
@@ -341,8 +341,7 @@ impl Scene<'_> {
 }
 
 fn column_at((nx, nz, dx): (usize, usize, f32), q: [f32; 2]) -> usize {
-    let ix = ((q[0] / dx) as usize).min(nx - 1);
-    let iz = ((q[1] / dx) as usize).min(nz - 1);
+    let (ix, iz) = cell_2d(q[0], q[1], dx, nx, nz);
     idx_2d(ix, iz, nx)
 }
 

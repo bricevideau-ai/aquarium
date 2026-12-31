@@ -1,38 +1,15 @@
 //! Sand-sifting stars: atoms kept, buried and out with the tide, on open sand only, the worms they eat, hunger, saves.
 
+mod common;
+
+use common::{fast_world, sand_patches};
 use reef_core::cucumber::SandFlat;
 use reef_core::matter::Cnp;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+use reef_core::ReefWorld;
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_DIC, SP_MG, SP_O2, SP_PO4, SP_TAN};
-use reef_kernels::PatchMaterial;
 
 const HOUR: f32 = 1.0 / 24.0;
-
-fn fast_world() -> ReefWorld {
-    ReefWorld::build(
-        TankConfig::default(),
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
-}
-
-fn sand_patches(w: &ReefWorld) -> Vec<usize> {
-    let m = &w.baked.patches.material;
-    (0..m.len())
-        .filter(|&i| PatchMaterial::from_u8(m[i]) == PatchMaterial::SandTop)
-        .collect()
-}
 
 /// Step only the stars by an hour at `day`, with `waste` (g/m2) on the sand first; what they gave to the water goes to
 /// `given`, per species (mol).

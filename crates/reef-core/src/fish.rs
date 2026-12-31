@@ -1350,8 +1350,8 @@ impl FishState {
         let p = &tank.baked.patches;
         let ground: Vec<usize> = (0..p.len())
             .filter(|&i| {
-                let at = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
-                let up = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+                let at = p.pos(i);
+                let up = p.normal(i);
                 let m = PatchMaterial::from_u8(p.material[i]);
                 (m == PatchMaterial::SandTop || m == PatchMaterial::LiveRock && !digs(f.species))
                     && self.chart.mouth_reaches(at, up)
@@ -1404,10 +1404,7 @@ impl FishState {
         let n = p.len();
         let films = [ALGAE_DIATOM, ALGAE_TURF, ALGAE_CYANO];
         let within = |i: &usize| {
-            let (at, up) = (
-                [p.pos_x[*i], p.pos_y[*i], p.pos_z[*i]],
-                [p.norm_x[*i], p.norm_y[*i], p.norm_z[*i]],
-            );
+            let (at, up) = (p.pos(*i), p.normal(*i));
             PatchMaterial::from_u8(p.material[*i]) != PatchMaterial::SandTop
                 && self.chart.mouth_reaches(at, up)
         };

@@ -163,6 +163,14 @@ pub fn length(a: [f32; 3]) -> f32 {
     dot(a, a).sqrt()
 }
 
+/// `a` at length 1; no length stays no length.
+#[inline]
+pub fn direction(a: [f32; 3]) -> [f32; 3] {
+    let l = length(a).max(1e-9);
+    a.map(|v| v / l)
+}
+
+/// `a` at length 1, or up if it has none.
 #[inline]
 pub fn normalize(a: [f32; 3]) -> [f32; 3] {
     let l = length(a);

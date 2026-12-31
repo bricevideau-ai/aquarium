@@ -6,18 +6,8 @@ use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_kernels::chem::SP_O2;
 
 fn tank() -> ReefWorld {
-    let flow = FlowSolveOptions {
-        coarse_steps: 900,
-        warmup_steps: 160,
-        average_steps: 45,
-        ..Default::default()
-    };
-    let light = LightSolveOptions {
-        direct_samples: 4,
-        bounce_samples: 4,
-        volume_samples: 4,
-        ..Default::default()
-    };
+    let flow = FlowSolveOptions::steps(900, 160, 45);
+    let light = LightSolveOptions::samples(4, 4, 4);
     ReefWorld::build(TankConfig::default(), flow, light)
 }
 

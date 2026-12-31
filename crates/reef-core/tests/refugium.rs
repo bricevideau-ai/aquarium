@@ -1,7 +1,10 @@
 //! A refugium shares its water with the main tank, and nothing gets lost between them.
 
+mod common;
+
+use common::flowing_world_of;
 use reef_core::refugium::RefugiumConfig;
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+use reef_core::{ReefWorld, TankConfig};
 use reef_kernels::chem::{SP_DOC, SP_MG, SP_NO3};
 
 fn tank(flow_lph: f32) -> ReefWorld {
@@ -12,21 +15,7 @@ fn tank(flow_lph: f32) -> ReefWorld {
         })),
         ..Default::default()
     };
-    ReefWorld::build(
-        config,
-        FlowSolveOptions {
-            coarse_steps: 900,
-            warmup_steps: 160,
-            average_steps: 45,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 4,
-            bounce_samples: 4,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
+    flowing_world_of(config)
 }
 
 #[test]

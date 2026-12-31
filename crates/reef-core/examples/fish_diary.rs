@@ -72,18 +72,8 @@ fn main() {
     }
     let mut w = ReefWorld::build(
         cfg,
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
+        FlowSolveOptions::steps(300, 80, 30),
+        LightSolveOptions::samples(8, 8, 4),
     );
     w.set_stony_coral(StonySpecies::Torch, 3);
     // Noon

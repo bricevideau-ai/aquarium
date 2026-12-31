@@ -18,7 +18,7 @@
 
 use std::collections::BTreeSet;
 
-use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use reef_kernels::chem::{N_SPECIES, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::rates::{best_at, monod, q10_from};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::units::{molar_mass, SECONDS_PER_DAY, SECONDS_PER_HOUR};
@@ -35,7 +35,7 @@ use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
 use crate::matter::{
-    nh3_wasting, uptake_dues, Cnp, Makeup, Shortfall, Surroundings, NH3_LC50_INVERTEBRATE,
+    nh3_wasting, uptake_dues, BulkFlux, Cnp, Makeup, Shortfall, NH3_LC50_INVERTEBRATE,
 };
 use crate::random::{roll, unit_24};
 use crate::rockwork::Moves;
@@ -379,9 +379,9 @@ impl Settled {
         const UPRIGHT: f32 = 1.0;
         const FORWARD: f32 = 0.35;
         let p = &baked.patches;
-        let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+        let n = p.normal(i);
         self.patch = i;
-        self.pos = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+        self.pos = p.pos(i);
         self.up = match self.species {
             SettledSpecies::FeatherDuster => normalize([n[0], n[1] + UPRIGHT, n[2] + FORWARD]),
             _ => normalize([n[0], n[1] + FORWARD, n[2]]),
@@ -409,8 +409,8 @@ pub(crate) struct Ground<'a> {
 impl Ground<'_> {
     fn comfort(&self, t: &SettledTraits, i: usize) -> f32 {
         let p = &self.baked.patches;
-        let at = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
-        let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+        let at = p.pos(i);
+        let n = p.normal(i);
         let over = add_scaled(at, n, t.height * t.stock_m);
         let Some(cell) = fluid_cell(self.flow, self.chem, over) else {
             return 0.0;
@@ -426,8 +426,8 @@ impl Ground<'_> {
         let p = &self.baked.patches;
         let field = &self.baked.field;
         let tank = &field.tank;
-        let at = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
-        let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+        let at = p.pos(i);
+        let n = p.normal(i);
         let middle = add_scaled(at, n, t.height * size_m);
         let r = 0.5 * size_m;
         let body = add_scaled(at, n, t.body * size_m);
@@ -642,7 +642,7 @@ impl SettledState {
         let crowns = self.anemones();
         (self.blocked, self.patch_light) = (0..p.len())
             .map(|i| {
-                let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+                let q = p.pos(i);
                 let taken = bodies.iter().any(|(c, r)| dist(*c, q) < *r);
                 let shaded = crowns.iter().any(|(c, r)| dist(*c, q) < *r);
                 let light = match (taken, shaded) {
@@ -700,16 +700,16 @@ impl SettledState {
     /// water has been transported.
     pub fn step(&mut self, reef: &mut Reef, dt_s: f32, flux: &mut [f32]) {
         self.pending.clear();
-        let nb = reef.chem.bulk_dims.len();
+        let mut out = BulkFlux::new(flux, reef.chem.bulk_dims.len());
         let [ta, o2] = std::mem::take(&mut self.due);
-        flux[SP_TA * nb + self.due_cell] += ta as f32;
-        flux[SP_O2 * nb + self.due_cell] += o2 as f32;
+        out.give(SP_TA, self.due_cell, ta as f32);
+        out.give(SP_O2, self.due_cell, o2 as f32);
         self.since_look_s += dt_s;
 
         let mut animals = std::mem::take(&mut self.animals);
         for (k, a) in animals.iter_mut().enumerate() {
             let before = a.matter();
-            self.live(k, a, reef, dt_s, flux);
+            self.live(k, a, reef, dt_s, &mut out);
             self.gained.add(a.matter());
             self.gained.add(before.scaled(-1.0));
         }
@@ -735,7 +735,7 @@ impl SettledState {
         self.animals = animals;
     }
 
-    fn live(&mut self, k: usize, a: &mut Settled, reef: &mut Reef, dt_s: f32, flux: &mut [f32]) {
+    fn live(&mut self, k: usize, a: &mut Settled, reef: &mut Reef, dt_s: f32, out: &mut BulkFlux) {
         let t = a.traits();
         let nb = reef.chem.bulk_dims.len();
         let days = dt_s / SECONDS_PER_DAY;
@@ -815,7 +815,7 @@ impl SettledState {
                         * dt_s
                 });
                 for (s, sp) in NUTRIENTS.into_iter().enumerate() {
-                    flux[sp * nb + c] -= want[s];
+                    out.take(sp, c, want[s]);
                 }
                 self.pending.push(Request {
                     animal: k,
@@ -829,8 +829,7 @@ impl SettledState {
         }
         for (&g, &c) in gross.iter().zip(&cells) {
             let net = g - share * resp;
-            flux[SP_O2 * nb + c] += net;
-            flux[SP_DIC * nb + c] -= net;
+            out.fix_carbon(c, net);
             a.store.c += net as f64;
         }
         // It lives off its flesh when the store is empty
@@ -847,11 +846,7 @@ impl SettledState {
         let lost = nh3_wasting(nh3, NH3_LC50_INVERTEBRATE, t.starved.max(POISONED), days);
         let lost = a.soft.scaled(lost);
         a.soft.add(lost.scaled(-1.0));
-        let mut water = Surroundings {
-            flux,
-            n_bulk: nb,
-            cell: home,
-        };
+        let mut water = out.at(home);
         water.take_up(lost, 0.0);
 
         // New flesh, as far as all of it is there and there is a use for it
@@ -997,7 +992,7 @@ impl SettledState {
         }
         // All the rock and glass that it can explore in that time
         let p = &ground.baked.patches;
-        let away = |i: usize| dist([p.pos_x[i], p.pos_y[i], p.pos_z[i]], self.animals[k].pos);
+        let away = |i: usize| dist(p.pos(i), self.animals[k].pos);
         let mut seen = BTreeSet::from([start]);
         let mut edge = vec![start];
         while let Some(i) = edge.pop() {
@@ -1032,7 +1027,7 @@ impl SettledState {
         let mut others = self.bodies_but(k);
         others.push((add_scaled(a.pos, a.up, t.body * half), t.body * half));
         let p = &ground.baked.patches;
-        let away = |i: usize| dist([p.pos_x[i], p.pos_y[i], p.pos_z[i]], a.pos);
+        let away = |i: usize| dist(p.pos(i), a.pos);
         let site = (0..p.len())
             .filter(|&i| away(i) < APART * half && ground.fits(t, half, i, &others))
             .min_by(|&x, &y| away(x).total_cmp(&away(y)));

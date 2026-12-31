@@ -1,29 +1,14 @@
 //! The Sargassum: closed carbon, nitrogen and phosphorus budgets, growth in light and decline in
 //! the dark, and saves from before it existed.
 
+mod common;
+
+use common::fast_world;
 use reef_core::matter::Cnp;
 use reef_core::seaweed::Grazer;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes, FORMAT_VERSION};
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+use reef_core::ReefWorld;
 use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_NO3, SP_PO4, SP_TA, SP_TAN};
-
-fn fast_world() -> ReefWorld {
-    ReefWorld::build(
-        TankConfig::default(),
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
-}
 
 /// Step only the plant for `days` in water of constant composition that supplies all but
 /// `missing` of what is asked. Returns what the plant took from the water in all (mol).

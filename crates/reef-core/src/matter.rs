@@ -1,7 +1,7 @@
 //! Carbon, nitrogen and phosphorus on their way through what lives in the tank: what it is made of,
 //! how it digests, grows and excretes, and how it shares what the water cannot supply.
 
-use reef_kernels::chem::{SP_CA, SP_DIC, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::DetritusParams;
 use serde::{Deserialize, Serialize};
 
@@ -134,6 +134,62 @@ impl Body<'_> {
 
         let spare = 0.5 * self.soft.c;
         (self.makeup.grow(self.soft, used, resp, spare), feces)
+    }
+}
+
+/// What a step gives to the water cells and takes from them: `mol` per species and cell (`sp * n_bulk + cell`).
+pub(crate) struct BulkFlux<'a> {
+    pub mol: &'a mut [f32],
+    pub n_bulk: usize,
+}
+
+impl<'a> BulkFlux<'a> {
+    pub fn new(mol: &'a mut [f32], n_bulk: usize) -> Self {
+        Self { mol, n_bulk }
+    }
+
+    /// Only the cell `cell`.
+    pub fn at(&mut self, cell: usize) -> Surroundings<'_> {
+        Surroundings {
+            flux: self.mol,
+            n_bulk: self.n_bulk,
+            cell,
+        }
+    }
+
+    #[inline]
+    pub fn give(&mut self, species: usize, cell: usize, mol: f32) {
+        self.mol[species * self.n_bulk + cell] += mol;
+    }
+
+    #[inline]
+    pub fn take(&mut self, species: usize, cell: usize, mol: f32) {
+        self.mol[species * self.n_bulk + cell] -= mol;
+    }
+
+    /// `mol` of carbon fixed in light, or breathed out if it is negative.
+    pub fn fix_carbon(&mut self, cell: usize, mol: f32) {
+        self.give(SP_O2, cell, mol);
+        self.take(SP_DIC, cell, mol);
+    }
+
+    /// Organic matter that rots, in part only as far as dissolved organic carbon. Ammonium comes out as NH3 and
+    /// takes up a proton: +1 alkalinity per nitrogen, -1 per phosphorus (Wolf-Gladrow et al. 2007). Nitrification
+    /// then costs 2.
+    pub fn rot(&mut self, cell: usize, doc: f32, dic: f32, tan: f32, po4: f32) {
+        self.give(SP_DOC, cell, doc);
+        self.give(SP_DIC, cell, dic);
+        self.take(SP_O2, cell, dic);
+        self.give(SP_TAN, cell, tan);
+        self.give(SP_PO4, cell, po4);
+        self.give(SP_TA, cell, tan - po4);
+    }
+
+    /// `mol` CaCO3 laid down.
+    pub fn calcify(&mut self, cell: usize, mol: f32) {
+        self.take(SP_CA, cell, mol);
+        self.take(SP_DIC, cell, mol);
+        self.take(SP_TA, cell, 2.0 * mol);
     }
 }
 

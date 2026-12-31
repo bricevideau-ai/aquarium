@@ -24,7 +24,7 @@ use reef_kernels::granular::{
     TwoClassBed, ANIMAL_REACH_M, RHO_W,
 };
 use reef_kernels::units::{SECONDS_PER_DAY, SECONDS_PER_HOUR};
-use reef_kernels::{idx_2d, idx_3d, CellKind};
+use reef_kernels::{cell_2d, idx_2d, idx_3d, CellKind};
 use reef_procgen::config::JaubertBedConfig;
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
@@ -380,10 +380,7 @@ impl SandSurface {
     /// Cell containing world `(x, z)`.
     #[inline]
     pub fn cell_at(&self, x: f32, z: f32) -> (usize, usize) {
-        (
-            ((x / self.dx).floor().max(0.0) as usize).min(self.nx - 1),
-            ((z / self.dx).floor().max(0.0) as usize).min(self.nz - 1),
-        )
+        cell_2d(x, z, self.dx, self.nx, self.nz)
     }
 
     /// Sand surface height at world `(x, z)` (bilinear).

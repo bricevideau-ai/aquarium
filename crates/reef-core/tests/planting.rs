@@ -1,27 +1,16 @@
 //! Corals put in, moved and taken out by hand.
 
+mod common;
+
+use common::fast_world;
 use reef_core::coral::StonySpecies;
 use reef_core::mat_coral::MatSpecies;
 use reef_core::planting::{CoralId, Refusal, Target};
 use reef_core::stock::Kind;
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+use reef_core::ReefWorld;
 
 fn tank() -> ReefWorld {
-    ReefWorld::build(
-        TankConfig::default(),
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
+    fast_world()
 }
 
 /// Patches where `kind` can stand, well apart from each other.

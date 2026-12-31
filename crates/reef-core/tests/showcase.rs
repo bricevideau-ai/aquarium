@@ -7,18 +7,8 @@ use reef_core::{FlowSolveOptions, HeldWater, LightSolveOptions, ReefWorld, TankC
 fn build(config: TankConfig) -> ReefWorld {
     ReefWorld::build(
         config,
-        FlowSolveOptions {
-            coarse_steps: 200,
-            warmup_steps: 60,
-            average_steps: 20,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
+        FlowSolveOptions::steps(200, 60, 20),
+        LightSolveOptions::samples(8, 8, 4),
     )
 }
 

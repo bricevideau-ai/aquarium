@@ -6,8 +6,8 @@ use godot::prelude::*;
 
 use reef_core::ReefWorld;
 use reef_kernels::chem::{SP_H2S, SP_NO3, SP_O2};
-use reef_kernels::idx_sand;
 use reef_kernels::units::molar_mass;
+use reef_kernels::{cell_2d, idx_sand};
 
 use crate::paint::{beside, colormap_viridis, cross3, normalize3};
 use crate::{sandvis, section, ReefController};
@@ -82,8 +82,7 @@ impl ReefController {
         // The sand behind the glass, slice by slice from the live wall record (drawn first so
         // `UV2` lines up with its vertices; everything after gets zeros)
         let chem_at = |x: f32, y: f32, z: f32| -> Color {
-            let ix = ((x / dx) as usize).min(nx - 1);
-            let iz = ((z / dx) as usize).min(nz - 1);
+            let (ix, iz) = cell_2d(x, z, dx, nx, nz);
             let ys = field.sand_height(x, z);
             let frac = ((y - plenum_y) / (ys - plenum_y).max(1e-3)).clamp(0.0, 0.999);
             let k = 1 + (frac * sd.n_sand_layers as f32) as usize;

@@ -1,12 +1,13 @@
 //! Snails that eat, starve, grow and breed, without losing any matter on the way.
 
+mod common;
+
+use common::fast_world_of;
 use reef_core::matter::Cnp;
 use reef_core::shrimp::{Remains, RemainsOf};
 use reef_core::snail_life::STARVED;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
-use reef_core::{
-    FishSpecies, FlowSolveOptions, LightSolveOptions, ReefWorld, SnailSpecies, TankConfig,
-};
+use reef_core::{FishSpecies, ReefWorld, SnailSpecies, TankConfig};
 use reef_kernels::chem::N_SPECIES;
 use reef_kernels::ecology::{ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::PatchMaterial;
@@ -18,21 +19,7 @@ fn tank<const N: usize>(snails: [usize; N]) -> ReefWorld {
     for (species, n) in SnailSpecies::ALL.into_iter().zip(snails) {
         *cfg.cleanup_crew.snails_mut(species) = n;
     }
-    ReefWorld::build(
-        cfg,
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
+    fast_world_of(cfg)
 }
 
 /// Set how much film covers rock and glass and how much detritus lies on rock and sand.

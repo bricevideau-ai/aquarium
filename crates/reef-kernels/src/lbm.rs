@@ -16,7 +16,6 @@ use crate::wide::Wide;
 
 pub const Q: usize = 19;
 pub const CS2: f32 = 1.0 / 3.0;
-pub const INV_CS2: f32 = 3.0;
 
 pub const CX: [i32; Q] = [0, 1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0];
 pub const CY: [i32; Q] = [0, 0, 0, 1, -1, 0, 0, 1, -1, -1, 1, 0, 0, 0, 0, 1, -1, 1, -1];

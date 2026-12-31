@@ -435,8 +435,8 @@ impl UrchinState {
             let was = u.patch_idx;
             let i = moves.footing(was);
             u.heading = moves.direction(was, u.heading);
-            u.pos = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
-            u.normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+            u.pos = p.pos(i);
+            u.normal = p.normal(i);
             (u.patch_idx, u.target_patch_idx, u.last_patch_idx) = (i, i, i);
             u.edge_progress = 0.0;
             u.scraped_to = u.pos;
@@ -476,7 +476,7 @@ impl UrchinState {
         let diameter_m = diameter_m.clamp(LEAST_DIAMETER_M, MOST_OF_MAX * species.traits().max_m);
         self.refresh_walkable(baked, diameter_m);
         let p = &baked.patches;
-        let at = |i: usize| [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+        let at = |i: usize| p.pos(i);
         // On top of the rock, not right next to a plant
         let sites: Vec<usize> = (0..p.len())
             .filter(|&i| {
@@ -493,7 +493,7 @@ impl UrchinState {
             self.next_id += 1;
             let rng = hash_u32(seed as u32 ^ self.next_id.wrapping_mul(0x2c1b_3c6d));
             let i = sites[rng as usize % sites.len()];
-            let normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+            let normal = p.normal(i);
             let soft = MAKEUP.tissue(soft_c_mol(species, diameter_m) as f64);
             self.imported.add(soft);
             self.urchins.push(Urchin {
@@ -561,7 +561,7 @@ impl UrchinState {
         self.nori = (tank.ecology.life.nori_g > 0.0)
             .then(|| tank.ecology.nori_patch(tank.baked))
             .flatten()
-            .map(|i| [p.pos_x[i], p.pos_y[i], p.pos_z[i]]);
+            .map(|i| p.pos(i));
         self.refresh_scent(tank);
         self.trail.retain(|t| day - t.day < TRAIL_DAYS);
 
@@ -718,7 +718,7 @@ impl UrchinState {
         light: &LightFieldCache,
     ) -> Option<usize> {
         let p = &baked.patches;
-        let at = |i: usize| [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+        let at = |i: usize| p.pos(i);
         let way = self.way_from(u.patch_idx, baked);
         let mark = |i: usize| -HOLE_M_PER_PAR * light.peak_patch_par[i] - way[i];
         (0..p.len())
@@ -789,7 +789,7 @@ impl UrchinState {
                 u.pos[k] + (u.scraped_to[k] - u.pos[k]) * along + side[k] * across * half
             });
             let Some(&i) = near.iter().min_by(|&&a, &&b| {
-                let d = |i: usize| dist([p.pos_x[i], p.pos_y[i], p.pos_z[i]], q);
+                let d = |i: usize| dist(p.pos(i), q);
                 d(a).total_cmp(&d(b))
             }) else {
                 continue;
@@ -923,7 +923,7 @@ impl UrchinState {
             if !self.walkable[i] && !stuck {
                 continue;
             }
-            let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+            let q = p.pos(i);
             let d = dist(q, u.pos).max(1e-5);
             let ahead: f32 = (0..3).map(|k| (q[k] - u.pos[k]) / d * u.heading[k]).sum();
             let crowd: f32 = others
@@ -972,7 +972,7 @@ impl UrchinState {
                 if !self.walkable[i] || self.corner[i] {
                     return 0.0;
                 }
-                let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+                let q = p.pos(i);
                 // Only leaves it can get hold of count
                 let near_plant = tank.macroalga.is_near(q, PLANT_SMELL_M);
                 let plant = if near_plant {
@@ -1053,8 +1053,8 @@ impl UrchinState {
         let clear = room::CLEARANCE * diameter_m;
         (self.walkable, self.corner) = (0..n)
             .map(|i| {
-                let on = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
-                let norm = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+                let on = p.pos(i);
+                let norm = p.normal(i);
                 let q = fit(on, norm, diameter_m, baked);
                 let centre: [f32; 3] = std::array::from_fn(|k| q[k] + 0.5 * diameter_m * norm[k]);
                 let walkable = on[1] < tank.water_surface_y - 0.5 * diameter_m
@@ -1106,7 +1106,7 @@ impl UrchinState {
                 continue;
             }
             let p = &baked.patches;
-            let facing = |i: usize| [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+            let facing = |i: usize| p.normal(i);
             let (pa, pb) = (crossing(u, a, baked), crossing(u, b, baked));
             let len = dist(pa, pb).max(LEAST_EDGE_M);
             let pace = if going_home {
@@ -1181,8 +1181,8 @@ fn fit(q: [f32; 3], n: [f32; 3], diameter_m: f32, baked: &BakedAquascape) -> [f3
 /// the middle, so that its path wanders instead of following the grid.
 fn crossing(u: &Urchin, i: usize, baked: &BakedAquascape) -> [f32; 3] {
     let p = &baked.patches;
-    let mut q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
-    let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+    let mut q = p.pos(i);
+    let n = p.normal(i);
     if matches!(
         PatchMaterial::from_u8(p.material[i]),
         PatchMaterial::LiveRock | PatchMaterial::SandTop
@@ -1210,7 +1210,7 @@ fn step_to(u: &mut Urchin, next: usize, baked: &BakedAquascape) {
     u.target_patch_idx = next;
     u.edge_progress = 0.0;
     u.pos = to;
-    let n = [p.norm_x[next], p.norm_y[next], p.norm_z[next]];
+    let n = p.normal(next);
     u.normal = normalize(std::array::from_fn(|k| 0.5 * u.normal[k] + 0.5 * n[k]));
     let l = dist(dir, [0.0; 3]).max(1e-6);
     u.heading = tangent(
@@ -1225,7 +1225,7 @@ fn patches_within(
     start: usize,
     r: f32,
 ) -> Vec<usize> {
-    let at = |i: usize| [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+    let at = |i: usize| p.pos(i);
     let mut found = vec![start];
     let mut k = 0;
     while k < found.len() {

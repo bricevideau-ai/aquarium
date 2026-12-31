@@ -5,18 +5,8 @@ use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_DIC, SP_NO3, SP_TA};
 
 fn tank() -> ReefWorld {
-    let flow = FlowSolveOptions {
-        coarse_steps: 900,
-        warmup_steps: 160,
-        average_steps: 45,
-        ..Default::default()
-    };
-    let light = LightSolveOptions {
-        direct_samples: 4,
-        bounce_samples: 4,
-        volume_samples: 4,
-        ..Default::default()
-    };
+    let flow = FlowSolveOptions::steps(900, 160, 45);
+    let light = LightSolveOptions::samples(4, 4, 4);
     let mut w = ReefWorld::build(TankConfig::default(), flow, light);
     w.set_daily_feed_grams(0.13);
     w

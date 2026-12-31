@@ -7,18 +7,8 @@ use reef_kernels::chem::{GUILD_AERO, GUILD_AOB, GUILD_NOB};
 fn fast_world(cfg: TankConfig) -> ReefWorld {
     ReefWorld::build(
         cfg,
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 4,
-            bounce_samples: 4,
-            volume_samples: 4,
-            ..Default::default()
-        },
+        FlowSolveOptions::steps(300, 80, 30),
+        LightSolveOptions::samples(4, 4, 4),
     )
 }
 

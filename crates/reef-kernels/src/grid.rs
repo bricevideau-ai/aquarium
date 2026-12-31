@@ -150,6 +150,12 @@ impl SandDims25D {
         (self.nx as usize) * (self.nz as usize)
     }
 
+    /// Column of sand at world `(x, z)`, the nearest one for places outside.
+    #[inline]
+    pub fn column_at(&self, x: f32, z: f32) -> (usize, usize) {
+        cell_2d(x, z, self.dx_horiz, self.nx as usize, self.nz as usize)
+    }
+
     #[inline]
     pub const fn len(&self) -> usize {
         self.total_layers() * self.columns()
@@ -174,6 +180,16 @@ pub const fn idx_3d(ix: usize, iy: usize, iz: usize, nx: usize, ny: usize) -> us
 #[inline]
 pub const fn idx_2d(ix: usize, iz: usize, nx: usize) -> usize {
     ix + nx * iz
+}
+
+/// Cell of a grid that starts at 0 at `(x, z)`, the nearest one for places outside.
+#[inline]
+pub fn cell_2d(x: f32, z: f32, dx: f32, nx: usize, nz: usize) -> (usize, usize) {
+    // The cast takes what is negative to 0
+    (
+        ((x / dx) as usize).min(nx - 1),
+        ((z / dx) as usize).min(nz - 1),
+    )
 }
 
 /// Layer-major 2.5D index for coalesced vertical sweeps in the Jaubert sand bed.
