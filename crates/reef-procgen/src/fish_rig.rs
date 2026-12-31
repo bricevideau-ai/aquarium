@@ -62,6 +62,19 @@ const PELVIC_FOLDED: f32 = 0.68;
 /// Jumps of the eyes per second, sideways and up, and how far they look up against sideways.
 const LOOKS_PER_S: [f32; 2] = [0.9, 0.7];
 const LOOKS_UP: f32 = 0.6;
+/// A goby warns its shrimp with a quiver of the tail: how long (s), how many beats a second, and how far each link
+/// swings (rad), by eye.
+const QUIVER_S: f32 = 0.7;
+const QUIVERS_PER_S: f32 = 6.0;
+const QUIVER: f32 = 0.16;
+/// Propped on its front fins: these links lay the hind part flat again, and the middle comes down by this for each rad.
+const LEVELS_OFF: usize = 3;
+const COMES_DOWN: f32 = 0.10;
+/// The pectoral fins then stand off by this and their tips point down by this (rad); the pelvic fins stand steeper and
+/// further apart by these (rad). Little is left of the sculling.
+const PLANTED: [f32; 2] = [0.62, 0.42];
+const PELVIC_PLANTED: [f32; 2] = [0.45, 0.30];
+const SCULLS_PLANTED: f32 = 0.10;
 /// A dead fish: sag of each link (rad), spread of the fins, and open mouth.
 const DEAD_SAG: f32 = -0.010;
 const DEAD_FINS: f32 = 0.25;
@@ -79,6 +92,8 @@ mod follow {
     /// Each link of the back after the one before.
     pub const LINK: f32 = 60.0;
     pub const FINS: f32 = 9.0;
+    /// It props itself up, and lets itself down.
+    pub const PROPS: f32 = 5.0;
     /// The first link of the pennant, and how much less for each further one.
     pub const PENNANT: [f32; 2] = [14.0, 1.6];
 }
@@ -126,6 +141,10 @@ struct Gait {
     wag: [f32; 2],
     /// The hind part of a hovering fish hangs by this much (rad per link).
     hang: f32,
+    /// At rest it props itself on its front fins, with the head raised by this much (rad).
+    props: f32,
+    /// How far the gill covers (1 as in a firefish) and the mouth move with every breath.
+    pumps: [f32; 2],
 }
 
 const FIREFISH_GAIT: Gait = Gait {
@@ -139,6 +158,8 @@ const FIREFISH_GAIT: Gait = Gait {
     turns: 0.55,
     wag: [0.012, 0.085],
     hang: 1.0,
+    props: 0.0,
+    pumps: [1.0, 0.0],
 };
 
 /// Tangs keep the deep body stiff and swing only its hind end.
@@ -153,6 +174,8 @@ const TANG_GAIT: Gait = Gait {
     turns: 0.5,
     wag: [0.010, 0.050],
     hang: 0.0,
+    props: 0.0,
+    pumps: [1.0, 0.0],
 };
 
 /// Clownfish waddle: the whole body swings, and large pectoral fins row by turns.
@@ -167,6 +190,8 @@ const CLOWNFISH_GAIT: Gait = Gait {
     turns: 0.5,
     wag: [0.050, 0.130],
     hang: 0.0,
+    props: 0.0,
+    pumps: [1.0, 0.0],
 };
 
 const ANTHIAS_GAIT: Gait = Gait {
@@ -180,6 +205,8 @@ const ANTHIAS_GAIT: Gait = Gait {
     turns: 0.5,
     wag: [0.012, 0.070],
     hang: 0.0,
+    props: 0.0,
+    pumps: [1.0, 0.0],
 };
 
 /// It hangs nearly still and sculls.
@@ -194,6 +221,8 @@ const CARDINALFISH_GAIT: Gait = Gait {
     turns: 0.5,
     wag: [0.008, 0.050],
     hang: 0.0,
+    props: 0.0,
+    pumps: [1.0, 0.0],
 };
 
 /// It rows with its pectoral fins and uses its tail only in a hurry.
@@ -208,6 +237,8 @@ const WRASSE_GAIT: Gait = Gait {
     turns: 0.5,
     wag: [0.015, 0.080],
     hang: 0.0,
+    props: 0.0,
+    pumps: [1.0, 0.0],
 };
 
 /// Rabbitfishes row and swing the hind half of the body.
@@ -230,6 +261,8 @@ const ANGEL_GAIT: Gait = Gait {
     turns: 0.5,
     wag: [0.010, 0.055],
     hang: 0.0,
+    props: 0.0,
+    pumps: [1.0, 0.0],
 };
 
 /// Bottom dwellers lie still, and swim in short hops with the whole body.
@@ -244,6 +277,15 @@ const BLENNY_GAIT: Gait = Gait {
     turns: 0.5,
     wag: [0.0, 0.090],
     hang: 0.0,
+    props: 0.10,
+    pumps: [2.2, 0.30],
+};
+
+/// Gobies rest on their pectoral and pelvic fins with the head up, and pump water with mouth and gill covers.
+const GOBY_GAIT: Gait = Gait {
+    props: 0.17,
+    pumps: [2.8, 0.45],
+    ..BLENNY_GAIT
 };
 
 /// It hovers just over the ground on its pectoral fins, which never rest.
@@ -258,6 +300,8 @@ const MANDARIN_GAIT: Gait = Gait {
     turns: 0.5,
     wag: [0.004, 0.050],
     hang: 0.0,
+    props: 0.0,
+    pumps: [1.0, 0.0],
 };
 
 impl Shape {
@@ -315,7 +359,8 @@ impl Shape {
             Self::Foxface => &FOXFACE_GAIT,
             Self::FlameAngel => &ANGEL_GAIT,
             Self::RoyalGramma | Self::Chromis => &ANTHIAS_GAIT,
-            Self::Blenny | Self::WatchmanGoby | Self::PinkGoby => &BLENNY_GAIT,
+            Self::Blenny => &BLENNY_GAIT,
+            Self::WatchmanGoby | Self::PinkGoby => &GOBY_GAIT,
             Self::Mandarin => &MANDARIN_GAIT,
         }
     }
@@ -449,6 +494,10 @@ pub struct Drive {
     pub gape: f32,
     /// How hard it breathes, 0 (at ease) to 1.
     pub effort: f32,
+    /// It rests on the ground.
+    pub sits: bool,
+    /// Warnings with a quiver of the tail so far: one more starts another.
+    pub warnings: u32,
     pub dead: bool,
 }
 
@@ -487,6 +536,10 @@ pub struct Rig {
     fins: f32,
     flicks: u32,
     flick_s: f32,
+    /// How far it is propped on its front fins, 0..1.
+    propped: f32,
+    warnings: u32,
+    quiver_s: f32,
     /// Sideways swing of each link of the pennant.
     sway: [f32; PENNANT],
 }
@@ -524,6 +577,9 @@ impl Rig {
             fins: 1.0,
             flicks: 0,
             flick_s: 1.0,
+            propped: 0.0,
+            warnings: 0,
+            quiver_s: QUIVER_S,
             sway: [0.0; PENNANT],
         }
     }
@@ -539,6 +595,8 @@ impl Rig {
             self.last_pos = d.pos;
             self.last_nose = d.nose;
             self.flicks = d.flicks;
+            self.warnings = d.warnings;
+            self.propped = if d.sits { 1.0 } else { 0.0 };
         }
         if dt > 0.0 && !d.dead {
             self.time += dt;
@@ -570,6 +628,13 @@ impl Rig {
                 d.fins * (1.0 - FOLDED * smoothstep(FOLDS_AT[0], FOLDS_AT[1], self.speed)),
                 soft(follow::FINS),
             );
+            let sits = if d.sits { 1.0 } else { 0.0 };
+            self.propped = lerp(self.propped, sits, soft(follow::PROPS));
+            self.quiver_s = (self.quiver_s + dt).min(QUIVER_S);
+            if self.warnings != d.warnings {
+                self.warnings = d.warnings;
+                self.quiver_s = 0.0;
+            }
             self.flick_s = (self.flick_s + dt).min(1.0);
             if self.flick_s > FLICK_S && self.flicks != d.flicks {
                 self.flicks = d.flicks;
@@ -604,11 +669,18 @@ impl Rig {
         let cruise = self.cruise(gait);
         let hover = 1.0 - cruise;
         let live = if d.dead { 0.0 } else { 1.0 };
+        let propped = if gait.props > 0.0 {
+            live * self.propped
+        } else {
+            0.0
+        };
+        let raised = gait.props * propped;
+        let quiver = live * QUIVER * (PI * self.quiver_s / QUIVER_S).sin().max(0.0);
         // The head swings a little against the tail
         let wag = live * lerp(gait.wag[0], gait.wag[1], cruise) * (self.beat + 0.6).sin();
         let body = Bone {
-            turn: mat_mul(stand, rot_y(wag)),
-            shift: d.pos,
+            turn: mat_mul(stand, mat_mul(rot_y(wag), rot_x(-raised))),
+            shift: sub(d.pos, mat_vec(stand, [0.0, COMES_DOWN * raised * len, 0.0])),
         };
         let mut out = [body; BONES];
         for k in 1..SPINE {
@@ -629,7 +701,15 @@ impl Rig {
             let (side, down) = if d.dead {
                 (0.0, DEAD_SAG)
             } else {
-                (swim + lazy + turn, hang)
+                let warns = quiver
+                    * far
+                    * (TAU * QUIVERS_PER_S * self.quiver_s - WAVE_LAG * k as f32).sin();
+                let level = if k <= LEVELS_OFF {
+                    raised / LEVELS_OFF as f32
+                } else {
+                    0.0
+                };
+                (swim + lazy + turn + warns, hang + level)
             };
             let r = mat_mul(rot_y(side), rot_x(down));
             out[k] = out[k - 1].bent(r, d.shape.joint(k), len);
@@ -660,15 +740,21 @@ impl Rig {
             // They scull by turns; pressed to the body at speed
             let phase =
                 TAU * gait.sculls_per_s * t + self.row + if right { 0.0 } else { gait.turns * TAU };
-            let work = live * gait.row * (AT_SPEED + (1.0 - AT_SPEED) * hover);
-            let open =
-                lerp(PECTORAL_OPEN[0], PECTORAL_OPEN[1], self.fins) + work * SCULL * phase.sin();
+            let work = live
+                * gait.row
+                * (AT_SPEED + (1.0 - AT_SPEED) * hover)
+                * lerp(1.0, SCULLS_PLANTED, propped);
+            let open = lerp(PECTORAL_OPEN[0], PECTORAL_OPEN[1], self.fins);
+            let open = lerp(open, PLANTED[0], propped) + work * SCULL * phase.sin();
             let twist = work * SCULL_TWIST * (phase + 1.4).sin();
             let bow = work * SCULL * (phase - 0.9).sin();
             let joints = d.shape.pectoral(right);
             // `+y` turns the right fin's tip inwards
             let a = out[0].bent(
-                mat_mul(rot_y(-side * open), rot_z(side * twist)),
+                mat_mul(
+                    mat_mul(rot_y(-side * open), rot_x(-PLANTED[1] * propped)),
+                    rot_z(side * twist),
+                ),
                 joints[0],
                 len,
             );
@@ -678,10 +764,14 @@ impl Rig {
 
             // The pelvic fins hang down, or lie against the belly when folded, and stir a little
             let own = t * 0.8 + 1.9 * i as f32;
-            let down =
-                lerp(PELVIC_FOLDED, 0.0, self.fins) + 0.06 * own.sin() * live + 0.12 * cruise;
+            let down = lerp(PELVIC_FOLDED, 0.0, self.fins) - PELVIC_PLANTED[0] * propped
+                + 0.06 * own.sin() * live * (1.0 - propped)
+                + 0.12 * cruise;
             let joints = d.shape.pelvic(right);
-            let spread = side * (0.10 * self.fins + 0.03 * (own * 1.3).sin() * live);
+            let spread = side
+                * (0.10 * self.fins
+                    + PELVIC_PLANTED[1] * propped
+                    + 0.03 * (own * 1.3).sin() * live);
             let a = out[0].bent(mat_mul(rot_z(spread), rot_x(down)), joints[0], len);
             let b = a.bent(
                 rot_x(0.10 * (own - 0.8).sin() * live + 0.15 * cruise),
@@ -707,9 +797,9 @@ impl Rig {
             gape: if d.dead {
                 DEAD_GAPE
             } else {
-                d.gape.max(MOUTHS * d.effort * breath)
+                d.gape.max((MOUTHS * d.effort + gait.pumps[1]) * breath)
             },
-            breath: live * breath * (1.0 + HEAVES * d.effort),
+            breath: live * breath * (gait.pumps[0] + HEAVES * d.effort),
             gaze: [
                 look(LOOKS_PER_S[0], 1.0),
                 LOOKS_UP * look(LOOKS_PER_S[1], 5.0),
@@ -776,6 +866,31 @@ mod tests {
         assert!((26..=30).contains(&half.0), "{half:?}");
         assert!((41..=44).contains(&hard.0), "{hard:?}");
         assert!(hard.1 > 3.0 && hard.2 > 1.0);
+    }
+
+    /// On the ground a goby raises its head on its front fins, and its breath shows.
+    #[test]
+    fn a_goby_props_itself_up() {
+        let lie = |shape: Shape, sits: bool| {
+            let mut rig = Rig::new(4);
+            let d = Drive {
+                shape,
+                sits,
+                ..drive([0.0; 3], [0.0, 0.0, 1.0])
+            };
+            let (mut snout, mut lo, mut hi) = (0.0, f32::MAX, f32::MIN);
+            for _ in 0..300 {
+                let p = rig.advance(&d, 1.0 / 60.0);
+                snout = moved(&p.bones[0], [0.0, 0.0, 0.45], 0.06)[1];
+                lo = lo.min(p.breath);
+                hi = hi.max(p.breath);
+            }
+            (snout, hi - lo)
+        };
+        let (up, breath) = lie(Shape::WatchmanGoby, true);
+        let (level, _) = lie(Shape::WatchmanGoby, false);
+        assert!(up > level + 0.02 * 0.06, "{up} m against {level} m");
+        assert!(breath > 2.0 * lie(Shape::Firefish, true).1, "{breath}");
     }
 
     /// Width of the swing of the tail over the last seconds of swimming at `speed` lengths/s.

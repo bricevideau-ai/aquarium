@@ -11,12 +11,15 @@ extends Gallery
 ##   --leads              the largest of its group
 ##   --seed <0..1>        another individual
 ##   --effort <0..1>      how hard it breathes: 1 when oxygen is about to run out
+##   --sits               it rests on the ground, and warns with its tail now and then
 ##   --swim, --folded, --gape   what it does (the camera follows a swimmer)
 
 # Body length of each species (m)
 const LENGTHS: Array[float] = [0.062, 0.11, 0.11, 0.07, 0.085, 0.06, 0.06,
 	0.10, 0.12, 0.07, 0.05, 0.05, 0.08, 0.09, 0.065, 0.05, 0.10]
 const AT := Vector3(0, 0.05, 0)
+# Height of the middle of one that rests on the ground (body lengths)
+const BELLY := 0.115
 
 # What --shots saves: angle, height (degrees) and distance (m) of the camera
 const VIEWS: Array = [[90.0, 4.0, 0.17], [90.0, 6.0, 0.065], [35.0, 12.0, 0.15], [180.0, 10.0, 0.13], [120.0, 55.0, 0.17], [-60.0, 5.0, 0.15]]
@@ -31,6 +34,7 @@ var _species := int(number("--species", 0))
 var _length := LENGTHS[_species]
 var _shots := word("--shots")
 var _swim := has("--swim")
+var _sits := has("--sits")
 var _folded := has("--folded")
 var _gape := has("--gape")
 var _effort := number("--effort", 0.0)
@@ -66,6 +70,8 @@ func _ready() -> void:
 	_aim()
 
 func _place() -> Vector3:
+	if _sits:
+		return Vector3(0, BELLY * _length, 0)
 	return AT + Vector3(0, 0, (SWIMS * _length * frame / 30.0) if _swim else 0.0)
 
 func _aim() -> void:
@@ -75,7 +81,9 @@ func _aim() -> void:
 	aim(target, _near * _length / FIREFISH_M, _height, _angle)
 
 func _pose(dt: float) -> void:
-	var nose := Vector3(0, 0.0 if _swim else 0.22, 1)
+	var nose := Vector3(0, 0.0 if _swim else 0.1 if _sits else 0.22, 1)
+	_puppet.sits = _sits
+	_puppet.warnings = frame / 60
 	var pose: Dictionary = _puppet.pose(_place(), nose, _length, 0.1 if _folded else 1.0,
 		(frame / 45) if is_filming() else 0, 1.0 if _gape else 0.0, _effort, dt)
 	for k in 2:

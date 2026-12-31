@@ -389,6 +389,8 @@ enum Digs {
     There,
     Down,
     Bites,
+    /// Sorts what it has in its mouth for food, where it lies on guard.
+    Sorts,
     Up,
     /// Off to where it spits the sand out.
     Off,
@@ -413,6 +415,13 @@ pub struct Motion {
     flick_s: f32,
     hide_s: f32,
     clean_s: f32,
+    /// On guard: where it looks (rad off the way out), for how long yet, and whether something large was near.
+    look: f32,
+    look_s: f32,
+    company: bool,
+    /// For how long yet its shrimp heeds its warning (s), and how many warnings it has given.
+    alarm_s: f32,
+    pub(crate) warnings: u32,
     /// Flicks still to come in this bout.
     bout: u32,
     clock: f32,
@@ -435,6 +444,8 @@ pub struct Motion {
     loads: u32,
     /// Mouthfuls of sand it has spat out so far.
     spits: u32,
+    /// Whether it only sifts the sand where it lies, rather than digging.
+    sifting: bool,
     /// Where its last stroke brought it.
     came_to: V3,
     dice: Dice,
@@ -472,6 +483,8 @@ pub(crate) struct Sea<'a> {
     pub water: &'a Water<'a>,
     /// Fishes (middle, length) that it makes way for.
     pub others: &'a [(V3, f32)],
+    /// All those of other species.
+    pub strangers: &'a [(V3, f32)],
 }
 
 /// The body that is moved.
@@ -492,6 +505,14 @@ pub(crate) struct Swimmer<'a> {
     pub home: &'a Territory,
     pub pos: &'a mut V3,
     pub nose: &'a mut V3,
+}
+
+impl Swimmer<'_> {
+    /// Whether it is at its burrow.
+    fn on_guard(&self) -> bool {
+        let near = guard::GUARDS * self.length_m;
+        (self.burrow).is_some_and(|b| b.is_near(self.pos[0], self.pos[2], near))
+    }
 }
 
 /// Faster than this many body lengths per second it is in a hurry.
@@ -583,8 +604,6 @@ pub(crate) mod rest {
     pub const ELBOW: f32 = 0.35;
     /// It leaves its seat when it is pushed this far off.
     pub const OFF: f32 = 1.5;
-    /// It is on guard when no further than this from its burrow (body lengths).
-    pub const GUARDS: f32 = 0.6;
     /// Snout up from the ground (sine).
     pub const SNOUT_UP: f32 = 0.10;
     /// Room (m) on its way when it snaps at something from the ground, and least rise of that way (y).
@@ -595,6 +614,28 @@ pub(crate) mod rest {
     pub const PECK_S: (f32, f32) = (0.8, 3.0);
     pub const PECK_TAKES_S: f32 = 0.45;
     pub const PECK_DOWN: f32 = 0.30;
+}
+
+/// On guard at its burrow. Times and angles are by eye.
+mod guard {
+    /// It is on guard when no further than this from its burrow (body lengths).
+    pub const GUARDS: f32 = 0.6;
+    /// It looks one way for so long (s), at most this far aside (rad), and stays in one place for so long (s).
+    pub const LOOKS_S: (f32, f32) = (0.8, 3.5);
+    pub const ASIDE: f32 = 0.32;
+    pub const STAYS_S: (f32, f32) = (5.0, 14.0);
+    /// It warns of a fish at least this long, against its own length, that comes nearer than this share of both lengths,
+    /// and its shrimp stays in for so long (s).
+    pub const LARGE: f32 = 0.8;
+    pub const NEAR: f32 = 1.0;
+    pub const HEEDED_S: (f32, f32) = (3.0, 8.0);
+    /// How often it sifts the sand before it when it has lain still for so long, mouthfuls in one go, how long it sorts
+    /// one (s), and how fast (rad/s) and wide its mouth works then. By eye; keepers see it shift sand all day.
+    pub const SIFTS: f32 = 0.5;
+    pub const LOADS: (f32, f32) = (1.0, 3.0);
+    pub const SORTS_S: f32 = 1.6;
+    pub const CHEWS: f32 = 14.0;
+    pub const CHEWS_WIDE: f32 = 0.35;
 }
 
 /// Belly to the rock. Lengths are in body lengths.
@@ -856,9 +897,47 @@ impl Motion {
         self.act == Act::Dig && self.dig == Digs::Bites
     }
 
-    /// Whether it goes about its day: neither frightened, nor off to bed, nor in its hole.
+    /// Whether the sand it bites is only sifted for food, and falls where it lies.
+    pub fn sifts(&self) -> bool {
+        self.sifting && self.act == Act::Dig
+    }
+
+    /// Whether it goes about its day: neither frightened, nor off to bed, nor in its hole, nor giving a warning.
     pub(crate) fn at_ease(&self) -> bool {
-        !matches!(self.act, Act::Flee | Act::Retire | Act::InHole)
+        !matches!(self.act, Act::Flee | Act::Retire | Act::InHole) && self.alarm_s <= 0.0
+    }
+
+    /// Whether it rests on the ground.
+    pub(crate) fn sits(&self) -> bool {
+        let sorts = self.sifts() && self.dig != Digs::Bites;
+        self.seat.is_some() && (self.act == Act::Hover || sorts)
+    }
+
+    /// On guard it looks out now this way, now that way. Returns where it looks (rad off the way out).
+    fn look_around(&mut self, dt: f32) -> f32 {
+        self.look_s -= dt;
+        if self.look_s <= 0.0 {
+            self.look_s = self.dice.within(guard::LOOKS_S);
+            self.look = self.dice.between(-guard::ASIDE, guard::ASIDE);
+        }
+        self.look
+    }
+
+    /// It warns with its tail when a fish of its size or larger comes near, and leaves the sand alone.
+    fn keep_guard(&mut self, me: &Swimmer, sea: &Sea) {
+        let near = |o: &(V3, f32)| {
+            o.1 > guard::LARGE * me.length_m
+                && dist(o.0, *me.pos) < guard::NEAR * (o.1 + me.length_m)
+        };
+        let company = sea.strangers.iter().any(near);
+        if company && !self.company {
+            self.warnings += 1;
+            self.alarm_s = self.dice.within(guard::HEEDED_S);
+            if self.sifts() {
+                self.act = Act::Hover;
+            }
+        }
+        self.company = company;
     }
 
     pub fn in_hole(&self) -> bool {
@@ -884,11 +963,15 @@ impl Motion {
             self.begin(me, sea);
         }
         self.clock += dt;
+        self.alarm_s -= dt;
         self.flick_pennant(me, sea, dt);
         self.gape = (self.gape - pose::SHUTS * dt).max(0.0);
         let near = |t: &(V3, f32)| dist(t.0, *me.pos) < t.1 + FRIGHT_M;
         if me.habit.shy && sea.threats.iter().any(near) {
             self.startle();
+        }
+        if me.on_guard() && (self.sits() || self.sifts()) {
+            self.keep_guard(me, sea);
         }
         match self.act {
             Act::Hover => self.hover(me, sea, dt),
@@ -1080,7 +1163,12 @@ impl Motion {
             return;
         }
         if self.stay_s <= 0.0 {
-            self.stay_s = self.dice.within(me.habit.stay_s);
+            let stays = if me.on_guard() {
+                guard::STAYS_S
+            } else {
+                me.habit.stay_s
+            };
+            self.stay_s = self.dice.within(stays);
             if me.habit.looks_in > 0.0 && self.dice.roll() < me.habit.looks_in {
                 self.act = Act::Retire;
                 return;
@@ -1088,8 +1176,18 @@ impl Motion {
             if me.works && self.dice.roll() < dig::KEEN {
                 self.act = Act::Dig;
                 self.dig = Digs::There;
+                self.sifting = false;
                 self.loads = self.dice.within(dig::LOADS) as u32;
                 self.seat = None;
+                return;
+            }
+            let calm = self.seat.is_some() && self.alarm_s <= 0.0;
+            if calm && me.on_guard() && self.dice.roll() < guard::SIFTS {
+                self.act = Act::Dig;
+                self.dig = Digs::Bites;
+                self.dig_s = dig::BITE_S;
+                self.sifting = true;
+                self.loads = self.dice.within(guard::LOADS) as u32;
                 return;
             }
             if me.habit.picks > 0.0 && self.dice.roll() < me.habit.picks && self.find_pick(me, sea)
@@ -1186,10 +1284,11 @@ impl Motion {
 
         // The body along the ground; on guard at a burrow it looks out, with its tail to the way in
         let mut level = normalize([me.nose[0], 0.0, me.nose[2]]);
-        let guarded = |b: &&Burrow| b.is_near(me.pos[0], me.pos[2], rest::GUARDS * me.length_m);
-        let guarded = me.burrow.filter(guarded);
+        let guarded = me.burrow.filter(|_| me.on_guard());
         if let Some(b) = guarded {
-            level = [b.out[0], 0.0, b.out[1]];
+            let (sin, cos) = self.look_around(dt).sin_cos();
+            let [x, z] = b.out;
+            level = [x * cos + z * sin, 0.0, z * cos - x * sin];
         }
         let along = normalize(add_scaled(level, up, -dot(level, up)));
         let mut rise = rest::SNOUT_UP;
@@ -1561,6 +1660,22 @@ impl Motion {
                 if self.dig_s <= 0.0 {
                     self.gape = 1.0;
                     self.dig = Digs::Up;
+                    if self.sifting {
+                        self.dig = Digs::Sorts;
+                        self.dig_s = guard::SORTS_S;
+                    }
+                }
+            }
+            Digs::Sorts => {
+                let chews = 0.5 + 0.5 * (guard::CHEWS * self.dig_s).sin();
+                self.gape = self.gape.max(guard::CHEWS_WIDE * chews);
+                let level = normalize([me.nose[0], rest::SNOUT_UP, me.nose[2]]);
+                turn(me.nose, level, dig::TURN * dt);
+                if self.dig_s <= 0.0 {
+                    self.dig = Digs::Spits;
+                    self.dig_s = dig::SPIT_S;
+                    self.spits += 1;
+                    self.gape = 1.0;
                 }
             }
             Digs::Up => {
@@ -1602,12 +1717,20 @@ impl Motion {
                 self.gape = self.gape.max(open);
                 if self.dig_s <= 0.0 {
                     self.dig = Digs::There;
+                    if self.sifting {
+                        self.dig = Digs::Bites;
+                        self.dig_s = dig::BITE_S;
+                    }
                     self.loads = self.loads.saturating_sub(1);
-                    if self.loads == 0 || !me.works {
+                    if self.loads == 0 || !(me.works || self.sifting) {
                         self.act = Act::Hover;
                         self.way.clear();
                         self.place = *me.pos;
-                        self.stay_s = 0.0;
+                        self.stay_s = if self.sifting {
+                            self.dice.within(guard::STAYS_S)
+                        } else {
+                            0.0
+                        };
                     }
                 }
             }

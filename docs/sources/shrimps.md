@@ -62,7 +62,7 @@ Code: `shrimp_den.rs` (what it does in the burrow), `burrow.rs` (the burrow, [sh
 
 **Assumed**: breeding from 30 mm on, 500 eggs at 40 mm that hatch after 20 days, a molt every 20 days, male or female for life, pace, rests and all other times. Its fresh mass is reckoned as that of the slender *Lysmata*, too little for so stout an animal. Colours and proportions were judged from photos of wild animals on iNaturalist.
 
-Not modelled: the shot of the large claw and what it kills with it, closing the entrance at night, propping it up with shells and stones, and the flick of the goby's tail that warns the shrimp.
+Not modelled: the shot of the large claw and what it kills with it, closing the entrance at night, and propping it up with shells and stones. The goby's side, with the tail that warns the shrimp, is [here](more-reef-fishes.md#the-burrow-of-the-goby).
 
 ## Dance and signals
 

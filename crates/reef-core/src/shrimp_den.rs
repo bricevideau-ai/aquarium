@@ -488,4 +488,55 @@ mod tests {
         assert_eq!(back.shrimps.count(ShrimpSpecies::Bellulus), 2);
         assert_eq!(back.fishes.burrows().count(), 1);
     }
+
+    /// A large fish that comes near makes the goby quiver its tail, and the shrimp goes in without the goby.
+    #[test]
+    fn it_heeds_the_warning_of_the_goby() {
+        let mut w = tank(1, 1);
+        w.set_fishes(FishSpecies::YellowTang, 1);
+        hours(&mut w, 24);
+        watch(&mut w, 5);
+        let of = |w: &ReefWorld, s| w.fishes.fishes.iter().position(|f| f.species == s);
+        let goby = of(&w, FishSpecies::WatchmanGoby).unwrap();
+        let tang = of(&w, FishSpecies::YellowTang).unwrap();
+        // Once the goby lies on guard
+        let sits = |w: &ReefWorld| w.fishes.fishes[goby].drive().sits;
+        let waited = (0..60).take_while(|_| {
+            watch(&mut w, 1);
+            !sits(&w)
+        });
+        assert!(waited.count() < 60, "never on guard");
+        let warned = w.fishes.fishes[goby].drive().warnings;
+        let [x, y, z] = w.fishes.fishes[goby].pos;
+        w.fishes.fishes[tang].pos = [x, y + 0.05, z];
+        w.advance_snails_visual(1.0 / 60.0);
+        w.advance_snails_visual(1.0 / 60.0);
+        assert_eq!(w.fishes.fishes[goby].drive().warnings, warned + 1);
+        watch(&mut w, 2);
+        assert_eq!(watch(&mut w, 1), [0], "out in spite of the warning");
+    }
+
+    /// Its burrow done, the goby lies on guard there and shifts sand all day, with a shrimp or without.
+    #[test]
+    fn a_goby_on_guard_keeps_shifting_sand() {
+        for (shrimps, days) in [(0, 7), (1, 3)] {
+            let mut w = tank(1, shrimps);
+            hours(&mut w, 24 * days);
+            let burrow = w.fishes.burrows().next().expect("a place").clone();
+            assert!(!burrow.needs_work(&w.sand), "not done yet");
+            watch(&mut w, 5);
+            let (before, mut near, mut sifts) = (w.fishes.fishes[0].motion.spits(), 0, 0);
+            const FRAMES: usize = 60 * 60;
+            for _ in 0..FRAMES {
+                w.advance_snails_visual(1.0 / 60.0);
+                let f = &w.fishes.fishes[0];
+                near += burrow.is_near(f.pos[0], f.pos[2], 0.6 * f.length_m) as usize;
+                sifts += f.motion.sifts() as usize;
+            }
+            let spat = w.fishes.fishes[0].motion.spits() - before;
+            println!("{shrimps} shrimps: {spat} mouthfuls in 1 min, near {near}, sifts {sifts} of {FRAMES} frames");
+            assert!(spat >= 2, "{spat} mouthfuls in a minute");
+            assert!(2 * near > FRAMES, "{near} frames at the burrow");
+        }
+    }
 }

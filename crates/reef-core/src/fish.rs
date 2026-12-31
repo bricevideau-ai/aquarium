@@ -668,6 +668,8 @@ impl Fish {
             flicks: self.motion.flicks,
             gape: self.motion.gape,
             effort: self.effort,
+            sits: self.motion.sits(),
+            warnings: self.motion.warnings,
             dead: false,
         }
     }
@@ -734,7 +736,7 @@ const BY_BURROW_M: f32 = 0.09;
 const DIVES: f32 = 0.22;
 /// Where it keeps guard, as shares of the ramp, and how high the middle of its body is there, relative to when it
 /// lies on the ground. So many other places it keeps.
-const GUARD: [f32; 3] = [0.55, 0.80, 0.95];
+const GUARD: [f32; 3] = [0.35, 0.55, 0.75];
 const GUARD_OVER: f32 = 1.3;
 const ELSEWHERE: usize = 2;
 /// It still guards the burrow from this far off (body lengths).
@@ -1521,6 +1523,9 @@ impl FishState {
             // The one that has been here longer goes first
             let others = self.fishes.iter().filter(|o| o.id < self.fishes[i].id);
             let others: Vec<_> = others.map(|o| (o.pos, o.length_m)).collect();
+            let of = self.fishes[i].species;
+            let strangers = self.fishes.iter().filter(|o| o.species != of);
+            let strangers: Vec<_> = strangers.map(|o| (o.pos, o.length_m)).collect();
             let sea = Sea {
                 baked,
                 flow,
@@ -1532,6 +1537,7 @@ impl FishState {
                 taken: &taken,
                 water,
                 others: &others,
+                strangers: &strangers,
             };
             let species = self.fishes[i].species;
             let burrow = self.burrows.iter().find(|b| b.0 == Some(species));

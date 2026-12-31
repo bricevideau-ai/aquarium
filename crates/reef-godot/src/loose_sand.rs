@@ -127,6 +127,78 @@ impl Lying {
     }
 }
 
+/// Width of the squares by which grains are looked up (m).
+const SQUARE_M: f32 = 0.008;
+
+fn square(v: f32) -> i32 {
+    (v / SQUARE_M).floor() as i32
+}
+
+/// Grains that an animal stands on.
+#[derive(Default)]
+pub struct Stones(Vec<Lying>);
+
+impl Stones {
+    /// Distance (m) from `p` to the nearest of them, less than 0 within one. Nearly right close to it.
+    pub fn distance(&self, p: V3) -> f32 {
+        let p = Vector3::from_array(p);
+        let to = |l: &Lying| {
+            let q = (l.at.basis.transposed() * (p - l.at.origin)).to_array();
+            let k = |power: i32| -> f32 {
+                let sum: f32 = (0..3).map(|i| (q[i] / l.half[i].powi(power)).powi(2)).sum();
+                sum.sqrt()
+            };
+            let (near, steep) = (k(1), k(2));
+            if steep < 1e-6 {
+                -l.half[1]
+            } else {
+                near * (near - 1.0) / steep
+            }
+        };
+        self.0.iter().map(to).fold(f32::MAX, f32::min)
+    }
+
+    /// Height (m) of the highest of them at `x`, `z`.
+    pub fn top(&self, x: f32, z: f32) -> Option<f32> {
+        let of = |l: &Lying| {
+            // Where a plumb line leaves the ellipsoid
+            let turned = l.at.basis.transposed();
+            let from = (turned * (Vector3::new(x, l.at.origin.y, z) - l.at.origin)).to_array();
+            let up = (turned * Vector3::UP).to_array();
+            let dot =
+                |a: V3, b: V3| -> f32 { (0..3).map(|i| a[i] * b[i] / l.half[i].powi(2)).sum() };
+            let (a, b, c) = (dot(up, up), dot(from, up), dot(from, from) - 1.0);
+            let root = b * b - a * c;
+            (root > 0.0).then(|| l.at.origin.y + (root.sqrt() - b) / a)
+        };
+        self.0.iter().filter_map(of).reduce(f32::max)
+    }
+}
+
+/// How high an animal is drawn over the smooth sand that it lives on, to stand on the grains.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Raised {
+    pub by_m: f32,
+    known: bool,
+}
+
+impl Raised {
+    /// Follow `to` (m): quickly up a stone, more slowly down.
+    pub fn follow(&mut self, to: f32, dt: f32) -> f32 {
+        const UP_PER_S: f32 = 14.0;
+        const DOWN_PER_S: f32 = 5.0;
+        let rate = if to > self.by_m { UP_PER_S } else { DOWN_PER_S };
+        let share = if self.known {
+            1.0 - (-rate * dt).exp()
+        } else {
+            1.0
+        };
+        self.known = true;
+        self.by_m += (to - self.by_m) * share;
+        self.by_m
+    }
+}
+
 struct Solid {
     body: Rid,
     shape: Rid,
@@ -173,6 +245,8 @@ pub struct LooseSand {
     at_work: Vec<(Vec<Block>, Work)>,
     /// The drawn grains changed since the last frame.
     redraw: bool,
+    /// Numbers of the grains strewn on top, by squares of `SQUARE_M`.
+    squares: HashMap<[i32; 2], Vec<u32>>,
 }
 
 /// Grains in the bed have these shares of their weight in water and of its drag: with all of it the engine lets them slip
@@ -227,6 +301,7 @@ impl LooseSand {
     pub fn clear(&mut self) {
         self.let_go();
         self.tops.clear();
+        self.squares.clear();
         self.moved.clear();
         self.spare.clear();
         self.held.clear();
@@ -272,9 +347,37 @@ impl LooseSand {
             let [x, _, z] = lies.middle();
             lies.at.origin.y = bed.height(x, z) + *over;
         }
+        self.squares.clear();
+        for (slot, lies) in tops.iter().take(on_top).enumerate() {
+            if let Some(l) = lies {
+                let [x, _, z] = l.middle();
+                self.squares
+                    .entry([x, z].map(square))
+                    .or_default()
+                    .push(slot as u32);
+            }
+        }
         self.tops = tops;
         self.on_top = on_top;
         self.redraw = true;
+    }
+
+    /// The drawn grains within `radius` (m) of `at` that lie on the bed, for what stands on them.
+    pub fn stones(&self, at: V3, radius: f32) -> Stones {
+        let near = |l: &Lying| level(l.middle(), at) < radius + l.half[0].max(l.half[2]);
+        let [x, z] = [at[0], at[2]].map(|v| [square(v - radius), square(v + radius)]);
+        let squares = (x[0]..=x[1]).flat_map(|i| (z[0]..=z[1]).map(move |k| [i, k]));
+        let strewn = squares
+            .filter_map(|s| self.squares.get(&s))
+            .flatten()
+            .map(|&slot| slot as usize)
+            .filter(|slot| !self.solids.contains_key(slot) && !self.moved.contains_key(slot))
+            .filter_map(|slot| self.tops[slot]);
+        let moved = (self.moved.iter())
+            .filter(|(slot, _)| !self.solids.contains_key(slot))
+            .map(|(_, m)| m.0);
+        let solid = self.solids.values().filter(|s| !s.flies).map(|s| s.lies);
+        Stones(strewn.chain(moved).chain(solid).filter(near).collect())
     }
 
     /// How many grains move at the moment, and how many are solid.
