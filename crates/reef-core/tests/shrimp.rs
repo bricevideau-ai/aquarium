@@ -14,8 +14,7 @@ use reef_kernels::PatchMaterial;
 /// A tank with only the given numbers of cleaner, fire, peppermint and coral banded shrimps.
 fn tank(shrimps: [usize; 4]) -> ReefWorld {
     let mut cfg = TankConfig::default();
-    cfg.cleanup_crew.trochus_count = 0;
-    cfg.cleanup_crew.cerith_count = 0;
+    cfg.cleanup_crew.snails = Default::default();
     cfg.cleanup_crew.shrimps[..4].copy_from_slice(&shrimps);
     fast_world_of(cfg)
 }

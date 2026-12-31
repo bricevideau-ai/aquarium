@@ -132,6 +132,8 @@ pub struct Algae {
 #[derive(Clone, Copy, Debug)]
 pub struct SettledTraits {
     pub name: &'static str,
+    /// Name of its columns in `telemetry.csv`.
+    pub key: &'static str,
     /// Size when bought and at most, and below which one dies.
     pub stock_m: f32,
     pub max_m: f32,
@@ -170,6 +172,7 @@ pub struct SettledTraits {
 
 const BUBBLE_TIP: SettledTraits = SettledTraits {
     name: "Bubble-tip anemone",
+    key: "anemone",
     stock_m: 0.080,
     max_m: 0.30,
     least_m: 0.015,
@@ -210,6 +213,7 @@ const BUBBLE_TIP: SettledTraits = SettledTraits {
 
 const CROCEA: SettledTraits = SettledTraits {
     name: "Giant clam",
+    key: "giant_clam",
     stock_m: 0.045,
     max_m: 0.15,
     least_m: 0.0,
@@ -248,6 +252,7 @@ const CROCEA: SettledTraits = SettledTraits {
 
 const FEATHER_DUSTER: SettledTraits = SettledTraits {
     name: "Feather duster",
+    key: "feather_duster",
     stock_m: 0.050,
     max_m: 0.10,
     least_m: 0.0,

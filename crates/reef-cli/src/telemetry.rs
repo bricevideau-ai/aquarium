@@ -3,6 +3,10 @@
 use std::fmt::Display;
 
 use reef_core::coral::{CoralTelemetry, StonySpecies};
+use reef_core::fish::FishSpecies;
+use reef_core::settled::SettledSpecies;
+use reef_core::shrimp::ShrimpSpecies;
+use reef_core::urchin::UrchinSpecies;
 use reef_core::SnailSpecies::{self, *};
 use reef_core::WorldTelemetry;
 use reef_kernels::units::SECONDS_PER_DAY;
@@ -75,7 +79,8 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     out.number("sargassum_n_pct", 2, w.macroalga.n_pct);
     out.number("sargassum_p_pct", 3, w.macroalga.p_pct);
     out.count("sargassum_plants", w.macroalga.plants);
-    for (u, name) in w.urchins.iter().zip(["urchin", "long_spined_urchin"]) {
+    for (u, species) in w.urchins.iter().zip(UrchinSpecies::ALL) {
+        let name = species.traits().key;
         out.count(&format!("{name}s"), u.alive);
         out.number(&format!("{name}_diameter_mm"), 1, u.diameter_mm);
         out.number(&format!("{name}_condition"), 3, u.condition);
@@ -153,20 +158,23 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
     out.count("collonista_born", born(Collonista));
     out.count("collonista_died", died(Collonista));
     out.count("hermit_crab_died", died(HermitCrab));
-    for (name, species) in [
-        ("emerald_crab", EmeraldCrab),
-        ("brittle_star", BrittleStar),
-        ("serpent_star", SerpentStar),
-        ("astraea", Astraea),
-        ("turbo", Turbo),
-        ("star_snail", StarSnail),
-    ] {
+    let by_group = [
+        EmeraldCrab,
+        BrittleStar,
+        SerpentStar,
+        Astraea,
+        Turbo,
+        StarSnail,
+    ];
+    let later = &SnailSpecies::ALL[StarSnail as usize + 1..];
+    for species in by_group.into_iter().chain(later.iter().copied()) {
+        let name = species.traits().key;
         out.count(&format!("{name}_n"), alive(species));
         out.number(&format!("{name}_condition"), 3, condition(species));
         out.count(&format!("{name}_died"), died(species));
     }
-    let settled = ["anemone", "giant_clam", "feather_duster"];
-    for (q, name) in w.settled.iter().zip(settled) {
+    for (q, species) in w.settled.iter().zip(SettledSpecies::ALL) {
+        let name = species.traits().key;
         out.count(&format!("{name}_n"), q.alive);
         out.number(&format!("{name}_cm"), 2, q.size_cm);
         out.number(&format!("{name}_condition"), 3, q.condition);
@@ -178,36 +186,15 @@ pub fn columns(w: &WorldTelemetry) -> Vec<(String, String)> {
         out.number(&format!("{key}_n_pct"), 2, q.n_pct);
         out.number(&format!("{key}_p_pct"), 3, q.p_pct);
     }
-    for (q, name) in w
-        .shrimps
-        .iter()
-        .zip(["cleaner", "fire", "peppermint", "coral_banded"])
-    {
-        out.count(&format!("{name}_shrimp_n"), q.alive);
-        out.number(&format!("{name}_shrimp_length_mm"), 1, q.length_mm);
-        out.number(&format!("{name}_shrimp_condition"), 2, q.condition);
-        out.count(&format!("{name}_shrimp_snails_eaten"), q.snails_eaten);
+    for (q, species) in w.shrimps.iter().zip(ShrimpSpecies::ALL) {
+        let name = species.traits().key;
+        out.count(&format!("{name}_n"), q.alive);
+        out.number(&format!("{name}_length_mm"), 1, q.length_mm);
+        out.number(&format!("{name}_condition"), 2, q.condition);
+        out.count(&format!("{name}_snails_eaten"), q.snails_eaten);
     }
-    let names = [
-        "firefish",
-        "yellow_tang",
-        "purple_tang",
-        "clownfish",
-        "anthias",
-        "cardinalfish",
-        "six_line_wrasse",
-        "blue_tang",
-        "foxface",
-        "flame_angelfish",
-        "royal_gramma",
-        "chromis",
-        "yellow_wrasse",
-        "lawnmower_blenny",
-        "watchman_goby",
-        "mandarin",
-        "pink_spotted_goby",
-    ];
-    for (q, name) in w.fishes.iter().zip(names) {
+    for (q, species) in w.fishes.iter().zip(FishSpecies::ALL) {
+        let name = species.traits().key;
         out.count(&format!("{name}_n"), q.alive);
         out.number(&format!("{name}_length_mm"), 1, q.length_mm);
         out.number(&format!("{name}_condition"), 2, q.condition);

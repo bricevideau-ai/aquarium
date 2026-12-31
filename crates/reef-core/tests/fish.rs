@@ -17,8 +17,7 @@ use reef_procgen::visual_rock::{visual_rock_sdf, VisualRockOptions};
 /// A tank with only firefish and cleaner shrimps.
 fn tank(firefish: usize, cleaners: usize) -> ReefWorld {
     let mut cfg = TankConfig::default();
-    cfg.cleanup_crew.trochus_count = 0;
-    cfg.cleanup_crew.cerith_count = 0;
+    cfg.cleanup_crew.snails = Default::default();
     cfg.cleanup_crew.shrimps = [cleaners, 0, 0, 0, 0];
     cfg.cleanup_crew.fishes[FishSpecies::Firefish as usize] = firefish;
     fast_world_of(cfg)

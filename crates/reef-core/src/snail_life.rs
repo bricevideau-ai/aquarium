@@ -174,6 +174,8 @@ pub enum Breeding {
 #[derive(Clone, Copy, Debug)]
 pub struct SnailTraits {
     pub name: &'static str,
+    /// Name of its columns in `telemetry.csv`, and of its number in the settings of the tank (`<key>_count`).
+    pub key: &'static str,
     /// Shell length (m) at scale 1, and the largest scale it grows to.
     pub length_m: f32,
     pub max_scale: f32,
@@ -234,6 +236,7 @@ const BOUGHT_MOLT: [f32; 2] = [0.2, 0.6];
 
 const TROCHUS: SnailTraits = SnailTraits {
     name: "Trochus",
+    key: "trochus",
     length_m: 0.019,
     max_scale: 1.5,
     tissue_g: 0.12,
@@ -262,6 +265,7 @@ const TROCHUS: SnailTraits = SnailTraits {
 
 const CERITH: SnailTraits = SnailTraits {
     name: "Cerith",
+    key: "cerith",
     length_m: 0.024,
     max_scale: 1.25,
     tissue_g: 0.05,
@@ -291,6 +295,7 @@ const CERITH: SnailTraits = SnailTraits {
 
 const STOMATELLA: SnailTraits = SnailTraits {
     name: "Stomatella",
+    key: "stomatella",
     // Shells of S. varia are 6 to 17 mm long; the animal reaches 25 mm
     length_m: 0.014,
     max_scale: 1.25,
@@ -322,6 +327,7 @@ const STOMATELLA: SnailTraits = SnailTraits {
 
 const COLUMBELLA: SnailTraits = SnailTraits {
     name: "Dove snail",
+    key: "columbella",
     length_m: 0.013,
     max_scale: 1.15,
     tissue_g: 0.02,
@@ -353,6 +359,7 @@ const COLUMBELLA: SnailTraits = SnailTraits {
 
 const NASSARIUS: SnailTraits = SnailTraits {
     name: "Nassarius",
+    key: "nassarius",
     length_m: 0.021,
     max_scale: 1.15,
     tissue_g: 0.08,
@@ -384,6 +391,7 @@ const NASSARIUS: SnailTraits = SnailTraits {
 /// between molts are assumed. A larger one finds an empty shell that fits.
 const HERMIT_CRAB: SnailTraits = SnailTraits {
     name: "Hermit crab",
+    key: "hermit_crab",
     // Of the shell it lives in
     length_m: 0.018,
     max_scale: 1.5,
@@ -421,6 +429,7 @@ const HERMIT_CRAB: SnailTraits = SnailTraits {
 /// 3/4). Growth and breeding are assumed.
 const COLLONISTA: SnailTraits = SnailTraits {
     name: "Collonista",
+    key: "collonista",
     length_m: 0.0045,
     max_scale: 1.33,
     tissue_g: 0.0016,
@@ -453,6 +462,7 @@ const COLLONISTA: SnailTraits = SnailTraits {
 /// pellets and flesh over algae when it can choose. Time between molts and speed are assumed.
 const EMERALD_CRAB: SnailTraits = SnailTraits {
     name: "Emerald crab",
+    key: "emerald_crab",
     length_m: 0.022,
     max_scale: 1.8,
     tissue_g: 0.67,
@@ -488,6 +498,7 @@ const EMERALD_CRAB: SnailTraits = SnailTraits {
 /// is waste, algae, crumbs and leftovers; ground swept, water combed and growth are assumed.
 const BRITTLE_STAR: SnailTraits = SnailTraits {
     name: "Brittle star",
+    key: "brittle_star",
     length_m: 0.018,
     max_scale: 1.78,
     tissue_g: 0.154,
@@ -518,6 +529,7 @@ const BRITTLE_STAR: SnailTraits = SnailTraits {
 /// known to comb the water, so it does not; for the rest that of the brittle star, whose tissue goes with the disk.
 const SERPENT_STAR: SnailTraits = SnailTraits {
     name: "Serpent star",
+    key: "serpent_star",
     max_scale: 1.5,
     // More of a scavenger (assumed)
     bite: [0.20, 0.10, 0.10, 1.00, 0.20, 0.05],
@@ -530,6 +542,7 @@ const SERPENT_STAR: SnailTraits = SnailTraits {
 /// Growth is assumed.
 const ASTRAEA: SnailTraits = SnailTraits {
     name: "Astraea",
+    key: "astraea",
     length_m: 0.024,
     max_scale: 2.6,
     tissue_g: 0.24,
@@ -550,6 +563,7 @@ const ASTRAEA: SnailTraits = SnailTraits {
 /// *Turbo fluctuosus*, 25 to 86 mm, sold at 3 to 4 cm: scaled from a Trochus like *Astraea*. Growth is assumed.
 const TURBO: SnailTraits = SnailTraits {
     name: "Turbo",
+    key: "turbo",
     length_m: 0.034,
     max_scale: 2.5,
     tissue_g: 0.69,
@@ -571,6 +585,7 @@ const TURBO: SnailTraits = SnailTraits {
 /// The rest is as in *Astraea*.
 const STAR_SNAIL: SnailTraits = SnailTraits {
     name: "Spiny star snail",
+    key: "star_snail",
     length_m: 0.025,
     max_scale: 3.0,
     // The shops say that it likes hair algae best (amount assumed)

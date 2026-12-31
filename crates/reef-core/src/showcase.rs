@@ -12,7 +12,11 @@ use crate::config::{
     PumpConfig, PumpSchedule, TankConfig, ThermalEvapConfig,
 };
 use crate::coral::{Size, StonySpecies};
+use crate::ecology::SnailSpecies;
+use crate::fish::FishSpecies;
 use crate::mat_coral::MatSpecies;
+use crate::per_species::counts;
+use crate::shrimp::ShrimpSpecies;
 use crate::stock::Kind;
 use crate::vec3::{dot, V3};
 use crate::world::ReefWorld;
@@ -287,11 +291,16 @@ fn euphyllia_garden() -> TankConfig {
             ..Default::default()
         },
         cleanup_crew: CleanupCrewConfig {
-            trochus_count: 8,
-            cerith_count: 0,
-            shrimps: [1, 0, 0, 0, 0],
-            // Yellow and purple tang, three clownfish, three anthias, two cardinalfish, a wrasse
-            fishes: [0, 1, 1, 3, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            snails: counts(&[(SnailSpecies::Trochus as usize, 8)]),
+            shrimps: counts(&[(ShrimpSpecies::Amboinensis as usize, 1)]),
+            fishes: counts(&[
+                (FishSpecies::YellowTang as usize, 1),
+                (FishSpecies::PurpleTang as usize, 1),
+                (FishSpecies::Clownfish as usize, 3),
+                (FishSpecies::Anthias as usize, 3),
+                (FishSpecies::Cardinalfish as usize, 2),
+                (FishSpecies::Wrasse as usize, 1),
+            ]),
             ..Default::default()
         },
         macroalga: crate::macroalga::MacroalgaConfig {

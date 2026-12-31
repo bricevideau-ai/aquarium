@@ -38,6 +38,8 @@ pub struct Entry {
     /// Name in the viewer's panel, and the hint that comes up over it.
     pub label: &'static str,
     pub tip: &'static str,
+    /// Where it lives, for the viewer's page of animals and seaweeds; empty for corals, which are placed by hand.
+    pub note: &'static str,
     /// The viewer puts no more than this in.
     pub most: usize,
 }
@@ -51,6 +53,7 @@ pub const STOCK: [Entry; 74] = [
         help: "*Trochus* snails on the rock and glass (4 in a new tank)",
         label: "Trochus",
         tip: "",
+        note: "Grazes rock and glass",
         most: MAX_SNAILS,
     },
     Entry {
@@ -59,6 +62,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Cerith snails on the sand (4 in a new tank); they lay eggs",
         label: "Cerith",
         tip: "",
+        note: "Grazes and stirs the sand",
         most: MAX_SNAILS,
     },
     Entry {
@@ -67,6 +71,7 @@ pub const STOCK: [Entry; 74] = [
         help: "*Stomatella* snails, which breed around the full moon",
         label: "Stomatella",
         tip: "Flat trochid snails with a small ear-shaped shell. They hide under the rock by day,\ngraze rock and glass at night, and spawn around the full moon.",
+        note: "Under the rock by day",
         most: MAX_SNAILS,
     },
     Entry {
@@ -75,6 +80,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Dove snails (*Columbella*) on rock and glass, small and fast breeding",
         label: "Dove",
         tip: "Dove snails (Columbella): small grazers of rock and glass. They glue clear egg capsules\nto both and multiply fast.",
+        note: "Rock and glass, breeds fast",
         most: MAX_SNAILS,
     },
     Entry {
@@ -83,6 +89,7 @@ pub const STOCK: [Entry; 74] = [
         help: "*Nassarius* snails, scavengers buried in the sand",
         label: "Nassarius",
         tip: "Scavengers that lie buried with only the siphon out of the sand,\nand come out when they smell food.",
+        note: "Buried until it smells food",
         most: MAX_SNAILS,
     },
     Entry {
@@ -91,6 +98,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Small hermit crabs on rock and sand, which eat algae and leftovers",
         label: "Hermit crabs",
         tip: "Small crabs that live in empty snail shells. They pluck hair algae and turf from rock\nand sand, and come for leftovers and dead animals.",
+        note: "Rock and sand, eats algae and leftovers",
         most: MAX_SNAILS,
     },
     Entry {
@@ -99,6 +107,7 @@ pub const STOCK: [Entry; 74] = [
         help: "*Collonista*, tiny snails that come with live rock and multiply",
         label: "Collonista",
         tip: "Round snails of up to 6 mm that ride in on live rock. They hide by day, eat the films\non rock and glass at night, and multiply on their own.",
+        note: "Tiny, under the rock by day",
         most: MAX_TINY_SNAILS,
     },
     Entry {
@@ -107,6 +116,7 @@ pub const STOCK: [Entry; 74] = [
         help: "*Astraea* snails (*Lithopoma tectum*) on the rock and glass",
         label: "Astraea",
         tip: "A knobbly cone 2 to 3 cm high that grazes turf and films off rock and glass all day.\nIt does not breed in a tank.",
+        note: "Grazes rock and glass",
         most: MAX_SNAILS,
     },
     Entry {
@@ -115,6 +125,7 @@ pub const STOCK: [Entry; 74] = [
         help: "*Turbo fluctuosus* snails on the rock and glass",
         label: "Turbo",
         tip: "A large turban snail, 3 to 4 cm when bought, that mows hair algae and turf. It eats several times\nas much as a Trochus and starves where little grows.",
+        note: "Large, eats much hair algae",
         most: MAX_SNAILS,
     },
     Entry {
@@ -123,6 +134,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Emerald crabs (*Mithraculus sculptus*), out on the rock at night",
         label: "Emerald crabs",
         tip: "Mithraculus sculptus hides under the rock by day. At night it plucks hair algae and turf and comes for\nleftovers. It grows by slipping out of its shell, which lies about for some days.",
+        note: "Out on the rock at night, eats algae and leftovers",
         most: MAX_SNAILS,
     },
     Entry {
@@ -131,6 +143,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Brittle stars (*Ophiocoma echinata*), out at night",
         label: "Brittle stars",
         tip: "Ophiocoma echinata hides under the rock by day. At night it sweeps up waste, combs crumbs out of\nthe water with its spiny arms and gathers leftovers.",
+        note: "Out at night, sweeps up waste",
         most: MAX_SNAILS,
     },
     Entry {
@@ -139,6 +152,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Banded serpent stars (*Ophiolepis superba*), out at night",
         label: "Serpent stars",
         tip: "Ophiolepis superba, a brittle star with smooth, banded arms and a black star on its back. It hides under the\nrock by day, and comes out at night for waste and leftovers.",
+        note: "Under the rock, out at night for leftovers",
         most: MAX_SNAILS,
     },
     Entry {
@@ -147,6 +161,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Spiny star snails (*Lithopoma phoebium*) on the rock and glass",
         label: "Spiny star snails",
         tip: "An Astraea with long spines around its edge, up to 2.5 cm across when bought. It grazes hair algae\nand films off rock and glass all day, and does not breed in a tank.",
+        note: "Spiny, grazes rock and glass",
         most: MAX_SNAILS,
     },
     Entry {
@@ -155,6 +170,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Collector urchins (2 cm across at first) in the tank",
         label: "Collector urchins",
         tip: "Tripneustes gratilla, put in 2 cm across. It eats Sargassum and turf and scrapes\ncoralline off rock and glass, leaving a bare trail. Give the Sargassum a few weeks\nto root first: a young one is eaten down to the rock.",
+        note: "Grazes rock and glass",
         most: 5,
     },
     Entry {
@@ -163,6 +179,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Long-spined urchins (*Diadema setosum*, 3 cm across without spines at first)",
         label: "Long-spined urchins",
         tip: "Diadema setosum, put in 3 cm across without its spines. Spends the day in a dark hole and scrapes\nalgae and coralline off rock and glass at night. It also eats Xenia.",
+        note: "In a dark hole by day, grazes at night",
         most: 5,
     },
     Entry {
@@ -171,6 +188,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the stony coral *Stylophora pistillata* on the rock",
         label: "Stylophora",
         tip: "Stylophora pistillata, put in as fragments 3.5 cm high. It builds its skeleton from the\ncalcium and alkalinity of the water, feeds on light and drifting particles, and grows\none to three centimetres a year. Each one has its own colour.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -179,6 +197,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the needle coral *Seriatopora hystrix*",
         label: "Hystrix",
         tip: "Seriatopora hystrix, the bird's nest or needle coral, put in as fragments 3.5 cm high: a thicket of\nthin branches with sharp tips and polyps in rows. It calcifies like the Stylophora.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -187,6 +206,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the plating coral *Montipora capricornis*",
         label: "Montipora",
         tip: "Montipora capricornis, put in as fragments 5 cm across: thin plates that wind up in a scroll, with\ntiny polyps on top. Its rim moves one to three centimetres a year, and shades what is below.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -195,6 +215,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the candy cane coral *Caulastrea furcata*",
         label: "Caulastrea",
         tip: "Caulastrea furcata, the candy cane or trumpet coral, put in 3.5 cm high: plump striped polyps, each on\na tube of its own. A polyp divides in two about once a year. By night it puts out short tentacles.\nIt likes a gentle current and half shade.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -203,6 +224,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the torch coral *Euphyllia glabrescens*",
         label: "Torch",
         tip: "Euphyllia glabrescens, the torch, put in 3.5 cm high: long tentacles with a bright knob at the end,\nwhich sway in the current. Its tubes grow about a centimetre a year. It needs 5 cm of room around it.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -211,6 +233,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the branching hammer coral *Euphyllia paraancora*",
         label: "Hammer",
         tip: "Euphyllia (now Fimbriaphyllia) paraancora, the branching hammer, put in 3.5 cm high: tentacles that end\nin a cross-piece like a hammer or an anchor. Its tubes grow about a centimetre a year.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -219,6 +242,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the branching frogspawn coral *Euphyllia paradivisa*",
         label: "Frogspawn",
         tip: "Euphyllia (now Fimbriaphyllia) paradivisa, the branching frogspawn, put in 3.5 cm high: branched tentacles\nwith a knob on every end. Its tubes grow about a centimetre a year.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -227,6 +251,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the flowerpot coral *Goniopora columna*",
         label: "Goniopora",
         tip: "Goniopora columna, the flowerpot, put in as a small dome 2 cm high: hundreds of flowers with 24 petals on\nstalks up to 4 cm long, which stream in the current by day and draw in at night. The dome gains a few\nmillimetres a year all over. It likes a gentle current, half shade and 5 cm of room.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -235,6 +260,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the lobed brain coral *Lobophyllia hemprichii*",
         label: "Lobophyllia",
         tip: "Lobophyllia hemprichii, the lobed brain coral, put in with one or two polyps: each a fleshy ring 3 to 4 cm\nwide, covered with beads, around a bright middle. By night it puts out short tentacles with white tips.\nIt likes a gentle current and half shade.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -243,6 +269,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the staghorn coral *Acropora muricata*",
         label: "Staghorn",
         tip: "Acropora muricata, the staghorn, put in 3.5 cm high: long pointed branches in an open thicket. It is the\nfastest builder of all, up to ten centimetres a year on each branch, and wants bright light, a strong current\nand steady alkalinity.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -251,6 +278,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the bushy coral *Acropora tenuis*",
         label: "Tenuis",
         tip: "Acropora tenuis, put in 3.5 cm high: a cushion of slender branchlets, each ringed with small tubes and\noften tipped in another colour. It wants bright light and a strong current.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -259,6 +287,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the table coral *Acropora hyacinthus*",
         label: "Table Acropora",
         tip: "Acropora hyacinthus, put in 6 cm across: a flat table on a short stalk with a lawn of branchlets on top.\nIts rim moves up to five centimetres a year, and shades all that is below.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -267,6 +296,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the finger coral *Acropora humilis*",
         label: "Humilis",
         tip: "Acropora humilis, put in 3.5 cm high: a cluster of thick fingers, each with one large polyp at its tip. The\nslowest of the Acropora, from the top of the reef, where light and waves are strongest.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -275,6 +305,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the wall hammer coral *Euphyllia ancora*",
         label: "Wall hammer",
         tip: "Euphyllia (now Fimbriaphyllia) ancora, the wall hammer or anchor coral, put in 3.5 cm high: one\nclosed cushion of short tentacles, each with a tip bent like an anchor or a C.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -283,6 +314,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Colonies of the brain coral *Favites*",
         label: "Brain coral",
         tip: "Favites, a brain coral whose polyps share their walls, put in as a small dome: ribbed bowls a centimetre\nwide, each with a bright mouth. It gains 4 to 5 mm a year all over. It likes moderate light and current\nand 5 cm of room, since it stings its neighbours at night.",
+        note: "",
         most: MAX_COLONIES,
     },
     Entry {
@@ -291,6 +323,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Fragments of the pulsing soft coral *Xenia umbellata* on the rock",
         label: "Xenia",
         tip: "Pulsing Xenia, a soft coral put in as fragments of 25 polyps. It needs light and nutrients but\nno calcium or alkalinity, divides every few weeks and can take over the rock.\nTaking a fragment out also takes out all that has grown from it.",
+        note: "",
         most: MatSpecies::Xenia.traits().most_fragments,
     },
     Entry {
@@ -299,6 +332,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Fragments of the crust-forming soft coral *Briareum violaceum* on the rock",
         label: "Briareum",
         tip: "Briareum, a soft coral that covers the rock with a purple crust under a lawn of long polyps.\nThey hide at night, when touched, when it feels bad and while it sheds, a few days every two months.\nPut in as fragments of 20 polyps. It needs light, nutrients and, for the needles of lime in its\ncrust, calcium and alkalinity. Taking a fragment out also takes out all that has grown from it.",
+        note: "",
         most: MatSpecies::Briareum.traits().most_fragments,
     },
     Entry {
@@ -307,6 +341,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Fragments (seven polyps each) of the button polyp *Zoanthus sansibaricus* on the rock",
         label: "Zoanthus",
         tip: "Zoanthus, button polyps that spread as a mat, put in as pieces of seven polyps. Each piece has\ncolours of its own. They close when touched and when they feel bad. They need light and\nnutrients, but no calcium or alkalinity. Taking a piece out also takes out all that has grown from it.",
+        note: "",
         most: MatSpecies::Zoanthus.traits().most_fragments,
     },
     Entry {
@@ -315,6 +350,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Mushrooms *Discosoma nummiforme* on the rock",
         label: "Discosoma",
         tip: "Discosoma, a mushroom coral with a nearly smooth disc up to 5 cm wide. It wants half shade and\nlittle else, bleaches in glare, and leaves pieces of its foot behind that grow into new ones. Each has colours of its own.\nTaking one out also takes out all that has grown from it.",
+        note: "",
         most: MatSpecies::Discosoma.traits().most_fragments,
     },
     Entry {
@@ -323,6 +359,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Mushrooms *Rhodactis indosinensis* on the rock",
         label: "Rhodactis",
         tip: "Rhodactis, the hairy mushroom: a disc of 5 to 8 cm shaggy with short fingers. It splits in two,\nand spreads the fastest of the three mushrooms. Each has colours of its own.\nTaking one out also takes out all that has grown from it.",
+        note: "",
         most: MatSpecies::Rhodactis.traits().most_fragments,
     },
     Entry {
@@ -331,6 +368,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Mushrooms *Ricordea florida* on the rock",
         label: "Ricordea",
         tip: "Ricordea florida, a mushroom coral packed with round beads, 3 to 6 cm wide. It splits in two every\nmonth or two and needs water of 22 to 31 C. Each has colours of its own.\nTaking one out also takes out all that has grown from it.",
+        note: "",
         most: MatSpecies::Ricordea.traits().most_fragments,
     },
     Entry {
@@ -339,6 +377,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Toadstool leather corals *Sarcophyton glaucum* on the rock",
         label: "Sarcophyton",
         tip: "Sarcophyton glaucum, the toadstool: a stalk under a broad cap that folds as it widens, by a centimetre\nor so a year, under a lawn of long polyps. They hide at night, when touched and for days while it sheds\na waxy film. It likes a gentle current, and slows the water around it as it grows.",
+        note: "",
         most: MatSpecies::Sarcophyton.traits().most_fragments,
     },
     Entry {
@@ -347,6 +386,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Lobed leather corals *Lobophytum pauciflorum* on the rock",
         label: "Lobophytum",
         tip: "Lobophytum pauciflorum, a devil's hand: thick upright lobes on a low body, with short polyps. It wants\nmore light and current than the toadstool, and grows slowly. It slows the water around it.",
+        note: "",
         most: MatSpecies::Lobophytum.traits().most_fragments,
     },
     Entry {
@@ -355,6 +395,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Finger leather corals *Sinularia flexibilis* on the rock",
         label: "Finger Sinularia",
         tip: "Sinularia flexibilis, a finger leather: a bush of long soft fingers that sway in the current, and the\nfastest grower of the leather corals. Once in many years it splits in two.",
+        note: "",
         most: MatSpecies::Sinularia.traits().most_fragments,
     },
     Entry {
@@ -363,6 +404,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Tree-like leather corals (*Sinularia*, species unknown) on the rock",
         label: "Tree Sinularia",
         tip: "A Sinularia that grows as a small tree: smooth pale limbs that fork into knobbly branchlets, with\nsmall brown polyps that curl like tiny hands. Its rates are taken from Sinularia flexibilis.",
+        note: "",
         most: MatSpecies::TreeSinularia.traits().most_fragments,
     },
     Entry {
@@ -371,6 +413,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Bubble-tip anemones (*Entacmaea quadricolor*, 8 cm across at first) on the rock",
         label: "Bubble-tip anemone",
         tip: "Entacmaea quadricolor, put in 8 cm across; it can reach 30 cm. It lives on light and on what drifts by, and\nclownfish move into it. It creeps on until light and current suit it, shrinks when it starves, and splits in two\nwhen it has grown large.",
+        note: "Finds its own place, home of clownfish",
         most: 6,
     },
     Entry {
@@ -379,6 +422,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Boring giant clams (*Tridacna crocea*, 4.5 cm long at first) on the rock",
         label: "Giant clam",
         tip: "Tridacna crocea, the smallest giant clam, put in 4.5 cm long; it grows to 15 cm, about 1.5 cm a year at first.\nIt sits high on the rock and slowly starves where the midday light is below about 300 umol/m2/s. It filters\nthe water and builds its shell from calcium and alkalinity. Each one has its own pattern.",
+        note: "High on the rock, in strong light",
         most: 6,
     },
     Entry {
@@ -387,6 +431,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Feather duster worms (*Sabellastarte spectabilis*, crown 5 cm wide at first) on the rock",
         label: "Feather duster",
         tip: "Sabellastarte spectabilis, a worm in a leathery tube, put in with a crown 5 cm wide. It combs drifting food\nout of the water and draws in when something comes close. A starving one throws its crown off and grows\na new one within weeks.",
+        note: "Combs food out of the water",
         most: 8,
     },
     Entry {
@@ -395,6 +440,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Black sea cucumbers (8 cm long at first) on the sand",
         label: "Sea cucumbers",
         tip: "Holothuria atra, put in 8 cm long. It crawls over the sand day and night, mops up\ndetritus and films with the sand they lie on, and leaves clean tracks and pellets.\nWith too little food it shrinks.",
+        note: "Sifts the sand",
         most: 3,
     },
     Entry {
@@ -403,6 +449,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Sand-sifting stars (*Archaster typicus*, 7 cm across at first), for a large, mature sand bed",
         label: "Sand-sifting star",
         tip: "Archaster typicus, put in 7 cm across; it can reach 15 cm and more. Buried half of the time, then out for some\nhours, by day or night, gliding over the sand. It cleans off waste, films of algae and leftovers, and eats some\nof the worms that keep the sand alive. Keepers tell that it starves in small or very clean tanks.",
+        note: "In the sand, for a large, mature bed",
         most: 3,
     },
     Entry {
@@ -411,6 +458,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Pieces of *Halimeda opuntia*, an alga with a skeleton of lime",
         label: "Halimeda",
         tip: "Halimeda opuntia: chains of small green discs that are two thirds lime. It takes up calcium and alkalinity as\nit grows, few animals eat it, and once in a while a whole plant turns white overnight as it spawns.",
+        note: "On the rock, takes up calcium and alkalinity",
         most: SeaweedSpecies::Halimeda.traits().most,
     },
     Entry {
@@ -419,6 +467,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Pieces of sea grapes (*Caulerpa racemosa*)",
         label: "Sea grapes",
         tip: "Caulerpa racemosa: bunches of little green grapes on a runner that creeps over rock and sand, and over what\nstands in its way. Now and then a whole plant spawns, dies overnight and clouds the water.",
+        note: "Creeps over rock and sand",
         most: SeaweedSpecies::Racemosa.traits().most,
     },
     Entry {
@@ -427,6 +476,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Pieces of the blade seaweed *Caulerpa prolifera*",
         label: "Blade Caulerpa",
         tip: "Caulerpa prolifera: smooth green blades up to 11 cm high on a runner that spreads over the sand and the foot of\nthe rock. Like sea grapes it can spawn and die overnight.",
+        note: "Creeps over sand and low rock",
         most: SeaweedSpecies::Prolifera.traits().most,
     },
     Entry {
@@ -435,6 +485,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Balls of the thread alga *Chaetomorpha linum*, the usual plant of refugiums",
         label: "Chaetomorpha",
         tip: "Chaetomorpha linum: a loose ball of stiff green threads that lies on the sand and grows as large as the light lets\nit. The usual plant of a refugium: taking it out takes out the nitrate and phosphate it has bound.",
+        note: "A loose ball on sand or level rock, takes up nitrate",
         most: SeaweedSpecies::Chaetomorpha.traits().most,
     },
     Entry {
@@ -443,6 +494,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Bushes of the red seaweed *Gracilaria*",
         label: "Gracilaria",
         tip: "Gracilaria: a red bush of round forked branches, up to 15 cm high. It stores nitrate, and tangs and urchins\nlike it.",
+        note: "A bush on the rock, food for tangs and urchins",
         most: SeaweedSpecies::Gracilaria.traits().most,
     },
     Entry {
@@ -451,6 +503,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Sea lettuce (*Ulva lactuca*)",
         label: "Sea lettuce",
         tip: "Ulva lactuca: thin ruffled green sheets. The fastest grower of all where nitrate and phosphate are high, and the\nfirst to be eaten.",
+        note: "Fast where nitrate and phosphate are high",
         most: SeaweedSpecies::Ulva.traits().most,
     },
     Entry {
@@ -459,6 +512,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Bubble algae (*Valonia ventricosa*)",
         label: "Bubble algae",
         tip: "Valonia ventricosa: glossy green bubbles up to 2.5 cm wide, each a single cell. They creep up between corals from\nspores. Emerald crabs eat them.",
+        note: "Spreads by spores, eaten by emerald crabs",
         most: SeaweedSpecies::Valonia.traits().most,
     },
     Entry {
@@ -467,6 +521,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Scarlet cleaner shrimps (*Lysmata amboinensis*, 42 mm long at first)",
         label: "Cleaner shrimps",
         tip: "Lysmata amboinensis, put in 42 mm long. Picks up leftovers and detritus, and now and then\ncatches a Stomatella. Rocks from side to side at its station to attract fish, more when hungry.\nLives in pairs: of three, one is killed after a molt.",
+        note: "Under a ledge, cleans the fish",
         most: 6,
     },
     Entry {
@@ -475,6 +530,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Fire shrimps (*Lysmata debelius*, 38 mm long at first)",
         label: "Fire shrimps",
         tip: "Lysmata debelius, put in 38 mm long. Shy, comes out at night. Lives in pairs.",
+        note: "Hides by day",
         most: 6,
     },
     Entry {
@@ -483,6 +539,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Peppermint shrimps (*Lysmata wurdemanni*, 34 mm long at first)",
         label: "Peppermint shrimps",
         tip: "Lysmata wurdemanni, put in 34 mm long. Comes out at night and lives in groups.",
+        note: "In groups, out at night",
         most: 6,
     },
     Entry {
@@ -491,6 +548,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Coral banded shrimps (*Stenopus hispidus*, 40 mm long at first)",
         label: "Coral banded shrimps",
         tip: "Stenopus hispidus, put in 40 mm long. Lives in pairs of one male and one female and comes out at\nnight. Fights others of its sex and kills other shrimps that have just molted; hunts Stomatella\nand small hermit crabs.",
+        note: "Under a ledge, out at night, fights other shrimps",
         most: 6,
     },
     Entry {
@@ -499,6 +557,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Tiger pistol shrimps (*Alpheus bellulus*, 35 mm long at first; a pair at most)",
         label: "Tiger pistol shrimps",
         tip: "Alpheus bellulus, put in 35 mm long. Digs a burrow under a rock, and shares it with a watchman goby if there\nis one: the shrimp digs, many times faster than the goby, and the goby keeps watch.",
+        note: "Digs a burrow, which a watchman goby shares",
         most: 2,
     },
     Entry {
@@ -507,6 +566,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Firefish (*Nemateleotris magnifica*, 6 cm long at first; two at most)",
         label: "Firefish",
         tip: "Nemateleotris magnifica, put in 6 cm long. Hovers over its hole by day, facing the current, and snaps at\ndrifting food; sleeps in the hole. Lives in pairs: two at most. Needs food every day: 0.04 g keeps one,\na pair needs 0.1 g. Visits a cleaner shrimp, if there is one.",
+        note: "Hovers over its hole at the foot of the rock",
         most: FishSpecies::Firefish.traits().most,
     },
     Entry {
@@ -515,6 +575,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Yellow tang (*Zebrasoma flavescens*, 10 cm long at first), for a large tank",
         label: "Yellow tang",
         tip: "Zebrasoma flavescens, put in 10 cm long; it grows to 20 cm. Roams the reef all day and grazes films, nori\nand seaweed off rock and glass; sleeps in a crevice. It eats more than the films of a small tank give:\nfeed it nori, some 0.3 g a day. A real one needs a tank of 300 litres or more.",
+        note: "Roams and grazes, for a large tank",
         most: FishSpecies::YellowTang.traits().most,
     },
     Entry {
@@ -523,6 +584,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Purple tang (*Zebrasoma xanthurum*, 10 cm long at first), for a large tank",
         label: "Purple tang",
         tip: "Zebrasoma xanthurum, from the Red Sea, put in 10 cm long; it grows to 25 cm. Lives like the yellow tang\nand eats as much. A real one needs a tank of 300 litres or more.",
+        note: "Roams and grazes, for a large tank",
         most: FishSpecies::PurpleTang.traits().most,
     },
     Entry {
@@ -531,6 +593,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Clownfish (*Amphiprion ocellaris*, 6.5 cm long at first, the others smaller; three at most)",
         label: "Clownfish",
         tip: "Amphiprion ocellaris, the first put in 6.5 cm long, the others smaller. Stays around a bubble-tip\nanemone, or else a torch, hammer or frogspawn coral, a toadstool or Xenia, and sleeps in its tentacles; with none\nof them, among the rocks. Eats what drifts by, some 0.05 g a day each.",
+        note: "Around an anemone, or a torch or toadstool",
         most: FishSpecies::Clownfish.traits().most,
     },
     Entry {
@@ -539,6 +602,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Lyretail anthias (*Pseudanthias squamipinnis*, 8.5 cm long at first, the others smaller; five at most)",
         label: "Lyretail anthias",
         tip: "Pseudanthias squamipinnis, a group that hangs in the current over the reef and hides between the rocks at\nnight. The largest is the male, purple with a long spine on its back; the females are orange. Eats what\ndrifts by, some 0.12 g a day each: it needs feeding several times a day.",
+        note: "Together in the current",
         most: FishSpecies::Anthias.traits().most,
     },
     Entry {
@@ -547,6 +611,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Banggai cardinalfish (*Pterapogon kauderni*, 5.5 cm long at first; four at most)",
         label: "Banggai cardinalfish",
         tip: "Pterapogon kauderni, put in 5.5 cm long. Hangs nearly still in a small group before its shelter among the\nrocks, and eats what drifts by, some 0.05 g a day each.",
+        note: "Hovers before its shelter",
         most: FishSpecies::Cardinalfish.traits().most,
     },
     Entry {
@@ -555,6 +620,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Six-line wrasse (*Pseudocheilinus hexataenia*, 5.5 cm long at first; one at most)",
         label: "Six-line wrasse",
         tip: "Pseudocheilinus hexataenia, put in 5.5 cm long. Slips in and out of the rocks all day and picks at them;\nlives alone. Eats what drifts by, some 0.05 g a day.",
+        note: "In and out of the rocks",
         most: FishSpecies::Wrasse.traits().most,
     },
     Entry {
@@ -563,6 +629,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Blue tang (*Paracanthurus hepatus*, 9 cm long at first; one at most), for a large tank",
         label: "Blue tang",
         tip: "Paracanthurus hepatus, put in 9 cm long; it grows to 31 cm. Roams the reef, picks what drifts by out of the water\nand grazes films and nori. A real one needs a tank of 500 litres or more.",
+        note: "Roams the reef, for a large tank",
         most: FishSpecies::BlueTang.traits().most,
     },
     Entry {
@@ -571,6 +638,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Foxface (*Siganus vulpinus*, 10 cm long at first; one at most), for a large tank",
         label: "Foxface",
         tip: "Siganus vulpinus, put in 10 cm long; it grows to 20 cm. Grazes films, hair algae, seaweed and nori like a tang;\nfeed it nori in a small tank. Its back fin has venomous spines. It turns blotchy brown at night.",
+        note: "Roams and grazes, for a large tank",
         most: FishSpecies::Foxface.traits().most,
     },
     Entry {
@@ -579,6 +647,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Flame angelfish (*Centropyge loricula*, 6.5 cm long at first; one at most)",
         label: "Flame angelfish",
         tip: "Centropyge loricula, put in 6.5 cm long. Goes from hole to hole all day and nips films off the rock; also takes\ndrifting food and nori. Real ones may nip at corals, which it does not do here.",
+        note: "From hole to hole, nips at the rock",
         most: FishSpecies::FlameAngel.traits().most,
     },
     Entry {
@@ -587,6 +656,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Royal gramma (*Gramma loreto*, 5 cm long at first; one at most)",
         label: "Royal gramma",
         tip: "Gramma loreto, put in 5 cm long. Stays under its ledge, belly to the rock, so that it often hangs upside\ndown. Eats what drifts by.",
+        note: "Upside down under its ledge",
         most: FishSpecies::RoyalGramma.traits().most,
     },
     Entry {
@@ -595,6 +665,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Blue-green chromis (*Chromis viridis*, 4.5 cm long at first; seven at most)",
         label: "Blue-green chromis",
         tip: "Chromis viridis, put in 4.5 cm long. A shoal hangs in the current over the rocks and snaps at drifting food;\nsleeps between the rocks. The largest bullies the others: in a small group the last one stays thin,\nso six or seven do best, and other big fishes help.",
+        note: "A shoal in the current",
         most: FishSpecies::Chromis.traits().most,
     },
     Entry {
@@ -603,6 +674,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Yellow wrasse (*Halichoeres chrysus*, 7 cm long at first; two at most)",
         label: "Yellow wrasse",
         tip: "Halichoeres chrysus, put in 7 cm long. Searches sand and rocks for copepods all day and takes drifting food;\ndives under the sand for the night, so it wants a bed of some 5 cm.",
+        note: "Searches rock and sand, sleeps under it",
         most: FishSpecies::YellowWrasse.traits().most,
     },
     Entry {
@@ -611,6 +683,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Lawnmower blenny (*Salarias fasciatus*, 8 cm long at first; one at most)",
         label: "Lawnmower blenny",
         tip: "Salarias fasciatus, put in 8 cm long. Sits on the rocks and hops from place to place, scraping films and hair\nalgae. It eats nothing else here: it starves in a tank that is too clean for it.",
+        note: "Sits on the rock, eats only algae",
         most: FishSpecies::Blenny.traits().most,
     },
     Entry {
@@ -619,6 +692,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Yellow watchman goby (*Cryptocentrus cinctus*, 6 cm long at first; a pair at most)",
         label: "Yellow watchman goby",
         tip: "Cryptocentrus cinctus, put in 6 cm long. Rests on the sand near a rock and snaps at what drifts by; digs\na burrow under a rock, alone or as a pair. Real gobies of this genus quarrel: keep one species of them in a tank.",
+        note: "On the sand, dives into it",
         most: FishSpecies::WatchmanGoby.traits().most,
     },
     Entry {
@@ -627,6 +701,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Mandarin (*Synchiropus splendidus*, 4.5 cm long at first; a pair at most), for a mature tank",
         label: "Mandarin",
         tip: "Synchiropus splendidus, put in 4.5 cm long. Walks over the rocks and picks copepods, and takes no other food.\nIt starves within weeks where they are few: give it a large, mature tank.",
+        note: "Eats only copepods, for a mature tank",
         most: FishSpecies::Mandarin.traits().most,
     },
     Entry {
@@ -635,6 +710,7 @@ pub const STOCK: [Entry; 74] = [
         help: "Pink-spotted watchman goby (*Cryptocentrus leptocephalus*, 8 cm long at first; a pair at most)",
         label: "Pink-spotted watchman goby",
         tip: "Cryptocentrus leptocephalus, put in 8 cm long. Lives like the yellow one but grows larger, to 14.5 cm, and moves\nmuch more sand: it digs a burrow under a rock and keeps guard on its ramp. Better not kept with the yellow one: they quarrel.",
+        note: "Digs a large burrow under a rock",
         most: FishSpecies::PinkGoby.traits().most,
     },
 ];

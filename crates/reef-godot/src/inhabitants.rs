@@ -17,7 +17,7 @@ use crate::{
 impl ReefController {
     /// What can live in the tank, in the order that `set_stock` and `stock_counts` go by
     /// (`reef_core::stock::STOCK`): a dictionary each with `group`, `arg` (option on the command
-    /// line), `label`, `tip` and `most`.
+    /// line), `label`, `tip`, `note` and `most`.
     #[func]
     fn stock_list() -> VarArray {
         let entry = |e: &stock::Entry| {
@@ -26,6 +26,7 @@ impl ReefController {
             d.set("arg", &GString::from(&format!("--{}", e.arg)));
             d.set("label", e.label);
             d.set("tip", e.tip);
+            d.set("note", e.note);
             d.set("most", e.most as i64);
             d.to_variant()
         };

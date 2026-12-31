@@ -17,7 +17,7 @@ use reef_kernels::PatchMaterial;
 fn tank<const N: usize>(snails: [usize; N]) -> ReefWorld {
     let mut cfg = TankConfig::default();
     for (species, n) in SnailSpecies::ALL.into_iter().zip(snails) {
-        *cfg.cleanup_crew.snails_mut(species) = n;
+        cfg.cleanup_crew.snails[species as usize] = n;
     }
     fast_world_of(cfg)
 }

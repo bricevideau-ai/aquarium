@@ -3,58 +3,6 @@ extends VBoxContainer
 ## A panel that puts animals or seaweeds in and takes them out: they find their own place.
 
 const ANIMALS: Array[String] = ["fish", "shrimp", "settled", "urchin", "cucumber", "sand star", "snail"]
-## Where each lives, by its name on the command line.
-const NOTES: Dictionary = {
-	"--firefish": "Hovers over its hole at the foot of the rock",
-	"--yellow-tang": "Roams and grazes, for a large tank",
-	"--purple-tang": "Roams and grazes, for a large tank",
-	"--clownfish": "Around an anemone, or a torch or toadstool",
-	"--anthias": "Together in the current",
-	"--cardinalfish": "Hovers before its shelter",
-	"--six-line-wrasse": "In and out of the rocks",
-	"--blue-tang": "Roams the reef, for a large tank",
-	"--foxface": "Roams and grazes, for a large tank",
-	"--flame-angelfish": "From hole to hole, nips at the rock",
-	"--royal-gramma": "Upside down under its ledge",
-	"--chromis": "A shoal in the current",
-	"--yellow-wrasse": "Searches rock and sand, sleeps under it",
-	"--lawnmower-blenny": "Sits on the rock, eats only algae",
-	"--watchman-goby": "On the sand, dives into it",
-	"--mandarin": "Eats only copepods, for a mature tank",
-	"--pink-spotted-goby": "Digs a large burrow under a rock",
-	"--cleaner-shrimps": "Under a ledge, cleans the fish",
-	"--fire-shrimps": "Hides by day",
-	"--peppermint-shrimps": "In groups, out at night",
-	"--coral-banded-shrimps": "Under a ledge, out at night, fights other shrimps",
-	"--pistol-shrimps": "Digs a burrow, which a watchman goby shares",
-	"--anemones": "Finds its own place, home of clownfish",
-	"--giant-clams": "High on the rock, in strong light",
-	"--feather-dusters": "Combs food out of the water",
-	"--urchins": "Grazes rock and glass",
-	"--long-spined-urchins": "In a dark hole by day, grazes at night",
-	"--cucumbers": "Sifts the sand",
-	"--sand-stars": "In the sand, for a large, mature bed",
-	"--trochus": "Grazes rock and glass",
-	"--cerith": "Grazes and stirs the sand",
-	"--stomatella": "Under the rock by day",
-	"--columbella": "Rock and glass, breeds fast",
-	"--hermit-crabs": "Rock and sand, eats algae and leftovers",
-	"--nassarius": "Buried until it smells food",
-	"--collonista": "Tiny, under the rock by day",
-	"--astraea": "Grazes rock and glass",
-	"--turbo": "Large, eats much hair algae",
-	"--star-snails": "Spiny, grazes rock and glass",
-	"--emerald-crabs": "Out on the rock at night, eats algae and leftovers",
-	"--brittle-stars": "Out at night, sweeps up waste",
-	"--halimeda": "On the rock, takes up calcium and alkalinity",
-	"--caulerpa-racemosa": "Creeps over rock and sand",
-	"--caulerpa-prolifera": "Creeps over sand and low rock",
-	"--chaetomorpha": "A loose ball on sand or level rock, takes up nitrate",
-	"--gracilaria": "A bush on the rock, food for tangs and urchins",
-	"--sea-lettuce": "Fast where nitrate and phosphate are high",
-	"--bubble-algae": "Spreads by spores, eaten by emerald crabs",
-	"--serpent-stars": "Under the rock, out at night for leftovers",
-}
 
 var _stock: TankStock
 var _numbers: Dictionary = {}
@@ -79,7 +27,7 @@ func _add_row(k: int) -> void:
 	text.add_theme_constant_override("separation", 0)
 	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	text.add_child(UiKit.label(entry["label"]))
-	text.add_child(UiKit.note(NOTES.get(entry["arg"], "")))
+	text.add_child(UiKit.note(entry["note"]))
 	row.add_child(text)
 	_less[k] = UiKit.button("–", func(): _stock.set_count(k, _stock.counts[k] - 1))
 	_more[k] = UiKit.button("+", func(): _stock.set_count(k, _stock.counts[k] + 1))
