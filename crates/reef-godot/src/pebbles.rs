@@ -10,20 +10,24 @@ use reef_kernels::chem::SP_H2S;
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::units::molar_mass;
 use reef_kernels::{idx_2d, idx_sand, PatchMaterial};
+use reef_procgen::sand_cover::{self, Bed, Cover, Pebble};
 
 use crate::bedvis::sulfide_stain;
 use crate::flowvis::next_rand;
-use crate::loose_sand::{seen_layers, Lying, TankBed, SPARE};
-use crate::paint::SPREAD;
+use crate::loose_sand::{hidden, Lying, TankBed, SPARE};
 use crate::surfacevis::COVERING_G_M2;
 use crate::{procvis, ReefController};
 
 /// Radius (m) of the next grain: coral rubble 2.5 to 8.4 mm wide, more of the small ones.
 fn grain_radius(rng: &mut u32) -> f32 {
+    radius_by(next_rand(rng))
+}
+
+fn radius_by(r: f32) -> f32 {
     const LEAST_M: f32 = 0.00125;
     const MORE_M: f32 = 0.00295;
     const FEW_LARGE: f32 = 1.55;
-    LEAST_M + next_rand(rng).powf(FEW_LARGE) * MORE_M
+    LEAST_M + r.powf(FEW_LARGE) * MORE_M
 }
 
 /// Brightness of the next grain against the others of its kind.
@@ -49,55 +53,111 @@ fn grain_color(pick: f32, tone: f32) -> Color {
     Color::from_rgba(r, g, b, alpha)
 }
 
-/// Colour of a grain from under the sand, by two random numbers.
+/// Colour of a grain by two random numbers.
 pub(crate) fn buried_grain_color([pick, tone]: [f32; 2]) -> Color {
     grain_color(pick, 0.86 + tone * 0.22)
 }
 
-/// Half the size of the next grain (m): longer than wide, and flat.
-fn grain_half(rng: &mut u32) -> [f32; 3] {
-    let r = grain_radius(rng);
-    [(1.08, 0.72), (0.55, 0.36), (0.80, 0.48)]
-        .map(|(least, more)| r * (least + next_rand(rng) * more))
+/// The pebbles on top of a bed, with those one sees between them.
+pub(crate) struct Laid {
+    pub lies: Vec<Option<Lying>>,
+    pub colors: Vec<Color>,
+    /// The first so many are seen from above.
+    pub on_top: usize,
 }
 
-/// How the next grain is turned: any way about the vertical, and tipped a little.
-fn grain_turn(rng: &mut u32) -> Basis {
-    /// The range in which it is tipped (rad).
-    const TIPPED: f32 = 0.62;
-    let yaw = next_rand(rng) * std::f32::consts::TAU;
-    let pitch = (next_rand(rng) - 0.5) * TIPPED;
-    let roll = (next_rand(rng) - 0.5) * TIPPED;
-    Basis::from_euler(EulerOrder::YXZ, Vector3::new(pitch, yaw, roll))
+/// A settled pebble, moved up by `up` (m).
+fn at_rest(p: &Pebble, up: f32) -> Lying {
+    let [x, y, z] = p.axes.map(Vector3::from_array);
+    let at = Vector3::from_array(p.pos) + Vector3::UP * up;
+    Lying {
+        at: Transform3D::new(Basis::from_cols(x, y, z), at),
+        half: p.half,
+    }
 }
 
-/// The middle of the next grain stands this share of its height over the sand, give or take (m).
-fn grain_stands(rng: &mut u32, high: f32) -> f32 {
-    const PROUD: f32 = 0.34;
-    const UNEVEN_M: f32 = 0.0015;
-    high * PROUD + (next_rand(rng) - 0.35) * UNEVEN_M
-}
-
-/// Grains on a level tray around the origin, half `wide` (m), for a gallery.
-pub(crate) fn tray(wide: f32) -> (Vec<Lying>, Vec<Color>) {
-    /// One for each square of this size (m), as in the tank.
-    const APART_M: f32 = 0.0052;
-    let n = (wide / APART_M) as i32;
-    let mut rng = SPREAD;
-    let mut grain = |i: i32, j: i32| {
-        let place = |k: i32, r: f32| (k as f32 + r - 0.5) * APART_M;
-        let (x, z) = (place(i, next_rand(&mut rng)), place(j, next_rand(&mut rng)));
-        let half = grain_half(&mut rng);
-        let y = grain_stands(&mut rng, half[1]);
-        let at = Transform3D::new(grain_turn(&mut rng), Vector3::new(x, y, z));
-        let tone = grain_tone(&mut rng);
-        (Lying { at, half }, grain_color(next_rand(&mut rng), tone))
+/// Pebbles on a level tray around the origin, half `wide` (m), for a gallery.
+pub(crate) fn tray(wide: f32) -> Laid {
+    let bed = Bed {
+        size: [2.0 * wide; 2],
+        height: &|_, _| 0.0,
+        rock_sdf: &|_| 1.0,
     };
-    (-n..=n)
-        .flat_map(|i| (-n..=n).map(move |j| (i, j)))
-        .map(|(i, j)| grain(i, j))
-        .unzip()
+    let cover = sand_cover::cover(&bed, &radius_by);
+    let lies = |p: &Pebble| {
+        let mut l = at_rest(p, 0.0);
+        l.at.origin -= Vector3::new(wide, 0.0, wide);
+        Some(l)
+    };
+    Laid {
+        lies: cover.pebbles.iter().map(lies).collect(),
+        colors: cover.pebbles.iter().map(color_of).collect(),
+        on_top: cover.on_top,
+    }
 }
+
+fn color_of(p: &Pebble) -> Color {
+    buried_grain_color([p.looks[0], p.looks[1]])
+}
+
+/// The pebbles of a tank on its sand as it is now. They are poured on the bed as it was made, once for each tank.
+fn tank_cover(world: &ReefWorld) -> Laid {
+    /// Fines begin to hide pebbles at this share of the sand, over the next so much, and hide at most this many.
+    const FINES_HIDE: [f32; 2] = [0.06, 0.30];
+    const HIDDEN: f32 = 0.85;
+    let field = &world.baked.field;
+    let tank = world.config.dimensions;
+    let key = {
+        /// Bed and rock are looked at in so many places, to tell whether they are the same.
+        const PLACES: u32 = 4096;
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut key = DefaultHasher::new();
+        [tank.length_x, tank.depth_z]
+            .iter()
+            .for_each(|l| l.to_bits().hash(&mut key));
+        for k in 0..PLACES {
+            let x = (k as f32 + 0.5) / PLACES as f32 * tank.length_x;
+            let z = (k as f32 * std::f32::consts::SQRT_2).fract() * tank.depth_z;
+            let y = field.sand_height(x, z);
+            y.to_bits().hash(&mut key);
+            field.eval_rock_sdf([x, y, z]).to_bits().hash(&mut key);
+        }
+        key.finish()
+    };
+    let mut settled = SETTLED.lock().unwrap_or_else(|e| e.into_inner());
+    if settled.as_ref().is_none_or(|s| s.0 != key) {
+        let bed = Bed {
+            size: [tank.length_x, tank.depth_z],
+            height: &|x, z| field.sand_height(x, z),
+            rock_sdf: &|p| field.eval_rock_sdf(p),
+        };
+        let t0 = std::time::Instant::now();
+        let cover = sand_cover::cover(&bed, &radius_by);
+        godot_print!(
+            "Sand: settled {} pebbles in {:.1} s",
+            cover.pebbles.len(),
+            t0.elapsed().as_secs_f32()
+        );
+        *settled = Some((key, cover));
+    }
+    let cover = &settled.as_ref().expect("just poured").1;
+    let lies = |p: &Pebble| {
+        let [x, _, z] = p.pos;
+        // Where fines fill the pores, fewer coarse grains show
+        let fines = (world.sand.fines_at(x, z) - FINES_HIDE[0]) / FINES_HIDE[1];
+        let shows = p.looks[2] >= fines.clamp(0.0, HIDDEN);
+        // One that is hidden keeps its number, by which the shader and `loose_sand` know the others
+        shows.then(|| at_rest(p, world.sand.height_at(x, z) - p.bed))
+    };
+    Laid {
+        lies: cover.pebbles.iter().map(lies).collect(),
+        colors: cover.pebbles.iter().map(color_of).collect(),
+        on_top: cover.on_top,
+    }
+}
+
+/// The pebbles of the last tank, by a hash of its bed and rock.
+static SETTLED: std::sync::Mutex<Option<(u64, Cover)>> = std::sync::Mutex::new(None);
 
 /// The mesh of all grains: a sphere, which the pebble shader breaks and rounds for each in its own way.
 fn no_grains(cuts: usize) -> Gd<MultiMesh> {
@@ -111,16 +171,16 @@ fn no_grains(cuts: usize) -> Gd<MultiMesh> {
     mm
 }
 
-/// `grains` as a picture, with some to spare.
-pub(crate) fn drawn_grains(grains: &[Option<Lying>], colors: &[Color]) -> Gd<MultiMesh> {
+/// Pebbles as a picture, with some to spare.
+pub(crate) fn drawn_grains(laid: &Laid) -> Gd<MultiMesh> {
     let mut mm = no_grains(2);
-    let hidden = Transform3D::new(Basis::from_scale(Vector3::ZERO), Vector3::ZERO);
-    mm.set_instance_count((grains.len() + SPARE) as i32);
-    for i in 0..grains.len() + SPARE {
-        let at = grains.get(i).copied().flatten();
-        let at = at.map_or(hidden, |g| g.drawn());
-        mm.set_instance_transform(i as i32, at);
-        mm.set_instance_color(i as i32, colors.get(i).copied().unwrap_or(Color::WHITE));
+    let count = laid.lies.len() + SPARE;
+    mm.set_instance_count(count as i32);
+    for i in 0..count {
+        let at = laid.lies.get(i).copied().flatten();
+        mm.set_instance_transform(i as i32, at.map_or(hidden(), |g| g.drawn()));
+        let color = laid.colors.get(i).copied().unwrap_or(Color::WHITE);
+        mm.set_instance_color(i as i32, color);
         mm.set_instance_custom_data(i as i32, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
     }
     mm
@@ -136,11 +196,7 @@ impl ReefController {
     /// and crisp pebble-on-pebble shadows in a single draw call). With `data_cutaway` (a data
     /// overlay on the sand) the grains against the glass are left out: they would cover it.
     #[func]
-    fn build_sand_pebble_multimesh(
-        &mut self,
-        target_count: i32,
-        data_cutaway: bool,
-    ) -> Gd<MultiMesh> {
+    fn build_sand_pebble_multimesh(&mut self, data_cutaway: bool) -> Gd<MultiMesh> {
         // The picture of all grains is coarser from afar
         let cuts = if procvis::SEEN_FROM_AFAR.load(Relaxed) {
             1
@@ -156,106 +212,18 @@ impl ReefController {
             return mm;
         }
 
-        /// Pebbles on the open sand.
-        const FEWEST: i32 = 500;
-        const MOST: i32 = 20_000;
-        /// They are strewn over a grid that ends this far from the glass (m), each anywhere in most of its cell.
-        const EDGE_M: f32 = 0.007;
-        const STREWN: f32 = 0.92;
-        /// Least gap to the glass (m).
-        const GAP_M: f32 = 0.0012;
-        /// One whose middle, this far above the sand, is so deep in the rock is left out (m).
-        const PROBE_M: f32 = 0.003;
-        const IN_ROCK_M: f32 = 0.0015;
-        /// They bank up this high against the rock, from this far away (m).
-        const BANK_M: f32 = 0.0032;
-        const BANK_FROM_M: f32 = 0.028;
-        /// Fines begin to hide pebbles at this share of the sand, over the next so much, and hide at most this many.
-        const FINES_HIDE: [f32; 2] = [0.06, 0.30];
-        const HIDDEN: f32 = 0.85;
-        let tank = world.config.dimensions;
-        let field = &world.baked.field;
-        let desired = target_count.clamp(FEWEST, MOST) as usize;
-        let mut rng = (world.config.aquascape.seed as u32) ^ SPREAD;
-
-        let mut tops: Vec<Option<Lying>> = Vec::with_capacity(desired);
-        let mut colors: Vec<Color> = Vec::with_capacity(desired);
-
-        // Jittered stratified grid + extra scatter so the sand bed has dense, non-overlapping organic relief
-        let grid_x = ((desired as f32 * (tank.length_x / tank.depth_z)).sqrt()).round() as usize;
-        let grid_z = (desired / grid_x.max(1)).max(1);
-        let step_x = (tank.length_x - 2.0 * EDGE_M) / grid_x.max(1) as f32;
-        let step_z = (tank.depth_z - 2.0 * EDGE_M) / grid_z.max(1) as f32;
-
-        for iz in 0..grid_z {
-            for ix in 0..grid_x {
-                let jx = (next_rand(&mut rng) - 0.5) * STREWN;
-                let jz = (next_rand(&mut rng) - 0.5) * STREWN;
-                let half = grain_half(&mut rng);
-                let [sx, sy, sz] = half;
-
-                // Pebbles reach the glass, as real grains do, so no bare strip of sand shows
-                // between the last row and the cutaway (which is drawn 1 mm inside the glass)
-                let max_r = sx.max(sz) + GAP_M;
-                let x =
-                    (EDGE_M + (ix as f32 + 0.5 + jx) * step_x).clamp(max_r, tank.length_x - max_r);
-                let z =
-                    (EDGE_M + (iz as f32 + 0.5 + jz) * step_z).clamp(max_r, tank.depth_z - max_r);
-                let ys = world.sand.height_at(x, z);
-
-                // Skip points buried inside solid live rock, while letting pebbles pile naturally around rock base!
-                let rock_d = field.eval_rock_sdf([x, field.sand_height(x, z) + PROBE_M, z]);
-                if rock_d < -IN_ROCK_M {
-                    continue;
-                }
-
-                // Nestle naturally into the POM pebble bed underneath + gently mound near live rock base
-                let rock_bank = if rock_d < BANK_FROM_M {
-                    (1.0 - rock_d / BANK_FROM_M).clamp(0.0, 1.0) * BANK_M
-                } else {
-                    0.0
-                };
-                let y = ys + grain_stands(&mut rng, sy) + rock_bank;
-
-                let turn = grain_turn(&mut rng);
-                // Sand surface slope: pebbles lie on it
-                let sn = world.sand.normal_at(x, z);
-                let tilt = Basis::from_euler(
-                    EulerOrder::YXZ,
-                    Vector3::new(sn[2].atan2(sn[1]), 0.0, -sn[0].atan2(sn[1])),
-                );
-
-                let c_pick = next_rand(&mut rng);
-                let tone = grain_tone(&mut rng);
-                let col = grain_color(c_pick, tone);
-                // Where fines fill the pores, fewer coarse grains show at the surface (decided
-                // after every draw so the other pebbles keep their places as the sand changes)
-                let fines_cover = ((world.sand.fines_at(x, z) - FINES_HIDE[0]) / FINES_HIDE[1])
-                    .clamp(0.0, HIDDEN);
-                let covered = next_rand(&mut rng) < fines_cover;
-                let at = Transform3D::new(tilt * turn, Vector3::new(x, y, z));
-                // One that is covered keeps its number, by which the shader and `loose_sand` know the others
-                tops.push((!covered).then_some(Lying { at, half }));
-                colors.push(col);
-            }
-        }
-
-        let on_top = tops.len();
-        let size = [tank.length_x, tank.depth_z];
-        let (under, tints) = seen_layers(&TankBed(world), [0.0; 2], size);
-        tops.extend(under);
-        colors.extend(tints);
-        let hidden = Transform3D::new(Basis::from_scale(Vector3::ZERO), Vector3::ZERO);
-        let drawn = |l: &Option<Lying>| l.map_or(hidden, |l| l.drawn());
+        let laid = tank_cover(world);
+        let (tops, mut colors) = (laid.lies, laid.colors);
+        let drawn = |l: &Option<Lying>| l.map_or(hidden(), |l| l.drawn());
         let mut transforms: Vec<Transform3D> = tops.iter().map(drawn).collect();
         // Some to spare for the sand that animals dig up
-        transforms.resize(tops.len() + SPARE, hidden);
+        transforms.resize(tops.len() + SPARE, hidden());
         colors.resize(tops.len() + SPARE, Color::WHITE);
 
         // Real grains packed against the glass from the plenum to the surface, so the sand seen
         // through the glass is lit like the sand top instead of being a painted backdrop
         if !data_cutaway {
-            glass_pebbles(world, &mut rng, &mut transforms, &mut colors);
+            glass_pebbles(world, &mut transforms, &mut colors);
         }
 
         mm.set_instance_count(transforms.len() as i32);
@@ -264,7 +232,7 @@ impl ReefController {
             mm.set_instance_color(i as i32, colors[i]);
             mm.set_instance_custom_data(i as i32, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
         }
-        self.loose_sand.strewn(tops, on_top, &TankBed(world));
+        self.loose_sand.strewn(tops, laid.on_top, &TankBed(world));
         self.update_sand_pebble_ecology(mm.clone());
         mm
     }
@@ -330,7 +298,7 @@ impl ReefController {
             let iz = ((p.z / dx).floor() as isize).clamp(0, nz as isize - 1) as usize;
             let e = grid_eco[idx_2d(ix, iz, nx)];
             let depth = world.sand.height_at(p.x, p.z) - p.y;
-            if depth > BURIED_M {
+            if depth > BURIED_M && !self.loose_sand.is_on_top(i as usize) {
                 // Buried grain against the glass: no film. Tell the shader instead which way the
                 // glass faces and how deep the grain is (negative alpha), for contact shading.
                 // In a corner a grain faces two panes and takes light from both: each axis
@@ -370,12 +338,7 @@ impl ReefController {
 /// Pebbles against the four glass walls, from the plenum screen up to the sand surface, poured
 /// and settled with `reef_procgen::grain_pack`. Same size and colour mix as the surface pebbles; grains in sulfidic sand are stained black like the
 /// cutaway, which stays behind them as the fine matrix seen in the gaps.
-fn glass_pebbles(
-    world: &ReefWorld,
-    _rng: &mut u32,
-    transforms: &mut Vec<Transform3D>,
-    colors: &mut Vec<Color>,
-) {
+fn glass_pebbles(world: &ReefWorld, transforms: &mut Vec<Transform3D>, colors: &mut Vec<Color>) {
     let tank = world.config.dimensions;
     let field = &world.baked.field;
     let sd = world.sand_chem.dims;
@@ -503,6 +466,7 @@ fn glass_pebbles(
                 length_x: tank.length_x,
                 depth_z: tank.depth_z,
                 y_floor,
+                floor: None,
                 band_m: band,
                 glass_gap_m: GAP,
                 rock_sdf: &rock,

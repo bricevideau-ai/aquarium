@@ -17,7 +17,7 @@ type V3 = [f32; 3];
 /// Its back lies this deep once it is quite buried: just under the surface.
 pub const DEEP: f32 = 0.135;
 /// Coarse sand has to lie thicker on it before it is out of sight: this much more (m), about one grain. Assumed.
-pub const COARSE_M: f32 = 0.009;
+pub const COARSE_M: f32 = 0.010;
 /// The arms go down before the middle: at this part of the way they are under.
 const ARMS_FIRST: f32 = 0.88;
 /// Swaying of an arm from its root to its tip, and how fast (rad/s).

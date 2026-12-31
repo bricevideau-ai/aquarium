@@ -11,6 +11,7 @@ pub mod diadema;
 pub mod grain_pack;
 pub mod leather;
 pub mod loose_sand;
+pub mod sand_cover;
 mod support;
 pub mod surface_nets;
 pub mod urchin;
