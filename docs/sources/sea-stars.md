@@ -50,7 +50,7 @@ It lives as the [brittle star](crab-star.md) does, with these differences:
 | When it is out | at night, under the rock by day | the same | [LiveAquaria][live], [Reeflings][ree] |
 | Flesh, upkeep, growth, gait | those of the brittle star for the width of the disk | not found | assumed |
 
-Both are drawn from photos of wild ones on [iNaturalist](https://www.inaturalist.org) and one picture each from the project owner, by eye.
+Both are drawn from photos of wild ones on [iNaturalist](https://www.inaturalist.org) and one picture each from the project owner, by eye. The knobs on the back of *Archaster* are drawn without order: in close photos their rows hardly show between the tufts and the sand on them.
 
 ## Not modelled
 

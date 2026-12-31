@@ -18,6 +18,7 @@ use std::f32::consts::TAU;
 use crate::flowvis::next_rand;
 use reef_kernels::granular::{settling_m_s, sinks_off_m_s2};
 use reef_procgen::loose_sand::{self as grains, Block, Work};
+use reef_procgen::sand_cover::SEEN_M;
 
 type V3 = [f32; 3];
 
@@ -176,7 +177,7 @@ fn in_units(t: &Transform3D) -> Transform3D {
     Transform3D::new(t.basis, t.origin * UNITS)
 }
 
-fn hidden() -> Transform3D {
+pub(crate) fn hidden() -> Transform3D {
     Transform3D::new(Basis::from_scale(Vector3::ZERO), Vector3::ZERO)
 }
 
@@ -195,26 +196,6 @@ fn filling(f: &grains::Filler, mid: V3) -> Lying {
         at: Transform3D::new(turn, Vector3::from_array(mid)),
         half: f.half,
     }
-}
-
-/// The layers under the grains on top that are drawn in the whole tank between two corners
-/// (x, z), with their colours. `None` in rock.
-pub fn seen_layers(
-    bed: &dyn Bed,
-    from: [f32; 2],
-    to: [f32; 2],
-) -> (Vec<Option<Lying>>, Vec<Color>) {
-    let cell = |l: f32| (l / grains::CELL_M).floor() as i32;
-    let ([ax, az], [bx, bz]) = (from.map(cell), to.map(cell));
-    let layers = (0..grains::SEEN_LAYERS)
-        .flat_map(|k| (ax - 1..=bx).flat_map(move |i| (az - 1..=bz).map(move |j| [i, k, j])));
-    let grain = |at| {
-        let f = grains::filler(at);
-        let mid = [f.x, bed.height(f.x, f.z) - f.depth, f.z];
-        let lies = bed.open(mid).then(|| filling(&f, mid));
-        (lies, crate::pebbles::buried_grain_color(f.looks))
-    };
-    layers.map(grain).unzip()
 }
 
 impl LooseSand {
@@ -248,6 +229,11 @@ impl LooseSand {
     /// Whether the drawn grain with this number belongs under the sand.
     pub fn is_from_below(&self, slot: usize) -> bool {
         (self.on_top..self.tops.len() + SPARE).contains(&slot)
+    }
+
+    /// Whether this drawn grain was strewn where one sees it from above.
+    pub fn is_on_top(&self, slot: usize) -> bool {
+        slot < self.on_top
     }
 
     /// The grains of the surface were strewn again, the first `on_top` of `tops`, and those of the layers under it. They are numbered as before: the grains that moved stay so.
@@ -494,8 +480,7 @@ impl LooseSand {
             free(&mut ps, s.body, s.shape);
             changed.insert(slot);
             let [x, y, z] = s.lies.middle();
-            // Deeper than the layers that are always drawn nobody sees it
-            const SEEN_M: f32 = grains::FIRST_M + grains::LAYER_M;
+            // Deeper than that nobody sees it
             let seen = y > bed.height(x, z) - SEEN_M;
             if slot < self.tops.len() || seen {
                 self.moved.insert(slot, s.lies);
@@ -539,13 +524,15 @@ impl LooseSand {
         });
         let taken: Vec<V3> = self.solids.values().map(|s| s.lies.middle()).collect();
         for d in all {
+            /// The first layer over the sand.
+            const ABOVE: i32 = -(((grains::FIRST_M + 0.005) / grains::LAYER_M) as i32);
             let deep = grains::layers(reach_down(d));
             let wide = d.radius + WITHIN;
             let cell = |v: f32| (v / grains::CELL_M).floor() as i32;
             for i in cell(d.at[0] - wide) - 1..=cell(d.at[0] + wide) {
                 for j in cell(d.at[2] - wide) - 1..=cell(d.at[2] + wide) {
                     // From above the sand, where rock may stand
-                    for k in -2..deep {
+                    for k in ABOVE..deep {
                         let at = [i, k, j];
                         let f = grains::filler(at);
                         if level([f.x, 0.0, f.z], d.at) > wide || self.laid.contains(&at) {
@@ -559,8 +546,8 @@ impl LooseSand {
                                 .insert(at, solid(&mut ps, space, lies, true, None));
                             continue;
                         }
-                        if k < grains::SEEN_LAYERS {
-                            // One of `tops`
+                        if k < 0 {
+                            // There lie those of `tops`
                             continue;
                         }
                         self.laid.insert(at);

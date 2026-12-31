@@ -71,7 +71,7 @@ fn told(bones: &[[f32; 8]], at: &Place, seed: f32, shed_days: Option<f32>) -> Va
 /// An arm of a sand star that meets rock rises along it by at most this (m).
 const RISES_M: f32 = 0.012;
 /// Coarse grains stand out of the sand: a sand star lies this much higher on them (m, by eye).
-const ON_GRAINS_M: f32 = 0.002;
+const ON_GRAINS_M: f32 = 0.003;
 
 #[derive(Default)]
 pub struct Crawlers {
@@ -235,12 +235,14 @@ impl Sinking {
     fn to(&mut self, deep: f32, dt: f32) -> Work {
         /// Assumed.
         const COVERS_S: f32 = 20.0;
+        /// Less deep than this it is out of the sand, and what it glides under slides off.
+        const OUT: f32 = 0.02;
         let was = std::mem::replace(&mut self.deep, deep);
         if deep > was {
             self.covers_s = COVERS_S;
             return Work::Digs;
         }
-        if deep < was {
+        if deep < was || deep < OUT {
             self.covers_s = 0.0;
             return Work::Sheds;
         }
@@ -352,15 +354,10 @@ impl CrawlerPuppet {
     /// Lay grains of sand on a tray of half this width (m) around the origin, and let the sand star dig in them.
     #[func]
     fn strew(&mut self, wide: f32) -> Gd<MultiMesh> {
-        let (tops, mut colors) = crate::pebbles::tray(wide);
-        let on_top = tops.len();
-        let mut tops: Vec<_> = tops.into_iter().map(Some).collect();
-        let (under, tints) = crate::loose_sand::seen_layers(&Tray, [-wide; 2], [wide; 2]);
-        tops.extend(under);
-        colors.extend(tints);
-        let mm = crate::pebbles::drawn_grains(&tops, &colors);
+        let laid = crate::pebbles::tray(wide);
+        let mm = crate::pebbles::drawn_grains(&laid);
         self.sand.clear();
-        self.sand.strewn(tops, on_top);
+        self.sand.strewn(laid.lies, laid.on_top);
         mm
     }
 

@@ -26,9 +26,8 @@ const int TOP = 0;
 const int SIDE = 1;
 const int BELOW = 2;
 const int SPINE = 3;
-// Size of the small plates across and along the arm, how much wider the middle row is, and large plates along an edge
-const vec2 PLATE = vec2(0.0128, 0.0150);
-const float KEEL = 1.35;
+// Width of the small knobs (paxillae) on the back, and large plates along an edge
+const float KNOB = 0.0135;
 const float EDGE_PLATES = 46.0;
 
 varying vec3 v_world_pos;
@@ -54,6 +53,31 @@ float blotched(vec3 at) {
 	return smoothstep(0.50, 0.68, 0.55 * spots + 0.30 * (0.5 + 0.5 * bars) + 0.25 * noise3(at * 9.0 + seed * 5.0));
 }
 
+// The knob at `p`: distance from its middle, distance to its edge, and a random number of its own
+vec3 knob(vec2 p) {
+	// How far they are off a square lattice
+	const float OFF = 0.85;
+	vec2 c = floor(p);
+	float first = 9.0;
+	float second = 9.0;
+	float own = 0.0;
+	for (int i = -1; i <= 1; i++) {
+		for (int j = -1; j <= 1; j++) {
+			vec2 cell = c + vec2(float(i), float(j));
+			vec2 mid = cell + 0.5 + OFF * (vec2(hash21(cell + 7.0), hash21(cell + 19.0)) - 0.5);
+			float d = distance(p, mid);
+			if (d < first) {
+				second = first;
+				first = d;
+				own = hash21(cell);
+			} else {
+				second = min(second, d);
+			}
+		}
+	}
+	return vec3(first, second - first, own);
+}
+
 void fragment() {
 	int part = int(UV2.x + 0.5);
 	float marks = blotched(v_local) * mix(0.55, 1.0, fract(seed * 11.3));
@@ -66,26 +90,22 @@ void fragment() {
 	float ao = 1.0;
 	float bump_h = 0.0;
 	if (part == TOP) {
-		// Small plates in rows, those of the middle row larger
-		float x = UV.x / PLATE.x;
-		float half_keel = 0.5 * KEEL;
-		float row = abs(x) < half_keel ? 0.0 : sign(x) * (1.0 + floor(abs(x) - half_keel));
-		float across = row == 0.0 ? x / KEEL : fract(abs(x) - half_keel) - 0.5;
-		float y = UV.y / PLATE.y;
-		vec2 cell = vec2(row + 40.0, floor(y)) + floor(seed * 100.0);
-		float own = hash21(cell);
-		// None quite in its place
-		vec2 off = 0.16 * (vec2(hash21(cell + 7.0), hash21(cell + 19.0)) - 0.5);
-		float d = length(vec2(across, fract(y) - 0.5) + off);
-		// Seen from afar the plates run together
-		float near = 1.0 - smoothstep(0.35, 0.9, max(length(fwidth(UV)) / PLATE.x, 0.0));
-		float plate = mix(0.72, 1.0 - smoothstep(0.32, 0.46, d), near);
+		// Small knobs, packed without order
+		vec2 at = v_local.xz / KNOB + floor(seed * 100.0);
+		vec3 k = knob(at);
+		float own = k.z;
+		// Seen from afar they run together
+		float near = 1.0 - smoothstep(0.35, 0.9, length(fwidth(v_local.xz)) / KNOB);
+		// Each is a tuft of short blunt spines
+		float tuft = noise3(vec3(at * 5.0, own * 9.0));
+		float round_top = smoothstep(0.0, 0.45, k.y) * (1.0 - smoothstep(0.15, 0.62, k.x));
+		float plate = mix(0.62, round_top * mix(0.55, 1.35, tuft), near);
 		vec3 tint = mix(pale, dark, clamp(marks * 0.9 + (own - 0.5) * 0.45, 0.0, 1.0));
-		// Darker in the middle of the body, and along either side of the middle row
+		// Darker in the middle of the body, and a little paler along the middle of an arm
 		tint = mix(tint, dark, 0.45 * smoothstep(0.17, 0.03, UV.y));
-		tint = mix(tint, white, row == 0.0 ? 0.30 : 0.0);
-		col = mix(dark * 0.35, tint * mix(0.80, 1.35, own), plate);
-		bump_h = near * (1.0 - smoothstep(0.15, 0.50, d));
+		tint = mix(tint, white, 0.10 * smoothstep(0.018, 0.006, abs(UV.x)));
+		col = mix(mix(dark, tint, 0.35) * 0.6, tint * mix(0.80, 1.65, own), clamp(plate, 0.0, 1.0));
+		bump_h = near * round_top * mix(0.8, 1.5, own) * mix(0.7, 1.2, tuft);
 		// The outermost row belongs to the edge
 		float rim = smoothstep(0.016, 0.008, UV2.y - abs(UV.x)) * step(0.19, UV.y);
 		float large = abs(fract(UV.y * EDGE_PLATES) - 0.5);

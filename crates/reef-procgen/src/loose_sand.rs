@@ -112,11 +112,8 @@ pub fn carried(p: V3, blocks: &[Block], work: Work) -> V3 {
 /// Grains that fill the sand under the drawn ones lie in a lattice of cells this wide and high.
 pub const CELL_M: f32 = 0.0060;
 pub const LAYER_M: f32 = 0.0041;
-/// The middle of the first layer lies this deep: just under the grains on top.
-pub const FIRST_M: f32 = 0.0031;
-
-/// So many layers are drawn in the whole tank: one sees no deeper between the grains on top.
-pub const SEEN_LAYERS: i32 = 2;
+/// The middle of the first layer lies this deep: under the settled pebbles (`sand_cover`).
+pub const FIRST_M: f32 = crate::sand_cover::SEEN_M + 0.5 * LAYER_M;
 
 /// How many layers reach `deep`.
 pub fn layers(deep: f32) -> i32 {
@@ -170,7 +167,7 @@ pub fn shape(high: f32, r: [f32; 2]) -> V3 {
 }
 
 /// Random number 0..1 of a cell.
-fn unit(at: [i32; 3], k: i32) -> f32 {
+pub fn unit(at: [i32; 3], k: i32) -> f32 {
     let mut h = 0x9e37_79b9_u32;
     for v in [at[0], at[1], at[2], k] {
         h = (h ^ v as u32).wrapping_mul(0x0100_0193);
@@ -181,12 +178,13 @@ fn unit(at: [i32; 3], k: i32) -> f32 {
     (h >> 8) as f32 / (1u32 << 24) as f32
 }
 
+/// Mean radius of a drawn grain against its ellipsoid (`grain_radius` in `coral_pebble.gdshader`).
+pub const FILLS: f32 = 0.88;
+
 /// Corners of the solid shape of a grain with half the size `half`: the drawn grains are worn boulders that stay within
 /// their ellipsoid.
 pub fn hull(half: V3) -> Vec<V3> {
     const CORNERS: usize = 18;
-    /// Mean radius of a drawn grain against its ellipsoid (`grain_radius` in `coral_pebble.gdshader`).
-    const FILLS: f32 = 0.88;
     let golden = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt());
     let corner = |k: usize| {
         let y = 1.0 - 2.0 * (k as f32 + 0.5) / CORNERS as f32;

@@ -23,8 +23,10 @@ pub struct PackDomain<'a> {
     /// Glass walls at x = 0, x = `length_x`, z = 0 and z = `depth_z` (m).
     pub length_x: f32,
     pub depth_z: f32,
-    /// Top of the plenum screen under the sand (m).
+    /// Top of the plenum screen under the sand, or the lowest place of `floor` (m).
     pub y_floor: f32,
+    /// Height of a floor that is not even (m).
+    pub floor: Option<&'a (dyn Fn(f32, f32) -> f32 + Sync)>,
     /// Grain centres stay within this distance of the nearest glass wall: the sand behind,
     /// which is not simulated, holds them in (m).
     pub band_m: f32,
@@ -55,6 +57,7 @@ pub fn settle(grains: &mut [Grain], dom: &PackDomain, substeps: usize, dt: f32) 
     };
 
     let mut prev: Vec<[f32; 3]> = grains.iter().map(|g| g.pos).collect();
+    let mut floors = vec![dom.y_floor; n];
     let mut vel = vec![[0.0_f32; 3]; n];
     let mut rock_d = vec![1.0_f32; n];
     let mut rock_at: Vec<[f32; 3]> = grains.iter().map(|g| g.pos).collect();
@@ -86,6 +89,10 @@ pub fn settle(grains: &mut [Grain], dom: &PackDomain, substeps: usize, dt: f32) 
             for (k, v) in vel[i].iter().enumerate() {
                 grains[i].pos[k] += v * dt;
             }
+        }
+        if let Some(floor) = dom.floor {
+            let at = |(f, g): (&mut f32, &Grain)| *f = floor(g.pos[0], g.pos[2]);
+            floors.par_iter_mut().zip(grains.par_iter()).for_each(at);
         }
         // Neighbour pairs, rebuilt once some grain has moved half the skin since the last build
         let moved = grains
@@ -199,7 +206,7 @@ pub fn settle(grains: &mut [Grain], dom: &PackDomain, substeps: usize, dt: f32) 
                     grains[j].pos[m] -= t * (1.0 - wa);
                 }
             }
-            walls(grains, dom);
+            walls(grains, &floors, dom);
         }
         // Rock: a grain's distance is re-read near the rock, or once it has moved far enough
         // since the last read that it could have reached the rock (distance is 1-Lipschitz)
@@ -247,7 +254,7 @@ pub fn settle(grains: &mut [Grain], dom: &PackDomain, substeps: usize, dt: f32) 
                 grains[i].pos[m] -= slip[m] * FRICTION;
             }
         }
-        walls(grains, dom);
+        walls(grains, &floors, dom);
         // Velocities from the positions, with water drag: grains sink at about
         // TERMINAL_M_S, as sand poured into the tank does
         for i in 0..n {
@@ -258,9 +265,31 @@ pub fn settle(grains: &mut [Grain], dom: &PackDomain, substeps: usize, dt: f32) 
     }
 }
 
-/// Glass, band and plenum floor.
-fn walls(grains: &mut [Grain], dom: &PackDomain) {
-    for gr in grains.iter_mut() {
+/// Call `meet` for all pairs of grains (i, j) whose distance is less than `within` times their summed radii, with the way from
+/// i to j (m).
+pub fn each_pair(grains: &[Grain], within: f32, meet: &mut dyn FnMut(usize, usize, [f32; 3])) {
+    let widest = grains.iter().fold(1e-6_f32, |m, g| m.max(g.rh).max(g.h));
+    let cell = |p: [f32; 3]| p.map(|v| (v / (2.0 * widest * within)).floor() as i32);
+    let mut cells = std::collections::HashMap::<[i32; 3], Vec<usize>>::new();
+    for (j, b) in grains.iter().enumerate() {
+        let [x, y, z] = cell(b.pos);
+        let around = (0..27).map(|k| [x + k % 3 - 1, y + k / 3 % 3 - 1, z + k / 9 - 1]);
+        for &i in around.filter_map(|c| cells.get(&c)).flatten() {
+            let a = grains[i];
+            let d = std::array::from_fn(|k| b.pos[k] - a.pos[k]);
+            let [x, y, z]: [f32; 3] = d;
+            let (r, h) = (a.rh + b.rh, a.h + b.h);
+            if (x * x + z * z) / (r * r) + y * y / (h * h) < within * within {
+                meet(i, j, d);
+            }
+        }
+        cells.entry([x, y, z]).or_default().push(j);
+    }
+}
+
+/// Glass, band and floor.
+fn walls(grains: &mut [Grain], floors: &[f32], dom: &PackDomain) {
+    for (gr, floor) in grains.iter_mut().zip(floors) {
         let lo = dom.glass_gap_m + gr.rh;
         gr.pos[0] = gr.pos[0].clamp(lo, dom.length_x - lo);
         gr.pos[2] = gr.pos[2].clamp(lo, dom.depth_z - lo);
@@ -282,7 +311,7 @@ fn walls(grains: &mut [Grain], dom: &PackDomain) {
                 _ => gr.pos[2] += over,
             }
         }
-        let floor = dom.y_floor + gr.h;
+        let floor = floor + gr.h;
         if gr.pos[1] < floor {
             gr.pos[1] = floor;
         }
@@ -311,6 +340,7 @@ mod tests {
             length_x: 0.06,
             depth_z: 0.06,
             y_floor: 0.02,
+            floor: None,
             band_m: 0.008,
             glass_gap_m: 0.001,
             rock_sdf: &rock,
@@ -373,6 +403,7 @@ mod bench {
             length_x: 0.6,
             depth_z: 0.4,
             y_floor: 0.021,
+            floor: None,
             band_m: 0.0085,
             glass_gap_m: 0.0012,
             rock_sdf: &rock,
