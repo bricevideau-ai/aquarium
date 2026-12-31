@@ -1,5 +1,5 @@
 class_name SettledView
-extends Node3D
+extends TankView
 ## Anemones, giant clams and feather dusters: colours, and one node for each and for each distance.
 
 ## By species: shader, and colour forms as parameters of it
@@ -54,15 +54,10 @@ const OPENS_S: Array[float] = [60.0, 5.0, 14.0]
 
 static var _meshes: Dictionary = {}
 
-var _controller: ReefController
 ## By id: the nodes of an animal, and how far it is out
 var _bodies: Dictionary = {}
 var _out: Dictionary = {}
-var _light := 1.0
 var _sway_clock := 0.0
-
-func _init(controller: ReefController) -> void:
-	_controller = controller
 
 static func material(species: int, look: int) -> ShaderMaterial:
 	var kind := LOOKS[species]
@@ -108,18 +103,17 @@ static func dress(body: Array, pose: Dictionary, out: float) -> void:
 		node.set_instance_shader_parameter("health", Vector2(pose["algae"], 1.0))
 		node.set_instance_shader_parameter("ease", out)
 
-## Move them on by `delta` seconds, in `light_now` against midday.
-func place(delta: float, light_now: float) -> void:
+func move(delta: float, _runs: bool) -> void:
 	_sway_clock += delta
 	var seen: Dictionary = {}
-	for pose: Dictionary in _controller.settled_poses(light_now):
+	for pose: Dictionary in _controller.settled_poses(_light_now):
 		var id: int = pose["id"]
 		var species: int = pose["species"]
 		seen[id] = true
 		var fresh := not _bodies.has(id)
 		if fresh:
 			var mat := material(species, pose["look"])
-			mat.set_shader_parameter("light_intensity", _light)
+			mat.set_shader_parameter("light_intensity", _light_now)
 			_bodies[id] = nodes(species, mat)
 			for node: Node3D in _bodies[id]:
 				node.name = "%s%d" % [LOOKS[species]["shader"].to_pascal_case(), id]
@@ -139,6 +133,6 @@ func place(delta: float, light_now: float) -> void:
 			_out.erase(id)
 
 func light(lm: float) -> void:
-	_light = lm
+	super(lm)
 	for id: int in _bodies:
 		(_bodies[id][0].material_override as ShaderMaterial).set_shader_parameter("light_intensity", lm)

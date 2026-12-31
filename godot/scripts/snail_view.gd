@@ -1,5 +1,5 @@
 class_name SnailView
-extends Node3D
+extends TankView
 ## The snails in the tank, the nori and morsels they eat, and their eggs.
 
 ## Less nori than this is not drawn (g)
@@ -17,11 +17,13 @@ var _morsel_mesh: MeshInstance3D
 var _morsels := PackedInt32Array()
 ## Skins that hermit crabs have cast
 var _skins: MultiMeshInstance3D
-var _controller: ReefController
+## Says how much a full sheet of nori is (g)
+var _full_sheet: Range
 
 ## `placed`: nodes that the scene has already, for the first species.
-func _init(controller: ReefController, placed: Array[MultiMeshInstance3D]) -> void:
-	_controller = controller
+func _init(controller: ReefController, placed: Array[MultiMeshInstance3D], full_sheet: Range) -> void:
+	super(controller)
+	_full_sheet = full_sheet
 	# Procedural snails: surface 0 = grown shell (per-species pigment atlas), 1 = soft body
 	for k in SnailLook.SHELL.size():
 		var shell := Shaders.material("snail_shell")
@@ -76,8 +78,8 @@ func _mould_bodies() -> void:
 		_body_mats[k].set_shader_parameter("draped", lie != null)
 		_body_mats[k].set_shader_parameter("drape", lie)
 
-## Move the snails, and the nori they eat, to where they are now. `put_in_g`: a full sheet of nori.
-func place(put_in_g: float) -> void:
+## Move the snails, and the nori they eat, to where they are now.
+func refresh() -> void:
 	for k in _nodes.size():
 		if _nodes[k].multimesh != null:
 			_controller.update_snail_multimesh(k, _nodes[k].multimesh)
@@ -97,9 +99,15 @@ func place(put_in_g: float) -> void:
 	if _nori.visible and (_nori.mesh == null or _nori.position != at):
 		_nori.position = at
 		_nori.mesh = _controller.build_nori_mesh()
-	(_nori.material_override as ShaderMaterial).set_shader_parameter("left", clampf(nori.w / maxf(put_in_g, 0.001), 0.0, 1.0))
+	(_nori.material_override as ShaderMaterial).set_shader_parameter("left", clampf(nori.w / maxf(_full_sheet.value, 0.001), 0.0, 1.0))
+
+func move(delta: float, runs: bool) -> void:
+	if runs:
+		_controller.advance_snails(delta)
+		refresh()
 
 func light(lm: float) -> void:
+	super(lm)
 	_skins.material_override.set_shader_parameter("light_intensity", lm)
 	for mat in _shell_mats + _body_mats:
 		mat.set_shader_parameter("light_intensity", lm)

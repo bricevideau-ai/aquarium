@@ -78,7 +78,7 @@ func _add_urchin(size: float) -> void:
 	var pose: Dictionary = DiademaPuppet.new().pose(Vector3.ZERO, size, FRAME_S)
 	pose["seed"] = number("--seed", 0.37)
 	pose["banded"] = number("--banded", 0.0)
-	AnimalView.dress_diadema(body, pose, 1.0)
+	UrchinView.dress_diadema(body, pose, 1.0)
 	add_child(body)
 
 func _body(mesh: Mesh, shader: String, length: float) -> MeshInstance3D:

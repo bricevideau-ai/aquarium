@@ -26,12 +26,11 @@ var _coral_page: CoralPage
 var _coral_tool: CoralTool
 var _rock_tool: RockTool
 var _pump_tool: PumpTool
-var _snails: SnailView
-var _animals: AnimalView
-var _settled: SettledView
-var _seaweeds: SeaweedView
+## What lives in it, each drawn by its own view
+var _views: Array[TankView] = []
 var _corals: StonyCoralView
 var _mats: MatCoralView
+var _settings: TankSettings
 var _seed: int = 42
 # Thin-neck rock cutoffs in mm (simulated neck, drawn neck, full pit depth), as in
 # reef_procgen::RockAttachment. Used by the next build.
@@ -93,10 +92,6 @@ const SPEED_QUANTA: Array[float] = [0.0, 1.0, 5.0, 120.0, 3600.0]
 
 var _reef_shader_mat: ShaderMaterial
 var _pebble_shader_mat: ShaderMaterial
-## Whether nori was given on the command line
-var _nori_asked := false
-## Whether days between two scrapings of the back glass were given there
-var _scrape_asked := false
 var _bed_shader_mat: ShaderMaterial
 var _water_shader_mat: ShaderMaterial
 var _godray_shader_mat: ShaderMaterial
@@ -135,6 +130,7 @@ func _ready() -> void:
 	_stock.changed.connect(_on_stock_changed)
 	_ui = ViewerUi.new()
 	hud_root.add_child(_ui)
+	_settings = TankSettings.new(_ui, controller)
 	_lamps = LampPanel.new(controller)
 	_ui.pages["Care"].add_child(_lamps)
 	_light = ReefLight.new(sun_light, reef_spot_light, $FillLight,
@@ -173,25 +169,11 @@ func has_no_tank() -> bool:
 func live_water() -> WaterMotion:
 	return _water
 
-func _on_stock_changed(group: String, telemetry: String) -> void:
+func _on_stock_changed(telemetry: String) -> void:
 	_ui.telemetry.text = telemetry
-	match group:
-		"snail":
-			_snails.place(_ui.nori_spin.value)
-			_animals.place_crawlers(0.0, _current_light_m)
-		"urchin": _animals.place_urchins(0.0, _current_light_m)
-		"cucumber": _animals.place_cucumbers()
-		"sand star": _animals.place_crawlers(0.0, _current_light_m)
-		"shrimp": _animals.place_shrimps(0.0, _current_light_m)
-		"fish": _animals.place_fishes(0.0)
-		"settled": _settled.place(0.0, _current_light_m)
-		"seaweed": _seaweeds.place()
-		"stony":
-			if _tank_ready:
-				_corals.refresh()
-		"mat":
-			if _tank_ready:
-				_mats.refresh()
+	if _tank_ready:
+		for view in _views:
+			view.refresh()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -249,6 +231,9 @@ func _parse_cmdline_args() -> void:
 		if not took_value:
 			_take_flag(args[i])
 		i += 2 if took_value else 1
+	_ui.show_values()
+	if _stock.asked("mat"):
+		_settings.ask("corals")
 
 ## Take `value` if `arg` is an option that needs one.
 func _take_option(arg: String, value: String) -> bool:
@@ -308,8 +293,6 @@ func _take_option(arg: String, value: String) -> bool:
 		"--water-warmup":
 			# Seconds of live water to run before a screenshot
 			_water_warmup_s = float(value)
-		"--feed":
-			_ui.feed_slider.value = float(value)
 		"--rock-neck":
 			# Cut rock lobes held by necks thinner than this (mm, 2-20)
 			_ui.rock_neck_spin.value = float(value)
@@ -327,21 +310,9 @@ func _take_option(arg: String, value: String) -> bool:
 		"--lamp":
 			# reef-led, sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red (µmol/s)
 			_lamps.ask(value)
-		"--leather-cm":
-			# How wide the leather corals put in are (Sarcophyton, Lobophytum, Sinularia)
-			_ui.leather_spin.set_value_no_signal(float(value))
-		"--nori":
-			_ui.nori_spin.set_value_no_signal(float(value))
-			_nori_asked = true
-		"--wipe-glass":
-			_ui.wipe_spin.set_value_no_signal(float(value))
-			_scrape_asked = true
-		"--scrape-glass":
-			_ui.scrape_spin.set_value_no_signal(float(value))
-			_scrape_asked = true
 		_:
-			# How many of an animal or coral, or how to film them
-			return _stock.take_arg(arg, value) or _film.take_arg(arg, value)
+			# A setting of the tank, how many of an animal or coral, or how to film them
+			return _settings.take_option(arg, value) or _stock.take_arg(arg, value) or _film.take_arg(arg, value)
 	return true
 
 ## Take `arg` if it is an option that stands alone.
@@ -361,19 +332,13 @@ func _take_flag(arg: String) -> void:
 		"--closeup-cutaway":
 			orbit_camera.set_view(Vector3(0.30, 0.08, 0.38), 0.24, 0.08, 0.14)
 			_view_asked = true
-		"--fresh":
-			_ui.fresh_toggle.set_pressed_no_signal(true)
-		"--no-sand-screen":
-			_ui.screen_toggle.set_pressed_no_signal(false)
-		"--no-sargassum":
-			_ui.plant_toggle.set_pressed_no_signal(false)
 		"--night":
 			_ui.night_toggle.set_pressed_no_signal(true)
 		"--uv":
 			# The UV lamp instead of moonlight at night
 			_lamps.set_uv_share(1.0)
-		"--zoanthus-mixed":
-			_ui.mixed_toggle.set_pressed_no_signal(true)
+		_:
+			_settings.take_flag(arg)
 
 func _setup_materials() -> void:
 	_reef_shader_mat = Shaders.material("reef_surface")
@@ -396,14 +361,19 @@ func _setup_materials() -> void:
 	flow_vectors_instance.material_override = lines_mat
 	streamlines_instance.material_override = lines_mat
 
-	_snails = SnailView.new(
-		controller, [trochus_multimesh, cerith_multimesh] as Array[MultiMeshInstance3D])
-	_animals = AnimalView.new(controller, _stock.most("cucumber"))
-	_settled = SettledView.new(controller)
-	_seaweeds = SeaweedView.new(controller)
 	_corals = StonyCoralView.new(controller)
 	_mats = MatCoralView.new(controller)
-	for view: Node3D in [_snails, _animals, _settled, _seaweeds, _corals, _mats]:
+	# In this order they move: the snails take the urchins along
+	_views = [
+		AnimalView.new(controller, _stock.most("cucumber")),
+		SettledView.new(controller),
+		SeaweedView.new(controller),
+		_mats,
+		_corals,
+		SnailView.new(controller, [trochus_multimesh, cerith_multimesh] as Array[MultiMeshInstance3D], _ui.nori_spin),
+		UrchinView.new(controller),
+	]
+	for view in _views:
 		$TankRoot.add_child(view)
 
 	_plant_mat = Shaders.material("sargassum")
@@ -448,15 +418,10 @@ func _setup_ui() -> void:
 		_apply_wavebox()
 		if _tank_ready:
 			_refresh_meshes())
-	_ui.plant_toggle.toggled.connect(func(b):
-		_ui.telemetry.text = controller.set_sargassum(b)
+	_settings.answered.connect(func(text): _ui.telemetry.text = text)
+	_ui.plant_toggle.toggled.connect(func(_b):
 		if _tank_ready:
 			_refresh_plant())
-	_ui.nori_spin.value_changed.connect(func(v): controller.set_daily_nori_grams(v))
-	_ui.scrape_spin.value_changed.connect(func(v): controller.set_scrape_back_glass_days(v))
-	_ui.wipe_spin.value_changed.connect(func(v): controller.set_wipe_glass_days(v))
-	_ui.skimmer_spin.value_changed.connect(func(v): controller.set_skimmer_lph(v))
-	_ui.surface_skimmer_spin.value_changed.connect(func(v): controller.set_surface_skimmer_lph(v))
 	_ui.refugium_btn.pressed.connect(func():
 		var size := _ui.refugium_size
 		_long_job_label = controller.set_refugium(
@@ -465,10 +430,6 @@ func _setup_ui() -> void:
 	_ui.switch_btn.pressed.connect(func():
 		_long_job_label = "Going to the other tank..."
 		controller.switch_tanks())
-	for spin: SpinBox in [_ui.change_spin, _ui.change_days_spin, _ui.salt_spin, _ui.lime_spin, _ui.two_part_spin]:
-		spin.value_changed.connect(func(_v): _send_water_care())
-	_ui.mixed_toggle.toggled.connect(func(on): controller.set_zoanthus_mixed(on))
-	_ui.leather_spin.value_changed.connect(func(v): controller.set_leather_cm(v))
 	_ui.rock_neck_spin.value = _rock_attachment_mm.x
 	_ui.rock_neck_spin.value_changed.connect(func(v): _rock_attachment_mm.x = v)
 	_cut = SectionCut.new(controller, _ui.bed_opt, _reef_shader_mat, _bed_shader_mat, _fog)
@@ -490,8 +451,6 @@ func _setup_ui() -> void:
 		if tab != "Care":
 			_ui.pumps_toggle.button_pressed = false)
 
-	_ui.feed_slider.value_changed.connect(func(v):
-		_ui.telemetry.text = controller.set_daily_feed_grams(float(v)))
 	_ui.feed_pinch_btn.pressed.connect(func(): _ui.telemetry.text = controller.feed_pinch(PINCH_G))
 	_ui.rebuild_btn.pressed.connect(_new_tank)
 	_ui.reseed_btn.pressed.connect(func():
@@ -504,9 +463,7 @@ func _setup_ui() -> void:
 	_ui.overlay_opt.item_selected.connect(func(_i): _refresh_meshes())
 	_ui.bed_opt.item_selected.connect(func(_i): _refresh_meshes())
 	_ui.back_glass_toggle.toggled.connect(func(_b): _refresh_meshes())
-	_ui.clean_glass_toggle.toggled.connect(func(b):
-		controller.set_clean_all_glass(b)
-		_refresh_meshes())
+	_ui.clean_glass_toggle.toggled.connect(func(_b): _refresh_meshes())
 	_ui.speed_opt.item_selected.connect(func(idx):
 		_sim_accum_s = 0.0
 		# Steady midday light when a day passes in a second, or it flashes
@@ -552,7 +509,7 @@ func _setup_rocks() -> void:
 	_ui.add_card(_rock_tool.card())
 	_ui.add_bar(_rock_tool.bar())
 	_rock_tool.shown.connect(func(on):
-		for view: Node3D in [_snails, trochus_multimesh, cerith_multimesh, _animals, _settled, _seaweeds, _corals, _mats, _plant_instance, _hair]:
+		for view: Node3D in _views + [trochus_multimesh, cerith_multimesh, _plant_instance, _hair]:
 			view.visible = not on
 		if _tank_ready:
 			if on and _ui.overlay_opt.selected != 0:
@@ -620,7 +577,7 @@ func _rebuild_tank(with_draft := false) -> void:
 	if not showcase and not _own_settings.is_empty():
 		_restore_settings()
 	if showcase:
-		_own_settings.merge(_settings())
+		_own_settings.merge(_panel_settings())
 	elif fresh:
 		_own_settings = _stock_settings()
 	controller.set_fresh_start(fresh)
@@ -640,57 +597,30 @@ func _rebuild_tank(with_draft := false) -> void:
 	# Queued behind the build, so they apply to the new tank
 	if fresh:
 		# It starts empty and unfed
-		_send_care()
+		_settings.send(["care"])
 		_lamps.send_to_new_tank()
 		_syncs_after_build = true
 		return
-	controller.set_daily_feed_grams(float(_ui.feed_slider.value))
-	controller.set_daily_nori_grams(_ui.nori_spin.value)
-	_send_care()
-	controller.set_zoanthus_mixed(_ui.mixed_toggle.button_pressed)
-	controller.set_leather_cm(_ui.leather_spin.value)
+	_settings.send(["food", "care", "corals"])
 	_lamps.send_to_new_tank()
 	_stock.stock_all()
 	if not _ui.plant_toggle.button_pressed:
 		controller.set_sargassum(false)
 
-func _send_care() -> void:
-	controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
-	controller.set_wipe_glass_days(_ui.wipe_spin.value)
-	controller.set_skimmer_lph(_ui.skimmer_spin.value)
-	controller.set_surface_skimmer_lph(_ui.surface_skimmer_spin.value)
-	_send_water_care()
-
-func _send_water_care() -> void:
-	controller.set_water_change(_ui.change_spin.value, _ui.change_days_spin.value, _ui.salt_spin.value)
-	controller.set_dosing(_ui.lime_spin.value, _ui.two_part_spin.value)
-
 ## What was set in the panel, to go back to after a tank that brought its own.
-func _settings() -> Dictionary:
+func _panel_settings() -> Dictionary:
 	var out := _stock_settings()
-	for control: Range in [_ui.scrape_spin, _ui.wipe_spin, _ui.skimmer_spin, _ui.surface_skimmer_spin, _ui.change_spin,
-			_ui.change_days_spin, _ui.salt_spin, _ui.lime_spin, _ui.two_part_spin]:
-		out[control] = control.value
-	out[_ui.clean_glass_toggle] = _ui.clean_glass_toggle.button_pressed
+	out["controls"].merge(_settings.values(["care", "panes"]))
 	out["lamp"] = _lamps.spectrum()
 	out["pumps"] = _pump_tool.pumps
 	return out
 
-## The part of `_settings` that lives in the tank and feeds it.
+## The part of `_panel_settings` that lives in the tank and feeds it.
 func _stock_settings() -> Dictionary:
-	var out := {}
-	for control: Range in [_ui.feed_slider, _ui.nori_spin]:
-		out[control] = control.value
-	out[_ui.plant_toggle] = _ui.plant_toggle.button_pressed
-	out["counts"] = _stock.counts.duplicate()
-	return out
+	return {"controls": _settings.values(["food", "plants"]), "counts": _stock.counts.duplicate()}
 
 func _restore_settings() -> void:
-	for key: Variant in _own_settings:
-		if key is Range:
-			key.set_value_no_signal(_own_settings[key])
-		elif key is BaseButton:
-			key.set_pressed_no_signal(_own_settings[key])
+	TankSettings.put_back(_own_settings["controls"])
 	_stock.counts = _own_settings["counts"]
 	_stock.leave_corals_out()
 	if _own_settings.has("lamp"):
@@ -723,20 +653,10 @@ func _on_tank_ready() -> void:
 	_ui.telemetry.text = controller.get_telemetry()
 	controller.forget_loose_sand()
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(_ui.bed_opt.selected != 0)
-	if _stock.asked("mat"):
-		controller.set_zoanthus_mixed(_ui.mixed_toggle.button_pressed)
-		controller.set_leather_cm(_ui.leather_spin.value)
+	_settings.send_asked()
 	_stock.stock_asked()
-	if _nori_asked:
-		_nori_asked = false
-		controller.set_daily_nori_grams(_ui.nori_spin.value)
-	if _scrape_asked:
-		_scrape_asked = false
-		controller.set_scrape_back_glass_days(_ui.scrape_spin.value)
-		controller.set_wipe_glass_days(_ui.wipe_spin.value)
-	_snails.build()
-	_animals.build()
-	_corals.forget()
+	for view in _views:
+		view.build()
 	_refresh_meshes()
 	if _wavebox_mm > 0.0:
 		_apply_wavebox()
@@ -838,32 +758,13 @@ func _sync_controls_to_tank() -> void:
 	var s: Dictionary = controller.get_tank_settings()
 	if s.is_empty():
 		return
-	_ui.feed_slider.set_value_no_signal(float(s["feed_g_per_day"]))
+	_settings.show_tank(s)
 	# The slider has to reach the flow before it can show it
 	var flow: float = controller.judge_pumps(controller.get_pumps())["flow_lph"]
 	_ui.flow_slider.max_value = maxf(ViewerUi.MAX_FLOW_LPH, flow)
 	_pump_tool.meet_tank()
 	_stock.count_again()
 	_lamps.meet_loaded_tank()
-	if not _nori_asked:
-		_ui.nori_spin.set_value_no_signal(float(s.get("nori_g_per_day", 0.0)))
-	if not _scrape_asked:
-		_ui.scrape_spin.set_value_no_signal(float(s.get("scrape_back_glass_days", 0.0)))
-		_ui.wipe_spin.set_value_no_signal(float(s.get("wipe_glass_days", 0.0)))
-	var care := {
-		"water_change_percent": _ui.change_spin, "water_change_days": _ui.change_days_spin,
-		"water_change_kh": _ui.salt_spin, "limewater_percent": _ui.lime_spin, "two_part_dkh": _ui.two_part_spin,
-		"skimmer_lph": _ui.skimmer_spin, "surface_skimmer_lph": _ui.surface_skimmer_spin,
-	}
-	for key: String in care:
-		(care[key] as SpinBox).set_value_no_signal(float(s[key]))
-	if not _stock.asked("mat"):
-		_ui.mixed_toggle.set_pressed_no_signal(bool(s.get("zoanthus_mixed", false)))
-		_ui.leather_spin.set_value_no_signal(float(s.get("leather_cm", 7.0)))
-	_ui.clean_glass_toggle.set_pressed_no_signal(bool(s["clean_back_glass"]))
-	_ui.plant_toggle.set_pressed_no_signal(bool(s.get("sargassum", false)))
-	_ui.fresh_toggle.set_pressed_no_signal(bool(s.get("fresh", false)))
-	_ui.screen_toggle.set_pressed_no_signal(bool(s.get("sand_screen", true)))
 	_wavebox_mm = float(s.get("wavebox_mm", 0.0))
 	_ui.wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
 	_ui.preset_opt.select(int(s["preset"]))
@@ -928,7 +829,8 @@ func _poll_sim() -> void:
 				_note("Saved to %s" % ProjectSettings.globalize_path(CHECKPOINT_PATH))
 			"advanced":
 				_ui.telemetry.text = controller.get_telemetry()
-				_animals.place_cucumbers()
+				for view in _views:
+					view.follow()
 				_sim_since_mesh_refresh_s += _inflight_sim_s
 				_inflight_sim_s = 0.0
 				# Refresh biology & sand cutaway meshes only when some time has passed in the tank
@@ -945,11 +847,8 @@ func _apply_lighting(blend: float) -> void:
 	_pebble_shader_mat.set_shader_parameter("light_intensity", lm)
 	_plant_mat.set_shader_parameter("light_intensity", lm)
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 if not surf_is_overlay else 0.0)
-	_snails.light(lm)
-	_animals.light(lm)
-	_settled.light(lm)
-	_corals.light(lm)
-	_mats.light(lm)
+	for view in _views:
+		view.light(lm)
 	_light.shine(lm, _lamps.uv_share(), _lamps.spectrum())
 
 func _target_light_multiplier() -> float:
@@ -979,11 +878,9 @@ func _refresh_meshes() -> void:
 	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films); the
 	# grains against the glass are left out when the cutaway shows data
 	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(bed_is_overlay)
-	_snails.place(_ui.nori_spin.value)
 	_stock.count_again()
-
-	_animals.place_urchins(0.0, _current_light_m)
-	_animals.place_cucumbers()
+	for view in _views:
+		view.refresh()
 	var trail: Image = controller.grazing_trail_image()
 	_reef_shader_mat.set_shader_parameter(
 		"grazed_glass", ImageTexture.create_from_image(trail) if trail != null else null)
@@ -992,8 +889,6 @@ func _refresh_meshes() -> void:
 	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(_ui.bed_opt.selected)
 	_cut.refresh(_ui.bed_opt.selected)
 	_refresh_plant()
-	_corals.refresh()
-	_mats.refresh()
 	_coral_tool.refresh()
 	flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(ARROW_STRIDE)
 	flow_vectors_instance.visible = _ui.flow_toggle.button_pressed
@@ -1049,23 +944,15 @@ func _process(delta: float) -> void:
 	if _cut.dirty:
 		_cut.refresh(_ui.bed_opt.selected)
 		_update_legend()
-	_animals.place_shrimps(delta, _current_light_m)
-	_animals.place_crawlers(delta, _current_light_m)
+	var runs := _running_time and _ui.speed_opt.selected != 0
+	for view in _views:
+		view.move(delta, runs)
 	_move_loose_sand()
-	_animals.place_fishes(delta)
-	_settled.place(delta, _current_light_m)
-	_seaweeds.place()
-	_mats.move(delta, _current_light_m)
-	_corals.move(delta)
 	if _water != null and _water.is_ready:
 		_water.follow(controller.poll_live_shape(_water.refine))
 	if _water != null and _frames_until_shot < 0:
 		_water.advance(delta)
 	_update_particles(delta)
-	if _running_time and _ui.speed_opt.selected != 0:
-		controller.advance_snails(delta)
-		_snails.place(_ui.nori_spin.value)
-		_animals.place_urchins(delta, _current_light_m)
 	if _frames_until_shot > 0:
 		# Wait for queued fast-forwarding and the fine rock mesh before counting down
 		if controller.is_busy() or controller.is_visual_pending():
