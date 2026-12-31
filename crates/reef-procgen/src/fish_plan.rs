@@ -4,7 +4,7 @@
 //! The yellow tang and the lyretail anthias are measured on side views of living animals, the
 //! clownfish on a film; `docs/sources/reef-fishes.md` says which numbers are published.
 //!
-//! Nine more plans are in [`crate::fish_plan_more`]. What sets a species apart is in its [`Plan`]. The numbers in the mesh builder draw the folds of the skin
+//! Ten more plans are in [`crate::fish_plan_more`]. What sets a species apart is in its [`Plan`]. The numbers in the mesh builder draw the folds of the skin
 //! (lips, gill cover, eye socket) and the bow of the fin rays alike for all, by eye.
 //!
 //! All lengths are shares of the whole length, from the snout (`s` = 0) to the end of the tail

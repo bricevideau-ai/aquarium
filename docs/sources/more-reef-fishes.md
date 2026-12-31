@@ -3,7 +3,7 @@
 Code: `reef-core/src/fish.rs` (life), `fish_chart.rs`, `fish_home.rs` and `fish_swim.rs` (movement), `reef-procgen/src/fish_plan_more.rs` and `fish_rig.rs` (bodies), `godot/shaders/*_colours.gdshaderinc` (colours).
 How to read the tables: [README](README.md#how-to-read-these-pages). Respiration, tissue and cleaning are those of the [firefish](firefish.md); suffocation and the rotting of dead fishes those of the [other reef fishes](reef-fishes.md).
 
-Nine fishes that reefkeepers often add. The choice is ours: common in shops, and unlike each other and those already there in what they do.
+Ten fishes that reefkeepers often add. The choice is ours: common in shops, and unlike each other and those already there in what they do. The tenth, the pink-spotted goby, was asked for by a keeper who had one.
 
 ## From sources
 
@@ -28,6 +28,8 @@ Lengths are from the snout to the end of the tail, unless it says otherwise; mas
 | – food | films and hair algae, nothing else | scrapes algae off rock, trophic level 2.0 (FishBase) | this species; the detritus it takes in with them is left out |
 | Yellow watchman goby, *Cryptocentrus cinctus*: largest size, mass | 12 cm; 0.00741 × length^3.09 | 10 cm without the tail, the same mass ([FishBase][go]) | this species; tail added from photographs |
 | – behaviour | digs a [burrow](#the-burrow-of-the-goby) under a rock, keeps guard on its ramp, and hides and sleeps in it. Until it is deep enough, it dives into the sand | lives in a burrow with a pistol shrimp (FishBase) | this species; **the shrimp is not modelled**. With one, the shrimp digs and the goby keeps guard ([Reef Builders][rbg]) |
+| Pink-spotted watchman goby, *Cryptocentrus leptocephalus*: largest size, mass | 14.5 cm; 0.00741 × length^3.09 | 12 cm without the tail, the same mass ([FishBase][pg]) | this species; tail added from photographs |
+| – behaviour, food | as the yellow one. All gobies of a tank share one burrow, made for the first of them | "will dig its own burrow under live rock"; pairs share one; small invertebrates; quarrels with other gobies ([TFH Magazine][pgt]) | this species. **Its digging pace is that of the yellow one, for its size**; fights are not modelled |
 | Mandarin, *Synchiropus splendidus*: largest size | 6 cm | 6 cm ([Wikipedia][ma]) | this species |
 | – food | copepods and other small animals on rock and sand, all day; no dry food | copepods, worms, small snails, amphipods and fish eggs in the guts of wild ones; it feeds all day ([Wikipedia][ma], after Sadovy et al. 2001) | this species. Some tank-bred ones learn to take other food |
 | Copepods and other small crustaceans at their greatest density | 0.38 g dry per m² | 14.4 g wet of crustaceans per m² of reef, 12.5 ± 2.0 g of them crabs and shrimps and 0.7 ± 0.1 g harpacticoid copepods ([Kramer et al. 2014][kr14]); the other 1.9 g are what counts here. On open rock with fine algae alone, 0.48 ± 0.05 g of harpacticoids ([Kramer et al. 2012][kr], abstract) | worked out from a reef with much rubble and dead coral, which live rock resembles most. It is a small difference of two large numbers, so it may be off by a factor of two; a fifth of the wet mass is taken as dry |
@@ -50,7 +52,7 @@ A hole in a few centimetres of loose sand slides shut. So the goby looks for a r
 | Size | 0.41 to 0.50 L in four tanks, for a goby of 7.8 cm, ramp included; 0.9 to 1.05 mL per cm³ of body length cubed | more than 3 L of water in a burrow 42 cm long, of a pair 13.5 and 15 cm long (same): about 1 mL per cm³ | check, not fitted |
 | Depth | one body length below the rock, unless a screen or the bottom is in the way | – | assumed |
 | Slope of the ramp, and of the sand beside the chamber below the rock | 31° | sand comes to rest at 34° | assumed, a little less than that |
-| Sand carried | 1800 mouthfuls in 24 hours of light, each 0.11 mL with its pores for a goby of 6 cm (as length³): 0.14 mL a minute, and some 85 mL in a day of 10 hours. The burrow takes 5 to 6 days | the sand-sifting goby *Valenciennea puellaris* takes about nine mouthfuls a minute, 0.18 cm³ in all ([2019][vp], from the abstract, which gives no length) | **assumed**, close to that. Those are mouthfuls to feed; one that carries sand off is taken to fill its mouth, so ours are larger and fewer. No count was found for a *Cryptocentrus*. A keeper of one in a Jaubert tank called it a real trench digger, and half this rate too slow |
+| Sand carried | 1800 mouthfuls in 24 hours of light, each 0.11 mL with its pores for a goby of 6 cm (as length³): 0.14 mL a minute, and some 85 mL in a day of 10 hours. The burrow takes 5 to 6 days. A pink-spotted one, put in at 8 cm, carries 0.2 L a day and has its larger burrow (0.59 to 0.68 L) done in 3 to 4 days | the sand-sifting goby *Valenciennea puellaris* takes about nine mouthfuls a minute, 0.18 cm³ in all ([2019][vp], from the abstract, which gives no length) | **assumed**, close to that. Those are mouthfuls to feed; one that carries sand off is taken to fill its mouth, so ours are larger and fewer. No count was found for a *Cryptocentrus*. A keeper of one in a Jaubert tank called it a real trench digger, and half this rate too slow |
 | Sand spat out, as drawn | as many grains of the tank's own sand as fill a mouthful (6 of 3 to 5 mm in the coarse sand), 1.2 m/s from the mouth, 0.35 m/s of it upwards; the water stops them after 3 to 5 cm and they fall on the heap | – | speeds by eye. The snout pushes grains aside where it bites. The grains are solid bodies in the physics of the viewer and change nothing in the simulation, which moves the same mouthful as part of the bed |
 
 **The screen.** Without anything in the way the goby digs on down to the plenum: in a test its burrow holds 2.9 L of sand, six times as much, and lays the deep sand bare. A coarse window screen halfway down in the sand stops it. This follows a real Jaubert tank: its keeper took coarse window screen so that small burrowers get through and the flow is not impeded. In the model it holds back the goby and all other animals that dig and are larger than worms: snails neither sink nor plough through it, nor stir the sand below. Water, waste, worms and other small life pass. The viewer has a switch for it under *Start a new tank*, and `reef-cli run` has `--no-sand-screen`. Tanks saved before have none.
@@ -104,6 +106,8 @@ Check, one run each: in a young tank of 96 L a mandarin of 4.5 cm finds 0.003 g 
 [kr]: https://link.springer.com/doi/10.1007/s00338-012-0924-x
 [kr14]: https://researchonline.jcu.edu.au/37688/1/37688%20Kramer%20et%20al%202014.pdf
 [inat]: https://www.inaturalist.org
+[pg]: https://www.fishbase.se/summary/25799
+[pgt]: https://tfhmagazine.com/articles/saltwater/cryptocentrus-leptocephalus
 [vp]: https://pubs.geoscienceworld.org/sepm/palaios/article-abstract/34/4/179/569790
 [tn]: https://core.ac.uk/download/483761468.pdf
 [rbg]: https://reefbuilders.com/2015/12/11/the-hardy-colorful-nano-friendly-yellow-watchman-goby

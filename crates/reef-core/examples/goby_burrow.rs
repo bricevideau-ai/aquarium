@@ -1,4 +1,4 @@
-//! What a watchman goby digs, day by day: `cargo run --release -p reef-core --example goby_burrow -- [seed] [days] [layout 0..2] [0: no screen] [out.reef]`
+//! What a watchman goby digs, day by day: `cargo run --release -p reef-core --example goby_burrow -- [seed] [days] [layout 0..2] [0: no screen] [out.reef, or -] [1: pink-spotted]`
 
 use reef_core::{FishSpecies, FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_procgen::config::AquascapePreset;
@@ -15,7 +15,12 @@ fn main() {
     if arg(4) == Some(0) {
         cfg.bed.mid_screen_depth_m = None;
     }
-    cfg.cleanup_crew.fishes[FishSpecies::WatchmanGoby as usize] = 1;
+    let goby = if arg(6) == Some(1) {
+        FishSpecies::PinkGoby
+    } else {
+        FishSpecies::WatchmanGoby
+    };
+    cfg.cleanup_crew.fishes[goby as usize] = 1;
     let mut w = ReefWorld::build(
         cfg,
         FlowSolveOptions {
@@ -54,7 +59,7 @@ fn main() {
         );
         w.step_days(1.0);
     }
-    if let Some(path) = std::env::args().nth(5) {
+    if let Some(path) = std::env::args().nth(5).filter(|p| p != "-") {
         let bytes = reef_core::snapshot::checkpoint_to_bytes(&w).expect("a tank to save");
         std::fs::write(path, bytes).expect("room on the disk");
     }

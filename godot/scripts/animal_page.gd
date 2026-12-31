@@ -21,6 +21,7 @@ const NOTES: Dictionary = {
 	"--lawnmower-blenny": "Sits on the rock, eats only algae",
 	"--watchman-goby": "On the sand, dives into it",
 	"--mandarin": "Eats only copepods, for a mature tank",
+	"--pink-spotted-goby": "Digs a large burrow under a rock",
 	"--cleaner-shrimps": "Under a ledge, cleans the fish",
 	"--fire-shrimps": "Hides by day",
 	"--peppermint-shrimps": "In groups, out at night",

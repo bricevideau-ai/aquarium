@@ -30,7 +30,7 @@ What the simulation takes from published work, what it assumes, and where we hav
 | Cleaner, fire, peppermint and coral banded shrimp | [shrimps.md](shrimps.md) |
 | Firefish | [firefish.md](firefish.md) |
 | Tangs, clownfish, anthias, cardinalfish, wrasse | [reef-fishes.md](reef-fishes.md) |
-| Blue tang, foxface, flame angelfish, gramma, chromis, yellow wrasse, blenny, watchman goby, mandarin | [more-reef-fishes.md](more-reef-fishes.md) |
+| Blue tang, foxface, flame angelfish, gramma, chromis, yellow wrasse, blenny, watchman gobies, mandarin | [more-reef-fishes.md](more-reef-fishes.md) |
 | Tanks laid out after real ones | [showcase-tanks.md](showcase-tanks.md) |
 
 ## How to read these pages

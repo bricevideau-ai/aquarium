@@ -8,7 +8,7 @@ use reef_procgen::fish_rig::place;
 use reef_procgen::visual_rock::{visual_rock_sdf, VisualRockOptions};
 
 /// The fishes added later.
-const LATER: [(FishSpecies, usize); 9] = [
+const LATER: [(FishSpecies, usize); 10] = [
     (FishSpecies::BlueTang, 1),
     (FishSpecies::Foxface, 1),
     (FishSpecies::FlameAngel, 1),
@@ -18,6 +18,7 @@ const LATER: [(FishSpecies, usize); 9] = [
     (FishSpecies::Blenny, 1),
     (FishSpecies::WatchmanGoby, 1),
     (FishSpecies::Mandarin, 1),
+    (FishSpecies::PinkGoby, 1),
 ];
 /// One firefish pair, both tangs, and the usual groups of the others.
 const STOCK: [(FishSpecies, usize); 7] = [

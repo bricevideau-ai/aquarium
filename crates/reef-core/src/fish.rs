@@ -1,7 +1,7 @@
 //! Fishes: the firefish, a dartfish of up to 9 cm that is often kept in small tanks, two tangs, the
-//! clownfish, the lyretail anthias, the Banggai cardinalfish and the six-line wrasse, and nine more
+//! clownfish, the lyretail anthias, the Banggai cardinalfish and the six-line wrasse, and ten more
 //! that reefkeepers often add: blue tang, foxface, flame angelfish, royal gramma, blue-green chromis,
-//! yellow wrasse, lawnmower blenny, yellow watchman goby and mandarin.
+//! yellow wrasse, lawnmower blenny, yellow and pink-spotted watchman gobies and mandarin.
 //!
 //! By day a firefish hovers over its hole and eats what drifts by; at night it lies in the hole.
 //! Tangs roam the reef and graze the films on rock and glass, nori and seaweed. Clownfish stay by a
@@ -175,6 +175,8 @@ pub enum FishSpecies {
     WatchmanGoby,
     /// Mandarin, *Synchiropus splendidus*.
     Mandarin,
+    /// Pink-spotted watchman goby, *Cryptocentrus leptocephalus*.
+    PinkGoby,
 }
 
 /// What a fish grazes besides what drifts by.
@@ -492,6 +494,24 @@ const WATCHMAN_GOBY: FishTraits = FishTraits {
     habit: Habit::WATCHMAN_GOBY,
 };
 
+const PINK_GOBY: FishTraits = FishTraits {
+    name: "Pink-spotted watchman goby",
+    stock_m: 0.080,
+    max_m: 0.145,
+    follower: 0.85,
+    most: 2,
+    mass: [0.00741, 3.09],
+    growth_per_year: 0.8,
+    ration: 0.045,
+    digest: 0.80,
+    search_l_s: 0.8,
+    breathes: [0.22, 0.08],
+    grazes: None,
+    hunts: 0.0,
+    shape: Shape::PinkGoby,
+    habit: Habit::WATCHMAN_GOBY,
+};
+
 /// Its mass is that of a stout fish without scales; no measurement was found. It takes live prey only.
 const MANDARIN: FishTraits = FishTraits {
     name: "Mandarin",
@@ -512,7 +532,7 @@ const MANDARIN: FishTraits = FishTraits {
 };
 
 impl FishSpecies {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Firefish,
         Self::YellowTang,
         Self::PurpleTang,
@@ -529,6 +549,7 @@ impl FishSpecies {
         Self::Blenny,
         Self::WatchmanGoby,
         Self::Mandarin,
+        Self::PinkGoby,
     ];
 
     pub const fn traits(self) -> &'static FishTraits {
@@ -549,6 +570,7 @@ impl FishSpecies {
             Self::Blenny => &BLENNY,
             Self::WatchmanGoby => &WATCHMAN_GOBY,
             Self::Mandarin => &MANDARIN,
+            Self::PinkGoby => &PINK_GOBY,
         }
     }
 

@@ -42,7 +42,7 @@ pub struct Entry {
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
 /// Snails, stony corals, mat corals, settled animals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 64] = [
+pub const STOCK: [Entry; 65] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -554,6 +554,14 @@ pub const STOCK: [Entry; 64] = [
         label: "Mandarin",
         tip: "Synchiropus splendidus, put in 4.5 cm long. Walks over the rocks and picks copepods, and takes no other food.\nIt starves within weeks where they are few: give it a large, mature tank.",
         most: FishSpecies::Mandarin.traits().most,
+    },
+    Entry {
+        kind: Kind::Fish(FishSpecies::PinkGoby),
+        arg: "pink-spotted-goby",
+        help: "Pink-spotted watchman goby (*Cryptocentrus leptocephalus*, 8 cm long at first; a pair at most)",
+        label: "Pink-spotted watchman goby",
+        tip: "Cryptocentrus leptocephalus, put in 8 cm long. Lives like the yellow one but grows larger, to 14.5 cm, and moves\nmuch more sand: it digs a burrow under a rock and keeps guard on its ramp.",
+        most: FishSpecies::PinkGoby.traits().most,
     },
 ];
 
