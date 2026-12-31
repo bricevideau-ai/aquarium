@@ -5,7 +5,8 @@ use godot::prelude::*;
 use reef_core::coral::StonySpecies;
 use reef_core::mat_coral::{Form, MatSpecies};
 use reef_core::{
-    FishSpecies, ReefWorld, SettledSpecies, ShrimpSpecies, SnailSpecies, UrchinSpecies,
+    FishSpecies, ReefWorld, SeaweedSpecies, SettledSpecies, ShrimpSpecies, SnailSpecies,
+    UrchinSpecies,
 };
 pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     let t = &wt.thermal;
@@ -23,11 +24,31 @@ pub(crate) fn format_telemetry(wt: &reef_core::WorldTelemetry) -> GString {
     } else {
         String::new()
     };
+    let seaweeds: String = (wt.seaweeds.iter().zip(SeaweedSpecies::ALL))
+        .filter(|(q, _)| q.tufts + q.spawned as usize > 0)
+        .map(|(q, species)| {
+            let spawned = match q.spawned {
+                0 => String::new(),
+                n => format!(" | {n} spawned and died"),
+            };
+            format!(
+                "\n{}: {} tufts, {:.1} cm, {:.2} g dry, {:+.1} %/day | N {:.1}% P {:.2}%{spawned}",
+                species.traits().name,
+                q.tufts,
+                q.height_cm,
+                q.dry_g,
+                q.growth_pct_day,
+                q.n_pct,
+                q.p_pct,
+            )
+        })
+        .collect();
+    let plant = plant + &seaweeds;
     let urchins: String = (wt.urchins.iter().zip(UrchinSpecies::ALL))
         .filter(|(u, _)| u.alive > 0)
         .map(|(u, species)| {
             format!(
-                "\n{}s: {}, largest {:.0} mm, condition {:.0}% | {:.2} g Sargassum eaten by all",
+                "\n{}s: {}, largest {:.0} mm, condition {:.0}% | {:.2} g seaweed eaten by all",
                 species.traits().name,
                 u.alive,
                 u.diameter_mm,

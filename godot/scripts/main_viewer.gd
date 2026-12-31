@@ -29,6 +29,7 @@ var _pump_tool: PumpTool
 var _snails: SnailView
 var _animals: AnimalView
 var _settled: SettledView
+var _seaweeds: SeaweedView
 var _corals: StonyCoralView
 var _mats: MatCoralView
 var _seed: int = 42
@@ -184,6 +185,7 @@ func _on_stock_changed(group: String, telemetry: String) -> void:
 		"shrimp": _animals.place_shrimps(0.0, _current_light_m)
 		"fish": _animals.place_fishes(0.0)
 		"settled": _settled.place(0.0, _current_light_m)
+		"seaweed": _seaweeds.place()
 		"stony":
 			if _tank_ready:
 				_corals.refresh()
@@ -283,7 +285,7 @@ func _take_option(arg: String, value: String) -> bool:
 		"--load":
 			_init_load_path = value
 		"--tab":
-			# Panel to open: landscape, corals, animals, care or measure
+			# Panel to open: landscape, corals, seaweeds, animals, care or measure
 			var tab := value.capitalize()
 			if tab in ViewerUi.TABS:
 				_ui.show_tab(tab)
@@ -398,9 +400,10 @@ func _setup_materials() -> void:
 		controller, [trochus_multimesh, cerith_multimesh] as Array[MultiMeshInstance3D])
 	_animals = AnimalView.new(controller, _stock.most("cucumber"))
 	_settled = SettledView.new(controller)
+	_seaweeds = SeaweedView.new(controller)
 	_corals = StonyCoralView.new(controller)
 	_mats = MatCoralView.new(controller)
-	for view: Node3D in [_snails, _animals, _settled, _corals, _mats]:
+	for view: Node3D in [_snails, _animals, _settled, _seaweeds, _corals, _mats]:
 		$TankRoot.add_child(view)
 
 	_plant_mat = Shaders.material("sargassum")
@@ -472,7 +475,10 @@ func _setup_ui() -> void:
 	$TankRoot.add_child(_cut)
 	_setup_corals()
 	_setup_rocks()
-	_ui.pages["Animals"].add_child(AnimalPage.new(_stock))
+	_ui.pages["Seaweeds"].add_child(_ui.plant_toggle)
+	_ui.pages["Seaweeds"].add_child(HSeparator.new())
+	_ui.pages["Seaweeds"].add_child(StockPage.new(_stock, ["seaweed"]))
+	_ui.pages["Animals"].add_child(StockPage.new(_stock, StockPage.ANIMALS))
 	_ui.tab_changed.connect(func(tab):
 		if tab != "Corals":
 			_coral_page.pick(-1)
@@ -527,8 +533,6 @@ func _setup_corals() -> void:
 	_coral_page = CoralPage.new(_stock, _ui.mixed_toggle, _ui.leather_row)
 	var page: VBoxContainer = _ui.pages["Corals"]
 	page.add_child(_coral_page)
-	page.add_child(HSeparator.new())
-	page.add_child(_ui.plant_toggle)
 	_coral_tool = CoralTool.new(controller, _stock)
 	$TankRoot.add_child(_coral_tool)
 	_ui.add_card(_coral_tool.card())
@@ -548,7 +552,7 @@ func _setup_rocks() -> void:
 	_ui.add_card(_rock_tool.card())
 	_ui.add_bar(_rock_tool.bar())
 	_rock_tool.shown.connect(func(on):
-		for view: Node3D in [_snails, trochus_multimesh, cerith_multimesh, _animals, _settled, _corals, _mats, _plant_instance, _hair]:
+		for view: Node3D in [_snails, trochus_multimesh, cerith_multimesh, _animals, _settled, _seaweeds, _corals, _mats, _plant_instance, _hair]:
 			view.visible = not on
 		if _tank_ready:
 			if on and _ui.overlay_opt.selected != 0:
@@ -1050,6 +1054,7 @@ func _process(delta: float) -> void:
 	_move_loose_sand()
 	_animals.place_fishes(delta)
 	_settled.place(delta, _current_light_m)
+	_seaweeds.place()
 	_mats.move(delta, _current_light_m)
 	_corals.move(delta)
 	if _water != null and _water.is_ready:

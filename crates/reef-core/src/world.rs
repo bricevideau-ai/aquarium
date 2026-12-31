@@ -16,7 +16,9 @@ use crate::config::TankConfig;
 use crate::coral::{CoralState, CoralTelemetry, ReefSite, StonySpecies};
 use crate::coral_tubes::crowns;
 use crate::cucumber::{CucumberState, CucumberTelemetry, SandFlat};
-use crate::ecology::{cloud_water, leave_waste, EcologyState, EcologyTelemetry, SnailSpecies};
+use crate::ecology::{
+    cloud_water, leave_waste, split_waste, EcologyState, EcologyTelemetry, SnailSpecies,
+};
 use crate::fish::{FishSpecies, FishState, FishTelemetry, Waters};
 use crate::flow::{solve_flow, solve_quasi_steady_flow, FlowFieldCache, FlowSolveOptions};
 use crate::light::{solve_spectral_light, LightFieldCache, LightSolveOptions, N_BANDS};
@@ -29,6 +31,7 @@ use crate::percolation::{
 use crate::pumps::PumpConfig;
 use crate::sand_star::{SandStarState, SandStarTelemetry};
 use crate::sandbed::{SandSurface, SandSurfaceStats};
+use crate::seaweed::{Grazer, SeaweedSpecies, SeaweedTelemetry, N_SEAWEEDS};
 use crate::settled::{Ground, Reef, Settled, SettledSpecies, SettledState, SettledTelemetry};
 use crate::showcase::Showcase;
 use crate::shrimp::{Haunt, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
@@ -48,6 +51,10 @@ const FISH_REACH: f32 = 0.2;
 const STAR_REACH: f32 = 0.6;
 /// Share of the seaweed's embryos that a full cover of coralline crust sheds (assumed).
 const CRUST_REPELS: f32 = 0.6;
+/// How far an emerald crab reaches for seaweed (m), and the share of its appetite that it stills with it
+/// where it finds any (both assumed).
+const CRAB_REACH_M: f32 = 0.04;
+const PLUCKED_SHARE: f32 = 0.5;
 /// A sand snail of about 2.5 cm (scale 1) ploughs a furrow about as wide as its shell aperture (m). A way
 /// shorter than the first leaves none; longer than the second, it was set down elsewhere.
 const FURROW_WIDTH_M: f32 = 0.008;
@@ -65,6 +72,8 @@ pub struct WorldTelemetry {
     pub ecology: EcologyTelemetry,
     pub sand: SandSurfaceStats,
     pub macroalga: MacroalgaTelemetry,
+    /// In the order of [`SeaweedSpecies::ALL`].
+    pub seaweeds: [SeaweedTelemetry; N_SEAWEEDS],
     /// In the order of [`UrchinSpecies::ALL`].
     pub urchins: [UrchinTelemetry; UrchinSpecies::ALL.len()],
     pub cucumbers: CucumberTelemetry,
@@ -294,6 +303,12 @@ impl ReefWorld {
                 world.set_settled(species, n);
             }
         }
+        for species in SeaweedSpecies::ALL {
+            let n = world.config.macroalga.seaweeds[species as usize];
+            if n > 0 {
+                world.set_seaweed(species, n);
+            }
+        }
         for species in ShrimpSpecies::ALL {
             let n = world.config.cleanup_crew.shrimps[species as usize];
             world.set_shrimps(species, n);
@@ -518,7 +533,58 @@ impl ReefWorld {
                 self.config.aquascape.seed,
             );
         } else {
-            self.macroalga.remove_sargassum();
+            self.macroalga.remove_sargassum(&self.light);
+        }
+    }
+
+    /// Put pieces of a seaweed on the rock or sand, or take the largest out with all that has grown from
+    /// them, until there are `count`, or as many as find a place.
+    pub fn set_seaweed(&mut self, species: SeaweedSpecies, count: usize) {
+        self.config.macroalga.seaweeds[species as usize] = count;
+        let open = self.open_ground();
+        self.macroalga.set_seaweed(
+            species,
+            count,
+            &self.baked,
+            &self.light,
+            &self.config.pumps,
+            &open,
+            self.config.aquascape.seed,
+        );
+    }
+
+    /// How far each patch is open to young seaweeds (0..1): they settle where neither algal mats nor a
+    /// thick crust cover the rock, and not under corals and settled animals.
+    fn open_ground(&self) -> Vec<f32> {
+        (0..self.baked.patches.len())
+            .map(|i| {
+                let taken = |b: &[bool]| b.get(i).copied().unwrap_or(false);
+                if taken(&self.corals.blocked)
+                    || taken(&self.mat_corals.blocked)
+                    || taken(&self.settled.blocked)
+                {
+                    return 0.0;
+                }
+                (1.0 - self.ecology.algae_total[i]).max(0.0)
+                    * (1.0 - CRUST_REPELS * self.cca.total_cover[i])
+            })
+            .collect()
+    }
+
+    /// Emerald crabs that are out at night pluck soft seaweeds and pop bubbles.
+    fn crabs_pluck(&mut self, dt_s: f32) {
+        let days = dt_s / SECONDS_PER_DAY;
+        for (id, patch, at, most_g) in self.ecology.crabs_out(days) {
+            let seaweeds = &mut self.macroalga.seaweeds;
+            let near = seaweeds.food_within(at, CRAB_REACH_M, Grazer::Crab);
+            if near <= 0.0 {
+                continue;
+            }
+            // Fresh fronds are poorer than its usual food, by which its meals are counted
+            let bite_g = PLUCKED_SHARE * most_g;
+            let bite = seaweeds.browse(at, CRAB_REACH_M, (bite_g / near).min(1.0), Grazer::Crab);
+            let g = split_waste(&self.ecology, &mut self.macroalga, &self.baked, patch, bite);
+            self.ecology.life.plucked_g.push((id, g));
         }
     }
 
@@ -993,6 +1059,8 @@ impl ReefWorld {
             );
         }
 
+        self.crabs_pluck(dt_s);
+
         // 2a''. The macroalga asks for its carbon and nutrients, and shades what grows below it
         self.macroalga.step(
             &self.flow,
@@ -1000,6 +1068,10 @@ impl ReefWorld {
             &self.config.light,
             &self.bulk_chem,
             &self.thermal.temp_c,
+            &|i| {
+                let left = |s: &[f32]| s.get(i).copied().unwrap_or(1.0);
+                left(&self.corals.patch_light) * left(&self.mat_corals.patch_light)
+            },
             hour,
             dt_s,
             &mut bulk_flux_mol,
@@ -1081,6 +1153,7 @@ impl ReefWorld {
             dt_s,
             &mut bulk_flux_mol,
         );
+        self.ecology.life.plucked_g.clear();
         let shed = std::mem::take(&mut self.ecology.life.shed);
         self.shrimps
             .add_crab_molts(shed, &self.ecology.detritus_params);
@@ -1272,24 +1345,17 @@ impl ReefWorld {
         {
             self.bulk_chem.exchange_defect_mol[sp] -= mol;
         }
-        // The macroalga grows on what the water could really give it
-        // Its embryos can settle where neither algal mats nor a thick crust cover the rock
-        let ground: Vec<f32> = (0..self.baked.patches.len())
-            .map(|i| {
-                let taken = |b: &[bool]| b.get(i).copied().unwrap_or(false);
-                if taken(&self.corals.blocked)
-                    || taken(&self.mat_corals.blocked)
-                    || taken(&self.settled.blocked)
-                {
-                    return 0.0;
-                }
-                (1.0 - self.ecology.algae_total[i]).max(0.0)
-                    * (1.0 - CRUST_REPELS * self.cca.total_cover[i])
-            })
-            .collect();
-        let missed =
-            self.macroalga
-                .settle(&shortfall, n_bulk, &ground, &self.baked, &self.light, dt_s);
+        // The macroalgae grow on what the water could really give them
+        let ground = self.open_ground();
+        let missed = self.macroalga.settle(
+            &mut shortfall,
+            n_bulk,
+            &self.config.pumps,
+            &ground,
+            &self.baked,
+            &self.light,
+            dt_s,
+        );
         for (sp, mol) in missed {
             self.bulk_chem.exchange_defect_mol[sp] -= mol;
         }
@@ -1417,6 +1483,7 @@ impl ReefWorld {
             },
             rotted: self.config.start.live_sand || self.sim_days() >= WorldTelemetry::ROTTING_DAYS,
             macroalga: self.macroalga.telemetry(),
+            seaweeds: SeaweedSpecies::ALL.map(|s| self.macroalga.seaweeds.telemetry(s)),
             urchins: UrchinSpecies::ALL.map(|s| self.urchins.telemetry(s)),
             cucumbers: self.cucumbers.telemetry(self.sand.porosity),
             sand_stars: self.sand_stars.telemetry(),

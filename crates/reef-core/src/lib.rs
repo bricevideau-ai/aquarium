@@ -36,6 +36,8 @@ pub mod rockwork;
 pub(crate) mod sand_ground;
 pub mod sand_star;
 pub mod sandbed;
+pub mod seaweed;
+mod seaweed_traits;
 pub mod settled;
 pub mod showcase;
 pub mod shrimp;
@@ -77,6 +79,7 @@ pub use percolation::{
 };
 pub use pumps::{common_cycle_s, read_pumps, PumpConfig, PumpSchedule};
 pub use sand_star::{SandStar, SandStarState, SandStarTelemetry};
+pub use seaweed::{SeaweedSpecies, SeaweedState, SeaweedTelemetry};
 pub use settled::{Settled, SettledSpecies, SettledState, SettledTelemetry};
 pub use shrimp::{Shrimp, ShrimpSpecies, ShrimpState, ShrimpTelemetry};
 pub use thermal::{ThermalState, ThermalTelemetry};

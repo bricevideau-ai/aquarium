@@ -125,6 +125,9 @@ pub struct RunArgs {
     /// Leave out the coarse window screen halfway down in the sand, which stops a digging goby and snails.
     #[arg(long)]
     pub no_sand_screen: bool,
+    /// Leave out the *Sargassum* that a new tank comes with.
+    #[arg(long, conflicts_with = "resume")]
+    pub no_sargassum: bool,
     /// Start with dry sand and fresh live rock on which some life has died, without animals or food.
     #[arg(long, conflicts_with_all = ["resume", "tank"])]
     pub fresh: bool,

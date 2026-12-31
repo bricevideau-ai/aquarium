@@ -10,8 +10,8 @@ use reef_core::worker::Tweak;
 use reef_core::ReefWorld;
 
 use crate::{
-    coralvis, crabvis, cucumbervis, fishvis, matvis, plantvis, settledvis, shrimpvis, urchinvis,
-    ReefController,
+    coralvis, crabvis, cucumbervis, fishvis, matvis, plantvis, seaweedvis, settledvis, shrimpvis,
+    urchinvis, ReefController,
 };
 #[godot_api(secondary)]
 impl ReefController {
@@ -143,6 +143,36 @@ impl ReefController {
     #[func]
     fn settled_poses(&self, light: f32) -> VarArray {
         settledvis::poses(self.sim.view.as_ref(), light)
+    }
+
+    /// Body of a seaweed (0..6), one of several variants and sizes (see `seaweedvis::mesh`).
+    #[func]
+    fn build_seaweed_mesh(species: i64, variant: i64, stage: i64) -> Gd<ArrayMesh> {
+        seaweedvis::mesh(species, variant, stage)
+    }
+
+    /// Height and width of a full-grown one (m).
+    #[func]
+    fn seaweed_full_m(species: i64) -> Vector2 {
+        seaweedvis::full_m(species)
+    }
+
+    /// Changes when the seaweeds other than the *Sargassum* have grown or spread enough to be drawn again.
+    #[func]
+    fn seaweed_revision(&self) -> i64 {
+        self.sim.view.as_ref().map_or(0, seaweedvis::revision)
+    }
+
+    /// Where they stand, sorted by their bodies (see `seaweedvis::sets`).
+    #[func]
+    fn seaweed_sets(&self) -> VarArray {
+        seaweedvis::sets(self.sim.view.as_ref())
+    }
+
+    /// The runners that join the tufts of a species.
+    #[func]
+    fn build_seaweed_runners(&self, species: i64) -> Gd<ArrayMesh> {
+        seaweedvis::runners(self.sim.view.as_ref(), species)
     }
 
     /// Body of a shrimp of this species in one piece, moved by the bones from `shrimp_poses`.

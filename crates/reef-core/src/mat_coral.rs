@@ -989,6 +989,7 @@ mod ground {
     pub const FRONT_M: f32 = 0.025;
     pub const PUMP_M: f32 = 0.06;
     pub const SEAWEED_M: f32 = 0.025;
+    pub const TUFT_M: f32 = 0.012;
     pub const CORAL_M: f32 = 0.018;
     pub const OVERHANG: f32 = -0.1;
     /// A point this far off the ground and this much higher is this far from other rock.
@@ -2460,6 +2461,7 @@ impl<'a> Ground<'a> {
                 .plants
                 .iter()
                 .all(|m| dist(m.anchor, q) > ground::SEAWEED_M)
+            && !(self.macroalga.seaweeds).is_near(q, ground::TUFT_M)
             && !(self.corals_near.around(q, ground::CORAL_M).into_iter())
                 .any(|k| touches(q, &self.corals[k]))
             && field.eval_rock_sdf([

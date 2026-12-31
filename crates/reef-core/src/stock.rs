@@ -6,6 +6,7 @@ use crate::coral::{StonySpecies, MAX_COLONIES};
 use crate::ecology::SnailSpecies;
 use crate::fish::FishSpecies;
 use crate::mat_coral::MatSpecies;
+use crate::seaweed::SeaweedSpecies;
 use crate::settled::SettledSpecies;
 use crate::shrimp::ShrimpSpecies;
 use crate::snail_life::{MAX_SNAILS, MAX_TINY_SNAILS};
@@ -22,6 +23,7 @@ pub enum Kind {
     Settled(SettledSpecies),
     Cucumber,
     SandStar,
+    Seaweed(SeaweedSpecies),
     Shrimp(ShrimpSpecies),
     Fish(FishSpecies),
 }
@@ -41,8 +43,8 @@ pub struct Entry {
 }
 
 /// In the order in which they are put in: corals before the shrimps that look for a home among them.
-/// Snails, stony corals, mat corals, settled animals, shrimps and fishes are each in the order of their species' `ALL`.
-pub const STOCK: [Entry; 67] = [
+/// Snails, stony corals, mat corals, settled animals, seaweeds, shrimps and fishes are each in the order of their species' `ALL`.
+pub const STOCK: [Entry; 74] = [
     Entry {
         kind: Kind::Snail(SnailSpecies::Trochus),
         arg: "trochus",
@@ -404,6 +406,62 @@ pub const STOCK: [Entry; 67] = [
         most: 3,
     },
     Entry {
+        kind: Kind::Seaweed(SeaweedSpecies::Halimeda),
+        arg: "halimeda",
+        help: "Pieces of *Halimeda opuntia*, an alga with a skeleton of lime",
+        label: "Halimeda",
+        tip: "Halimeda opuntia: chains of small green discs that are two thirds lime. It takes up calcium and alkalinity as\nit grows, few animals eat it, and once in a while a whole plant turns white overnight as it spawns.",
+        most: SeaweedSpecies::Halimeda.traits().most,
+    },
+    Entry {
+        kind: Kind::Seaweed(SeaweedSpecies::Racemosa),
+        arg: "caulerpa-racemosa",
+        help: "Pieces of sea grapes (*Caulerpa racemosa*)",
+        label: "Sea grapes",
+        tip: "Caulerpa racemosa: bunches of little green grapes on a runner that creeps over rock and sand, and over what\nstands in its way. Now and then a whole plant spawns, dies overnight and clouds the water.",
+        most: SeaweedSpecies::Racemosa.traits().most,
+    },
+    Entry {
+        kind: Kind::Seaweed(SeaweedSpecies::Prolifera),
+        arg: "caulerpa-prolifera",
+        help: "Pieces of the blade seaweed *Caulerpa prolifera*",
+        label: "Blade Caulerpa",
+        tip: "Caulerpa prolifera: smooth green blades up to 11 cm high on a runner that spreads over the sand and the foot of\nthe rock. Like sea grapes it can spawn and die overnight.",
+        most: SeaweedSpecies::Prolifera.traits().most,
+    },
+    Entry {
+        kind: Kind::Seaweed(SeaweedSpecies::Chaetomorpha),
+        arg: "chaetomorpha",
+        help: "Balls of the thread alga *Chaetomorpha linum*, the usual plant of refugiums",
+        label: "Chaetomorpha",
+        tip: "Chaetomorpha linum: a loose ball of stiff green threads that lies on the sand and grows as large as the light lets\nit. The usual plant of a refugium: taking it out takes out the nitrate and phosphate it has bound.",
+        most: SeaweedSpecies::Chaetomorpha.traits().most,
+    },
+    Entry {
+        kind: Kind::Seaweed(SeaweedSpecies::Gracilaria),
+        arg: "gracilaria",
+        help: "Bushes of the red seaweed *Gracilaria*",
+        label: "Gracilaria",
+        tip: "Gracilaria: a red bush of round forked branches, up to 15 cm high. It stores nitrate, and tangs and urchins\nlike it.",
+        most: SeaweedSpecies::Gracilaria.traits().most,
+    },
+    Entry {
+        kind: Kind::Seaweed(SeaweedSpecies::Ulva),
+        arg: "sea-lettuce",
+        help: "Sea lettuce (*Ulva lactuca*)",
+        label: "Sea lettuce",
+        tip: "Ulva lactuca: thin ruffled green sheets. The fastest grower of all where nitrate and phosphate are high, and the\nfirst to be eaten.",
+        most: SeaweedSpecies::Ulva.traits().most,
+    },
+    Entry {
+        kind: Kind::Seaweed(SeaweedSpecies::Valonia),
+        arg: "bubble-algae",
+        help: "Bubble algae (*Valonia ventricosa*)",
+        label: "Bubble algae",
+        tip: "Valonia ventricosa: glossy green bubbles up to 2.5 cm wide, each a single cell. They creep up between corals from\nspores. Emerald crabs eat them.",
+        most: SeaweedSpecies::Valonia.traits().most,
+    },
+    Entry {
         kind: Kind::Shrimp(ShrimpSpecies::Amboinensis),
         arg: "cleaner-shrimps",
         help: "Scarlet cleaner shrimps (*Lysmata amboinensis*, 42 mm long at first)",
@@ -592,6 +650,7 @@ impl Kind {
             Kind::Settled(_) => "settled",
             Kind::Cucumber => "cucumber",
             Kind::SandStar => "sand star",
+            Kind::Seaweed(_) => "seaweed",
             Kind::Shrimp(_) => "shrimp",
             Kind::Fish(_) => "fish",
         }
@@ -607,13 +666,14 @@ impl Kind {
             Kind::Settled(species) => world.set_settled(species, n),
             Kind::Cucumber => world.set_cucumbers(n),
             Kind::SandStar => world.set_sand_stars(n),
+            Kind::Seaweed(species) => world.set_seaweed(species, n),
             Kind::Shrimp(species) => world.set_shrimps(species, n),
             Kind::Fish(species) => world.set_fishes(species, n),
         }
     }
 
     /// How many there are: living snails, settled animals, urchins, shrimps and fishes, colonies, the fragments
-    /// that mats have grown from, and cucumbers as last put in.
+    /// that mats and seaweeds have grown from, and cucumbers as last put in.
     pub fn count(self, world: &ReefWorld) -> usize {
         match self {
             Kind::Snail(species) => world.ecology.snail_count(species),
@@ -623,6 +683,7 @@ impl Kind {
             Kind::Settled(species) => world.settled.count(species),
             Kind::Cucumber => world.config.cleanup_crew.cucumber_count,
             Kind::SandStar => world.sand_stars.stars.len(),
+            Kind::Seaweed(species) => world.macroalga.seaweeds.plants(species),
             Kind::Shrimp(species) => world.shrimps.count(species),
             Kind::Fish(species) => world.fishes.count(species),
         }
@@ -648,6 +709,7 @@ mod tests {
         all.extend(settled);
         all.push(Kind::Cucumber);
         all.push(Kind::SandStar);
+        all.extend(SeaweedSpecies::ALL.map(Kind::Seaweed));
         all.extend(shrimps);
         all.extend(fishes);
         assert_eq!(STOCK.map(|e| e.kind).to_vec(), all);
