@@ -607,10 +607,10 @@ pub fn rock_options(baked: &reef_procgen::BakedAquascape) -> VisualRockOptions {
 
 /// Build the visual rock for a baked aquascape (run off the main thread: ~1 s).
 ///
-/// `bared`: where a goby has dug sand away from it.
+/// `bared`: where gobies have dug sand away from it.
 pub fn build_visual_rock(
     baked: &reef_procgen::BakedAquascape,
-    bared: Option<reef_procgen::visual_rock::Bared>,
+    bared: Vec<reef_procgen::visual_rock::Bared>,
 ) -> VisualRock {
     use reef_kernels::PatchMaterial;
     use reef_procgen::visual_rock::build_visual_rock_mesh;

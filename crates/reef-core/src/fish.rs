@@ -751,12 +751,12 @@ pub struct FishState {
     #[serde(skip)]
     pub(crate) suffocated: [u32; FishSpecies::ALL.len()],
     next_id: u32,
-    /// What the gobies dig; saved apart. A pair shares it.
+    /// What the gobies dig, one for each species, shared by a pair; saved apart.
     #[serde(skip)]
-    pub(crate) burrow: Option<Burrow>,
-    /// There is no place for one in this rockwork.
+    pub(crate) burrows: Vec<(FishSpecies, Burrow)>,
+    /// Those that found no place for one in this rockwork.
     #[serde(skip)]
-    no_burrow: bool,
+    no_burrow: Vec<FishSpecies>,
     /// Derived from the geometry and the corals; empty until needed.
     #[serde(skip)]
     chart: Chart,
@@ -785,8 +785,8 @@ impl From<FishStateV21> for FishState {
             tally: old.tally.to_vec(),
             suffocated: Default::default(),
             next_id: old.next_id,
-            burrow: None,
-            no_burrow: false,
+            burrows: Vec::new(),
+            no_burrow: Vec::new(),
             chart: Chart::default(),
         }
     }
@@ -805,6 +805,11 @@ pub struct Waters<'a> {
     pub shrimps: &'a mut ShrimpState,
 }
 
+/// Whether it lives in a burrow of its own making.
+fn digs(species: FishSpecies) -> bool {
+    species.traits().habit.shelter == Shelter::Burrow
+}
+
 impl FishState {
     /// The rocks were moved. Fishes that lost the hole they lived in (`homeless`) look for another, and
     /// all of them get out of the way.
@@ -814,8 +819,8 @@ impl FishState {
         baked: &BakedAquascape,
         flow: &FlowFieldCache,
     ) {
-        // Sand has slid into the burrow
-        self.burrow = None;
+        // Sand has slid into the burrows
+        self.burrows.clear();
         for (i, &homeless) in homeless.iter().enumerate() {
             let f = &self.fishes[i];
             if homeless {
@@ -956,19 +961,36 @@ impl FishState {
     /// Forget where there is open water, after corals have grown or gone.
     pub(crate) fn corals_changed(&mut self) {
         self.chart = Chart::default();
-        self.no_burrow = false;
+        self.no_burrow.clear();
     }
 
     /// What the gobies dig, if there are any and a place for it.
-    pub fn burrow(&self) -> Option<&Burrow> {
-        self.burrow.as_ref()
+    pub fn burrows(&self) -> impl Iterator<Item = &Burrow> {
+        self.burrows.iter().map(|b| &b.1)
+    }
+
+    pub fn burrow(&self, of: FishSpecies) -> Option<&Burrow> {
+        self.burrows.iter().find(|b| b.0 == of).map(|b| &b.1)
+    }
+
+    /// Take the burrow of a save from when all gobies shared one: it is that of the first of them.
+    pub(crate) fn set_only_burrow(&mut self, burrow: Option<Burrow>) {
+        let first = self.fishes.iter().map(|f| f.species).find(|&s| digs(s));
+        self.burrows = first.zip(burrow).into_iter().collect();
+    }
+
+    /// The species that have digging to do.
+    pub(crate) fn at_work(&self, sand: &SandSurface) -> Vec<FishSpecies> {
+        let at_work = self.burrows.iter().filter(|b| b.1.needs_work(sand));
+        at_work.map(|b| b.0).collect()
     }
 
     /// Take the sand as it lies now, if there is a burrow in it.
     pub(crate) fn follow_sand(&mut self, baked: &BakedAquascape, sand: &SandSurface) {
-        if let Some(b) = &self.burrow {
-            self.chart
-                .follow_ground(baked, sand, |x, z| b.is_near(x, z, BY_BURROW_M));
+        if !self.burrows.is_empty() {
+            self.chart.follow_ground(baked, sand, |x, z| {
+                self.burrows.iter().any(|b| b.1.is_near(x, z, BY_BURROW_M))
+            });
         }
     }
 
@@ -980,62 +1002,76 @@ impl FishState {
         light_mult: f32,
         dt_s: f32,
     ) {
-        let digs = |f: &Fish| f.species.traits().habit.shelter == Shelter::Burrow;
-        let diggers: Vec<usize> = (0..self.fishes.len())
-            .filter(|&i| digs(&self.fishes[i]))
-            .collect();
-        let Some(&first) = diggers.first() else {
-            return;
-        };
-        if self.burrow.is_none() && !self.no_burrow {
-            let f = &self.fishes[first];
-            // Room for a grown one
-            let length_m = f.length_m.max(GROWN * f.species.traits().max_m);
-            self.burrow = Burrow::find(baked, sand, length_m, f.id);
-            self.no_burrow = self.burrow.is_none();
-            if let Some(b) = &mut self.burrow {
-                b.begin(baked, sand);
+        for of in FishSpecies::ALL.into_iter().filter(|&s| digs(s)) {
+            let diggers: Vec<f32> = (self.fishes.iter())
+                .filter(|f| f.species == of)
+                .map(|f| f.length_m)
+                .collect();
+            if diggers.is_empty() {
+                continue;
+            }
+            if self.burrow(of).is_none() && !self.no_burrow.contains(&of) {
+                self.begin_burrow(of, baked, sand);
+            }
+            let burrow = self.burrows.iter_mut().find(|b| b.0 == of);
+            if let Some((_, burrow)) = burrow.filter(|_| light_mult > DAYLIGHT) {
+                burrow.dig(sand, &diggers, dt_s);
             }
         }
-        let Some(burrow) = &mut self.burrow else {
+        self.follow_sand(baked, sand);
+        for of in FishSpecies::ALL.into_iter().filter(|&s| digs(s)) {
+            self.live_in_burrow(of, baked);
+        }
+    }
+
+    /// The first of a species of goby looks for a place, away from the burrows of the others.
+    fn begin_burrow(&mut self, of: FishSpecies, baked: &BakedAquascape, sand: &mut SandSurface) {
+        let Some(f) = self.fishes.iter().find(|f| f.species == of) else {
             return;
         };
-        if light_mult > DAYLIGHT {
-            let lengths: Vec<f32> = diggers.iter().map(|&i| self.fishes[i].length_m).collect();
-            burrow.dig(sand, &lengths, dt_s);
+        // Room for a grown one
+        let length_m = f.length_m.max(GROWN * of.traits().max_m);
+        let others: Vec<&Burrow> = self.burrows().collect();
+        match Burrow::find(baked, sand, length_m, f.id, &others) {
+            Some(mut b) => {
+                b.begin(baked, sand);
+                self.burrows.push((of, b));
+            }
+            None => self.no_burrow.push(of),
         }
-        self.follow_sand(baked, sand);
-        let burrow = self.burrow.as_ref().expect("just dug");
+    }
+
+    /// Where the gobies of a species hide and keep guard, by the state of their burrow.
+    fn live_in_burrow(&mut self, of: FishSpecies, baked: &BakedAquascape) {
         let ground = |x: f32, z: f32| self.chart.sand_y(baked, x, z);
-        let housed = burrow.open_to(ground) <= 0.0;
-        for (k, &i) in diggers.iter().enumerate() {
-            let f = &mut self.fishes[i];
-            let belly = f.species.belly_m(f.length_m);
+        let burrow = self.burrows.iter().find(|b| b.0 == of).map(|b| &b.1);
+        let housed = burrow.filter(|b| b.open_to(ground) <= 0.0);
+        let dug = |p: V3, near: f32| self.burrows.iter().any(|b| b.1.is_near(p[0], p[2], near));
+        let pair = self.fishes.iter().filter(|f| f.species == of).count();
+        let gobies = self.fishes.iter_mut().filter(|f| f.species == of);
+        for (k, f) in gobies.enumerate() {
+            let belly = of.belly_m(f.length_m);
+            let aside = beside_m(k, pair, f.length_m);
             let home = &mut f.home;
-            if housed {
-                let aside = beside_m(k, diggers.len(), f.length_m);
+            if let Some(burrow) = housed {
                 home.hole = burrow.at(burrow.lies_at(f.length_m), aside, belly, ground);
                 home.mouth = burrow.at(burrow.door_m + 0.7 * f.length_m, 0.0, belly, ground);
                 home.out = [burrow.out[0], 0.0, burrow.out[1]];
-            } else if home.is_buried(baked, &self.chart)
-                || burrow.is_near(home.hole[0], home.hole[2], 0.0)
+            } else if burrow.is_some() && home.is_buried(baked, &self.chart) || dug(home.hole, 0.0)
             {
                 let top = ground(home.hole[0], home.hole[2]);
                 home.hole[1] = top - DIVES * f.length_m;
                 home.mouth[1] = home.mouth[1].max(top + belly);
             }
+            let Some(burrow) = burrow else {
+                continue;
+            };
             // On guard on the ramp most of the time, and further off now and then
             let guard = GUARD.map(|s| {
                 let s = burrow.door_m + s * (burrow.lip_m - burrow.door_m);
-                burrow.at(
-                    s,
-                    beside_m(k, diggers.len(), f.length_m),
-                    GUARD_OVER * belly,
-                    ground,
-                )
+                burrow.at(s, aside, GUARD_OVER * belly, ground)
             });
-            home.places
-                .retain(|p| !burrow.is_near(p[0], p[2], 0.5 * f.length_m));
+            home.places.retain(|&p| !dug(p, 0.5 * f.length_m));
             home.places.truncate(ELSEWHERE);
             for p in &mut home.places {
                 p[1] = ground(p[0], p[2]) + GUARD_OVER * belly;
@@ -1078,7 +1114,7 @@ impl FishState {
             let f = &self.fishes[i];
             let habit = &f.species.traits().habit;
             // What a goby digs is looked after in `dig`
-            if self.burrow.is_some() && habit.shelter == Shelter::Burrow {
+            if self.burrow(f.species).is_some() {
                 continue;
             }
             if f.home.is_open(habit, f.length_m, baked, &self.chart) {
@@ -1402,7 +1438,7 @@ impl FishState {
         light: f32,
         food_g: f32,
         threats: &[(V3, f32)],
-        works: bool,
+        works: &[FishSpecies],
         cleaners: &[Station],
         water: &Water,
         dt_real_s: f32,
@@ -1412,10 +1448,8 @@ impl FishState {
             return;
         }
         let ground = |x: f32, z: f32| self.chart.sand_y(baked, x, z);
-        let housed = (self.burrow.as_ref()).is_some_and(|b| b.open_to(ground) <= 0.0);
-        let pair = self.fishes.iter();
-        let pair = pair.filter(|f| f.species.traits().habit.shelter == Shelter::Burrow);
-        let pair = pair.count();
+        let housed = self.burrows.iter().filter(|b| b.1.open_to(ground) <= 0.0);
+        let housed: Vec<FishSpecies> = housed.map(|b| b.0).collect();
         for i in 0..self.fishes.len() {
             let others = self.fishes.iter().filter(|o| o.id != self.fishes[i].id);
             let taken: Vec<u32> = others.filter_map(|o| o.motion.host()).collect();
@@ -1434,9 +1468,10 @@ impl FishState {
                 water,
                 others: &others,
             };
-            let digs = |f: &Fish| f.species.traits().habit.shelter == Shelter::Burrow;
-            let burrow = self.burrow.as_ref().filter(|_| digs(&self.fishes[i]));
-            let side = self.fishes[..i].iter().filter(|f| digs(f)).count();
+            let species = self.fishes[i].species;
+            let burrow = self.burrows.iter().find(|b| b.0 == species).map(|b| &b.1);
+            let kin = |fishes: &[Fish]| fishes.iter().filter(|f| f.species == species).count();
+            let (side, pair) = (kin(&self.fishes[..i]), kin(&self.fishes));
             let f = &mut self.fishes[i];
             let mut me = Swimmer {
                 id: f.id,
@@ -1445,8 +1480,8 @@ impl FishState {
                 itch: f.itch,
                 shape: f.species.traits().shape,
                 burrow,
-                housed: burrow.is_some() && housed,
-                works,
+                housed: housed.contains(&species),
+                works: works.contains(&species),
                 beside_m: beside_m(side, pair, f.length_m),
                 habit: &f.species.traits().habit,
                 home: &f.home,

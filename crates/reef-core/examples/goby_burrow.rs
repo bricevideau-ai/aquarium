@@ -38,7 +38,7 @@ fn main() {
     );
     println!("screen at {:?} m", w.config.bed.screen_y());
     for day in 0..=arg(2).unwrap_or(10) {
-        let Some(b) = w.fishes.burrow() else {
+        let Some(b) = w.fishes.burrow(goby) else {
             println!("day {day}: no burrow");
             w.step_days(1.0);
             continue;
