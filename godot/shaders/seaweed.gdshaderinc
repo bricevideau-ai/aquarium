@@ -23,6 +23,8 @@ uniform float limber = 0.5;
 uniform float cells_cm = 0.0;
 // Half thickness of a thread (m): it is drawn at least a pixel wide
 uniform float thread_m = 0.0;
+// How much the organs of one plant differ in colour
+uniform float motley = 0.0;
 // Bubbles: a clear cell with a silvery sheen
 uniform float glassy = 0.0;
 // Depth of the fine wrinkles of a sheet
@@ -81,7 +83,7 @@ void fragment() {
 	float age = COLOR.g;
 	float flesh = COLOR.a;
 	float mott = noise2(vec2(UV.x * 5.0, COLOR.b * 4.0) + 17.0 * UV2.y);
-	vec3 col = mix(young_color, old_color, clamp(age + 0.35 * (v_random - 0.5), 0.0, 1.0));
+	vec3 col = mix(young_color, old_color, clamp(age + 0.35 * (v_random - 0.5) + motley * (UV2.y - 0.35), 0.0, 1.0));
 	col *= mix(0.84, 1.16, mott);
 	col = mix(col, hungry_color * mix(0.7, 1.0, among), 0.75 * (1.0 - v_fed));
 	col = mix(col, edge_color, edge * smoothstep(0.55, 1.0, UV2.x) * mix(0.55, 1.0, age));
@@ -107,7 +109,7 @@ void fragment() {
 		float px = fwidth(x);
 		float wall = smoothstep(0.30, 0.46, abs(fract(x) - 0.5));
 		wall = mix(wall, 0.18, smoothstep(0.4, 1.2, px));
-		col = mix(col, edge_color, 0.65 * wall);
+		col = mix(col, edge_color, 0.5 * wall);
 	}
 	if (glassy > 0.0) {
 		// The green lies along the wall: deeper towards the rim, light through the middle
@@ -129,7 +131,7 @@ void fragment() {
 		roughness = 0.8;
 	}
 	col = mix(vec3(0.62, 0.58, 0.44), col, flesh);
-	float shade = mix(0.30, 1.0, among);
+	float shade = mix(thread_m > 0.0 ? 0.12 : 0.30, 1.0, among);
 	ALBEDO = col * shade * mix(1.0, v_caustic, 0.5);
 	ROUGHNESS = roughness;
 	SPECULAR = gloss;

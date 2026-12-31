@@ -16,8 +16,8 @@ const LOOKS: Array[Dictionary] = [
 	{"young_color": Color(0.34, 0.54, 0.09), "old_color": Color(0.15, 0.34, 0.07), "edge_color": Color(0.48, 0.64, 0.18),
 		"edge": 0.25, "rough": 0.34, "gloss": 0.50, "thin": 0.55, "limber": 0.45},
 	# Chaetomorpha linum
-	{"shader": "seaweed_tangle", "young_color": Color(0.28, 0.51, 0.11), "old_color": Color(0.11, 0.27, 0.06), "edge_color": Color(0.62, 0.76, 0.42),
-		"edge": 0.0, "rough": 0.35, "gloss": 0.50, "thin": 0.80, "limber": 0.03, "cells_cm": 14.0, "thread_m": 0.00025},
+	{"shader": "seaweed_tangle", "young_color": Color(0.30, 0.56, 0.06), "old_color": Color(0.08, 0.26, 0.04), "edge_color": Color(0.52, 0.72, 0.30),
+		"edge": 0.0, "rough": 0.28, "gloss": 0.65, "thin": 0.45, "limber": 0.03, "motley": 0.9, "cells_cm": 14.0, "thread_m": 0.0003},
 	# Gracilaria: wine-red, paler at the ends
 	{"young_color": Color(0.60, 0.21, 0.17), "old_color": Color(0.32, 0.08, 0.09), "edge_color": Color(0.68, 0.32, 0.22),
 		"edge": 0.0, "hungry_color": Color(0.62, 0.45, 0.22), "rough": 0.30, "gloss": 0.55, "thin": 0.40, "limber": 0.40},

@@ -74,7 +74,7 @@ Share of the appetite for the best food, all **assumed** in number, in this orde
 
 ## Bodies
 
-Drawn after photographs of wild plants on [iNaturalist](https://www.inaturalist.org); no picture is copied here. Discs of *Halimeda* 7 mm, grapes of *C. racemosa* 4 mm, blades of *C. prolifera* up to 11 × 1.9 cm, threads of *Chaetomorpha* 0.5 mm, branches of *Gracilaria* 2 to 3.5 mm thick.
+Drawn after photographs of wild plants on [iNaturalist](https://www.inaturalist.org); no picture is copied here. Discs of *Halimeda* 7 mm, grapes of *C. racemosa* 4 mm, blades of *C. prolifera* up to 11 × 1.9 cm, threads of *Chaetomorpha* 0.6 mm, branches of *Gracilaria* 2 to 3.5 mm thick.
 
 ## What is missing
 

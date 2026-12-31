@@ -462,73 +462,113 @@ fn blade(
     (at(b), normalize(sub(at(b + 0.05), at(b))))
 }
 
-/// *Chaetomorpha linum*: a loose tangle of stiff curly threads that never branch, around a dim core.
+/// *Chaetomorpha linum*: a loose heap of long wiry threads that never branch, wander through each other, crimp here
+/// and there, and stick out in loops. A dim core fills what one does not see.
 pub fn tangle(seed: u32, wide: f32) -> ProcMesh {
-    /// Half as thick as a thread (m), and threads per square metre of the ball's cross-section.
-    const THREAD_M: f32 = 0.00025;
-    const THREADS_M2: f32 = 36_000.0;
-    const NODES: usize = 26;
-    /// Share of the ball that the core takes up.
-    const CORE: f32 = 0.89;
+    /// Half as thick as a thread (m), and how many times over the threads would cover the heap.
+    const THREAD_M: f32 = 0.0003;
+    const COVERS: f32 = 2.0;
+    const NODES: usize = 40;
+    const STEP_M: f32 = 0.0025;
+    /// How far the heap reaches without its loops, as a share of the whole, and the core as a share of the heap.
+    const HEAP: f32 = 0.74;
+    const CORE: f32 = 0.62;
+    /// Threads wander between these depths of the heap (1 = its surface); so many of them stray, as far as this.
+    const WANDER: [f32; 2] = [0.66, 1.0];
+    const STRAYS: f32 = 0.14;
+    const STRAY_TO: f32 = 1.24;
+    /// Beyond this share of its half width the heap gives way, so that it stays within.
+    const SOFT_FROM: f32 = 0.80;
+    /// Turn of a thread in a step (rad), and the chance and turn of a crimp.
+    const BENDS: [f32; 2] = [0.10, 0.58];
+    const CRIMPS: f32 = 0.035;
+    const CRIMP: f32 = 1.1;
     let dice = Dice::new(seed);
-    let r = 0.5 * wide;
-    let mid = [0.0, 0.92 * r, 0.0];
-    // It lies on the ground and is not quite round
-    let lumps = |p: V3| {
-        let a = dice.0 as f32 * 1e-9;
-        1.0 + 0.05 * (2.3 * p[0] + 3.1 * p[2] + a).sin()
-            + 0.05 * (3.7 * p[1] - 2.9 * p[0] + a).sin()
+    let r = 0.5 * wide * HEAP;
+    let mid = [0.0, 0.80 * r, 0.0];
+    let phase: V3 = {
+        let mut d = dice.part(u32::MAX);
+        std::array::from_fn(|_| TAU * d.unit())
     };
+    // It slumps on the ground and is lumpy
     let shape = |p: V3| {
-        let l = lumps(p);
-        let y = if p[1] < 0.0 { 0.90 * p[1] } else { p[1] };
-        add(mid, scale3([p[0], y, p[2]], r * l))
+        let lump = 1.0
+            + 0.17 * (2.1 * p[0] + 1.3 * p[1] + phase[0]).sin()
+            + 0.12 * (3.4 * p[2] - 2.2 * p[1] + phase[1]).sin()
+            + 0.07 * (5.3 * p[0] - 4.1 * p[2] + phase[2]).sin();
+        let q = [p[0], if p[1] < 0.0 { 0.80 * p[1] } else { p[1] }, p[2]];
+        let mut q = scale3(q, r * lump);
+        let far = q[0].hypot(q[2]) / (0.5 * wide);
+        if far > SOFT_FROM {
+            // What sticks out far is drawn in, the more the farther
+            let room = 1.0 - SOFT_FROM;
+            let near = SOFT_FROM + room * (1.0 - (-(far - SOFT_FROM) / room).exp());
+            q[0] *= near / far;
+            q[2] *= near / far;
+        }
+        let mut q = add(mid, q);
+        q[1] = q[1].max(THREAD_M);
+        q
     };
     let mut m = ProcMesh::default();
     let core = icosphere(3);
     for p in &core.positions {
-        let n = *p;
-        let c = [0.9, 0.6, 0.0, 1.0];
+        let c = [0.25, 0.7, 0.0, 1.0];
         let random = 0.5 + 0.5 * (9.0 * p[0] + 7.0 * p[2]).sin();
-        m.push_vertex(shape(scale3(*p, CORE)), n, [0.5, -1.0], [0.0, random], c);
+        m.push_vertex(shape(scale3(*p, CORE)), *p, [0.5, -1.0], [0.0, random], c);
     }
     m.indices.extend(&core.indices);
-    let n = (THREADS_M2 * PI * r * r) as u32 + 30;
+    let thread_m2 = 2.0 * THREAD_M * STEP_M * (NODES - 1) as f32;
+    let n = (COVERS * 4.0 * PI * r * r / thread_m2) as u32 + 20;
     for k in 0..n {
         let mut d = dice.part(k);
-        // Somewhere in the outer shell, along it, curling all the way
         let y = 1.0 - 2.0 * (k as f32 + 0.5) / n as f32;
         let a = k as f32 * GOLDEN_ANGLE;
         let ring = (1.0 - y * y).sqrt();
-        let mut p = scale3([ring * a.cos(), y, ring * a.sin()], d.between(0.80, 1.0));
-        let mut dir = normalize(cross(p, normalize(d.jitter())));
-        let step = 0.0032 / r * d.between(0.8, 1.2);
-        let curl = d.between(0.15, 0.5) * if d.unit() < 0.5 { -1.0 } else { 1.0 };
+        let start = d.between(WANDER[0], WANDER[1]);
+        let mut p = scale3([ring * a.cos(), y, ring * a.sin()], start);
+        let mut dir = normalize(add(d.jitter(), scale3(p, -0.3)));
+        let mut axis = normalize(cross(dir, d.jitter()));
+        let mut bend = d.between(BENDS[0], BENDS[1]);
+        let most = if d.unit() < STRAYS {
+            d.between(WANDER[1], STRAY_TO)
+        } else {
+            WANDER[1]
+        };
         let mut path = Vec::with_capacity(NODES);
+        let mut depths = Vec::with_capacity(NODES);
         for _ in 0..NODES {
             path.push(shape(p));
-            let out = normalize(p);
-            dir = turned(dir, out, curl + d.between(-0.22, 0.22));
-            let depth = length(p);
-            let back = 0.8 * (0.93 - depth) + d.between(-0.12, 0.12);
-            dir = normalize(add(dir, scale3(out, back - 0.5 * dot(dir, out))));
-            p = add(p, scale3(dir, step));
-            let far = length(p);
-            if far > 1.08 {
-                p = scale3(p, 1.08 / far);
-            }
+            depths.push(length(p));
+            // The bend and its plane drift, so that no two loops are alike
+            axis = normalize(add(axis, scale3(d.jitter(), 0.45)));
+            bend = (bend + d.between(-0.09, 0.09)).clamp(BENDS[0], BENDS[1]);
+            let turn = if d.unit() < CRIMPS { CRIMP } else { bend };
+            dir = turned(dir, axis, turn);
+            let depth = length(p).max(1e-3);
+            let out = scale3(p, 1.0 / depth);
+            let back = (WANDER[0] - depth).max(0.0) - (depth - most).max(0.0);
+            dir = normalize(add(dir, scale3(out, 5.0 * back)));
+            p = add(p, scale3(dir, STEP_M / r));
         }
-        let depth = |q: V3| smoothstep(0.80, 1.02, length(sub(q, mid)) / r);
-        let light = [depth(path[0]), depth(path[NODES - 1])].map(|l| lerp(0.6, 1.0, l));
         let skin = Skin {
             sides: 3,
             limp: [0.0, 0.25],
             age: [0.0, 0.0],
-            light,
+            light: [1.0, 1.0],
             random: d.unit(),
             flesh: 1.0,
         };
+        let first = m.vertex_count();
         tube(&mut m, &path, |_| THREAD_M, skin);
+        // Less light gets to threads deep in the heap and low on it
+        for v in first..m.vertex_count() {
+            let q = m.positions[v];
+            let i = ((v - first) / skin.sides).min(NODES - 1);
+            let deep = smoothstep(WANDER[0], 1.02, depths[i]);
+            let high = smoothstep(0.0, 1.5 * r, q[1]);
+            m.colors[v][0] = lerp(0.05, 1.0, deep * deep) * lerp(0.55, 1.0, high);
+        }
     }
     m
 }
@@ -806,7 +846,9 @@ mod tests {
                     (0.5..1.6).contains(&(across / wide)),
                     "{name}: {across} wide"
                 );
-                assert!(big.vertex_count() < 100_000);
+                // One heap of threads is large, but a tank holds few of them
+                let most = if name == "tangle" { 350_000 } else { 100_000 };
+                assert!(big.vertex_count() < most);
                 let small = build(seed, 0.4 * tall, 0.4 * wide);
                 assert!(small.vertex_count() <= big.vertex_count());
             }
