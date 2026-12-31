@@ -264,7 +264,7 @@ impl ReefController {
             mm.set_instance_color(i as i32, colors[i]);
             mm.set_instance_custom_data(i as i32, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
         }
-        self.loose_sand.strewn(tops, on_top);
+        self.loose_sand.strewn(tops, on_top, &TankBed(world));
         self.update_sand_pebble_ecology(mm.clone());
         mm
     }

@@ -360,7 +360,7 @@ impl CrawlerPuppet {
         colors.extend(tints);
         let mm = crate::pebbles::drawn_grains(&tops, &colors);
         self.sand.clear();
-        self.sand.strewn(tops, on_top);
+        self.sand.strewn(tops, on_top, &Tray);
         mm
     }
 
