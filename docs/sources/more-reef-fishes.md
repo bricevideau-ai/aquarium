@@ -66,7 +66,7 @@ A hole in a few centimetres of loose sand slides shut. So the goby looks for a r
 | Looks out | away from the burrow, now this way, now that way (up to 18° aside), and changes place every 5 to 14 s | "pose at the entrance to its burrow, ever alert for danger" ([TFH Magazine][pgt]) | times and angles by eye |
 | Warns | quivers its tail when a fish of another species at least 0.8 of its length comes near; a shrimp stays in for 3 to 8 s | flicks its tail when a predator comes, and the shrimp retreats ([LiveAquaria][la]) | distance and times **assumed** |
 | Sifts sand | 4 to 5 mouthfuls a minute where it lies, a fifth of its time, with a shrimp or without | takes "mouthfuls of newly turned sand", sorts them and spits out the rest; "occasionally", not as well as true sifters (LiveAquaria). A keeper's pink-spotted goby without a shrimp shifted sand constantly. *Valenciennea puellaris*, a true sifter: about nine a minute ([2019][vp]) | **assumed**, between those. No study was found that gives the hours a *Cryptocentrus* spends on guard or feeding |
-| Breathes | as often as other fishes, the gill covers 2.8 times as wide, the mouth moving along | – | by eye |
+| Breathes | as often as other fishes, the gill covers 4 times as wide, throat and mouth moving along | – | by eye |
 
 Not modelled: what the goby finds in the sand it sifts (it lives on food that drifts by), and what sifting does to the top of the bed. Water that the goby drives through its burrow, oxygen that reaches the sand around it, and the deep sand's own water coming free when it digs. The chemistry of the bed keeps its even thickness.
 

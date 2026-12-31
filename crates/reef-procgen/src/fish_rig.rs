@@ -280,13 +280,13 @@ const BLENNY_GAIT: Gait = Gait {
     wag: [0.0, 0.090],
     hang: 0.0,
     props: 0.10,
-    pumps: [2.2, 0.30],
+    pumps: [3.0, 0.8],
 };
 
 /// Gobies rest on their pectoral and pelvic fins with the head up, and pump water with mouth and gill covers.
 const GOBY_GAIT: Gait = Gait {
     props: 0.17,
-    pumps: [2.8, 0.45],
+    pumps: [4.0, 1.2],
     ..BLENNY_GAIT
 };
 

@@ -5,6 +5,7 @@ use reef_core::ecology::SnailSpecies;
 use reef_core::macroalga::MacroalgaConfig;
 use reef_core::matter::Cnp;
 use reef_core::seaweed::{Form, Grazer, SeaweedSpecies, Spreads};
+use reef_core::shrimp::ShrimpSpecies;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
@@ -280,13 +281,22 @@ fn a_tank_with_all_of_them_runs_on_from_its_save() {
 
 #[test]
 fn saves_from_before_them_still_load() {
-    let w = bare_world();
+    let mut w = bare_world();
+    // A shrimp makes that part of the save easy to find
+    w.set_shrimps(ShrimpSpecies::Amboinensis, 1);
     let mut old = checkpoint_to_bytes(&w).unwrap();
     // The format just before them has the same layout without their tail
     old[4..8].copy_from_slice(&43u32.to_le_bytes());
     let state = postcard::to_stdvec(&w.macroalga.seaweeds).unwrap();
     old.truncate(old.len() - state.len());
+    // and without the counts (five zeros) of the fifth shrimp, which stand before the last number (one byte)
+    let shrimps = postcard::to_stdvec(&w.shrimps).unwrap();
+    let mut windows = old.windows(shrimps.len());
+    let at = windows.position(|b| b == shrimps).expect("the shrimps");
+    let end = at + shrimps.len() - 1;
+    assert_eq!(old.drain(end - 5..end).sum::<u8>(), 0);
     let mut back = checkpoint_from_bytes(&old).unwrap();
+    assert_eq!(back.shrimps.shrimps.len(), 1);
     back.set_seaweed(SeaweedSpecies::Ulva, 1);
     back.step_seconds(3600.0);
     assert_eq!(back.macroalga.seaweeds.tufts.len(), 1);
