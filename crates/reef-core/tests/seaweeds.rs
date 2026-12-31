@@ -282,7 +282,8 @@ fn a_tank_with_all_of_them_runs_on_from_its_save() {
 fn saves_from_before_them_still_load() {
     let w = bare_world();
     let mut old = checkpoint_to_bytes(&w).unwrap();
-    old[4..8].copy_from_slice(&40u32.to_le_bytes());
+    // The format just before them has the same layout without their tail
+    old[4..8].copy_from_slice(&43u32.to_le_bytes());
     let state = postcard::to_stdvec(&w.macroalga.seaweeds).unwrap();
     old.truncate(old.len() - state.len());
     let mut back = checkpoint_from_bytes(&old).unwrap();
