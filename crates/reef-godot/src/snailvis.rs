@@ -309,7 +309,9 @@ impl ReefController {
                 .unwrap_or(0) as i32,
         );
         let seats = self.snail_drapes.place(world, species, &matching);
-        for (i, (s, [foot, right, up, fwd_orth])) in matching.iter().zip(seats).enumerate() {
+        let mut lifts = Vec::with_capacity(seats.len());
+        for (i, (s, seat)) in matching.iter().zip(&seats).enumerate() {
+            let [foot, right, up, fwd_orth] = *seat;
             let sc = s.shell_scale;
             let basis = Basis::from_cols(
                 Vector3::new(right[0] * sc, right[1] * sc, right[2] * sc),
@@ -317,6 +319,7 @@ impl ReefController {
                 Vector3::new(fwd_orth[0] * sc, fwd_orth[1] * sc, fwd_orth[2] * sc),
             );
             let lift = crate::snaildrape::lift(world, foot, rough_m(species) * sc.min(1.0));
+            lifts.push(lift);
             let origin = Vector3::new(
                 foot[0] + up[0] * lift,
                 foot[1] + up[1] * lift,
@@ -336,5 +339,8 @@ impl ReefController {
                 Color::from_rgba(variant, jitter, fouling, crust),
             );
         }
+        let all = matching.iter().zip(seats).zip(lifts);
+        let all = all.map(|((s, seat), lift)| ((*s).clone(), seat, lift));
+        self.snail_drapes.tread(world, species, all);
     }
 }

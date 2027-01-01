@@ -6,6 +6,7 @@ extends Gallery
 ##   --buried <0..1>      how deep the sand star is in the sand
 ##   --grains <s>         lay grains of sand around the sand star, and let it lie on them for so long (s), then dig in for as
 ##                        long, stay for a third of that and come up again; with --buried, it only goes that deep
+##   --card               the graphics card moves the grains, and the crab pushes them too
 ##   --further <m>        grains move so much further from it than usual
 ##   --throw              a mouthful of sand is thrown on the grains twice a second or so
 ##   --size <m>           width of the urchin without its spines
@@ -38,6 +39,7 @@ var _sand_star: MeshInstance3D
 var _puppet := CrawlerPuppet.new()
 var _off := Vector3.ZERO
 var _grains: MultiMeshInstance3D
+var _push: GrainPush
 var _dig_s := number("--grains", 0.0)
 
 func _ready() -> void:
@@ -55,6 +57,9 @@ func _ready() -> void:
 	_sand_star.visible = _view == 6
 	if _dig_s > 0.0:
 		_grains = lay_grains(_puppet.strew(0.10))
+		if has("--card"):
+			_puppet.sand_on_card(true)
+			_push = GrainPush.new(_puppet.hear_grains)
 	for i in SETTLE_FRAMES:
 		_pose((i - SETTLE_FRAMES) * FRAME_S, FRAME_S)
 	var target := Vector3(0, 0.004, 0)
@@ -112,6 +117,10 @@ func _deep(t: float) -> float:
 	var u := t / _dig_s
 	return most * (clampf(u - 1.0, 0.0, 1.0) - clampf(u - 7.0 / 3.0, 0.0, 1.0))
 
+func _exit_tree() -> void:
+	if _push:
+		_push.stop()
+
 func _physics_process(delta: float) -> void:
 	_puppet.push_sand(delta)
 
@@ -124,6 +133,8 @@ func _move(dt: float) -> void:
 	if _grains:
 		if has("--throw") and frame % 60 == 30:
 			_puppet.throw_sand(_grains.multimesh, Vector3(-0.05 + frame * 1e-6, 0.03, 0.05), Vector3(0.12, 0.06, -0.02), 12)
-		_puppet.move_sand(_grains.multimesh)
+		_puppet.move_sand(_grains.multimesh, _view != 6)
+		if _push:
+			_push.run(_puppet.grain_orders(), dt)
 	if _walk:
 		cam.position = _off + Vector3(0, 0, _speed() * t)

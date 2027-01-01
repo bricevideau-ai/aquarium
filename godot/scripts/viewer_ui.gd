@@ -79,6 +79,8 @@ var hold_midday_toggle := UiKit.check("Hold midday", false,
 	"Midday light whatever the tank's clock says: no flashing when time runs fast.\nThe simulation keeps its own day.")
 var night_toggle := UiKit.check("Hold night", false,
 	"Show the tank as at night whatever its clock says. The simulation keeps its own day.")
+var pebbles_toggle := UiKit.check("Animals push pebbles", GrainPush.fits(),
+	"The graphics card moves every pebble that a crab, snail, sea cucumber or sand star pushes, and those around it.\nOff: pebbles move only around animals that dig in, fewer of them, and the processor does it.\nOnly the picture changes. On by itself where there is a graphics card of its own.")
 ## How strong and sharp the rippling light is, in percent of what the lamp's panel gives
 var caustics_slider := UiKit.slider(0.0, 500.0, 10.0, 200.0)
 var _feed_value := UiKit.label("", UiKit.DIM)
@@ -336,6 +338,9 @@ func _add_care() -> void:
 	_caustics_value.custom_minimum_size.x = 82.0
 	page.add_child(UiKit.row(["Caustics", caustics_slider, _caustics_value],
 		"Light that the ripples focus on sand, rock and animals.\n200 % is usual, as from a lamp made of clusters of LEDs. 100 % is what an even panel gives;\nmore is as from a smaller lamp, with sharper and stronger lines. Only the picture changes."))
+	page.add_child(UiKit.heading("Sand"))
+	page.add_child(pebbles_toggle)
+	pebbles_toggle.disabled = not WaterMotion.supported()
 	feed_slider.value_changed.connect(func(_v): show_values())
 	flow_slider.value_changed.connect(func(_v): show_values())
 	caustics_slider.value_changed.connect(func(_v): show_values())

@@ -5,6 +5,8 @@
 //! place. Behind the animal they come to rest where they are. The simulation knows nothing of this: its sand is a surface
 //! (`reef_core::sandbed`).
 //!
+//! On a fast graphics card that does the work instead (`grain_card`), for all animals that are heavy enough.
+//!
 //! The engine is made for things of 0.1 to 10 units ([Jolt's manual](https://github.com/jrouwe/JoltPhysics/blob/master/Docs/Architecture.md),
 //! "in the order [0.1, 10] meters long"), so lengths are multiplied by `UNITS` in a space of their own.
 
@@ -16,6 +18,7 @@ use godot::prelude::*;
 use std::f32::consts::TAU;
 
 use crate::flowvis::next_rand;
+use crate::grain_card::Card;
 use reef_kernels::granular::{settling_m_s, sinks_off_m_s2};
 use reef_procgen::loose_sand::{self as grains, Block, Work};
 use reef_procgen::proc_mesh::cross;
@@ -46,19 +49,24 @@ const BELOW_M: f32 = 0.006;
 /// Drawn grains under the sand that are kept for this, at most.
 pub const SPARE: usize = 3000;
 
+/// Sand that rises or sinks by less than this (m) leaves the grains where the graphics card has them.
+const SAME_M: f32 = 1e-4;
+
 /// The sand stays ready for thrown grains for so long (s).
 const LANDS_S: f32 = 6.0;
 
-/// An animal in the sand.
+/// An animal in the sand, or on it and heavy enough to push grains about.
 #[derive(Clone)]
 pub struct Digger {
     pub key: u64,
     /// Its middle, and a circle around it that holds all of it (m).
     pub at: V3,
     pub radius: f32,
-    /// How deep it gets (m).
+    /// How deep it gets (m); 0 for one that does not dig.
     pub deepest: f32,
     pub blocks: Vec<Block>,
+    /// Radius of the edges around the blocks (m), for the graphics card.
+    pub round: f32,
     pub work: Work,
 }
 
@@ -327,6 +335,12 @@ pub struct LooseSand {
     redraw: bool,
     /// Grains move so much further from an animal than [`LOOSE_M`] (m).
     further_m: f32,
+    /// Moves the grains in place of the physics engine.
+    card: Option<Card>,
+    /// Grains that the card moves through the water.
+    flying: HashSet<usize>,
+    /// Grains to draw again with the others at [`LooseSand::redraw`].
+    changed: HashSet<usize>,
 }
 
 /// Grains of the surface as they were strewn.
@@ -393,6 +407,10 @@ fn placed(b: &Block) -> Transform3D {
     Transform3D::new(Basis::from_cols(x, y, z).orthonormalized(), units(b.at))
 }
 
+fn height_under(l: &Option<Lying>, bed: &dyn Bed) -> f32 {
+    l.map_or(0.0, |l| bed.height(l.at.origin.x, l.at.origin.z))
+}
+
 fn level(a: V3, b: V3) -> f32 {
     (a[0] - b[0]).hypot(a[2] - b[2])
 }
@@ -423,6 +441,10 @@ impl LooseSand {
         self.moved.clear();
         self.spare.clear();
         self.held.clear();
+        self.flying.clear();
+        if let Some(card) = &mut self.card {
+            card.begin(0);
+        }
     }
 
     fn let_go(&mut self) {
@@ -453,16 +475,87 @@ impl LooseSand {
     /// the grains that moved stay so. They rise and sink with the sand.
     /// Returns how they lay before.
     pub fn strewn(&mut self, tops: Tops, bed: &dyn Bed) -> Tops {
-        if tops.lies.len() != self.tops.lies.len() {
+        let anew = tops.lies.len() != self.tops.lies.len();
+        if anew {
             self.clear();
             self.spare = (tops.lies.len()..tops.lies.len() + SPARE).rev().collect();
         }
-        for (lies, over) in self.moved.values_mut() {
-            let [x, _, z] = lies.middle();
+        let mut risen = Vec::new();
+        for (slot, (lies, over)) in &mut self.moved {
+            let [x, was, z] = lies.middle();
             lies.at.origin.y = bed.height(x, z) + *over;
+            if (lies.at.origin.y - was).abs() > SAME_M {
+                risen.push(*slot);
+            }
         }
         self.redraw = true;
-        std::mem::replace(&mut self.tops, tops)
+        let old = std::mem::replace(&mut self.tops, tops);
+        if anew {
+            self.tell_all(bed);
+        } else if let Some(card) = &mut self.card {
+            let place = |l: &Option<Lying>| l.map(|l| l.at.origin);
+            for (slot, (was, now)) in old.lies.iter().zip(&self.tops.lies).enumerate() {
+                let same = match (place(was), place(now)) {
+                    (Some(a), Some(b)) => a.distance_to(b) < SAME_M,
+                    (a, b) => a.is_none() && b.is_none(),
+                };
+                if !same && !self.moved.contains_key(&slot) {
+                    card.lay(slot, *now, height_under(now, bed));
+                }
+            }
+            for slot in risen {
+                let lies = Some(self.moved[&slot].0);
+                card.lay(slot, lies, height_under(&lies, bed));
+            }
+        }
+        old
+    }
+
+    /// Let the graphics card move the grains (`grain_push.gd` has to run what it is to do), or the physics engine.
+    pub fn on_card(&mut self, on: bool, bed: &dyn Bed) {
+        if on == self.card.is_some() {
+            return;
+        }
+        for (slot, s) in &self.solids {
+            let over = s.lies.at.origin.y - height_under(&Some(s.lies), bed);
+            self.moved.insert(*slot, (s.lies, over));
+        }
+        self.let_go();
+        self.flying.clear();
+        // What lies too deep to be seen is laid afresh, on a bottom that holds it
+        let deep = |(slot, m): (&usize, &(Lying, f32))| (m.1 < -SEEN_M).then_some(*slot);
+        for slot in self.moved.iter().filter_map(deep).collect::<Vec<_>>() {
+            self.moved.remove(&slot);
+            if slot >= self.tops.lies.len() {
+                self.spare.push(slot);
+            }
+            self.changed.insert(slot);
+        }
+        self.redraw = true;
+        self.card = on.then(Card::default);
+        self.tell_all(bed);
+    }
+
+    pub fn card(&mut self) -> Option<&mut Card> {
+        self.card.as_mut()
+    }
+
+    /// Tell the card where all grains lie.
+    fn tell_all(&mut self, bed: &dyn Bed) {
+        let Some(card) = &mut self.card else { return };
+        if self.tops.lies.is_empty() {
+            return;
+        }
+        card.begin(self.tops.lies.len() + SPARE);
+        for (slot, lies) in self.tops.lies.iter().enumerate() {
+            if lies.is_some() && !self.moved.contains_key(&slot) {
+                card.lay(slot, *lies, height_under(lies, bed));
+            }
+        }
+        for (slot, (lies, _)) in &self.moved {
+            let lies = Some(*lies);
+            card.lay(*slot, lies, height_under(&lies, bed));
+        }
     }
 
     /// Whether the drawn grain with this number lies where an animal has put it.
@@ -485,7 +578,7 @@ impl LooseSand {
             .filter(|slot| !self.solids.contains_key(slot) && !self.moved.contains_key(slot))
             .filter_map(|slot| self.tops.lies[slot]);
         let moved = (self.moved.iter())
-            .filter(|(slot, _)| !self.solids.contains_key(slot))
+            .filter(|(slot, _)| !self.solids.contains_key(slot) && !self.flying.contains(slot))
             .map(|(_, m)| m.0);
         let solid = self.solids.values().filter(|s| !s.flies).map(|s| s.lies);
         Stones::new(strewn.chain(moved).chain(solid).filter(near))
@@ -493,13 +586,17 @@ impl LooseSand {
 
     /// How many grains move at the moment, and how many are solid.
     pub fn count(&self) -> [usize; 2] {
+        if let Some(card) = &self.card {
+            return [card.awake(), self.tops.lies.len()];
+        }
         let loose = self.solids.values().filter(|s| s.loose).count();
         [loose, self.solids.len()]
     }
 
     /// How many grains are on their way through the water.
     pub fn flying(&self) -> usize {
-        self.solids.values().filter(|s| s.flies && !s.fell).count()
+        let engine = self.solids.values().filter(|s| s.flies && !s.fell).count();
+        engine + self.flying.len()
     }
 
     /// Follow the animals, and draw the grains where they are now. Returns where the even ground of the sand must make
@@ -510,6 +607,9 @@ impl LooseSand {
         bed: &dyn Bed,
         mm: &mut Gd<MultiMesh>,
     ) -> Vec<[f32; 4]> {
+        if self.card.is_some() {
+            return self.follow_by_card(animals, bed, mm);
+        }
         let digging = animals.len();
         let mut all = animals;
         all.extend(self.landings.iter().enumerate().map(landing));
@@ -540,6 +640,7 @@ impl LooseSand {
         }
         self.loosen(all);
         if std::mem::take(&mut self.redraw) {
+            changed.extend(self.changed.drain());
             changed.extend(self.moved.keys());
             changed.extend(self.solids.values().filter_map(|s| s.slot));
         }
@@ -550,6 +651,133 @@ impl LooseSand {
         let wide = self.loose_m() + RING_M;
         let room = |d: &Digger| [d.at[0], d.at[2], d.radius + wide, reach_down(d)];
         all[..digging].iter().map(room).collect()
+    }
+
+    /// The same where the graphics card moves the grains: what it has done since, and where the animals are now.
+    fn follow_by_card(
+        &mut self,
+        animals: Vec<Digger>,
+        bed: &dyn Bed,
+        mm: &mut Gd<MultiMesh>,
+    ) -> Vec<[f32; 4]> {
+        /// A grain in the water this near to the sand has come down (m).
+        const NEAR_M: f32 = 0.004;
+        if self.tops.lies.is_empty() {
+            return Vec::new();
+        }
+        let moved = self.card.as_mut().map(Card::moved).unwrap_or_default();
+        let mut changed: HashSet<usize> = HashSet::new();
+        for m in moved {
+            let strewn = || self.tops.lies.get(m.slot).copied().flatten();
+            let Some(was) = self.moved.get(&m.slot).map(|m| m.0).or_else(strewn) else {
+                continue;
+            };
+            let [x, y, z] = m.at.origin.to_array();
+            let over = y - bed.height(x, z);
+            self.moved.insert(m.slot, (Lying { at: m.at, ..was }, over));
+            if over < NEAR_M {
+                self.flying.remove(&m.slot);
+            }
+            changed.insert(m.slot);
+        }
+        let digs: Vec<&Digger> = animals.iter().filter(|a| a.deepest > 0.0).collect();
+        self.fill(&digs, bed, mm, &mut changed);
+        let wide = LOOSE_M + RING_M;
+        let room = |d: &&Digger| [d.at[0], d.at[2], d.radius + wide, reach_down(d)];
+        let rooms = digs.iter().map(room).collect();
+        if let Some(card) = &mut self.card {
+            card.push_by(animals);
+        }
+        if std::mem::take(&mut self.redraw) {
+            changed.extend(self.changed.drain());
+            changed.extend(self.moved.keys());
+        }
+        for slot in changed {
+            self.draw(slot, mm);
+        }
+        rooms
+    }
+
+    /// Lay grains under the drawn ones around animals that dig, and take back those left behind where nobody sees them.
+    fn fill(
+        &mut self,
+        digs: &[&Digger],
+        bed: &dyn Bed,
+        mm: &mut Gd<MultiMesh>,
+        changed: &mut HashSet<usize>,
+    ) {
+        if digs.is_empty() && self.laid.is_empty() {
+            return;
+        }
+        let within = LOOSE_M + RING_M;
+        let from = |p: V3| {
+            let gap = |d: &&Digger| level(p, d.at) - d.radius;
+            digs.iter().map(gap).fold(f32::MAX, f32::min)
+        };
+        self.laid.retain(|cell| {
+            let f = grains::filler(*cell);
+            from([f.x, 0.0, f.z]) < within + LETS_GO_M
+        });
+        let first = self.tops.lies.len();
+        let behind = |(slot, (lies, over)): (&usize, &(Lying, f32))| {
+            let gone = *slot >= first && *over < -SEEN_M && !self.flying.contains(slot);
+            (gone && from(lies.middle()) > within + LETS_GO_M).then_some(*slot)
+        };
+        for slot in self.moved.iter().filter_map(behind).collect::<Vec<_>>() {
+            self.moved.remove(&slot);
+            self.spare.push(slot);
+            if let Some(card) = &mut self.card {
+                card.lay(slot, None, 0.0);
+            }
+            changed.insert(slot);
+        }
+        for d in digs {
+            let deep = grains::layers(reach_down(d));
+            let wide = d.radius + within;
+            let cells = |at: f32| {
+                let cell = |v: f32| (v / grains::CELL_M).floor() as i32;
+                cell(at - wide) - 1..=cell(at + wide)
+            };
+            let mut new = Vec::new();
+            for i in cells(d.at[0]) {
+                for j in cells(d.at[2]) {
+                    for k in 0..deep {
+                        let at = [i, k, j];
+                        let f = grains::filler(at);
+                        if level([f.x, 0.0, f.z], d.at) < wide && self.laid.insert(at) {
+                            new.push(f);
+                        }
+                    }
+                }
+            }
+            if new.is_empty() {
+                continue;
+            }
+            let taken = self.stones(d.at, wide);
+            for f in new {
+                let ground = bed.height(f.x, f.z);
+                let mid = [f.x, ground - f.depth, f.z];
+                let near = |l: &Lying| {
+                    level(l.middle(), mid) < 0.5 * grains::CELL_M
+                        && (l.at.origin.y - mid[1]).abs() < 0.5 * grains::LAYER_M
+                };
+                if !bed.open(mid)
+                    || grains::inside(mid, 0.3 * grains::LAYER_M, &d.blocks)
+                    || taken.around(f.x, f.z).any(near)
+                {
+                    continue;
+                }
+                let Some(slot) = self.unused() else { return };
+                let color = crate::pebbles::buried_grain_color(f.looks);
+                mm.set_instance_color(slot as i32, color);
+                let lies = filling(&f, mid);
+                self.moved.insert(slot, (lies, -f.depth));
+                if let Some(card) = &mut self.card {
+                    card.lay(slot, Some(lies), ground);
+                }
+                changed.insert(slot);
+            }
+        }
     }
 
     /// Throw a mouthful of sand. The grains fall on the sand, and stay there as part of the drawn grains.
@@ -573,7 +801,7 @@ impl LooseSand {
             let pace: V3 =
                 std::array::from_fn(|k| t.speed[k] * (1.0 + (2.0 * r() - 1.0) * t.spread));
             mm.set_instance_color(slot as i32, crate::pebbles::buried_grain_color([r(), r()]));
-            self.let_fly(slot, Lying { at, half }, pace);
+            self.let_fly(slot, Lying { at, half }, pace, bed);
         }
     }
 
@@ -601,7 +829,7 @@ impl LooseSand {
             let speed = held.at.basis.col_c() * PUSHED;
             for (slot, lies, half) in held.grains {
                 let at = held.at * lies;
-                self.let_fly(slot, Lying { at, half }, speed.to_array());
+                self.let_fly(slot, Lying { at, half }, speed.to_array(), bed);
             }
         }
         for l in loads {
@@ -645,7 +873,15 @@ impl LooseSand {
     }
 
     /// Give a grain in the water a body that moves at `pace` (m/s).
-    fn let_fly(&mut self, slot: usize, lies: Lying, pace: V3) {
+    fn let_fly(&mut self, slot: usize, lies: Lying, pace: V3, bed: &dyn Bed) {
+        if let Some(card) = &mut self.card {
+            let ground = height_under(&Some(lies), bed);
+            card.let_go(slot, lies, ground, Vector3::from_array(pace));
+            self.moved.insert(slot, (lies, lies.at.origin.y - ground));
+            self.flying.insert(slot);
+            self.redraw = true;
+            return;
+        }
         let mut ps = PhysicsServer3D::singleton();
         let space = self.space();
         let mut s = solid(&mut ps, space, lies, false, Some(slot));
@@ -667,6 +903,10 @@ impl LooseSand {
             let from_below = self.moved.keys().filter(|k| **k >= self.tops.lies.len());
             let slot = *from_below.min()?;
             self.moved.remove(&slot);
+            self.flying.remove(&slot);
+            if let Some(card) = &mut self.card {
+                card.lay(slot, None, 0.0);
+            }
             Some(slot)
         })
     }
@@ -963,6 +1203,17 @@ fn reach_down(d: &Digger) -> f32 {
     d.deepest + BELOW_M
 }
 
+impl Digger {
+    /// Depth of what the grains laid around it lie on (m); 0 if it does not dig.
+    pub fn bottom(&self) -> f32 {
+        if self.deepest <= 0.0 {
+            return 0.0;
+        }
+        let layers = grains::layers(reach_down(self)) as f32;
+        grains::FIRST_M + (layers - 0.5) * grains::LAYER_M
+    }
+}
+
 fn free(ps: &mut Gd<PhysicsServer3D>, body: Rid, shape: Rid) {
     ps.free_rid(body);
     ps.free_rid(shape);
@@ -1084,6 +1335,7 @@ fn landing((k, l): (usize, &Landing)) -> Digger {
         radius: WIDE_M,
         deepest: 0.0,
         blocks: Vec::new(),
+        round: 0.0,
         work: Work::Rests,
     }
 }

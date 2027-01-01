@@ -7,7 +7,7 @@ use godot::prelude::*;
 use reef_core::shrimp::RemainsOf;
 use reef_core::{ReefWorld, SnailAgent, SnailSpecies};
 use reef_procgen::brittle_star::{self, Shape};
-use reef_procgen::loose_sand::Work;
+use reef_procgen::loose_sand::{Block, Work};
 use reef_procgen::stepping::Place;
 use reef_procgen::{brittle_star_rig, crab_rig, sand_star, sand_star_rig};
 
@@ -110,6 +110,8 @@ pub struct Crawlers {
     /// How deep each sand star was in the last frame, and what the grains around them feel.
     buried: HashMap<u32, Sinking>,
     pub diggers: Vec<Digger>,
+    /// Crabs, for the grains they step on.
+    pub treads: Vec<Digger>,
 }
 
 fn living(w: &ReefWorld, species: SnailSpecies) -> impl Iterator<Item = &SnailAgent> {
@@ -133,6 +135,7 @@ impl Crawlers {
             .retain(|id, _| all.iter().any(|s| s.alive && s.id == *id));
         self.crabs
             .retain(|id, _| living(w, species).any(|s| s.id == *id));
+        self.treads.clear();
         for s in living(w, species) {
             let (mut place, about) = place(w, s, CRAB_WIDE);
             let raised = self.raised.entry(s.id).or_default();
@@ -150,6 +153,7 @@ impl Crawlers {
                 &underfoot,
                 dt,
             );
+            self.treads.push(crab_treads(s.id, &place, &rig.feet()));
             out.push(&told(&bones, &place, own_number(s.id), None).to_variant());
         }
         for r in &w.shrimps.remains {
@@ -306,6 +310,31 @@ impl Sinking {
     }
 }
 
+/// The feet of a crab as the grains feel them: their tips sink in between the grains.
+fn crab_treads(id: u32, place: &Place, feet: &[V3]) -> Digger {
+    /// Radius of the tip of a leg (lengths of the back), how deep it sinks in (m), and how far the legs reach (lengths).
+    /// By eye.
+    const TIP: f32 = 0.035;
+    const SINKS_M: f32 = 0.0006;
+    /// Sets its numbers apart from those of the diggers.
+    const CRABS: u64 = 3 << 32;
+    let round = TIP * place.length_m;
+    let tip = |f: &V3| Block {
+        at: [f[0], f[1] + round - SINKS_M, f[2]],
+        axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        half: [0.0; 3],
+    };
+    Digger {
+        key: CRABS | id as u64,
+        at: place.pos,
+        radius: CRAB_NEAR * place.length_m,
+        deepest: 0.0,
+        blocks: feet.iter().map(tip).collect(),
+        round,
+        work: Work::Rests,
+    }
+}
+
 /// A sand star as the grains feel it.
 fn star_in_sand(id: u32, place: &Place, bones: &[[f32; 8]], work: Work) -> Digger {
     /// Its arms bend and turn within this many lengths of an arm.
@@ -318,6 +347,7 @@ fn star_in_sand(id: u32, place: &Place, bones: &[[f32; 8]], work: Work) -> Digge
         radius: ROUND * place.length_m,
         deepest: DEEP * place.length_m + sand_star_rig::COARSE_M,
         blocks: sand_star::blocks(bones, place.length_m),
+        round: 0.0,
         work,
     }
 }
@@ -334,6 +364,7 @@ pub struct CrawlerPuppet {
     sand_star: sand_star_rig::Rig,
     sinking: Sinking,
     dug: Option<Digger>,
+    treads: Option<Digger>,
     sand: LooseSand,
     raised: Raised,
     star_raised: Raised,
@@ -368,7 +399,9 @@ impl CrawlerPuppet {
             carried: over > RAISED_M,
         };
         let ground = |p: V3| p[1].min(stones.distance(p));
-        packed(&self.crab.advance(&drive, &ground, dt))
+        let bones = self.crab.advance(&drive, &ground, dt);
+        self.treads = Some(crab_treads(0, &place, &self.crab.feet()));
+        packed(&bones)
     }
 
     /// The same for the brittle star.
@@ -421,16 +454,35 @@ impl CrawlerPuppet {
         strewn_on(&mut self.sand, wide)
     }
 
-    /// Move the grains out of the way of the sand star, as `ReefController::move_loose_sand`.
+    /// Move the grains out of the way of the sand star, or of the crab's feet, as `ReefController::move_loose_sand`.
     #[func]
-    fn move_sand(&mut self, mm: Gd<MultiMesh>) -> PackedVector4Array {
-        let all: Vec<Digger> = self.dug.take().into_iter().collect();
+    fn move_sand(&mut self, mm: Gd<MultiMesh>, crab: bool) -> PackedVector4Array {
+        let (dug, treads) = (self.dug.take(), self.treads.take());
+        let all: Vec<Digger> = if crab { treads } else { dug }.into_iter().collect();
         crate::loose_sand::rooms(&self.sand.follow(all, &Tray, &mut mm.clone()))
     }
 
     #[func]
     fn push_sand(&mut self, delta: f32) {
         self.sand.push(delta);
+    }
+
+    /// Let the graphics card move the grains, what it has to do, and what it has done (see `ReefController`).
+    #[func]
+    fn sand_on_card(&mut self, on: bool) {
+        self.sand.on_card(on, &Tray);
+    }
+
+    #[func]
+    fn grain_orders(&mut self) -> VarDictionary {
+        self.sand.card().map(|c| c.orders()).unwrap_or_default()
+    }
+
+    #[func]
+    fn hear_grains(&mut self, picture: i64, bytes: PackedByteArray) {
+        if let Some(card) = self.sand.card() {
+            card.hear(picture, bytes);
+        }
     }
 
     /// Throw a mouthful of so many grains.
