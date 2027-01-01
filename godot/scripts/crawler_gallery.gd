@@ -6,6 +6,7 @@ extends Gallery
 ##   --buried <0..1>      how deep the sand star is in the sand
 ##   --grains <s>         lay grains of sand around the sand star, and let it lie on them for so long (s), then dig in for as
 ##                        long, stay for a third of that and come up again; with --buried, it only goes that deep
+##   --further <m>        grains move so much further from it than usual
 ##   --throw              a mouthful of sand is thrown on the grains twice a second or so
 ##   --size <m>           width of the urchin without its spines
 ##   --banded <0..1>      how strongly its spines are banded, as in young ones
@@ -43,6 +44,7 @@ func _ready() -> void:
 	shot_frame = 12
 	build_stage(0.8, SAND, Color(0.55, 0.65, 0.75))
 	var kind := 1 if _view == 5 else 0
+	_puppet.reach_further(number("--further", 0.0))
 	_puppet.reset(int(number("--seed", 0.37) * 100.0), kind)
 	_crab = _body(ReefController.build_crab_mesh(), "crab_shed" if _view == 2 else "crab", CRAB)
 	_star = _body(ReefController.build_star_mesh(kind), "brittle_star", STAR)

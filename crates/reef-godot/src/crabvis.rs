@@ -448,6 +448,12 @@ impl CrawlerPuppet {
         self.sand.throw(&throw, &Tray, &mut mm.clone());
     }
 
+    /// Grains move so much further from it (m), see `ReefController::set_loose_sand_reach`.
+    #[func]
+    fn reach_further(&mut self, by_m: f32) {
+        self.sand.reach_further(by_m);
+    }
+
     /// How many grains move, and how many are solid.
     #[func]
     fn sand_count(&self) -> Vector2i {
