@@ -11,7 +11,7 @@ use reef_procgen::loose_sand::Work;
 use reef_procgen::stepping::Place;
 use reef_procgen::{brittle_star_rig, crab_rig, sand_star, sand_star_rig};
 
-use crate::loose_sand::{Bed, Digger, LooseSand, Throw, Tops};
+use crate::loose_sand::{Bed, Digger, LooseSand, Raised, Stones, Throw, Tops, RAISED_M};
 use crate::paint::{own_number, LONGEST_FRAME_S};
 use crate::procvis::add_proc_surface;
 use crate::shrimpvis::packed;
@@ -51,6 +51,27 @@ pub fn sand_star_mesh() -> Gd<ArrayMesh> {
 /// lengths (by eye).
 const CRAB_WIDE: f32 = 0.75;
 const STAR_WIDE: f32 = 0.6;
+/// The grains so far around them bear on them (lengths): the crab's legs and the star's arms reach that far.
+const CRAB_NEAR: f32 = 1.4;
+const STAR_NEAR: f32 = 4.5;
+/// Places under the back of a crab, and under the disk of a star (lengths).
+const UNDER_CRAB: [f32; 7] = [-0.45, -0.3, -0.15, 0.0, 0.15, 0.3, 0.45];
+const UNDER_STAR: [f32; 5] = [-0.4, -0.2, 0.0, 0.2, 0.4];
+
+/// The grains around a crab, and how far they raise it now (m).
+fn crab_on(sand: &LooseSand, at: &Place, raised: &mut Raised, dt: f32) -> (Stones, f32) {
+    let stones = sand.stones(at.pos, CRAB_NEAR * at.length_m);
+    let to = stones.raise(at, &UNDER_CRAB, &UNDER_CRAB, crab_rig::ROOM_UNDER);
+    (stones, raised.follow(to, dt))
+}
+
+/// The same for a brittle star.
+fn star_on(sand: &LooseSand, at: &Place, raised: &mut Raised, dt: f32) -> (Stones, f32) {
+    let stones = sand.stones(at.pos, STAR_NEAR * at.length_m);
+    let clears = brittle_star_rig::ROOM_UNDER;
+    let to = stones.raise(at, &UNDER_STAR, &UNDER_STAR, clears);
+    (stones, raised.follow(to, dt))
+}
 
 /// Where `s` stands, `wide` lengths clear of the panes that it does not sit on, and whether it is out for food.
 fn place(w: &ReefWorld, s: &SnailAgent, wide: f32) -> (Place, bool) {
@@ -83,6 +104,8 @@ const ON_GRAINS_M: f32 = 0.003;
 pub struct Crawlers {
     crabs: HashMap<u32, crab_rig::Rig>,
     stars: HashMap<u32, brittle_star_rig::Rig>,
+    /// How far the grains raise crabs and brittle stars.
+    raised: HashMap<u32, Raised>,
     sand_stars: HashMap<u32, sand_star_rig::Rig>,
     /// How deep each sand star was in the last frame, and what the grains around them feel.
     buried: HashMap<u32, Sinking>,
@@ -97,7 +120,7 @@ fn living(w: &ReefWorld, species: SnailSpecies) -> impl Iterator<Item = &SnailAg
 impl Crawlers {
     /// Move the crabs on by `dt` seconds. A dictionary for each crab and each empty shell: `bones`, `length`, `seed`,
     /// `shed` (an empty shell) and `age` (of that, days).
-    pub fn crab_poses(&mut self, world: Option<&ReefWorld>, dt: f32) -> VarArray {
+    pub fn crab_poses(&mut self, world: Option<&ReefWorld>, sand: &LooseSand, dt: f32) -> VarArray {
         let mut out = VarArray::new();
         let Some(w) = world else {
             return out;
@@ -105,13 +128,28 @@ impl Crawlers {
         let ground = |p: V3| crate::snaildrape::ground(w, p);
         let dt = dt.clamp(0.0, LONGEST_FRAME_S);
         let species = SnailSpecies::EmeraldCrab;
+        let all = &w.ecology.snails;
+        self.raised
+            .retain(|id, _| all.iter().any(|s| s.alive && s.id == *id));
         self.crabs
             .retain(|id, _| living(w, species).any(|s| s.id == *id));
         for s in living(w, species) {
-            let (place, about) = place(w, s, CRAB_WIDE);
+            let (mut place, about) = place(w, s, CRAB_WIDE);
+            let raised = self.raised.entry(s.id).or_default();
+            let (stones, over) = crab_on(sand, &place, raised, dt);
+            place.pos[1] += over;
+            let underfoot = |p| ground(p).min(stones.distance(p));
             let new = || crab_rig::Rig::new(s.id);
             let rig = self.crabs.entry(s.id).or_insert_with(new);
-            let bones = rig.advance(&crab_rig::Drive { place, about }, &ground, dt);
+            let bones = rig.advance(
+                &crab_rig::Drive {
+                    place,
+                    about,
+                    carried: over > RAISED_M,
+                },
+                &underfoot,
+                dt,
+            );
             out.push(&told(&bones, &place, own_number(s.id), None).to_variant());
         }
         for r in &w.shrimps.remains {
@@ -119,20 +157,23 @@ impl Crawlers {
                 continue;
             }
             let (p, i) = (&w.baked.patches, r.patch);
-            let place = Place {
+            let mut place = Place {
                 pos: p.pos(i),
                 normal: r.normal,
                 heading: r.heading,
                 length_m: r.length_m,
             };
-            let bones = crab_rig::Rig::fallen(&place, i as u32, &ground);
+            let stones = sand.stones(place.pos, CRAB_NEAR * place.length_m);
+            place.pos[1] += stones.raise(&place, &UNDER_CRAB, &UNDER_CRAB, 0.0);
+            let underfoot = |p| ground(p).min(stones.distance(p));
+            let bones = crab_rig::Rig::fallen(&place, i as u32, &underfoot);
             out.push(&told(&bones, &place, own_number(i as u32), Some(r.age)).to_variant());
         }
         out
     }
 
     /// The same for the brittle stars; `kind` tells which of `STARS` each is.
-    pub fn star_poses(&mut self, world: Option<&ReefWorld>, dt: f32) -> VarArray {
+    pub fn star_poses(&mut self, world: Option<&ReefWorld>, sand: &LooseSand, dt: f32) -> VarArray {
         let mut out = VarArray::new();
         let Some(w) = world else {
             return out;
@@ -145,10 +186,14 @@ impl Crawlers {
         });
         for (kind, (species, shape)) in STARS.into_iter().enumerate() {
             for s in living(w, species) {
-                let (place, about) = place(w, s, STAR_WIDE);
+                let (mut place, about) = place(w, s, STAR_WIDE);
+                let raised = self.raised.entry(s.id).or_default();
+                let (stones, over) = star_on(sand, &place, raised, dt);
+                place.pos[1] += over;
+                let underfoot = |p| ground(p).min(stones.distance(p));
                 let new = || brittle_star_rig::Rig::new(shape, s.id);
                 let rig = self.stars.entry(s.id).or_insert_with(new);
-                let bones = rig.advance(&brittle_star_rig::Drive { place, about }, &ground, dt);
+                let bones = rig.advance(&brittle_star_rig::Drive { place, about }, &underfoot, dt);
                 let mut pose = told(&bones, &place, own_number(s.id), None);
                 pose.set("kind", kind as i64);
                 out.push(&pose.to_variant());
@@ -290,6 +335,8 @@ pub struct CrawlerPuppet {
     sinking: Sinking,
     dug: Option<Digger>,
     sand: LooseSand,
+    raised: Raised,
+    star_raised: Raised,
 }
 
 #[godot_api]
@@ -312,9 +359,16 @@ impl CrawlerPuppet {
         about: bool,
         dt: f32,
     ) -> PackedVector4Array {
-        let place = on_floor(pos, heading, length);
-        let drive = crab_rig::Drive { place, about };
-        packed(&self.crab.advance(&drive, &|p| p[1], dt))
+        let mut place = on_floor(pos, heading, length);
+        let (stones, over) = crab_on(&self.sand, &place, &mut self.raised, dt);
+        place.pos[1] += over;
+        let drive = crab_rig::Drive {
+            place,
+            about,
+            carried: over > RAISED_M,
+        };
+        let ground = |p: V3| p[1].min(stones.distance(p));
+        packed(&self.crab.advance(&drive, &ground, dt))
     }
 
     /// The same for the brittle star.
@@ -327,9 +381,12 @@ impl CrawlerPuppet {
         about: bool,
         dt: f32,
     ) -> PackedVector4Array {
-        let place = on_floor(pos, heading, length);
+        let mut place = on_floor(pos, heading, length);
+        let (stones, over) = star_on(&self.sand, &place, &mut self.star_raised, dt);
+        place.pos[1] += over;
         let drive = brittle_star_rig::Drive { place, about };
-        packed(&self.star.advance(&drive, &|p| p[1], dt))
+        let ground = |p: V3| p[1].min(stones.distance(p));
+        packed(&self.star.advance(&drive, &ground, dt))
     }
 
     /// The same for the sand star, `buried` 0..1.
@@ -357,14 +414,11 @@ impl CrawlerPuppet {
         packed(&bones)
     }
 
-    /// Lay grains of sand on a tray of half this width (m) around the origin, and let the sand star dig in them.
+    /// Lay grains of sand on a tray of half this width (m) around the origin, for them to walk on and the sand star to
+    /// dig in.
     #[func]
     fn strew(&mut self, wide: f32) -> Gd<MultiMesh> {
-        let laid = crate::pebbles::tray(wide);
-        let mm = crate::pebbles::drawn_grains(&laid);
-        self.sand.clear();
-        self.sand.strewn(Tops::new(laid.lies, laid.on_top), &Tray);
-        mm
+        strewn_on(&mut self.sand, wide)
     }
 
     /// Move the grains out of the way of the sand star, as `ReefController::move_loose_sand`.
@@ -407,6 +461,15 @@ impl CrawlerPuppet {
         let place = on_floor(pos, heading, length);
         packed(&crab_rig::Rig::fallen(&place, seed as u32, &|p| p[1]))
     }
+}
+
+/// The same for any puppet with this `sand`.
+pub(crate) fn strewn_on(sand: &mut LooseSand, wide: f32) -> Gd<MultiMesh> {
+    let laid = crate::pebbles::tray(wide);
+    let mm = crate::pebbles::drawn_grains(&laid);
+    sand.clear();
+    sand.strewn(Tops::new(laid.lies, laid.on_top), &Tray);
+    mm
 }
 
 fn on_floor(pos: Vector3, heading: Vector3, length_m: f32) -> Place {

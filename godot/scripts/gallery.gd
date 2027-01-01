@@ -86,6 +86,20 @@ func build_stage(ground_m: float, ground_color: Color, ambient: Color, shadows_m
 	cam.near = 0.005
 	add_child(cam)
 
+## Show grains of sand on a tray around the origin instead of the smooth ground.
+func lay_grains(grains: MultiMesh) -> MultiMeshInstance3D:
+	var laid := MultiMeshInstance3D.new()
+	laid.multimesh = grains
+	laid.material_override = Shaders.material("coral_pebble")
+	laid.custom_aabb = AABB(Vector3(-0.3, -0.05, -0.3), Vector3(0.6, 0.1, 0.6))
+	add_child(laid)
+	# So deep, no light reaches it: it shows as dim sand between the grains
+	ground.position.y = -0.03
+	var dim: StandardMaterial3D = ground.material_override
+	dim.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dim.albedo_color = SAND.darkened(0.6)
+	return laid
+
 ## Looks at `target` from `away` (m), `height` degrees above the ground and `angle` degrees around it
 func aim(target: Vector3, away: float, height: float, angle := 0.0) -> void:
 	var dir := Vector3(0, 0, 1).rotated(Vector3.RIGHT, -deg_to_rad(height)).rotated(Vector3.UP, deg_to_rad(angle))

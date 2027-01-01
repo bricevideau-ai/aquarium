@@ -17,6 +17,8 @@ type V3 = [f32; 3];
 
 /// Height of the middle of the disk over the ground, walking and at rest.
 const STAND: [f32; 2] = [0.26, 0.19];
+/// Room between level ground and the disk at rest.
+pub const ROOM_UNDER: f32 = 0.10;
 /// It goes on by this in one stroke of the rowing arms and their way back.
 const STRIDE: f32 = 1.3;
 /// The rowing arms swing by this to either side, and lift so high on their way forward.

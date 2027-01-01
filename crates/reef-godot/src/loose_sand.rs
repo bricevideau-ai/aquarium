@@ -20,6 +20,7 @@ use reef_kernels::granular::{settling_m_s, sinks_off_m_s2};
 use reef_procgen::loose_sand::{self as grains, Block, Work};
 use reef_procgen::proc_mesh::cross;
 use reef_procgen::sand_cover::SEEN_M;
+use reef_procgen::stepping::Place;
 
 type V3 = [f32; 3];
 
@@ -142,20 +143,25 @@ impl Stones {
     /// Distance (m) from `p` to the nearest of them, less than 0 within one. Nearly right close to it.
     pub fn distance(&self, p: V3) -> f32 {
         let p = Vector3::from_array(p);
-        let to = |l: &Lying| {
+        let to = |near: f32, l: &Lying| {
+            let widest = l.half.iter().fold(0.0, |a: f32, h| a.max(*h));
+            if (p - l.at.origin).length() - widest > near {
+                return near;
+            }
             let q = (l.at.basis.transposed() * (p - l.at.origin)).to_array();
             let k = |power: i32| -> f32 {
                 let sum: f32 = (0..3).map(|i| (q[i] / l.half[i].powi(power)).powi(2)).sum();
                 sum.sqrt()
             };
-            let (near, steep) = (k(1), k(2));
-            if steep < 1e-6 {
+            let (inside, steep) = (k(1), k(2));
+            let off = if steep < 1e-6 {
                 -l.half[1]
             } else {
-                near * (near - 1.0) / steep
-            }
+                inside * (inside - 1.0) / steep
+            };
+            near.min(off)
         };
-        self.0.iter().map(to).fold(f32::MAX, f32::min)
+        self.0.iter().fold(f32::MAX, to)
     }
 
     /// Height (m) of the highest of them at `x`, `z`.
@@ -173,7 +179,32 @@ impl Stones {
         };
         self.0.iter().filter_map(of).reduce(f32::max)
     }
+
+    /// How far (m) an animal at `at` has to be raised to clear them with its underside, which is `clears` over the
+    /// ground at these places `along` and `beside` its middle. These are in its lengths.
+    pub fn raise(&self, at: &Place, along: &[f32], beside: &[f32], clears: f32) -> f32 {
+        /// On a wall it goes round the grains beside it: least upward part of its normal.
+        const LEVEL: f32 = 0.5;
+        if self.0.is_empty() || at.normal[1] < LEVEL {
+            return 0.0;
+        }
+        let right = cross(at.normal, at.heading);
+        let l = at.length_m;
+        let places = along
+            .iter()
+            .flat_map(|a| beside.iter().map(move |b| (a, b)));
+        places
+            .filter_map(|(a, b)| {
+                let p: V3 =
+                    std::array::from_fn(|k| at.pos[k] + l * (a * at.heading[k] + b * right[k]));
+                Some(self.top(p[0], p[2])? - p[1] - clears * l)
+            })
+            .fold(0.0, f32::max)
+    }
 }
+
+/// Raised by less than this, an animal stands on the sand itself (m).
+pub const RAISED_M: f32 = 1e-4;
 
 /// How high an animal is drawn over the smooth sand that it lives on, to stand on the grains.
 #[derive(Clone, Copy, Debug, Default)]

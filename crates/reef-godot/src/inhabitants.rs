@@ -209,12 +209,14 @@ impl ReefController {
     /// Move the crabs, the brittle stars or the sand stars on by `delta` seconds: see `Crawlers::crab_poses`.
     #[func]
     fn crab_poses(&mut self, delta: f32) -> VarArray {
-        self.crawlers.crab_poses(self.sim.view.as_ref(), delta)
+        self.crawlers
+            .crab_poses(self.sim.view.as_ref(), &self.loose_sand, delta)
     }
 
     #[func]
     fn star_poses(&mut self, delta: f32) -> VarArray {
-        self.crawlers.star_poses(self.sim.view.as_ref(), delta)
+        self.crawlers
+            .star_poses(self.sim.view.as_ref(), &self.loose_sand, delta)
     }
 
     #[func]

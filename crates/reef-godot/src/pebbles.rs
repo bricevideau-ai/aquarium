@@ -3,7 +3,6 @@
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
-use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -19,6 +18,7 @@ use crate::bedvis::sulfide_stain;
 use crate::flowvis::next_rand;
 use crate::loose_sand::{hidden, Lying, TankBed, Tops, SPARE};
 use crate::redraw::Scattered;
+use crate::sandvis::PatchBins;
 use crate::surfacevis::{open_to_light, COVERING_G_M2};
 use crate::{procvis, ReefController};
 
@@ -268,22 +268,11 @@ pub(crate) fn strew(world: &ReefWorld, data_cutaway: bool) -> Option<(Scattered,
 fn shade(world: &ReefWorld, at: &[Transform3D], colors: &mut [Color]) {
     /// As in coral_pebble.gdshader.
     const STEPS: f32 = 15.0;
-    /// Width of the squares in which the patches of the sand are looked up (m).
-    const SQUARE_M: f32 = 0.005;
     let open = open_to_light(world);
-    let patches = &world.baked.patches;
-    let key = |x: f32, z: f32| ((x / SQUARE_M) as i32, (z / SQUARE_M) as i32);
-    let mut squares: HashMap<_, [f32; 2]> = HashMap::new();
-    for (i, open) in open.into_iter().enumerate() {
-        if patches.material[i] == PatchMaterial::SandTop as u8 {
-            let sum = (squares.entry(key(patches.pos_x[i], patches.pos_z[i]))).or_default();
-            sum[0] += 1.0 - open;
-            sum[1] += 1.0;
-        }
-    }
+    let sand = PatchBins::new(world);
     for (at, color) in at.iter().zip(colors) {
-        if let Some([dark, n]) = squares.get(&key(at.origin.x, at.origin.z)) {
-            color.a += 2.0 * (dark / n * STEPS).round();
+        if let Some(open) = sand.mean(world, &open, at.origin.x, at.origin.z) {
+            color.a += 2.0 * ((1.0 - open) * STEPS).round();
         }
     }
 }

@@ -479,6 +479,13 @@ fn on_side(side: f32, p: V3) -> V3 {
 }
 
 impl Build {
+    /// Room between level ground and what hangs under its body as it stands.
+    pub fn room_under(&self) -> f32 {
+        /// Swimmerets and claws reach so far below the middle of the body.
+        const HANGS: f32 = 0.09;
+        self.stand - HANGS
+    }
+
     /// Point about which tail bone `k` (1..=7) turns.
     pub fn tail_joint(&self, k: usize) -> V3 {
         let s = self.joints[k - 1];

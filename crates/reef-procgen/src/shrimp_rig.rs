@@ -104,6 +104,8 @@ pub struct Drive {
     pub fold: f32,
     /// It keeps the nearer antenna on this.
     pub touches: Option<V3>,
+    /// Grains under it carry `pos`, so that its body sinks no lower between its feet.
+    pub carried: bool,
 }
 
 /// The shortest turn that brings the unit vector `a` to `b`.
@@ -207,7 +209,11 @@ impl Rig {
             .map(|i| dot(sub(self.feet[i].at, d.pos), up).clamp(-FOOT_HIGH * len, FOOT_HIGH * len))
             .sum::<f32>()
             / FEET as f32;
-        let height = if d.swimming { 0.0 } else { height };
+        let height = match (d.swimming, d.carried) {
+            (true, _) => 0.0,
+            (_, true) => height.max(0.0),
+            _ => height,
+        };
         self.lift = lerp(self.lift, height, soft(follow::LIFT));
 
         // The dance: the body sways and leans over planted feet, the head a little ahead of the
@@ -566,6 +572,7 @@ mod tests {
             swimming: false,
             fold: 0.0,
             touches: None,
+            carried: false,
         }
     }
 
@@ -636,6 +643,21 @@ mod tests {
                 knob(f.at)
             );
         }
+    }
+
+    /// Stones between its feet hold it up, however low the feet find ground.
+    #[test]
+    fn stones_carry_its_body() {
+        let (len, over) = (0.045, 0.004);
+        let height = |carried: bool| {
+            let mut rig = Rig::new(&LYSMATA, 3);
+            let mut d = drive(0.0, false);
+            d.pos[1] = over;
+            d.carried = carried;
+            let step = |_| rig.advance(&d, &|p| p[1], 1.0 / 60.0)[0];
+            moved(&(0..120).map(step).last().unwrap(), [0.0; 3], len)[1]
+        };
+        assert!(height(true) - height(false) > 0.8 * over);
     }
 
     /// Feet do not slide: a standing foot keeps its place, walking or dancing.

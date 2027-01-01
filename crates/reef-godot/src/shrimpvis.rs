@@ -2,17 +2,19 @@
 
 use std::collections::HashMap;
 
-use godot::classes::ArrayMesh;
+use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
 use reef_core::shrimp::{RemainsOf, Shrimp};
 use reef_core::{ReefWorld, ShrimpSpecies};
 use reef_procgen::fish_rig::seen_from;
-use reef_procgen::proc_mesh::{add, cross};
+use reef_procgen::proc_mesh::add;
 use reef_procgen::shrimp::{Build, ALPHEUS, LYSMATA, STENOPUS};
 use reef_procgen::shrimp_rig::{Drive, Rig};
+use reef_procgen::stepping::Place;
 
+use crate::crabvis::strewn_on;
 use crate::fishvis::grains_in;
-use crate::loose_sand::{Load, LooseSand, Raised, Stones};
+use crate::loose_sand::{Load, LooseSand, Raised, Stones, RAISED_M};
 use crate::paint::{own_number, LONGEST_FRAME_S};
 
 fn build(species: ShrimpSpecies) -> &'static Build {
@@ -84,29 +86,15 @@ fn in_bout(clock: f32, share: f32) -> bool {
     share > 0.0 && wave > 1.0 - 2.0 * share
 }
 
-/// The grains so far around a pistol shrimp bear on it (body lengths).
+/// The grains so far around a shrimp bear on it (body lengths).
 const NEAR: f32 = 1.1;
 
-/// How far (m) a pistol shrimp has to be raised for its body and claws to clear the grains under them.
-fn rides_up(s: &Shrimp, stones: &Stones) -> f32 {
+/// How far (m) a shrimp has to be raised for its body and claws to clear the grains under them.
+fn rides_up(species: ShrimpSpecies, at: &Place, stones: &Stones) -> f32 {
     /// Places along it, from tail to claws, and beside its middle (body lengths).
     const ALONG: [f32; 8] = [-0.45, -0.3, -0.15, 0.0, 0.15, 0.3, 0.45, 0.6];
     const BESIDE: [f32; 3] = [-0.09, 0.0, 0.09];
-    /// Room under its body as it is built (body lengths).
-    const CLEARS: f32 = 0.015;
-    let right = cross(s.normal, s.heading);
-    let l = s.length_m;
-    let mut most: f32 = 0.0;
-    for a in ALONG {
-        for b in BESIDE {
-            let p: [f32; 3] =
-                std::array::from_fn(|k| s.pos[k] + l * (a * s.heading[k] + b * right[k]));
-            if let Some(top) = stones.top(p[0], p[2]) {
-                most = most.max(top - p[1] - CLEARS * l);
-            }
-        }
-    }
-    most
+    stones.raise(at, &ALONG, &BESIDE, build(species).room_under())
 }
 
 /// What a pistol shrimp pushes ahead of it.
@@ -130,7 +118,7 @@ fn load(w: &ReefWorld, s: &Shrimp, over: f32) -> Option<Load> {
 #[derive(Default)]
 pub struct Troupe {
     rigs: HashMap<u32, Rig>,
-    /// How far the short-legged pistol shrimps are raised by the grains.
+    /// How far the grains raise them.
     raised: HashMap<u32, Raised>,
     /// Sand that they carry now.
     pub loads: Vec<Load>,
@@ -159,13 +147,20 @@ impl Troupe {
             .retain(|id, _| w.shrimps.shrimps.iter().any(|s| s.id == *id));
         self.loads.clear();
         for s in &w.shrimps.shrimps {
-            let stones = if s.den.is_some() {
-                sand.stones(s.pos, NEAR * s.length_m)
-            } else {
-                Stones::default()
-            };
+            let stones = sand.stones(s.pos, NEAR * s.length_m);
             let over = self.raised.entry(s.id).or_default();
-            let over = over.follow(rides_up(s, &stones), dt);
+            let at = Place {
+                pos: s.pos,
+                normal: s.normal,
+                heading: s.heading,
+                length_m: s.length_m,
+            };
+            let to = if s.swim.is_some() {
+                0.0
+            } else {
+                rides_up(s.species, &at, &stones)
+            };
+            let over = over.follow(to, dt);
             self.loads.extend(load(w, s, over));
             // One that cleans a fish stands on that
             let fishes = &w.fishes.fishes;
@@ -192,6 +187,7 @@ impl Troupe {
                 swimming: s.swim.is_some(),
                 fold: s.swim.as_ref().map_or(0.0, |w| w.fold()),
                 touches: s.touches(),
+                carried: over > RAISED_M,
                 dancing: s.swim.is_none()
                     && s.client.is_none()
                     && in_bout(rig.time, dance_share(s, light, asked)),
@@ -226,8 +222,12 @@ impl Troupe {
             };
             let p = &w.baked.patches;
             let i = r.patch;
+            let stones = sand.stones(p.pos(i), NEAR * r.length_m);
+            let underfoot = |p| ground(p).min(stones.distance(p));
+            let top = stones.top(p.pos_x[i], p.pos_z[i]);
+            let over = top.map_or(0.0, |t| (t - p.pos_y[i]).clamp(0.0, 0.2 * r.length_m));
             let drive = Drive {
-                pos: p.pos(i),
+                pos: add(p.pos(i), [0.0, over, 0.0]),
                 normal: r.normal,
                 heading: r.heading,
                 length_m: r.length_m,
@@ -236,11 +236,12 @@ impl Troupe {
                 swimming: false,
                 fold: 0.0,
                 touches: None,
+                carried: false,
             };
             let mut d = VarDictionary::new();
             d.set(
                 "bones",
-                &packed(&Rig::fallen(build(species), &drive, i as u32, &ground)),
+                &packed(&Rig::fallen(build(species), &drive, i as u32, &underfoot)),
             );
             d.set("species", species as i64);
             d.set("length", r.length_m);
@@ -261,14 +262,26 @@ impl Troupe {
 pub struct ShrimpPuppet {
     #[init(val = Rig::new(&LYSMATA, 7))]
     rig: Rig,
+    #[init(val = ShrimpSpecies::Amboinensis)]
+    species: ShrimpSpecies,
+    sand: LooseSand,
+    raised: Raised,
 }
 
 #[godot_api]
 impl ShrimpPuppet {
+    /// Lay grains of sand on a tray of half this width (m) around the origin, for it to walk on.
+    #[func]
+    fn strew(&mut self, wide: f32) -> Gd<MultiMesh> {
+        strewn_on(&mut self.sand, wide)
+    }
+
     /// Start over as another individual of the species with this number.
     #[func]
     fn reset(&mut self, species: i64, seed: i64) {
-        self.rig = Rig::new(build(numbered(species)), seed as u32);
+        self.species = numbered(species);
+        self.raised = Raised::default();
+        self.rig = Rig::new(build(self.species), seed as u32);
     }
 
     /// Move on by `dt` seconds and return its bones.
@@ -284,12 +297,29 @@ impl ShrimpPuppet {
         dt: f32,
     ) -> PackedVector4Array {
         // Held off the floor, it swims
-        let drive = Drive {
-            swimming: pos.y > 0.0,
+        let swimming = pos.y > 0.0;
+        let mut drive = Drive {
+            swimming,
             fold,
             ..drive(pos, heading, length, dancing, brooding)
         };
-        packed(&self.rig.advance(&drive, &|p| p[1], dt))
+        let stones = self.sand.stones(drive.pos, NEAR * length);
+        let at = Place {
+            pos: drive.pos,
+            normal: drive.normal,
+            heading: drive.heading,
+            length_m: length,
+        };
+        let to = if swimming {
+            0.0
+        } else {
+            rides_up(self.species, &at, &stones)
+        };
+        let over = self.raised.follow(to, dt);
+        drive.pos[1] += over;
+        drive.carried = over > RAISED_M;
+        let ground = |p: [f32; 3]| p[1].min(stones.distance(p));
+        packed(&self.rig.advance(&drive, &ground, dt))
     }
 
     /// Bones of its empty shell on the floor.
@@ -322,6 +352,7 @@ fn drive(pos: Vector3, heading: Vector3, length_m: f32, dancing: bool, brooding:
         swimming: false,
         fold: 0.0,
         touches: None,
+        carried: false,
     }
 }
 

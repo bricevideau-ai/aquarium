@@ -117,11 +117,15 @@ pub(crate) struct SurfaceLook {
     pub drafted: bool,
 }
 
-/// How much of the lamp each patch sees past the corals, 1 if all.
+/// How much of the lamp each patch sees past the corals, anemones and clams, 1 if all.
 pub(crate) fn open_to_light(world: &ReefWorld) -> Vec<f32> {
-    let corals = [&world.corals.patch_light, &world.mat_corals.patch_light];
+    let shades = [
+        &world.corals.patch_light,
+        &world.mat_corals.patch_light,
+        &world.settled.patch_light,
+    ];
     let passes = |light: &Vec<f32>, i: usize| light.get(i).copied().unwrap_or(1.0);
-    let patch = |i| corals.iter().map(|l| passes(l, i)).product();
+    let patch = |i| shades.iter().map(|l| passes(l, i)).product();
     (0..world.baked.patches.len()).map(patch).collect()
 }
 
