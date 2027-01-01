@@ -1,6 +1,6 @@
 # Sand bed: water through the sand, and the sand itself
 
-Code: `reef-core/src/percolation.rs` (water through the sand), `reef-kernels/src/granular.rs` and `reef-core/src/sandbed.rs` (grains), `reef-procgen/src/config.rs` (the bed).
+Code: `reef-core/src/percolation.rs` (water through the sand), `reef-core/src/bed_shape.rs` (layers that follow moved sand), `reef-kernels/src/granular.rs` and `reef-core/src/sandbed.rs` (grains), `reef-procgen/src/config.rs` (the bed).
 How to read the tables: [README](README.md#how-to-read-these-pages).
 
 ## The bed
@@ -35,6 +35,28 @@ Three beds in the 60 x 40 cm tank with the same pumps and food (0.1 g/day), 45 d
 The fine bed goes sulfidic below about 2 cm, as deep beds of fine sand do. Its H2S is an upper bound: iron binding and oxidation by nitrate are not modelled.
 
 What a rock fills within the bed holds no sand, water, waste or bacteria. A rock laid before the sand was poured stands on the plenum, with the sand around it; sand runs into the hollows below it only as far as its angle of repose lets it (35°, **assumed**), and what is left of them holds none. One laid afterwards lies on the sand, which stays alive below it. Keepers do both ([BRS][brsrock] advises rock first, as rock on sand settles). Waste sinks into the sand down to the first rock. Waste that falls onto a footing comes to lie on the nearest open sand. This keeps used-up water from sitting below pillars: such pockets held the most sulfide. When a buried rock is taken out, sand with tank water in it slides into the hole at its angle of repose.
+
+## Sand that moves takes its layers along
+
+Once a day the layers of the bed follow the live surface (`reef-core/src/bed_shape.rs`), and the flow through the sand is solved again when a 2 cm column has become 2 mm thicker or thinner, or lets through 1.25 times more or less water. Thinner layers bring the plenum nearer to the water above; thicker ones put more sand between them.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| Waste, bacteria and phosphate on the grains | go with the sand from where it was taken to the nearest columns that gained some | – | conserved; that they come to lie in the nearest place is **assumed** |
+| Pore water of sand that is dug up | mixes with the tank; sand that settles holds tank water | – | conserved, **assumed** complete |
+| Permeability as fines gather or leave | falls with the square of the grain surface per volume, relative to sand with its first 3% of fines | Kozeny-Carman with the specific surface of a mixture ([Carrier 2003](https://ascelibrary.com/doi/10.1061/(ASCE)1090-0241(2003)129:11(1054)), not opened) | usual formula. Fines do not take room from the pores here |
+| Sand that an animal lays bare under a rock | open to the water above | – | geometry |
+
+All columns start out as thick as the mean: the relief of a new bed is left out.
+
+Over 10 days it makes little difference to the tank water. Default tank (single runs, bed as laid against bed that follows):
+
+| Animals | Columns (mm) | Water through the bed (L/day) | NO3 (mg/L) | Alkalinity (dKH) | Oxygen in the plenum (mg/L) | Highest H2S (mg/L) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Goby with a burrow | −40 to +13 | 9.2 / 9.6 | 1.670 / 1.683 | 6.635 / 6.640 | 1.29 / 1.31 | 0.008 / 0.001 |
+| Two sand stars | −4 to +4 | 12.4 / 12.8 | 2.315 / 2.338 | 6.666 / 6.663 | 1.63 / 1.70 | 0 / 0 |
+
+Nearly all of the difference in flow comes from a correction made along the way: water between the plenum and the lowest layer of sand now has half a layer of sand to cross, not half a layer and half the plenum, which lets 3% more through.
 
 ## Grains
 
@@ -76,7 +98,7 @@ Code: `reef-godot/src/loose_sand.rs`, `reef-procgen/src/loose_sand.rs`, `settlin
 - Whether the plenum matters. [Jaubert 2007][jaub] writes that its role "is not substantiated by scientific data", and [Toonen & Wee][toon] found no clear effect of it. In our bed it does: filled with sand, the same bed needs twice the permeability (10% of clean sand) to stay as free of sulfide. That is well within what is not known about clogging.
 - The default flow near the sand (below 4.5 cm/s when it was last mapped, with an older and weaker pump) does not move grains. Is that realistic?
 - The packing is looser against the glass, which lets more water through there ([Negrini et al. 1999](https://scielo.br/j/bjce/a/cyt8WWQ7pPKjSCky5VgKkbK/?lang=en)). This is left out of the water flow.
-- Flow, light and chemistry are computed on the first shape of the sand and do not follow it as it moves.
+- The light on the sand and the heat in it are still computed on the first shape of the sand.
 - No fines are made by abrasion or dissolution.
 
 ## References

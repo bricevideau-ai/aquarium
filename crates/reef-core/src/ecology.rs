@@ -380,8 +380,8 @@ pub(crate) fn bury_detritus_in_sand(
 fn burial_shares(sand: &SandBedChemState, bed: &JaubertBedConfig, col: usize) -> Vec<(usize, f32)> {
     let cols = sand.dims.columns();
     let n_layers = sand.dims.total_layers();
-    let dy = bed.layer_m(sand.dims.n_sand_layers);
     let col = sand.landing[col];
+    let dy = sand.shape.layer_m(bed, col);
     let weight = |k: usize| (-(((n_layers - 1 - k) as f32 + 0.5) * dy) / BURIAL_DEPTH_M).exp();
     // From the surface down to the first rock, which nothing gets through
     let mut cells: Vec<usize> = (1..n_layers).rev().map(|k| k * cols + col).collect();

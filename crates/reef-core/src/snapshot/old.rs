@@ -114,6 +114,7 @@ pub(super) fn read(version: u32, bytes: &[u8]) -> io::Result<Saved> {
         light: ck.light,
         thermal: ck.thermal,
         sand_chem: ck.sand_chem,
+        dug_free: None,
         bulk_chem: ck.bulk_chem,
         cca: ck.cca,
         ecology: ck.ecology,

@@ -1,6 +1,7 @@
 //! Core reef tank simulation engine (Phase 0-3: Flow, 5-Band Light, Thermal, Jaubert Percolation,
 //! 11-Species Marine Biogeochemistry, 3-Morphotype CCA, Detritus, Lower Algae, Microfauna & Grazing Snails).
 
+pub mod bed_shape;
 pub mod burrow;
 pub mod cca;
 pub mod chemistry;

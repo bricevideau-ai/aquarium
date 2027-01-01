@@ -350,7 +350,7 @@ impl BulkChemState {
             if q <= 0.0 || ff <= MIN_FLUID_FRAC {
                 continue;
             }
-            let v_sand = sand.layer_pore_volume(bed, i / sand.dims.columns());
+            let v_sand = sand.pore_volume(bed, i);
             let v_water = ff * cell_vol;
             let both = v_sand * v_water / (v_sand + v_water);
             let swapped = both * (1.0 - (-q * dt_s / both).exp());
@@ -549,12 +549,11 @@ impl BulkChemState {
         }
         // Sand interior: upwind Darcy advection on face discharges + vertical dispersion
         for k in 0..n_layers {
-            let v_pore = sand.layer_pore_volume(bed, k) as f64;
             for iz in 0..snz {
                 for ix in 0..snx {
                     let s_loc = idx_sand(ix, k, iz, snx, snz);
                     let si = n_bulk + s_loc;
-                    vol[si] = v_pore;
+                    vol[si] = sand.pore_volume(bed, s_loc) as f64;
                     if ix + 1 < snx {
                         let sj = n_bulk + idx_sand(ix + 1, k, iz, snx, snz);
                         m.flow(si, sj, darcy.q_x[s_loc] as f64);

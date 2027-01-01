@@ -597,6 +597,19 @@ impl BulkChemState {
         }
     }
 
+    /// The open water, all of it alike, gains `mol` of each species, or loses them in proportion to what it
+    /// has.
+    pub(crate) fn take_in(&mut self, flow: &FlowFieldCache, mol: [f64; N_SPECIES]) {
+        for (sp, mol) in mol.into_iter().enumerate() {
+            let (water, held) = self.open_water(flow, sp);
+            if mol >= 0.0 {
+                self.add(sp, mol / water.max(1e-9));
+            } else if held > 0.0 {
+                self.scale_open_water(sp, (1.0 + mol / held).max(0.0));
+            }
+        }
+    }
+
     /// Put `water` in place of `share` of the open water, everywhere alike. Returns what that brought in
     /// less what it took out (`mol`).
     pub(crate) fn dilute(

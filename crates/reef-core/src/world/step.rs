@@ -17,6 +17,7 @@ impl ReefWorld {
         if matches!(&self.upkeep.job, Some(j) if j.due_s <= self.sim_time_s) {
             self.take_solved_flow();
         }
+        self.follow_sand();
         self.watch_shape();
         let hour = self.hour_of_day();
         let light_now = self

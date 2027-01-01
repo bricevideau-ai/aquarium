@@ -40,7 +40,6 @@ pub fn iron_from_sand(
     let layers = n / cols;
     let (nx, nz) = (sand.dims.nx as usize, sand.dims.nz as usize);
     let dx = sand.dims.dx_horiz as f64;
-    let dy = bed.sand_mean_depth_m as f64 / (layers - 1).max(1) as f64;
     let phi = bed.porosity as f64;
     let at = |sp: usize, i: usize| sand.conc[sp * n + i].max(0.0);
     let mut held = vec![-1.0_f64; n];
@@ -62,17 +61,22 @@ pub fn iron_from_sand(
     let mix = |i: usize, j: usize| {
         DIFFUSION + 0.5 * (sand.bioturbation_diff[i] + sand.bioturbation_diff[j]) as f64
     };
-    let (area, side) = (dx * dx * phi, dx * dy * phi);
+    let dy: Vec<f64> = (0..cols)
+        .map(|col| sand.shape.layer_m(bed, col) as f64)
+        .collect();
+    let area = dx * dx * phi;
+    // Between two columns: as high as their mean
+    let side = |a: usize, b: usize| dx * 0.5 * (dy[a] + dy[b]) * phi;
     for _ in 0..SWEEPS {
         let mut change = 0.0_f64;
         for k in 0..layers {
-            let pore = sand.layer_pore_volume(bed, k) as f64;
             for col in 0..cols {
                 let i = k * cols + col;
                 if held[i] >= 0.0 || sand.rock[i] {
                     continue;
                 }
                 let (ix, iz) = (col % nx, col / nx);
+                let (pore, dy) = (sand.pore_volume(bed, i) as f64, dy[col]);
                 let (mut gain, mut loss) = (0.0, rust[i] * pore);
                 let mut face = |inflow: f32, from: Option<usize>, by_mixing: f64| {
                     if matches!(from, Some(j) if sand.rock[j]) {
@@ -98,16 +102,32 @@ pub fn iron_from_sand(
                     );
                 }
                 if ix > 0 {
-                    face(darcy.q_x[i - 1], Some(i - 1), mix(i, i - 1) * side / dx);
+                    face(
+                        darcy.q_x[i - 1],
+                        Some(i - 1),
+                        mix(i, i - 1) * side(col, col - 1) / dx,
+                    );
                 }
                 if ix + 1 < nx {
-                    face(-darcy.q_x[i], Some(i + 1), mix(i, i + 1) * side / dx);
+                    face(
+                        -darcy.q_x[i],
+                        Some(i + 1),
+                        mix(i, i + 1) * side(col, col + 1) / dx,
+                    );
                 }
                 if iz > 0 {
-                    face(darcy.q_z[i - nx], Some(i - nx), mix(i, i - nx) * side / dx);
+                    face(
+                        darcy.q_z[i - nx],
+                        Some(i - nx),
+                        mix(i, i - nx) * side(col, col - nx) / dx,
+                    );
                 }
                 if iz + 1 < nz {
-                    face(-darcy.q_z[i], Some(i + nx), mix(i, i + nx) * side / dx);
+                    face(
+                        -darcy.q_z[i],
+                        Some(i + nx),
+                        mix(i, i + nx) * side(col, col + nx) / dx,
+                    );
                 }
                 let c = if loss > 0.0 { gain / loss } else { 0.0 };
                 change = change.max((c - fe[i]).abs());
@@ -125,7 +145,8 @@ pub fn iron_from_sand(
             if bare <= 0.05 || sand.rock[i] {
                 return 0.0;
             }
-            let out = (darcy.q_top[col] as f64).max(0.0) + mix(i, i) * area * bare / (0.5 * dy);
+            let out =
+                (darcy.q_top[col] as f64).max(0.0) + mix(i, i) * area * bare / (0.5 * dy[col]);
             (out * fe[i] * 1e3 * 86400.0 / (dx * dx * bare)) as f32
         })
         .collect()

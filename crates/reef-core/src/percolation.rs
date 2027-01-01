@@ -19,6 +19,7 @@ use reef_kernels::units::{DAYS_PER_YEAR, SECONDS_PER_DAY};
 use reef_kernels::{idx_2d, idx_3d, idx_sand, SandDims25D};
 use reef_procgen::{BakedAquascape, JaubertBedConfig};
 
+use crate::bed_shape::BedShape;
 use crate::flow::{FlowFieldCache, OPEN_SAND_FRAC};
 use crate::obstruction::WaterShape;
 
@@ -131,28 +132,32 @@ const REPOSE: f32 = 0.70;
 /// Cells of the bed that hold no sand: rock laid before the sand was poured around it, the hollows
 /// under such a rock that the poured sand did not run into, and the footings of rocks that lie in the
 /// sand. The plenum counts as filled where a tank has none.
-pub(crate) fn rock_cells(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<bool> {
+pub(crate) fn rock_cells(
+    baked: &BakedAquascape,
+    bed: &JaubertBedConfig,
+    shape: &BedShape,
+) -> Vec<bool> {
     let cols = baked.rock_in_bed_2d.len();
-    let dy = bed.sand_mean_depth_m / SAND_LAYERS as f32;
-    let poured = poured_height(baked, bed);
+    let poured = poured_height(baked, bed, shape.laid_open(baked));
     let filled = |i: usize| {
         let (k, col) = (i / cols, i % cols);
         if k == 0 {
             return !bed.has_plenum();
         }
         let [lo, hi] = baked.rock_in_bed_2d[col];
-        let y = bed.plenum_height_m + (k as f32 - 0.5) * dy;
+        let y = bed.plenum_height_m + (k as f32 - 0.5) * shape.layer_m(bed, col);
         let top = k == SAND_LAYERS as usize;
         // The top layer is rock where the water does not reach the sand
-        let rock = lo <= y && (y <= hi || top) && (!top || is_covered(baked, col));
+        let rock =
+            lo <= y && (y <= hi || top) && (!top || is_covered(&baked.sand_open_fraction, col));
         rock || y > poured[col]
     };
     (0..cols * (SAND_LAYERS as usize + 1)).map(filled).collect()
 }
 
 /// Whether rock keeps the water off the sand of a column.
-fn is_covered(baked: &BakedAquascape, col: usize) -> bool {
-    baked.sand_open_fraction[col] <= OPEN_SAND_FRAC
+fn is_covered(open_fraction: &[f32], col: usize) -> bool {
+    open_fraction[col] <= OPEN_SAND_FRAC
 }
 
 /// The columns that share a side with column `i`.
@@ -166,7 +171,7 @@ fn columns_beside(i: usize, nx: usize, cols: usize) -> impl Iterator<Item = usiz
 
 /// How high sand poured around the rocks comes to lie under them (m), infinite where nothing holds it
 /// back: in the open, and under rocks that were laid on the sand.
-fn poured_height(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<f32> {
+fn poured_height(baked: &BakedAquascape, bed: &JaubertBedConfig, open: &[f32]) -> Vec<f32> {
     let dims = baked.bulk_dims;
     let nx = dims.nx as usize;
     let cols = baked.rock_in_bed_2d.len();
@@ -176,7 +181,7 @@ fn poured_height(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<f32> {
     let mut height = vec![f32::INFINITY; cols];
     let mut seen = vec![false; cols];
     for start in 0..cols {
-        if seen[start] || !is_covered(baked, start) {
+        if seen[start] || !is_covered(open, start) {
             continue;
         }
         // All that one heap of rocks covers
@@ -185,7 +190,7 @@ fn poured_height(baked: &BakedAquascape, bed: &JaubertBedConfig) -> Vec<f32> {
         let mut at = 0;
         while at < heap.len() {
             for j in beside(heap[at]) {
-                if is_covered(baked, j) && !std::mem::replace(&mut seen[j], true) {
+                if is_covered(open, j) && !std::mem::replace(&mut seen[j], true) {
                     heap.push(j);
                 }
             }
@@ -284,15 +289,21 @@ pub fn solve_jaubert_darcy_flow(
     bed: &JaubertBedConfig,
     flow: &FlowFieldCache,
 ) -> DarcyFlowCache {
-    solve_darcy_flow(baked, &WaterShape::default(), bed, flow)
+    solve_darcy_flow(
+        baked,
+        &WaterShape::default(),
+        bed,
+        &BedShape::default(),
+        flow,
+    )
 }
 
-/// The same under a flow solved for `shape`. The bed keeps its thickness; what follows moved sand is
-/// the water it exchanges with.
+/// The same under a flow solved for `shape`, through sand that lies as `lies`.
 pub(crate) fn solve_darcy_flow(
     baked: &BakedAquascape,
     shape: &WaterShape,
     bed: &JaubertBedConfig,
+    lies: &BedShape,
     flow: &FlowFieldCache,
 ) -> DarcyFlowCache {
     let bdims = baked.bulk_dims;
@@ -312,26 +323,25 @@ pub(crate) fn solve_darcy_flow(
     let n_layers = dims.total_layers(); // 0 = plenum, 1..=18 = sand
     let n_total = dims.len();
     let dx = dims.dx_horiz;
-    let dy_sand = bed.layer_m(dims.n_sand_layers);
     let [least_left, most_left] = PERMEABILITY_LEFT;
     let k_sand = kozeny_carman_permeability(bed.grain_diameter_mm, bed.porosity)
         * bed.live_permeability_fraction.clamp(least_left, most_left);
     // Open gap between two plates (h^2 / 12): it equalizes the pressure sideways
     let k_plenum = (solver_plenum_m(bed).powi(2) / 12.0).max(k_sand);
 
-    // Layer permeabilities
-    let layer_k = |k: usize| -> f32 {
+    // Permeability and height of a cell in layer `k`
+    let cell_k = |k: usize, i: usize| -> f64 {
         if k == 0 {
-            k_plenum
+            k_plenum as f64
         } else {
-            k_sand
+            (k_sand * lies.ease(i)) as f64
         }
     };
-    let layer_dy = |k: usize| -> f32 {
+    let cell_dy = |k: usize, col: usize| -> f32 {
         if k == 0 {
             solver_plenum_m(bed)
         } else {
-            dy_sand
+            lies.layer_m(bed, col)
         }
     };
 
@@ -344,24 +354,31 @@ pub(crate) fn solve_darcy_flow(
     let mut g_up = vec![0.0_f64; n_total];
     let mut g_top = vec![0.0_f64; nx * nz];
     for k in 0..n_layers {
-        let kk = layer_k(k) as f64;
-        let dyk = layer_dy(k) as f64;
         let dxd = dx as f64;
         for iz in 0..nz {
             for ix in 0..nx {
                 let idx = idx_sand(ix, k, iz, nx, nz);
-                // Horizontal faces: area dx * dyk, length dx
+                let kk = cell_k(k, idx);
+                let dyk = cell_dy(k, idx_2d(ix, iz, nx)) as f64;
+                // Horizontal faces: area dx * height, length dx, half of it in each of the two cells
+                let side = |ix: usize, iz: usize| {
+                    let there = cell_k(k, idx_sand(ix, k, iz, nx, nz))
+                        * cell_dy(k, idx_2d(ix, iz, nx)) as f64;
+                    let here = kk * dyk;
+                    2.0 * here * there / (here + there) / DYNAMIC_VISCOSITY as f64
+                };
                 if ix + 1 < nx {
-                    g_x[idx] = kk * dyk / DYNAMIC_VISCOSITY as f64;
+                    g_x[idx] = side(ix + 1, iz);
                 }
                 if iz + 1 < nz {
-                    g_z[idx] = kk * dyk / DYNAMIC_VISCOSITY as f64;
+                    g_z[idx] = side(ix, iz + 1);
                 }
                 if k + 1 < n_layers {
-                    let dy_mid = 0.5 * (dyk + layer_dy(k + 1) as f64);
-                    let k_up = layer_k(k + 1) as f64;
-                    let k_harm = 2.0 * kk * k_up / (kk + k_up);
-                    g_up[idx] = k_harm * dxd * dxd / (DYNAMIC_VISCOSITY as f64 * dy_mid);
+                    // Half of each of the two cells, one after the other
+                    let dy_up = cell_dy(k + 1, idx_2d(ix, iz, nx)) as f64;
+                    let k_up = cell_k(k + 1, idx_sand(ix, k + 1, iz, nx, nz));
+                    let held = 0.5 * (dyk / kk + dy_up / k_up);
+                    g_up[idx] = dxd * dxd / (DYNAMIC_VISCOSITY as f64 * held);
                 } else {
                     let col = idx_2d(ix, iz, nx);
                     let open = baked.sand_open_fraction[col];
@@ -380,7 +397,7 @@ pub(crate) fn solve_darcy_flow(
     }
 
     // No water goes through rock
-    let rock = rock_cells(baked, bed);
+    let rock = rock_cells(baked, bed, lies);
     for i in (0..n_total).filter(|&i| rock[i]) {
         let (ix, iz) = (i % nx, i / nx % nz);
         (g_x[i], g_z[i], g_up[i]) = (0.0, 0.0, 0.0);
@@ -513,11 +530,11 @@ pub(crate) fn solve_darcy_flow(
         } else {
             solver_porosity(bed.porosity)
         };
-        let dyk = layer_dy(k);
         for iz in 0..nz {
             for ix in 0..nx {
                 let i = idx_sand(ix, k, iz, nx, nz);
                 let col = idx_2d(ix, iz, nx);
+                let dyk = cell_dy(k, col);
                 let qxm = if ix > 0 {
                     q_x[idx_sand(ix - 1, k, iz, nx, nz)]
                 } else {
@@ -590,7 +607,8 @@ pub struct PorewaterMixing {
     pub vertical: Vec<f32>,
     pub horizontal: Vec<f32>,
     dx: f32,
-    dy_sand: f32,
+    /// Height of the layers of sand in each column (m).
+    dy_sand: Vec<f32>,
     dy_plenum: f32,
     porosity: f32,
     /// Cells of solid rock, which nothing gets into.
@@ -599,13 +617,14 @@ pub struct PorewaterMixing {
 
 impl PorewaterMixing {
     /// `(thickness, porosity, porosity * diffusivity)` of a cell in layer `k`.
-    fn cell(&self, k: usize, mixing: f32, d_mol: f32) -> (f32, f32) {
+    fn cell(&self, k: usize, i: usize, mixing: f32, d_mol: f32) -> (f32, f32) {
         if k == 0 {
             (self.dy_plenum, PLENUM_POROSITY * (d_mol + mixing))
         } else {
             // Tortuosity of a sediment (Boudreau 1996)
             let tortuosity2 = 1.0 - 2.0 * self.porosity.ln();
-            (self.dy_sand, self.porosity * (d_mol / tortuosity2 + mixing))
+            let dy = self.dy_sand[i % self.dy_sand.len()];
+            (dy, self.porosity * (d_mol / tortuosity2 + mixing))
         }
     }
 
@@ -614,8 +633,8 @@ impl PorewaterMixing {
         if self.rock[i] || self.rock[up] {
             return 0.0;
         }
-        let (ha, da) = self.cell(k, self.vertical[i], d_mol);
-        let (hb, db) = self.cell(k + 1, self.vertical[up], d_mol);
+        let (ha, da) = self.cell(k, i, self.vertical[i], d_mol);
+        let (hb, db) = self.cell(k + 1, up, self.vertical[up], d_mol);
         (self.dx * self.dx / (0.5 * ha / da + 0.5 * hb / db)) as f64
     }
 
@@ -624,14 +643,14 @@ impl PorewaterMixing {
         if self.rock[i] || self.rock[j] {
             return 0.0;
         }
-        let (h, da) = self.cell(k, self.horizontal[i], d_mol);
-        let (_, db) = self.cell(k, self.horizontal[j], d_mol);
-        (h * 2.0 / (1.0 / da + 1.0 / db)) as f64
+        let (ha, da) = self.cell(k, i, self.horizontal[i], d_mol);
+        let (hb, db) = self.cell(k, j, self.horizontal[j], d_mol);
+        (2.0 / (1.0 / (ha * da) + 1.0 / (hb * db))) as f64
     }
 
     /// Conductance (`m^3/s`) between the top sand cell `i` and the water above it.
     pub fn top(&self, k: usize, i: usize, open_fraction: f32, d_mol: f32) -> f64 {
-        let (h, d) = self.cell(k, self.vertical[i], d_mol);
+        let (h, d) = self.cell(k, i, self.vertical[i], d_mol);
         (open_fraction * self.dx * self.dx * d / (0.5 * h)) as f64
     }
 }
@@ -656,6 +675,9 @@ pub struct SandBedChemState {
     /// Cells that rock fills: nothing gets into them ([`Self::lay_rocks`]).
     #[serde(skip)]
     pub rock: Vec<bool>,
+    /// How the sand lies now.
+    #[serde(skip)]
+    pub(crate) shape: BedShape,
     /// Column where waste that sinks above each column comes to lie.
     #[serde(skip)]
     pub(crate) landing: Vec<usize>,
@@ -705,6 +727,7 @@ impl SandBedChemState {
             bioturbation_diff: vec![0.0; n],
             burrow_flow: vec![0.0; n],
             rock: vec![false; n],
+            shape: BedShape::default(),
             landing: (0..dims.columns()).collect(),
             buried_detritus_g: vec![0.0; n],
             aged_organic_c_mol: vec![0.0; n],
@@ -715,7 +738,7 @@ impl SandBedChemState {
 
     /// Note which cells the rocks fill.
     pub fn lay_rocks(&mut self, baked: &BakedAquascape, bed: &JaubertBedConfig) {
-        self.rock = rock_cells(baked, bed);
+        self.rock = rock_cells(baked, bed, &self.shape);
         self.landing = landing_columns(self.dims, &baked.sand_open_fraction);
     }
 
@@ -730,12 +753,11 @@ impl SandBedChemState {
         let was = std::mem::take(&mut self.rock);
         self.lay_rocks(baked, bed);
         let (cols, n) = (self.dims.columns(), self.dims.len());
-        let dy = bed.sand_mean_depth_m / self.dims.n_sand_layers as f32;
         let grains = PhosphateOnGrains::new(solver_porosity(bed.porosity));
         let mut opened = vec![0.0; cols];
         for i in 0..n {
             if was[i] && !self.rock[i] {
-                opened[i % cols] += dy;
+                opened[i % cols] += self.shape.layer_m(bed, i % cols);
                 for (s, c) in water.into_iter().enumerate() {
                     self.conc[s * n + i] = c;
                 }
@@ -768,15 +790,14 @@ impl SandBedChemState {
     ) {
         let (cols, n) = (self.dims.columns(), self.dims.len());
         let layers = self.dims.total_layers();
-        let dy = bed.layer_m(self.dims.n_sand_layers);
-        for k in 0..layers {
-            let depth = ((layers - 1 - k) as f32 + 0.5) * dy;
+        for i in 0..n {
+            let (k, col) = (i / cols, i % cols);
+            let depth = ((layers - 1 - k) as f32 + 0.5) * self.shape.layer_m(bed, col);
             let settling =
                 SETTLING_PER_DAY * (-depth / SETTLING_DEPTH_M).exp() * dt_s / SECONDS_PER_DAY;
             for (g, from) in drifting.into_iter().enumerate() {
-                for share in &mut self.guilds[g * n + k * cols..g * n + (k + 1) * cols] {
-                    *share += settling * from * (1.0 - *share).max(0.0);
-                }
+                let share = &mut self.guilds[g * n + i];
+                *share += settling * from * (1.0 - *share).max(0.0);
             }
         }
     }
@@ -801,7 +822,7 @@ impl SandBedChemState {
         dt_days: f32,
     ) {
         let (cols, layers) = (self.dims.columns(), self.dims.total_layers());
-        let dy = bed.layer_m(self.dims.n_sand_layers);
+        let dy = self.shape.layer_m(bed, column);
         let dug = ((WORM_DEPTH_M / dy).round() as usize).clamp(1, layers - 1);
         let carried = 1.0 - (-WORM_CARRYING_PER_DAY * density * dt_days).exp();
         for stock in [&mut self.buried_detritus_g, &mut self.aged_organic_c_mol] {
@@ -826,32 +847,25 @@ impl SandBedChemState {
     }
 
     #[inline]
-    /// Pore volume (`m^3`) of one cell in layer `k` (layer 0 = plenum void).
-    pub fn layer_pore_volume(&self, bed: &JaubertBedConfig, k: usize) -> f32 {
+    /// Pore volume (`m^3`) of cell `i` (layer 0 = plenum void).
+    pub fn pore_volume(&self, bed: &JaubertBedConfig, i: usize) -> f32 {
         let col_area = self.dims.dx_horiz * self.dims.dx_horiz;
-        if k == 0 {
+        let cols = self.dims.columns();
+        if i < cols {
             col_area * solver_plenum_m(bed) * PLENUM_POROSITY
         } else {
-            let dy_sand = bed.layer_m(self.dims.n_sand_layers);
+            let dy_sand = self.shape.layer_m(bed, i % cols);
             col_area * dy_sand * solver_porosity(bed.porosity)
         }
     }
 
     /// Total moles of species `sp` held in sand and plenum porewater.
     pub fn total_mol(&self, bed: &JaubertBedConfig, sp: usize) -> f64 {
-        let nx = self.dims.nx as usize;
-        let nz = self.dims.nz as usize;
         let n = self.dims.len();
-        let mut total = 0.0_f64;
-        for k in 0..self.dims.total_layers() {
-            let v = self.layer_pore_volume(bed, k) as f64;
-            for iz in 0..nz {
-                for ix in 0..nx {
-                    total += self.conc[sp * n + idx_sand(ix, k, iz, nx, nz)] as f64 * v;
-                }
-            }
-        }
-        total
+        (0..n)
+            .filter(|&i| !self.rock[i])
+            .map(|i| self.conc[sp * n + i] as f64 * self.pore_volume(bed, i) as f64)
+            .sum()
     }
 
     pub fn species_slice(&self, sp: usize) -> &[f32] {
@@ -872,7 +886,8 @@ impl SandBedChemState {
         let nz = self.dims.nz as usize;
         let n_layers = self.dims.total_layers();
         let dx = self.dims.dx_horiz;
-        let dy_sand = bed.layer_m(self.dims.n_sand_layers);
+        let cols = self.dims.columns();
+        let dy_sand: Vec<f32> = (0..cols).map(|c| self.shape.layer_m(bed, c)).collect();
         let grain = bed.grain_diameter_mm * 1e-3;
         // Upwind advection already spreads solutes like a dispersivity of half a cell, so only add
         // what that lacks along the flow.
@@ -882,16 +897,17 @@ impl SandBedChemState {
         let mut vertical = vec![0.0_f32; self.dims.len()];
         let mut horizontal = vertical.clone();
         for k in 0..n_layers {
-            let depth = if k == 0 {
-                bed.sand_mean_depth_m + 0.5 * bed.plenum_height_m
-            } else {
-                ((n_layers - 1 - k) as f32 + 0.5) * dy_sand
-            };
-            let reach = (-depth / TURBULENT_MIXING_DEPTH_M).exp();
             for iz in 0..nz {
                 for ix in 0..nx {
                     let col = idx_2d(ix, iz, nx);
                     let i = idx_sand(ix, k, iz, nx, nz);
+                    let dy_sand = dy_sand[col];
+                    let depth = if k == 0 {
+                        (n_layers - 1) as f32 * dy_sand + 0.5 * bed.plenum_height_m
+                    } else {
+                        ((n_layers - 1 - k) as f32 + 0.5) * dy_sand
+                    };
+                    let reach = (-depth / TURBULENT_MIXING_DEPTH_M).exp();
                     let u_star = (bed_shear_pa[col].max(0.0) / DENSITY).sqrt();
                     let turbulent = baked.sand_open_fraction[col]
                         * (interfacial_mixing_ratio(
@@ -928,9 +944,9 @@ impl SandBedChemState {
     fn mix_solids(&mut self, bed: &JaubertBedConfig, dt_s: f32) {
         let cols = self.dims.columns();
         let n_layers = self.dims.total_layers();
-        let dy = bed.layer_m(self.dims.n_sand_layers);
         for k in 1..n_layers - 1 {
             for col in 0..cols {
+                let dy = self.shape.layer_m(bed, col);
                 let (a, b) = (k * cols + col, (k + 1) * cols + col);
                 if self.rock[a] || self.rock[b] {
                     continue;
@@ -1004,7 +1020,7 @@ impl SandBedChemState {
                     g[gi] = guilds[gi * n_sand + sidx];
                 }
                 let ca_before = c[SP_CA];
-                let vol = self.layer_pore_volume(bed, k).max(1e-12);
+                let vol = self.pore_volume(bed, sidx).max(1e-12);
                 let mut fresh = self.buried_detritus_g[sidx];
                 let mut aged = self.aged_organic_c_mol[sidx];
                 let mut held = self.po4_on_grains[sidx];
@@ -1040,7 +1056,7 @@ impl SandBedChemState {
                 }
                 let carb = carb.expect("at least one reaction sub-step");
                 let dissolved =
-                    (c[SP_CA] - ca_before).max(0.0) as f64 * self.layer_pore_volume(bed, k) as f64;
+                    (c[SP_CA] - ca_before).max(0.0) as f64 * self.pore_volume(bed, sidx) as f64;
                 (
                     sidx,
                     (c, g, carb.ph, carb.omega_arag, dissolved, fresh, aged, held),

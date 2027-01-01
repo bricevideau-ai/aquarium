@@ -70,7 +70,7 @@ A hole in a few centimetres of loose sand slides shut. So the goby looks for a r
 | Feeds its shrimp | with pistol shrimps in its burrow, a quarter of what it catches, as far as they have room; drawn with food held in its mouth on the way home | this species was "reported to introduce items such as algae and bivalves into burrows"; *Amblyeleotris latifasciata* let its shrimp take a crab from its mouth ([2014][bw]) | this species; the share is **assumed** |
 | Breathes | as often as other fishes, the gill covers 4 times as wide, throat and mouth moving along | – | by eye |
 
-Not modelled: what sifting does to the top of the bed. Water that the goby drives through its burrow, oxygen that reaches the sand around it, and the deep sand's own water coming free when it digs. The chemistry of the bed keeps its even thickness.
+Not modelled: what sifting does to the top of the bed. Water that the goby drives through its burrow, and oxygen that reaches the sand around it. The layers of the bed do follow what it digs, once a day: [sand that moves](sand-bed.md#sand-that-moves-takes-its-layers-along).
 
 ## The shoal of chromis
 
