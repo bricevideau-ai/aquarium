@@ -117,6 +117,14 @@ pub(crate) struct SurfaceLook {
     pub drafted: bool,
 }
 
+/// How much of the lamp each patch sees past the corals, 1 if all.
+pub(crate) fn open_to_light(world: &ReefWorld) -> Vec<f32> {
+    let corals = [&world.corals.patch_light, &world.mat_corals.patch_light];
+    let passes = |light: &Vec<f32>, i: usize| light.get(i).copied().unwrap_or(1.0);
+    let patch = |i| corals.iter().map(|l| passes(l, i)).product();
+    (0..world.baked.patches.len()).map(patch).collect()
+}
+
 /// Faces of the rock and the back glass, and those of the sand.
 pub(crate) fn surface_faces(
     world: &ReefWorld,
@@ -158,6 +166,10 @@ pub(crate) fn surface_faces(
     let mut patch_par_n = vec![0.0_f32; n_p];
     let mut patch_health = vec![1.0_f32; n_p];
     let mut patch_eco = vec![[0.0_f32; 4]; n_p];
+    let patch_open = match overlay_mode {
+        0 => open_to_light(world),
+        _ => vec![1.0; n_p],
+    };
 
     // On the back glass the shader cuts the trails out, so there the rest carries the cover
     let trail = urchinvis::TrailMask::new(world);
@@ -212,6 +224,7 @@ pub(crate) fn surface_faces(
     let mut v_par = vec![0.0_f32; n_v];
     let mut v_hlth = vec![0.0_f32; n_v];
     let mut v_eco = vec![[0.0_f32; 4]; n_v];
+    let mut v_open = vec![0.0_f32; n_v];
     let mut v_w = vec![0.0_f32; n_v];
 
     let mut bg_col = vec![[0.0_f32; 3]; n_v];
@@ -235,6 +248,7 @@ pub(crate) fn surface_faces(
                     v_cca[u] += patch_cca[p_idx] * area;
                     v_par[u] += patch_par_n[p_idx] * area;
                     v_hlth[u] += patch_health[p_idx] * area;
+                    v_open[u] += patch_open[p_idx] * area;
                     for c in 0..4 {
                         v_eco[u][c] += patch_eco[p_idx][c] * area;
                     }
@@ -265,6 +279,7 @@ pub(crate) fn surface_faces(
                 v_cca[u] *= inv;
                 v_par[u] *= inv;
                 v_hlth[u] *= inv;
+                v_open[u] *= inv;
                 for c in 0..4 {
                     v_eco[u][c] *= inv;
                 }
@@ -290,7 +305,8 @@ pub(crate) fn surface_faces(
     let mut uvs: Vec<Vector2> = Vec::new();
     let mut uv2s: Vec<Vector2> = Vec::new();
     let mut custom0: Vec<[u8; 4]> = Vec::new();
-    // Cavity occlusion of the fine visual rock (CUSTOM1.r); 1 for everything else
+    // Cavity occlusion of the fine visual rock (CUSTOM1.r), and how much of the lamp it sees past the corals (a); 1 for
+    // everything else
     let mut custom1: Vec<[u8; 4]> = Vec::new();
     let mut corners: Vec<i32> = Vec::new();
 
@@ -360,7 +376,8 @@ pub(crate) fn surface_faces(
             uvs.push(Vector2::new(mat_code, v_cca[u]));
             uv2s.push(Vector2::new(v_par[u], v_hlth[u]));
             custom0.push(v_eco[u].map(to_byte));
-            custom1.push([to_byte(vr.mesh.colors[vi][0]), 0, 0, 255]);
+            let open = to_byte(v_open[u]);
+            custom1.push([to_byte(vr.mesh.colors[vi][0]), 0, 0, open]);
         }
         // Godot front faces are clockwise
         for t in vr.mesh.indices.chunks_exact(3) {
@@ -385,6 +402,7 @@ pub(crate) fn surface_faces(
             par: &patch_par_n,
             health: &patch_health,
             eco: &patch_eco,
+            open: &patch_open,
         },
         look.data_cutaway,
     );

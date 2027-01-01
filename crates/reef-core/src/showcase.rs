@@ -221,6 +221,8 @@ fn euphyllia_garden() -> TankConfig {
         } else {
             [2.8, 2.0, 2.5]
         };
+        // Stones at the front stay clear of the glass
+        let z = z.min(50.0 - 1.5 - half[2]);
         (RockArchetype::Boulder, [x, 1.6, z], half, 0.3 * x, 7)
     }));
     let pieces = rocks.iter().enumerate().map(|(k, rock)| {

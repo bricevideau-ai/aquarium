@@ -41,11 +41,31 @@ pub struct Bared {
     pub depth_m: f32,
 }
 
+/// Rock that leans on the glass is flat there, this far from it (m).
+const GLASS_GAP_M: f32 = 0.0012;
+
+/// Distance to the nearest pane (m).
+fn to_glass(field: &AquascapeField, x: f32, z: f32) -> f32 {
+    let tank = &field.tank;
+    x.min(tank.length_x - x).min(z).min(tank.depth_z - z)
+}
+
 impl VisualRockOptions {
+    /// How far a place is under the foot of the rock or in the glass: more than 0 there (m).
+    fn cut_off(&self, field: &AquascapeField, p: [f32; 3]) -> f32 {
+        let foot = self.foot_y(field, p[0], p[2]) - p[1];
+        foot.max(GLASS_GAP_M - to_glass(field, p[0], p[2]))
+    }
+
     /// Height at which the rock over `(x, z)` is closed at its foot (m).
     fn foot_y(&self, field: &AquascapeField, x: f32, z: f32) -> f32 {
         /// Over this width the pit fades out (m).
         const EDGE_M: f32 = 0.01;
+        /// This near to the glass one sees the rock down through the sand (m).
+        const AT_GLASS_M: f32 = 0.010;
+        if to_glass(field, x, z) < AT_GLASS_M {
+            return field.bed.plenum_height_m - FOOT_M;
+        }
         let bared = self.bared.iter().map(|b| {
             let inside = b.radius_m - (x - b.at[0]).hypot(z - b.at[1]);
             b.depth_m * (inside / EDGE_M).clamp(0.0, 1.0)
@@ -252,7 +272,8 @@ const THICKNESS_PROBES_M: [f32; 2] = [0.005, 0.009];
 pub fn visual_rock_sdf(field: &AquascapeField, p: [f32; 3], opts: &VisualRockOptions) -> f32 {
     let d_rock = field.eval_rock_sdf(p);
     let ys = opts.foot_y(field, p[0], p[2]);
-    let d_sim = d_rock.max(ys - p[1]);
+    let cut = opts.cut_off(field, p);
+    let d_sim = d_rock.max(cut);
     // Detail only matters near the surface; fade it out right at the sand line so rock bases
     // stay sealed into the bed.
     if d_sim.abs() > DETAIL_NEAR_M {
@@ -286,7 +307,7 @@ pub fn visual_rock_sdf(field: &AquascapeField, p: [f32; 3], opts: &VisualRockOpt
         brick: opts.brick,
         bared: Vec::new(),
     };
-    erosion_detail(p, d_rock, (field.seed as u32) ^ DETAIL_SALT, &o).max(ys - p[1])
+    erosion_detail(p, d_rock, (field.seed as u32) ^ DETAIL_SALT, &o).max(cut)
 }
 
 /// Extract the visual rock surface with Surface Nets on a narrow-band fine grid.
@@ -296,9 +317,10 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
     let tank = field.tank;
     let ds = opts.cell_m;
     let b = opts.brick.max(2);
-    // Further down by whole bricks where sand was dug away, so that the rest is meshed the same
+    // Further down by whole bricks at the glass and where sand was dug away, so that the rest is meshed the same
     let brick_m = b as f32 * ds;
-    let bared = opts.bared.iter().map(|b| b.depth_m).fold(0.0, f32::max);
+    let bared = opts.bared.iter().map(|b| b.depth_m);
+    let bared = bared.fold(field.bed.buried_m(), f32::max);
     let y0 = field.bed.plenum_height_m + field.bed.buried_m() - (bared / brick_m).ceil() * brick_m;
     let nx = (tank.length_x / ds).ceil() as usize + 1;
     let ny = ((tank.water_surface_y - y0) / ds).ceil() as usize + 1;
@@ -320,8 +342,7 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
         .map(|&(ix, jy, kz)| {
             let c = node(ix * b + b / 2, jy * b + b / 2, kz * b + b / 2);
             let d_rock = field.eval_rock_sdf(c);
-            let ys = opts.foot_y(field, c[0], c[2]);
-            let d = d_rock.max(ys - c[1]);
+            let d = d_rock.max(opts.cut_off(field, c));
             d.abs() < band
         })
         .collect();
@@ -334,9 +355,7 @@ pub fn build_visual_rock_mesh(field: &AquascapeField, opts: &VisualRockOptions) 
                 return 0.0;
             }
             let c = node(ix * b + b / 2, jy * b + b / 2, kz * b + b / 2);
-            let d = field
-                .eval_rock_sdf(c)
-                .max(opts.foot_y(field, c[0], c[2]) - c[1]);
+            let d = field.eval_rock_sdf(c).max(opts.cut_off(field, c));
             if d < 0.0 {
                 -1.0
             } else {

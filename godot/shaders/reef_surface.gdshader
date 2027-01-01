@@ -29,6 +29,8 @@ varying vec2 v_uv;
 varying vec2 v_uv2;
 varying vec4 v_eco;
 varying float v_cavity;
+// How much of the lamp it sees past the corals
+varying float v_open;
 // Live sand surface: fines fraction of the top layer (x4, saturating) and how freshly the
 // grains were turned over (snail furrows, slumps, scour), from CUSTOM1.gb
 varying float v_fines;
@@ -311,6 +313,7 @@ void vertex() {
 	v_uv2 = UV2;
 	v_eco = CUSTOM0;
 	v_cavity = CUSTOM1.r;
+	v_open = CUSTOM1.a;
 	v_fines = CUSTOM1.g / FINES_X;
 	v_fresh = CUSTOM1.b;
 }
@@ -700,6 +703,8 @@ void fragment() {
 			final_albedo *= mix(1.0, 0.90 + 0.30 * clamp(caustic_lum, 0.0, 1.5), non_glass * up_mask * par_gate);
 		}
 
+		v_caustic *= under_corals(v_open);
+		AO = v_open;
 		ALBEDO = final_albedo;
 		EMISSION = caustic_add * 0.46 * (final_albedo + vec3(0.06, 0.09, 0.12)) + sheet * lamp_light;
 		ROUGHNESS = clamp(rough, 0.08, 0.98);

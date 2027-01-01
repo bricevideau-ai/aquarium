@@ -21,6 +21,18 @@ func build() -> void:
 func refresh() -> void:
 	pass
 
+## Of corals, which the nursery looks after: have what `make` needs for what `d` tells.
+func learn(_d: Dictionary) -> void:
+	pass
+
+## The nodes of what `d` tells, first the one that holds the others. Any thread may call it.
+func make(_d: Dictionary) -> Array:
+	return []
+
+## Draw what was made.
+func put(_seed: int, _made: Array) -> void:
+	pass
+
 ## The simulation has taken a step.
 func follow() -> void:
 	pass

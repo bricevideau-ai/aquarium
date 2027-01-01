@@ -32,6 +32,8 @@ func _ready() -> void:
 			if one >= 0 and k != one:
 				continue
 			var d: Dictionary = ReefController.build_stony_sample(SPECIES[row][0], SPECIES[row][1][k], 11 + 7 * k + 31 * row)
+			CoralKit.learn(d)
+			CoralKit.open(d)
 			var kind: Dictionary = StonyCoralView.LOOKS[SPECIES[row][0]]
 			var here := Node3D.new()
 			here.position = _place(row, k) - d["anchor"]

@@ -285,23 +285,20 @@ impl ReefController {
         }
     }
 
-    /// Changes when the corals have grown enough to be drawn again.
+    /// How far each large polyp is out for the urchins around (0 to 1), by the seed of its coral.
     #[func]
-    fn coral_revision(&self) -> i64 {
-        self.sim.view.as_ref().map_or(0, coralvis::revision)
+    fn large_polyp_calm(&self) -> VarDictionary {
+        self.sim
+            .view
+            .as_ref()
+            .map(coralvis::calm)
+            .unwrap_or_default()
     }
 
-    /// Meshes, polyps and colours of the coral colonies (see `coralvis::colonies`).
+    /// Meshes of the small polyps and flowers of a stony coral (see `coralvis::polyp_details`).
     #[func]
-    fn build_corals(&self) -> VarArray {
-        coralvis::colonies(self.sim.view.as_ref())
-    }
-
-    /// How far each polyp of `build_corals` with long tentacles is out for the urchins around (0 to 1), in their order.
-    #[func]
-    fn large_polyp_calm(&self) -> PackedFloat32Array {
-        let calm = self.sim.view.iter().flat_map(coralvis::calm);
-        calm.collect()
+    fn build_polyp_details(species: i64) -> VarArray {
+        coralvis::polyp_details(species)
     }
 
     /// A stony coral on a flat rock, without a tank (see `coralvis::sample`).
@@ -322,19 +319,6 @@ impl ReefController {
         coralvis::dome_sample(species, radius_m, seed as u32)
     }
 
-    /// The heads of all mat corals in the tank, `seed` to a number that changes when one has to be
-    /// drawn again.
-    #[func]
-    fn mat_coral_heads(&self) -> VarDictionary {
-        matvis::heads(self.sim.view.as_ref())
-    }
-
-    /// Planes between polyps that press against each other, by `seed` (see `matvis::walls`).
-    #[func]
-    fn mat_coral_walls(&self) -> VarDictionary {
-        matvis::walls(self.sim.view.as_ref())
-    }
-
     /// How far the polyps of each head that can draw them in are out (0 to 1), by `seed`, in `light`
     /// relative to midday.
     #[func]
@@ -348,13 +332,6 @@ impl ReefController {
             }
         }
         d
-    }
-
-    /// Meshes and state of one head (see `matvis::head`); `polyps` holds what
-    /// `build_mat_coral_polyps` gave for each species.
-    #[func]
-    fn build_mat_coral_head(&self, seed: i64, polyps: VarArray) -> VarDictionary {
-        matvis::head(self.sim.view.as_ref(), seed, &polyps)
     }
 
     /// One polyp of each species, from coarse to fine.

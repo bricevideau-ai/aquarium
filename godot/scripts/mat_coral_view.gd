@@ -66,7 +66,7 @@ const IN_S := 1.5
 const LOOK_EVERY_S := 0.1
 var _materials: Array[ShaderMaterial] = []
 var _polyps: Array = []
-# Nodes of the heads by seed, so that only those that have grown are built again
+# What is drawn of the heads by seed: a node with all of it, its parts, and the species
 var _drawn: Dictionary = {}
 # Planes between polyps that touch, by seed
 var _walls: Dictionary = {}
@@ -84,66 +84,73 @@ func _init(controller: ReefController) -> void:
 	_clocks.resize(LOOKS.size())
 	_polyps = ReefController.build_mat_coral_polyps()
 
-## Draw the heads that have grown, appeared or gone.
-func refresh() -> void:
-	var now: Dictionary = _controller.mat_coral_heads()
-	for seed: int in _drawn.keys():
-		if now.get(seed, -1) != _drawn[seed][0]:
-			for node: Node in _drawn[seed][1]:
-				node.queue_free()
-			_drawn.erase(seed)
-	for seed: int in now:
-		if _drawn.has(seed):
-			continue
-		var d: Dictionary = _controller.build_mat_coral_head(seed, _polyps)
-		if d.is_empty():
-			continue
-		var kind: Dictionary = LOOKS[d["species"]]
-		var nodes: Array = []
-		var stalk := MeshInstance3D.new()
-		stalk.mesh = d["mesh"]
-		nodes.append(stalk)
-		var details: Array = d["polyps"]
-		for detail in details.size():
-			var polyps := MultiMeshInstance3D.new()
-			polyps.multimesh = details[detail]
-			polyps.visibility_range_begin = kind["ranges"][detail][0]
-			polyps.visibility_range_end = kind["ranges"][detail][1]
-			# The stalk and its crown cast the shadow
-			polyps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			nodes.append(polyps)
-		var tones: Array = kind["tones"]
-		for node: GeometryInstance3D in nodes:
-			node.material_override = _materials[d["species"]]
-			add_child(node)
-			# The current bends it in the shader
-			node.custom_aabb = d["bounds"]
-			node.set_instance_shader_parameter("anchor", d["anchor"])
-			node.set_instance_shader_parameter("stem", d["stem"])
-			var tone: Variant = tones[int(d["form"]) % tones.size()]
-			if int(d["species"]) >= CoralPage.LEATHERS:
-				LeatherLook.dress(node, tone, d["disc"])
-			elif tone is Array:
-				MushroomLook.dress(node, tone, d["disc"])
-			else:
-				node.set_instance_shader_parameter("tone", tone)
-			node.set_instance_shader_parameter("morph", float(int(d["form"]) % 8))
-			node.set_instance_shader_parameter("health", d["health"])
-			node.set_instance_shader_parameter("ease", _reach.get(seed, 1.0))
-		_drawn[seed] = [now[seed], nodes, int(d["species"])]
-		_walls.erase(seed)
-	# Polyps of a mat keep to their side of the planes between them
-	var walls: Dictionary = _controller.mat_coral_walls()
-	for seed: int in _walls.keys():
-		if not walls.has(seed):
-			_walls.erase(seed)
-	for seed: int in walls:
-		if _walls.get(seed) == walls[seed] or not _drawn.has(seed):
-			continue
-		_walls[seed] = walls[seed]
+func build() -> void:
+	keep([])
+
+## The nodes of the head that `d` tells of, first of all the one that holds the others. Any thread may call this.
+func make(d: Dictionary) -> Array:
+	var kind: Dictionary = LOOKS[d["species"]]
+	var nodes: Array[GeometryInstance3D] = []
+	var stalk := MeshInstance3D.new()
+	stalk.mesh = CoralKit.mesh(d["mesh"][0])
+	nodes.append(stalk)
+	var details: Array = _polyps[d["species"]]
+	for detail in details.size():
+		var polyps := MultiMeshInstance3D.new()
+		polyps.multimesh = CoralKit.crowd(details[detail], d["places"])
+		polyps.visibility_range_begin = kind["ranges"][detail][0]
+		polyps.visibility_range_end = kind["ranges"][detail][1]
+		# The stalk and its crown cast the shadow
+		polyps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		nodes.append(polyps)
+	var tones: Array = kind["tones"]
+	var head := Node3D.new()
+	for node in nodes:
+		node.material_override = _materials[d["species"]]
+		head.add_child(node)
+		# The current bends it in the shader
+		node.custom_aabb = d["bounds"]
+		node.set_instance_shader_parameter("anchor", d["anchor"])
+		node.set_instance_shader_parameter("stem", d["stem"])
+		var tone: Variant = tones[int(d["form"]) % tones.size()]
+		if int(d["species"]) >= CoralPage.LEATHERS:
+			LeatherLook.dress(node, tone, d["disc"])
+		elif tone is Array:
+			MushroomLook.dress(node, tone, d["disc"])
+		else:
+			node.set_instance_shader_parameter("tone", tone)
+		node.set_instance_shader_parameter("morph", float(int(d["form"]) % 8))
+		node.set_instance_shader_parameter("health", d["health"])
+	return [head, nodes, int(d["species"])]
+
+## Draw a head that was made, in place of the one before.
+func put(seed: int, made: Array) -> void:
+	if _drawn.has(seed):
+		_drawn[seed][0].queue_free()
+	_drawn[seed] = made
+	for node: GeometryInstance3D in made[1]:
+		node.set_instance_shader_parameter("ease", _reach.get(seed, 1.0))
+	if _walls.has(seed):
+		part(seed, _walls[seed])
+	add_child(made[0])
+
+## The polyps of a head keep to their side of these planes.
+func part(seed: int, walls: Array) -> void:
+	_walls[seed] = walls
+	if _drawn.has(seed):
 		for node: GeometryInstance3D in _drawn[seed][1]:
 			for k in 8:
-				node.set_instance_shader_parameter("wall%d" % k, walls[seed][k])
+				node.set_instance_shader_parameter("wall%d" % k, walls[k])
+
+## Only the heads with these seeds are left.
+func keep(seeds: Array) -> void:
+	for seed: int in _drawn.keys():
+		if not seeds.has(seed):
+			_drawn[seed][0].queue_free()
+			_drawn.erase(seed)
+	for seed: int in _walls.keys():
+		if not seeds.has(seed):
+			_walls.erase(seed)
 
 ## Let them beat, sway, and draw their polyps in or out.
 func move(delta: float, _runs: bool) -> void:

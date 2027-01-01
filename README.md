@@ -122,6 +122,9 @@ The picture is meant to stay above 60 a second in 4K on a fast card (RTX 4080 cl
 - **Ambient occlusion** (`hollow_shade.gd`, `hollows.glsl`) comes from the depth of the picture alone and takes about 1 ms. Godot's SSAO draws the scene once more for its normals, which takes 4 to 5 ms.
 - **Meshes** are coarser the further they are, by as much as a pixel of a 1080p screen (two in 4K, `_fit_detail` in `main_viewer.gd`). Polyps come in up to six versions (`RANGES` in `large_polyp_look.gd`), the coarsest only for shadows. Skins under polyps and everything that only casts a shadow may be coarser still (`SKIN_BIAS`, `SHADE_BIAS`). The pebbles keep their detail, since their shader shapes them from the corners of the mesh.
 - **Shaders** work out what cannot be seen last or not at all: the sand behind the glass looks for a pebble in the way before it works out its shape, and water cells far from rock and plants take a short cut that gives the same flow.
+- **Nothing expensive** is worked out on the thread that draws. Rock, sand and pebbles (`redraw.rs`), grown corals (`growth.rs`, `coral_nursery.gd`), hair algae and what the live water has to go around (`flowvis.rs`) come from helper threads and are taken over a little in each picture; until then the old ones are drawn. A new flow is solved on a quarter of the threads. To check it, let a tank run at 1 hour and 1 day a second for half a minute each: a few seconds are too short for a coral to grow.
+
+Corals shade the rock, the sand and the pebbles below them by as much of the lamp as they hide (`open_to_light` in `surfacevis.rs`), which the simulation works out as they grow. The shadow map alone has only the shade from the middle of the lamp.
 
 #### Filming the tank
 

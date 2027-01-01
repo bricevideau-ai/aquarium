@@ -337,7 +337,7 @@ impl PumpClock<'_> {
 /// How much of the computer a flow may take while it is solved.
 #[derive(Debug, Default)]
 pub(crate) struct Pace {
-    /// Half of the threads, as long as nobody waits for it.
+    /// Half of the threads, as long as nobody waits for it, and fewer if a viewer draws.
     in_background: bool,
     awaited: AtomicBool,
 }
@@ -364,10 +364,14 @@ impl Pace {
 
     /// Fewest of `n` parts of a step that one thread takes on.
     fn least_share(&self, n: usize) -> usize {
-        if !self.in_background || self.awaited.load(Ordering::Relaxed) {
-            return 1;
-        }
-        (n / (rayon::current_num_threads() / 2).max(1)).max(1)
+        let share = match (self.in_background, self.awaited.load(Ordering::Relaxed)) {
+            (false, _) => return 1,
+            // The simulation waits then, but the pictures go on
+            _ if crate::threads::is_viewed() => crate::threads::FOR_FLOW,
+            (_, true) => return 1,
+            _ => 2,
+        };
+        (n / (rayon::current_num_threads() / share).max(1)).max(1)
     }
 }
 

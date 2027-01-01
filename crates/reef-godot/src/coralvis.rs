@@ -1,7 +1,6 @@
 //! Stony corals for the viewer: the skin of each colony, and its polyps.
 
-use godot::classes::multi_mesh::TransformFormat;
-use godot::classes::{ArrayMesh, MultiMesh};
+use godot::classes::ArrayMesh;
 use godot::prelude::*;
 use reef_core::coral::{self, Branch, Colony, Form, StonySpecies, BASE_THICK_M};
 use reef_core::ReefWorld;
@@ -13,8 +12,10 @@ use reef_procgen::proc_mesh::{ProcMesh, GOLDEN_SHARE};
 use reef_procgen::stony::{
     self, colony_mesh, leader_mesh, polyp_mesh, ColonyShape, Look, Polyp, Stem,
 };
-use std::collections::BTreeMap;
+use reef_procgen::visual_rock::{visual_rock_sdf, VisualRockOptions};
+use std::collections::{BTreeMap, HashMap};
 
+use crate::growth::{say, say_mesh, Say};
 use crate::paint::mixed;
 
 const M_PER_MM: f32 = 1e-3;
@@ -60,28 +61,18 @@ pub fn large_polyps(species: i64) -> VarArray {
     (0..reef_procgen::large_polyp::DETAILS).map(build).collect()
 }
 
-/// Changes when the corals should be drawn again.
-pub fn revision(world: &ReefWorld) -> i64 {
-    /// Steps for each factor e in mass (about 0.1 mm on every tip), and for the whole of flesh and of colour.
+/// Changes when this colony has another shape.
+fn shape_key(c: &Colony) -> i64 {
+    /// Steps for each factor e in mass (about 0.1 mm on every tip), and for the whole of flesh.
     const GROWN: f32 = 60.0;
     const SHARE: f32 = 50.0;
-    const COLOUR: f32 = 20.0;
-    let mut h = world.corals.colonies.len() as i64;
-    for c in &world.corals.colonies {
-        let grown = (c.skeleton_g().max(1e-3).ln() * GROWN).round() as i64;
-        let bare = (c.bare_share() * SHARE).round() as i64;
-        for v in [
-            c.seed as i64,
-            c.species as i64,
-            grown,
-            bare,
-            c.alive as i64,
-            (c.symbionts * COLOUR) as i64,
-        ] {
-            h = mixed(h, v);
-        }
-    }
-    h
+    let grown = (c.skeleton_g().max(1e-3).ln() * GROWN).round() as i64;
+    let bare = (c.bare_share() * SHARE).round() as i64;
+    let at = c.anchor.map(|v| v.to_bits() as i64);
+    [c.seed as i64, c.species as i64, grown, bare, c.alive as i64]
+        .into_iter()
+        .chain(at)
+        .fold(0, mixed)
 }
 
 /// The look of this colony: with its thickness, and less fine if it is large.
@@ -133,14 +124,26 @@ fn shape(c: &Colony) -> ColonyShape {
     }
 }
 
-fn polyps(list: &[&Polyp], calice: f32, mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
-    let mut mm = MultiMesh::new_gd();
-    mm.set_transform_format(TransformFormat::TRANSFORM_3D);
-    mm.set_use_custom_data(true);
-    mm.set_mesh(mesh);
-    mm.set_instance_count(list.len() as i32);
-    let v = |a: [f32; 3]| Vector3::new(a[0], a[1], a[2]);
-    for (i, p) in list.iter().enumerate() {
+/// Places of polyps with four numbers each, as a `MultiMesh` stores them.
+pub(crate) fn places(list: impl Iterator<Item = (Basis, Vector3, [f32; 4])>) -> Vec<f32> {
+    list.flat_map(|(basis, at, own)| {
+        let row = |k: usize| {
+            let r = basis.rows[k];
+            [r.x, r.y, r.z, at.to_array()[k]]
+        };
+        [row(0), row(1), row(2), own]
+    })
+    .flatten()
+    .collect()
+}
+
+fn v(a: [f32; 3]) -> Vector3 {
+    Vector3::new(a[0], a[1], a[2])
+}
+
+/// Small polyps with calices this wide (m), and (random, tip, light left) of each.
+fn polyps(list: &[&Polyp], calice: f32) -> Vec<f32> {
+    places(list.iter().map(|p| {
         /// Young polyps near the tips are smaller by up to this, and polyps differ in size: least, and how much
         /// more at most.
         const YOUNG: f32 = 0.25;
@@ -150,62 +153,56 @@ fn polyps(list: &[&Polyp], calice: f32, mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
         let r = calice * (VARIES[0] + VARIES[1] * p.random) * (1.0 - young);
         let (up, hood) = (v(p.normal), v(p.up));
         let basis = Basis::from_cols(hood.cross(up) * r, up * r, -hood * r);
-        mm.set_instance_transform(i as i32, Transform3D::new(basis, v(p.pos)));
-        mm.set_instance_custom_data(i as i32, Color::from_rgba(p.random, p.tip, p.light, 0.0));
-    }
-    mm
+        (basis, v(p.pos), [p.random, p.tip, p.light, 0.0])
+    }))
 }
 
-/// The flowers of a dome in blocks of 3 cm, each from coarse to fine: millimetres to metres, with (random,
-/// length of the stalk, light left, random). `long` is how far the longest stand off, relative to those of a
-/// grown one.
-fn flowers(list: &[Polyp], long: f32) -> VarArray {
-    /// Makes a second random number of the first.
-    const ANOTHER: f32 = 61.7;
-    let v = |a: [f32; 3]| Vector3::new(a[0], a[1], a[2]);
-    let mut blocks: BTreeMap<[i32; 3], Vec<&Polyp>> = BTreeMap::new();
+/// Polyps in blocks of 3 cm, so that only the near ones need be drawn in full; those that lead a branch apart.
+fn blocks(list: &[Polyp]) -> BTreeMap<([i32; 3], bool), Vec<&Polyp>> {
+    let mut blocks: BTreeMap<_, Vec<&Polyp>> = BTreeMap::new();
     for p in list {
         let at = p.pos.map(|v| (v / BLOCK_M).floor() as i32);
-        blocks.entry(at).or_default().push(p);
+        blocks.entry((at, p.leads)).or_default().push(p);
     }
-    let meshes = [0, 1, 2].map(|detail| {
-        let mut mesh = ArrayMesh::new_gd();
-        crate::procvis::add_proc_surface(&mut mesh, &flowerpot_polyp_mesh(detail));
-        mesh
-    });
-    let block = |list: &Vec<&Polyp>| {
-        let each = meshes.iter().map(|mesh| {
-            let mut mm = MultiMesh::new_gd();
-            mm.set_transform_format(TransformFormat::TRANSFORM_3D);
-            mm.set_use_custom_data(true);
-            mm.set_mesh(mesh);
-            mm.set_instance_count(list.len() as i32);
-            for (i, p) in list.iter().enumerate() {
-                let (up, side) = (v(p.normal) * M_PER_MM, v(p.up) * M_PER_MM);
-                let basis = Basis::from_cols(side.cross(up) * 1e3, up, -side);
-                mm.set_instance_transform(i as i32, Transform3D::new(basis, v(p.pos)));
-                let own = (p.random * ANOTHER).fract();
-                let data = Color::from_rgba(p.random, long, p.light, own);
-                mm.set_instance_custom_data(i as i32, data);
-            }
-            mm.to_variant()
+    blocks
+}
+
+/// Tell the `blocks` of a coral: whether each holds the leading polyps of branches, and its [`places`].
+fn say_blocks(says: &mut Vec<Say>, blocks: Vec<(bool, Vec<f32>)>) {
+    says.push(say(move |d| {
+        let each = blocks.iter().map(|(leads, places)| {
+            varray![*leads, &PackedFloat32Array::from(places.as_slice())].to_variant()
         });
-        each.collect::<VarArray>().to_variant()
+        d.set("blocks", &each.collect::<VarArray>());
+    }));
+}
+
+/// The flowers of a dome: millimetres to metres, with (random, length of the stalk, light left, random). `long` is
+/// how far the longest stand off, relative to those of a grown one.
+fn flowers(list: &[Polyp], long: f32) -> Vec<(bool, Vec<f32>)> {
+    /// Makes a second random number of the first.
+    const ANOTHER: f32 = 61.7;
+    let flower = |p: &&Polyp| {
+        let (up, side) = (v(p.normal) * M_PER_MM, v(p.up) * M_PER_MM);
+        let basis = Basis::from_cols(side.cross(up) * 1e3, up, -side);
+        let own = (p.random * ANOTHER).fract();
+        (basis, v(p.pos), [p.random, long, p.light, own])
     };
-    blocks.values().map(block).collect()
+    blocks(list)
+        .into_iter()
+        .map(|((_, leads), list)| (leads, places(list.iter().map(flower))))
+        .collect()
 }
 
 /// Skin of a dome as `goniopora.gdshader` takes it: part 4, and the light between its lumps.
-fn dome_skin(mut skin: ProcMesh) -> Gd<ArrayMesh> {
+fn dome_skin(mut skin: ProcMesh) -> ProcMesh {
     const DOME_SKIN: f32 = 4.0;
     skin.uvs.iter_mut().for_each(|uv| uv[0] = DOME_SKIN);
-    let mut mesh = ArrayMesh::new_gd();
-    crate::procvis::add_proc_surface(&mut mesh, &skin);
-    mesh
+    skin
 }
 
 /// Flesh of a brain coral on a dome with these rays, close by and from afar.
-fn brain(rays: &[Branch], seats: &[Polyp], gap: f32) -> VarArray {
+fn brain(rays: &[Branch], seats: &[Polyp], gap: f32) -> [ProcMesh; 2] {
     let centre = rays[0].nodes[0].pos;
     /// Rays count less by a factor e for each such step away (1 less the cosine of the angle).
     const SMOOTH: f32 = 0.03;
@@ -218,21 +215,13 @@ fn brain(rays: &[Branch], seats: &[Polyp], gap: f32) -> VarArray {
         });
         sum / all
     };
-    let mesh = |detail| {
-        let mut mesh = ArrayMesh::new_gd();
-        let flesh = brain_mesh(centre, &reach, seats, gap, detail);
-        crate::procvis::add_proc_surface(&mut mesh, &flesh);
-        mesh.to_variant()
-    };
-    [1, 0].map(mesh).into_iter().collect()
+    [1, 0].map(|detail| brain_mesh(centre, &reach, seats, gap, detail))
 }
 
-/// A dome coral of radius `r_m` on a flat floor at the origin, for a look at it without a tank: `mesh` and
-/// `flowers` or `flesh`, as in [`colonies`].
+/// A dome coral of radius `r_m` on a flat floor at the origin, for a look at it without a tank, as [`told`] tells it.
 pub fn dome_sample(species: i64, r_m: f32, seed: u32) -> VarDictionary {
-    let mut d = VarDictionary::new();
     let Some(&species) = StonySpecies::ALL.get(species as usize) else {
-        return d;
+        return VarDictionary::new();
     };
     /// Radius of its foot (m), and length of its polyps against those of a grown one: at first, and more for each
     /// metre of its radius, full at 4 cm.
@@ -256,16 +245,18 @@ pub fn dome_sample(species: i64, r_m: f32, seed: u32) -> VarDictionary {
         base: [FOOT_M, BASE_THICK_M],
     };
     let (skin, polyps) = colony_mesh(&shape, &|p| p[1]);
-    d.set("mesh", &dome_skin(skin));
+    let mut says = vec![];
+    say_mesh(&mut says, "mesh", &dome_skin(skin));
     if species == StonySpecies::Favites {
-        d.set("flesh", &brain(&rays, &polyps, look.polyp_gap));
+        for flesh in brain(&rays, &polyps, look.polyp_gap) {
+            say_mesh(&mut says, "flesh", &flesh);
+        }
     } else {
-        d.set(
-            "flowers",
-            &flowers(&polyps, (STALK[0] + STALK[1] * r_m).min(1.0)),
-        );
+        let long = (STALK[0] + STALK[1] * r_m).min(1.0);
+        say_blocks(&mut says, flowers(&polyps, long));
     }
-    d
+    says.push(say(move |d| d.set("species", species as i64)));
+    crate::growth::told(says)
 }
 
 /// How far the flesh of an open polyp reaches, in radii of its tube.
@@ -279,6 +270,8 @@ fn flesh_reach(c: &Colony) -> f32 {
 
 /// The line between the mouths of a polyp, its radius, and how far its flesh reaches (m).
 struct Pressed {
+    /// Shape of its coral, see [`shape_key`].
+    key: i64,
     ends: [Vector3; 2],
     r: f32,
     reach: f32,
@@ -304,21 +297,22 @@ fn nearest(a: [Vector3; 2], b: [Vector3; 2]) -> (Vector3, Vector3) {
 
 /// Most planes that a polyp has, as many as the shaders take.
 const WALLS: usize = 8;
+pub(crate) type Walls = [Vector4; WALLS];
 /// Two polyps this near are one and the same (m).
 pub(crate) const SAME_M: f32 = 1e-5;
 
 /// The nearest planes, filled up with ones that cut nothing off.
-pub(crate) fn first_walls(mut near: Vec<(f32, Vector4)>) -> VarArray {
+pub(crate) fn first_walls(mut near: Vec<(f32, Vector4)>) -> Walls {
     const NOTHING: Vector4 = Vector4::new(0.0, 0.0, 0.0, 1.0);
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     near.resize(near.len().max(WALLS), (0.0, NOTHING));
-    near[..WALLS].iter().map(|w| w.1.to_variant()).collect()
+    std::array::from_fn(|k| near[k].1)
 }
 
 /// Planes between a polyp and up to eight that its flesh would run into: (normal, distance from the
 /// origin), out of the polyp. Both of a pair get the same plane, so that they press flat against each
-/// other.
-fn walls(h: &coral_tubes::Head, reach: f32, all: &[Pressed]) -> VarArray {
+/// other. `key` takes in the shapes of the corals that these are of.
+fn walls(h: &coral_tubes::Head, reach: f32, all: &[Pressed], key: &mut i64) -> Walls {
     let at = |s: f32| Vector3::from_array(std::array::from_fn(|k| h.at[k] + s * h.half[k]));
     let ends = [at(-1.0), at(1.0)];
     let near: Vec<(f32, Vector4)> = all
@@ -330,6 +324,7 @@ fn walls(h: &coral_tubes::Head, reach: f32, all: &[Pressed]) -> VarArray {
             if far >= reach * h.r + o.reach || far < SAME_M {
                 return None;
             }
+            *key = mixed(*key, o.key);
             let n = (q - p) / far;
             let share = far * h.r / (h.r + o.r);
             Some((share, Vector4::new(n.x, n.y, n.z, n.dot(p) + share)))
@@ -338,12 +333,136 @@ fn walls(h: &coral_tubes::Head, reach: f32, all: &[Pressed]) -> VarArray {
     first_walls(near)
 }
 
-/// Polyps of a coral on tubes: `at` (millimetres to metres, mouth towards +Y, drawn out along X) and
+/// Flesh of one polyp on its tube, and the rock around it.
+struct Flesh<'a> {
+    /// Its two mouths (the same place for a round one), and the way they face.
+    ends: [Vector3; 2],
+    up: Vector3,
+    /// Radius of the tube, and how far the flesh reaches (m).
+    r: f32,
+    reach: f32,
+    /// Distance to the rock (m).
+    rock: &'a dyn Fn(Vector3) -> f32,
+}
+
+impl Flesh<'_> {
+    /// Where the flesh would meet the rock, the nearest first: how far out, the place, and the way there.
+    fn meets(&self) -> Vec<(f32, Vector3, Vector3)> {
+        /// Looks around a polyp so many ways, at these heights and as far out at each (radii; share of the reach).
+        const WAYS: usize = 16;
+        const LOOKS: [[f32; 2]; 4] = [[0.6, 0.85], [0.25, 1.0], [-0.1, 1.0], [-0.4, 0.9]];
+        /// The least step on the way out (m).
+        const STEP_M: f32 = 0.0005;
+        let [a, b] = self.ends;
+        let middle = 0.5 * (a + b);
+        if (self.rock)(middle) > self.reach + self.r + 0.5 * (b - a).length() {
+            return vec![];
+        }
+        let any = if self.up.x.abs() < 0.8 {
+            Vector3::RIGHT
+        } else {
+            Vector3::BACK
+        };
+        let side = self.up.cross(any).normalized();
+        let across = self.up.cross(side);
+        let mut hits = vec![];
+        for from in [a, middle, b] {
+            for way in 0..WAYS {
+                let turn = way as f32 / WAYS as f32 * std::f32::consts::TAU;
+                let out = side * turn.cos() + across * turn.sin();
+                for [high, share] in LOOKS {
+                    let start = from + self.up * (high * self.r);
+                    let mut far = 0.5 * self.r;
+                    while far < share * self.reach {
+                        let p = start + out * far;
+                        let d = (self.rock)(p);
+                        if d <= 0.0 {
+                            hits.push((far, p, out));
+                            break;
+                        }
+                        far += d.max(STEP_M);
+                    }
+                }
+            }
+        }
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        hits
+    }
+
+    /// The way into the rock at `p`, which was met on the way `out`.
+    fn inwards(&self, p: Vector3, out: Vector3) -> Vector3 {
+        /// Step for the slope of the distance (m).
+        const SLOPE_M: f32 = 0.001;
+        /// Turned further than this from the way out, a face is taken to stand across it.
+        const FACING: f32 = 0.3;
+        let slope = |e: Vector3| (self.rock)(p - e * SLOPE_M) - (self.rock)(p + e * SLOPE_M);
+        let into = Vector3::new(
+            slope(Vector3::RIGHT),
+            slope(Vector3::UP),
+            slope(Vector3::BACK),
+        );
+        match into.try_normalized() {
+            Some(n) if n.dot(out) >= FACING => n,
+            _ => out,
+        }
+    }
+
+    /// It gives way to rock that it would grow into, across the way it faces: moves it and says by how much.
+    fn lean_away(&mut self) -> Vector3 {
+        /// At most so far (radii of the tube), which its flesh still covers; and so many small moves.
+        const MOST: f32 = 0.45;
+        const MOVES: usize = 6;
+        const SHARE: f32 = 0.5;
+        let mut moved = Vector3::ZERO;
+        for _ in 0..MOVES {
+            let Some(&(far, p, out)) = self.meets().first() else {
+                break;
+            };
+            let n = self.inwards(p, out);
+            let flat = (n - self.up * n.dot(self.up))
+                .try_normalized()
+                .unwrap_or(out);
+            let next = moved - flat * (SHARE * (self.reach - far));
+            let next = next * (MOST * self.r / next.length().max(1e-9)).min(1.0);
+            self.ends = self.ends.map(|e| e + next - moved);
+            moved = next;
+        }
+        moved
+    }
+
+    /// Press it flat against the rock that it still meets: planes at the faces of the rock, in the places among
+    /// `walls` that are still free. It keeps the width of its tube.
+    fn press(&self, walls: &mut Walls) {
+        let past = |w: &Vector4, p: Vector3| Vector3::new(w.x, w.y, w.z).dot(p) > w.w;
+        let mut hits = self.meets();
+        for wall in walls.iter_mut() {
+            if Vector3::new(wall.x, wall.y, wall.z) == Vector3::ZERO {
+                let Some(&(_, p, out)) = hits.first() else {
+                    return;
+                };
+                let n = self.inwards(p, out);
+                let tube = n.dot(self.ends[0]).max(n.dot(self.ends[1])) + self.r;
+                *wall = Vector4::new(n.x, n.y, n.z, n.dot(p).max(tube));
+                hits.remove(0);
+            }
+            hits.retain(|h| !past(wall, h.1));
+        }
+    }
+}
+
+/// A polyp of a coral on tubes: `at` (millimetres to metres, mouth towards +Y, drawn out along X) and
 /// `seat` (random, half the way between two mouths and radius in mm, light left), `foot` (the tube at
 /// the end of the skirt: how far off the axis along X and Z, radius, and half the way between the two of
 /// a dividing polyp; mm) and `walls`.
-fn heads_of(c: &Colony, all: &[Pressed]) -> VarArray {
-    let v = |a: [f32; 3]| Vector3::new(a[0], a[1], a[2]);
+struct Large {
+    at: Transform3D,
+    seat: Vector4,
+    foot: Vector4,
+    walls: Walls,
+}
+
+/// Those of a coral. `key` as in [`walls`].
+fn heads_of(c: &Colony, all: &[Pressed], key: &mut i64) -> Vec<Large> {
     let heads = coral_tubes::heads(c);
     let reach = flesh_reach(c);
     let head = |(i, h): (usize, &coral_tubes::Head)| {
@@ -355,12 +474,6 @@ fn heads_of(c: &Colony, all: &[Pressed]) -> VarArray {
         let long = if half.length() > SAME_M { half } else { any };
         let long = (long - up * long.dot(up)).normalized();
         let basis = Basis::from_cols(long * M_PER_MM, up * M_PER_MM, long.cross(up) * M_PER_MM);
-        let mut d = VarDictionary::new();
-        d.set("at", Transform3D::new(basis, v(h.at)));
-        d.set(
-            "seat",
-            Vector4::new(random, half.length() * 1e3, h.r * 1e3, h.open),
-        );
         // The tube at the end of the skirt, off the axis of the polyp
         let skirt = c.traits().calice.map_or(0.0, |t| t.skirt_r);
         let off = v(h.foot) - (v(h.at) - up * skirt * h.r);
@@ -370,43 +483,63 @@ fn heads_of(c: &Colony, all: &[Pressed]) -> VarArray {
             h.foot_r,
             h.foot_half,
         );
-        d.set("foot", foot * 1e3);
-        d.set("walls", &walls(h, reach, all));
-        d.to_variant()
+        Large {
+            at: Transform3D::new(basis, v(h.at)),
+            seat: Vector4::new(random, half.length() * 1e3, h.r * 1e3, h.open),
+            foot: foot * 1e3,
+            walls: walls(h, reach, all, key),
+        }
     };
     heads.iter().enumerate().map(head).collect()
 }
 
-/// How far each head of the corals on tubes is out for the urchins around it, in the order of [`colonies`].
-pub fn calm(world: &ReefWorld) -> Vec<f32> {
-    let tubes = world.corals.colonies.iter();
-    tubes
-        .filter(|c| c.alive && c.traits().form == Form::Tubes)
-        .flat_map(|c| {
-            let heads = coral_tubes::heads(c);
-            heads.into_iter().map(|h| world.polyp_calm(h.crown(c)))
-        })
-        .collect()
+fn say_heads(says: &mut Vec<Say>, heads: Vec<Large>) {
+    says.push(say(move |d| {
+        let each = heads.iter().map(|h| {
+            let mut d = VarDictionary::new();
+            d.set("at", h.at);
+            d.set("seat", h.seat);
+            d.set("foot", h.foot);
+            d.set(
+                "walls",
+                &VarArray::from_iter(h.walls.map(|w| w.to_variant())),
+            );
+            d.to_variant()
+        });
+        d.set("heads", &each.collect::<VarArray>());
+    }));
 }
 
-/// Per colony: `species` (see `StonySpecies`), `mesh`, `polyps` (blocks of them, each as four `MultiMesh`es from coarse to
-/// fine, see `reef_procgen::stony`) or, of a coral on tubes, `heads` ([`heads_of`]), of a dome, `flowers` ([`flowers`]) or `flesh` ([`brain`]), and of both `expansion` (how far these are out by day, 0 to 1), `anchor`, `form` (colour, 0..4), `symbionts` (1 = healthy) and `alive`.
-pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
-    let mut out = VarArray::new();
-    let Some(world) = world else {
-        return out;
-    };
-    let mut details = BTreeMap::new();
-    let tubes = world.corals.colonies.iter();
-    let tubes = tubes.filter(|c| c.alive && c.traits().form == Form::Tubes);
+/// How far each head of the corals on tubes is out for the urchins around it, by the seed of the coral.
+pub fn calm(world: &ReefWorld) -> VarDictionary {
+    let mut all = VarDictionary::new();
+    for c in &world.corals.colonies {
+        if c.alive && c.traits().form == Form::Tubes {
+            let heads = coral_tubes::heads(c).into_iter();
+            let calm: PackedFloat32Array = heads.map(|h| world.polyp_calm(h.crown(c))).collect();
+            all.set(c.seed as i64, &calm);
+        }
+    }
+    all
+}
+
+/// Work out the colonies whose shape is not `known` yet, by seed, and hand each with its key to `grown` until that says
+/// to stop.
+pub(crate) fn colonies(
+    world: &ReefWorld,
+    known: &HashMap<u32, i64>,
+    mut grown: impl FnMut(u32, i64, Vec<Say>) -> bool,
+) {
+    let on_tubes = |c: &Colony| c.alive && c.traits().form == Form::Tubes;
+    let tubes = world.corals.colonies.iter().filter(|c| on_tubes(c));
     let pressed: Vec<Pressed> = tubes
         .flat_map(|c| {
-            let reach = flesh_reach(c);
+            let (key, reach) = (shape_key(c), flesh_reach(c));
             coral_tubes::heads(c).into_iter().map(move |h| {
-                let v =
-                    |s: f32| Vector3::from_array(std::array::from_fn(|k| h.at[k] + s * h.half[k]));
+                let end = |s: f32| v(std::array::from_fn(|k| h.at[k] + s * h.half[k]));
                 Pressed {
-                    ends: [v(-1.0), v(1.0)],
+                    key,
+                    ends: [end(-1.0), end(1.0)],
                     r: h.r,
                     reach: reach * h.r,
                 }
@@ -414,95 +547,111 @@ pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
         })
         .collect();
     let field = &world.baked.field;
+    let look = VisualRockOptions::default();
+    let rock = |p: Vector3| visual_rock_sdf(field, p.to_array(), &look);
     for c in &world.corals.colonies {
-        let mut d = drawn(c, &|p| field.eval_rock_sdf(p), &mut details);
-        if c.alive && c.traits().form == Form::Tubes {
-            d.set("heads", &heads_of(c, &pressed));
+        let mut key = shape_key(c);
+        let mut heads = on_tubes(c).then(|| heads_of(c, &pressed, &mut key));
+        if known.get(&c.seed) == Some(&key) {
+            continue;
         }
-        if c.alive && matches!(c.traits().form, Form::Tubes | Form::Massive) {
-            d.set("expansion", c.expansion(&world.flow));
+        for h in heads.iter_mut().flatten() {
+            let (r, half) = (h.seat.z * M_PER_MM, h.at.basis.col_a() * h.seat.y);
+            let mut flesh = Flesh {
+                ends: [h.at.origin - half, h.at.origin + half],
+                up: h.at.basis.col_b().normalized(),
+                r,
+                reach: flesh_reach(c) * r,
+                rock: &rock,
+            };
+            let moved = flesh.lean_away();
+            h.at.origin += moved;
+            // Its skirt still ends on the tube
+            h.foot.x -= moved.dot(h.at.basis.col_a().normalized()) * 1e3;
+            h.foot.y -= moved.dot(h.at.basis.col_c().normalized()) * 1e3;
+            flesh.press(&mut h.walls);
         }
-        out.push(&d.to_variant());
+        let mut says = drawn(c, &|p| field.eval_rock_sdf(p));
+        if let Some(heads) = heads {
+            say_heads(&mut says, heads);
+        }
+        let expansion = c.expansion(&world.flow);
+        says.push(say(move |d| d.set("expansion", expansion)));
+        if !grown(c.seed, key, says) {
+            return;
+        }
     }
-    out
 }
 
-/// A polyp from coarse to fine, and the leading one of a branch of *Acropora*.
-type Details = [Option<[Gd<ArrayMesh>; 4]>; 2];
+/// How well every colony does: its seed, symbionts (1 = healthy), and how far large polyps are out by day (0 to 1).
+pub(crate) fn health(world: &ReefWorld) -> Vec<(u32, f32, f32)> {
+    let all = world.corals.colonies.iter();
+    all.map(|c| (c.seed, c.symbionts, c.expansion(&world.flow)))
+        .collect()
+}
 
-fn details(look: &Look) -> Details {
-    let mesh = |shape: &ProcMesh| {
-        let mut mesh = ArrayMesh::new_gd();
-        crate::procvis::add_proc_surface(&mut mesh, shape);
-        mesh
+/// A polyp of a species from coarse to fine, and the leading one of a branch of *Acropora* or nothing.
+pub fn polyp_details(species: i64) -> VarArray {
+    let Some(&species) = StonySpecies::ALL.get(species as usize) else {
+        return VarArray::new();
     };
-    let leader = look.tube.map(|_| {
-        [0, 1, 2, 3].map(|detail| mesh(&leader_mesh(look, detail).expect("it has a tube")))
-    });
-    [
-        Some([0, 1, 2, 3].map(|detail| mesh(&polyp_mesh(look, detail)))),
-        leader,
+    let meshes = |list: Vec<ProcMesh>| -> Variant {
+        let each = list.iter().map(|shape| {
+            let mut mesh = ArrayMesh::new_gd();
+            crate::procvis::add_proc_surface(&mut mesh, shape);
+            mesh.to_variant()
+        });
+        each.collect::<VarArray>().to_variant()
+    };
+    if species == StonySpecies::Goniopora {
+        return varray![&meshes((0..3).map(flowerpot_polyp_mesh).collect())];
+    }
+    let look = look(species);
+    let leader = look.tube.iter().flat_map(|_| 0..4);
+    let leader = leader.map(|detail| leader_mesh(look, detail).expect("it has a tube"));
+    varray![
+        &meshes((0..4).map(|detail| polyp_mesh(look, detail)).collect()),
+        &meshes(leader.collect())
     ]
 }
 
-/// All of a colony but large polyps, see [`colonies`].
-fn drawn(
-    c: &Colony,
-    rock: &(dyn Fn([f32; 3]) -> f32 + Sync),
-    known: &mut BTreeMap<usize, Details>,
-) -> VarDictionary {
-    let look = look(c.species);
-    let details = known
-        .entry(c.species as usize)
-        .or_insert_with(|| details(look));
+/// All of a colony but large polyps: `species` (see `StonySpecies`), `mesh` and for a brain coral `flesh` ([`brain`]),
+/// for others `blocks` of polyps ([`say_blocks`]), `anchor`, `form` (colour, 0..4), `symbionts` (1 = healthy) and `alive`.
+fn drawn(c: &Colony, rock: &(dyn Fn([f32; 3]) -> f32 + Sync)) -> Vec<Say> {
     let (skin, heads) = colony_mesh(&shape(c), rock);
     let dome = c.alive && c.traits().form == Form::Massive;
-    let mut d = VarDictionary::new();
-    if dome {
-        d.set("mesh", &dome_skin(skin));
-    } else {
-        let mut mesh = ArrayMesh::new_gd();
-        crate::procvis::add_still_surface(&mut mesh, &skin);
-        d.set("mesh", &mesh);
-    }
+    let mut says = vec![];
+    let skin = if dome { dome_skin(skin) } else { skin };
+    say_mesh(&mut says, "mesh", &skin);
     // Only the bare skeleton is left of a dead coral
     let fine = look_of(c);
     if dome && c.species == StonySpecies::Favites {
-        d.set("flesh", &brain(&c.branches, &heads, fine.polyp_gap));
+        for flesh in brain(&c.branches, &heads, fine.polyp_gap) {
+            say_mesh(&mut says, "flesh", &flesh);
+        }
     } else if dome {
         let long = coral_dome::polyp_m(c) / c.traits().polyp_m;
-        d.set("flowers", &flowers(&heads, long));
+        say_blocks(&mut says, flowers(&heads, long));
     } else if c.alive && c.traits().form != Form::Tubes {
-        // In blocks of 3 cm, so that only the near ones need be drawn in full
-        let mut blocks: BTreeMap<([i32; 3], bool), Vec<&Polyp>> = BTreeMap::new();
-        for p in &heads {
-            let at = p.pos.map(|v| (v / BLOCK_M).floor() as i32);
-            blocks.entry((at, p.leads)).or_default().push(p);
-        }
-        let mut list = VarArray::new();
-        for ((_, leads), heads) in &blocks {
+        let block = |((_, leads), heads): (_, Vec<&Polyp>)| {
             let calice = match fine.tube {
-                Some(tube) if *leads => tube.leader,
+                Some(tube) if leads => tube.leader,
                 _ => fine.calice,
             };
-            let each: VarArray = details[*leads as usize]
-                .iter()
-                .flatten()
-                .map(|mesh| polyps(heads, calice, mesh).to_variant())
-                .collect();
-            list.push(&each.to_variant());
-        }
-        d.set("polyps", &list);
+            (leads, polyps(&heads, calice))
+        };
+        say_blocks(&mut says, blocks(&heads).into_iter().map(block).collect());
     }
-    d.set(
-        "anchor",
-        Vector3::new(c.anchor[0], c.anchor[1], c.anchor[2]),
-    );
-    d.set("species", c.species as i64);
-    d.set("form", c.form as i64);
-    d.set("symbionts", c.symbionts);
-    d.set("alive", c.alive);
-    d
+    let (anchor, species, form) = (v(c.anchor), c.species as i64, c.form as i64);
+    let (symbionts, alive) = (c.symbionts, c.alive);
+    says.push(say(move |d| {
+        d.set("anchor", anchor);
+        d.set("species", species);
+        d.set("form", form);
+        d.set("symbionts", symbionts);
+        d.set("alive", alive);
+    }));
+    says
 }
 
 /// A colony about `size_m` high, or a table 1.7 times as wide, on a flat rock, without a tank.
@@ -512,5 +661,45 @@ pub fn sample(species: i64, size_m: f32, seed: i64) -> VarDictionary {
     };
     let c = coral::sample(*species, size_m, seed as u64);
     let foot = c.anchor[1];
-    drawn(&c, &|p| p[1] - foot, &mut BTreeMap::new())
+    crate::growth::told(drawn(&c, &|p| p[1] - foot))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flesh(rock: &dyn Fn(Vector3) -> f32) -> Flesh<'_> {
+        Flesh {
+            ends: [Vector3::ZERO; 2],
+            up: Vector3::UP,
+            r: 0.01,
+            reach: 0.0155,
+            rock,
+        }
+    }
+
+    #[test]
+    fn flesh_presses_flat_against_rock() {
+        // A rock face 1.2 radii to the right of a polyp, and the ground well below it
+        let rock = |p: Vector3| (0.012 - p.x).min(p.y + 0.05);
+        let mut walls = first_walls(vec![]);
+        flesh(&rock).press(&mut walls);
+        let cuts = |x: f32| walls.iter().any(|w| w.x * x > w.w);
+        assert!(cuts(0.013) && !cuts(0.011) && !cuts(-0.015));
+        // Rock inside its tube leaves it the tube
+        let mut walls = first_walls(vec![]);
+        flesh(&|p| 0.007 - p.x).press(&mut walls);
+        assert!(walls.iter().all(|w| w.w >= 0.01));
+    }
+
+    #[test]
+    fn flesh_leans_away_from_rock() {
+        // Off a face that is near, no further than it must, and not at all between two
+        let rock = |p: Vector3| 0.013 - p.x;
+        let moved = flesh(&rock).lean_away();
+        assert!((-0.0030..-0.0020).contains(&moved.x), "{moved}");
+        let moved = flesh(&|p| 0.008 - p.x).lean_away();
+        assert!((moved.length() - 0.0045).abs() < 1e-5, "{moved}");
+        assert_eq!(flesh(&|p| 0.02 - p.x).lean_away(), Vector3::ZERO);
+    }
 }

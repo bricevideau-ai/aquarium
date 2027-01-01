@@ -226,16 +226,17 @@ fn tube(
 ) {
     let base = m.vertex_count() as u32;
     let last = line.len() - 1;
+    // The sides of a ring follow those of the one before, or the skin would be twisted where the tube bends
+    let mut before: Option<[f32; 3]> = None;
     for (i, (p, r)) in line.iter().enumerate() {
         let way = normalize(sub(line[(i + 1).min(last)].0, line[i.saturating_sub(1)].0));
-        let side = normalize(cross(
-            way,
-            if way[2].abs() < 0.8 {
-                [0.0, 0.0, 1.0]
-            } else {
-                [1.0, 0.0, 0.0]
-            },
-        ));
+        let side = match before {
+            Some(s) => sub(s, scale3(way, dot(s, way))),
+            None if way[2].abs() < 0.8 => cross(way, [0.0, 0.0, 1.0]),
+            None => cross(way, [1.0, 0.0, 0.0]),
+        };
+        let side = normalize(side);
+        before = Some(side);
         let up = cross(side, way);
         // How the girth changes tilts the skin
         let (a, b) = (line[i.saturating_sub(1)], line[(i + 1).min(last)]);
@@ -245,8 +246,9 @@ fn tube(
         for k in 0..around {
             let (sin, cos) = (TAU * k as f32 / around as f32).sin_cos();
             let out = add(scale3(side, cos), scale3(up, sin));
+            // A point at the start faces back, or it would be lit like the bottom of a hole
             let n = if *r < 1e-4 {
-                way
+                scale3(way, if i == 0 { -1.0 } else { 1.0 })
             } else {
                 normalize(add(out, scale3(way, slope)))
             };
@@ -370,7 +372,10 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
     });
     // One skin, if they have as many sides
     let apart = sides != around;
-    if !apart {
+    if end.is_empty() {
+        // Closed inside the bar that lies across it
+        line.push(([0.0, 0.5 * thin, 0.0], 0.0));
+    } else if !apart {
         line.extend(&end);
     }
     // The way of the middle line is not known here, only that it runs along +Y: spread it for the
@@ -416,11 +421,12 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
             let steps = [4, 5, 7, 9, 12, 16][detail];
             let bar: Vec<_> = (0..=steps)
                 .map(|i| {
-                    let x = 2.0 * i as f32 / steps as f32 - 1.0;
+                    // Closer together towards the ends, which are round
+                    let (x, end) = (-FRAC_PI_2 + PI * i as f32 / steps as f32).sin_cos();
                     let (s, c) = (half * x).sin_cos();
-                    let end = (1.0 - x * x).max(0.0).powf(0.3);
+                    let end = end.max(0.0).powf(0.6);
                     let r = thin * (1.0 + 0.2 * own(2)) * end;
-                    ([bow * s, long + 0.6, bow * (0.75 - c)], r)
+                    ([bow * s, long + 0.4, bow * (1.0 - c)], r)
                 })
                 .collect();
             tube(m, &bar, sides, root, |_| (KNOB, 1.0));
@@ -481,6 +487,38 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bent_ends_are_closed() {
+        // Each edge of a closed skin lies between two triangles that face the same way, which go along it in opposite
+        // directions
+        for shape in [HAMMER, WALL_HAMMER] {
+            for detail in 0..DETAILS {
+                let m = large_polyp_mesh(&shape, detail);
+                // The same corner has the same place on the same tentacle
+                let corner = |i: u32| {
+                    let (p, root) = (m.positions[i as usize], m.uv2s[i as usize]);
+                    (p.map(|x| (x * 1e3).round() as i32), root.map(f32::to_bits))
+                };
+                let mut edges = std::collections::HashMap::new();
+                for t in m.indices.chunks(3) {
+                    let t = [t[0], t[1], t[2]];
+                    let c = t.map(corner);
+                    let end = t.iter().all(|&i| m.uvs[i as usize][0] == KNOB);
+                    if !end || c[0] == c[1] || c[1] == c[2] || c[2] == c[0] {
+                        continue;
+                    }
+                    for k in 0..3 {
+                        let (a, b) = (c[k], c[(k + 1) % 3]);
+                        *edges.entry((a.min(b), a.max(b))).or_insert(0) +=
+                            if a < b { 1 } else { -1 };
+                    }
+                }
+                let open = edges.values().filter(|n| **n != 0).count();
+                assert_eq!(open, 0, "of {} edges, {shape:?} {detail}", edges.len());
+            }
+        }
+    }
 
     #[test]
     fn large_polyps_are_sound_and_the_far_ones_light() {

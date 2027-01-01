@@ -30,6 +30,7 @@ var _pump_tool: PumpTool
 var _views: Array[TankView] = []
 var _corals: StonyCoralView
 var _mats: MatCoralView
+var _nursery: CoralNursery
 var _settings: TankSettings
 var _seed: int = 42
 # Thin-neck rock cutoffs in mm (simulated neck, drawn neck, full pit depth), as in
@@ -403,6 +404,7 @@ func _setup_materials() -> void:
 
 	_corals = StonyCoralView.new(controller)
 	_mats = MatCoralView.new(controller)
+	_nursery = CoralNursery.new(controller, _corals, _mats)
 	# In this order they move: the snails take the urchins along
 	_views = [
 		AnimalView.new(controller, _stock.most("cucumber")),
@@ -538,8 +540,7 @@ func _setup_corals() -> void:
 	_coral_tool.dropped.connect(func(): _coral_page.pick(-1))
 	_coral_tool.like_asked.connect(func(entry, form): _coral_page.pick(entry, form))
 	_coral_tool.rearranged.connect(func():
-		_corals.refresh()
-		_mats.refresh()
+		_nursery.look()
 		_stock.count_again())
 
 func _setup_rocks() -> void:
@@ -697,6 +698,9 @@ func _on_tank_ready() -> void:
 	_stock.stock_asked()
 	for view in _views:
 		view.build()
+	_nursery.begin_anew()
+	_hair.multimesh = null
+	_hair_revision = -1
 	_refresh_meshes()
 	if _wavebox_mm > 0.0:
 		_apply_wavebox()
@@ -859,7 +863,6 @@ func _poll_sim() -> void:
 				_ui.summary.text = controller.get_summary()
 				_ui.telemetry.text = controller.get_telemetry()
 				_redraw_due = true
-				_start_water_motion()
 			"followed":
 				_ui.summary.text = controller.get_summary()
 				_redraw_due = true
@@ -933,11 +936,11 @@ func _go_on_refreshing() -> void:
 		_chores = _refresh_chores()
 
 func _is_refreshing() -> bool:
-	return _redraw_due or _redrawing or not _chores.is_empty()
+	return _redraw_due or _redrawing or not _chores.is_empty() or _nursery.is_busy() or controller.is_growing_hair()
 
 ## What there is to refresh besides the large meshes, in steps that fit into a picture.
 func _refresh_chores() -> Array[Callable]:
-	var chores: Array[Callable] = [_refresh_shaders, _stock.count_again]
+	var chores: Array[Callable] = [_refresh_shaders, _stock.count_again, _nursery.look]
 	for view in _views:
 		chores.append(view.refresh)
 	chores.append_array([_refresh_trails, _refresh_hair, func(): _cut.refresh(_ui.bed_opt.selected), _refresh_plant,
@@ -986,7 +989,7 @@ func _refresh_hair() -> void:
 	var rev := controller.hair_algae_revision() * 2 + int(glass)
 	if rev != _hair_revision:
 		_hair_revision = rev
-		_hair.multimesh = controller.build_hair_algae(glass)
+		controller.grow_hair(glass)
 
 func _update_legend() -> void:
 	var legend := OverlayLegend.pick(_ui.overlay_opt.selected, _ui.bed_opt.selected,
@@ -1013,6 +1016,10 @@ func _process(delta: float) -> void:
 	if not _tank_ready:
 		return
 	_go_on_refreshing()
+	_nursery.step()
+	var hair: MultiMesh = controller.grown_hair()
+	if hair != null:
+		_hair.multimesh = hair
 	if _ui.tab == "Landscape":
 		if _dragged_to != Vector2.INF:
 			var to := _ray(_dragged_to)
