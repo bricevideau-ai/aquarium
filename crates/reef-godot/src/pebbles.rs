@@ -3,6 +3,7 @@
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
+use std::ops::Range;
 use std::sync::atomic::Ordering::Relaxed;
 
 use reef_core::ReefWorld;
@@ -15,7 +16,8 @@ use reef_procgen::sand_cover::{self, Bed, Cover, Pebble};
 
 use crate::bedvis::sulfide_stain;
 use crate::flowvis::next_rand;
-use crate::loose_sand::{hidden, Lying, TankBed, SPARE};
+use crate::loose_sand::{hidden, Lying, TankBed, Tops, SPARE};
+use crate::redraw::Scattered;
 use crate::surfacevis::COVERING_G_M2;
 use crate::{procvis, ReefController};
 
@@ -134,7 +136,7 @@ fn tank_cover(world: &ReefWorld) -> Laid {
         };
         let t0 = std::time::Instant::now();
         let cover = sand_cover::cover(&bed, &radius_by);
-        godot_print!(
+        println!(
             "Sand: settled {} pebbles in {:.1} s",
             cover.pebbles.len(),
             t0.elapsed().as_secs_f32()
@@ -212,132 +214,132 @@ impl ReefController {
             2
         };
         let mut mm = no_grains(cuts);
-        let Some(world) = self.sim.view.as_ref() else {
+        let strewn =
+            (self.sim.view.as_ref()).and_then(|world| Some((world, strew(world, data_cutaway)?)));
+        let Some((world, (grains, tops))) = strewn else {
+            self.redraw.pebbles_are(None);
             return mm;
         };
-
-        if world.config.bed.grain_diameter_mm < FINE_SAND_MM {
-            return mm;
+        mm.set_instance_count(grains.at.len() as i32);
+        for (i, at) in grains.at.iter().enumerate() {
+            mm.set_instance_transform(i as i32, *at);
+            mm.set_instance_color(i as i32, grains.colors[i]);
+            mm.set_instance_custom_data(i as i32, grains.films[i]);
         }
-
-        let laid = tank_cover(world);
-        let (tops, mut colors) = (laid.lies, laid.colors);
-        let drawn = |l: &Option<Lying>| l.map_or(hidden(), |l| l.drawn());
-        let mut transforms: Vec<Transform3D> = tops.iter().map(drawn).collect();
-        // Some to spare for the sand that animals dig up
-        transforms.resize(tops.len() + SPARE, hidden());
-        colors.resize(tops.len() + SPARE, Color::WHITE);
-
-        // Real grains packed against the glass from the plenum to the surface, so the sand seen
-        // through the glass is lit like the sand top instead of being a painted backdrop
-        if !data_cutaway {
-            glass_pebbles(world, &mut transforms, &mut colors);
-        }
-
-        mm.set_instance_count(transforms.len() as i32);
-        for i in 0..transforms.len() {
-            mm.set_instance_transform(i as i32, transforms[i]);
-            mm.set_instance_color(i as i32, colors[i]);
-            mm.set_instance_custom_data(i as i32, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
-        }
-        self.loose_sand.strewn(tops, laid.on_top, &TankBed(world));
-        self.update_sand_pebble_ecology(mm.clone());
+        // Otherwise the engine measures all of them again in every picture in which one has moved
+        let all = mm.get_aabb();
+        mm.set_custom_aabb(all);
+        self.loose_sand.strewn(tops, &TankBed(world));
+        self.redraw.pebbles_are(Some((&mm, grains)));
         mm
     }
+}
 
-    /// Update per-instance `INSTANCE_CUSTOM` `(diatom, turf, cyano, detritus_norm)` on the
-    /// 3D coral-rubble pebbles so they reflect live Phase 3 benthic films and clean snail trails.
-    #[func]
-    fn update_sand_pebble_ecology(&self, mut pebble_mm: Gd<MultiMesh>) {
-        let Some(world) = self.sim.view.as_ref() else {
-            return;
-        };
-        let nx = world.baked.bulk_dims.nx as usize;
-        let nz = world.baked.bulk_dims.nz as usize;
-        let dx = world.baked.bulk_dims.dx;
-        let n_p = world.baked.patches.len();
-        let diat_s = world.ecology.algae_slice(ALGAE_DIATOM);
-        let turf_s = world.ecology.algae_slice(ALGAE_TURF);
-        let cyano_s = world.ecology.algae_slice(ALGAE_CYANO);
+/// The pebbles of a tank as they are drawn, and how those on top lie. None on fine sand.
+pub(crate) fn strew(world: &ReefWorld, data_cutaway: bool) -> Option<(Scattered, Tops)> {
+    if world.config.bed.grain_diameter_mm < FINE_SAND_MM {
+        return None;
+    }
+    let Laid {
+        lies,
+        mut colors,
+        on_top,
+    } = tank_cover(world);
+    let drawn = |l: &Option<Lying>| l.map_or(hidden(), |l| l.drawn());
+    let mut at: Vec<Transform3D> = lies.iter().map(drawn).collect();
+    // Some to spare for the sand that animals dig up
+    at.resize(lies.len() + SPARE, hidden());
+    colors.resize(lies.len() + SPARE, Color::WHITE);
+    let from_below = on_top..at.len();
 
-        // Bin SandTop patch ecology onto the 30x20 horizontal grid for O(1) pebble lookup
-        let mut grid_eco = vec![[0.0_f32; 4]; nx * nz];
-        let mut grid_cnt = vec![0u32; nx * nz];
-        for i in 0..n_p {
-            if PatchMaterial::from_u8(world.baked.patches.material[i]) != PatchMaterial::SandTop {
-                continue;
-            }
-            let [x, _, z] = world.baked.patches.pos(i);
-            let (ix, iz) = cell_2d(x, z, dx, nx, nz);
-            let col = idx_2d(ix, iz, nx);
-            grid_eco[col][0] += diat_s[i];
-            grid_eco[col][1] += turf_s[i];
-            grid_eco[col][2] += cyano_s[i];
-            grid_eco[col][3] += (world.ecology.detritus_g_m2[i] / COVERING_G_M2).clamp(0.0, 1.0);
-            grid_cnt[col] += 1;
+    // Real grains packed against the glass from the plenum to the surface, so the sand seen
+    // through the glass is lit like the sand top instead of being a painted backdrop
+    if !data_cutaway {
+        glass_pebbles(world, &mut at, &mut colors);
+    }
+    let films = films(world, &at, from_below);
+    Some((Scattered { at, colors, films }, Tops::new(lies, on_top)))
+}
+
+/// What the shader gets to know of each grain at `at`: diatoms, turf, cyanobacteria and detritus on it, or how it lies
+/// against the glass. Nothing of those `from_below`, and the ones before them lie on top.
+fn films(world: &ReefWorld, at: &[Transform3D], from_below: Range<usize>) -> Vec<Color> {
+    let nx = world.baked.bulk_dims.nx as usize;
+    let nz = world.baked.bulk_dims.nz as usize;
+    let dx = world.baked.bulk_dims.dx;
+    let n_p = world.baked.patches.len();
+    let diat_s = world.ecology.algae_slice(ALGAE_DIATOM);
+    let turf_s = world.ecology.algae_slice(ALGAE_TURF);
+    let cyano_s = world.ecology.algae_slice(ALGAE_CYANO);
+
+    // Bin SandTop patch ecology onto the 30x20 horizontal grid for O(1) pebble lookup
+    let mut grid_eco = vec![[0.0_f32; 4]; nx * nz];
+    let mut grid_cnt = vec![0u32; nx * nz];
+    for i in 0..n_p {
+        if PatchMaterial::from_u8(world.baked.patches.material[i]) != PatchMaterial::SandTop {
+            continue;
         }
-        for col in 0..(nx * nz) {
-            if grid_cnt[col] > 0 {
-                let inv = 1.0 / grid_cnt[col] as f32;
-                for c in 0..4 {
-                    grid_eco[col][c] *= inv;
-                }
+        let [x, _, z] = world.baked.patches.pos(i);
+        let (ix, iz) = cell_2d(x, z, dx, nx, nz);
+        let col = idx_2d(ix, iz, nx);
+        grid_eco[col][0] += diat_s[i];
+        grid_eco[col][1] += turf_s[i];
+        grid_eco[col][2] += cyano_s[i];
+        grid_eco[col][3] += (world.ecology.detritus_g_m2[i] / COVERING_G_M2).clamp(0.0, 1.0);
+        grid_cnt[col] += 1;
+    }
+    for col in 0..(nx * nz) {
+        if grid_cnt[col] > 0 {
+            let inv = 1.0 / grid_cnt[col] as f32;
+            for c in 0..4 {
+                grid_eco[col][c] *= inv;
             }
-        }
-
-        /// A grain counts as buried from this depth on (m).
-        const BURIED_M: f32 = 0.0015;
-        /// In a corner, a pane counts if it is not more than this much further off than the nearest one (m).
-        const CORNER_M: f32 = 0.006;
-        /// Added to its depth, so that the shader never takes a grain just under the surface for one with films (m).
-        const BELOW_ZERO_M: f32 = 0.001;
-        let count = pebble_mm.get_instance_count();
-        for i in 0..count {
-            if self.loose_sand.is_from_below(i as usize) {
-                // No films, and no glass to be shaded by
-                pebble_mm.set_instance_custom_data(i, Color::from_rgba(0.0, 0.0, 0.0, 0.0));
-                continue;
-            }
-            let xform = pebble_mm.get_instance_transform(i);
-            let p = xform.origin;
-            let (ix, iz) = cell_2d(p.x, p.z, dx, nx, nz);
-            let e = grid_eco[idx_2d(ix, iz, nx)];
-            let depth = world.sand.height_at(p.x, p.z) - p.y;
-            if depth > BURIED_M && !self.loose_sand.is_on_top(i as usize) {
-                // Buried grain against the glass: no film. Tell the shader instead which way the
-                // glass faces and how deep the grain is (negative alpha), for contact shading.
-                // In a corner a grain faces two panes and takes light from both: each axis
-                // carries its pane's outward normal scaled by how near that pane is compared
-                // with the nearest one, so shading runs on continuously round the corner.
-                let tank = world.config.dimensions;
-                let (dx0, dx1) = (p.x, tank.length_x - p.x);
-                let (dz0, dz1) = (p.z, tank.depth_z - p.z);
-                let (dxm, sx) = if dx0 < dx1 { (dx0, -1.0) } else { (dx1, 1.0) };
-                let (dzm, sz) = if dz0 < dz1 { (dz0, -1.0) } else { (dz1, 1.0) };
-                let near = dxm.min(dzm);
-                let weight = |d: f32| {
-                    let t = ((d - near) / CORNER_M).clamp(0.0, 1.0);
-                    1.0 - t * t * (3.0 - 2.0 * t)
-                };
-                pebble_mm.set_instance_custom_data(
-                    i,
-                    Color::from_rgba(
-                        sx * weight(dxm),
-                        0.0,
-                        sz * weight(dzm),
-                        -(depth + BELOW_ZERO_M),
-                    ),
-                );
-                continue;
-            }
-            // Grains just turned over by snails, slumps or the flow have no film yet
-            let clean = 1.0 - world.sand.fresh_at(p.x, p.z);
-            pebble_mm.set_instance_custom_data(
-                i,
-                Color::from_rgba(e[0] * clean, e[1] * clean, e[2] * clean, e[3] * clean),
-            );
         }
     }
+
+    /// A grain counts as buried from this depth on (m).
+    const BURIED_M: f32 = 0.0015;
+    /// In a corner, a pane counts if it is not more than this much further off than the nearest one (m).
+    const CORNER_M: f32 = 0.006;
+    /// Added to its depth, so that the shader never takes a grain just under the surface for one with films (m).
+    const BELOW_ZERO_M: f32 = 0.001;
+    let film = |(i, at): (usize, &Transform3D)| {
+        if from_below.contains(&i) {
+            // No films, and no glass to be shaded by
+            return Color::from_rgba(0.0, 0.0, 0.0, 0.0);
+        }
+        let p = at.origin;
+        let (ix, iz) = cell_2d(p.x, p.z, dx, nx, nz);
+        let e = grid_eco[idx_2d(ix, iz, nx)];
+        let depth = world.sand.height_at(p.x, p.z) - p.y;
+        if depth > BURIED_M && i >= from_below.start {
+            // Buried grain against the glass: no film. Tell the shader instead which way the
+            // glass faces and how deep the grain is (negative alpha), for contact shading.
+            // In a corner a grain faces two panes and takes light from both: each axis
+            // carries its pane's outward normal scaled by how near that pane is compared
+            // with the nearest one, so shading runs on continuously round the corner.
+            let tank = world.config.dimensions;
+            let (dx0, dx1) = (p.x, tank.length_x - p.x);
+            let (dz0, dz1) = (p.z, tank.depth_z - p.z);
+            let (dxm, sx) = if dx0 < dx1 { (dx0, -1.0) } else { (dx1, 1.0) };
+            let (dzm, sz) = if dz0 < dz1 { (dz0, -1.0) } else { (dz1, 1.0) };
+            let near = dxm.min(dzm);
+            let weight = |d: f32| {
+                let t = ((d - near) / CORNER_M).clamp(0.0, 1.0);
+                1.0 - t * t * (3.0 - 2.0 * t)
+            };
+            return Color::from_rgba(
+                sx * weight(dxm),
+                0.0,
+                sz * weight(dzm),
+                -(depth + BELOW_ZERO_M),
+            );
+        }
+        // Grains just turned over by snails, slumps or the flow have no film yet
+        let clean = 1.0 - world.sand.fresh_at(p.x, p.z);
+        Color::from_rgba(e[0] * clean, e[1] * clean, e[2] * clean, e[3] * clean)
+    };
+    at.iter().enumerate().map(film).collect()
 }
 
 /// Pebbles against the four glass walls, from the plenum screen up to the sand surface, poured
@@ -389,6 +391,8 @@ fn glass_pebbles(world: &ReefWorld, transforms: &mut Vec<Transform3D>, colors: &
     /// so deep in the rock (m).
     const STANDS_OUT: f32 = 0.4;
     const IN_ROCK_M: f32 = 0.0005;
+    /// Those less than this over the sand as it was made are kept, hidden, for when it rises (m).
+    const MAY_RISE_M: f32 = 0.015;
     /// Within this of touching the glass a grain lies along it (m).
     const ALONG_M: f32 = 0.0015;
     let (nx, nz) = ((tank.length_x / SP) as usize, (tank.depth_z / SP) as usize);
@@ -477,7 +481,7 @@ fn glass_pebbles(world: &ReefWorld, transforms: &mut Vec<Transform3D>, colors: &
             };
             let t0 = std::time::Instant::now();
             reef_procgen::grain_pack::settle(&mut grains, &dom, STEPS, STEP_S);
-            godot_print!(
+            println!(
                 "Glass sand: settled {} grains in {:.1} s",
                 grains.len(),
                 t0.elapsed().as_secs_f32()
@@ -491,7 +495,8 @@ fn glass_pebbles(world: &ReefWorld, transforms: &mut Vec<Transform3D>, colors: &
         let [x, y, z] = gr.pos;
         let ys = world.sand.height_at(x, z);
         // Up to the surface; the top grains may stand a little proud, as grains do
-        if y - gr.h * STANDS_OUT > ys {
+        let over = y - gr.h * STANDS_OUT;
+        if over > field.sand_height(x, z) + MAY_RISE_M {
             continue;
         }
         if field.eval_rock_sdf([x, y, z]) < -IN_ROCK_M {
@@ -518,7 +523,11 @@ fn glass_pebbles(world: &ReefWorld, transforms: &mut Vec<Transform3D>, colors: &
         let (c_pick, tone) = (lk[3], lk[4]);
         let col = grain_color(c_pick, tone);
         let dark = 1.0 - stain_at(x, y, z);
-        transforms.push(Transform3D::new(scaled, Vector3::new(x, y, z)));
+        transforms.push(if over > ys {
+            hidden()
+        } else {
+            Transform3D::new(scaled, Vector3::new(x, y, z))
+        });
         colors.push(Color::from_rgba(
             col.r * dark,
             col.g * dark,

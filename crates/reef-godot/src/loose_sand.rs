@@ -228,10 +228,7 @@ pub struct LooseSand {
     solids: HashMap<usize, Solid>,
     rock: HashMap<[i32; 3], Solid>,
     bodies: HashMap<u64, Body>,
-    /// Drawn grains of the surface as they were strewn, `None` where fines hide them.
-    tops: Vec<Option<Lying>>,
-    /// So many of them are not of the layers under the surface.
-    on_top: usize,
+    tops: Tops,
     /// Grains that no longer lie where they were strewn, or came up from below, and how high over the sand their
     /// middle was then (m).
     moved: HashMap<usize, (Lying, f32)>,
@@ -245,8 +242,35 @@ pub struct LooseSand {
     at_work: Vec<(Vec<Block>, Work)>,
     /// The drawn grains changed since the last frame.
     redraw: bool,
-    /// Numbers of the grains strewn on top, by squares of `SQUARE_M`.
+}
+
+/// Grains of the surface as they were strewn.
+#[derive(Default)]
+pub struct Tops {
+    /// `None` where fines hide them.
+    lies: Vec<Option<Lying>>,
+    /// So many of them are not of the layers under the surface.
+    on_top: usize,
+    /// Numbers of those, by squares of `SQUARE_M`.
     squares: HashMap<[i32; 2], Vec<u32>>,
+}
+
+impl Tops {
+    pub fn new(lies: Vec<Option<Lying>>, on_top: usize) -> Self {
+        let mut squares = HashMap::<_, Vec<u32>>::new();
+        for (slot, lies) in lies.iter().take(on_top).enumerate() {
+            if let Some(l) = lies {
+                let [x, _, z] = l.middle();
+                let there = squares.entry([x, z].map(square)).or_default();
+                there.push(slot as u32);
+            }
+        }
+        Self {
+            lies,
+            on_top,
+            squares,
+        }
+    }
 }
 
 /// Grains in the bed have these shares of their weight in water and of its drag: with all of it the engine lets them slip
@@ -300,8 +324,7 @@ impl LooseSand {
     /// Forget everything, for another tank.
     pub fn clear(&mut self) {
         self.let_go();
-        self.tops.clear();
-        self.squares.clear();
+        self.tops = Tops::default();
         self.moved.clear();
         self.spare.clear();
         self.held.clear();
@@ -327,39 +350,32 @@ impl LooseSand {
     }
 
     /// Whether the drawn grain with this number belongs under the sand.
-    pub fn is_from_below(&self, slot: usize) -> bool {
-        (self.on_top..self.tops.len() + SPARE).contains(&slot)
+    fn is_from_below(&self, slot: usize) -> bool {
+        (self.tops.on_top..self.tops.lies.len() + SPARE).contains(&slot)
     }
 
-    /// Whether this drawn grain was strewn where one sees it from above.
-    pub fn is_on_top(&self, slot: usize) -> bool {
-        slot < self.on_top
-    }
-
-    /// The grains of the surface were strewn again, the first `on_top` of `tops`, and those of the layers under it. They are numbered as before: the grains that moved stay so.
-    /// They rise and sink with the sand.
-    pub fn strewn(&mut self, tops: Vec<Option<Lying>>, on_top: usize, bed: &dyn Bed) {
-        if tops.len() != self.tops.len() {
+    /// The grains of the surface were strewn again, and those of the layers under it. They are numbered as before:
+    /// the grains that moved stay so. They rise and sink with the sand.
+    /// Returns how they lay before.
+    pub fn strewn(&mut self, tops: Tops, bed: &dyn Bed) -> Tops {
+        if tops.lies.len() != self.tops.lies.len() {
             self.clear();
-            self.spare = (tops.len()..tops.len() + SPARE).rev().collect();
+            self.spare = (tops.lies.len()..tops.lies.len() + SPARE).rev().collect();
         }
         for (lies, over) in self.moved.values_mut() {
             let [x, _, z] = lies.middle();
             lies.at.origin.y = bed.height(x, z) + *over;
         }
-        self.squares.clear();
-        for (slot, lies) in tops.iter().take(on_top).enumerate() {
-            if let Some(l) = lies {
-                let [x, _, z] = l.middle();
-                self.squares
-                    .entry([x, z].map(square))
-                    .or_default()
-                    .push(slot as u32);
-            }
-        }
-        self.tops = tops;
-        self.on_top = on_top;
         self.redraw = true;
+        std::mem::replace(&mut self.tops, tops)
+    }
+
+    /// Whether the drawn grain with this number lies where an animal has put it.
+    pub fn is_moved(&self, slot: usize) -> bool {
+        let held = || self.held.values().flat_map(|h| &h.grains);
+        self.solids.contains_key(&slot)
+            || self.moved.contains_key(&slot)
+            || held().any(|g| g.0 == slot)
     }
 
     /// The drawn grains within `radius` (m) of `at` that lie on the bed, for what stands on them.
@@ -368,11 +384,11 @@ impl LooseSand {
         let [x, z] = [at[0], at[2]].map(|v| [square(v - radius), square(v + radius)]);
         let squares = (x[0]..=x[1]).flat_map(|i| (z[0]..=z[1]).map(move |k| [i, k]));
         let strewn = squares
-            .filter_map(|s| self.squares.get(&s))
+            .filter_map(|s| self.tops.squares.get(&s))
             .flatten()
             .map(|&slot| slot as usize)
             .filter(|slot| !self.solids.contains_key(slot) && !self.moved.contains_key(slot))
-            .filter_map(|slot| self.tops[slot]);
+            .filter_map(|slot| self.tops.lies[slot]);
         let moved = (self.moved.iter())
             .filter(|(slot, _)| !self.solids.contains_key(slot))
             .map(|(_, m)| m.0);
@@ -403,7 +419,7 @@ impl LooseSand {
         let mut all = animals;
         all.extend(self.landings.iter().enumerate().map(landing));
         let all = &all[..];
-        if self.tops.is_empty() || (all.is_empty() && self.solids.is_empty() && !self.redraw) {
+        if self.tops.lies.is_empty() || (all.is_empty() && self.solids.is_empty() && !self.redraw) {
             return Vec::new();
         }
         let mut changed = self.read(bed);
@@ -442,7 +458,7 @@ impl LooseSand {
 
     /// Throw a mouthful of sand. The grains fall on the sand, and stay there as part of the drawn grains.
     pub fn throw(&mut self, t: &Throw, bed: &dyn Bed, mm: &mut Gd<MultiMesh>) {
-        if self.tops.is_empty() {
+        if self.tops.lies.is_empty() {
             return;
         }
         self.landings.push(Landing {
@@ -470,7 +486,7 @@ impl LooseSand {
     pub fn carry(&mut self, loads: &[Load], bed: &dyn Bed, mm: &mut Gd<MultiMesh>) {
         /// They leave the claws at this speed (m/s), pushed on by the animal. By eye.
         const PUSHED: f32 = 0.06;
-        if self.tops.is_empty() {
+        if self.tops.lies.is_empty() {
             return;
         }
         let gone: Vec<u64> = (self.held.keys().copied())
@@ -552,7 +568,7 @@ impl LooseSand {
     /// A drawn number for a new grain, that of an old one from below if need be.
     fn unused(&mut self) -> Option<usize> {
         self.spare.pop().or_else(|| {
-            let from_below = self.moved.keys().filter(|k| **k >= self.tops.len());
+            let from_below = self.moved.keys().filter(|k| **k >= self.tops.lies.len());
             let slot = *from_below.min()?;
             self.moved.remove(&slot);
             Some(slot)
@@ -696,7 +712,7 @@ impl LooseSand {
             let [x, y, z] = s.lies.middle();
             // Deeper than that nobody sees it
             let seen = y > bed.height(x, z) - SEEN_M;
-            if slot < self.tops.len() || seen {
+            if slot < self.tops.lies.len() || seen {
                 self.moved.insert(slot, (s.lies, y - bed.height(x, z)));
             } else {
                 self.spare.push(slot);
@@ -713,7 +729,7 @@ impl LooseSand {
         // On the surface: as strewn, or as an animal left them
         let ours = |p: V3| from(p) < WITHIN;
         let mut new: Vec<(usize, Lying)> = Vec::new();
-        for (slot, top) in self.tops.iter().enumerate() {
+        for (slot, top) in self.tops.lies.iter().enumerate() {
             let Some(lies) = self.moved.get(&slot).map(|m| &m.0).or(top.as_ref()) else {
                 continue;
             };
@@ -721,7 +737,11 @@ impl LooseSand {
                 new.push((slot, *lies));
             }
         }
-        for (slot, (lies, _)) in self.moved.iter().filter(|(k, _)| **k >= self.tops.len()) {
+        for (slot, (lies, _)) in self
+            .moved
+            .iter()
+            .filter(|(k, _)| **k >= self.tops.lies.len())
+        {
             if ours(lies.middle()) && !self.solids.contains_key(slot) {
                 new.push((*slot, *lies));
             }
@@ -809,7 +829,7 @@ impl LooseSand {
             return;
         }
         let solid = self.solids.get(&slot).map(|s| s.lies);
-        let strewn = || self.tops.get(slot).copied().flatten();
+        let strewn = || self.tops.lies.get(slot).copied().flatten();
         let lies = solid
             .or_else(|| self.moved.get(&slot).map(|m| m.0))
             .or_else(strewn);

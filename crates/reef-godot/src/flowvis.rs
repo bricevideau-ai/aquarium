@@ -174,9 +174,12 @@ impl ReefController {
         } else if self.live_shape.revision != world.upkeep.revision {
             self.live_shape.revision = world.upkeep.revision;
             let (tx, rx) = channel();
-            let world = world.clone();
+            let world = self.sim.copy();
             std::thread::spawn(move || {
-                let _ = tx.send(ShapeBytes::of(&live_setup(&world, refine)));
+                reef_core::threads::step_back();
+                if let Ok(world) = world.recv() {
+                    let _ = tx.send(ShapeBytes::of(&live_setup(&world, refine)));
+                }
             });
             self.live_shape.coming = Some(rx);
         }

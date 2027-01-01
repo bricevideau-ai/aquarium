@@ -11,7 +11,7 @@ use reef_procgen::loose_sand::Work;
 use reef_procgen::stepping::Place;
 use reef_procgen::{brittle_star_rig, crab_rig, sand_star, sand_star_rig};
 
-use crate::loose_sand::{Bed, Digger, LooseSand, Throw};
+use crate::loose_sand::{Bed, Digger, LooseSand, Throw, Tops};
 use crate::paint::{own_number, LONGEST_FRAME_S};
 use crate::procvis::add_proc_surface;
 use crate::shrimpvis::packed;
@@ -363,7 +363,7 @@ impl CrawlerPuppet {
         let laid = crate::pebbles::tray(wide);
         let mm = crate::pebbles::drawn_grains(&laid);
         self.sand.clear();
-        self.sand.strewn(laid.lies, laid.on_top, &Tray);
+        self.sand.strewn(Tops::new(laid.lies, laid.on_top), &Tray);
         mm
     }
 

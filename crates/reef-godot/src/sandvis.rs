@@ -1,10 +1,9 @@
 //! Render meshes of the live sand: the top surface from the `2.5 mm` heightfield and the
 //! layered sand seen through the glass, built from the wall columns' record.
 
-use godot::classes::mesh::{ArrayCustomFormat, ArrayFormat, ArrayType, PrimitiveType};
-use godot::classes::ArrayMesh;
 use godot::prelude::*;
 
+use crate::faces::Faces;
 use crate::paint::{to_byte, DEPTH_UV_M, FINES_FULL, MATERIALS};
 use reef_core::sandbed::{SandSurface, WALL_BIN_M};
 use reef_core::ReefWorld;
@@ -135,16 +134,11 @@ fn cutaway_inset(data_cutaway: bool) -> f32 {
     }
 }
 
-/// Add the sand top surface (indexed triangles on the heightfield nodes) to `mesh`, with the
+/// The sand top surface (indexed triangles on the heightfield nodes), with the
 /// same shader channels as the rest of the reef surface. `CUSTOM1` is
 /// `(1, fines, fresh, 1)`: the surface fines fraction (x4, saturating) and how freshly the
 /// grains were turned over.
-pub fn add_sand_top_surface(
-    mesh: &mut Gd<ArrayMesh>,
-    world: &ReefWorld,
-    ch: &PatchChannels,
-    data_cutaway: bool,
-) {
+pub(crate) fn sand_top_faces(world: &ReefWorld, ch: &PatchChannels, data_cutaway: bool) -> Faces {
     /// The sand top mesh ends this far behind the cutaway (m).
     const BEHIND_M: f32 = 0.0005;
     /// Light where no sand patch is near.
@@ -155,13 +149,15 @@ pub fn add_sand_top_surface(
     let s = &world.sand;
     let (nnx, nnz) = (s.nx + 1, s.nz + 1);
     let bins = PatchBins::new(world);
-    let mut verts = PackedVector3Array::new();
-    let mut norms = PackedVector3Array::new();
-    let mut colors = PackedColorArray::new();
-    let mut uvs = PackedVector2Array::new();
-    let mut uv2s = PackedVector2Array::new();
-    let mut custom0 = PackedByteArray::new();
-    let mut custom1 = PackedByteArray::new();
+    let Faces {
+        mut verts,
+        mut norms,
+        mut colors,
+        mut uvs,
+        mut uv2s,
+        custom: [mut custom0, mut custom1],
+        mut corners,
+    } = Faces::default();
     let mut w = Vec::new();
     let mat_norm = (PatchMaterial::SandTop as u8) as f32 / MATERIALS;
     let mut hn = vec![0.0f32; nnx * nnz];
@@ -223,17 +219,12 @@ pub fn add_sand_top_surface(
             colors.push(Color::from_rgb(col[0], col[1], col[2]));
             uvs.push(Vector2::new(mat_norm, cca));
             uv2s.push(Vector2::new(par, hl));
-            for c in eco {
-                custom0.push(to_byte(c));
-            }
+            custom0.push(eco.map(to_byte));
             let fines = node_value(s, &s.fines_active, i, k);
             let fresh = node_value(s, &s.fresh, i, k);
-            for b in [255u8, to_byte(fines * FINES_X), to_byte(fresh), 255] {
-                custom1.push(b);
-            }
+            custom1.push([255, to_byte(fines * FINES_X), to_byte(fresh), 255]);
         }
     }
-    let mut idx = PackedInt32Array::new();
     for k in 0..nnz - 1 {
         for i in 0..nnx - 1 {
             let a = (i + nnx * k) as i32;
@@ -241,28 +232,18 @@ pub fn add_sand_top_surface(
             let c = a + nnx as i32;
             let d = c + 1;
             // Godot front faces are clockwise seen from above
-            for t in [a, b, c, b, d, c] {
-                idx.push(t);
-            }
+            corners.extend([a, b, c, b, d, c]);
         }
     }
-    let mut arrays = VarArray::new();
-    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
-    arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
-    arrays.set(ArrayType::NORMAL.ord() as usize, &norms.to_variant());
-    arrays.set(ArrayType::COLOR.ord() as usize, &colors.to_variant());
-    arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
-    arrays.set(ArrayType::TEX_UV2.ord() as usize, &uv2s.to_variant());
-    arrays.set(ArrayType::CUSTOM0.ord() as usize, &custom0.to_variant());
-    arrays.set(ArrayType::CUSTOM1.ord() as usize, &custom1.to_variant());
-    arrays.set(ArrayType::INDEX.ord() as usize, &idx.to_variant());
-    let custom_flags = ArrayFormat::from_ord(
-        ((ArrayCustomFormat::RGBA8_UNORM.ord() as u64) << ArrayFormat::CUSTOM0_SHIFT.ord())
-            | ((ArrayCustomFormat::RGBA8_UNORM.ord() as u64) << ArrayFormat::CUSTOM1_SHIFT.ord()),
-    );
-    mesh.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &arrays)
-        .flags(custom_flags)
-        .done();
+    Faces {
+        verts,
+        norms,
+        colors,
+        uvs,
+        uv2s,
+        custom: [custom0, custom1],
+        corners,
+    }
 }
 
 /// One glass wall: the run of wall columns along it and where the glass is.
@@ -317,15 +298,10 @@ fn walls(s: &SandSurface, world: &ReefWorld, inset: f32) -> Vec<Wall> {
 /// `bed_mode` 6 and 7). Vertex `COLOR.a` is how long
 /// the slice has been buried (`0` fresh .. `1` after ~6 weeks); `UV2` is
 /// `(depth below the surface / 0.1 m, fines fraction)`.
-#[allow(clippy::too_many_arguments)]
-pub fn push_wall_strata(
+pub(crate) fn push_wall_strata(
     world: &ReefWorld,
     bed_mode: i32,
-    verts: &mut PackedVector3Array,
-    norms: &mut PackedVector3Array,
-    colors: &mut PackedColorArray,
-    uvs: &mut PackedVector2Array,
-    uv2s: &mut PackedVector2Array,
+    faces: &mut Faces,
     chem_color: &dyn Fn(f32, f32, f32) -> Color,
 ) {
     let s = &world.sand;
@@ -400,11 +376,15 @@ pub fn push_wall_strata(
                 ];
                 for &q in &[0usize, 1, 2, 0, 2, 3] {
                     let (p, depth) = corners[q];
-                    verts.push(p);
-                    norms.push(n);
-                    colors.push(col);
-                    uvs.push(Vector2::new(0.0, (ym - s.base_y) / HEIGHT_UV_M));
-                    uv2s.push(Vector2::new(depth.max(0.0) / DEPTH_UV_M, f));
+                    faces.verts.push(p);
+                    faces.norms.push(n);
+                    faces.colors.push(col);
+                    faces
+                        .uvs
+                        .push(Vector2::new(0.0, (ym - s.base_y) / HEIGHT_UV_M));
+                    faces
+                        .uv2s
+                        .push(Vector2::new(depth.max(0.0) / DEPTH_UV_M, f));
                 }
             }
         }

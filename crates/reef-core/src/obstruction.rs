@@ -401,14 +401,7 @@ impl WaterShape {
 /// the simulation and the viewer, until somebody waits for the flow (see [`Pace`]).
 fn background() -> &'static rayon::ThreadPool {
     static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let all = std::thread::available_parallelism().map_or(2, |n| n.get());
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(all)
-            .thread_name(|i| format!("reef-flow-{i}"))
-            .build()
-            .expect("threads for the flow")
-    })
+    POOL.get_or_init(|| crate::threads::pool("reef-flow", 1))
 }
 
 #[derive(Debug)]

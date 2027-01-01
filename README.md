@@ -72,7 +72,7 @@ godot --path godot
 
 *(Or open `godot/project.godot` in Godot 4 (`4.6+`) and press Play `F5`.)*
 
-The simulation runs on a background thread, so the viewer stays responsive while it builds a tank, re-solves the flow or fast-forwards days. **Save** and **Load** under "Tank" write and read a full checkpoint at `user://tank.reef`.
+The simulation runs on a background thread, so the viewer stays responsive while it builds a tank, re-solves the flow or fast-forwards days. Its threads have the lowest priority, and steps use only an eighth of them: more make a step at most a fifth shorter, but the drawing then waits for the memory. What changes in the tank shows on rock, glass, sand and pebbles every 15 minutes of tank time. Another thread works the meshes out, and each picture takes over as much as it has time for (`crates/reef-godot/src/redraw.rs`), so nothing holds a picture up. **Save** and **Load** under "Tank" write and read a full checkpoint at `user://tank.reef`.
 
 The tabs at the top left open one panel each; **Look** closes them all, and `H` hides the controls altogether:
 
