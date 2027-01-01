@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::Ordering::Relaxed;
 
+use reef_core::mat_coral::Form;
 use reef_core::ReefWorld;
 use reef_kernels::chem::SP_H2S;
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
@@ -145,11 +146,24 @@ fn tank_cover(world: &ReefWorld) -> Laid {
         *settled = Some((key, cover));
     }
     let cover = &settled.as_ref().expect("just poured").1;
+    /// Under this much of the width of a disc on the sand no pebble stands out: the disc has pressed them down.
+    const PRESSED: f32 = 0.9;
+    let heads = world.mat_corals.heads.iter();
+    let discs: Vec<([f32; 3], f32)> = heads
+        .filter(|h| h.traits().form == Form::Disc)
+        .filter(|h| world.baked.patches.material[h.patch] == PatchMaterial::SandTop as u8)
+        .map(|h| (h.top(), PRESSED * h.crown_m()))
+        .collect();
+    let pressed = |p: &Pebble| {
+        let [x, y, z] = p.pos;
+        let under = |(at, r): &([f32; 3], f32)| (at[0] - x).hypot(at[2] - z) < *r;
+        y > p.bed && discs.iter().any(under)
+    };
     let lies = |p: &Pebble| {
         let [x, _, z] = p.pos;
         // Where fines fill the pores, fewer coarse grains show
         let fines = (world.sand.fines_at(x, z) - FINES_HIDE[0]) / FINES_HIDE[1];
-        let shows = p.looks[2] >= fines.clamp(0.0, HIDDEN);
+        let shows = p.looks[2] >= fines.clamp(0.0, HIDDEN) && !pressed(p);
         // One that is hidden keeps its number, by which the shader and `loose_sand` know the others
         shows.then(|| at_rest(p, world.sand.height_at(x, z) - p.bed))
     };

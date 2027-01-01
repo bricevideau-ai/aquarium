@@ -273,8 +273,8 @@ fn head(world: &ReefWorld, h: &Head) -> Vec<Say> {
             near: &near,
         };
         // It lies on the sand too, and below what has fallen on it
-        /// The drawn pebbles stand out of the sand by up to this many grains.
-        const PROUD: f32 = 1.6;
+        /// The drawn pebbles stand out of the sand by this share of a grain.
+        const PROUD: f32 = 0.8;
         let sand = &world.sand;
         let [x, y, z] = h.anchor;
         let covered = (sand.height_at(x, z) - y).clamp(0.0, h.stalk_m());
