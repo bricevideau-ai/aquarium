@@ -198,6 +198,7 @@ mod tests {
                 tip: 0.0,
                 light: 1.0,
                 random: 0.5,
+                flesh: 1.0,
                 leads: false,
             }
         };

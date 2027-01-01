@@ -323,8 +323,6 @@ mod skin {
 
 /// Where polyps sit.
 mod seat {
-    /// Only where more than this share of the skin is left.
-    pub const ALIVE: f32 = 0.5;
     /// None closer to the rock (m).
     pub const CLEAR_M: f32 = 0.0010;
     /// How near a tip the one at the end of a branch that has stopped growing counts.
@@ -392,6 +390,8 @@ pub struct Polyp {
     pub tip: f32,
     pub light: f32,
     pub random: f32,
+    /// How much flesh is left here (0..1). Without it only the calice stays, as part of the skeleton.
+    pub flesh: f32,
     /// The one on the tip of a branch of *Acropora*.
     pub leads: bool,
 }
@@ -938,7 +938,7 @@ fn settle_leaders(
         let (end, r) = stem.nodes[n - 1];
         let way = normalize(sub(end, stem.nodes[n.saturating_sub(3)].0));
         let p = add(end, scale3(way, r + tube.leader_long * tube.leader));
-        if stem.flesh_at(n - 1) < seat::ALIVE || rock(p) < seat::CLEAR_M || !seats.free(p) {
+        if rock(p) < seat::CLEAR_M || !seats.free(p) {
             continue;
         }
         seats.take(Polyp {
@@ -948,6 +948,7 @@ fn settle_leaders(
             tip: if stem.growing { 1.0 } else { seat::OLD_TIP },
             light: 1.0,
             random: rng.next_f32(),
+            flesh: skin_left(p, stem.flesh_at(n - 1), shape.seed),
             leads: true,
         });
     }
@@ -1018,7 +1019,7 @@ fn settle_rows(
                     }
                     let n = grid.normal(p);
                     let (tip, _, skin) = place(p);
-                    if dot(n, out) < rows::FACES || skin < seat::ALIVE {
+                    if dot(n, out) < rows::FACES {
                         continue;
                     }
                     seats.take(Polyp {
@@ -1028,6 +1029,7 @@ fn settle_rows(
                         tip,
                         light: 1.0,
                         random: rng.next_f32(),
+                        flesh: skin,
                         leads: false,
                     });
                 }
@@ -1082,6 +1084,7 @@ fn settle_dome(
             tip: 0.0,
             light: 1.0,
             random: own(2),
+            flesh: 1.0,
         });
     }
 }
@@ -1119,9 +1122,6 @@ fn settle_polyps(
             continue;
         }
         let (tip, along, skin) = place(p);
-        if skin < seat::ALIVE {
-            continue;
-        }
         // None on the growing rim of a plate
         if !shape.sheet.is_empty() && tip > seat::RIM {
             continue;
@@ -1133,6 +1133,7 @@ fn settle_polyps(
             tip,
             light: mesh.uvs[t[0] as usize][1],
             random: rng.next_f32(),
+            flesh: skin,
             leads: false,
         });
     }
@@ -1438,16 +1439,20 @@ mod tests {
     }
 
     #[test]
-    fn no_polyps_sit_where_the_flesh_is_gone() {
+    fn only_calices_stay_where_the_flesh_is_gone() {
         let mut shape = fork();
         let whole = colony_mesh(&shape, &|p| p[1]).1.len();
         // The first stem has lost its lower half
         shape.stems[0].flesh = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
         let (dead, alive) = (shape.stems[0].nodes[2].0, shape.stems[0].nodes[6].0);
         let (mesh, polyps) = colony_mesh(&shape, &|p| p[1]);
-        assert!(polyps.len() < whole && polyps.len() > whole / 3);
+        assert_eq!(polyps.len(), whole);
+        let living = polyps.iter().filter(|p| p.flesh > 0.5).count();
+        assert!(living < whole && living > whole / 3);
         let near = |p: &[f32; 3], q: [f32; 3]| length(sub(*p, q)) < 0.005;
-        assert!(polyps.iter().all(|p| !near(&p.pos, dead)));
+        assert!(polyps.iter().any(|p| near(&p.pos, dead)));
+        let bare = |p: &&Polyp| near(&p.pos, dead);
+        assert!(polyps.iter().filter(bare).all(|p| p.flesh < 0.5));
         let skin = |q: [f32; 3]| {
             let on = mesh.positions.iter().zip(&mesh.colors);
             let on: Vec<f32> = on.filter(|(p, _)| near(p, q)).map(|(_, c)| c[0]).collect();

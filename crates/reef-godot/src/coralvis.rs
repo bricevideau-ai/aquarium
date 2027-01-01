@@ -141,7 +141,7 @@ fn v(a: [f32; 3]) -> Vector3 {
     Vector3::new(a[0], a[1], a[2])
 }
 
-/// Small polyps with calices this wide (m), and (random, tip, light left) of each.
+/// Small polyps with calices this wide (m), and (random, tip, light left, how bare) of each.
 fn polyps(list: &[&Polyp], calice: f32) -> Vec<f32> {
     places(list.iter().map(|p| {
         /// Young polyps near the tips are smaller by up to this, and polyps differ in size: least, and how much
@@ -153,7 +153,7 @@ fn polyps(list: &[&Polyp], calice: f32) -> Vec<f32> {
         let r = calice * (VARIES[0] + VARIES[1] * p.random) * (1.0 - young);
         let (up, hood) = (v(p.normal), v(p.up));
         let basis = Basis::from_cols(hood.cross(up) * r, up * r, -hood * r);
-        (basis, v(p.pos), [p.random, p.tip, p.light, 0.0])
+        (basis, v(p.pos), [p.random, p.tip, p.light, 1.0 - p.flesh])
     }))
 }
 
@@ -623,7 +623,7 @@ fn drawn(c: &Colony, rock: &(dyn Fn([f32; 3]) -> f32 + Sync)) -> Vec<Say> {
     let mut says = vec![];
     let skin = if dome { dome_skin(skin) } else { skin };
     say_mesh(&mut says, "mesh", &skin);
-    // Only the bare skeleton is left of a dead coral
+    // Of a dead one the bare skeleton is left, with the calices of small polyps
     let fine = look_of(c);
     if dome && c.species == StonySpecies::Favites {
         for flesh in brain(&c.branches, &heads, fine.polyp_gap) {
@@ -632,7 +632,7 @@ fn drawn(c: &Colony, rock: &(dyn Fn([f32; 3]) -> f32 + Sync)) -> Vec<Say> {
     } else if dome {
         let long = coral_dome::polyp_m(c) / c.traits().polyp_m;
         say_blocks(&mut says, flowers(&heads, long));
-    } else if c.alive && c.traits().form != Form::Tubes {
+    } else if !matches!(c.traits().form, Form::Tubes | Form::Massive) {
         let block = |((_, leads), heads): (_, Vec<&Polyp>)| {
             let calice = match fine.tube {
                 Some(tube) if leads => tube.leader,
@@ -654,13 +654,20 @@ fn drawn(c: &Colony, rock: &(dyn Fn([f32; 3]) -> f32 + Sync)) -> Vec<Say> {
     says
 }
 
-/// A colony about `size_m` high, or a table 1.7 times as wide, on a flat rock, without a tank.
-pub fn sample(species: i64, size_m: f32, seed: i64) -> VarDictionary {
+/// A colony about `size_m` high, or a table 1.7 times as wide, on a flat rock, without a tank. Flesh has left
+/// the lower part of its branches, a share `bare`; 1: it is dead.
+pub fn sample(species: i64, size_m: f32, seed: i64, bare: f32) -> VarDictionary {
     let Some(species) = StonySpecies::ALL.get(species as usize) else {
         return VarDictionary::new();
     };
-    let c = coral::sample(*species, size_m, seed as u64);
+    let mut c = coral::sample(*species, size_m, seed as u64);
     let foot = c.anchor[1];
+    c.alive = bare < 1.0;
+    for n in c.branches.iter_mut().flat_map(|b| &mut b.nodes) {
+        if bare > 0.0 && n.pos[1] - foot < bare * size_m {
+            n.flesh = 0.0;
+        }
+    }
     crate::growth::told(drawn(&c, &|p| p[1] - foot))
 }
 

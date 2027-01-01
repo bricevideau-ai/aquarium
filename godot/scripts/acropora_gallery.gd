@@ -7,6 +7,7 @@ extends Gallery
 ##   --one <0..3>         close to one of the species in view
 ##   --near <factor>      go closer
 ##   --height <deg>       lift the camera
+##   --bare <0..1>        flesh has left so much of their branches from below; 1: they are dead
 
 # Number in reef_core::coral::StonySpecies, and sizes (m)
 const SPECIES: Array = [
@@ -23,6 +24,7 @@ func _ready() -> void:
 	var one := int(number("--one", -1))
 	var height := number("--height", 24.0)
 	var near := number("--near", 1.0)
+	var bare := number("--bare", 0.0)
 	build_stage(2.0, ROCK, Color(0.70, 0.72, 0.75), 1.5)
 
 	for row in SPECIES.size():
@@ -31,7 +33,7 @@ func _ready() -> void:
 		for k in 4:
 			if one >= 0 and k != one:
 				continue
-			var d: Dictionary = ReefController.build_stony_sample(SPECIES[row][0], SPECIES[row][1][k], 11 + 7 * k + 31 * row)
+			var d: Dictionary = ReefController.build_stony_sample(SPECIES[row][0], SPECIES[row][1][k], 11 + 7 * k + 31 * row, bare)
 			CoralKit.learn(d)
 			CoralKit.open(d)
 			var kind: Dictionary = StonyCoralView.LOOKS[SPECIES[row][0]]
@@ -41,6 +43,7 @@ func _ready() -> void:
 			for polyp: bool in [false, true]:
 				var mat := Shaders.material("coral")
 				mat.set_shader_parameter("is_polyp", polyp)
+				mat.set_shader_parameter("alive", d["alive"])
 				mat.set_shader_parameter("anchor", _place(row, k))
 				StonyCoralView.paint(mat, kind, kind["forms"][k])
 				if not polyp:
