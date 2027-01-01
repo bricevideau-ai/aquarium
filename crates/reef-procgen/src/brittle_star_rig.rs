@@ -238,10 +238,14 @@ impl Rig {
             let held = rows * lift * LIFTS * (PI * s.powf(0.8)).sin()
                 + part.leads * 0.10 * smoothstep(0.5, 1.0, s) * (1.0 + (t * 1.1 + own).sin())
                 + part.fishes * FISHES * s.powi(2);
-            let gap = ground(next) - (CLEAR * r + held) * len;
+            let near = ground(next);
+            let gap = near - (CLEAR * r + held) * len;
+            // Inside of something it goes out the nearest way: a pane is beside it, not under it
+            let out = Some(uphill(ground, next)).filter(|u| near < 0.0 && length(*u) > 1e-9);
+            let out = out.map_or(over, normalize);
             let next = sub(
                 next,
-                scale3(over, gap.clamp(-OFF * link * len, DOWN * link * len)),
+                scale3(out, gap.clamp(-OFF * link * len, DOWN * link * len)),
             );
             let step = normalize(sub(next, at));
             at = add(at, scale3(step, link * len));

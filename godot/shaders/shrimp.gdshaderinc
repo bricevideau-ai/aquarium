@@ -42,6 +42,7 @@ void vertex() {
 	v_local_normal = NORMAL;
 	bool hidden = part == 14 && (UV.x >= eggs || eggs <= 0.0);
 	place(VERTEX, a, b, w, VERTEX, NORMAL);
+	VERTEX = inside_glass(VERTEX);
 	v_world_pos = VERTEX;
 	if (hidden || section_removed(bones[1].xyz)) {
 		VERTEX = bones[1].xyz;

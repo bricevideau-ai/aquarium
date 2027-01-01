@@ -4,10 +4,10 @@
 // 5 and 6 claws, 7 eye stalk, 8 eye, 9 antenna), UV2.y = the place along a limb (0 root, 1 tip).
 
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
-global uniform float water_surface_y;
 // Half the length over which it follows the ground (m)
 uniform float half_length = 0.010;
 
+#include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/snail_drape.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
 #include "res://shaders/noise.gdshaderinc"
@@ -62,6 +62,8 @@ void vertex() {
 	if (draped) {
 		drape_body(VERTEX, NORMAL, half_length, INSTANCE_ID);
 	}
+	// Soft parts flatten against a pane
+	VERTEX = (inverse(MODEL_MATRIX) * vec4(inside_glass((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz), 1.0)).xyz;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	if (section_removed(MODEL_MATRIX[3].xyz)) {
 		VERTEX = vec3(0.0);

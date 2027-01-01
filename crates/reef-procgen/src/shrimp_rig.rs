@@ -516,12 +516,19 @@ impl Rig {
                 let along = normalize(sub(to, at));
                 let ahead = dot(along, before);
                 let limit: f32 = if self.limp { FOLDS_LIMP } else { FOLDS };
-                let along = if ahead < limit.cos() {
+                let bent = |limit: f32| {
+                    if ahead >= limit.cos() {
+                        return along;
+                    }
                     let aside = normalize(sub(along, scale3(before, ahead)));
                     add(scale3(before, limit.cos()), scale3(aside, limit.sin()))
-                } else {
-                    along
                 };
+                // Only what is in the way bends them more
+                let along = [limit, 2.0 * limit, FOLDS_LIMP]
+                    .map(bent)
+                    .into_iter()
+                    .find(|way| ground(add(at, scale3(*way, link))) > 0.0)
+                    .unwrap_or_else(|| bent(FOLDS_LIMP.max(limit)));
                 before = along;
                 let next = add(at, scale3(along, link));
                 let turn = mat_mul(turn_to(mat_vec(body.turn, dir), along), body.turn);
