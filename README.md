@@ -115,7 +115,13 @@ The fields are global shader uniforms (`water_velocity`, `water_surface`, `water
 
 The line at the bottom left (`F`, or **Frame rate** in the Measure tab, turns it off) says how many pictures a second the viewer draws, the longest frame of the last half second, and what the graphics card and the processor each need for one; whichever needs longer holds the viewer up. `godot --path godot --disable-vsync --resolution 3840x2160 -- --tank euphyllia-garden --measure-fps 5` measures a tank that is ready for 5 s, prints the numbers and quits (`godot/scripts/fps_meter.gd`).
 
-What is drawn in several versions, finer the nearer it is, needs a coarse one that casts its shadow (`TankView.shade_with`): a spot light would otherwise draw the shadow of every version. Shadows are blurred (`SUN_BLUR`, `SPOT_BLUR` in `reef_light.gd`), since the lamp is a panel and not a point.
+What is drawn in several versions, finer the nearer it is, needs a coarse one that casts its shadow (`TankView.shade_with`): a spot light would otherwise draw the shadow of every version. Shadows are blurred (`SUN_SOFT_M`, `SPOT_BLUR` in `reef_light.gd`), since the lamp is a panel and not a point. The sun has one shadow map, which follows the camera so that it is never larger than the tank needs (`ReefLight.follow`).
+
+The picture is meant to stay above 60 a second in 4K on a fast card (RTX 4080 class), also close up in a full garden:
+
+- **Ambient occlusion** (`hollow_shade.gd`, `hollows.glsl`) comes from the depth of the picture alone and takes about 1 ms. Godot's SSAO draws the scene once more for its normals, which takes 4 to 5 ms.
+- **Meshes** are coarser the further they are, by as much as a pixel of a 1080p screen (two in 4K, `_fit_detail` in `main_viewer.gd`). Polyps come in up to six versions (`RANGES` in `large_polyp_look.gd`), the coarsest only for shadows. Skins under polyps and everything that only casts a shadow may be coarser still (`SKIN_BIAS`, `SHADE_BIAS`). The pebbles keep their detail, since their shader shapes them from the corners of the mesh.
+- **Shaders** work out what cannot be seen last or not at all: the sand behind the glass looks for a pebble in the way before it works out its shape, and water cells far from rock and plants take a short cut that gives the same flow.
 
 #### Filming the tank
 

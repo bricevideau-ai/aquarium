@@ -6,7 +6,8 @@
 // floats and held together by its stem (fixed length, bending stiffness). Extended position-based
 // dynamics, one invocation per branch, in SI units. The glass, the surface and the rock stop it.
 
-layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+// As many branches at once as a graphics card runs side by side: alone in its group, each holds up the others
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
 
 const int NODES = 32;
 
@@ -37,6 +38,10 @@ vec3 p[NODES];
 vec3 v[NODES];
 vec3 q[NODES];
 float inv_m[NODES];
+// Where the rock was last looked at from each node, and how far off it was
+vec4 seen[NODES];
+// Push of the other branches, which stand where they were at the end of the last frame
+vec3 crowd[NODES];
 
 float rock_at(ivec3 c) {
 	c = clamp(c, ivec3(0), pc.rock_n.xyz - 1);
@@ -94,6 +99,9 @@ vec3 crowding(int b, float s, vec3 w) {
 
 void main() {
 	int b = int(gl_GlobalInvocationID.x);
+	if (b >= pc.rock_n.w) {
+		return;
+	}
 	int o = b * NODES;
 	if (rest[o].w < 0.5) {
 		for (int i = 0; i < NODES; i++) {
@@ -121,6 +129,10 @@ void main() {
 
 	float dt = pc.box_min.w;
 	int substeps = int(pc.box_size.w);
+	for (int i = 0; i < NODES; i++) {
+		seen[i] = vec4(p[i], 0.0);
+		crowd[i] = i < 2 ? vec3(0.0) : crowding(b, float(i) * h, p[i]) * 1.5 * m0.z * h / mass;
+	}
 	for (int s = 0; s < substeps; s++) {
 		for (int i = 0; i < NODES; i++) {
 			q[i] = p[i];
@@ -136,8 +148,7 @@ void main() {
 			// Drag per unit velocity difference (1/s), with a viscous floor in slow water
 			float k = (0.5 * RHO * cd * m0.y * speed + 2.0 * m0.y) * h / mass;
 			float lift = mix(m0.w, m0.z, smoothstep(m1.z - 0.05, m1.z + 0.05, t)) * h / mass;
-			vec3 crowd = crowding(b, float(i) * h, p[i]) * 1.5 * m0.z * h / mass;
-			v[i] = (v[i] + dt * (k * u + crowd + vec3(0.0, lift, 0.0))) / (1.0 + dt * k);
+			v[i] = (v[i] + dt * (k * u + crowd[i] + vec3(0.0, lift, 0.0))) / (1.0 + dt * k);
 			p[i] += v[i] * dt;
 		}
 		for (int it = 0; it < 6; it++) {
@@ -176,7 +187,12 @@ void main() {
 				p[i].x = clamp(p[i].x, gap, pc.tank.x - gap);
 				p[i].z = clamp(p[i].z, gap, pc.tank.y - gap);
 				p[i].y = min(p[i].y, pc.tank.z);
+				// As long as it has not moved that far, the rock is still out of reach
+				if (seen[i].w - 2.0 * distance(p[i], seen[i].xyz) > ROCK_GAP) {
+					continue;
+				}
 				float d = rock_distance(p[i]);
+				seen[i] = vec4(p[i], d);
 				if (d < ROCK_GAP) {
 					const float E = 0.005;
 					vec3 g = vec3(

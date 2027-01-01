@@ -21,12 +21,14 @@ const VIOLET_AMBIENT := Color(0.25, 0.22, 1.0)
 const VIOLET_AMBIENT_ENERGY: float = 0.02
 ## The UV lamp is all out when the light is as strong as this
 const UV_OFF: float = 0.35
-## How far shadows and haze reach in the usual tank (m)
+## How far shadows reach at first, in what steps that changes, and how far haze does in the usual tank (m)
 const SHADOWS_M: float = 1.6
+const SHADOW_STEP_M: float = 0.1
 const HAZE_M: float = 2.5
 ## The lamp is a panel, so its shadows have soft edges. They are blurred by a set amount: shadows that
 ## follow the size of the lamp (light_angular_distance) are grainy and cost a tenth of the speed.
-const SUN_BLUR: float = 4.0
+## Blur of a map that reaches 1 m.
+const SUN_SOFT_M: float = 2.56
 ## For the shadows that the lamp throws sideways, far away on the glass
 const SPOT_BLUR: float = 10.0
 ## What red, green and blue see of each band (violet, royal blue, cyan, green-yellow, red), roughly
@@ -50,6 +52,8 @@ var _fill_color: Color
 var _panel_color: Color
 var _usual_flux: PackedFloat32Array
 var _env: Environment
+# Softness of the sun's shadows (see SUN_SOFT_M)
+var _soft := SUN_SOFT_M
 ## A camera set for stronger lamps than usual; 1 for the usual tank.
 var _exposure := 1.0
 
@@ -66,22 +70,19 @@ func _init(sun: DirectionalLight3D, spot: SpotLight3D, fill: Light3D, panel: Sta
 		_panel_color = _panel.emission
 	_sun.global_transform.basis = Basis.looking_at(Vector3(0.18, -1.0, -0.28).normalized(), Vector3(0, 0, -1))
 	_sun.light_color = Color(0.86, 0.93, 1.0)
-	# The whole scene is ~1 m across: keep the shadow cascades on it, or millimetre rock
-	# detail gets blocky shadow-map facets.
+	# One shadow map, which draws everything once (see `follow`)
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	_sun.directional_shadow_max_distance = SHADOWS_M
-	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	_sun.directional_shadow_split_1 = 0.2
 	_sun.shadow_normal_bias = 0.6
 	_sun.shadow_bias = 0.02
-	_sun.shadow_blur = SUN_BLUR
+	_sun.shadow_blur = SUN_SOFT_M / SHADOWS_M
 	_spot.shadow_enabled = true
 	_spot.shadow_bias = 0.005
 	_spot.shadow_normal_bias = 0.5
 	_spot.shadow_blur = SPOT_BLUR
 	_env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	_env.tonemap_exposure = 1.0
-	# No ambient occlusion on the screen: it draws the whole scene once more for its normals, which took a
-	# quarter of the time of a picture in 4K, and the shaders darken their own hollows.
+	# HollowShade does it for less
 	_env.ssao_enabled = false
 	_env.volumetric_fog_enabled = true
 	_env.volumetric_fog_density = 0.0
@@ -94,10 +95,23 @@ func _init(sun: DirectionalLight3D, spot: SpotLight3D, fill: Light3D, panel: Sta
 static func day(lm: float) -> float:
 	return clampf((lm - NIGHT) / DAYBREAK, 0.0, 1.0)
 
-## Let shadows and haze reach across a tank `wider` than the usual one.
+## Let haze reach across a tank `wider` than the usual one.
 func reach(wider: float) -> void:
-	_sun.directional_shadow_max_distance = SHADOWS_M * maxf(wider, 1.0)
+	_soft = SUN_SOFT_M * maxf(wider, 1.0)
+	_sun.shadow_blur = _soft / _sun.directional_shadow_max_distance
 	_env.volumetric_fog_length = HAZE_M * maxf(0.75 * wider, 1.0)
+
+## Keep the shadow map on the tank, as seen `from` there, or the millimetre detail of rocks gets blocky shadows.
+func follow(from: Vector3) -> void:
+	var to := TankFrame.size - from
+	var far := Vector3(maxf(absf(from.x), absf(to.x)), maxf(absf(from.y), absf(to.y)), maxf(absf(from.z), absf(to.z))).length()
+	# In steps, so that the shadows do not crawl as the camera moves
+	far = ceilf(far / SHADOW_STEP_M) * SHADOW_STEP_M
+	if is_equal_approx(far, _sun.directional_shadow_max_distance):
+		return
+	_sun.directional_shadow_max_distance = far
+	# It is counted in texels of the map
+	_sun.shadow_blur = _soft / far
 
 ## Set the camera for a tank with lamps of its own: they may look twice as bright as the usual ones.
 func expose_for(spectrum: PackedFloat32Array) -> void:

@@ -5,6 +5,8 @@ extends RefCounted
 ## the texture `nodes_now` (one row per branch); without live water it stays in its still pose.
 
 const SUBSTEPS_MAX := 128
+## Branches in a work group of the shader
+const GROUP := 32
 ## Bytes that the shader keeps for a node: where it is and how fast, four floats each
 const NODE_BYTES := 32
 ## The plant stays this far under the surface and away from the panes (m)
@@ -138,7 +140,7 @@ func run(substeps: int, dt: float, setup: Dictionary) -> void:
 	_rd.compute_list_bind_compute_pipeline(cl, _pipeline)
 	_rd.compute_list_bind_uniform_set(cl, _set, 0)
 	_rd.compute_list_set_push_constant(cl, push, push.size())
-	_rd.compute_list_dispatch(cl, _branches, 1, 1)
+	_rd.compute_list_dispatch(cl, ComputeKit.groups(_branches, GROUP), 1, 1)
 	_rd.compute_list_end()
 
 

@@ -10,6 +10,7 @@ use reef_kernels::chem::SP_H2S;
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::units::molar_mass;
 use reef_kernels::{cell_2d, idx_2d, idx_sand, PatchMaterial};
+use reef_procgen::proc_mesh::icosphere;
 use reef_procgen::sand_cover::{self, Bed, Cover, Pebble};
 
 use crate::bedvis::sulfide_stain;
@@ -165,8 +166,15 @@ fn no_grains(cuts: usize) -> Gd<MultiMesh> {
     mm.set_transform_format(TransformFormat::TRANSFORM_3D);
     mm.set_use_colors(true);
     mm.set_use_custom_data(true);
+    /// How far a ball of so many cuts is off the round one (share of its radius), and a radius that few grains exceed (m)
+    const OFF: [f32; 2] = [0.20, 0.065];
+    const LARGE_M: f32 = 0.003;
+    // A cut only adds vertices, so the coarser balls are in the finer one
+    let coarser: Vec<_> = (0..cuts.min(OFF.len()))
+        .map(|c| (OFF[c] * LARGE_M, icosphere(c).indices))
+        .collect();
     let mut mesh = ArrayMesh::new_gd();
-    procvis::add_proc_surface(&mut mesh, &reef_procgen::proc_mesh::icosphere(cuts));
+    procvis::add_proc_surface_from_afar(&mut mesh, &icosphere(cuts), &coarser);
     mm.set_mesh(&mesh);
     mm
 }

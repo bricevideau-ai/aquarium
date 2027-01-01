@@ -134,7 +134,10 @@ mod ends {
     pub const TWIG_KNOB: f32 = 1.30;
 }
 
-/// One polyp. `detail`: 2 = seen close by, 0 = from afar.
+/// Versions of a polyp.
+pub const DETAILS: usize = 6;
+
+/// One polyp. `detail`: 0 = only for its shadow, 1 = from afar, `DETAILS` - 1 = seen close by.
 pub fn large_polyp_mesh(shape: &LargePolyp, detail: usize) -> ProcMesh {
     let mut m = ProcMesh::default();
     let beads = shape.ending == Ending::BeadedPoint;
@@ -142,14 +145,22 @@ pub fn large_polyp_mesh(shape: &LargePolyp, detail: usize) -> ProcMesh {
     // Vertices round the flesh, and from the mouth to the edge of the skirt
     let (sides, down) = match (lobed, detail) {
         // Fine enough for the beads
-        (true, 2) if beads => (384, 104),
-        (true, 1) if beads => (180, 50),
-        (true, 2) => (192, 44),
-        (true, 1) => (96, 22),
-        (true, _) => (36, 11),
-        (_, 2) => (72, 26),
-        (_, 1) => (32, 13),
-        _ => (16, 8),
+        (true, 5) if beads => (384, 104),
+        (true, 4) if beads => (270, 74),
+        (true, 3) if beads => (180, 50),
+        (true, 2) if beads => (110, 30),
+        (true, 5) => (192, 44),
+        (true, 4) => (136, 32),
+        (true, 3) => (96, 22),
+        (true, 2) => (60, 16),
+        (true, 1) => (36, 11),
+        (true, _) => (24, 8),
+        (_, 5) => (72, 26),
+        (_, 4) => (48, 18),
+        (_, 3) => (32, 13),
+        (_, 2) => (24, 10),
+        (_, 1) => (16, 8),
+        _ => (10, 6),
     };
     for j in 0..=down {
         let v = j as f32 / down as f32;
@@ -275,9 +286,64 @@ fn knob(
         .collect()
 }
 
+/// How fine the tentacles of a version are: sides and rings of the stem, of its knobs, and steps of the shader.
+struct Fine {
+    around: usize,
+    along: usize,
+    knob: [usize; 2],
+    steps: f32,
+}
+
+/// The knobs are what one sees of a tentacle from above, so they stay round for longer than the stems.
+const FINE: [Fine; DETAILS] = [
+    Fine {
+        around: 3,
+        along: 3,
+        knob: [3, 2],
+        steps: 2.0,
+    },
+    Fine {
+        around: 3,
+        along: 4,
+        knob: [4, 2],
+        steps: 3.0,
+    },
+    Fine {
+        around: 4,
+        along: 5,
+        knob: [5, 3],
+        steps: 4.0,
+    },
+    Fine {
+        around: 5,
+        along: 7,
+        knob: [6, 3],
+        steps: 5.0,
+    },
+    Fine {
+        around: 7,
+        along: 11,
+        knob: [8, 5],
+        steps: 6.0,
+    },
+    Fine {
+        around: 9,
+        along: 16,
+        knob: [9, 7],
+        steps: 8.0,
+    },
+];
+
+/// Steps in which the shader follows a tentacle from its foot; the red of a vertex is the share of them it needs
+const MOST_STEPS: f32 = 8.0;
+
 fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2], seed: u32) {
-    // Sides, rings along it, and rings of its knob
-    let (around, along, round) = [(3, 4, 2), (5, 8, 4), (9, 16, 7)][detail];
+    let Fine {
+        around,
+        along,
+        knob: [sides, round],
+        steps,
+    } = FINE[detail];
     let [thick, thin] = shape.thick;
     let r = |s: f32| thick + (thin - thick) * s;
     let own = |k: u32| ((seed * 37 + k * 101) as f32 * GOLDEN_SHARE).fract();
@@ -293,20 +359,19 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
         }
     };
     let ahead = [0.0, 1.0, 0.0];
-    match shape.ending {
-        Ending::Point | Ending::BeadedPoint => {
-            line.extend(knob([0.0; 3], ahead, thin, ends::POINT * thin, 1.0, round))
-        }
-        Ending::Knob => line.extend(knob([0.0; 3], ahead, thin, ends::KNOB * thin, 1.0, round)),
-        Ending::Branches => line.extend(knob(
-            [0.0; 3],
-            ahead,
-            thin,
-            ends::KNOB * thin,
-            ends::CAP_FLAT,
-            round,
-        )),
-        Ending::Anchor | Ending::Crescent => {}
+    let end = match shape.ending {
+        Ending::Point | Ending::BeadedPoint => Some((ends::POINT, 1.0)),
+        Ending::Knob => Some((ends::KNOB, 1.0)),
+        Ending::Branches => Some((ends::KNOB, ends::CAP_FLAT)),
+        Ending::Anchor | Ending::Crescent => None,
+    };
+    let end = end.map_or(vec![], |(r, flat)| {
+        knob([0.0; 3], ahead, thin, r * thin, flat, round)
+    });
+    // One skin, if they have as many sides
+    let apart = sides != around;
+    if !apart {
+        line.extend(&end);
     }
     // The way of the middle line is not known here, only that it runs along +Y: spread it for the
     // frames, then take the spread out again
@@ -318,12 +383,19 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
         .map(|(i, (p, r))| (add(*p, [0.0, place(i).1 * long, 0.0]), *r))
         .collect();
     tube(m, &spread, around, root, place);
+    if apart && !end.is_empty() {
+        let end: Vec<_> = end
+            .iter()
+            .map(|(p, r)| (add(*p, [0.0, long, 0.0]), *r))
+            .collect();
+        tube(m, &end, sides, root, |_| (KNOB, 1.0));
+    }
     match shape.ending {
         Ending::Anchor => {
             // Plump pads, some oval, some long and bent like an anchor
             let wide = ends::BAR_MM[0] + ends::BAR_MM[1] * own(1);
             let bent = ends::BENT[0] + ends::BENT[1] * own(3) * own(3);
-            let steps = [4, 8, 14][detail];
+            let steps = [3, 4, 6, 8, 11, 14][detail];
             let bar: Vec<_> = (0..=steps)
                 .map(|i| {
                     let a = -FRAC_PI_2 + PI * i as f32 / steps as f32;
@@ -336,12 +408,12 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
                     )
                 })
                 .collect();
-            tube(m, &bar, around, root, |_| (KNOB, 1.0));
+            tube(m, &bar, sides, root, |_| (KNOB, 1.0));
         }
         Ending::Crescent => {
             let bow = ends::BOW_MM[0] + ends::BOW_MM[1] * own(1);
             let half = ends::ARC[0] + ends::ARC[1] * own(3);
-            let steps = [5, 9, 16][detail];
+            let steps = [4, 5, 7, 9, 12, 16][detail];
             let bar: Vec<_> = (0..=steps)
                 .map(|i| {
                     let x = 2.0 * i as f32 / steps as f32 - 1.0;
@@ -351,10 +423,10 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
                     ([bow * s, long + 0.6, bow * (0.75 - c)], r)
                 })
                 .collect();
-            tube(m, &bar, around, root, |_| (KNOB, 1.0));
+            tube(m, &bar, sides, root, |_| (KNOB, 1.0));
         }
         Ending::Branches => {
-            let n = if detail == 0 {
+            let n = if detail <= 1 {
                 3
             } else {
                 // Four to six
@@ -369,6 +441,13 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
                 let at = |l: f32| add([0.0, s * long, 0.0], scale3(way, l));
                 let l = r(s) + ends::TWIG_MM[0] + ends::TWIG_MM[1] * own(14 + k);
                 let tip = ends::TWIG_R * thin;
+                if detail == 0 {
+                    // Enough of it for a shadow
+                    let r = ends::TWIG_KNOB * tip;
+                    let twig = [(at(0.0), 1.7 * thin), (at(l), r), (at(l + r), 0.0)];
+                    tube(m, &twig, sides, root, |_| (KNOB, s));
+                    continue;
+                }
                 // They leave the tentacle in a wide foot
                 let mut twig = vec![
                     (at(0.0), 1.7 * thin),
@@ -384,15 +463,18 @@ fn tentacle(m: &mut ProcMesh, shape: &LargePolyp, detail: usize, root: [f32; 2],
                     ends::CAP_FLAT,
                     round,
                 ));
-                tube(m, &twig, around, root, |i| {
+                tube(m, &twig, sides, root, |i| {
                     (if i < foot { TENTACLE } else { KNOB }, s)
                 });
             }
         }
         _ => {}
     }
+    // The shader follows a coarse one in fewer steps
+    let steps = steps / MOST_STEPS;
     for i in base..m.vertex_count() {
         m.positions[i][1] -= m.uvs[i][1] * long;
+        m.colors[i] = [steps, 1.0, 1.0, 1.0];
     }
 }
 
@@ -403,7 +485,14 @@ mod tests {
     #[test]
     fn large_polyps_are_sound_and_the_far_ones_light() {
         for shape in [CAULASTREA, LOBOPHYLLIA, TORCH, HAMMER, FROGSPAWN] {
-            for (detail, most) in [(0, 9_000), (1, 33_000), (2, 110_000)] {
+            for (detail, most) in [
+                (0, 9_000),
+                (1, 12_000),
+                (2, 26_000),
+                (3, 33_000),
+                (4, 62_000),
+                (5, 110_000),
+            ] {
                 let m = large_polyp_mesh(&shape, detail);
                 m.validate().unwrap();
                 let tris = m.indices.len() / 3;

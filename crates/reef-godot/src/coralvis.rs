@@ -57,7 +57,7 @@ pub fn large_polyps(species: i64) -> VarArray {
         crate::procvis::add_proc_surface(&mut mesh, &large_polyp_mesh(shape, detail));
         mesh.to_variant()
     };
-    (0..3).map(build).collect()
+    (0..reef_procgen::large_polyp::DETAILS).map(build).collect()
 }
 
 /// Changes when the corals should be drawn again.
@@ -389,7 +389,7 @@ pub fn calm(world: &ReefWorld) -> Vec<f32> {
         .collect()
 }
 
-/// Per colony: `species` (see `StonySpecies`), `mesh`, `polyps` (blocks of them, each as three `MultiMesh`es from coarse to
+/// Per colony: `species` (see `StonySpecies`), `mesh`, `polyps` (blocks of them, each as four `MultiMesh`es from coarse to
 /// fine, see `reef_procgen::stony`) or, of a coral on tubes, `heads` ([`heads_of`]), of a dome, `flowers` ([`flowers`]) or `flesh` ([`brain`]), and of both `expansion` (how far these are out by day, 0 to 1), `anchor`, `form` (colour, 0..4), `symbionts` (1 = healthy) and `alive`.
 pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
     let mut out = VarArray::new();
@@ -428,7 +428,7 @@ pub fn colonies(world: Option<&ReefWorld>) -> VarArray {
 }
 
 /// A polyp from coarse to fine, and the leading one of a branch of *Acropora*.
-type Details = [Option<[Gd<ArrayMesh>; 3]>; 2];
+type Details = [Option<[Gd<ArrayMesh>; 4]>; 2];
 
 fn details(look: &Look) -> Details {
     let mesh = |shape: &ProcMesh| {
@@ -436,11 +436,11 @@ fn details(look: &Look) -> Details {
         crate::procvis::add_proc_surface(&mut mesh, shape);
         mesh
     };
-    let leader = look
-        .tube
-        .map(|_| [0, 1, 2].map(|detail| mesh(&leader_mesh(look, detail).expect("it has a tube"))));
+    let leader = look.tube.map(|_| {
+        [0, 1, 2, 3].map(|detail| mesh(&leader_mesh(look, detail).expect("it has a tube")))
+    });
     [
-        Some([0, 1, 2].map(|detail| mesh(&polyp_mesh(look, detail)))),
+        Some([0, 1, 2, 3].map(|detail| mesh(&polyp_mesh(look, detail)))),
         leader,
     ]
 }

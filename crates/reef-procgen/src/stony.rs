@@ -1154,7 +1154,7 @@ const SHORT_LEANS: f32 = 0.85;
 const TUBE_LEANS: f32 = 0.45;
 
 /// One polyp, its calice 1 unit in radius, looking along +Y with the hood towards -Z. `detail`:
-/// 2 = tentacles round and tapering, 1 = needles, 0 = blades, for a view from afar.
+/// 3 = tentacles round and tapering, 2 = needles, 1 = blades, for a view from afar, 0 = the same with fewer rings.
 pub fn polyp_mesh(look: &Look, detail: usize) -> ProcMesh {
     let tube = look
         .tube
@@ -1171,7 +1171,7 @@ pub fn leader_mesh(look: &Look, detail: usize) -> Option<ProcMesh> {
 /// `tube`: length, lip, flare and radius at the foot of the tube below the mouth.
 fn polyp_in(look: &Look, tube: Option<[f32; 4]>, detail: usize) -> ProcMesh {
     let mut m = ProcMesh::default();
-    let sides = [5, 8, 12][detail];
+    let sides = [4, 5, 8, 12][detail];
     // Rim and hood, then down to the disc
     let ring = |m: &mut ProcMesh, r: f32, y: f32, hood: f32, tilt: f32, part: f32, s: f32| {
         let base = m.vertex_count() as u32;
@@ -1198,7 +1198,7 @@ fn polyp_in(look: &Look, tube: Option<[f32; 4]>, detail: usize) -> ProcMesh {
     };
     // From the foot over the rim to the mouth disc, drawn by eye: radius and height (radii of the calice),
     // height of the hood, tilt of the skin, part and place along it
-    let rows = if let Some([long, lip, flare, foot]) = tube {
+    let mut rows = if let Some([long, lip, flare, foot]) = tube {
         vec![
             // Its foot is sunk into the skin
             ring(&mut m, foot, -long - 0.9, 0.0, 0.9, 0.0, 0.0),
@@ -1217,6 +1217,11 @@ fn polyp_in(look: &Look, tube: Option<[f32; 4]>, detail: usize) -> ProcMesh {
             ring(&mut m, 0.30, 0.10, 0.0, 0.1, 1.0, 0.7),
         ]
     };
+    if detail == 0 {
+        // Without the inner ring of the disc, and the one that least changes the outline
+        rows.pop();
+        rows.remove(if tube.is_some() { 1 } else { 2 });
+    }
     let inner = rows[rows.len() - 1];
     // The mouth and the roots of the tentacles lie down in a tube
     let down = if tube.is_some() { -0.45 } else { 0.0 };
@@ -1242,7 +1247,7 @@ fn polyp_in(look: &Look, tube: Option<[f32; 4]>, detail: usize) -> ProcMesh {
 
     // The tentacles, blunt with a knob of stinging cells
     let reach = if tube.is_some() { 0.45 } else { 0.62 };
-    let (around, along) = [(2, 1), (3, 2), (5, 5)][detail];
+    let (around, along) = [(2, 1), (2, 1), (3, 2), (5, 5)][detail];
     for t in 0..TENTACLES as i32 {
         let a = TAU * (t as f32 + 0.5) / TENTACLES as f32;
         let r = hash_f32(hash3(t, 3, 7, 11));
@@ -1376,7 +1381,7 @@ mod tests {
                 assert!((0.2..0.95).contains(&along), "{along}");
             }
         }
-        for detail in 0..3 {
+        for detail in 0..4 {
             polyp_mesh(&STAGHORN, detail).validate().unwrap();
             leader_mesh(&STAGHORN, detail).unwrap().validate().unwrap();
         }
@@ -1454,7 +1459,7 @@ mod tests {
 
     #[test]
     fn polyps_are_valid_and_the_far_one_is_light() {
-        for (detail, most) in [(0, 110), (1, 300), (2, 800)] {
+        for (detail, most) in [(0, 55), (1, 110), (2, 300), (3, 800)] {
             let m = polyp_mesh(&STYLOPHORA, detail);
             m.validate().unwrap();
             assert!(m.indices.len() / 3 < most, "{}", m.indices.len() / 3);

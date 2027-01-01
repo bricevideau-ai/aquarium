@@ -92,6 +92,10 @@ const SPEED_QUANTA: Array[float] = [0.0, 1.0, 5.0, 120.0, 3600.0]
 
 var _reef_shader_mat: ShaderMaterial
 var _pebble_shader_mat: ShaderMaterial
+# A coarser version of the surface, for the shadows
+var _surface_shadow: MeshInstance3D
+# The same pebbles in their coarsest form, for the shadows
+var _pebble_shadows: MultiMeshInstance3D
 var _bed_shader_mat: ShaderMaterial
 var _water_shader_mat: ShaderMaterial
 var _godray_shader_mat: ShaderMaterial
@@ -109,6 +113,8 @@ var _meter: FpsMeter
 # Wave box amplitude at the end walls (mm); 0 = none
 var _wavebox_mm: float = 0.0
 const WAVEBOX_DEFAULT_MM: float = 4.0
+# Level-of-detail bias that always gives the coarsest version of a mesh
+const COARSEST := 0.01
 var _cut: SectionCut
 var _lamps: LampPanel
 # The Sargassum: one mesh, bent on the GPU by the live water
@@ -125,6 +131,13 @@ var _frame: TankFrame
 # The view was given on the command line
 var _view_asked := false
 
+## Meshes may be off by a pixel of a 1080p screen, which is two in 4K.
+func _fit_detail() -> void:
+	var view := get_viewport()
+	view.mesh_lod_threshold = clampf(view.get_visible_rect().size.y / 1080.0, 1.0, 2.0)
+	# The shader shapes the pebbles from the corners of their mesh, so that coarser ones look different
+	sand_pebbles_multimesh.lod_bias = view.mesh_lod_threshold
+
 func _ready() -> void:
 	_frame = TankFrame.new($TankRoot)
 	_stock = TankStock.new(controller)
@@ -137,6 +150,11 @@ func _ready() -> void:
 	_light = ReefLight.new(sun_light, reef_spot_light, $FillLight,
 		led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D, $WorldEnvironment.environment,
 		controller.ready_lamps()[0]["flux"])
+	var hollows := Compositor.new()
+	hollows.compositor_effects = [HollowShade.new()]
+	$WorldEnvironment.compositor = hollows
+	get_viewport().size_changed.connect(_fit_detail)
+	_fit_detail()
 	_fog = ReefLight.make_haze()
 	$TankRoot.add_child(_fog)
 	_setup_materials()
@@ -355,9 +373,15 @@ func _take_flag(arg: String) -> void:
 func _setup_materials() -> void:
 	_reef_shader_mat = Shaders.material("reef_surface")
 	surface_mesh_instance.material_override = _reef_shader_mat
+	_surface_shadow = TankView.shade_coarser(surface_mesh_instance)
 
 	_pebble_shader_mat = Shaders.material("coral_pebble")
 	sand_pebbles_multimesh.material_override = _pebble_shader_mat
+	_pebble_shadows = MultiMeshInstance3D.new()
+	_pebble_shadows.material_override = _pebble_shader_mat
+	_pebble_shadows.lod_bias = COARSEST
+	TankView.shade_with(_pebble_shadows, [sand_pebbles_multimesh])
+	sand_pebbles_multimesh.add_child(_pebble_shadows)
 
 	_bed_shader_mat = Shaders.material("sand_cutaway")
 	bed_hardware_instance.material_override = _bed_shader_mat
@@ -658,14 +682,13 @@ func _on_tank_ready() -> void:
 			orbit_camera.show_tank()
 	_light.expose_for(_lamps.spectrum() if not TankFrame.usual() else _lamps.usual_spectrum())
 	# In a wide tank the camera stands too far off to see the shadows of single grains
-	sand_pebbles_multimesh.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not TankFrame.is_wide()
-		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_pebble_shadows.visible = not TankFrame.is_wide()
 	_plant_sway.set_rock(controller.rock_distance_grid())
 	_plant_revision = -1
 	_ui.summary.text = controller.get_summary()
 	_ui.telemetry.text = controller.get_telemetry()
 	controller.forget_loose_sand()
-	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(_ui.bed_opt.selected != 0)
+	_strew(controller.build_sand_pebble_multimesh(_ui.bed_opt.selected != 0))
 	_settings.send_asked()
 	_stock.stock_asked()
 	for view in _views:
@@ -897,7 +920,7 @@ func _refresh_meshes() -> void:
 	sand_pebbles_multimesh.visible = not surf_is_overlay and not (_rock_tool.drawn() and _rock_tool.from_empty)
 	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films); the
 	# grains against the glass are left out when the cutaway shows data
-	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(bed_is_overlay)
+	_strew(controller.build_sand_pebble_multimesh(bed_is_overlay))
 	_stock.count_again()
 	for view in _views:
 		view.refresh()
@@ -920,6 +943,7 @@ func _refresh_meshes() -> void:
 func _build_surface() -> void:
 	surface_mesh_instance.mesh = controller.build_surface_mesh(
 		_ui.overlay_opt.selected, _ui.back_glass_toggle.button_pressed, _ui.bed_opt.selected != 0)
+	_surface_shadow.mesh = surface_mesh_instance.mesh
 	_hair.visible = _ui.overlay_opt.selected == 0 and not _rock_tool.drawn()
 	var glass: bool = _ui.back_glass_toggle.button_pressed
 	var rev := controller.hair_algae_revision() * 2 + int(glass)
@@ -967,6 +991,7 @@ func _process(delta: float) -> void:
 	var runs := _running_time and _ui.speed_opt.selected != 0
 	for view in _views:
 		view.move(delta, runs)
+	_light.follow(get_viewport().get_camera_3d().global_position)
 	_move_loose_sand()
 	if _water != null and _water.is_ready:
 		_water.follow(controller.poll_live_shape(_water.refine))
@@ -1000,6 +1025,10 @@ func _process(delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	controller.push_loose_sand(delta)
+
+func _strew(pebbles: MultiMesh) -> void:
+	sand_pebbles_multimesh.multimesh = pebbles
+	_pebble_shadows.multimesh = pebbles
 
 ## Grains make way for animals that dig, and the even ground of the sand for the grains.
 func _move_loose_sand() -> void:

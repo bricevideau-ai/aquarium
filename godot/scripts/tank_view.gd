@@ -3,6 +3,9 @@ extends Node3D
 ## Something that lives in the tank and is drawn. The viewer calls all of its views in the same way, so a new one
 ## only has to be added to its list.
 
+## Level-of-detail bias of what only casts a shadow
+const SHADE_BIAS := 0.1
+
 var _controller: ReefController
 ## Light of the lamps now, against midday
 var _light_now := 1.0
@@ -35,6 +38,16 @@ static func shade_with(shape: GeometryInstance3D, versions: Array) -> void:
 	for version: GeometryInstance3D in versions:
 		version.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	shape.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+
+## Let a coarser version of `node` cast its shadow, if its mesh has one: shadows are soft.
+static func shade_coarser(node: MeshInstance3D) -> MeshInstance3D:
+	var shape := MeshInstance3D.new()
+	shape.mesh = node.mesh
+	shape.material_override = node.material_override
+	shape.lod_bias = SHADE_BIAS
+	shade_with(shape, [node])
+	node.add_child(shape)
+	return shape
 
 ## Have a body for each of `count` animals in `bodies`, and hide the others. `mesh` may be null, if they differ.
 func _enough(bodies: Array[MeshInstance3D], count: int, kind: String, mesh: Mesh) -> void:

@@ -60,6 +60,27 @@ pub fn add_proc_surface(mesh: &mut Gd<ArrayMesh>, pm: &ProcMesh) {
     mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &surface_arrays(pm));
 }
 
+/// The same, with coarser faces between the same vertices for Godot to choose from by the size on screen: of each, how
+/// far off it is (m, at the scale of the node) and its indices.
+pub fn add_proc_surface_from_afar(
+    mesh: &mut Gd<ArrayMesh>,
+    pm: &ProcMesh,
+    coarser: &[(f32, Vec<u32>)],
+) {
+    let mut lods = VarDictionary::new();
+    for (off, faces) in coarser {
+        // Clockwise, as in `surface_arrays`
+        let turned: PackedInt32Array = faces
+            .chunks_exact(3)
+            .flat_map(|f| [f[0], f[2], f[1]].map(|i| i as i32))
+            .collect();
+        lods.set(*off, &turned);
+    }
+    mesh.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &surface_arrays(pm))
+        .lods(&lods)
+        .done();
+}
+
 /// The same for rock and coral skeletons, with coarser versions if the tank is [`SEEN_FROM_AFAR`]. Not
 /// for flesh and animals: their shaders bend the mesh and need every vertex where it was put.
 pub fn add_still_surface(mesh: &mut Gd<ArrayMesh>, pm: &ProcMesh) {
