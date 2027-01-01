@@ -247,7 +247,7 @@ void vertex() {
 		float which;
 		v_skin.w = lobe(UV2.x, which);
 		v_skin.z = outline(UV2.x).w;
-		at = (MODEL_MATRIX * vec4(at, 1.0)).xyz;
+		at = within_glass((MODEL_MATRIX * vec4(at, 1.0)).xyz, 0.0005);
 		n = normalize(mat3(MODEL_MATRIX) * n);
 	} else {
 		float own = v_seat.w;
@@ -276,7 +276,9 @@ void vertex() {
 		vec3 side_way = cross(axis, way_out);
 		// Each has a curl of its own, for good
 		way_out = normalize(way_out + side_way * 0.8 * (fract(own * 17.3) - 0.5));
-		vec3 foot = (MODEL_MATRIX * vec4(root, 1.0)).xyz;
+		// How far its middle keeps from the glass (m): they lie there one over the other
+		float off_glass = 0.003 + 0.006 * fract(own * 61.7);
+		vec3 foot = within_glass((MODEL_MATRIX * vec4(root, 1.0)).xyz, 0.0005);
 		vec3 lies = normalize(way_out * sin(rest.x + 0.5 * rest.y) + axis * cos(rest.x + 0.5 * rest.y));
 		vec3 middle = MODEL_MATRIX[3].xyz + axis * 0.6 * reach_mm * mm;
 		vec3 u0 = current_in(foot + axis * 0.35 * len * mm, middle);
@@ -302,6 +304,7 @@ void vertex() {
 			float swept = 0.85 * (1.0 - (1.0 + over) * exp(-over));
 			vec3 with_it = normalize(mix(u0, u1, s) + 1e-6 * axis);
 			way = normalize(mix(l, with_it, swept) + side_way * 0.30 * sin(3.0 * s + 40.0 * own) * s);
+			way = along_glass(p, way, off_glass);
 			if (i < STEPS) {
 				p += way * along * mm / float(STEPS);
 			}
@@ -311,6 +314,7 @@ void vertex() {
 			vec3 q = transpose(mat3(MODEL_MATRIX)) * (p - MODEL_MATRIX[3].xyz) / (mm * mm);
 			p = (MODEL_MATRIX * vec4(pressed(q, 0.6, walls), 1.0)).xyz;
 		}
+		p = within_glass(p, min(off_glass, 0.0005 + along * mm));
 		vec3 side = normalize(cross(way, abs(dot(way, side_way)) < 0.95 ? cross(side_way, way) : axis));
 		vec3 face = cross(side, way);
 		// Drawn in, it is short and thicker

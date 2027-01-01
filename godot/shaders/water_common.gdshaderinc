@@ -7,8 +7,39 @@ global uniform vec3 water_box_min;
 global uniform vec3 water_box_size;
 global uniform float water_surface_y;
 global uniform vec2 water_tank_xz;
+// 1 = there are panes around water_tank_xz, 0 = a gallery without a tank
+global uniform float glass_stands;
 global uniform float water_caustic_depth;
 global uniform vec2 water_caustic_shift;
+
+// The point `p` of something soft, kept at least `off` (m) away from the panes.
+vec3 within_glass(vec3 p, float off) {
+	if (glass_stands < 0.5) {
+		return p;
+	}
+	const float ROUND = 0.001;
+	vec2 over = off - p.xz;
+	p.xz += 0.5 * (over + sqrt(over * over + ROUND * ROUND));
+	over = p.xz - (water_tank_xz - off);
+	p.xz -= 0.5 * (over + sqrt(over * over + ROUND * ROUND));
+	return p;
+}
+
+// The way that a tentacle at `p` takes: near a pane it turns along it instead of into it.
+vec3 along_glass(vec3 p, vec3 way, float off) {
+	if (glass_stands < 0.5) {
+		return way;
+	}
+	// It starts to turn this far from there (m)
+	const float TURNS = 0.014;
+	vec2 room = mix(p.xz, water_tank_xz - p.xz, step(0.0, way.xz)) - off;
+	vec2 into = way.xz * (1.0 - smoothstep(0.0, TURNS, room));
+	way.xz -= into;
+	// One that hangs down turns up there, not into the sand, and so does one that stood square to the pane
+	float pressed_by = length(into);
+	way.y = mix(way.y, abs(way.y), smoothstep(0.0, 0.5, pressed_by)) + 0.05 * pressed_by;
+	return normalize(way);
+}
 
 // Live velocity (m/s) at a world position; w = eddy viscosity (m^2/s).
 vec4 water_velocity_at(vec3 wp) {

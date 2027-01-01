@@ -75,6 +75,10 @@ water_tank_xz={
 "type": "vec2",
 "value": Vector2(0.6, 0.4)
 }
+glass_stands={
+"type": "float",
+"value": 0.0
+}
 water_caustic_depth={
 "type": "float",
 "value": 0.34

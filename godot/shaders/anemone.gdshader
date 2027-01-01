@@ -60,7 +60,7 @@ void vertex() {
 		p.xz *= 1.0 + 0.03 * sin(sway_clock * 0.13 + 6.0 * seat.x) * smoothstep(0.0, 0.05, p.y);
 		// Not a perfect round
 		p.xz *= 1.0 + 0.08 * sin(TAU * UV2.x * 2.0 + 20.0 * seat.x) + 0.05 * sin(TAU * UV2.x * 3.0 + 7.0 * seat.x);
-		at = (MODEL_MATRIX * vec4(p, 1.0)).xyz;
+		at = within_glass((MODEL_MATRIX * vec4(p, 1.0)).xyz, 0.0005);
 		n = normalize(mat3(MODEL_MATRIX) * NORMAL);
 		v_skin = vec4(UV.y, UV2.x, 0.0, 0.5);
 	} else {
@@ -77,7 +77,9 @@ void vertex() {
 		vec3 way_out = normalize(mat3(MODEL_MATRIX) * out_way);
 		vec3 side_way = cross(axis, way_out);
 		way_out = normalize(way_out + side_way * 0.9 * (fract(own * 17.3) - 0.5));
-		vec3 foot = (MODEL_MATRIX * vec4(root, 1.0)).xyz;
+		// How far its middle keeps from the glass (m): room for a bubble, and they lie one over the other
+		float off_glass = (0.06 + 0.06 * fract(own * 61.7)) * unit;
+		vec3 foot = within_glass((MODEL_MATRIX * vec4(root, 1.0)).xyz, 0.0005);
 		vec3 middle = MODEL_MATRIX[3].xyz + axis * 0.35 * unit;
 		vec3 lies = normalize(way_out * sin(rest.x + 0.5 * rest.y) + axis * cos(rest.x + 0.5 * rest.y));
 		vec3 u0 = current_in(foot + axis * 0.3 * len * unit, middle);
@@ -100,10 +102,12 @@ void vertex() {
 			float swept = 0.80 * (1.0 - (1.0 + over) * exp(-over));
 			vec3 with_it = normalize(mix(u0, u1, s) + 1e-6 * axis);
 			way = normalize(mix(l, with_it, swept) + side_way * 0.35 * sin(3.0 * s + 40.0 * own) * s);
+			way = along_glass(p, way, off_glass);
 			if (i < STEPS) {
 				p += way * along * unit / float(STEPS);
 			}
 		}
+		p = within_glass(p, min(off_glass, 0.0005 + along * unit));
 		vec3 side = normalize(cross(way, abs(dot(way, side_way)) < 0.95 ? cross(side_way, way) : axis));
 		vec3 face = cross(side, way);
 		float thick = mix(0.8, 1.0, open) * mix(0.8, 1.15, fract(own * 13.7));
