@@ -3,6 +3,7 @@
 use crate::ecology::SnailSpecies;
 use crate::fish::FishSpecies;
 pub use crate::pumps::{PumpConfig, PumpSchedule};
+use crate::settled::SettledSpecies;
 use crate::shrimp::ShrimpSpecies;
 use crate::urchin::UrchinSpecies;
 use reef_kernels::PatchMaterial;
@@ -405,8 +406,8 @@ pub struct CleanupCrewConfig {
     #[serde(default, deserialize_with = "some_species")]
     pub shrimps: [usize; ShrimpSpecies::ALL.len()],
     /// Animals that stay where they settle, in the order of [`crate::settled::SettledSpecies::ALL`].
-    #[serde(default)]
-    pub settled: [usize; 3],
+    #[serde(default, deserialize_with = "some_species")]
+    pub settled: [usize; SettledSpecies::ALL.len()],
     /// Fishes, in the order of [`crate::fish::FishSpecies::ALL`].
     #[serde(default, deserialize_with = "some_species")]
     pub fishes: [usize; FishSpecies::ALL.len()],
@@ -507,7 +508,7 @@ impl Default for CleanupCrewConfig {
             cucumber_length_m: small_cucumber_m(),
             sand_star_count: 0,
             shrimps: [0; ShrimpSpecies::ALL.len()],
-            settled: [0; 3],
+            settled: [0; SettledSpecies::ALL.len()],
             fishes: [0; FishSpecies::ALL.len()],
         }
     }
@@ -646,6 +647,22 @@ impl Default for TankConfig {
             surface_skimmer_lph: 0.0,
             refugium: None,
             showcase: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A checkpoint holds the config of its time, which knew fewer species.
+    #[test]
+    fn a_config_from_before_some_species_loads() {
+        let new = serde_json::to_value(CleanupCrewConfig::default()).unwrap();
+        for list in ["shrimps", "settled", "fishes"] {
+            let mut old = new.clone();
+            old[list].as_array_mut().expect(list).pop();
+            serde_json::from_value::<CleanupCrewConfig>(old).expect(list);
         }
     }
 }

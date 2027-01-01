@@ -27,7 +27,7 @@ cargo run --release -p reef-cli -- verify --group ecology   # one group: presets
 
 CI deals the tests of `reef-core`, which are nearly all of the work, out over six machines each for Ubuntu and Windows. Each tank of `verify` grows on a machine of its own (`verify --grow healthy --tanks tanks`), and a last job judges them (`verify --tanks tanks`). To run the tests as CI does: `cargo nextest run -p reef-core --partition slice:1/6`, with [nextest](https://nexte.st).
 
-A run gives the same files every time, byte for byte, whatever the number of threads. After a change that should not alter any result, `scripts/check_same_results.sh [commit] [days]` runs a stocked tank with the old and the new code and compares them.
+A run gives the same files every time, byte for byte, whatever the number of threads. After a change that should not alter any result, `scripts/check_same_results.sh [commit] [days]` runs a tank with one of every species with the old and the new code, compares what they write and how the animals move, and says how much processor time each took.
 
 ### 2. Run a 60-Day Nano Jaubert Simulation & Export SciVis Bundle
 
