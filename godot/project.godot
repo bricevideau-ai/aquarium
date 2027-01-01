@@ -83,7 +83,3 @@ water_caustic_depth={
 "type": "float",
 "value": 0.34
 }
-water_caustic_shift={
-"type": "vec2",
-"value": Vector2(0.13, -0.2)
-}

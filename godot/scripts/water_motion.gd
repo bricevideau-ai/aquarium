@@ -26,17 +26,14 @@ const GLASS_TEXELS := 3.0
 const MOST_RIPPLE_S := 0.04
 ## Repeat of the clock of the ripples' noise (s), so that it keeps its precision
 const NOISE_CLOCK_S := 1000.0
-## Focused light: the least that a beam narrows to, and the brightest it gets
-const NARROWEST_BEAM := 0.12
-const BRIGHTEST := 6.0
+## A lamp is taken to hang at least this far above the water (m)
+const LOWEST_LAMP := 0.02
 ## Directions of the lattice (D3Q19), and the work groups of the shaders
 const DIRECTIONS := 19
 const FLOW_GROUP := Vector3i(8, 4, 4)
 const WAVE_GROUP := 8
 ## Steps of the flow that go to the GPU at once in a warm-up
 const WARM_UP_BATCH := 64
-## Light from flatter than this does not get into the water in a way worth drawing
-const FLATTEST := 0.05
 ## Lattice refinement relative to the simulation's 1 cm grid (2 = 5 mm cells, 8x the cells).
 @export var refine: int = 1
 ## Upper bound on LBM steps per frame; below real time the water runs in slow motion.
@@ -47,10 +44,6 @@ var paused := false
 ## Ripple grid spacing (m).
 @export var wave_dx: float = 0.00125
 @export var caustic_slices: int = 24
-## Deepest caustic slice (m below the surface).
-@export var caustic_depth: float = 0.34
-## Apparent half-angle of the light source (rad); blurs caustics with depth.
-@export var source_half_angle: float = 0.01
 ## Ripple forcing gains (see surface_waves.glsl).
 @export var kinematic_gain: float = 18.0
 @export var turbulence_gain: float = 120.0
@@ -58,6 +51,8 @@ var paused := false
 @export var gravity_restoring: float = 600.0
 
 var is_ready: bool = false
+var _lamp_middle := Vector3(0.3, 0.55, 0.2)
+var _lamp_size := Vector2(0.34, 0.14)
 var _published: bool = false
 ## Simulated seconds of water per real second over the last frames (1 = real time).
 var realtime_ratio: float = 0.0
@@ -265,7 +260,7 @@ func _publish_globals() -> void:
 	RenderingServer.global_shader_parameter_set("water_box_min", origin)
 	RenderingServer.global_shader_parameter_set("water_box_size", Vector3(_dims) * dx)
 	RenderingServer.global_shader_parameter_set("water_surface_y", float(_setup["water_surface_y"]))
-	RenderingServer.global_shader_parameter_set("water_caustic_depth", caustic_depth)
+	RenderingServer.global_shader_parameter_set("water_caustic_depth", float(_setup["water_surface_y"]))
 	RenderingServer.global_shader_parameter_set(
 		"water_tank_xz", Vector2(_setup["tank_x"], _setup["tank_z"])
 	)
@@ -287,17 +282,11 @@ func _wave_eta_scale(t: float) -> float:
 	return -float(_wave["amplitude_m"]) * cos(float(_wave["omega"]) * t)
 
 
-## Direction light travels in air (world space). Caustics are looked up along the ray refracted
-## into the water (Snell): horizontal offset per metre of depth.
-func set_light_direction(dir: Vector3) -> void:
-	var d := dir.normalized()
-	if d.y > -FLATTEST:
-		return
-	var horiz := Vector2(d.x, d.z)
-	var sin_w := horiz.length() / SEAWATER_INDEX
-	var cos_w := sqrt(1.0 - sin_w * sin_w)
-	var shift := Vector2.ZERO if horiz.length() < 1e-6 else horiz.normalized() * (sin_w / cos_w)
-	RenderingServer.global_shader_parameter_set("water_caustic_shift", shift)
+## Where the lamp is (the middle of its glowing panel, m) and how large it is (x, z). Its size decides
+## how sharp the ripples' light is on what lies below.
+func set_lamp(middle: Vector3, size: Vector2) -> void:
+	_lamp_middle = middle
+	_lamp_size = size
 
 
 # --- render thread ---------------------------------------------------------------------------
@@ -520,9 +509,12 @@ func _wave_dispatch(wave_steps: int) -> void:
 
 
 func _caustic_dispatch() -> void:
+	# The deepest slice is at the bottom of the tank
+	var surf_y: float = _setup["water_surface_y"]
 	var push := ComputeKit.push([_wave_grid.x, _wave_grid.y, caustic_slices, 0], [
-		_setup["tank_x"], _setup["tank_z"], caustic_depth, tan(source_half_angle),
-		1.0 - 1.0 / SEAWATER_INDEX, NARROWEST_BEAM, BRIGHTEST, 0.0,
+		_setup["tank_x"], _setup["tank_z"], surf_y, SEAWATER_INDEX,
+		_lamp_middle.x, _lamp_middle.z, 0.5 * _lamp_size.x, 0.5 * _lamp_size.y,
+		maxf(_lamp_middle.y - surf_y, LOWEST_LAMP), 0.0, 0.0, 0.0,
 	])
 	var cl := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(cl, _caustic_pipeline)

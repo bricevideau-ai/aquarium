@@ -701,7 +701,6 @@ func _setup_water_motion() -> void:
 	_water = WaterMotion.new()
 	_water.name = "WaterMotion"
 	add_child(_water)
-	_water.set_light_direction(-sun_light.global_transform.basis.z)
 
 ## (Re)start the live water from the current tank's flow. Software renderers get the 1 cm
 ## lattice; real GPUs the 5 mm one unless --flow-refine says otherwise.
@@ -716,6 +715,9 @@ func _start_water_motion() -> void:
 			# The finer lattice would have too many cells to keep up with the clock
 			refine = 1
 	_water.refine = refine
+	var frame: Dictionary = controller.tank_frame()
+	if not frame.is_empty():
+		_water.set_lamp(frame["lamp_center"], frame["lamp_size"])
 	if not _water.start(controller.live_flow_setup(refine)):
 		return
 	water_surface_instance.mesh = _make_water_surface_mesh()
