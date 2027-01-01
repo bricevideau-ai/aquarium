@@ -19,8 +19,7 @@ const HOUR_S: f32 = 3600.0;
 /// A tank with only the given numbers of anemones, clams and worms.
 fn tank(settled: [usize; 3]) -> ReefWorld {
     let mut cfg = TankConfig::default();
-    cfg.cleanup_crew.trochus_count = 0;
-    cfg.cleanup_crew.cerith_count = 0;
+    cfg.cleanup_crew.snails = Default::default();
     cfg.cleanup_crew.settled = settled;
     fast_world_of(cfg)
 }

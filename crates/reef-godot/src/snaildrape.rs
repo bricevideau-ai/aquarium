@@ -381,7 +381,7 @@ mod tests {
     #[test]
     fn bodies_lie_on_the_ground() {
         let mut cfg = TankConfig::default();
-        *cfg.cleanup_crew.snails_mut(SnailSpecies::Stomatella) = 6;
+        cfg.cleanup_crew.snails[SnailSpecies::Stomatella as usize] = 6;
         let flow = FlowSolveOptions::steps(20, 5, 5);
         let light = LightSolveOptions::samples(1, 1, 1);
         let mut w = ReefWorld::build(cfg, flow, light);

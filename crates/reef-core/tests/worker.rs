@@ -48,11 +48,7 @@ fn worker_matches_direct_stepping_and_keeps_tweaks() {
     s.submit(Job::Advance {
         steps: 6,
         step_s: 3600.0,
-        snails: Vec::new(),
-        urchins: Vec::new(),
-        sand_stars: Vec::new(),
-        shrimps: Vec::new(),
-        fishes: Vec::new(),
+        motion: Default::default(),
     });
     // A tweak sent while the job runs must survive the reply.
     s.tweak(Tweak::Stock(Kind::Snail(SnailSpecies::Trochus), 2));
@@ -64,7 +60,10 @@ fn worker_matches_direct_stepping_and_keeps_tweaks() {
     direct.set_snails(SnailSpecies::Cerith, 1);
     s.wait_idle().unwrap();
     let view = s.view.as_ref().unwrap();
-    assert_eq!(view.config.cleanup_crew.trochus_count, 2);
+    assert_eq!(
+        view.config.cleanup_crew.snails[SnailSpecies::Trochus as usize],
+        2
+    );
     assert_eq!(view.sim_time_s, direct.sim_time_s);
     assert_eq!(view.bulk_chem.conc, direct.bulk_chem.conc);
     assert!(s.last_telemetry.is_some());
@@ -73,11 +72,7 @@ fn worker_matches_direct_stepping_and_keeps_tweaks() {
     let advance = |step_s| Job::Advance {
         steps: 1,
         step_s,
-        snails: Vec::new(),
-        urchins: Vec::new(),
-        sand_stars: Vec::new(),
-        shrimps: Vec::new(),
-        fishes: Vec::new(),
+        motion: Default::default(),
     };
     let places = |s: &SimSession| -> Vec<[f32; 3]> {
         let snails = &s.view.as_ref().unwrap().ecology.snails;

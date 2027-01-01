@@ -57,6 +57,8 @@ pub enum UrchinSpecies {
 #[derive(Clone, Copy, Debug)]
 pub struct UrchinTraits {
     pub name: &'static str,
+    /// Name of its columns in `telemetry.csv`.
+    pub key: &'static str,
     /// Largest test diameter (m) and growth of a small, well-fed one (m/day).
     pub max_m: f32,
     pub growth_m_day: f32,
@@ -82,6 +84,7 @@ impl UrchinSpecies {
         match self {
             Self::Tripneustes => &UrchinTraits {
                 name: "Collector urchin",
+                key: "urchin",
                 // Largest: Toha et al. 2017. Together they take it from 5 to 57 mm in 147 days (56 measured,
                 // Dworjanyn & Byrne 2018)
                 max_m: 0.16,
@@ -97,6 +100,7 @@ impl UrchinSpecies {
             },
             Self::Diadema => &UrchinTraits {
                 name: "Long-spined urchin",
+                key: "long_spined_urchin",
                 // Largest of a wild population; 0.5 to 9.5 mm in the first three months of culture
                 max_m: 0.089,
                 growth_m_day: 0.105e-3,

@@ -294,6 +294,8 @@ pub enum ShrimpSpecies {
 #[derive(Clone, Copy, Debug)]
 pub struct ShrimpTraits {
     pub name: &'static str,
+    /// Name of its columns in `telemetry.csv`.
+    pub key: &'static str,
     /// Length (m) from the eyes to the end of the tail: when bought, when it can lay eggs, at most.
     pub stock_m: f32,
     pub mature_m: f32,
@@ -325,6 +327,7 @@ pub struct ShrimpTraits {
 /// What the three kinds of *Lysmata* have in common.
 const LYSMATA: ShrimpTraits = ShrimpTraits {
     name: "",
+    key: "",
     stock_m: 0.0,
     mature_m: 0.0,
     max_m: 0.0,
@@ -356,6 +359,7 @@ impl ShrimpSpecies {
             // Stands at its station in the open, day and night
             Self::Amboinensis => &ShrimpTraits {
                 name: "Cleaner shrimp",
+                key: "cleaner_shrimp",
                 stock_m: 0.042,
                 mature_m: 0.037,
                 max_m: 0.060,
@@ -365,6 +369,7 @@ impl ShrimpSpecies {
             },
             Self::Debelius => &ShrimpTraits {
                 name: "Fire shrimp",
+                key: "fire_shrimp",
                 stock_m: 0.038,
                 mature_m: 0.034,
                 max_m: 0.050,
@@ -373,6 +378,7 @@ impl ShrimpSpecies {
             },
             Self::Wurdemanni => &ShrimpTraits {
                 name: "Peppermint shrimp",
+                key: "peppermint_shrimp",
                 stock_m: 0.034,
                 mature_m: 0.030,
                 max_m: 0.050,
@@ -380,6 +386,7 @@ impl ShrimpSpecies {
             },
             Self::Hispidus => &ShrimpTraits {
                 name: "Coral banded shrimp",
+                key: "coral_banded_shrimp",
                 stock_m: 0.040,
                 // Assumed: below the smallest females that carried eggs
                 mature_m: 0.032,
@@ -402,6 +409,7 @@ impl ShrimpSpecies {
             },
             Self::Bellulus => &ShrimpTraits {
                 name: "Tiger pistol shrimp",
+                key: "pistol_shrimp",
                 stock_m: 0.035,
                 mature_m: 0.030,
                 max_m: 0.050,

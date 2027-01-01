@@ -138,16 +138,12 @@ pub enum Job {
         /// Corals that come with the rocks.
         riders: Vec<Rider>,
     },
-    /// Step `steps` times by `step_s` seconds. `snails`, `urchins`, `sand_stars`, `shrimps` and `fishes`
-    /// carry the front-end's visual motion so it continues in the simulated world.
+    /// Step `steps` times by `step_s` seconds. `motion` is how the animals move on the screen, so that they go on that way in
+    /// the simulated world; [`SimSession::submit`] fills it in.
     Advance {
         steps: u32,
         step_s: f32,
-        snails: Vec<SnailAgent>,
-        urchins: Vec<Urchin>,
-        sand_stars: Vec<SandStar>,
-        shrimps: Vec<Shrimp>,
-        fishes: Vec<Fish>,
+        motion: Motion,
     },
     /// Fast-forward with [`ReefWorld::MACRO_STEP_S`] steps.
     AdvanceDays(f32),
@@ -177,6 +173,37 @@ pub enum Job {
     SwitchTanks,
     Save(PathBuf),
     Load(PathBuf),
+}
+
+/// The animals of a tank on the screen, which move there from frame to frame, much finer than in the simulation.
+#[derive(Clone, Debug, Default)]
+pub struct Motion {
+    snails: Vec<SnailAgent>,
+    urchins: Vec<Urchin>,
+    sand_stars: Vec<SandStar>,
+    shrimps: Vec<Shrimp>,
+    fishes: Vec<Fish>,
+}
+
+impl Motion {
+    fn of(w: &ReefWorld) -> Self {
+        Self {
+            snails: w.ecology.snails.clone(),
+            urchins: w.urchins.urchins.clone(),
+            sand_stars: w.sand_stars.stars.clone(),
+            shrimps: w.shrimps.shrimps.clone(),
+            fishes: w.fishes.fishes.clone(),
+        }
+    }
+
+    /// The animals of `w` go on from here.
+    fn hand_to(&self, w: &mut ReefWorld) {
+        w.ecology.adopt_snail_motion(&self.snails);
+        w.urchins.adopt_motion(&self.urchins);
+        w.sand_stars.adopt_motion(&self.sand_stars);
+        w.shrimps.adopt_motion(&self.shrimps);
+        w.fishes.adopt_motion(&self.fishes);
+    }
 }
 
 /// What a finished job reports.
@@ -518,22 +545,14 @@ fn run_job(
         Job::Advance {
             steps,
             step_s,
-            snails,
-            urchins,
-            sand_stars,
-            shrimps,
-            fishes,
+            motion,
         } => {
             result.kind = JobKind::Advanced;
             match world.as_mut() {
                 Some(w) => {
-                    w.ecology.adopt_snail_motion(&snails);
-                    w.urchins.adopt_motion(&urchins);
-                    w.sand_stars.adopt_motion(&sand_stars);
-                    w.shrimps.adopt_motion(&shrimps);
-                    w.fishes.adopt_motion(&fishes);
+                    motion.hand_to(w);
                     run_steps(w, steps, step_s.max(0.1), &mut result);
-                    result.snails_stayed = w.ecology.snails_are_where(&snails);
+                    result.snails_stayed = w.ecology.snails_are_where(&motion.snails);
                 }
                 None => result.error = no_tank(),
             }
@@ -656,23 +675,8 @@ impl SimSession {
 
     /// Queue a job. Advance jobs pick up the view's snail motion automatically.
     pub fn submit(&mut self, mut job: Job) -> u64 {
-        if let (
-            Job::Advance {
-                snails,
-                urchins,
-                sand_stars,
-                shrimps,
-                fishes,
-                ..
-            },
-            Some(view),
-        ) = (&mut job, self.view.as_ref())
-        {
-            *urchins = view.urchins.urchins.clone();
-            *sand_stars = view.sand_stars.stars.clone();
-            *shrimps = view.shrimps.shrimps.clone();
-            *fishes = view.fishes.fishes.clone();
-            *snails = view.ecology.snails.clone();
+        if let (Job::Advance { motion, .. }, Some(view)) = (&mut job, self.view.as_ref()) {
+            *motion = Motion::of(view);
         }
         let resets = matches!(job, Job::Build { .. } | Job::Load(_));
         let seq = self.worker.submit(job);

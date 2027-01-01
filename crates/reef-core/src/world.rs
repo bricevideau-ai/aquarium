@@ -452,7 +452,7 @@ impl ReefWorld {
 
     /// Put grown snails of a species in, or take some out, until there are `count`.
     pub fn set_snails(&mut self, species: SnailSpecies, count: usize) {
-        *self.config.cleanup_crew.snails_mut(species) = count;
+        self.config.cleanup_crew.snails[species as usize] = count;
         self.ecology
             .set_snail_count(species, count, &self.baked, self.config.aquascape.seed);
     }

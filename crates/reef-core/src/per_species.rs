@@ -8,6 +8,15 @@ pub(crate) fn padded<T: Copy + Default, const N: usize>(given: &[T]) -> [T; N] {
     std::array::from_fn(|k| given.get(k).copied().unwrap_or_default())
 }
 
+/// So many of the species at these places in the list, and none of the others.
+pub(crate) fn counts<const N: usize>(some: &[(usize, usize)]) -> [usize; N] {
+    let mut all = [0; N];
+    for &(species, n) in some {
+        all[species] = n;
+    }
+    all
+}
+
 pub(crate) fn serialize<S: Serializer, T: Serialize, const N: usize>(
     counts: &[T; N],
     s: S,

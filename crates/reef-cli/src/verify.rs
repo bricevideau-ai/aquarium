@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use reef_core::snapshot::{load_checkpoint, save_checkpoint};
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, SnailSpecies, TankConfig};
 use reef_procgen::AquascapePreset;
 
 use crate::args::{VerifyArgs, VerifyGroup, VerifyTank};
@@ -63,14 +63,13 @@ impl VerifyTank {
             Self::Ungrazed | Self::Grazed => {
                 let snails = if self == Self::Grazed { SNAILS } else { 0 };
                 cfg.feeding.daily_feed_grams = FEED_G;
-                cfg.cleanup_crew.trochus_count = snails;
-                cfg.cleanup_crew.cerith_count = snails;
+                cfg.cleanup_crew.snails[SnailSpecies::Trochus as usize] = snails;
+                cfg.cleanup_crew.snails[SnailSpecies::Cerith as usize] = snails;
             }
             Self::Stagnant => {
                 cfg.set_total_flow_lph(STAGNANT_LPH);
                 cfg.feeding.daily_feed_grams = OVERFED_G;
-                cfg.cleanup_crew.trochus_count = 0;
-                cfg.cleanup_crew.cerith_count = 0;
+                cfg.cleanup_crew.snails = Default::default();
             }
         }
         cfg

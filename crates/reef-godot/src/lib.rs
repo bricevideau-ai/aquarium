@@ -364,11 +364,7 @@ impl ReefController {
         self.sim.submit(Job::Advance {
             steps: steps as u32,
             step_s: step_s.max(0.1),
-            snails: Vec::new(),
-            urchins: Vec::new(),
-            sand_stars: Vec::new(),
-            shrimps: Vec::new(),
-            fishes: Vec::new(),
+            motion: Default::default(),
         });
         true
     }

@@ -214,6 +214,8 @@ impl Browse {
 #[derive(Clone, Copy, Debug)]
 pub struct FishTraits {
     pub name: &'static str,
+    /// Name of its columns in `telemetry.csv`.
+    pub key: &'static str,
     /// Length (m) from the snout to the end of the tail: when bought, and at most.
     pub stock_m: f32,
     pub max_m: f32,
@@ -249,6 +251,7 @@ pub struct FishTraits {
 
 const FIREFISH: FishTraits = FishTraits {
     name: "Firefish",
+    key: "firefish",
     stock_m: 0.060,
     max_m: 0.090,
     follower: 1.0,
@@ -267,6 +270,7 @@ const FIREFISH: FishTraits = FishTraits {
 
 const YELLOW_TANG: FishTraits = FishTraits {
     name: "Yellow tang",
+    key: "yellow_tang",
     stock_m: 0.100,
     max_m: 0.200,
     follower: 1.0,
@@ -285,6 +289,7 @@ const YELLOW_TANG: FishTraits = FishTraits {
 
 const PURPLE_TANG: FishTraits = FishTraits {
     name: "Purple tang",
+    key: "purple_tang",
     max_m: 0.250,
     mass: [0.02291, 2.97],
     shape: Shape::PurpleTang,
@@ -293,6 +298,7 @@ const PURPLE_TANG: FishTraits = FishTraits {
 
 const CLOWNFISH: FishTraits = FishTraits {
     name: "Clownfish",
+    key: "clownfish",
     stock_m: 0.065,
     max_m: 0.110,
     follower: 0.78,
@@ -311,6 +317,7 @@ const CLOWNFISH: FishTraits = FishTraits {
 
 const ANTHIAS: FishTraits = FishTraits {
     name: "Lyretail anthias",
+    key: "anthias",
     stock_m: 0.085,
     max_m: 0.150,
     follower: 0.80,
@@ -329,6 +336,7 @@ const ANTHIAS: FishTraits = FishTraits {
 
 const CARDINALFISH: FishTraits = FishTraits {
     name: "Banggai cardinalfish",
+    key: "cardinalfish",
     stock_m: 0.055,
     max_m: 0.086,
     follower: 0.92,
@@ -348,6 +356,7 @@ const CARDINALFISH: FishTraits = FishTraits {
 /// Its mass is that of a fish of its build; no measurement was found.
 const WRASSE: FishTraits = FishTraits {
     name: "Six-line wrasse",
+    key: "six_line_wrasse",
     stock_m: 0.055,
     max_m: 0.100,
     follower: 1.0,
@@ -366,6 +375,7 @@ const WRASSE: FishTraits = FishTraits {
 
 const BLUE_TANG: FishTraits = FishTraits {
     name: "Blue tang",
+    key: "blue_tang",
     stock_m: 0.090,
     max_m: 0.310,
     mass: [0.02291, 2.97],
@@ -380,6 +390,7 @@ const BLUE_TANG: FishTraits = FishTraits {
 /// It grows to 25 cm in the wild (without the tail); most stay near 20 cm.
 const FOXFACE: FishTraits = FishTraits {
     name: "Foxface",
+    key: "foxface",
     stock_m: 0.100,
     max_m: 0.200,
     mass: [0.01318, 3.06],
@@ -391,6 +402,7 @@ const FOXFACE: FishTraits = FishTraits {
 
 const FLAME_ANGEL: FishTraits = FishTraits {
     name: "Flame angelfish",
+    key: "flame_angelfish",
     stock_m: 0.065,
     max_m: 0.150,
     follower: 1.0,
@@ -409,6 +421,7 @@ const FLAME_ANGEL: FishTraits = FishTraits {
 
 const ROYAL_GRAMMA: FishTraits = FishTraits {
     name: "Royal gramma",
+    key: "royal_gramma",
     stock_m: 0.050,
     max_m: 0.080,
     follower: 1.0,
@@ -427,6 +440,7 @@ const ROYAL_GRAMMA: FishTraits = FishTraits {
 
 const CHROMIS: FishTraits = FishTraits {
     name: "Blue-green chromis",
+    key: "chromis",
     stock_m: 0.045,
     max_m: 0.100,
     follower: 0.90,
@@ -445,6 +459,7 @@ const CHROMIS: FishTraits = FishTraits {
 
 const YELLOW_WRASSE: FishTraits = FishTraits {
     name: "Yellow wrasse",
+    key: "yellow_wrasse",
     stock_m: 0.070,
     max_m: 0.120,
     follower: 0.85,
@@ -463,6 +478,7 @@ const YELLOW_WRASSE: FishTraits = FishTraits {
 
 const BLENNY: FishTraits = FishTraits {
     name: "Lawnmower blenny",
+    key: "lawnmower_blenny",
     stock_m: 0.080,
     max_m: 0.140,
     follower: 1.0,
@@ -481,6 +497,7 @@ const BLENNY: FishTraits = FishTraits {
 
 const WATCHMAN_GOBY: FishTraits = FishTraits {
     name: "Yellow watchman goby",
+    key: "watchman_goby",
     stock_m: 0.060,
     max_m: 0.120,
     follower: 0.85,
@@ -499,6 +516,7 @@ const WATCHMAN_GOBY: FishTraits = FishTraits {
 
 const PINK_GOBY: FishTraits = FishTraits {
     name: "Pink-spotted watchman goby",
+    key: "pink_spotted_goby",
     stock_m: 0.080,
     max_m: 0.145,
     follower: 0.85,
@@ -518,6 +536,7 @@ const PINK_GOBY: FishTraits = FishTraits {
 /// Its mass is that of a stout fish without scales; no measurement was found. It takes live prey only.
 const MANDARIN: FishTraits = FishTraits {
     name: "Mandarin",
+    key: "mandarin",
     stock_m: 0.045,
     max_m: 0.060,
     follower: 0.80,

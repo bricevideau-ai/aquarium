@@ -5,6 +5,7 @@ use crate::fish::FishSpecies;
 pub use crate::pumps::{PumpConfig, PumpSchedule};
 use crate::settled::SettledSpecies;
 use crate::shrimp::ShrimpSpecies;
+use crate::snail_life::N_SNAILS;
 use crate::urchin::UrchinSpecies;
 use reef_kernels::PatchMaterial;
 use reef_procgen::{AquascapeConfig, JaubertBedConfig, TankDimensions};
@@ -350,42 +351,10 @@ impl StartConfig {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CleanupCrewConfig {
-    /// Banded *Trochus* grazing snails (crawl on live rock & natural back glass, grazing diatoms & green turf).
-    pub trochus_count: usize,
-    /// *Cerithium* sand snails (patrol coarse coral sand, grazing diatoms/detritus & driving bioturbation).
-    pub cerith_count: usize,
-    /// *Stomatella*, which graze rock and glass at night.
-    #[serde(default)]
-    pub stomatella_count: usize,
-    /// Dove snails (*Columbella*), small and fast breeding, on rock and glass.
-    #[serde(default)]
-    pub columbella_count: usize,
-    /// *Nassarius*, scavengers buried in the sand.
-    #[serde(default)]
-    pub nassarius_count: usize,
-    /// Small hermit crabs, which graze and scavenge on rock and sand.
-    #[serde(default)]
-    pub hermit_crab_count: usize,
-    /// *Collonista*, tiny snails that come with live rock and multiply in the tank.
-    #[serde(default)]
-    pub collonista_count: usize,
-    /// Emerald crabs (*Mithraculus sculptus*), out on the rock at night.
-    #[serde(default)]
-    pub emerald_crab_count: usize,
-    /// Brittle stars (*Ophiocoma echinata*), out at night.
-    #[serde(default)]
-    pub brittle_star_count: usize,
-    /// Banded serpent stars (*Ophiolepis superba*), out at night.
-    #[serde(default)]
-    pub serpent_star_count: usize,
-    /// *Astraea* (*Lithopoma tectum*) and *Turbo fluctuosus* snails on rock and glass.
-    #[serde(default)]
-    pub astraea_count: usize,
-    #[serde(default)]
-    pub turbo_count: usize,
-    /// Spiny star snails (*Lithopoma phoebium*).
-    #[serde(default)]
-    pub star_snail_count: usize,
+    /// Snails, crabs and brittle stars, in the order of [`SnailSpecies::ALL`]. In a file each has its own entry,
+    /// such as `trochus_count`.
+    #[serde(flatten, with = "snail_counts")]
+    pub snails: [usize; N_SNAILS],
     /// Collector urchins (*Tripneustes gratilla*), and the test diameter (m) they are put in with.
     #[serde(default)]
     pub urchin_count: usize,
@@ -414,25 +383,6 @@ pub struct CleanupCrewConfig {
 }
 
 impl CleanupCrewConfig {
-    /// Number of snails of a species the tank is stocked with.
-    pub fn snails(&self, species: SnailSpecies) -> usize {
-        match species {
-            SnailSpecies::Trochus => self.trochus_count,
-            SnailSpecies::Cerith => self.cerith_count,
-            SnailSpecies::Stomatella => self.stomatella_count,
-            SnailSpecies::Columbella => self.columbella_count,
-            SnailSpecies::Nassarius => self.nassarius_count,
-            SnailSpecies::HermitCrab => self.hermit_crab_count,
-            SnailSpecies::Collonista => self.collonista_count,
-            SnailSpecies::EmeraldCrab => self.emerald_crab_count,
-            SnailSpecies::BrittleStar => self.brittle_star_count,
-            SnailSpecies::SerpentStar => self.serpent_star_count,
-            SnailSpecies::Astraea => self.astraea_count,
-            SnailSpecies::Turbo => self.turbo_count,
-            SnailSpecies::StarSnail => self.star_snail_count,
-        }
-    }
-
     /// Size (m) that urchins of a species are put in with.
     pub fn young_urchin_m(&self, species: UrchinSpecies) -> f32 {
         /// A young long-spined urchin as sold (assumed).
@@ -449,23 +399,47 @@ impl CleanupCrewConfig {
             UrchinSpecies::Diadema => &mut self.diadema_count,
         }
     }
+}
 
-    pub fn snails_mut(&mut self, species: SnailSpecies) -> &mut usize {
-        match species {
-            SnailSpecies::Trochus => &mut self.trochus_count,
-            SnailSpecies::Cerith => &mut self.cerith_count,
-            SnailSpecies::Stomatella => &mut self.stomatella_count,
-            SnailSpecies::Columbella => &mut self.columbella_count,
-            SnailSpecies::Nassarius => &mut self.nassarius_count,
-            SnailSpecies::HermitCrab => &mut self.hermit_crab_count,
-            SnailSpecies::Collonista => &mut self.collonista_count,
-            SnailSpecies::EmeraldCrab => &mut self.emerald_crab_count,
-            SnailSpecies::BrittleStar => &mut self.brittle_star_count,
-            SnailSpecies::SerpentStar => &mut self.serpent_star_count,
-            SnailSpecies::Astraea => &mut self.astraea_count,
-            SnailSpecies::Turbo => &mut self.turbo_count,
-            SnailSpecies::StarSnail => &mut self.star_snail_count,
+/// Numbers of snails under the names of their species. One that a file does not name is not in the tank.
+mod snail_counts {
+    use super::{SnailSpecies, N_SNAILS};
+    use serde::de::{IgnoredAny, MapAccess, Visitor};
+    use serde::{Deserializer, Serializer};
+
+    fn name(species: SnailSpecies) -> String {
+        format!("{}_count", species.traits().key)
+    }
+
+    pub fn serialize<S: Serializer>(counts: &[usize; N_SNAILS], s: S) -> Result<S::Ok, S::Error> {
+        s.collect_map(SnailSpecies::ALL.map(name).iter().zip(counts))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[usize; N_SNAILS], D::Error> {
+        struct Counts;
+        impl<'de> Visitor<'de> for Counts {
+            type Value = [usize; N_SNAILS];
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a number for each species of snail")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let names = SnailSpecies::ALL.map(name);
+                let mut counts = [0; N_SNAILS];
+                // The other settings of the crew come by here too
+                while let Some(key) = map.next_key::<String>()? {
+                    match names.iter().position(|n| *n == key) {
+                        Some(k) => counts[k] = map.next_value()?,
+                        None => {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(counts)
+            }
         }
+        d.deserialize_map(Counts)
     }
 }
 
@@ -480,19 +454,10 @@ fn young_urchin_m() -> f32 {
 impl Default for CleanupCrewConfig {
     fn default() -> Self {
         Self {
-            trochus_count: 4,
-            cerith_count: 4,
-            stomatella_count: 0,
-            columbella_count: 0,
-            nassarius_count: 0,
-            hermit_crab_count: 0,
-            collonista_count: 0,
-            emerald_crab_count: 0,
-            brittle_star_count: 0,
-            serpent_star_count: 0,
-            astraea_count: 0,
-            turbo_count: 0,
-            star_snail_count: 0,
+            snails: crate::per_species::counts(&[
+                (SnailSpecies::Trochus as usize, 4),
+                (SnailSpecies::Cerith as usize, 4),
+            ]),
             urchin_count: 0,
             diadema_count: 0,
             urchin_diameter_m: young_urchin_m(),
@@ -602,8 +567,7 @@ impl TankConfig {
         self.feeding.daily_feed_grams = 0.0;
         self.feeding.nori_g_per_day = 0.0;
         self.cleanup_crew = CleanupCrewConfig {
-            trochus_count: 0,
-            cerith_count: 0,
+            snails: Default::default(),
             ..Default::default()
         };
         self.macroalga.sargassum = false;
@@ -656,5 +620,13 @@ mod tests {
             old[list].as_array_mut().expect(list).pop();
             serde_json::from_value::<CleanupCrewConfig>(old).expect(list);
         }
+        let mut old = new.clone();
+        assert_eq!(old["trochus_count"], 4, "files name the snails one by one");
+        old.as_object_mut().unwrap().remove("star_snail_count");
+        old["turbo_count"] = 3.into();
+        let old: CleanupCrewConfig = serde_json::from_value(old).unwrap();
+        assert_eq!(old.snails[SnailSpecies::StarSnail as usize], 0);
+        assert_eq!(old.snails[SnailSpecies::Turbo as usize], 3);
+        assert_eq!(old.cucumber_length_m, small_cucumber_m());
     }
 }

@@ -785,7 +785,7 @@ impl EcologyState {
         state.seed_film(baked);
         state.refresh_food_scent(baked, light, glass_policy);
         for species in SnailSpecies::ALL {
-            state.set_snail_count(species, crew.snails(species), baked, seed);
+            state.set_snail_count(species, crew.snails[species as usize], baked, seed);
         }
         state
     }
@@ -1124,24 +1124,20 @@ impl EcologyState {
 
         // 2. 48 geodesic max-decay CSR passes (~32-38 cm range so Trochus smell algae on back glass
         //    from the live rock, cross the sand bed, and climb right up the glass!)
-        let climbers = [
-            SnailSpecies::Trochus,
-            SnailSpecies::Columbella,
-            SnailSpecies::Astraea,
-            SnailSpecies::StarSnail,
-            SnailSpecies::Turbo,
-        ];
-        if climbers.iter().any(|&s| self.snail_count(s) > 0) {
+        let any_climbers = |nocturnal: bool| {
+            SnailSpecies::ALL
+                .iter()
+                .any(|&s| s.climbs_glass() && s.nocturnal() == nocturnal && self.snail_count(s) > 0)
+        };
+        let [by_day, by_night] = [false, true].map(any_climbers);
+        if by_day {
             let open = |i: usize| {
                 let mat = PatchMaterial::from_u8(patches.material[i]);
                 self.trochus_walkable[i] && Self::is_trochus_material_allowed(mat, policy)
             };
             spread_scent(&mut self.trochus_scent, open, baked, smell::DECAY);
         }
-        if SnailSpecies::ALL
-            .iter()
-            .any(|&s| s.nocturnal() && s.climbs_glass() && self.snail_count(s) > 0)
-        {
+        if by_night {
             let open = |i: usize| {
                 let mat = PatchMaterial::from_u8(patches.material[i]);
                 self.trochus_walkable[i] && Self::is_trochus_material_allowed(mat, policy)
