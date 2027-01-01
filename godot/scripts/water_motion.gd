@@ -50,6 +50,9 @@ var paused := false
 ## Gravity restoring (1/s^2): g * k for ~10 cm waves, beyond the single-speed regime.
 @export var gravity_restoring: float = 600.0
 
+## Strength of the caustics, 1 as the whole panel of the lamp gives them. Above it they are those of a
+## panel so many times smaller each way, below it the same pattern fainter.
+var caustics := 1.0
 var is_ready: bool = false
 var _lamp_middle := Vector3(0.3, 0.55, 0.2)
 var _lamp_size := Vector2(0.34, 0.14)
@@ -509,12 +512,13 @@ func _wave_dispatch(wave_steps: int) -> void:
 
 
 func _caustic_dispatch() -> void:
+	var lamp := 0.5 * _lamp_size / maxf(caustics, 1.0)
 	# The deepest slice is at the bottom of the tank
 	var surf_y: float = _setup["water_surface_y"]
 	var push := ComputeKit.push([_wave_grid.x, _wave_grid.y, caustic_slices, 0], [
 		_setup["tank_x"], _setup["tank_z"], surf_y, SEAWATER_INDEX,
-		_lamp_middle.x, _lamp_middle.z, 0.5 * _lamp_size.x, 0.5 * _lamp_size.y,
-		maxf(_lamp_middle.y - surf_y, LOWEST_LAMP), 0.0, 0.0, 0.0,
+		_lamp_middle.x, _lamp_middle.z, lamp.x, lamp.y,
+		maxf(_lamp_middle.y - surf_y, LOWEST_LAMP), minf(caustics, 1.0), 0.0, 0.0,
 	])
 	var cl := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(cl, _caustic_pipeline)

@@ -79,8 +79,11 @@ var hold_midday_toggle := UiKit.check("Hold midday", false,
 	"Midday light whatever the tank's clock says: no flashing when time runs fast.\nThe simulation keeps its own day.")
 var night_toggle := UiKit.check("Hold night", false,
 	"Show the tank as at night whatever its clock says. The simulation keeps its own day.")
+## How strong and sharp the rippling light is, in percent of what the lamp's panel gives
+var caustics_slider := UiKit.slider(0.0, 500.0, 10.0, 100.0)
 var _feed_value := UiKit.label("", UiKit.DIM)
 var _flow_value := UiKit.label("", UiKit.DIM)
+var _caustics_value := UiKit.label("", UiKit.DIM)
 
 # Measure
 var overlay_opt := OptionButton.new()
@@ -330,8 +333,12 @@ func _add_care() -> void:
 	page.add_child(clean_glass_toggle)
 	page.add_child(UiKit.heading("Light"))
 	page.add_child(UiKit.row([hold_midday_toggle, night_toggle]))
+	_caustics_value.custom_minimum_size.x = 82.0
+	page.add_child(UiKit.row(["Caustics", caustics_slider, _caustics_value],
+		"Light that the ripples focus on sand, rock and animals. 100 % is what the whole panel of the lamp gives;\nmore is as from a smaller lamp, with sharper and stronger lines. Only the picture changes."))
 	feed_slider.value_changed.connect(func(_v): show_values())
 	flow_slider.value_changed.connect(func(_v): show_values())
+	caustics_slider.value_changed.connect(func(_v): show_values())
 	show_values()
 
 func _add_refugium(page: Control) -> void:
@@ -396,6 +403,7 @@ func show_tab(name: String) -> void:
 func show_values() -> void:
 	_feed_value.text = "%.2f g" % feed_slider.value
 	_flow_value.text = "%d L/h" % int(flow_slider.value)
+	_caustics_value.text = "%d %%" % int(caustics_slider.value)
 
 ## What is going on, or what the mouse does; nothing if empty.
 func say(text: String) -> void:

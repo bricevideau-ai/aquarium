@@ -27,7 +27,7 @@ layout(push_constant, std430) uniform Params {
 	ivec4 grid; // nx, nz, slices, unused
 	vec4 geo; // tank x (m), tank z (m), max depth D (m), index of the water
 	vec4 lamp; // middle of the lamp x, z (m), half its size x, z (m)
-	vec4 above; // height of the lamp above the water (m), unused
+	vec4 above; // height of the lamp above the water (m), share of the pattern to show, unused
 } pc;
 
 // An edge of the patch is looked at this often (m), this many times at most.
@@ -74,5 +74,5 @@ void main() {
 	}
 	float laplacian = across_x / float(nz) / (2.0 * half_size.x)
 		+ across_z / float(nx) / (2.0 * half_size.y);
-	imageStore(caustic_img, p, vec4(max(1.0 - k * laplacian, 0.0), 0.0, 0.0, 1.0));
+	imageStore(caustic_img, p, vec4(max(1.0 - pc.above.y * k * laplacian, 0.0), 0.0, 0.0, 1.0));
 }
