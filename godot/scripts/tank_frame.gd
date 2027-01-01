@@ -28,6 +28,7 @@ func _init(root: Node3D) -> void:
 static func set_globals() -> void:
 	RenderingServer.global_shader_parameter_set("water_tank_xz", Vector2(size.x, size.z))
 	RenderingServer.global_shader_parameter_set("water_surface_y", water_y)
+	RenderingServer.global_shader_parameter_set("glass_stands", 1.0)
 
 ## Whether the tank on screen is as big as the usual one.
 static func usual() -> bool:
