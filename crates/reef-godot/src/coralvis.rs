@@ -12,6 +12,7 @@ use reef_procgen::proc_mesh::{ProcMesh, GOLDEN_SHARE};
 use reef_procgen::stony::{
     self, colony_mesh, leader_mesh, polyp_mesh, ColonyShape, Look, Polyp, Stem,
 };
+use reef_procgen::visual_rock::{visual_rock_sdf, VisualRockOptions};
 use std::collections::{BTreeMap, HashMap};
 
 use crate::growth::{say, say_mesh, Say};
@@ -332,6 +333,123 @@ fn walls(h: &coral_tubes::Head, reach: f32, all: &[Pressed], key: &mut i64) -> W
     first_walls(near)
 }
 
+/// Flesh of one polyp on its tube, and the rock around it.
+struct Flesh<'a> {
+    /// Its two mouths (the same place for a round one), and the way they face.
+    ends: [Vector3; 2],
+    up: Vector3,
+    /// Radius of the tube, and how far the flesh reaches (m).
+    r: f32,
+    reach: f32,
+    /// Distance to the rock (m).
+    rock: &'a dyn Fn(Vector3) -> f32,
+}
+
+impl Flesh<'_> {
+    /// Where the flesh would meet the rock, the nearest first: how far out, the place, and the way there.
+    fn meets(&self) -> Vec<(f32, Vector3, Vector3)> {
+        /// Looks around a polyp so many ways, at these heights and as far out at each (radii; share of the reach).
+        const WAYS: usize = 16;
+        const LOOKS: [[f32; 2]; 4] = [[0.6, 0.85], [0.25, 1.0], [-0.1, 1.0], [-0.4, 0.9]];
+        /// The least step on the way out (m).
+        const STEP_M: f32 = 0.0005;
+        let [a, b] = self.ends;
+        let middle = 0.5 * (a + b);
+        if (self.rock)(middle) > self.reach + self.r + 0.5 * (b - a).length() {
+            return vec![];
+        }
+        let any = if self.up.x.abs() < 0.8 {
+            Vector3::RIGHT
+        } else {
+            Vector3::BACK
+        };
+        let side = self.up.cross(any).normalized();
+        let across = self.up.cross(side);
+        let mut hits = vec![];
+        for from in [a, middle, b] {
+            for way in 0..WAYS {
+                let turn = way as f32 / WAYS as f32 * std::f32::consts::TAU;
+                let out = side * turn.cos() + across * turn.sin();
+                for [high, share] in LOOKS {
+                    let start = from + self.up * (high * self.r);
+                    let mut far = 0.5 * self.r;
+                    while far < share * self.reach {
+                        let p = start + out * far;
+                        let d = (self.rock)(p);
+                        if d <= 0.0 {
+                            hits.push((far, p, out));
+                            break;
+                        }
+                        far += d.max(STEP_M);
+                    }
+                }
+            }
+        }
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        hits
+    }
+
+    /// The way into the rock at `p`, which was met on the way `out`.
+    fn inwards(&self, p: Vector3, out: Vector3) -> Vector3 {
+        /// Step for the slope of the distance (m).
+        const SLOPE_M: f32 = 0.001;
+        /// Turned further than this from the way out, a face is taken to stand across it.
+        const FACING: f32 = 0.3;
+        let slope = |e: Vector3| (self.rock)(p - e * SLOPE_M) - (self.rock)(p + e * SLOPE_M);
+        let into = Vector3::new(
+            slope(Vector3::RIGHT),
+            slope(Vector3::UP),
+            slope(Vector3::BACK),
+        );
+        match into.try_normalized() {
+            Some(n) if n.dot(out) >= FACING => n,
+            _ => out,
+        }
+    }
+
+    /// It gives way to rock that it would grow into, across the way it faces: moves it and says by how much.
+    fn lean_away(&mut self) -> Vector3 {
+        /// At most so far (radii of the tube), which its flesh still covers; and so many small moves.
+        const MOST: f32 = 0.45;
+        const MOVES: usize = 6;
+        const SHARE: f32 = 0.5;
+        let mut moved = Vector3::ZERO;
+        for _ in 0..MOVES {
+            let Some(&(far, p, out)) = self.meets().first() else {
+                break;
+            };
+            let n = self.inwards(p, out);
+            let flat = (n - self.up * n.dot(self.up))
+                .try_normalized()
+                .unwrap_or(out);
+            let next = moved - flat * (SHARE * (self.reach - far));
+            let next = next * (MOST * self.r / next.length().max(1e-9)).min(1.0);
+            self.ends = self.ends.map(|e| e + next - moved);
+            moved = next;
+        }
+        moved
+    }
+
+    /// Press it flat against the rock that it still meets: planes at the faces of the rock, in the places among
+    /// `walls` that are still free. It keeps the width of its tube.
+    fn press(&self, walls: &mut Walls) {
+        let past = |w: &Vector4, p: Vector3| Vector3::new(w.x, w.y, w.z).dot(p) > w.w;
+        let mut hits = self.meets();
+        for wall in walls.iter_mut() {
+            if Vector3::new(wall.x, wall.y, wall.z) == Vector3::ZERO {
+                let Some(&(_, p, out)) = hits.first() else {
+                    return;
+                };
+                let n = self.inwards(p, out);
+                let tube = n.dot(self.ends[0]).max(n.dot(self.ends[1])) + self.r;
+                *wall = Vector4::new(n.x, n.y, n.z, n.dot(p).max(tube));
+                hits.remove(0);
+            }
+            hits.retain(|h| !past(wall, h.1));
+        }
+    }
+}
+
 /// A polyp of a coral on tubes: `at` (millimetres to metres, mouth towards +Y, drawn out along X) and
 /// `seat` (random, half the way between two mouths and radius in mm, light left), `foot` (the tube at
 /// the end of the skirt: how far off the axis along X and Z, radius, and half the way between the two of
@@ -429,11 +547,29 @@ pub(crate) fn colonies(
         })
         .collect();
     let field = &world.baked.field;
+    let look = VisualRockOptions::default();
+    let rock = |p: Vector3| visual_rock_sdf(field, p.to_array(), &look);
     for c in &world.corals.colonies {
         let mut key = shape_key(c);
-        let heads = on_tubes(c).then(|| heads_of(c, &pressed, &mut key));
+        let mut heads = on_tubes(c).then(|| heads_of(c, &pressed, &mut key));
         if known.get(&c.seed) == Some(&key) {
             continue;
+        }
+        for h in heads.iter_mut().flatten() {
+            let (r, half) = (h.seat.z * M_PER_MM, h.at.basis.col_a() * h.seat.y);
+            let mut flesh = Flesh {
+                ends: [h.at.origin - half, h.at.origin + half],
+                up: h.at.basis.col_b().normalized(),
+                r,
+                reach: flesh_reach(c) * r,
+                rock: &rock,
+            };
+            let moved = flesh.lean_away();
+            h.at.origin += moved;
+            // Its skirt still ends on the tube
+            h.foot.x -= moved.dot(h.at.basis.col_a().normalized()) * 1e3;
+            h.foot.y -= moved.dot(h.at.basis.col_c().normalized()) * 1e3;
+            flesh.press(&mut h.walls);
         }
         let mut says = drawn(c, &|p| field.eval_rock_sdf(p));
         if let Some(heads) = heads {
@@ -526,4 +662,44 @@ pub fn sample(species: i64, size_m: f32, seed: i64) -> VarDictionary {
     let c = coral::sample(*species, size_m, seed as u64);
     let foot = c.anchor[1];
     crate::growth::told(drawn(&c, &|p| p[1] - foot))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flesh(rock: &dyn Fn(Vector3) -> f32) -> Flesh<'_> {
+        Flesh {
+            ends: [Vector3::ZERO; 2],
+            up: Vector3::UP,
+            r: 0.01,
+            reach: 0.0155,
+            rock,
+        }
+    }
+
+    #[test]
+    fn flesh_presses_flat_against_rock() {
+        // A rock face 1.2 radii to the right of a polyp, and the ground well below it
+        let rock = |p: Vector3| (0.012 - p.x).min(p.y + 0.05);
+        let mut walls = first_walls(vec![]);
+        flesh(&rock).press(&mut walls);
+        let cuts = |x: f32| walls.iter().any(|w| w.x * x > w.w);
+        assert!(cuts(0.013) && !cuts(0.011) && !cuts(-0.015));
+        // Rock inside its tube leaves it the tube
+        let mut walls = first_walls(vec![]);
+        flesh(&|p| 0.007 - p.x).press(&mut walls);
+        assert!(walls.iter().all(|w| w.w >= 0.01));
+    }
+
+    #[test]
+    fn flesh_leans_away_from_rock() {
+        // Off a face that is near, no further than it must, and not at all between two
+        let rock = |p: Vector3| 0.013 - p.x;
+        let moved = flesh(&rock).lean_away();
+        assert!((-0.0030..-0.0020).contains(&moved.x), "{moved}");
+        let moved = flesh(&|p| 0.008 - p.x).lean_away();
+        assert!((moved.length() - 0.0045).abs() < 1e-5, "{moved}");
+        assert_eq!(flesh(&|p| 0.02 - p.x).lean_away(), Vector3::ZERO);
+    }
 }
