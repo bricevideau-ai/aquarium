@@ -1021,7 +1021,8 @@ pub fn stomatella() -> ShellSpecies {
             // Its atlas runs from the apex to the lip, not along whorls
             fineness: [1.0, 0.06],
             dashes: 0.0,
-            // Green with dark flecks, wine red, and purple-black with white ones. The skin of the same animal goes with
+            // Green with dark flecks, wine red, purple-black with white ones, plain olive, and gold and cream with rays of
+            // blue-green. The skin of the same animal goes with
             // them: see `colour_spread` in `snail_body.gdshader`
             morphs: vec![
                 [
@@ -1041,6 +1042,19 @@ pub fn stomatella() -> ShellSpecies {
                     [0.19, 0.14, 0.17],
                     [0.85, 0.83, 0.80],
                     [0.70, 0.66, 0.68],
+                ],
+                // After a photo from the project owner
+                [
+                    [0.36, 0.33, 0.07],
+                    [0.28, 0.26, 0.05],
+                    [0.40, 0.38, 0.12],
+                    [0.30, 0.24, 0.05],
+                ],
+                [
+                    [0.88, 0.76, 0.48],
+                    [0.80, 0.58, 0.24],
+                    [0.34, 0.46, 0.40],
+                    [0.56, 0.48, 0.30],
                 ],
             ],
         },

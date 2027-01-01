@@ -10,7 +10,7 @@ use reef_core::{ReefWorld, SnailSpecies};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::PatchMaterial;
 
-use reef_procgen::proc_mesh::{cross, normalize};
+use reef_procgen::proc_mesh::{cross, normalize, smoothstep};
 
 use crate::paint::{own_number, unit_8};
 use crate::{procvis, ReefController};
@@ -50,16 +50,16 @@ impl ReefController {
         procvis::snail_array_mesh(species)
     }
 
-    /// Reaction-diffusion pigment atlas for a species (`SHELL_VARIANTS` individuals stacked).
+    /// Reaction-diffusion pigment atlas for a species (`shell_variant_count` individuals stacked).
     #[func]
     fn build_shell_texture(species: i32) -> Gd<godot::classes::ImageTexture> {
         procvis::shell_texture(species)
     }
 
-    /// Number of individuals in each shell pigment atlas.
+    /// Number of individuals in the shell pigment atlas of a species.
     #[func]
-    fn shell_variant_count() -> i32 {
-        procvis::SHELL_VARIANTS as i32
+    fn shell_variant_count(species: i32) -> i32 {
+        procvis::shell_variants(species) as i32
     }
 
     /// Fast per-frame transform refresh without rebuilding geometry.
@@ -253,6 +253,33 @@ fn rough_m(species: SnailSpecies) -> f32 {
     }
 }
 
+/// How much coralline crust the shells of a species get at most: a *Nassarius* scours its own in the sand, and a cerith
+/// digs in by day too. By eye.
+fn crusts(species: SnailSpecies) -> f32 {
+    match species {
+        SnailSpecies::Nassarius => 0.0,
+        SnailSpecies::Cerith | SnailSpecies::Columbella => 0.6,
+        SnailSpecies::Collonista => 0.7,
+        _ => 1.0,
+    }
+}
+
+/// How readily coralline settles on shells here (0..1): spores come from that on the rock. Some of it came with the
+/// snails.
+fn coralline_around(w: &ReefWorld) -> f32 {
+    /// So many places are looked at; rock that is covered so far sheds spores enough, and the share that came along
+    /// (assumed).
+    const LOOKS: usize = 400;
+    const ENOUGH: f32 = 0.25;
+    const CAME_ALONG: f32 = 0.35;
+    let p = &w.baked.patches;
+    let rock = (0..p.material.len()).step_by((p.material.len() / LOOKS).max(1));
+    let rock = rock.filter(|i| PatchMaterial::from_u8(p.material[*i]) == PatchMaterial::LiveRock);
+    let (n, sum) = rock.fold((0, 0.0), |(n, sum), i| (n + 1, sum + w.cca.total_cover[i]));
+    let cover = sum / n.max(1) as f32;
+    CAME_ALONG + (1.0 - CAME_ALONG) * (cover / ENOUGH).min(1.0)
+}
+
 impl ReefController {
     pub(crate) fn populate_snail_multimesh(
         &mut self,
@@ -272,6 +299,15 @@ impl ReefController {
             .filter(|s| s.alive && s.species == species)
             .collect();
         mm.set_instance_count(matching.len() as i32);
+        /// A shell of this size (against the usual one) is too young to bear any crust, and from this one on it has had time.
+        const YOUNG: [f32; 2] = [0.35, 0.85];
+        let crusts = crusts(species) * coralline_around(world);
+        let variants = procvis::shell_variants(
+            SnailSpecies::SHELLED
+                .iter()
+                .position(|s| *s == species)
+                .unwrap_or(0) as i32,
+        );
         let seats = self.snail_drapes.place(world, species, &matching);
         for (i, (s, [foot, right, up, fwd_orth])) in matching.iter().zip(seats).enumerate() {
             let sc = s.shell_scale;
@@ -287,14 +323,17 @@ impl ReefController {
                 foot[2] + up[2] * lift,
             );
             mm.set_instance_transform(i as i32, Transform3D::new(basis, origin));
-            // Per-individual look: pigment variant, colour jitter, algal fouling of the shell
+            // Per-individual look: pigment variant, colour jitter, algal fouling and coralline crust of the shell
             let h = hash_u32(s.id.wrapping_mul(SCRAMBLE[0]) ^ SCRAMBLE[1]);
-            let variant = (h % procvis::SHELL_VARIANTS as u32) as f32;
+            let variant = (h % variants as u32) as f32;
             let jitter = unit_8(h >> 8);
             let fouling = unit_8(h >> 16);
+            // Few are clean, and few are covered all over
+            let crust =
+                crusts * (0.25 + 0.75 * unit_8(h >> 24)) * smoothstep(YOUNG[0], YOUNG[1], sc);
             mm.set_instance_custom_data(
                 i as i32,
-                Color::from_rgba(variant, jitter, fouling, s.health),
+                Color::from_rgba(variant, jitter, fouling, crust),
             );
         }
     }

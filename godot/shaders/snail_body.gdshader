@@ -20,6 +20,15 @@ uniform float rings_on_head : hint_range(0.0, 1.0) = 0.0;
 // Fine wavy dark lines over a pale skin, across the head and along the sides of the foot, and thin rings on the tentacles
 uniform float fine_lines : hint_range(0.0, 1.0) = 0.0;
 
+// A foot too large for its shell: drawn in under it at rest, stretched far behind it on the way
+uniform float draws_in : hint_range(0.0, 1.0) = 0.0;
+// How far it is stretched where no drape tells
+uniform float stretched_still : hint_range(0.0, 1.0) = 0.5;
+// Plain tentacles, reddish at the root and bluish at the tip
+uniform float feelers : hint_range(0.0, 1.0) = 0.0;
+// Grainy skin like sand, with a pale bluish margin round the foot
+uniform float papillae : hint_range(0.0, 1.0) = 0.0;
+
 // Half the length of the foot (m), and how lively the animal moves
 uniform float half_length = 0.012;
 uniform float liveliness = 1.0;
@@ -53,8 +62,8 @@ varying vec3 v_world_pos;
 varying float v_jitter;
 varying float v_variant;
 
-// Skins that go with the shells of `stomatella` in reef-procgen/src/shell.rs: brown, green, wine red, near-black
-const vec3 MORPHS[4] = {vec3(1.0), vec3(0.75, 1.15, 0.7), vec3(1.7, 0.75, 0.75), vec3(0.35, 0.32, 0.38)};
+// Skins that go with the shells of `stomatella` in reef-procgen/src/shell.rs: brown, green, wine red, near-black, olive, gold
+const vec3 MORPHS[6] = {vec3(1.0), vec3(0.75, 1.15, 0.7), vec3(1.7, 0.75, 0.75), vec3(0.35, 0.32, 0.38), vec3(1.25, 1.15, 0.65), vec3(2.3, 1.9, 1.5)};
 // Steps the foot has made, and how eagerly the mouth rasps
 varying flat float v_steps;
 varying flat float v_rasping;
@@ -83,9 +92,11 @@ void vertex() {
 	ahead = max((on_head ? head_ahead : min(z, head_ahead)) - 0.4, 0.0) / 0.6;
 	float walked = TIME * 0.003;
 	float busy = 1.0;
+	float stretched = stretched_still;
 	if (draped) {
 		walked = texelFetch(drape, ivec2(1, INSTANCE_ID), 0).a;
 		busy = texelFetch(drape, ivec2(2, INSTANCE_ID), 0).a;
+		stretched = texelFetch(drape, ivec2(3, INSTANCE_ID), 0).a;
 	}
 	v_steps = walked / (WALK_WRAP_M / round(WALK_WRAP_M / (STEP * 2.0 * half_length)));
 	// Now and then it stops to chew
@@ -120,6 +131,25 @@ void vertex() {
 	}
 	move.x += 0.08 * sin(t * 0.9 - 1.6) * behind * behind;
 	VERTEX += move * half_length * liveliness;
+	if (draws_in > 0.0) {
+		// Out and in a little as it goes, each at its own pace
+		stretched = clamp(stretched + 0.18 * sin(t * 0.23) * stretched, 0.0, 1.0);
+		float head_out = mix(0.66, 1.06, stretched);
+		float tail_out = mix(0.56, 1.30, stretched);
+		float root = on_head ? head_ahead : min(z, head_ahead);
+		VERTEX.z += half_length * draws_in * (z > 0.0 ? root * (head_out - 1.0) : z * (tail_out - 1.0));
+		if (UV2.x > 0.55 && UV2.x < 0.75) {
+			// The eyes sit on the neck, which is slender
+			VERTEX.x -= sign(VERTEX.x) * 0.07 * half_length * draws_in;
+			VERTEX.y -= 0.03 * half_length * draws_in;
+		}
+		// What is drawn in makes the foot no wider than the shell
+		if (!feeler) {
+			VERTEX.x *= mix(1.0, mix(0.84, 1.0, stretched), draws_in);
+		} else {
+			VERTEX.x -= sign(VERTEX.x) * (1.0 - stretched) * 0.05 * half_length * draws_in;
+		}
+	}
 	if (draped) {
 		// A buried snail draws in and stretches its siphon up through the sand
 		float deep = texelFetch(drape, ivec2(0, INSTANCE_ID), 0).a;
@@ -191,7 +221,7 @@ void fragment() {
 	if (region < 0.1 || (region > 0.3 && region < 0.55)) {
 		// Skin: mottled, with pale speckles and a fine wrinkled texture
 		float mott = noise3(lp * 0.9 + v_jitter * 11.0);
-		vec3 tint = MORPHS[int(v_variant + 0.5) % 4];
+		vec3 tint = MORPHS[int(v_variant + 0.5) % 6];
 		col *= mix(vec3(1.0), tint, colour_spread);
 		// Blotches run together into a marbled skin
 		float marble = smoothstep(0.35, 0.65, noise3(lp * 0.55 + 3.0 + v_jitter * 23.0) * 0.6 + noise3(lp * 1.7) * 0.4);
@@ -218,9 +248,18 @@ void fragment() {
 			// Banded tentacles
 			float band = mix(0.45, 1.5, smoothstep(0.25, 0.6, abs(fract(UV2.y * 15.0) - 0.5) * 2.0));
 			float thin = mix(0.06, 1.35, smoothstep(0.25, 0.45, abs(fract(UV2.y * 22.0) - 0.5) * 2.0));
-			col *= mix(band, thin, fine_lines);
+			vec3 plain = mix(vec3(0.30, 0.055, 0.05), vec3(0.13, 0.13, 0.26), smoothstep(0.15, 0.85, UV2.y));
+			col = mix(col * mix(band, thin, fine_lines), plain * mix(0.8, 1.15, noise3(lp * 6.0)), feelers * step(0.55, v_local.z / half_length));
 		}
 		bump_h = noise3(lp * 5.0) * 0.6 + noise3(lp * 13.0) * 0.3;
+		if (papillae > 0.0 && region < 0.1) {
+			float knobs = smoothstep(0.45, 0.80, noise3(lp * 4.5 + 1.0));
+			float flecks = noise3(lp * 1.1 + 9.0);
+			col *= mix(1.0, mix(0.55, 2.1, knobs * (0.35 + flecks)), papillae);
+			bump_h += 1.5 * knobs * papillae;
+			float margin = 1.0 - smoothstep(0.010, 0.045, v_local.y / half_length);
+			col = mix(col, vec3(0.36, 0.40, 0.50), 0.7 * margin * papillae);
+		}
 	} else if (region < 0.3) {
 		// Sole: smooth, pale, slightly translucent
 		sss = 0.6;
