@@ -4,6 +4,7 @@ pub mod aquascape;
 #[allow(clippy::needless_range_loop)]
 pub mod arrange;
 pub mod brain;
+pub mod calice;
 pub mod config;
 pub mod cucumber;
 pub mod diadema;

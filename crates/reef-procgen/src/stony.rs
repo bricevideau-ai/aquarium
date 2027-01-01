@@ -48,7 +48,7 @@ pub struct Look {
     cell: f32,
     /// How softly branches melt into each other, and how lumpy the skin is (m).
     melt: f32,
-    lumps: f32,
+    pub lumps: f32,
     /// Polyps are at least this far apart (m), in rows along the branches or anyhow.
     pub polyp_gap: f32,
     rows: bool,
@@ -297,9 +297,10 @@ mod cup {
     pub const REACH: f32 = 1.9;
     /// How far below the rim the tube ends where flesh covers it.
     pub const COVERED: f32 = 0.36;
-    /// Radius of the bowl, and how many times it is wider than deep.
-    pub const BOWL: f32 = 0.70;
-    pub const SHALLOW: f32 = 1.2;
+    /// Radius of the hollow that holds the calice of a dead polyp ([`crate::calice`]), and how many times it is wider
+    /// than deep.
+    pub const BOWL: f32 = 0.84;
+    pub const SHALLOW: f32 = 0.65;
 }
 
 /// The skin (by eye).
@@ -373,7 +374,7 @@ pub struct ColonyShape {
     pub sheet: Vec<[([f32; 3], f32); 3]>,
     /// Ends of tubes that are hollowed out into a cup: middle of the rim, way out and radius.
     pub cups: Vec<([f32; 3], [f32; 3], f32)>,
-    /// Whether flesh covers these ends: they stop below it, without a bowl.
+    /// Whether flesh covers these ends: they stop below it, without a hollow.
     pub covered: bool,
     pub anchor: [f32; 3],
     /// Radius and thickness of the crust (m).

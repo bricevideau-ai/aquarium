@@ -17,7 +17,7 @@ pub const FLESH: f32 = 5.0;
 const WALL_M: f32 = 0.0026;
 const FLOOR_M: f32 = 0.0008;
 /// So far from its mouth, relative to `gap`, a polyp ends where it meets no other.
-const FREE: f32 = 1.25;
+pub(crate) const FREE: f32 = 1.25;
 /// Polyps further apart than this, relative to that way, cannot meet (twice, and some more for the curve).
 const NEAR: f32 = 2.2;
 /// Height of the lip around the mouth, its distance from the middle and width; depth and width of the mouth (m;
@@ -107,13 +107,13 @@ pub fn brain_mesh(
 }
 
 /// Two ways across `way` and each other.
-fn across(way: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+pub(crate) fn across(way: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     let side = normalize(cross(way, not_along(way)));
     (side, cross(way, side))
 }
 
 /// Ways of the polyps that can have a wall with polyp `i` within `most` of its mouth.
-fn neighbours(ways: &[[f32; 3]], i: usize, most: f32) -> Vec<[f32; 3]> {
+pub(crate) fn neighbours(ways: &[[f32; 3]], i: usize, most: f32) -> Vec<[f32; 3]> {
     let far = (NEAR * most).cos();
     let others = ways.iter().enumerate().filter(|&(j, _)| j != i);
     others
@@ -123,7 +123,7 @@ fn neighbours(ways: &[[f32; 3]], i: usize, most: f32) -> Vec<[f32; 3]> {
 }
 
 /// How far it is from the mouth at `way` along `e` to the first wall, relative to the radius, at most `most`.
-fn wall_at(way: [f32; 3], e: [f32; 3], near: &[[f32; 3]], most: f32) -> f32 {
+pub(crate) fn wall_at(way: [f32; 3], e: [f32; 3], near: &[[f32; 3]], most: f32) -> f32 {
     near.iter().fold(most, |t, w| {
         let along = dot(e, *w);
         if along > 1e-4 {
@@ -136,7 +136,7 @@ fn wall_at(way: [f32; 3], e: [f32; 3], near: &[[f32; 3]], most: f32) -> f32 {
 
 /// Polyp `i` moved to the middle of the room it has, which evens out the gaps between them. Those at the
 /// edge of the colony stay.
-fn settled(ways: &[[f32; 3]], i: usize, r: f32, gap: f32) -> [f32; 3] {
+pub(crate) fn settled(ways: &[[f32; 3]], i: usize, r: f32, gap: f32) -> [f32; 3] {
     /// Directions in which the room is measured.
     const ROUND: usize = 24;
     let way = ways[i];
@@ -158,7 +158,7 @@ fn settled(ways: &[[f32; 3]], i: usize, r: f32, gap: f32) -> [f32; 3] {
 }
 
 /// Normals from the triangles around each vertex, and the triangles turned to face out.
-fn smooth_normals(m: &mut ProcMesh, centre: [f32; 3]) {
+pub(crate) fn smooth_normals(m: &mut ProcMesh, centre: [f32; 3]) {
     for t in m.indices.chunks_exact_mut(3) {
         let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.positions[i as usize]);
         let mut n = cross(sub(b, a), sub(c, a));

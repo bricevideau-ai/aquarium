@@ -97,6 +97,25 @@ A brain coral whose polyps share their walls. It was added for the purple one wi
 | Calices (picture) | about 10 mm wide | under 6 mm in *F. pentagona* ([Wikipedia][favw]) | by eye from the photo, so probably another species |
 | Colours (picture) | purple with green mouths after the photo; red with green; brown with green; green | green discs, with brown, red or purple between them (Wikipedia) | by eye |
 
+## Skeletons of dead ones (drawing only)
+
+Code: `reef-procgen/src/calice.rs`. Where a coral has died, its cups show with their septa, the thin walls that stand in them like spokes. To see them: `godot --path godot res://scenes/large_polyp_gallery.tscn -- --species 14 --dead`.
+
+| | In the picture | Published | Basis |
+| --- | --- | --- | --- |
+| *Goniopora* | 24 septa, cups 0.9 mm deep, a rough columella over 40% of the width | 24 septa in *G. petiolata* ([Shields][gpet]); under 1 mm deep, a broad spongy columella up to half the width in *G. columna* ([Plazi][gcol]) | same genus |
+| *Favites* | 48 septa, every other one short, 3.5 mm deep, 0.6 mm over the wall, a columella over 22% of the width | 48 or more, 3 to 6 mm deep, columella under a quarter of the width in the genus ([Plazi][fagen]); up to 1 mm over the wall, half of them short in *F. pentagona* ([Shields][fpar]) | same genus |
+| *Euphyllia* | 48 smooth septa that plunge near the middle, no columella | many even septa that plunge steeply near the middle, no columella ([Naturalis][euph]) | same genus; number and depth by eye |
+| *Caulastrea*, *Lobophyllia* | 40 septa, toothed in *Lobophyllia* | not found | **by eye** |
+
+Large colonies get half the septa, to save triangles. Read as summaries of a web search in January 2027, not in full.
+
+[gpet]: https://www.dlsu.edu.ph/research-1/centers/shore/coenomap/gonioporaPetiolata.html
+[gcol]: https://publication.plazi.org/GgServer/html/725DAE4BFF8AFFF72390FCE7FB3DFC86
+[fagen]: https://publication.plazi.org/GgServer/html/6A35B423185FFFD885BA8F29FB56FB38
+[fpar]: https://www.dlsu.edu.ph/research-1/centers/shore/coenomap/favitesParvicella.html
+[euph]: https://indo-malayan-reef-corals.linnaeus.naturalis.nl/linnaeus_ng/app/views/species/taxon.php?id=27638
+
 ## What they do to a tank
 
 The default tank after 180 days, without algae, urchins or dosing, with two *Caulastrea* and one each of the torch, hammer and frogspawn (4 to 5 cm wide, 140 cm² of flesh together) and without them:
