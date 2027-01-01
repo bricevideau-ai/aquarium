@@ -41,6 +41,7 @@ void vertex() {
 	int b = int(COLOR.g * 255.0 + 0.5);
 	v_local = VERTEX;
 	place(VERTEX, a, b, COLOR.b, VERTEX, NORMAL);
+	VERTEX = inside_glass(VERTEX);
 	v_world_pos = VERTEX;
 	if (section_removed(bones[1].xyz)) {
 		VERTEX = bones[1].xyz;

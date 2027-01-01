@@ -47,10 +47,16 @@ pub fn sand_star_mesh() -> Gd<ArrayMesh> {
     mesh
 }
 
-/// Where `s` is, and whether it is out for food.
-fn place(w: &ReefWorld, s: &SnailAgent) -> (Place, bool) {
+/// Half the width of a crab with its claws, and of the disk of a brittle star with the roots of its arms, in their
+/// lengths (by eye).
+const CRAB_WIDE: f32 = 0.75;
+const STAR_WIDE: f32 = 0.6;
+
+/// Where `s` stands, `wide` lengths clear of the panes that it does not sit on, and whether it is out for food.
+fn place(w: &ReefWorld, s: &SnailAgent, wide: f32) -> (Place, bool) {
+    let pos = crate::snaildrape::whereabouts(w, s);
     let place = Place {
-        pos: crate::snaildrape::whereabouts(w, s),
+        pos: crate::snaildrape::beside_glass(w, pos, s.normal, wide * s.length_m()),
         normal: s.normal,
         heading: s.heading,
         length_m: s.length_m(),
@@ -102,7 +108,7 @@ impl Crawlers {
         self.crabs
             .retain(|id, _| living(w, species).any(|s| s.id == *id));
         for s in living(w, species) {
-            let (place, about) = place(w, s);
+            let (place, about) = place(w, s, CRAB_WIDE);
             let new = || crab_rig::Rig::new(s.id);
             let rig = self.crabs.entry(s.id).or_insert_with(new);
             let bones = rig.advance(&crab_rig::Drive { place, about }, &ground, dt);
@@ -139,7 +145,7 @@ impl Crawlers {
         });
         for (kind, (species, shape)) in STARS.into_iter().enumerate() {
             for s in living(w, species) {
-                let (place, about) = place(w, s);
+                let (place, about) = place(w, s, STAR_WIDE);
                 let new = || brittle_star_rig::Rig::new(shape, s.id);
                 let rig = self.stars.entry(s.id).or_insert_with(new);
                 let bones = rig.advance(&brittle_star_rig::Drive { place, about }, &ground, dt);

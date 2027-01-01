@@ -228,6 +228,12 @@ void vertex() {
 		wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	}
 
+	// The rock bulges no further than the glass
+	if (!overlay_mode) {
+		wp = inside_glass(wp);
+		VERTEX = (inverse(MODEL_MATRIX) * vec4(wp, 1.0)).xyz;
+	}
+
 	v_world_pos = wp;
 	v_world_norm = wn;
 	v_color = COLOR.rgb;

@@ -34,6 +34,8 @@ const DIGGING_TILT: f32 = 0.45;
 const WALK_WRAP_M: f32 = 0.7;
 /// How fast a snail starts to rasp once it moves, and stops at rest (share of the way in a frame).
 const BUSY_EASE: f32 = 0.03;
+/// Shells and crawlers beside a pane keep this far off it (m).
+const BESIDE_GLASS_M: f32 = 0.0005;
 /// How far the foot is drawn off a pane (m): only clear of what is painted on the glass.
 const OFF_GLASS_M: f32 = 0.0003;
 
@@ -53,6 +55,8 @@ struct Lie {
     /// Where it was last, and how far it has walked since it was first seen (lengths of scale 1).
     pos: V3,
     walked: f32,
+    /// How far it is drawn beside where the simulation has it, for its shell to clear the panes (m).
+    aside: V3,
     /// Whether it is about (1) or rests (0), easing from one to the other.
     busy: f32,
 }
@@ -67,8 +71,66 @@ pub struct Drapes {
 
 /// Half the length of the foot at scale 1 (m).
 pub fn half_length(species: SnailSpecies) -> f32 {
+    0.5 * crate::procvis::snail_model(model_of(species) as i32).foot_length
+}
+
+/// Which model of `procvis` a species has.
+fn model_of(species: SnailSpecies) -> usize {
     let k = SnailSpecies::SHELLED.iter().position(|&s| s == species);
-    0.5 * crate::procvis::snail_model(k.expect("a shell") as i32).foot_length
+    k.expect("a shell")
+}
+
+/// The outermost points of a shell at scale 1, as it sits on the foot. What hangs below the sole does not count, or a
+/// snail on a pane would be held off it.
+fn outline(species: SnailSpecies) -> &'static [V3] {
+    /// Ways in which the outermost point is looked for: so many heights, and so many round each.
+    const HEIGHTS: usize = 7;
+    const ROUND: usize = 16;
+    static ALL: [OnceLock<Vec<V3>>; reef_core::snail_life::N_SNAILS] =
+        [const { OnceLock::new() }; reef_core::snail_life::N_SNAILS];
+    let k = model_of(species);
+    ALL[k].get_or_init(|| {
+        let shell = &crate::procvis::snail_model(k as i32).shell.positions;
+        let ways = (0..HEIGHTS * ROUND).map(|i| {
+            let y = 2.0 * (i / ROUND) as f32 / (HEIGHTS - 1) as f32 - 1.0;
+            let (sin, cos) = (std::f32::consts::TAU * (i % ROUND) as f32 / ROUND as f32).sin_cos();
+            let level = (1.0 - y * y).sqrt();
+            [level * cos, y, level * sin]
+        });
+        let furthest = |way: V3| {
+            let far = |p: &&V3| dot(**p, way);
+            shell.iter().max_by(|a, b| far(a).total_cmp(&far(b)))
+        };
+        let mut all: Vec<V3> = ways.filter_map(furthest).copied().collect();
+        for p in &mut all {
+            p[1] = p[1].max(0.0);
+        }
+        all
+    })
+}
+
+/// How far something must be moved in all to be between the panes, when it reaches from `low` to `high` and has been
+/// moved by `moved` (m).
+fn between_panes(w: &ReefWorld, low: V3, high: V3, moved: V3) -> V3 {
+    let tank = &w.baked.field.tank;
+    let mut to = [0.0; 3];
+    for (k, most) in [(0, tank.length_x), (2, tank.depth_z)] {
+        let up = moved[k] + BESIDE_GLASS_M - low[k];
+        let down = moved[k] + most - BESIDE_GLASS_M - high[k];
+        to[k] = if up > 0.0 { up } else { down.min(0.0) };
+    }
+    to
+}
+
+/// Where an animal as wide as a ball of radius `r` stands that the simulation has at `p`, on ground that faces
+/// `normal`: beside a pane rather than through it. One that sits on a pane stays there.
+pub fn beside_glass(w: &ReefWorld, p: V3, normal: V3, r: f32) -> V3 {
+    let middle = add(p, scale3(normal, r));
+    let move_by = between_panes(w, middle.map(|v| v - r), middle.map(|v| v + r), [0.0; 3]);
+    if length(move_by) == 0.0 {
+        return p;
+    }
+    settle(w, add(p, move_by), normal).0
 }
 
 /// Distance (m) to the nearest rock, sand or pane.
@@ -137,14 +199,15 @@ fn along(v: V3, n: V3) -> V3 {
     normalize(sub(v, scale3(n, dot(v, n))))
 }
 
-fn lay(w: &ReefWorld, s: &SnailAgent, step: f32) -> ([(V3, V3); LINKS], V3) {
+/// Lay a snail on the ground at `pos`.
+fn lay(w: &ReefWorld, s: &SnailAgent, pos: V3, step: f32) -> ([(V3, V3); LINKS], V3) {
     /// How far one link follows the ground against the one before it.
     const BENDS: f32 = 0.8;
     /// Rounds of evening out.
     const SMOOTHED: usize = 2;
     /// How firmly the shell holds the body square to it: under its middle, and one link before and after.
     const GRIP: [f32; 2] = [0.9, 0.6];
-    let (mid, up) = settle(w, whereabouts(w, s), s.normal);
+    let (mid, up) = settle(w, pos, s.normal);
     let ahead = along(s.heading, up);
     let mut at = [(mid, up); LINKS];
     for (way, sign) in [(1isize, 1.0), (-1, -1.0)] {
@@ -246,11 +309,13 @@ impl Drapes {
         }
         for (row, s) in snails.iter().enumerate() {
             let scale = s.shell_scale;
-            let pos = whereabouts(w, s);
+            let whereabouts = whereabouts(w, s);
             let step = half * scale / MIDDLE as f32;
             let known = self.lies.get(&s.id).cloned();
+            let aside = known.as_ref().map_or([0.0; 3], |l| l.aside);
+            let pos = add(whereabouts, aside);
             let due = known.as_ref().is_none_or(|l| l.age % EVERY == 0);
-            let fresh = due.then(|| lay(w, s, step));
+            let fresh = due.then(|| lay(w, s, pos, step));
 
             let target = fresh.as_ref().map(|(_, n)| *n);
             let normal = match (&known, target) {
@@ -294,12 +359,12 @@ impl Drapes {
             pixels[row * LINKS * NUMBERS + 3] = deep;
             // Legs keep step with the ground
             let walked = known.as_ref().map_or(0.0, |l| {
-                l.walked + length(sub(pos, l.pos)).min(JUMP_M) / scale
+                l.walked + length(sub(whereabouts, l.pos)).min(JUMP_M) / scale
             });
             pixels[row * LINKS * NUMBERS + 7] = walked % WALK_WRAP_M;
             // A snail that sits still does not rasp
             let busy = known.as_ref().map_or(1.0, |l| {
-                let goal = f32::from(length(sub(pos, l.pos)) > STILL_M);
+                let goal = f32::from(length(sub(whereabouts, l.pos)) > STILL_M);
                 l.busy + BUSY_EASE * (goal - l.busy)
             });
             pixels[row * LINKS * NUMBERS + 11] = busy;
@@ -321,6 +386,17 @@ impl Drapes {
                     foot[k] = foot[k].clamp(room * scale, most - room * scale);
                 }
             }
+            // The shell does not bend: where it would go through a pane, the snail sits further in
+            let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for p in outline(species) {
+                for k in 0..3 {
+                    let at = p[0] * right[k] + p[1] * back[k] + p[2] * nose[k];
+                    low[k] = low[k].min(foot[k] + scale * at);
+                    high[k] = high[k].max(foot[k] + scale * at);
+                }
+            }
+            let goes = between_panes(w, low, high, aside);
+            foot = add(foot, sub(goes, aside));
             seats.push([foot, right, back, nose]);
             if species == SnailSpecies::Nassarius && (out > 0.0 || was > 0.0) {
                 let work = match out - was {
@@ -337,7 +413,8 @@ impl Drapes {
                 normal,
                 out,
                 age,
-                pos,
+                pos: whereabouts,
+                aside: goes,
                 walked,
                 busy,
             };
@@ -392,7 +469,7 @@ mod tests {
             }
             for s in w.ecology.snails.iter().filter(|s| s.alive) {
                 let step = half_length(s.species) * s.shell_scale / MIDDLE as f32;
-                let (links, normal) = lay(&w, s, step);
+                let (links, normal) = lay(&w, s, whereabouts(&w, s), step);
                 assert!((length(normal) - 1.0).abs() < 1e-3);
                 for (p, up) in links {
                     assert!((length(up) - 1.0).abs() < 1e-3 && p.iter().all(|x| x.is_finite()));
@@ -403,5 +480,20 @@ mod tests {
         }
         let mean_mm = 1000.0 * off / n as f32;
         assert!(mean_mm < 1.0, "foot {mean_mm} mm off the ground on average");
+    }
+
+    /// Something wide goes beside a pane, and what sits on one stays there.
+    #[test]
+    fn wide_ones_stand_beside_the_glass() {
+        let flow = FlowSolveOptions::steps(5, 2, 2);
+        let light = LightSolveOptions::samples(1, 1, 1);
+        let w = ReefWorld::build(TankConfig::default(), flow, light);
+        const R: f32 = 0.012;
+        let z = 0.5 * w.baked.field.tank.depth_z;
+        let floor = [0.003, w.sand.height_at(0.003, z), z];
+        let moved = beside_glass(&w, floor, [0.0, 1.0, 0.0], R);
+        assert!(to_glass(&w, moved) > R - 0.001, "still at {moved:?}");
+        let on_pane = [0.001, w.baked.field.tank.water_surface_y - 0.05, z];
+        assert_eq!(beside_glass(&w, on_pane, [1.0, 0.0, 0.0], R), on_pane);
     }
 }
