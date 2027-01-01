@@ -24,6 +24,11 @@ const UV_OFF: float = 0.35
 ## How far shadows and haze reach in the usual tank (m)
 const SHADOWS_M: float = 1.6
 const HAZE_M: float = 2.5
+## The lamp is a panel, so its shadows have soft edges. They are blurred by a set amount: shadows that
+## follow the size of the lamp (light_angular_distance) are grainy and cost a tenth of the speed.
+const SUN_BLUR: float = 4.0
+## For the shadows that the lamp throws sideways, far away on the glass
+const SPOT_BLUR: float = 10.0
 ## What red, green and blue see of each band (violet, royal blue, cyan, green-yellow, red), roughly
 ## as a camera does. Only changes against the usual lamp count, so that one looks as it always did.
 const BAND_SEEN: Array[Vector3] = [
@@ -67,10 +72,11 @@ func _init(sun: DirectionalLight3D, spot: SpotLight3D, fill: Light3D, panel: Sta
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	_sun.shadow_normal_bias = 0.6
 	_sun.shadow_bias = 0.02
-	_sun.shadow_blur = 1.0
+	_sun.shadow_blur = SUN_BLUR
 	_spot.shadow_enabled = true
 	_spot.shadow_bias = 0.005
 	_spot.shadow_normal_bias = 0.5
+	_spot.shadow_blur = SPOT_BLUR
 	_env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	_env.tonemap_exposure = 1.0
 	_env.ssao_radius = 0.02

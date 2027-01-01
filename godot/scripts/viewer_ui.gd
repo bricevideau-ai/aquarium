@@ -80,7 +80,7 @@ var hold_midday_toggle := UiKit.check("Hold midday", false,
 var night_toggle := UiKit.check("Hold night", false,
 	"Show the tank as at night whatever its clock says. The simulation keeps its own day.")
 ## How strong and sharp the rippling light is, in percent of what the lamp's panel gives
-var caustics_slider := UiKit.slider(0.0, 500.0, 10.0, 100.0)
+var caustics_slider := UiKit.slider(0.0, 500.0, 10.0, 200.0)
 var _feed_value := UiKit.label("", UiKit.DIM)
 var _flow_value := UiKit.label("", UiKit.DIM)
 var _caustics_value := UiKit.label("", UiKit.DIM)
@@ -335,7 +335,7 @@ func _add_care() -> void:
 	page.add_child(UiKit.row([hold_midday_toggle, night_toggle]))
 	_caustics_value.custom_minimum_size.x = 82.0
 	page.add_child(UiKit.row(["Caustics", caustics_slider, _caustics_value],
-		"Light that the ripples focus on sand, rock and animals. 100 % is what the whole panel of the lamp gives;\nmore is as from a smaller lamp, with sharper and stronger lines. Only the picture changes."))
+		"Light that the ripples focus on sand, rock and animals.\n200 % is usual, as from a lamp made of clusters of LEDs. 100 % is what an even panel gives;\nmore is as from a smaller lamp, with sharper and stronger lines. Only the picture changes."))
 	feed_slider.value_changed.connect(func(_v): show_values())
 	flow_slider.value_changed.connect(func(_v): show_values())
 	caustics_slider.value_changed.connect(func(_v): show_values())
