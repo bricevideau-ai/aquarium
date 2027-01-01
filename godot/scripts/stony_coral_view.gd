@@ -106,75 +106,145 @@ const LOOKS: Array = [
 const IN_S := 1.5
 const OUT_S := 60.0
 const LOOK_EVERY_S := 0.1
-var _calm := PackedFloat32Array()
+# What is drawn of each coral, by seed: a node with its skeleton and small polyps ("node"), their materials ("mats"), its
+# dome ("dome", the nodes), its large polyps ("large", each the nodes) in a node of their own ("crown"), the materials that
+# sway ("swaying"), the entry in LOOKS ("kind"), how far large polyps are out by day ("expansion") and for the urchins
+# around ("calm")
+var _corals: Dictionary = {}
+# Corals whose large polyps have to be placed: seed, what was told, and how many are done
+var _to_place: Array = []
 var _calm_wait := 0.0
-# Large polyps of the corals on tubes: their nodes, species and how far they are out by day
-var _large: Array = []
-var _large_mats: Array[ShaderMaterial] = []
-# The same of the domes: nodes, expansion and the script with their look
-var _domes: Array = []
 var _sway_clock := 0.0
-var _mats: Array[ShaderMaterial] = []
-var _revision: int = 0
 
 func _init(controller: ReefController) -> void:
 	super(controller)
 	name = "Corals"
 
-## Draw all of them again next time, whether they have changed or not.
 func build() -> void:
-	_revision = -1
+	keep([], {})
 
-## Draw the corals again if they have grown, appeared or gone.
-func refresh() -> void:
-	var rev := _controller.coral_revision()
-	if rev == _revision:
-		return
-	_revision = rev
-	for c in get_children():
-		c.queue_free()
-	_mats.clear()
-	_large.clear()
-	_large_mats.clear()
-	_domes.clear()
-	for d: Dictionary in _controller.build_corals():
-		var kind: Dictionary = LOOKS[d["species"]]
-		var form: Array = kind["forms"][int(d["form"]) % kind["forms"].size()]
-		if kind.has("large"):
-			_add_large(d, kind, int(d["form"]))
-		if d.has("flowers") or d.has("flesh"):
-			_add_dome(d, kind)
+## Before `make`.
+func learn(d: Dictionary) -> void:
+	CoralKit.learn(d)
+	if d.has("heads"):
+		LargePolypLook.learn(d["species"])
+
+## The nodes of the coral that `d` tells of, first of all the one that holds the others. Any thread may call this.
+func make(d: Dictionary) -> Array:
+	var kind: Dictionary = LOOKS[d["species"]]
+	var dome: bool = kind.has("flowers") and (d.has("blocks") or d.has("flesh"))
+	# The flesh of a dome bends, so only the others may have coarser versions
+	CoralKit.open(d, TankFrame.is_wide() and not dome)
+	var node := Node3D.new()
+	var coral := {
+		"node": node, "mats": [], "swaying": [], "large": [], "dome": [], "kind": kind,
+		"expansion": d["expansion"], "calm": PackedFloat32Array(),
+	}
+	if dome:
+		_add_dome(coral, d)
+	else:
+		_add_branches(coral, d)
+	return [node, coral, d]
+
+## Draw a coral that was made, in place of the one before. Its large polyps follow one by one, see `go_on`.
+func put(seed: int, made: Array) -> void:
+	var coral: Dictionary = made[1]
+	var d: Dictionary = made[2]
+	if d.has("heads"):
+		if _corals.has(seed):
+			for key: String in ["crown", "large", "calm", "swaying"]:
+				coral[key] = _corals[seed][key]
+		else:
+			coral["crown"] = Node3D.new()
+			coral["swaying"] = [LargePolypLook.material(coral["kind"], int(d["form"]))]
+			add_child(coral["crown"])
+		_to_place = _to_place.filter(func(one: Array) -> bool: return one[0] != seed)
+		_to_place.append([seed, d, 0])
+	if _corals.has(seed):
+		_take_away(seed, not d.has("heads"))
+	_corals[seed] = coral
+	for mat: ShaderMaterial in coral["swaying"]:
+		mat.set_shader_parameter("sway_clock", _sway_clock)
+	_light_coral(coral)
+	add_child(coral["node"])
+
+## Place one of the large polyps that wait for it, and say whether there was one.
+func go_on() -> bool:
+	if _to_place.is_empty():
+		return false
+	var next: Array = _to_place[0]
+	var k: int = next[2]
+	var d: Dictionary = next[1]
+	var heads: Array = d["heads"]
+	var coral: Dictionary = _corals[next[0]]
+	var large: Array = coral["large"]
+	if k < heads.size():
+		_place_large(coral, d, k)
+		next[2] += 1
+	elif large.size() > heads.size():
+		for node: Node in large.pop_back():
+			node.queue_free()
+	else:
+		_to_place.pop_front()
+	return true
+
+func is_placing() -> bool:
+	return not _to_place.is_empty()
+
+## Only the corals with these seeds are left. `health`: symbionts and expansion of each.
+func keep(seeds: Array, health: Dictionary) -> void:
+	for seed: int in _corals.keys():
+		if not seeds.has(seed):
+			_take_away(seed)
 			continue
-		for polyp: bool in [false, true]:
-			var mat := Shaders.material("coral")
-			mat.set_shader_parameter("is_polyp", polyp)
-			mat.set_shader_parameter("anchor", d["anchor"])
-			if kind.has("large"):
-				mat.set_shader_parameter("bare", true)
-			else:
-				paint(mat, kind, form)
-			mat.set_shader_parameter("symbionts", d["symbionts"])
-			mat.set_shader_parameter("alive", d["alive"])
-			_mats.append(mat)
-			if not polyp:
-				var skin := MeshInstance3D.new()
-				skin.mesh = d["mesh"]
-				skin.material_override = mat
-				skin.lod_bias = SKIN_BIAS
-				add_child(skin)
-				shade_coarser(skin)
-				continue
-			for block: Array in d.get("polyps", []):
-				for detail in block.size():
-					var heads := MultiMeshInstance3D.new()
-					heads.multimesh = block[detail]
-					heads.material_override = mat
-					heads.visibility_range_begin = POLYP_RANGES[detail][0]
-					heads.visibility_range_end = POLYP_RANGES[detail][1]
-					# The skin casts the shadow
-					heads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					add_child(heads)
-	light(_light_now)
+		var coral: Dictionary = _corals[seed]
+		for mat: ShaderMaterial in coral["mats"]:
+			mat.set_shader_parameter("symbionts", health[seed].x)
+		if not is_equal_approx(coral["expansion"], health[seed].y):
+			coral["expansion"] = health[seed].y
+			_light_coral(coral)
+			for k in coral["large"].size():
+				_open_large(coral, k)
+
+func _take_away(seed: int, all := true) -> void:
+	var coral: Dictionary = _corals[seed]
+	_corals.erase(seed)
+	coral["node"].queue_free()
+	if all and coral.has("crown"):
+		coral["crown"].queue_free()
+		_to_place = _to_place.filter(func(one: Array) -> bool: return one[0] != seed)
+
+func _add_branches(coral: Dictionary, d: Dictionary) -> void:
+	var kind: Dictionary = coral["kind"]
+	for polyp: bool in [false, true]:
+		var mat := Shaders.material("coral")
+		mat.set_shader_parameter("is_polyp", polyp)
+		mat.set_shader_parameter("anchor", d["anchor"])
+		if kind.has("large"):
+			mat.set_shader_parameter("bare", true)
+		else:
+			paint(mat, kind, kind["forms"][int(d["form"]) % kind["forms"].size()])
+		mat.set_shader_parameter("symbionts", d["symbionts"])
+		mat.set_shader_parameter("alive", d["alive"])
+		coral["mats"].append(mat)
+		if not polyp:
+			var skin := MeshInstance3D.new()
+			skin.mesh = d["mesh"]
+			skin.material_override = mat
+			skin.lod_bias = SKIN_BIAS
+			coral["node"].add_child(skin)
+			shade_coarser(skin)
+			continue
+		for block: Array in d.get("polyps", []):
+			for detail in block.size():
+				var heads := MultiMeshInstance3D.new()
+				heads.multimesh = block[detail]
+				heads.material_override = mat
+				heads.visibility_range_begin = POLYP_RANGES[detail][0]
+				heads.visibility_range_end = POLYP_RANGES[detail][1]
+				# The skin casts the shadow
+				heads.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				coral["node"].add_child(heads)
 
 ## Colours of a small-polyped coral in colour form `form`.
 static func paint(mat: ShaderMaterial, kind: Dictionary, form: Array) -> void:
@@ -186,83 +256,91 @@ static func paint(mat: ShaderMaterial, kind: Dictionary, form: Array) -> void:
 	if form.size() > 4:
 		mat.set_shader_parameter("tip_color", form[4])
 
-func _add_large(d: Dictionary, kind: Dictionary, form: int) -> void:
-	var heads: Array = d.get("heads", [])
-	if heads.is_empty():
-		return
-	var mat := LargePolypLook.material(kind, form)
-	mat.set_shader_parameter("sway_clock", _sway_clock)
-	_large_mats.append(mat)
-	for head: Dictionary in heads:
-		var nodes := LargePolypLook.nodes(d["species"], kind, mat, head["at"], head["seat"])
-		var walls: Array = head["walls"]
-		for node in nodes:
-			node.set_instance_shader_parameter("anchor", d["anchor"])
-			node.set_instance_shader_parameter("tube", head["foot"])
-			for k in 8:
-				node.set_instance_shader_parameter("wall%d" % k, walls[k])
-			node.set_instance_shader_parameter("health", Vector2(d["symbionts"], 1.0))
-			add_child(node)
-		_large.append([nodes, kind, d["expansion"]])
+func _place_large(coral: Dictionary, d: Dictionary, k: int) -> void:
+	var head: Dictionary = d["heads"][k]
+	var kind: Dictionary = coral["kind"]
+	var large: Array = coral["large"]
+	if k < large.size():
+		LargePolypLook.place(large[k], kind, head["at"], head["seat"])
+	else:
+		large.append(LargePolypLook.nodes(d["species"], kind, coral["swaying"][0], head["at"], head["seat"]))
+		for node: Node in large[k]:
+			coral["crown"].add_child(node)
+	for node: GeometryInstance3D in large[k]:
+		node.set_instance_shader_parameter("anchor", d["anchor"])
+		node.set_instance_shader_parameter("tube", head["foot"])
+		for j in 8:
+			node.set_instance_shader_parameter("wall%d" % j, head["walls"][j])
+		node.set_instance_shader_parameter("health", Vector2(d["symbionts"], 1.0))
+	_open_large(coral, k)
+
+func _open_large(coral: Dictionary, k: int) -> void:
+	var calm: PackedFloat32Array = coral["calm"]
+	LargePolypLook.open(coral["large"][k], coral["kind"], coral["expansion"], _light_now, calm[k] if k < calm.size() else 1.0)
 
 ## The script that draws the domes of `kind`.
 static func dome_look(kind: Dictionary) -> Variant:
 	return BrainLook if kind.get("look") == "brain" else GonioporaLook
 
-func _add_dome(d: Dictionary, kind: Dictionary) -> void:
-	var look: Variant = dome_look(kind)
-	var mat: ShaderMaterial = look.material(kind, int(d["form"]))
-	mat.set_shader_parameter("sway_clock", _sway_clock)
-	_large_mats.append(mat)
-	var nodes: Array = look.nodes(d, mat)
-	for node in nodes:
+func _add_dome(coral: Dictionary, d: Dictionary) -> void:
+	var look: Variant = dome_look(coral["kind"])
+	var mat: ShaderMaterial = look.material(coral["kind"], int(d["form"]))
+	coral["swaying"].append(mat)
+	coral["dome"] = look.nodes(d, mat)
+	for node: GeometryInstance3D in coral["dome"]:
 		node.set_instance_shader_parameter("anchor", d["anchor"])
 		node.set_instance_shader_parameter("health", Vector2(d["symbionts"], 1.0))
-		add_child(node)
-	_domes.append([nodes, d["expansion"], look])
+		coral["node"].add_child(node)
 
 ## Let the long tentacles follow the water.
 func move(delta: float, _runs: bool) -> void:
 	_sway_clock += delta
-	for mat in _large_mats:
-		mat.set_shader_parameter("sway_clock", _sway_clock)
+	for coral: Dictionary in _corals.values():
+		for mat: ShaderMaterial in coral["swaying"]:
+			mat.set_shader_parameter("sway_clock", _sway_clock)
 	_draw_in(delta)
 
 ## Draw in the polyps that an urchin comes too close to.
 func _draw_in(delta: float) -> void:
 	_calm_wait += delta
-	if _large.is_empty() or _calm_wait < LOOK_EVERY_S:
+	if _calm_wait < LOOK_EVERY_S:
 		return
-	var goals := _controller.large_polyp_calm()
-	if goals.size() != _large.size():
-		# The corals have changed and are not drawn again yet
-		return
-	if _calm.size() != goals.size():
-		_calm = goals.duplicate()
-		_calm_wait = 0.0
-		light(_light_now)
-		return
-	for k in goals.size():
-		var was := _calm[k]
-		if absf(goals[k] - was) < 0.002:
+	var all := _controller.large_polyp_calm()
+	for seed: int in all:
+		var goals: PackedFloat32Array = all[seed]
+		if not _corals.has(seed) or goals.size() != _corals[seed]["large"].size():
+			# The coral has changed and is not drawn again yet
 			continue
-		_calm[k] = lerpf(was, goals[k], 1.0 - exp(-_calm_wait / (IN_S if goals[k] < was else OUT_S)))
-		var head: Array = _large[k]
-		LargePolypLook.open(head[0], head[1], head[2], _light_now, _calm[k])
+		var coral: Dictionary = _corals[seed]
+		if coral["calm"].size() != goals.size():
+			coral["calm"] = goals
+			for k in goals.size():
+				_open_large(coral, k)
+			continue
+		for k in goals.size():
+			var was: float = coral["calm"][k]
+			if absf(goals[k] - was) < 0.002:
+				continue
+			var is_at := lerpf(was, goals[k], 1.0 - exp(-_calm_wait / (IN_S if goals[k] < was else OUT_S)))
+			coral["calm"][k] = is_at
+			LargePolypLook.open(coral["large"][k], coral["kind"], coral["expansion"], _light_now, is_at)
 	_calm_wait = 0.0
 
-## Polyps open wide at night and draw in by day.
 func light(lm: float) -> void:
 	super(lm)
-	for mat in _mats:
-		mat.set_shader_parameter("light_intensity", lm)
-		mat.set_shader_parameter(
-			"extended", lerpf(1.0, 0.40, ReefLight.day(lm)))
-	for mat in _large_mats:
-		mat.set_shader_parameter("light_intensity", lm)
-	for k in _large.size():
-		var head: Array = _large[k]
-		LargePolypLook.open(head[0], head[1], head[2], lm, _calm[k] if k < _calm.size() else 1.0)
-	for dome: Array in _domes:
-		for node: GeometryInstance3D in dome[0]:
-			node.set_instance_shader_parameter("ease", dome[2].open(dome[1], lm))
+	for coral: Dictionary in _corals.values():
+		_light_coral(coral)
+		for k in coral["large"].size():
+			_open_large(coral, k)
+
+## Polyps open wide at night and draw in by day.
+func _light_coral(coral: Dictionary) -> void:
+	for mat: ShaderMaterial in coral["mats"]:
+		mat.set_shader_parameter("light_intensity", _light_now)
+		mat.set_shader_parameter("extended", lerpf(1.0, 0.40, ReefLight.day(_light_now)))
+	for mat: ShaderMaterial in coral["swaying"]:
+		mat.set_shader_parameter("light_intensity", _light_now)
+	if not coral["dome"].is_empty():
+		var out_by: float = dome_look(coral["kind"]).open(coral["expansion"], _light_now)
+		for node: GeometryInstance3D in coral["dome"]:
+			node.set_instance_shader_parameter("ease", out_by)

@@ -404,6 +404,7 @@ fn worker_loop(
     const FOR_STEPS: usize = 8;
     let all = crate::threads::pool("reef-job", 1);
     let few = crate::threads::pool("reef-step", FOR_STEPS);
+    let some = crate::threads::pool("reef-pumps", crate::threads::FOR_FLOW);
     let mut last_seq = 0;
     loop {
         let msg = match backlog.pop_front() {
@@ -452,10 +453,10 @@ fn worker_loop(
             Msg::Job(seq, job) => (seq, job),
         };
         set_progress(0.0);
-        let pool = if matches!(job, Job::Advance { .. }) {
-            &few
-        } else {
-            &all
+        let pool = match job {
+            Job::Advance { .. } => &few,
+            Job::SetPumps { .. } => &some,
+            _ => &all,
         };
         let mut result = pool.install(|| run_job(job, &mut world, &cancel, &set_progress));
 

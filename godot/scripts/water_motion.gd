@@ -155,12 +155,16 @@ func start(setup: Dictionary) -> bool:
 	return true
 
 
-## Take in how the tank has changed (`ReefController.poll_live_shape`): the water goes on and finds
+## Take in how the tank or its pumps have changed (`ReefController.poll_live_shape`): the water goes on and finds
 ## its way around grown corals and moved sand.
-func follow(shape: Dictionary) -> void:
-	if shape.is_empty() or not is_ready:
+func follow(news: Dictionary) -> void:
+	if news.is_empty() or not is_ready:
 		return
-	RenderingServer.call_on_render_thread(_update_shape.bind(shape))
+	if news.has("buffer"):
+		RenderingServer.call_on_render_thread(_write_shape.bind(news))
+		return
+	_setup.merge(news, true)
+	_dt = _setup["dt"]
 
 
 func _try_publish() -> void:
@@ -401,12 +405,11 @@ func _create_resources() -> void:
 	_create_plant()
 
 
-func _update_shape(shape: Dictionary) -> void:
+func _write_shape(news: Dictionary) -> void:
 	if _rd == null or _lbm_sets.is_empty():
 		return
-	for key in _shape_buffers:
-		var bytes: PackedByteArray = shape[key]
-		_rd.buffer_update(_shape_buffers[key], 0, bytes.size(), bytes)
+	var bytes: PackedByteArray = news["bytes"]
+	_rd.buffer_update(_shape_buffers[news["buffer"]], news["from"], bytes.size(), bytes)
 
 
 func _create_plant() -> void:

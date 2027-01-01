@@ -1,5 +1,7 @@
 //! Hair algae for the viewer: tufts of threads standing on the rock, the sand and the back glass.
 
+use std::sync::mpsc::{channel, TryRecvError};
+
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
@@ -173,6 +175,82 @@ fn revision(world: &ReefWorld) -> i64 {
     })
 }
 
+/// Numbers of a tuft in the buffer of a `MultiMesh`: three rows of its place, and its custom data.
+const NUMBERS: usize = 16;
+
+/// The tufts, each with (random number, how green, height in m) as custom data. A tuft keeps its place while the stand
+/// grows, so what is drawn does not jump about.
+fn tufts(world: &ReefWorld, rock: Option<&procvis::VisualRock>, back: bool) -> Vec<f32> {
+    if world.ecology.hair_g_m2.iter().all(|&g| g < BARE_G_M2) {
+        return vec![];
+    }
+    let ground = grounds(world, rock, back);
+    let area = |s: &Ground| 0.5 * (s.p[1] - s.p[0]).cross(s.p[2] - s.p[0]).length();
+    let covered: f32 = ground
+        .iter()
+        .filter(|s| s.g.iter().sum::<f32>() > 3.0 * BARE_G_M2)
+        .map(area)
+        .sum();
+    let thinned = (MOST_TUFTS / (TUFTS_PER_M2 * covered).max(1.0)).min(1.0);
+
+    /// A constant of MurmurHash2, so that the first triangle does not start at 1.
+    const START: u32 = 0x5bd1_e995;
+    /// How much they turn up to the light, and each its own way, against the ground they stand on.
+    const UPWARDS: f32 = 0.4;
+    const ASTRAY: f32 = 0.4;
+    /// Height of a tuft against the stand: least, and how much more at most.
+    const VARIES: [f32; 2] = [0.6, 0.8];
+    /// Least width of a tuft (m), and how much wider it is at most in a thinned stand.
+    const NARROWEST_M: f32 = 0.008;
+    const WIDENED: f32 = 1.8;
+    /// Rooted this deep (m).
+    const ROOTED_M: f32 = 0.0006;
+    /// Mass (g/m^2) that is drawn as a full green.
+    const GREENEST_G_M2: f32 = 40.0;
+    let mut tufts: Vec<f32> = Vec::new();
+    for (k, s) in ground.iter().enumerate() {
+        let mut rng = (k as u32).wrapping_mul(SPREAD) ^ START | 1;
+        random(&mut rng);
+        let mut left = area(s) * TUFTS_PER_M2;
+        while left > 0.0 {
+            let here = random(&mut rng) < left;
+            left -= 1.0;
+            let [rank, a, b, id, yaw] = std::array::from_fn(|_| random(&mut rng));
+            let (a, b) = if a + b > 1.0 {
+                (1.0 - a, 1.0 - b)
+            } else {
+                (a, b)
+            };
+            let w = [1.0 - a - b, a, b];
+            let g: f32 = (0..3).map(|c| w[c] * s.g[c]).sum();
+            let at = s.p[0] * w[0] + s.p[1] * w[1] + s.p[2] * w[2];
+            if !here || g < BARE_G_M2 || rank > thinned * (g * tufty(at) / CLOSED_G_M2).min(1.0) {
+                continue;
+            }
+            let normal = (s.n[0] * w[0] + s.n[1] * w[1] + s.n[2] * w[2]).normalized_or_zero();
+            // They stand off the surface and turn up to the light
+            let way = Vector3::new(yaw - 0.5, 0.0, b - 0.5);
+            let up = (normal + Vector3::UP * UPWARDS + way * ASTRAY).normalized_or_zero();
+            if up == Vector3::ZERO {
+                continue;
+            }
+            let side = up
+                .cross(Vector3::new(yaw - 0.5, 0.31, id - 0.5))
+                .normalized_or_zero();
+            let tall = height_m(g * tufty(at)) * (VARIES[0] + VARIES[1] * id);
+            // Tufts of a thinned stand are wider, so it stays closed
+            let wide = tall.max(NARROWEST_M) * thinned.sqrt().recip().min(WIDENED);
+            let basis = Basis::from_cols(side * wide, up * tall, side.cross(up) * wide);
+            let (rows, at) = (basis.rows, at - normal * ROOTED_M);
+            for (row, at) in rows.iter().zip(at.to_array()) {
+                tufts.extend([row.x, row.y, row.z, at]);
+            }
+            tufts.extend([id, (g / GREENEST_G_M2).min(1.0), tall, wide]);
+        }
+    }
+    tufts
+}
+
 #[godot_api(secondary)]
 impl ReefController {
     #[func]
@@ -180,91 +258,47 @@ impl ReefController {
         self.sim.view.as_ref().map_or(0, revision) * 2 + self.visual_rock.is_some() as i64
     }
 
-    /// The tufts, each with (random number, how green, height in m) in `INSTANCE_CUSTOM`. A tuft keeps
-    /// its place while the stand grows, so what is drawn does not jump about.
+    /// Work out the tufts on a thread of their own. `grown_hair` then has them.
     #[func]
-    fn build_hair_algae(&self, back_glass: bool) -> Gd<MultiMesh> {
+    fn grow_hair(&mut self, back_glass: bool) {
+        if self.sim.view.is_none() {
+            return;
+        }
+        let (tx, rx) = channel();
+        let (world, rock) = (self.sim.copy(), self.visual_rock.clone());
+        std::thread::spawn(move || {
+            reef_core::threads::step_back();
+            if let Ok(world) = world.recv() {
+                let _ = tx.send(tufts(&world, rock.as_deref(), back_glass));
+            }
+        });
+        self.hair = Some(rx);
+    }
+
+    #[func]
+    fn is_growing_hair(&self) -> bool {
+        self.hair.is_some()
+    }
+
+    /// The tufts once they are worked out, else null. Call every frame.
+    #[func]
+    fn grown_hair(&mut self) -> Option<Gd<MultiMesh>> {
+        let tufts = match self.hair.as_ref()?.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            done => done.ok(),
+        };
+        self.hair = None;
+        let tufts = tufts?;
         let mut mm = MultiMesh::new_gd();
         mm.set_transform_format(TransformFormat::TRANSFORM_3D);
         mm.set_use_custom_data(true);
-        let Some(world) = self.sim.view.as_ref() else {
-            return mm;
-        };
-        if world.ecology.hair_g_m2.iter().all(|&g| g < BARE_G_M2) {
-            return mm;
-        }
-        let ground = grounds(world, self.visual_rock.as_deref(), back_glass);
-        let area = |s: &Ground| 0.5 * (s.p[1] - s.p[0]).cross(s.p[2] - s.p[0]).length();
-        let covered: f32 = ground
-            .iter()
-            .filter(|s| s.g.iter().sum::<f32>() > 3.0 * BARE_G_M2)
-            .map(area)
-            .sum();
-        let thinned = (MOST_TUFTS / (TUFTS_PER_M2 * covered).max(1.0)).min(1.0);
-
-        /// A constant of MurmurHash2, so that the first triangle does not start at 1.
-        const START: u32 = 0x5bd1_e995;
-        /// How much they turn up to the light, and each its own way, against the ground they stand on.
-        const UPWARDS: f32 = 0.4;
-        const ASTRAY: f32 = 0.4;
-        /// Height of a tuft against the stand: least, and how much more at most.
-        const VARIES: [f32; 2] = [0.6, 0.8];
-        /// Least width of a tuft (m), and how much wider it is at most in a thinned stand.
-        const NARROWEST_M: f32 = 0.008;
-        const WIDENED: f32 = 1.8;
-        /// Rooted this deep (m).
-        const ROOTED_M: f32 = 0.0006;
-        /// Mass (g/m^2) that is drawn as a full green.
-        const GREENEST_G_M2: f32 = 40.0;
-        let mut tufts: Vec<(Transform3D, Color)> = Vec::new();
-        for (k, s) in ground.iter().enumerate() {
-            let mut rng = (k as u32).wrapping_mul(SPREAD) ^ START | 1;
-            random(&mut rng);
-            let mut left = area(s) * TUFTS_PER_M2;
-            while left > 0.0 {
-                let here = random(&mut rng) < left;
-                left -= 1.0;
-                let [rank, a, b, id, yaw] = std::array::from_fn(|_| random(&mut rng));
-                let (a, b) = if a + b > 1.0 {
-                    (1.0 - a, 1.0 - b)
-                } else {
-                    (a, b)
-                };
-                let w = [1.0 - a - b, a, b];
-                let g: f32 = (0..3).map(|c| w[c] * s.g[c]).sum();
-                let at = s.p[0] * w[0] + s.p[1] * w[1] + s.p[2] * w[2];
-                if !here || g < BARE_G_M2 || rank > thinned * (g * tufty(at) / CLOSED_G_M2).min(1.0)
-                {
-                    continue;
-                }
-                let normal = (s.n[0] * w[0] + s.n[1] * w[1] + s.n[2] * w[2]).normalized_or_zero();
-                // They stand off the surface and turn up to the light
-                let way = Vector3::new(yaw - 0.5, 0.0, b - 0.5);
-                let up = (normal + Vector3::UP * UPWARDS + way * ASTRAY).normalized_or_zero();
-                if up == Vector3::ZERO {
-                    continue;
-                }
-                let side = up
-                    .cross(Vector3::new(yaw - 0.5, 0.31, id - 0.5))
-                    .normalized_or_zero();
-                let tall = height_m(g * tufty(at)) * (VARIES[0] + VARIES[1] * id);
-                // Tufts of a thinned stand are wider, so it stays closed
-                let wide = tall.max(NARROWEST_M) * thinned.sqrt().recip().min(WIDENED);
-                let basis = Basis::from_cols(side * wide, up * tall, side.cross(up) * wide);
-                tufts.push((
-                    Transform3D::new(basis, at - normal * ROOTED_M),
-                    Color::from_rgba(id, (g / GREENEST_G_M2).min(1.0), tall, wide),
-                ));
-            }
-        }
         let mut mesh = ArrayMesh::new_gd();
         procvis::add_proc_surface(&mut mesh, &tuft());
         mm.set_mesh(&mesh);
-        mm.set_instance_count(tufts.len() as i32);
-        for (i, (t, c)) in tufts.into_iter().enumerate() {
-            mm.set_instance_transform(i as i32, t);
-            mm.set_instance_custom_data(i as i32, c);
+        mm.set_instance_count((tufts.len() / NUMBERS) as i32);
+        if !tufts.is_empty() {
+            mm.set_buffer(&PackedFloat32Array::from(tufts));
         }
-        mm
+        Some(mm)
     }
 }

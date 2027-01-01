@@ -12,6 +12,12 @@ varying vec3 v_fluor;
 global uniform float fluor_excitation;
 #endif
 
+// Light that still reaches the ground where it sees only so much of the lamp past the corals. The shadow map has part of
+// that shade already, from the middle of the lamp.
+float under_corals(float open) {
+	return mix(0.35, 1.0, open);
+}
+
 void light() {
 	float ndl = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);
 	vec3 radiance = LIGHT_COLOR * ATTENUATION * v_caustic;

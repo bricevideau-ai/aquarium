@@ -19,6 +19,7 @@ mod cucumbervis;
 mod faces;
 mod fishvis;
 mod flowvis;
+mod growth;
 mod hairvis;
 mod inhabitants;
 mod landscape;
@@ -79,8 +80,11 @@ pub struct ReefController {
     /// The pit that the drawn rock was meshed for.
     rock_bared: Vec<reef_procgen::visual_rock::Bared>,
     redraw: redraw::Redraw,
+    growth: growth::Growth,
     draft: rockdraft::Draft,
     live_shape: flowvis::LiveShape,
+    /// Tufts of hair algae on their way.
+    hair: Option<std::sync::mpsc::Receiver<Vec<f32>>>,
     /// Whether the next tank starts with dry sand and fresh live rock.
     fresh: bool,
     /// Whether it gets a screen in its sand.
@@ -105,8 +109,10 @@ impl INode for ReefController {
             visual_rock_rx: None,
             rock_bared: Vec::new(),
             redraw: redraw::Redraw::default(),
+            growth: growth::Growth::default(),
             draft: rockdraft::Draft::default(),
             live_shape: flowvis::LiveShape::default(),
+            hair: None,
             fresh: false,
             sand_screen: true,
         }

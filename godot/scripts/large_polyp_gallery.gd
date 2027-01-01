@@ -36,6 +36,7 @@ func _ready() -> void:
 	if kind.has("flowers"):
 		_domes(species, one, height, near, lit, plump)
 		return
+	LargePolypLook.learn(species)
 	var full: float = kind["full"] * 0.001
 	var short: bool = kind["large"] != 1
 	var apart := 4.0 * full if short else 7.0 * full
@@ -82,6 +83,8 @@ func _domes(species: int, one: int, height: float, near: float, lit: float, plum
 		for row in 2:
 			var at := Vector3((k - 0.5 * (count - 1)) * DOME_APART, 0.0, DOME_APART * (0.5 - row))
 			var d := ReefController.build_dome_sample(species, DOME_RADII[row], 10 * k + row)
+			CoralKit.learn(d)
+			CoralKit.open(d)
 			for node: GeometryInstance3D in look.nodes(d, mat):
 				add_child(node)
 				node.position = at

@@ -108,6 +108,7 @@ pub fn cover(bed: &Bed, radius: &dyn Fn(f32) -> f32) -> Cover {
         }
     };
     let mut pebbles: Vec<Pebble> = grains.iter().zip(&looks).zip(&ups).map(pebble).collect();
+    pebbles.retain(|p| !is_astray(p, bed.rock_sdf));
     let (stands, seen) = from_above(&pebbles, bed.size);
     /// Mean height of what one sees, over the surface (m).
     const PROUD_M: f32 = 0.0012;
@@ -127,6 +128,21 @@ pub fn cover(bed: &Bed, radius: &dyn Fn(f32) -> f32) -> Cover {
         pebbles: all,
         on_top,
     }
+}
+
+/// Whether rock has thrown a pebble up that was poured into a narrow gap of it: then it hangs in the water. Those that lie
+/// on a low ledge stay.
+fn is_astray(p: &Pebble, rock_sdf: &dyn Fn(V3) -> f32) -> bool {
+    /// Heights over the bed that none reaches without rock under it, and that none reaches at all (m).
+    const PILED_M: f32 = 0.010;
+    const POURED_M: f32 = 0.026;
+    let up = p.pos[1] - p.bed;
+    /// Rock holds it if it gets so much nearer from its middle down (share of the way): a steep side does not.
+    const UNDER: f32 = 0.5;
+    let down = 1.5 * p.half[1];
+    let below = rock_sdf([p.pos[0], p.pos[1] - down, p.pos[2]]);
+    let lies = below < 0.5 * p.half[1] && rock_sdf(p.pos) - below > UNDER * down;
+    up > POURED_M || up > PILED_M && !lies
 }
 
 /// Which way is up for each grain: away from those it rests on.
@@ -205,6 +221,26 @@ fn from_above(pebbles: &[Pebble], size: [f32; 2]) -> (f32, Vec<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pebble_over_the_bed_needs_rock_under_it() {
+        let at = |up: f32| Pebble {
+            pos: [0.1, 0.1 + up, 0.1],
+            bed: 0.1,
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            half: [0.003, 0.002, 0.003],
+            looks: [0.0; 3],
+        };
+        let none = |_: V3| 0.02;
+        // Its underside lies on it
+        let ledge = |p: V3| p[1] - 0.113;
+        assert!(!is_astray(&at(0.005), &none));
+        assert!(is_astray(&at(0.015), &none));
+        assert!(!is_astray(&at(0.015), &ledge));
+        // A wall beside it does not hold it
+        assert!(is_astray(&at(0.015), &|p| p[0] - 0.0995));
+        assert!(is_astray(&at(0.08), &|p| p[1] - 0.178));
+    }
 
     #[test]
     fn pebbles_cover_the_bed_and_keep_out_of_rock() {

@@ -25,6 +25,8 @@ varying vec3 v_color;
 varying vec4 v_eco;
 varying vec3 v_local;
 varying float v_kind;
+// How much of the lamp it sees past the corals
+varying float v_open;
 varying float v_seed;
 
 vec3 hash3i(float n) {
@@ -66,7 +68,10 @@ void vertex() {
 		NORMAL = -NORMAL;
 	}
 	v_local = p0;
-	v_kind = COLOR.a;
+	// As `shade` in pebbles.rs packs them
+	float dark = floor(COLOR.a * 0.5);
+	v_kind = COLOR.a - 2.0 * dark;
+	v_open = 1.0 - dark / 15.0;
 	v_world_pos = inside_glass((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz);
 	VERTEX = (inverse(MODEL_MATRIX) * vec4(v_world_pos, 1.0)).xyz;
 	v_world_norm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -177,6 +182,10 @@ void fragment() {
 	}
 	// What light survives deep in the sand has crossed many wet, film-coated grains: warm olive
 	col *= mix(vec3(1.0), vec3(0.88, 0.80, 0.58), deep);
+	if (!buried) {
+		v_caustic *= under_corals(v_open);
+		AO = v_open;
+	}
 	ALBEDO = col * 0.80 * contact;
 	EMISSION = (col * sss_warm + caustic_add * 0.44 * (col + vec3(0.05, 0.08, 0.10))) * contact
 		+ col * guided * bury * glass_guide_gain * lamp_light;

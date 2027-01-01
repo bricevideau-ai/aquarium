@@ -33,12 +33,12 @@ static func material(kind: Dictionary, form: int) -> ShaderMaterial:
 		mat.set_shader_parameter(names[k], look[k])
 	return mat
 
-## Skin and flowers of a dome, `mesh` and `flowers` of `d`.
+## Skin and flowers of a dome, `mesh` and `polyps` of `d`.
 static func nodes(d: Dictionary, mat: Material) -> Array[GeometryInstance3D]:
 	var skin := MeshInstance3D.new()
 	skin.mesh = d["mesh"]
 	var out: Array[GeometryInstance3D] = [skin]
-	for block: Array in d["flowers"]:
+	for block: Array in d["polyps"]:
 		var versions: Array[GeometryInstance3D] = []
 		for detail in block.size():
 			var flowers := MultiMeshInstance3D.new()

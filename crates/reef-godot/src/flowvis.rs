@@ -1,6 +1,8 @@
 //! Bridge for the water: inputs of the live flow, waves, drifting particles, arrows and streamlines.
 
+use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::Arc;
 
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::ArrayMesh;
@@ -25,14 +27,25 @@ const HEAD: [f32; 2] = [0.30, 0.16];
 const TAIL_DARK: [f32; 3] = [0.45, 0.45, 0.55];
 const N_FLOW_PARTICLES: usize = 420;
 
-/// Which shape of the tank the live water knows, and a newer one on its way.
+/// What the live water knows of the tank and its pumps, and what is newer and on its way.
 #[derive(Default)]
 pub(crate) struct LiveShape {
     revision: u32,
-    coming: Option<Receiver<ShapeBytes>>,
+    known: Arc<ShapeBytes>,
+    coming: Option<Receiver<NewShape>>,
+    news: VecDeque<VarDictionary>,
+}
+
+struct NewShape {
+    bytes: Arc<ShapeBytes>,
+    /// What differs: which buffer, from which byte on, and the bytes.
+    pieces: Vec<(&'static str, usize, Vec<u8>)>,
+    /// `dt`, `u_scale` and `tau0`
+    scales: [f32; 3],
 }
 
 /// The part of a [`LiveFlowSetup`] that changes as corals grow and sand moves, packed for the GPU.
+#[derive(Default)]
 struct ShapeBytes {
     cells: Vec<u8>,
     actuators: Vec<u8>,
@@ -79,6 +92,34 @@ impl ShapeBytes {
             canopy: vec4(&s.canopy),
         }
     }
+
+    fn each(&self) -> [(&'static str, &[u8]); 3] {
+        [
+            ("cells", &self.cells),
+            ("actuators", &self.actuators),
+            ("canopy", &self.canopy),
+        ]
+    }
+
+    /// Where this differs from `old`, in pieces that a picture can send to the graphics card.
+    fn beyond(&self, old: &Self) -> Vec<(&'static str, usize, Vec<u8>)> {
+        const PIECE: usize = 1 << 19;
+        let mut out = vec![];
+        for ((name, new), (_, old)) in self.each().into_iter().zip(old.each()) {
+            for (k, piece) in new.chunks(PIECE).enumerate() {
+                let from = k * PIECE;
+                if old.get(from..from + piece.len()) != Some(piece) {
+                    out.push((name, from, piece.to_vec()));
+                }
+            }
+        }
+        out
+    }
+}
+
+fn pumps_of(world: &ReefWorld) -> VarArray {
+    let pumps = world.config.pumps.iter();
+    pumps.map(|p| crate::pumps::dict(p).to_variant()).collect()
 }
 
 fn live_setup(world: &ReefWorld, refine: i32) -> LiveFlowSetup {
@@ -105,17 +146,10 @@ impl ReefController {
         let Some(world) = self.sim.view.as_ref() else {
             return d;
         };
-        self.live_shape = LiveShape {
-            revision: world.upkeep.revision,
-            coming: None,
-        };
+        let revision = world.upkeep.revision;
         let s = live_setup(world, refine);
         let n = s.dims.len();
-        let ShapeBytes {
-            cells,
-            actuators,
-            canopy,
-        } = ShapeBytes::of(&s);
+        let bytes = ShapeBytes::of(&s);
         let mut init: Vec<u8> = Vec::with_capacity(n * 16);
         for i in 0..n {
             let u = s.init_velocity[i];
@@ -135,55 +169,73 @@ impl ReefController {
         d.set("u_scale", s.u_scale);
         d.set("tau0", s.tau0);
         d.set("cs", s.smagorinsky_cs);
-        d.set("cells", &PackedByteArray::from(cells.as_slice()));
-        d.set("actuators", &PackedByteArray::from(actuators.as_slice()));
-        d.set("canopy", &PackedByteArray::from(canopy.as_slice()));
+        for (name, bytes) in bytes.each() {
+            d.set(name, &PackedByteArray::from(bytes));
+        }
         d.set("init_velocity", &PackedByteArray::from(init.as_slice()));
         d.set("water_surface_y", world.config.dimensions.water_surface_y);
         d.set("tank_x", world.config.dimensions.length_x);
         d.set("tank_z", world.config.dimensions.depth_z);
-        let mut pumps = VarArray::new();
-        for p in &world.config.pumps {
-            pumps.push(&crate::pumps::dict(p).to_variant());
-        }
-        d.set("pumps", &pumps);
+        d.set("pumps", &pumps_of(world));
         d.set("wave", &wave_dict(world.wave()));
+        self.live_shape = LiveShape {
+            revision,
+            known: Arc::new(bytes),
+            ..LiveShape::default()
+        };
         d
     }
 
-    /// What the live water has to go around now, if that has changed since the last call or since
-    /// `live_flow_setup`: `cells`, `actuators` and `canopy` as there, else empty. Worked out on a
-    /// helper thread; call every frame.
+    /// What is new for the live water since `live_flow_setup`, one piece at a time: `bytes` of the `buffer` `cells`,
+    /// `actuators` or `canopy` `from` there on, and at last the new values of `dt`, `u_scale`, `tau0` and `pumps`. Empty
+    /// if there is nothing. Worked out on a helper thread; call every frame.
     #[func]
     fn poll_live_shape(&mut self, refine: i32) -> VarDictionary {
-        let mut d = VarDictionary::new();
         let Some(world) = self.sim.view.as_ref() else {
-            return d;
+            return VarDictionary::new();
         };
-        if let Some(rx) = &self.live_shape.coming {
+        let live = &mut self.live_shape;
+        if let Some(rx) = &live.coming {
             match rx.try_recv() {
-                Ok(s) => {
-                    d.set("cells", &PackedByteArray::from(s.cells.as_slice()));
-                    d.set("actuators", &PackedByteArray::from(s.actuators.as_slice()));
-                    d.set("canopy", &PackedByteArray::from(s.canopy.as_slice()));
-                    self.live_shape.coming = None;
+                Ok(new) => {
+                    live.known = new.bytes;
+                    for (buffer, from, bytes) in new.pieces {
+                        let mut d = VarDictionary::new();
+                        d.set("buffer", buffer);
+                        d.set("from", from as i64);
+                        d.set("bytes", &PackedByteArray::from(bytes));
+                        live.news.push_back(d);
+                    }
+                    let mut d = VarDictionary::new();
+                    for (name, v) in ["dt", "u_scale", "tau0"].into_iter().zip(new.scales) {
+                        d.set(name, v);
+                    }
+                    d.set("pumps", &pumps_of(world));
+                    live.news.push_back(d);
+                    live.coming = None;
                 }
                 Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => self.live_shape.coming = None,
+                Err(TryRecvError::Disconnected) => live.coming = None,
             }
-        } else if self.live_shape.revision != world.upkeep.revision {
-            self.live_shape.revision = world.upkeep.revision;
+        } else if live.news.is_empty() && live.revision != world.upkeep.revision {
+            live.revision = world.upkeep.revision;
             let (tx, rx) = channel();
-            let world = self.sim.copy();
+            let (world, known) = (self.sim.copy(), live.known.clone());
             std::thread::spawn(move || {
                 reef_core::threads::step_back();
                 if let Ok(world) = world.recv() {
-                    let _ = tx.send(ShapeBytes::of(&live_setup(&world, refine)));
+                    let s = live_setup(&world, refine);
+                    let bytes = ShapeBytes::of(&s);
+                    let _ = tx.send(NewShape {
+                        pieces: bytes.beyond(&known),
+                        bytes: Arc::new(bytes),
+                        scales: [s.dt_s, s.u_scale, s.tau0],
+                    });
                 }
             });
-            self.live_shape.coming = Some(rx);
+            live.coming = Some(rx);
         }
-        d
+        live.news.pop_front().unwrap_or_default()
     }
 
     /// Fit, change or remove the wave box: a standing wave of `amplitude_mm` at the end walls

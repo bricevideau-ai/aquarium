@@ -107,21 +107,25 @@ surface_material_override/0 = SubResource("16")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3, 0.52, 0.2)
 
 [node name="Housing" type="MeshInstance3D" parent="TankRoot/LedFixture"]
+cast_shadow = 0
 mesh = SubResource("6")
 surface_material_override/0 = SubResource("7")
 
 [node name="EmitterPanel" type="MeshInstance3D" parent="TankRoot/LedFixture"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.012, 0)
+cast_shadow = 0
 mesh = SubResource("8")
 surface_material_override/0 = SubResource("9")
 
 [node name="BracketLeft" type="MeshInstance3D" parent="TankRoot/LedFixture"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.17, -0.075, -0.195)
+cast_shadow = 0
 mesh = SubResource("10")
 surface_material_override/0 = SubResource("7")
 
 [node name="BracketRight" type="MeshInstance3D" parent="TankRoot/LedFixture"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.17, -0.075, -0.195)
+cast_shadow = 0
 mesh = SubResource("10")
 surface_material_override/0 = SubResource("7")
 

@@ -1,6 +1,8 @@
 //! Corals that grow as mats (*Xenia*, *Briareum*, *Zoanthus*, mushrooms) and leather corals for the viewer: a stalk,
 //! pad of crust or disc per head, and its polyps or tentacles.
 
+use std::collections::HashMap;
+
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{ArrayMesh, MultiMesh};
 use godot::prelude::*;
@@ -12,7 +14,8 @@ use reef_procgen::mushroom::{self, mushroom_mesh, tentacle_mesh, DiscStyle, Mush
 use reef_procgen::proc_mesh::ProcMesh;
 use reef_procgen::{polyp, zoanthid};
 
-use crate::coralvis::{first_walls, SAME_M};
+use crate::coralvis::{first_walls, places, Walls, SAME_M};
+use crate::growth::{say, say_mesh, Say};
 
 /// Steps for each factor e in the number of polyps: 4% each.
 const STEPS_PER_E: f32 = 25.0;
@@ -33,14 +36,6 @@ fn revision(h: &Head) -> i64 {
     (grown * ROOM + (h.symbionts * TENTHS) as i64) * ROOM + (h.open * TENTHS) as i64
 }
 
-pub fn heads(world: Option<&ReefWorld>) -> VarDictionary {
-    let mut d = VarDictionary::new();
-    for h in world.iter().flat_map(|w| &w.mat_corals.heads) {
-        d.set(h.seed as i64, revision(h));
-    }
-    d
-}
-
 /// Size at which a head that is a single polyp is drawn (1 = full-grown): a bud grows first in width,
 /// so that it soon fills its place in the mat, then in flesh.
 fn drawn_size(polyps: f32) -> f32 {
@@ -48,29 +43,29 @@ fn drawn_size(polyps: f32) -> f32 {
     polyps.powf(FLESH_LATER)
 }
 
-/// Planes between each polyp that packs and up to eight it touches, by `seed`: (normal, distance from
+/// Planes between each polyp that packs and up to eight it touches, by seed: (normal, distance from
 /// the origin), out of the polyp. Both of a pair get the same plane, nearer to the smaller one.
-pub fn walls(world: Option<&ReefWorld>) -> VarDictionary {
+pub(crate) fn walls(world: &ReefWorld) -> HashMap<u32, Walls> {
     /// Reach of an open full-grown polyp with its tentacles (m).
     const REACH: f32 = 0.0072;
     /// Height of its disc over the end of the stalk (m).
     const DISC_M: f32 = 0.0075;
     /// The smaller of two polyps keeps at least this share of the way between them.
     const LEAST: f32 = 0.35;
-    let mut d = VarDictionary::new();
-    let list: Vec<(i64, Vector3, f32)> = world
+    let list: Vec<(u32, Vector3, f32)> = world
+        .mat_corals
+        .heads
         .iter()
-        .flat_map(|w| &w.mat_corals.heads)
         .filter(|h| h.traits().packs)
         .map(|h| {
             // In steps of 4%, so that the planes move only now and then
             let polyps = (steps_grown(h.polyps) / STEPS_PER_E).exp();
             let size = drawn_size(polyps);
             let disc = vec3(h.anchor) + vec3(h.axis()) * (h.stalk_m() + DISC_M * size);
-            (h.seed as i64, disc, REACH * size)
+            (h.seed, disc, REACH * size)
         })
         .collect();
-    for &(seed, at, r) in &list {
+    let of = |&(seed, at, r): &(u32, Vector3, f32)| {
         let near: Vec<(f32, Vector4)> = list
             .iter()
             .filter(|o| o.0 != seed)
@@ -86,9 +81,9 @@ pub fn walls(world: Option<&ReefWorld>) -> VarDictionary {
                 Some((share * far, Vector4::new(n.x, n.y, n.z, c)))
             })
             .collect();
-        d.set(seed, &first_walls(near));
-    }
-    d
+        (seed, first_walls(near))
+    };
+    list.iter().map(of).collect()
 }
 
 /// One polyp of a species, from coarse to fine.
@@ -122,7 +117,7 @@ fn array_mesh(mesh: &ProcMesh) -> Gd<ArrayMesh> {
     out
 }
 
-/// A mushroom on a flat rock at `at`, without a tank, for the gallery: like [`head`].
+/// A mushroom on a flat rock at `at`, without a tank, for the gallery: with the `mesh`, `polyps`, `stem` and `disc`.
 pub fn sample(species: i64, at: Vector3, width_m: f32, mouths: i64, seed: i64) -> VarDictionary {
     let mut d = VarDictionary::new();
     let Some(&species) = MatSpecies::ALL.get(species as usize) else {
@@ -152,7 +147,7 @@ pub fn sample(species: i64, at: Vector3, width_m: f32, mouths: i64, seed: i64) -
     d
 }
 
-/// A leather coral on a flat rock at `at`, without a tank, for the gallery: like [`head`].
+/// A leather coral on a flat rock at `at`, without a tank, for the gallery: with the `mesh`, `polyps`, `stem` and `disc`.
 pub fn leather_sample(species: i64, at: Vector3, width_m: f32, seed: i64) -> VarDictionary {
     let mut d = VarDictionary::new();
     let species = MatSpecies::ALL.get(species as usize);
@@ -190,44 +185,53 @@ fn vec3(a: [f32; 3]) -> Vector3 {
 }
 
 fn multimesh(list: &[Polyp], mesh: &Gd<ArrayMesh>) -> Gd<MultiMesh> {
-    const M_PER_MM: f32 = 1e-3;
-    /// A direction along no axis, to turn from.
-    const ASKEW: Vector3 = Vector3::new(0.31, 0.17, 0.93);
-    /// Makes a second random number of the first.
-    const ANOTHER: f32 = 57.31;
     let mut mm = MultiMesh::new_gd();
     mm.set_transform_format(TransformFormat::TRANSFORM_3D);
     mm.set_use_custom_data(true);
     mm.set_mesh(mesh);
     mm.set_instance_count(list.len() as i32);
-    for (i, p) in list.iter().enumerate() {
+    mm.set_buffer(&PackedFloat32Array::from(placed(list).as_slice()));
+    mm
+}
+
+/// Where the polyps of a head are, with (random, height, size, random) of each, see [`places`].
+fn placed(list: &[Polyp]) -> Vec<f32> {
+    const M_PER_MM: f32 = 1e-3;
+    /// A direction along no axis, to turn from.
+    const ASKEW: Vector3 = Vector3::new(0.31, 0.17, 0.93);
+    /// Makes a second random number of the first.
+    const ANOTHER: f32 = 57.31;
+    places(list.iter().map(|p| {
         // Millimetres to metres, turned about its axis at random
         let up = vec3(p.normal);
         let side = up.cross(ASKEW).normalized();
         let side = side.rotated(up, p.random * 7.0) * p.size * M_PER_MM;
         let up = up * p.size * M_PER_MM;
         let third = side.cross(up) / (p.size * M_PER_MM);
-        let basis = Basis::from_cols(side, up, third);
-        mm.set_instance_transform(i as i32, Transform3D::new(basis, vec3(p.pos)));
-        mm.set_instance_custom_data(
-            i as i32,
-            Color::from_rgba(p.random, p.height, p.size, (p.random * ANOTHER).fract()),
-        );
-    }
-    mm
+        let own = [p.random, p.height, p.size, (p.random * ANOTHER).fract()];
+        (Basis::from_cols(side, up, third), vec3(p.pos), own)
+    }))
 }
 
-/// `species`, `mesh` (the stalk or crust), `polyps` (a `MultiMesh` for each mesh in `polyps`), `bounds` of the head
-/// with its polyps, `anchor`, `stem` (from the anchor to the crown), `disc` (its radius), `founder` (its fragment), `form` (of colour), and `health` (symbionts, 1 = healthy; light left by its
-/// neighbours). Empty when there is no such head.
-pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDictionary {
-    let mut d = VarDictionary::new();
-    let Some((world, h)) = world.and_then(|w| {
-        let h = w.mat_corals.heads.iter().find(|h| h.seed as i64 == seed)?;
-        Some((w, h))
-    }) else {
-        return d;
-    };
+/// Work out the heads that are not `known` in their state yet, by seed, and hand each with its state to `grown` until that
+/// says to stop.
+pub(crate) fn heads(
+    world: &ReefWorld,
+    known: &HashMap<u32, i64>,
+    mut grown: impl FnMut(u32, i64, Vec<Say>) -> bool,
+) {
+    for h in &world.mat_corals.heads {
+        let key = revision(h);
+        if known.get(&h.seed) != Some(&key) && !grown(h.seed, key, head(world, h)) {
+            return;
+        }
+    }
+}
+
+/// `species`, `mesh` (the stalk or crust), `places` of its polyps, `bounds` of the head
+/// with its polyps, `anchor`, `stem` (from the anchor to the crown), `disc` (its radius), `form` (of colour), and
+/// `health` (symbionts, 1 = healthy; light left by its neighbours).
+fn head(world: &ReefWorld, h: &Head) -> Vec<Say> {
     /// A leather coral stays this far below the surface, and polyps reach out by at most this (m).
     const UNDER_WATER_M: f32 = 0.004;
     const POLYPS_M: f32 = 0.014;
@@ -282,23 +286,23 @@ pub fn head(world: Option<&ReefWorld>, seed: i64, polyps: &VarArray) -> VarDicti
             _ => head_mesh(&shape, &rock),
         }
     };
-    let mesh = array_mesh(&skin);
-    d.set("species", h.species as i64);
-    d.set("mesh", &mesh);
-    let each: VarArray = polyps
-        .at(h.species as usize)
-        .to::<VarArray>()
-        .iter_shared()
-        .map(|m| multimesh(&list, &m.to::<Gd<ArrayMesh>>()).to_variant())
-        .collect();
-    d.set("polyps", &each);
+    let mut says = vec![];
+    say_mesh(&mut says, "mesh", &skin);
+    let places = placed(&list);
     let reach = Vector3::ONE * (h.crown_m() + h.stalk_m() + h.rise_m() + POLYPS_M);
     let anchor = vec3(h.anchor);
-    d.set("bounds", Aabb::new(anchor - reach, reach * 2.0));
-    d.set("anchor", anchor);
-    d.set("stem", vec3(h.axis()) * (h.stalk_m() + h.rise_m()));
-    d.set("disc", h.crown_m());
-    d.set("form", h.look() as i64);
-    d.set("health", Vector2::new(h.symbionts, h.open));
-    d
+    let stem = vec3(h.axis()) * (h.stalk_m() + h.rise_m());
+    let (species, form, disc) = (h.species as i64, h.look() as i64, h.crown_m());
+    let health = Vector2::new(h.symbionts, h.open);
+    says.push(say(move |d| {
+        d.set("places", &PackedFloat32Array::from(places.as_slice()));
+        d.set("species", species);
+        d.set("bounds", Aabb::new(anchor - reach, reach * 2.0));
+        d.set("anchor", anchor);
+        d.set("stem", stem);
+        d.set("disc", disc);
+        d.set("form", form);
+        d.set("health", health);
+    }));
+    says
 }

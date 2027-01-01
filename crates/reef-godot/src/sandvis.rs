@@ -16,6 +16,7 @@ pub struct PatchChannels<'a> {
     pub par: &'a [f32],
     pub health: &'a [f32],
     pub eco: &'a [[f32; 4]],
+    pub open: &'a [f32],
 }
 
 /// Size of a bin of sand patches, and how many of them away a patch still counts.
@@ -192,8 +193,10 @@ pub(crate) fn sand_top_faces(world: &ReefWorld, ch: &PatchChannels, data_cutaway
             let mut par = 0.0;
             let mut hl = 0.0;
             let mut eco = [0.0f32; 4];
+            let mut open = 0.0;
             let mut wsum = 0.0;
             for &(p, wt) in &w {
+                open += ch.open[p] * wt;
                 for c in 0..3 {
                     col[c] += ch.col[p][c] * wt;
                 }
@@ -211,8 +214,10 @@ pub(crate) fn sand_top_faces(world: &ReefWorld, ch: &PatchChannels, data_cutaway
                 eco.iter_mut().for_each(|v| *v *= inv);
                 cca *= inv;
                 par *= inv;
+                open *= inv;
                 hl *= inv;
             } else {
+                open = 1.0;
                 par = UNKNOWN_LIGHT;
                 hl = 1.0;
             }
@@ -222,7 +227,8 @@ pub(crate) fn sand_top_faces(world: &ReefWorld, ch: &PatchChannels, data_cutaway
             custom0.push(eco.map(to_byte));
             let fines = node_value(s, &s.fines_active, i, k);
             let fresh = node_value(s, &s.fresh, i, k);
-            custom1.push([255, to_byte(fines * FINES_X), to_byte(fresh), 255]);
+            let (fines, fresh) = (to_byte(fines * FINES_X), to_byte(fresh));
+            custom1.push([255, fines, fresh, to_byte(open)]);
         }
     }
     for k in 0..nnz - 1 {
