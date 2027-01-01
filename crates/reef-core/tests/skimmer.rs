@@ -5,18 +5,8 @@ use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_kernels::chem::{SP_DOC, SP_NO3};
 
 fn tank(flow_lph: f32) -> ReefWorld {
-    let flow = FlowSolveOptions {
-        coarse_steps: 900,
-        warmup_steps: 160,
-        average_steps: 45,
-        ..Default::default()
-    };
-    let light = LightSolveOptions {
-        direct_samples: 4,
-        bounce_samples: 4,
-        volume_samples: 4,
-        ..Default::default()
-    };
+    let flow = FlowSolveOptions::steps(900, 160, 45);
+    let light = LightSolveOptions::samples(4, 4, 4);
     let config = TankConfig {
         skimmer: (flow_lph > 0.0).then_some(SkimmerConfig {
             flow_lph,

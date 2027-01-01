@@ -25,7 +25,8 @@ use crate::light::LightFieldCache;
 use crate::macroalga::{
     fluid_cell, leaf_transfer, quota_limit, room, uptake, water_speed, DIFFUSIVITY_N, DIFFUSIVITY_P,
 };
-use crate::matter::{uptake_dues, Cnp, Shortfall};
+use crate::matter::{uptake_dues, BulkFlux, Cnp, Shortfall};
+use crate::per_species;
 use crate::random::{roll, unit_24};
 use crate::rockwork::Moves;
 pub use crate::seaweed_traits::{Form, Grazer, SeaweedSpecies, SeaweedTraits, Spreads, N_SEAWEEDS};
@@ -227,9 +228,9 @@ impl Tuft {
 
     fn stand_on(&mut self, i: usize, baked: &BakedAquascape) {
         let p = &baked.patches;
-        let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+        let n = p.normal(i);
         self.patch = i;
-        self.pos = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+        self.pos = p.pos(i);
         self.up = match self.traits().form {
             Form::Bubble => n,
             Form::Ball => [0.0, 1.0, 0.0],
@@ -275,8 +276,7 @@ pub(crate) struct Ground<'a> {
 
 impl Ground<'_> {
     fn at(&self, i: usize) -> V3 {
-        let p = &self.baked.patches;
-        [p.pos_x[i], p.pos_y[i], p.pos_z[i]]
+        self.baked.patches.pos(i)
     }
 
     /// Light at midday on patch `i`, `0..1` of what the species can use.
@@ -305,7 +305,7 @@ impl Ground<'_> {
         };
         let side = site::GLASS.max(0.5 * ball);
         let above: V3 = std::array::from_fn(|k| {
-            let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+            let n = p.normal(i);
             let up = if t.form == Form::Bubble || k != 1 {
                 0.0
             } else {
@@ -351,6 +351,7 @@ pub struct SeaweedState {
     /// Lime of dead segments, which end as sand (`mol`). Not followed further.
     pub lime_shed_mol: f64,
     /// Plants that have spawned, by species.
+    #[serde(with = "crate::per_species")]
     pub spawned: [u32; N_SEAWEEDS],
     /// Moles per species still to be given to the water, and where if nothing grows any more.
     due_mol: Vec<f64>,
@@ -368,6 +369,39 @@ pub struct SeaweedState {
     omega: Vec<f32>,
     #[serde(skip)]
     spawning_hour: bool,
+}
+
+/// [`SeaweedState`] in saves of versions 44 and 45, with an array instead of a list.
+#[derive(Deserialize)]
+pub(crate) struct SeaweedStateV45 {
+    tufts: Vec<Tuft>,
+    gametes: Cnp,
+    lime_shed_mol: f64,
+    spawned: [u32; 7],
+    due_mol: Vec<f64>,
+    due_cell: usize,
+    next_id: u32,
+    rng: u32,
+    revision: u32,
+    drawn_g: f32,
+}
+
+impl From<SeaweedStateV45> for SeaweedState {
+    fn from(v: SeaweedStateV45) -> Self {
+        Self {
+            tufts: v.tufts,
+            gametes: v.gametes,
+            lime_shed_mol: v.lime_shed_mol,
+            spawned: per_species::padded(&v.spawned),
+            due_mol: v.due_mol,
+            due_cell: v.due_cell,
+            next_id: v.next_id,
+            rng: v.rng,
+            revision: v.revision,
+            drawn_g: v.drawn_g,
+            ..Self::default()
+        }
+    }
 }
 
 impl SeaweedState {
@@ -602,6 +636,7 @@ impl SeaweedState {
         } = *waters;
         self.pending.clear();
         let nb = chem.bulk_dims.len();
+        let mut out = BulkFlux::new(flux, nb);
         let ends = hour_of_day + dt_s / SECONDS_PER_HOUR;
         self.spawning_hour = hour_of_day <= SPAWNS_AT_H && SPAWNS_AT_H < ends;
         self.gross_c = vec![0.0; self.tufts.len()];
@@ -663,11 +698,11 @@ impl SeaweedState {
                 let mol = g * dt_s;
                 let want = [nh4 * mol, no3 * mol, po4 * mol, gross - resp];
 
-                flux[SP_DIC * nb + i] -= want[3];
+                out.take(SP_DIC, i, want[3]);
                 // Building nitrate into tissue frees two more O2 than ammonium does
-                flux[SP_O2 * nb + i] += want[3] + 2.0 * want[1];
+                out.give(SP_O2, i, want[3] + 2.0 * want[1]);
                 for (s, sp) in NUTRIENTS.into_iter().enumerate() {
-                    flux[sp * nb + i] -= want[s];
+                    out.take(sp, i, want[s]);
                 }
                 self.pending.push(Request {
                     tuft: k,
@@ -683,7 +718,7 @@ impl SeaweedState {
             let f = 1.0 - (-GAMETES_ROT * dt_s as f64 / SECONDS_PER_DAY as f64).exp();
             let rot = self.gametes.scaled(f);
             self.gametes.add(rot.scaled(-1.0));
-            let mut add = |sp: usize, mol: f64| flux[sp * nb + self.due_cell] += mol as f32;
+            let mut add = |sp: usize, mol: f64| out.give(sp, self.due_cell, mol as f32);
             add(SP_DIC, rot.c);
             add(SP_O2, -rot.c);
             add(SP_TAN, rot.n);
@@ -696,10 +731,10 @@ impl SeaweedState {
                 continue;
             }
             if self.pending.is_empty() {
-                flux[sp * nb + self.due_cell] += due as f32;
+                out.give(sp, self.due_cell, due as f32);
             }
             for r in &self.pending {
-                flux[sp * nb + r.bulk] += due as f32 * r.share;
+                out.give(sp, r.bulk, due as f32 * r.share);
             }
         }
     }

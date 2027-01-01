@@ -55,6 +55,7 @@ use crate::fish_swim::Station;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
 use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
+use crate::per_species;
 use crate::random::{roll, unit_24, unit_8};
 use crate::rockwork::Moves;
 use crate::shrimp_den::{Den, Digging};
@@ -636,11 +637,11 @@ impl Shrimp {
 
     fn stand_on(&mut self, patch: usize, baked: &BakedAquascape) {
         let p = &baked.patches;
-        let to = at(baked, patch);
+        let to = baked.patches.pos(patch);
         let dir: [f32; 3] = std::array::from_fn(|k| to[k] - self.pos[k]);
         self.patch_idx = patch;
         self.pos = to;
-        self.normal = [p.norm_x[patch], p.norm_y[patch], p.norm_z[patch]];
+        self.normal = p.normal(patch);
         let l = dist(dir, [0.0; 3]).max(1e-6);
         self.heading = tangent(
             self.normal,
@@ -693,6 +694,7 @@ pub struct ShrimpState {
     pub exported: Cnp,
     pub eaten: Cnp,
     pub returned: Cnp,
+    #[serde(with = "crate::per_species")]
     tally: [Tally; ShrimpSpecies::ALL.len()],
     next_id: u32,
     /// Derived from the geometry and the corals; empty until needed.
@@ -703,21 +705,29 @@ pub struct ShrimpState {
     corals: Vec<[f32; 3]>,
 }
 
-/// [`ShrimpState`] in saves of versions 17 to 36, with three species.
+/// [`ShrimpState`] in saves up to version 45, whose tally of `N` species is shorter.
 #[derive(Deserialize)]
-pub(crate) struct ShrimpStateV36 {
+#[serde(bound = "[Tally; N]: Deserialize<'de>")]
+pub(crate) struct SavedShrimpState<const N: usize> {
     shrimps: Vec<Shrimp>,
     remains: Vec<Remains>,
     imported: Cnp,
     exported: Cnp,
     eaten: Cnp,
     returned: Cnp,
-    tally: [Tally; 3],
+    tally: [Tally; N],
     next_id: u32,
 }
 
-impl From<ShrimpStateV36> for ShrimpState {
-    fn from(v: ShrimpStateV36) -> Self {
+/// In saves of versions 17 to 36.
+pub(crate) type ShrimpStateV36 = SavedShrimpState<3>;
+/// In saves of versions 37 to 44, without the pistol shrimp.
+pub(crate) type ShrimpStateV44 = SavedShrimpState<4>;
+/// In saves of version 45.
+pub(crate) type ShrimpStateV45 = SavedShrimpState<5>;
+
+impl<const N: usize> From<SavedShrimpState<N>> for ShrimpState {
+    fn from(v: SavedShrimpState<N>) -> Self {
         Self {
             shrimps: v.shrimps,
             remains: v.remains,
@@ -725,36 +735,7 @@ impl From<ShrimpStateV36> for ShrimpState {
             exported: v.exported,
             eaten: v.eaten,
             returned: v.returned,
-            tally: std::array::from_fn(|k| v.tally.get(k).copied().unwrap_or_default()),
-            next_id: v.next_id,
-            ..Self::default()
-        }
-    }
-}
-
-/// [`ShrimpState`] in saves of versions 37 to 42, without the pistol shrimp.
-#[derive(Deserialize)]
-pub(crate) struct ShrimpStateV42 {
-    shrimps: Vec<Shrimp>,
-    remains: Vec<Remains>,
-    imported: Cnp,
-    exported: Cnp,
-    eaten: Cnp,
-    returned: Cnp,
-    tally: [Tally; 4],
-    next_id: u32,
-}
-
-impl From<ShrimpStateV42> for ShrimpState {
-    fn from(v: ShrimpStateV42) -> Self {
-        Self {
-            shrimps: v.shrimps,
-            remains: v.remains,
-            imported: v.imported,
-            exported: v.exported,
-            eaten: v.eaten,
-            returned: v.returned,
-            tally: std::array::from_fn(|k| v.tally.get(k).copied().unwrap_or_default()),
+            tally: per_species::padded(&v.tally),
             next_id: v.next_id,
             ..Self::default()
         }
@@ -824,13 +805,13 @@ impl ShrimpState {
         const MOVED_M: f32 = 0.03;
         let near = (0..baked.patches.len())
             .filter(|&i| self.walkable[i])
-            .map(|i| (dist(at(baked, i), mouth), i))
+            .map(|i| (dist(baked.patches.pos(i), mouth), i))
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let Some((far, home)) = near else {
             return;
         };
         for s in &mut self.shrimps {
-            let lives = dist(at(baked, s.home), mouth);
+            let lives = dist(baked.patches.pos(s.home), mouth);
             if s.species.traits().digs && s.home != home && lives > far + MOVED_M {
                 s.home = home;
                 s.stand_on(home, baked);
@@ -899,7 +880,7 @@ impl ShrimpState {
                 hunting: false,
                 home,
                 patch_idx: home,
-                pos: at(baked, home),
+                pos: baked.patches.pos(home),
                 normal: [0.0, 1.0, 0.0],
                 heading: [0.0, 0.0, 1.0],
                 route: Vec::new(),
@@ -962,7 +943,7 @@ impl ShrimpState {
         self.refresh_walkable(baked);
         self.corals = (0..baked.patches.len())
             .filter(|&i| blocked.iter().any(|b| b.get(i) == Some(&true)))
-            .map(|i| at(baked, i))
+            .map(|i| baked.patches.pos(i))
             .collect();
         for b in blocked {
             for (w, taken) in self.walkable.iter_mut().zip(b.iter()) {
@@ -977,7 +958,7 @@ impl ShrimpState {
         let tank = &baked.field.tank;
         self.walkable = (0..p.len())
             .map(|i| {
-                let on = at(baked, i);
+                let on = baked.patches.pos(i);
                 let over: [f32; 3] = [
                     on[0] + room::LEGS_M * p.norm_x[i],
                     on[1] + room::LEGS_M * p.norm_y[i],
@@ -1011,11 +992,15 @@ impl ShrimpState {
             .shrimps
             .iter()
             .filter(|s| s.species == species)
-            .map(|s| at(baked, s.home))
+            .map(|s| baked.patches.pos(s.home))
             .collect();
-        let others: Vec<[f32; 3]> = self.shrimps.iter().map(|s| at(baked, s.home)).collect();
+        let others: Vec<[f32; 3]> = self
+            .shrimps
+            .iter()
+            .map(|s| baked.patches.pos(s.home))
+            .collect();
         let score = |i: usize| {
-            let q = at(baked, i);
+            let q = baked.patches.pos(i);
             let par = light.peak_patch_par[i];
             let shade = if species.hides() {
                 1.0 - (par / DARK_PAR).min(home::TOO_BRIGHT)
@@ -1109,7 +1094,7 @@ impl ShrimpState {
     ) {
         s.route.clear();
         let here = s.pos;
-        let near = |i: usize, q: [f32; 3]| dist(at(baked, i), q) < WALKS_UP * REACH_M;
+        let near = |i: usize, q: [f32; 3]| dist(baked.patches.pos(i), q) < WALKS_UP * REACH_M;
         let resting = s.shell_is_soft() || s.random() > s.activity(light_mult);
         if !resting && s.hunting {
             let prey = ecology
@@ -1130,7 +1115,7 @@ impl ShrimpState {
                 .remains
                 .iter()
                 .filter(|r| r.food.c > CRUMB_MOL_C)
-                .map(|r| at(baked, r.patch))
+                .map(|r| baked.patches.pos(r.patch))
                 .min_by(|a, b| dist(*a, here).total_cmp(&dist(*b, here)));
             if let Some(way) =
                 meal.and_then(|q| self.find_route(s.patch_idx, baked, |i| near(i, q)))
@@ -1144,12 +1129,12 @@ impl ShrimpState {
         } else {
             // Of a few places around its home, the one with most to pick up
             let trip_m = s.species.traits().trip_m;
-            let home = at(baked, s.home);
+            let home = baked.patches.pos(s.home);
             let n = baked.patches.len();
             let mut best = (f32::MIN, s.home);
             for _ in 0..60 {
                 let i = ((s.random() * n as f32) as usize).min(n - 1);
-                let far = dist(at(baked, i), home);
+                let far = dist(baked.patches.pos(i), home);
                 if !self.walkable[i] || far > trip_m {
                     continue;
                 }
@@ -1216,7 +1201,7 @@ impl ShrimpState {
         baked: &BakedAquascape,
     ) {
         let p = &baked.patches;
-        let normal = [p.norm_x[patch], p.norm_y[patch], p.norm_z[patch]];
+        let normal = p.normal(patch);
         self.eaten.add(food);
         self.remains.push(Remains {
             of: RemainsOf::Fish(species),
@@ -1305,7 +1290,7 @@ impl ShrimpState {
         self.remains.push(Remains {
             of: RemainsOf::Coral,
             patch,
-            normal: [p.norm_x[patch], p.norm_y[patch], p.norm_z[patch]],
+            normal: p.normal(patch),
             heading: [1.0, 0.0, 0.0],
             length_m: SCRAPS_M,
             food: tissue,
@@ -1499,7 +1484,7 @@ impl ShrimpState {
             .remains
             .iter_mut()
             .filter(|r| r.food.c > CRUMB_MOL_C)
-            .find(|r| dist(at(tank.baked, r.patch), here) < REACH_M);
+            .find(|r| dist(tank.baked.patches.pos(r.patch), here) < REACH_M);
         if let Some(r) = meal {
             let bite = r.food.scaled((room_c * share as f64 / r.food.c).min(1.0));
             r.food.add(bite.scaled(-1.0));
@@ -1609,7 +1594,7 @@ impl ShrimpState {
             } else {
                 traits.pairs && company > 1
             };
-            let home = at(tank.baked, shrimps[k].home);
+            let home = tank.baked.patches.pos(shrimps[k].home);
             let length_m = shrimps[k].length_m;
             let hunted = shrimps.iter().enumerate().any(|(j, o)| {
                 o.species.traits().fierce
@@ -1617,7 +1602,7 @@ impl ShrimpState {
                     && !dead.contains(&j)
                     && !o.shell_is_soft()
                     && length_m < TOO_LARGE * o.length_m
-                    && dist(at(tank.baked, o.home), home) < TERRITORY_M
+                    && dist(tank.baked.patches.pos(o.home), home) < TERRITORY_M
             });
             let s = &mut shrimps[k];
             let cell = tank.baked.patches.bulk_cell_idx[s.patch_idx] as usize;
@@ -1742,7 +1727,7 @@ impl ShrimpState {
                 } else {
                     let p = &baked.patches;
                     let i = s.patch_idx;
-                    s.normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+                    s.normal = p.normal(i);
                     s.heading = tangent(s.normal, s.heading);
                     s.pause_s = REST_SWUM_S[0] + REST_SWUM_S[1] * s.random();
                 }
@@ -1788,7 +1773,7 @@ impl ShrimpState {
             };
             let next = next as usize;
             let p = &baked.patches;
-            let to = at(baked, next);
+            let to = baked.patches.pos(next);
             let dir: [f32; 3] = std::array::from_fn(|k| to[k] - s.pos[k]);
             let left = dist(dir, [0.0; 3]);
             let want = tangent(s.normal, dir);
@@ -1802,7 +1787,7 @@ impl ShrimpState {
             for k in 0..3 {
                 s.pos[k] += dir[k] / left.max(1e-6) * step;
             }
-            let n = [p.norm_x[next], p.norm_y[next], p.norm_z[next]];
+            let n = p.normal(next);
             let ease = (step / LEANS_OVER_M).min(1.0);
             s.normal = normalize(std::array::from_fn(|k| {
                 s.normal[k] + (n[k] - s.normal[k]) * ease
@@ -1902,7 +1887,7 @@ impl ShrimpState {
         let Some(&goal) = s.route.first().filter(|_| s.species.traits().swims) else {
             return;
         };
-        let to = at(water.baked, goal as usize);
+        let to = water.baked.patches.pos(goal as usize);
         let gap = dist(s.pos, to);
         if gap < SWIM_FROM_M || s.shell_is_soft() {
             return;
@@ -1910,7 +1895,7 @@ impl ShrimpState {
         let mut walk = 0.0;
         let mut q = s.pos;
         for &i in s.route.iter().rev() {
-            let next = at(water.baked, i as usize);
+            let next = water.baked.patches.pos(i as usize);
             walk += dist(q, next);
             q = next;
         }
@@ -1924,7 +1909,7 @@ impl ShrimpState {
         }
         let p = &water.baked.patches;
         let i = goal as usize;
-        let landing = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+        let landing = p.normal(i);
         if let Some(swim) = water.course(s.pos, s.normal, to, landing) {
             s.route.clear();
             s.patch_idx = i;
@@ -1935,11 +1920,11 @@ impl ShrimpState {
     /// From open water to a place to stand: where it was bound, or else the nearest it can reach.
     fn swim_down(&self, s: &mut Shrimp, water: &Water) {
         let p = &water.baked.patches;
-        let landing = |i: usize| [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+        let landing = |i: usize| p.normal(i);
         let up = [0.0, 1.0, 0.0];
         let mut near: Vec<(f32, usize)> = (0..p.len())
             .filter(|&i| self.walkable[i])
-            .map(|i| (dist(at(water.baked, i), s.pos), i))
+            .map(|i| (dist(water.baked.patches.pos(i), s.pos), i))
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         let bound = s.patch_idx;
@@ -1948,12 +1933,18 @@ impl ShrimpState {
             .step_by(near.len().min(LANDINGS_AMONG) / LANDINGS + 1)
             .take(LANDINGS);
         let goals = std::iter::once(bound).chain(some.map(|n| n.1));
-        let found = goals
-            .filter(|&i| self.walkable[i])
-            .find_map(|i| Some((i, water.course(s.pos, up, at(water.baked, i), landing(i))?)));
+        let found = goals.filter(|&i| self.walkable[i]).find_map(|i| {
+            Some((
+                i,
+                water.course(s.pos, up, water.baked.patches.pos(i), landing(i))?,
+            ))
+        });
         let (i, swim) = found.unwrap_or_else(|| {
             let i = near.first().map_or(bound, |n| n.1);
-            (i, Swim::straight(s.pos, at(water.baked, i), landing(i)))
+            (
+                i,
+                Swim::straight(s.pos, water.baked.patches.pos(i), landing(i)),
+            )
         });
         s.route.clear();
         s.patch_idx = i;
@@ -1983,18 +1974,13 @@ impl ShrimpState {
 
 /// Whether it is off the ground it is said to stand on.
 fn adrift(s: &Shrimp, baked: &BakedAquascape) -> bool {
-    dist(s.pos, at(baked, s.patch_idx)) > ADRIFT_M
+    dist(s.pos, baked.patches.pos(s.patch_idx)) > ADRIFT_M
 }
 
 fn startle(s: &mut Shrimp, water: &Water, from: [f32; 3]) {
     s.client = None;
-    let home = at(water.baked, s.home);
+    let home = water.baked.patches.pos(s.home);
     s.swim = Some(water.flick(s.pos, s.normal, s.heading, from, home));
     s.route.clear();
     s.patch_idx = s.home;
-}
-
-fn at(baked: &BakedAquascape, i: usize) -> [f32; 3] {
-    let p = &baked.patches;
-    [p.pos_x[i], p.pos_y[i], p.pos_z[i]]
 }

@@ -3,6 +3,7 @@
 
 use crate::grain_pack::{settle, Grain, PackDomain};
 use crate::loose_sand::{unit, FILLS};
+use crate::proc_mesh::{cross, direction, dot};
 
 type V3 = [f32; 3];
 
@@ -37,23 +38,6 @@ pub struct Pebble {
 pub struct Cover {
     pub pebbles: Vec<Pebble>,
     pub on_top: usize,
-}
-
-fn dot(a: V3, b: V3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn norm(a: V3) -> V3 {
-    let l = dot(a, a).sqrt().max(1e-9);
-    a.map(|v| v / l)
 }
 
 /// Pour pebbles over a bed; `radius` gives the mean radius (m) of one by a random number.
@@ -114,7 +98,7 @@ pub fn cover(bed: &Bed, radius: &dyn Fn(f32) -> f32) -> Cover {
         const LONG: [f32; 2] = [1.15, 0.45];
         let e = (LONG[0] + LONG[1] * l[0]).sqrt();
         let a = l[1] * std::f32::consts::TAU;
-        let short = norm(cross([a.cos(), 0.0, a.sin()], *up));
+        let short = direction(cross([a.cos(), 0.0, a.sin()], *up));
         Pebble {
             pos: g.pos,
             bed: (bed.height)(g.pos[0], g.pos[2]),
@@ -158,14 +142,14 @@ fn lean(grains: &[Grain]) -> Vec<V3> {
         } else {
             (j, d)
         };
-        let n = norm(d);
+        let n = direction(d);
         (0..3).for_each(|k| push[up][k] += n[k]);
     });
     let tipped = |p: &V3| {
         if p[1] <= 0.0 {
             return [0.0, 1.0, 0.0];
         }
-        let n = norm(*p);
+        let n = direction(*p);
         let side = n[0].hypot(n[2]);
         let less = (MOST / side.max(1e-6)).min(1.0);
         let (x, z) = (n[0] * less, n[2] * less);

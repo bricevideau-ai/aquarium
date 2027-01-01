@@ -417,18 +417,8 @@ mod tests {
         cfg.cleanup_crew.fishes[FishSpecies::PinkGoby as usize] = pink;
         cfg.bed.mid_screen_depth_m = screen;
         cfg.cleanup_crew.fishes[FishSpecies::WatchmanGoby as usize] = gobies;
-        let flow = FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        };
-        let light = LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        };
+        let flow = FlowSolveOptions::steps(300, 80, 30);
+        let light = LightSolveOptions::samples(8, 8, 4);
         let mut w = ReefWorld::build(cfg, flow, light);
         w.sim_time_s = 5.0 * 3600.0;
         w.prepare_fishes();

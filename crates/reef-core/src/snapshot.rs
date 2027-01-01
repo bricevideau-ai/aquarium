@@ -7,115 +7,124 @@
 //! load, because it is cheap and deterministic from the config. A loaded world continues
 //! bit-for-bit like the world that was saved.
 //!
-//! Layout: `b"REEF"`, `u32` format version (LE), then a [postcard] payload of the checkpoint.
+//! Layout: `b"REEF"`, `u32` format version, then sections, each a name (`u8` length, UTF-8), the `u64` length of what
+//! follows, and that, encoded with [postcard]. All numbers are little-endian.
+//!
+//! New state gets a section of its own, read with [`Sections::or_default`]: a save from before it then loads without
+//! any other change, and needs no new version. So does a new species, as long as counts per species go through
+//! [`crate::per_species`]. The version only changes when an existing section changes its meaning; give that section
+//! another name instead if you can. [`old`] reads what was written before there were sections.
 
+mod old;
+
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
 use reef_kernels::chem::{PoreReactionParams, N_SPECIES};
 use reef_procgen::{bake_aquascape, AquascapeField};
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 
-use crate::burrow::Burrow;
 use crate::cca::CcaState;
 use crate::chemistry::BulkChemState;
 use crate::config::TankConfig;
-use crate::coral::CoralState;
+use crate::coral::{CoralState, StonySpecies};
+use crate::coral_sheet::Sheet;
 use crate::cucumber::CucumberState;
 use crate::ecology::EcologyState;
-use crate::fish::{FishSpecies, FishState, FishStateV21};
+use crate::fish::FishState;
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
-use crate::macroalga::{MacroalgaState, MacroalgaStateV8};
+use crate::macroalga::MacroalgaState;
 use crate::mat_coral::MatCoralState;
 use crate::obstruction::{water_cells, FlowUpkeep, SavedUpkeep};
+use crate::per_species;
 use crate::percolation::{DarcyFlowCache, SandBedChemState};
 use crate::refugium::Refugium;
 use crate::sand_star::SandStarState;
 use crate::sandbed::SandSurface;
-use crate::seaweed::SeaweedState;
 use crate::settled::SettledState;
-use crate::shrimp::{ShrimpState, ShrimpStateV36, ShrimpStateV42};
-use crate::snail_life::{
-    SnailLife, SnailLifeV14, SnailLifeV24, SnailLifeV31, SnailLifeV35, SnailLifeV38, SnailLifeV42,
-};
+use crate::shrimp::ShrimpState;
+use crate::skimmer::Skimmate;
+use crate::snail_life::SnailLife;
 use crate::thermal::ThermalState;
-use crate::urchin::UrchinState;
+use crate::urchin::{UrchinSpecies, UrchinState};
 use crate::world::ReefWorld;
 
 const MAGIC: &[u8; 4] = b"REEF";
-/// Version 1 only stored temperatures and a few cached fields and could not restore a world.
-/// Version 8 appended a single macroalga to version 7, version 9 holds several, and urchins, and
-/// version 10 appended sea cucumbers, version 11 stony corals, version 12 mat
-/// corals (*Xenia*), and version 13 the species of the stony corals (before, all were
-/// *Stylophora*), and version 14 how the snails feed and breed (snails of older saves start out
-/// well fed), version 16 dove snails and *Nassarius*, version 17 shrimps, version 18 fishes, version 19 the
-/// sugars that coralline crusts hold, version 20 the corals and sand the flow was solved around, version 21 the swing of pulsing
-/// pumps, version 22 more than one species of fish, version 23 which parts of the stony corals are
-/// bare (in older saves none), version 24 hair algae (in older saves none),
-/// version 25 hermit crabs, and version 26 the mucus on the sand, and version 27 what the skimmer took out (in older saves
-/// none), and version 28 the refugium, a checkpoint within the checkpoint, version 29 the drifting waste, version 30 the film on the water, version 31 how many fishes suffocated, version 32 the counts of *Collonista*, version 33 the iron that leaves the sand, version 34 the phosphate on sand and rock, version 35 anemones, giant clams and feather dusters, and version 36 the counts of emerald crabs, brittle stars, *Astraea* and *Turbo*, version 37 coral banded shrimps and which species the urchins are, version 38 the counts of nine more fishes that suffocated, version 39 sand stars and the counts of serpent stars, version 40 the burrow of the gobies, version 41 the count of pink-spotted gobies that suffocated, version 42 a burrow for each species of goby (in older saves they share one), version 43 the counts of spiny star snails, version 44 the seaweeds other than the *Sargassum*, and version 45 the counts of pistol shrimps and the burrow of those that live alone. All of them still load. Version 15 was an unfinished build of the shrimps.
-pub const FORMAT_VERSION: u32 = 45;
-const VERSION_WITHOUT_MACROALGA: u32 = 7;
-const VERSION_ONE_MACROALGA: u32 = 8;
-const VERSION_WITHOUT_CUCUMBERS: u32 = 9;
-const VERSION_WITHOUT_CORALS: u32 = 10;
-const VERSION_WITHOUT_MAT_CORALS: u32 = 11;
-const VERSION_ONE_STONY_CORAL: u32 = 12;
-const VERSION_WITHOUT_SNAIL_LIFE: u32 = 13;
-const VERSION_THREE_SNAILS: u32 = 14;
-const VERSION_SHRIMP_DRAFT: u32 = 15;
-const VERSION_WITHOUT_SHRIMPS: u32 = 16;
-const VERSION_WITHOUT_FISHES: u32 = 17;
-const VERSION_WITHOUT_CRUST_RESERVE: u32 = 18;
-const VERSION_WITHOUT_UPKEEP: u32 = 19;
-const VERSION_WITHOUT_SWING: u32 = 20;
-const VERSION_ONE_FISH: u32 = 21;
-const VERSION_ALL_FLESH: u32 = 22;
-const VERSION_WITHOUT_HAIR: u32 = 23;
-const VERSION_WITHOUT_HERMITS: u32 = 24;
-const VERSION_WITHOUT_MUCUS: u32 = 25;
-const VERSION_WITHOUT_SKIMMER: u32 = 26;
-const VERSION_WITHOUT_REFUGIUM: u32 = 27;
-const VERSION_WITHOUT_DRIFT: u32 = 28;
-const VERSION_WITHOUT_FILM: u32 = 29;
-const VERSION_WITHOUT_BREATH: u32 = 30;
-const VERSION_WITHOUT_COLLONISTA: u32 = 31;
-const VERSION_WITHOUT_IRON: u32 = 32;
-const VERSION_WITHOUT_BOUND_PHOSPHATE: u32 = 33;
-const VERSION_WITHOUT_SETTLED: u32 = 34;
-const VERSION_WITHOUT_CRABS: u32 = 35;
-const VERSION_THREE_SHRIMPS: u32 = 36;
-const VERSION_SEVEN_FISHES: u32 = 37;
-const VERSION_WITHOUT_SAND_STARS: u32 = 38;
-const VERSION_WITHOUT_BURROW: u32 = 39;
-const VERSION_SIXTEEN_FISHES: u32 = 40;
-const VERSION_ONE_BURROW: u32 = 41;
-const VERSION_WITHOUT_STAR_SNAILS: u32 = 42;
-const VERSION_WITHOUT_SEAWEEDS: u32 = 43;
-const VERSION_FOUR_SHRIMPS: u32 = 44;
+/// Version 46 holds sections. Versions 7 to 45 still load, see [`old`].
+pub const FORMAT_VERSION: u32 = 46;
 
-#[derive(Serialize)]
-struct CheckpointRef<'a> {
-    /// JSON, so config fields added later with `#[serde(default)]` still load
-    config_json: String,
-    sim_time_s: f64,
-    start_hour_of_day: f32,
-    flow: &'a FlowFieldCache,
-    darcy: &'a DarcyFlowCache,
-    light: &'a LightFieldCache,
-    thermal: &'a ThermalState,
-    sand_chem: &'a SandBedChemState,
-    bulk_chem: &'a BulkChemState,
-    cca: &'a CcaState,
-    ecology: &'a EcologyState,
-    sand: &'a SandSurface,
+fn invalid(msg: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, msg.into())
 }
 
-#[derive(Deserialize)]
-struct Checkpoint {
-    config_json: String,
+/// Append the section `name`.
+fn put(out: &mut Vec<u8>, name: &str, value: &impl Serialize) -> io::Result<()> {
+    out.push(u8::try_from(name.len()).expect("a short name"));
+    out.extend_from_slice(name.as_bytes());
+    let at = out.len();
+    out.extend_from_slice(&[0; 8]);
+    postcard::to_io(value, &mut *out).map_err(|e| invalid(format!("encode .reef {name}: {e}")))?;
+    let len = (out.len() - at - 8) as u64;
+    out[at..at + 8].copy_from_slice(&len.to_le_bytes());
+    Ok(())
+}
+
+/// The sections of a file that have not been read yet.
+struct Sections<'a>(BTreeMap<&'a str, &'a [u8]>);
+
+impl<'a> Sections<'a> {
+    fn split(mut rest: &'a [u8]) -> io::Result<Self> {
+        let mut take = |n: usize| -> io::Result<&'a [u8]> {
+            let (part, left) = (rest.split_at_checked(n))
+                .ok_or_else(|| invalid("The .reef checkpoint is cut short"))?;
+            rest = left;
+            Ok(part)
+        };
+        let mut all = BTreeMap::new();
+        while let Ok(n) = take(1) {
+            let name = std::str::from_utf8(take(n[0] as usize)?);
+            let name = name.map_err(|_| invalid("bad name of a .reef section"))?;
+            let len = u64::from_le_bytes(take(8)?.try_into().expect("8 bytes"));
+            all.insert(name, take(usize::try_from(len).unwrap_or(usize::MAX))?);
+        }
+        Ok(Self(all))
+    }
+
+    fn find<T: DeserializeOwned>(&mut self, name: &str) -> io::Result<Option<T>> {
+        let bytes = self.0.remove(name);
+        let read = bytes.map(postcard::from_bytes).transpose();
+        read.map_err(|e| invalid(format!("decode .reef {name}: {e}")))
+    }
+
+    /// What every tank has.
+    fn need<T: DeserializeOwned>(&mut self, name: &str) -> io::Result<T> {
+        self.find(name)?
+            .ok_or_else(|| invalid(format!("The .reef checkpoint has no {name}")))
+    }
+
+    /// What older saves may lack.
+    fn or_default<T: DeserializeOwned + Default>(&mut self, name: &str) -> io::Result<T> {
+        Ok(self.find(name)?.unwrap_or_default())
+    }
+
+    /// Whatever is left was written by a build that knows more than this one, and would be lost.
+    fn finish(self) -> io::Result<()> {
+        let Some((name, _)) = self.0.first_key_value() else {
+            return Ok(());
+        };
+        Err(invalid(format!(
+            "The .reef checkpoint was saved by a newer build: this one does not know its {name}"
+        )))
+    }
+}
+
+/// All that a file holds, before the tank is put together from it.
+struct Saved {
+    config: TankConfig,
     sim_time_s: f64,
     start_hour_of_day: f32,
     flow: FlowFieldCache,
@@ -127,18 +136,27 @@ struct Checkpoint {
     cca: CcaState,
     ecology: EcologyState,
     sand: SandSurface,
-}
-
-/// Read the next `T` off the front of `rest`.
-fn take<T: for<'a> Deserialize<'a>>(rest: &mut &[u8]) -> io::Result<T> {
-    let (value, left) =
-        postcard::take_from_bytes(rest).map_err(|e| invalid(format!("decode .reef: {e}")))?;
-    *rest = left;
-    Ok(value)
-}
-
-fn invalid(msg: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, msg.into())
+    macroalga: MacroalgaState,
+    urchins: UrchinState,
+    /// Collector urchins if there are none.
+    urchin_kinds: Vec<(UrchinSpecies, Option<usize>)>,
+    cucumbers: CucumberState,
+    sand_stars: SandStarState,
+    settled: SettledState,
+    shrimps: ShrimpState,
+    fishes: FishState,
+    corals: CoralState,
+    /// *Stylophora* if there are none.
+    coral_kinds: Vec<(StonySpecies, Sheet)>,
+    /// Not bare anywhere if there is none.
+    coral_flesh: Vec<Vec<f32>>,
+    mat_corals: MatCoralState,
+    /// Without it the snails start out well fed.
+    snails: Option<(SnailLife, Vec<(f32, f32)>)>,
+    upkeep: Option<SavedUpkeep>,
+    skimmate: Skimmate,
+    /// Its flow (L/h), and a checkpoint of its own.
+    refugium: Option<(f32, Vec<u8>)>,
 }
 
 /// Serialize the full simulation state of `world` into `.reef` bytes.
@@ -146,67 +164,118 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
     if world.is_refugium() {
         return Err(invalid("the refugium is in the place of the main tank"));
     }
-    let config_json =
+    // JSON, so config fields added later with `#[serde(default)]` still load
+    let config =
         serde_json::to_string(&world.config).map_err(|e| invalid(format!("encode config: {e}")))?;
-    let ck = CheckpointRef {
-        config_json,
-        sim_time_s: world.sim_time_s,
-        start_hour_of_day: world.start_hour_of_day,
-        flow: &world.flow,
-        darcy: &world.darcy,
-        light: &world.light,
-        thermal: &world.thermal,
-        sand_chem: &world.sand_chem,
-        bulk_chem: &world.bulk_chem,
-        cca: &world.cca,
-        ecology: &world.ecology,
-        sand: &world.sand,
+    let mut bytes = Vec::with_capacity(8 << 20);
+    bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+    let out = &mut bytes;
+    put(out, "config", &config)?;
+    put(out, "clock", &(world.sim_time_s, world.start_hour_of_day))?;
+    put(out, "flow", &world.flow)?;
+    put(out, "flow swing", &world.flow.swing)?;
+    put(out, "flow upkeep", &SavedUpkeep::of(&world.upkeep))?;
+    put(out, "darcy", &world.darcy)?;
+    put(out, "light", &world.light)?;
+    put(out, "thermal", &world.thermal)?;
+    put(out, "sand chemistry", &world.sand_chem)?;
+    put(out, "phosphate on sand", &world.sand_chem.po4_on_grains)?;
+    put(out, "water chemistry", &world.bulk_chem)?;
+    put(out, "phosphate on rock", &world.bulk_chem.rock_po4)?;
+    put(out, "sand", &world.sand)?;
+    put(out, "coralline", &world.cca)?;
+    put(out, "coralline reserve", &world.cca.reserve_mol)?;
+    let ecology = &world.ecology;
+    put(out, "ecology", ecology)?;
+    put(out, "snails", &(&ecology.life, ecology.snail_eggs()))?;
+    put(out, "hair algae", &ecology.hair_g_m2)?;
+    put(out, "mucus", &ecology.mucus_c_mol)?;
+    put(out, "drifting waste", &ecology.drifting_waste_g)?;
+    put(out, "surface film", &ecology.film_g)?;
+    let iron = (&ecology.iron_from_sand, ecology.iron_in_water);
+    put(out, "iron", &iron)?;
+    put(out, "sargassum", &world.macroalga)?;
+    put(out, "seaweeds", &world.macroalga.seaweeds)?;
+    put(out, "urchins", &world.urchins)?;
+    put(out, "urchin species", &world.urchins.kinds())?;
+    put(out, "cucumbers", &world.cucumbers)?;
+    put(out, "sand stars", &world.sand_stars)?;
+    put(out, "settled", &world.settled)?;
+    put(out, "shrimps", &world.shrimps)?;
+    put(out, "fishes", &world.fishes)?;
+    put(
+        out,
+        "fishes suffocated",
+        &world.fishes.suffocated.as_slice(),
+    )?;
+    put(out, "burrows", &world.fishes.burrows)?;
+    put(out, "stony corals", &world.corals)?;
+    put(out, "stony species", &world.corals.kinds())?;
+    put(out, "stony flesh", &world.corals.flesh())?;
+    put(out, "mat corals", &world.mat_corals)?;
+    put(out, "skimmate", &world.skimmate)?;
+    if let Some(r) = world.refugium.as_deref() {
+        put(
+            out,
+            "refugium",
+            &(r.flow_lph, checkpoint_to_bytes(&r.world)?),
+        )?;
+    }
+    Ok(bytes)
+}
+
+fn read(bytes: &[u8]) -> io::Result<Saved> {
+    let mut s = Sections::split(bytes)?;
+    let config: String = s.need("config")?;
+    let (sim_time_s, start_hour_of_day) = s.need("clock")?;
+    let mut saved = Saved {
+        config: serde_json::from_str(&config)
+            .map_err(|e| invalid(format!("decode config: {e}")))?,
+        sim_time_s,
+        start_hour_of_day,
+        flow: s.need("flow")?,
+        darcy: s.need("darcy")?,
+        light: s.need("light")?,
+        thermal: s.need("thermal")?,
+        sand_chem: s.need("sand chemistry")?,
+        bulk_chem: s.need("water chemistry")?,
+        cca: s.need("coralline")?,
+        ecology: s.need("ecology")?,
+        sand: s.need("sand")?,
+        macroalga: s.or_default("sargassum")?,
+        urchins: s.or_default("urchins")?,
+        urchin_kinds: s.or_default("urchin species")?,
+        cucumbers: s.or_default("cucumbers")?,
+        sand_stars: s.or_default("sand stars")?,
+        settled: s.or_default("settled")?,
+        shrimps: s.or_default("shrimps")?,
+        fishes: s.or_default("fishes")?,
+        corals: s.or_default("stony corals")?,
+        coral_kinds: s.or_default("stony species")?,
+        coral_flesh: s.or_default("stony flesh")?,
+        mat_corals: s.or_default("mat corals")?,
+        snails: s.find("snails")?,
+        upkeep: s.find("flow upkeep")?,
+        skimmate: s.or_default("skimmate")?,
+        refugium: s.find("refugium")?,
     };
-    let refugium = match world.refugium.as_deref() {
-        Some(r) => Some((r.flow_lph, checkpoint_to_bytes(&r.world)?)),
-        None => None,
-    };
-    let mut out = Vec::with_capacity(8 << 20);
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
-    postcard::to_io(&ck, &mut out).map_err(|e| invalid(format!("encode .reef: {e}")))?;
-    postcard::to_io(
-        &(
-            &world.macroalga,
-            &world.urchins,
-            &world.cucumbers,
-            &world.corals,
-            &world.mat_corals,
-            &world.corals.kinds(),
-            &world.ecology.life,
-            &world.ecology.snail_eggs(),
-            &world.shrimps,
-            &world.fishes,
-            &world.cca.reserve_mol,
-            SavedUpkeep::of(&world.upkeep),
-            &world.flow.swing,
-            &world.corals.flesh(),
-            &world.ecology.hair_g_m2,
-            (
-                &world.ecology.mucus_c_mol,
-                &world.skimmate,
-                &refugium,
-                &world.ecology.drifting_waste_g,
-                &world.ecology.film_g,
-                &world.fishes.suffocated,
-                (&world.ecology.iron_from_sand, world.ecology.iron_in_water),
-                (&world.sand_chem.po4_on_grains, &world.bulk_chem.rock_po4),
-                &world.settled,
-                &world.urchins.kinds(),
-                &world.sand_stars,
-                &world.fishes.burrows,
-                &world.macroalga.seaweeds,
-            ),
-        ),
-        &mut out,
-    )
-    .map_err(|e| invalid(format!("encode .reef macroalga: {e}")))?;
-    Ok(out)
+    saved.flow.swing = s.or_default("flow swing")?;
+    saved.sand_chem.po4_on_grains = s.or_default("phosphate on sand")?;
+    saved.bulk_chem.rock_po4 = s.or_default("phosphate on rock")?;
+    saved.cca.reserve_mol = s.or_default("coralline reserve")?;
+    let ecology = &mut saved.ecology;
+    ecology.hair_g_m2 = s.or_default("hair algae")?;
+    ecology.mucus_c_mol = s.or_default("mucus")?;
+    ecology.drifting_waste_g = s.or_default("drifting waste")?;
+    ecology.film_g = s.or_default("surface film")?;
+    (ecology.iron_from_sand, ecology.iron_in_water) = s.or_default("iron")?;
+    saved.macroalga.seaweeds = s.or_default("seaweeds")?;
+    let suffocated: Vec<u32> = s.or_default("fishes suffocated")?;
+    saved.fishes.suffocated = per_species::padded(&suffocated);
+    saved.fishes.burrows = s.or_default("burrows")?;
+    s.finish()?;
+    Ok(saved)
 }
 
 /// Rebuild a world from `.reef` bytes produced by [`checkpoint_to_bytes`].
@@ -215,23 +284,54 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         return Err(invalid("Invalid .reef checkpoint magic header"));
     }
     let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
-    if !(VERSION_WITHOUT_MACROALGA..=FORMAT_VERSION).contains(&version) {
-        return Err(invalid(format!(
+    match version {
+        FORMAT_VERSION => assemble(read(&bytes[8..])?),
+        old::FIRST_VERSION..=old::LAST_VERSION => assemble(old::read(version, &bytes[8..])?),
+        _ => Err(invalid(format!(
             "Unsupported .reef format version {version} (this build reads version {FORMAT_VERSION}; \
              version 1 files did not hold enough state to resume a tank; version 2 lacks turbulence and wave box state; version 3 lacks the live sand surface; versions 4 and 5 were saved with rock lobes that hung by thin necks, since cut away)"
-        )));
+        ))),
     }
-    let (ck, rest): (Checkpoint, &[u8]) = postcard::take_from_bytes(&bytes[8..])
-        .map_err(|e| invalid(format!("decode .reef: {e}")))?;
+}
 
-    let mut config: TankConfig = serde_json::from_str(&ck.config_json)
-        .map_err(|e| invalid(format!("decode config: {e}")))?;
+/// Bake the rock again, and work out what follows from the rest.
+fn assemble(saved: Saved) -> io::Result<ReefWorld> {
+    let Saved {
+        config,
+        sim_time_s,
+        start_hour_of_day,
+        flow,
+        darcy,
+        light,
+        thermal,
+        mut sand_chem,
+        mut bulk_chem,
+        mut cca,
+        mut ecology,
+        mut sand,
+        macroalga,
+        mut urchins,
+        urchin_kinds,
+        cucumbers,
+        sand_stars,
+        settled,
+        shrimps,
+        fishes,
+        mut corals,
+        coral_kinds,
+        coral_flesh,
+        mat_corals,
+        snails,
+        upkeep,
+        skimmate,
+        refugium,
+    } = saved;
     let field =
         AquascapeField::from_config(config.dimensions, config.bed.clone(), &config.aquascape);
     let mut baked = bake_aquascape(field);
-    if baked.bulk_dims != ck.flow.bulk_dims
-        || baked.patches.len() != ck.light.n_patches
-        || ck.darcy.dims != ck.sand_chem.dims
+    if baked.bulk_dims != flow.bulk_dims
+        || baked.patches.len() != light.n_patches
+        || darcy.dims != sand_chem.dims
     {
         return Err(invalid(
             "The .reef checkpoint does not match the aquascape rebuilt from its config \
@@ -239,216 +339,25 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         ));
     }
 
-    let living = |e| invalid(format!("decode .reef macroalga: {e}"));
-    type Living = (
-        MacroalgaState,
-        UrchinState,
-        CucumberState,
-        CoralState,
-        MatCoralState,
-    );
-    let mut kinds = Vec::new();
-    let mut flesh = Vec::new();
-    // In an older save all are collector urchins
-    let mut urchin_kinds = Vec::new();
-    let mut snails: Option<(SnailLife, Vec<(f32, f32)>)> = None;
-    let mut settled = SettledState::default();
-    let mut sand_stars = SandStarState::default();
-    let mut shrimps = ShrimpState::default();
-    let mut fishes = FishState::default();
-    let mut upkeep: Option<SavedUpkeep> = None;
-    let mut hair: Vec<f32> = Vec::new();
-    let (mut mucus_c_mol, mut skimmate) = Default::default();
-    let mut refugium: Option<(f32, Vec<u8>)> = None;
-    let (mut drifting_waste_g, mut film_g) = (0.0, 0.0);
-    // Worked out again at the first step of an older save
-    let mut iron: (Vec<f32>, f32) = Default::default();
-    // In balance with the water at the first step of an older save
-    let mut held_po4: (Vec<f32>, Vec<f32>) = Default::default();
-    let mut flow = ck.flow;
-    let mut cca = ck.cca;
-    cca.reserve_mol = vec![0.0; baked.patches.len()];
-    let mut seaweeds = SeaweedState::default();
-    let (mut macroalga, mut urchins, cucumbers, mut corals, mat_corals): Living = match version {
-        VERSION_WITHOUT_MACROALGA => {
-            config.macroalga.sargassum = false;
-            Default::default()
-        }
-        VERSION_ONE_MACROALGA => {
-            let one: MacroalgaStateV8 = postcard::from_bytes(rest).map_err(living)?;
-            (
-                one.into(),
-                Default::default(),
-                Default::default(),
-                Default::default(),
-                Default::default(),
-            )
-        }
-        VERSION_WITHOUT_CUCUMBERS => {
-            let (m, u) = postcard::from_bytes(rest).map_err(living)?;
-            (
-                m,
-                u,
-                Default::default(),
-                Default::default(),
-                Default::default(),
-            )
-        }
-        VERSION_WITHOUT_CORALS => {
-            let (m, u, c) = postcard::from_bytes(rest).map_err(living)?;
-            (m, u, c, Default::default(), Default::default())
-        }
-        VERSION_WITHOUT_MAT_CORALS => {
-            let (m, u, c, k) = postcard::from_bytes(rest).map_err(living)?;
-            (m, u, c, k, Default::default())
-        }
-        VERSION_ONE_STONY_CORAL => postcard::from_bytes(rest).map_err(living)?,
-        _ => {
-            let mut rest = rest;
-            let all = take(&mut rest)?;
-            kinds = take(&mut rest)?;
-            if version == VERSION_SHRIMP_DRAFT {
-                return Err(invalid(
-                    "Version 15 .reef files come from an unfinished build",
-                ));
-            }
-            // Each version appended something: what a save is too old for stays as it is by default
-            if version > VERSION_WITHOUT_STAR_SNAILS {
-                snails = Some(take(&mut rest)?);
-            } else if version > VERSION_WITHOUT_SAND_STARS {
-                let (life, eggs) = take::<(SnailLifeV42, _)>(&mut rest)?;
-                snails = Some((life.into(), eggs));
-            } else if version > VERSION_WITHOUT_CRABS {
-                let (life, eggs) = take::<(SnailLifeV38, _)>(&mut rest)?;
-                snails = Some((life.into(), eggs));
-            } else if version > VERSION_WITHOUT_COLLONISTA {
-                let (life, eggs) = take::<(SnailLifeV35, _)>(&mut rest)?;
-                snails = Some((life.into(), eggs));
-            } else if version > VERSION_WITHOUT_HERMITS {
-                let (life, eggs) = take::<(SnailLifeV31, _)>(&mut rest)?;
-                snails = Some((life.into(), eggs));
-            } else if version > VERSION_THREE_SNAILS {
-                let (life, eggs) = take::<(SnailLifeV24, _)>(&mut rest)?;
-                snails = Some((life.into(), eggs));
-            } else if version > VERSION_WITHOUT_SNAIL_LIFE {
-                let (life, eggs) = take::<(SnailLifeV14, _)>(&mut rest)?;
-                snails = Some((life.into(), eggs));
-            }
-            if version > VERSION_WITHOUT_SHRIMPS {
-                shrimps = if version > VERSION_FOUR_SHRIMPS {
-                    take(&mut rest)?
-                } else if version > VERSION_THREE_SHRIMPS {
-                    take::<ShrimpStateV42>(&mut rest)?.into()
-                } else {
-                    take::<ShrimpStateV36>(&mut rest)?.into()
-                };
-            }
-            if version > VERSION_ONE_FISH {
-                fishes = take(&mut rest)?;
-            } else if version > VERSION_WITHOUT_FISHES {
-                fishes = take::<FishStateV21>(&mut rest)?.into();
-            }
-            if version > VERSION_WITHOUT_CRUST_RESERVE {
-                cca.reserve_mol = take(&mut rest)?;
-            }
-            if version > VERSION_WITHOUT_UPKEEP {
-                upkeep = Some(take(&mut rest)?);
-            }
-            if version > VERSION_WITHOUT_SWING {
-                flow.swing = take(&mut rest)?;
-            }
-            if version > VERSION_ALL_FLESH {
-                flesh = take(&mut rest)?;
-            }
-            if version > VERSION_WITHOUT_HAIR {
-                hair = take(&mut rest)?;
-            }
-            if version > VERSION_WITHOUT_MUCUS {
-                mucus_c_mol = take(&mut rest)?;
-            }
-            if version > VERSION_WITHOUT_SKIMMER {
-                skimmate = take(&mut rest)?;
-            }
-            if version > VERSION_WITHOUT_REFUGIUM {
-                refugium = take(&mut rest)?;
-            }
-            if version > VERSION_WITHOUT_DRIFT {
-                drifting_waste_g = take(&mut rest)?;
-            }
-            if version > VERSION_WITHOUT_FILM {
-                film_g = take(&mut rest)?;
-            }
-            if version > VERSION_WITHOUT_BREATH {
-                if version > VERSION_SIXTEEN_FISHES {
-                    fishes.suffocated = take(&mut rest)?;
-                } else if version > VERSION_SEVEN_FISHES {
-                    let first: [u32; 16] = take(&mut rest)?;
-                    fishes.suffocated[..first.len()].copy_from_slice(&first);
-                } else {
-                    let first: [u32; 7] = take(&mut rest)?;
-                    fishes.suffocated[..first.len()].copy_from_slice(&first);
-                }
-            }
-            if version > VERSION_WITHOUT_IRON {
-                iron = take(&mut rest)?;
-            }
-            if version > VERSION_WITHOUT_BOUND_PHOSPHATE {
-                held_po4 = take(&mut rest)?;
-            }
-            if version > VERSION_WITHOUT_SETTLED {
-                settled = take(&mut rest)?;
-            }
-            if version > VERSION_THREE_SHRIMPS {
-                urchin_kinds = take(&mut rest)?;
-            }
-            if version > VERSION_WITHOUT_SAND_STARS {
-                sand_stars = take(&mut rest)?;
-            }
-            if version > VERSION_WITHOUT_BURROW {
-                if version > VERSION_FOUR_SHRIMPS {
-                    fishes.burrows = take(&mut rest)?;
-                } else if version > VERSION_ONE_BURROW {
-                    let of_gobies: Vec<(FishSpecies, Burrow)> = take(&mut rest)?;
-                    let of_gobies = of_gobies.into_iter();
-                    fishes.burrows = of_gobies.map(|(s, b)| (Some(s), b)).collect();
-                } else {
-                    fishes.set_only_burrow(take(&mut rest)?);
-                }
-            }
-            if version > VERSION_WITHOUT_SEAWEEDS {
-                seaweeds = take(&mut rest)?;
-            }
-            all
-        }
-    };
-    macroalga.seaweeds = seaweeds;
-    corals.set_kinds(kinds);
+    corals.set_kinds(coral_kinds);
     urchins.set_kinds(urchin_kinds);
-    corals.set_flesh(flesh);
+    corals.set_flesh(coral_flesh);
 
-    let mut ecology = ck.ecology;
-    hair.resize(ecology.n_patches, 0.0);
-    ecology.hair_g_m2 = hair;
-    ecology.mucus_c_mol = mucus_c_mol;
-    ecology.drifting_waste_g = drifting_waste_g;
-    ecology.film_g = film_g;
-    (ecology.iron_from_sand, ecology.iron_in_water) = iron;
+    // What a save is too old for starts at nothing; the iron and the phosphate on sand and rock are worked out again
+    // at the first step
+    cca.reserve_mol.resize(baked.patches.len(), 0.0);
+    ecology.hair_g_m2.resize(ecology.n_patches, 0.0);
     ecology.set_snail_life(snails, &baked);
     ecology.refresh_walkable(&baked);
     ecology.block_patches(&corals.blocked);
     ecology.block_patches(&mat_corals.blocked);
     ecology.block_patches(&settled.blocked);
     // Reaction rates belong to the model, not to the tank: an older save runs on today's
-    let mut bulk_chem = ck.bulk_chem;
     bulk_chem.reaction_params = PoreReactionParams::default();
-    bulk_chem.rock_po4 = held_po4.1;
     let upkeep = upkeep.map_or_else(FlowUpkeep::default, |u| u.restore(&baked, &config, &flow));
-    let mut sand = ck.sand;
     baked.patches.bulk_cell_idx = water_cells(&baked, &upkeep.shape, &flow);
     sand.follow(&upkeep.shape, baked.lbm_dims.dx);
     sand.mind_screen(&config.bed);
-    let mut sand_chem = ck.sand_chem;
-    sand_chem.po4_on_grains = held_po4.0;
     sand_chem.lay_rocks(&baked, &config.bed);
     let refugium = match refugium {
         Some((flow_lph, bytes)) => Some(Box::new(Refugium {
@@ -464,9 +373,9 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         config,
         baked,
         flow,
-        darcy: ck.darcy,
-        light: ck.light,
-        thermal: ck.thermal,
+        darcy,
+        light,
+        thermal,
         sand_chem,
         bulk_chem,
         cca,
@@ -481,8 +390,8 @@ pub fn checkpoint_from_bytes(bytes: &[u8]) -> io::Result<ReefWorld> {
         corals,
         mat_corals,
         sand,
-        sim_time_s: ck.sim_time_s,
-        start_hour_of_day: ck.start_hour_of_day,
+        sim_time_s,
+        start_hour_of_day,
         dosed_mol: [0.0; N_SPECIES],
         skimmate,
         refugium,
@@ -502,4 +411,76 @@ pub fn load_checkpoint(path: impl AsRef<Path>) -> io::Result<ReefWorld> {
     let mut bytes = Vec::new();
     BufReader::new(File::open(path)?).read_to_end(&mut bytes)?;
     checkpoint_from_bytes(&bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{FlowSolveOptions, LightSolveOptions, SeaweedSpecies};
+
+    fn tank() -> ReefWorld {
+        ReefWorld::build(
+            TankConfig::default(),
+            FlowSolveOptions::steps(60, 20, 10),
+            LightSolveOptions::samples(2, 2, 2),
+        )
+    }
+
+    /// The file without one of its sections.
+    fn without(bytes: &[u8], name: &str) -> Vec<u8> {
+        let mut all = Sections::split(&bytes[8..]).unwrap().0;
+        all.remove(name).expect(name);
+        let mut out = bytes[..8].to_vec();
+        for (name, part) in all {
+            out.push(name.len() as u8);
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(&(part.len() as u64).to_le_bytes());
+            out.extend_from_slice(part);
+        }
+        out
+    }
+
+    #[test]
+    fn a_save_may_lack_a_section_but_not_hold_an_unknown_one() {
+        let bytes = checkpoint_to_bytes(&tank()).unwrap();
+        let same = checkpoint_from_bytes(&bytes).unwrap();
+        assert!(checkpoint_to_bytes(&same).unwrap() == bytes);
+
+        let older = checkpoint_from_bytes(&without(&bytes, "sargassum")).unwrap();
+        assert!(!same.macroalga.plants.is_empty() && older.macroalga.plants.is_empty());
+        let mut older = checkpoint_from_bytes(&without(&bytes, "seaweeds")).unwrap();
+        older.set_seaweed(SeaweedSpecies::Ulva, 1);
+        older.step_seconds(3600.0);
+        assert_eq!(older.macroalga.seaweeds.tufts.len(), 1);
+        let broken = checkpoint_from_bytes(&without(&bytes, "ecology"));
+        assert!(broken.unwrap_err().to_string().contains("no ecology"));
+
+        let mut newer = bytes.clone();
+        put(&mut newer, "dolphins", &2_u32).unwrap();
+        let refused = checkpoint_from_bytes(&newer).unwrap_err().to_string();
+        assert!(refused.contains("newer build") && refused.contains("dolphins"));
+    }
+
+    /// Version 7 saves end where the macroalga now starts: they load as the plantless tanks they were.
+    #[test]
+    fn saves_from_before_the_macroalga_load_without_one() {
+        let w = tank();
+        let mut old = MAGIC.to_vec();
+        old.extend_from_slice(&old::FIRST_VERSION.to_le_bytes());
+        let state = (
+            serde_json::to_string(&w.config).unwrap(),
+            w.sim_time_s,
+            w.start_hour_of_day,
+            (&w.flow, &w.darcy, &w.light, &w.thermal),
+            (&w.sand_chem, &w.bulk_chem, &w.cca, &w.ecology, &w.sand),
+        );
+        postcard::to_io(&state, &mut old).unwrap();
+        let mut loaded = checkpoint_from_bytes(&old).expect("version 7");
+        assert!(loaded.macroalga.plants.is_empty() && !loaded.config.macroalga.sargassum);
+        assert_eq!(loaded.bulk_chem.conc, w.bulk_chem.conc);
+        loaded.set_sargassum(true);
+        loaded.step_seconds(3600.0);
+        assert!(!loaded.macroalga.plants.is_empty());
+        assert!(loaded.bulk_chem.conc.iter().all(|c| c.is_finite()));
+    }
 }

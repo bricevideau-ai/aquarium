@@ -1,11 +1,13 @@
 //! Seaweeds other than the Sargassum: closed budgets, growth as fast as measured, decline without light or food,
 //! spread, spawning, who eats them, and saves.
 
+mod common;
+
+use common::set;
 use reef_core::ecology::SnailSpecies;
 use reef_core::macroalga::MacroalgaConfig;
 use reef_core::matter::Cnp;
 use reef_core::seaweed::{Form, Grazer, SeaweedSpecies, Spreads};
-use reef_core::shrimp::ShrimpSpecies;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
@@ -19,29 +21,14 @@ fn bare_world() -> ReefWorld {
             },
             ..Default::default()
         },
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
+        FlowSolveOptions::steps(300, 80, 30),
+        LightSolveOptions::samples(8, 8, 4),
     );
     // 10 uM nitrate, some ammonium, 0.5 uM phosphate
     set(&mut w, SP_NO3, 0.010);
     set(&mut w, SP_TAN, 0.001);
     set(&mut w, SP_PO4, 0.0005);
     w
-}
-
-fn set(w: &mut ReefWorld, sp: usize, to: f32) {
-    let nb = w.baked.bulk_dims.len();
-    w.bulk_chem.conc[sp * nb..(sp + 1) * nb].fill(to);
 }
 
 /// Step only the seaweeds for `days` in water that stays as it is and gives all but `missing` of what is asked.
@@ -277,27 +264,4 @@ fn a_tank_with_all_of_them_runs_on_from_its_save() {
         checkpoint_to_bytes(&w).unwrap(),
         checkpoint_to_bytes(&again).unwrap()
     );
-}
-
-#[test]
-fn saves_from_before_them_still_load() {
-    let mut w = bare_world();
-    // A shrimp makes that part of the save easy to find
-    w.set_shrimps(ShrimpSpecies::Amboinensis, 1);
-    let mut old = checkpoint_to_bytes(&w).unwrap();
-    // The format just before them has the same layout without their tail
-    old[4..8].copy_from_slice(&43u32.to_le_bytes());
-    let state = postcard::to_stdvec(&w.macroalga.seaweeds).unwrap();
-    old.truncate(old.len() - state.len());
-    // and without the counts (five zeros) of the fifth shrimp, which stand before the last number (one byte)
-    let shrimps = postcard::to_stdvec(&w.shrimps).unwrap();
-    let mut windows = old.windows(shrimps.len());
-    let at = windows.position(|b| b == shrimps).expect("the shrimps");
-    let end = at + shrimps.len() - 1;
-    assert_eq!(old.drain(end - 5..end).sum::<u8>(), 0);
-    let mut back = checkpoint_from_bytes(&old).unwrap();
-    assert_eq!(back.shrimps.shrimps.len(), 1);
-    back.set_seaweed(SeaweedSpecies::Ulva, 1);
-    back.step_seconds(3600.0);
-    assert_eq!(back.macroalga.seaweeds.tufts.len(), 1);
 }

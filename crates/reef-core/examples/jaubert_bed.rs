@@ -51,12 +51,7 @@ fn main() {
         Err(_) => ReefWorld::build(
             cfg,
             FlowSolveOptions::default(),
-            LightSolveOptions {
-                direct_samples: 8,
-                bounce_samples: 8,
-                volume_samples: 4,
-                ..Default::default()
-            },
+            LightSolveOptions::samples(8, 8, 4),
         ),
     };
     if let Some(x) = env("LIVE_C") {

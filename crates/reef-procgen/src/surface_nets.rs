@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use reef_kernels::{idx_2d, idx_3d, GridDims2D, GridDims3D, PatchMaterial};
 
 use crate::aquascape::{AquascapeField, FOOT_M, OVER_SAND_M};
+use crate::proc_mesh::{cross, dot, sub};
 
 /// Combined quad + triangle surface mesh matching `SurfacePatchGraph` 1-to-1 per quad.
 #[derive(Clone, Debug)]
@@ -57,6 +58,18 @@ impl SurfacePatchGraph {
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.pos_x.is_empty()
+    }
+
+    /// Middle of a patch (m).
+    #[inline]
+    pub fn pos(&self, patch: usize) -> [f32; 3] {
+        [self.pos_x[patch], self.pos_y[patch], self.pos_z[patch]]
+    }
+
+    /// Unit vector away from the surface.
+    #[inline]
+    pub fn normal(&self, patch: usize) -> [f32; 3] {
+        [self.norm_x[patch], self.norm_y[patch], self.norm_z[patch]]
     }
 
     #[inline]
@@ -111,22 +124,6 @@ const CUBE_EDGES: [[usize; 2]; 12] = [
     [2, 6],
     [3, 7],
 ];
-
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
 
 fn quad_area_and_normal(p: [[f32; 3]; 4]) -> (f32, [f32; 3]) {
     let c1 = cross(sub(p[1], p[0]), sub(p[2], p[0]));

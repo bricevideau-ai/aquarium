@@ -29,7 +29,9 @@
 //! *Turbo*, whose larvae drift for days.
 
 use crate::hair_algae::detritus_per_g;
-use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use crate::matter::BulkFlux;
+use crate::per_species;
+use reef_kernels::chem::{SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::{DetritusParams, ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::rates::{monod, warmth_rate};
 use reef_kernels::sdf_math::hash_u32;
@@ -643,14 +645,6 @@ impl SnailSpecies {
         !self.on_legs() && !self.on_sand()
     }
 
-    /// It has no shell to crawl under, and is drawn with limbs of its own.
-    pub fn is_bare(self) -> bool {
-        matches!(
-            self,
-            Self::EmeraldCrab | Self::BrittleStar | Self::SerpentStar
-        )
-    }
-
     /// It lives on the sand and never climbs; the others live on rock and glass.
     pub fn on_sand(self) -> bool {
         matches!(self, Self::Cerith | Self::Nassarius)
@@ -792,10 +786,10 @@ pub(crate) fn meal_at(
 ) -> Option<[f32; 3]> {
     let p = &baked.patches;
     let gap = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
-    let places = morsels.iter().filter(|m| m.grams > 0.0).map(|m| {
-        let i = m.patch;
-        [p.pos_x[i], p.pos_y[i], p.pos_z[i]]
-    });
+    let places = morsels
+        .iter()
+        .filter(|m| m.grams > 0.0)
+        .map(|m| p.pos(m.patch));
     let food = places.min_by(|a, b| gap(*a, pos).total_cmp(&gap(*b, pos)))?;
     let left = gap(food, pos);
     let ahead = |q: [f32; 3]| gap(q, pos) < ELBOW_M && gap(q, food) < left;
@@ -841,7 +835,9 @@ pub struct SnailLife {
     /// Film of microbes and single-celled algae on rock and glass (`g/m^2` dry), per patch.
     pub film_g_m2: Vec<f32>,
     /// Per species: young that grew big enough to follow, and deaths.
+    #[serde(with = "crate::per_species")]
     pub born: [u32; N_SNAILS],
+    #[serde(with = "crate::per_species")]
     pub died: [u32; N_SNAILS],
     /// Dry matter (g) in animals put in, taken out, eaten, and respired.
     pub imported_g: f64,
@@ -869,7 +865,7 @@ pub struct SnailLife {
     pub(crate) plucked_g: Vec<(u32, f32)>,
 }
 
-/// [`SnailLife`] in older saves, whose counts per species `A` are shorter.
+/// [`SnailLife`] in saves up to version 45, whose counts per species `A` are shorter.
 #[derive(Deserialize)]
 pub(crate) struct SavedSnailLife<A> {
     broods: Vec<Brood>,
@@ -898,14 +894,16 @@ pub(crate) type SnailLifeV35 = SavedSnailLife<[u32; 7]>;
 pub(crate) type SnailLifeV38 = SavedSnailLife<[u32; 11]>;
 /// In saves of versions 39 to 42, without the spiny star snail.
 pub(crate) type SnailLifeV42 = SavedSnailLife<[u32; 12]>;
+/// In saves of versions 43 to 45.
+pub(crate) type SnailLifeV45 = SavedSnailLife<[u32; 13]>;
 
 impl<A: AsRef<[u32]>> From<SavedSnailLife<A>> for SnailLife {
     fn from(v: SavedSnailLife<A>) -> Self {
         Self {
             broods: v.broods,
             film_g_m2: v.film_g_m2,
-            born: widen(v.born.as_ref()),
-            died: widen(v.died.as_ref()),
+            born: per_species::padded(v.born.as_ref()),
+            died: per_species::padded(v.died.as_ref()),
             imported_g: v.imported_g,
             exported_g: v.exported_g,
             eaten_g: v.eaten_g,
@@ -921,11 +919,6 @@ impl<A: AsRef<[u32]>> From<SavedSnailLife<A>> for SnailLife {
             plucked_g: Vec::new(),
         }
     }
-}
-
-/// Counts per species from a save that knew fewer.
-fn widen(a: &[u32]) -> [u32; N_SNAILS] {
-    std::array::from_fn(|k| a.get(k).copied().unwrap_or(0))
 }
 
 /// [`SnailLife`] in saves of version 14, with three species.
@@ -951,8 +944,8 @@ impl From<SnailLifeV14> for SnailLife {
         Self {
             broods: v.broods,
             film_g_m2: v.film_g_m2,
-            born: widen(v.born.as_ref()),
-            died: widen(v.died.as_ref()),
+            born: per_species::padded(v.born.as_ref()),
+            died: per_species::padded(v.died.as_ref()),
             imported_g: v.imported_g,
             exported_g: v.exported_g,
             eaten_g: v.eaten_g,
@@ -972,45 +965,42 @@ impl From<SnailLifeV14> for SnailLife {
 
 /// What [`SnailLife`] needs to hand its gains and losses to the water.
 pub(crate) struct Water<'a> {
-    pub flux_mol: &'a mut [f32],
-    pub n_bulk: usize,
+    pub flux: BulkFlux<'a>,
     pub stoich: DetritusParams,
 }
 
 impl Water<'_> {
     /// Respiration and excretion of `g` dry matter into cell `b`.
     fn respire(&mut self, b: usize, g: f32) {
-        let (dp, n) = (self.stoich, self.n_bulk);
-        self.flux_mol[SP_DIC * n + b] += g * dp.mol_c_per_g;
-        self.flux_mol[SP_O2 * n + b] -= g * dp.mol_c_per_g;
-        self.flux_mol[SP_TAN * n + b] += g * dp.mol_n_per_g;
-        self.flux_mol[SP_PO4 * n + b] += g * dp.mol_p_per_g;
-        self.flux_mol[SP_TA * n + b] += g * (dp.mol_n_per_g - dp.mol_p_per_g);
+        let dp = self.stoich;
+        self.flux.give(SP_DIC, b, g * dp.mol_c_per_g);
+        self.flux.take(SP_O2, b, g * dp.mol_c_per_g);
+        self.flux.give(SP_TAN, b, g * dp.mol_n_per_g);
+        self.flux.give(SP_PO4, b, g * dp.mol_p_per_g);
+        self.flux
+            .give(SP_TA, b, g * (dp.mol_n_per_g - dp.mol_p_per_g));
     }
 
     /// Growth of film (g dry) in light and on dissolved organic carbon, with phosphate and nitrogen
     /// (the share `as_tan` of it ammonium, the rest nitrate) from cell `b`.
     fn assimilate(&mut self, b: usize, on_light: f32, on_doc: f32, as_tan: f32) {
-        let (dp, n) = (self.stoich, self.n_bulk);
+        let dp = self.stoich;
         let doc = on_doc * dp.mol_c_per_g / FILM_DOC_YIELD;
         let burnt = doc * (1.0 - FILM_DOC_YIELD);
         let fixed = on_light * dp.mol_c_per_g;
         let g = on_light + on_doc;
-        self.flux_mol[SP_DOC * n + b] -= doc;
-        self.flux_mol[SP_DIC * n + b] += burnt - fixed;
-        self.flux_mol[SP_O2 * n + b] += fixed - burnt;
-        self.flux_mol[SP_TAN * n + b] -= g * dp.mol_n_per_g * as_tan;
-        self.flux_mol[SP_NO3 * n + b] -= g * dp.mol_n_per_g * (1.0 - as_tan);
-        self.flux_mol[SP_PO4 * n + b] -= g * dp.mol_p_per_g;
-        self.flux_mol[SP_TA * n + b] +=
-            g * (dp.mol_n_per_g * (1.0 - 2.0 * as_tan) + dp.mol_p_per_g);
-    }
-
-    fn calcify(&mut self, b: usize, mol: f32) {
-        let n = self.n_bulk;
-        self.flux_mol[SP_CA * n + b] -= mol;
-        self.flux_mol[SP_DIC * n + b] -= mol;
-        self.flux_mol[SP_TA * n + b] -= 2.0 * mol;
+        self.flux.take(SP_DOC, b, doc);
+        self.flux.give(SP_DIC, b, burnt - fixed);
+        self.flux.give(SP_O2, b, fixed - burnt);
+        self.flux.take(SP_TAN, b, g * dp.mol_n_per_g * as_tan);
+        self.flux
+            .take(SP_NO3, b, g * dp.mol_n_per_g * (1.0 - as_tan));
+        self.flux.take(SP_PO4, b, g * dp.mol_p_per_g);
+        self.flux.give(
+            SP_TA,
+            b,
+            g * (dp.mol_n_per_g * (1.0 - 2.0 * as_tan) + dp.mol_p_per_g),
+        );
     }
 }
 
@@ -1101,8 +1091,7 @@ impl EcologyState {
             lost(SAND_ALGAE_DEATHS_PER_DAY),
         );
         water.assimilate(b, grown * area_m2, 0.0, ammonium_share(tan, no3));
-        water.flux_mol[SP_DIC * water.n_bulk + b] -= sugar * area_m2;
-        water.flux_mol[SP_O2 * water.n_bulk + b] += sugar * area_m2;
+        water.flux.fix_carbon(b, sugar * area_m2);
         water.respire(b, burnt * area_m2);
         self.life.film_g_m2[i] = f + grown - burnt - dead;
         (dead * area_m2, sugar * area_m2)
@@ -1221,7 +1210,7 @@ impl EcologyState {
             } else {
                 let laid = hard(s.rested_days) - hard(s.rested_days - dt);
                 let mol = laid * shell_mol(s.shell_scale);
-                water.calcify(day.cell, mol);
+                water.flux.calcify(day.cell, mol);
                 self.life.shell_mol += mol as f64;
             }
         } else if spare > 0.0 && s.shell_scale < t.max_scale {
@@ -1232,7 +1221,7 @@ impl EcologyState {
             let filled = (tissue / t.tissue_g).cbrt();
             let grown = filled.min(most).min(t.max_scale).max(s.shell_scale);
             let mol = t.shell_g * (grown.powi(3) - s.shell_scale.powi(3)) / molar_mass::CACO3;
-            water.calcify(day.cell, mol);
+            water.flux.calcify(day.cell, mol);
             self.life.shell_mol += mol as f64;
             s.shell_scale = grown;
             healthy = s.healthy_tissue_g();
@@ -1578,26 +1567,15 @@ mod tests {
 
     #[test]
     fn sand_algae_keep_their_carbon_and_nitrogen() {
-        let flow = FlowSolveOptions {
-            coarse_steps: 50,
-            warmup_steps: 10,
-            average_steps: 10,
-            ..Default::default()
-        };
-        let light = LightSolveOptions {
-            direct_samples: 1,
-            bounce_samples: 1,
-            volume_samples: 1,
-            ..Default::default()
-        };
+        let flow = FlowSolveOptions::steps(50, 10, 10);
+        let light = LightSolveOptions::samples(1, 1, 1);
         let mut eco = ReefWorld::build(TankConfig::default(), flow, light).ecology;
         let stoich = DetritusParams::default();
         for (par, grows) in [(150.0, true), (0.0, false)] {
             let mut flux_mol = vec![0.0; reef_kernels::chem::N_SPECIES];
             eco.life.film_g_m2[0] = 2.0;
             let mut water = Water {
-                flux_mol: &mut flux_mol,
-                n_bulk: 1,
+                flux: BulkFlux::new(&mut flux_mol, 1),
                 stoich,
             };
             let food = [0.001, 0.05, 0.002];

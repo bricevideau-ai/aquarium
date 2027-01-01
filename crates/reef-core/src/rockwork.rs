@@ -103,11 +103,6 @@ impl Shift {
     }
 }
 
-fn at(baked: &BakedAquascape, i: usize) -> V3 {
-    let p = &baked.patches;
-    [p.pos_x[i], p.pos_y[i], p.pos_z[i]]
-}
-
 /// Which rock each patch belongs to; the sand and the glass belong to none.
 fn rock_of_patches(baked: &BakedAquascape) -> Vec<Option<usize>> {
     let pieces = &baked.field.pieces;
@@ -116,7 +111,7 @@ fn rock_of_patches(baked: &BakedAquascape) -> Vec<Option<usize>> {
             if PatchMaterial::from_u8(baked.patches.material[i]) != PatchMaterial::LiveRock {
                 return None;
             }
-            let q = at(baked, i);
+            let q = baked.patches.pos(i);
             let gap = |k: &usize| AquascapeField::eval_piece_sdf(&pieces[*k], q);
             (0..pieces.len()).min_by(|a, b| gap(a).total_cmp(&gap(b)))
         })
@@ -138,7 +133,7 @@ impl<'a> Finder<'a> {
     fn new(baked: &'a BakedAquascape, rock: &'a [Option<usize>]) -> Self {
         let mut cells: HashMap<_, Vec<u32>> = HashMap::new();
         for i in 0..baked.patches.len() {
-            let c = Self::cell(at(baked, i));
+            let c = Self::cell(baked.patches.pos(i));
             cells.entry(c).or_default().push(i as u32);
         }
         Self { baked, rock, cells }
@@ -155,7 +150,7 @@ impl<'a> Finder<'a> {
                 if self.baked.patches.material[i] != material || self.rock[i] != rock {
                     continue;
                 }
-                let d = dist(at(self.baked, i), p);
+                let d = dist(self.baked.patches.pos(i), p);
                 if d < SAME_SPOT_M && best.is_none_or(|(b, _)| d < b) {
                     best = Some((d, i));
                 }
@@ -195,7 +190,7 @@ impl<'a> Moves<'a> {
         let earlier = Finder::new(old, old_rock);
         let from = (0..new.patches.len())
             .map(|i| {
-                let (p, material) = (at(new, i), new.patches.material[i]);
+                let (p, material) = (new.patches.pos(i), new.patches.material[i]);
                 let Some(k) = new_rock[i] else {
                     return earlier.spot(p, material, None);
                 };
@@ -247,7 +242,7 @@ impl<'a> Moves<'a> {
     /// The new patch at the spot that was old patch `i`, unless that is gone or buried.
     pub fn spot(&self, i: usize) -> Option<usize> {
         let shift = self.shift(i)?;
-        let p = self.point(i, at(self.old, i));
+        let p = self.point(i, self.old.patches.pos(i));
         self.finder
             .spot(p, self.old.patches.material[i], shift.map(|s| s.0))
     }
@@ -255,11 +250,11 @@ impl<'a> Moves<'a> {
     /// The same, or else the nearest ground there is for one that can walk.
     pub fn footing(&self, i: usize) -> usize {
         self.spot(i).unwrap_or_else(|| {
-            let p = self.point(i, at(self.old, i));
+            let p = self.point(i, self.old.patches.pos(i));
             let material = self.old.patches.material[i];
             let away = |k: usize| {
                 let other = self.new.patches.material[k] != material;
-                dist(at(self.new, k), p) + if other { 1.0 } else { 0.0 }
+                dist(self.new.patches.pos(k), p) + if other { 1.0 } else { 0.0 }
             };
             (0..self.new.patches.len())
                 .min_by(|&a, &b| away(a).total_cmp(&away(b)))
@@ -271,7 +266,9 @@ impl<'a> Moves<'a> {
     pub fn holding(&self, p: V3) -> usize {
         (0..self.old.patches.len())
             .filter(|&i| self.old_rock[i].is_some())
-            .min_by(|&a, &b| dist(at(self.old, a), p).total_cmp(&dist(at(self.old, b), p)))
+            .min_by(|&a, &b| {
+                dist(self.old.patches.pos(a), p).total_cmp(&dist(self.old.patches.pos(b), p))
+            })
             .unwrap_or(0)
     }
 

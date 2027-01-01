@@ -5,7 +5,7 @@
 //! - `1`: Mid-light Purple (`Lithophyllum / Titanoderma`-like): vertical rock faces & back glass, `opt PAR ~65`
 //! - `2`: Cryptic Burgundy (`Mesophyllum / Peyssonnelia`-like): shaded overhangs & arch undersides, `opt PAR ~22`
 
-use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_MG, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_MG, SP_NO3, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::rates::monod;
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::seawater::REFERENCE_TEMP_C;
@@ -17,7 +17,7 @@ use crate::chemistry::BulkChemState;
 use crate::config::{GlassAlgaePolicy, LightFixtureConfig, PanePolicy};
 use crate::flow::FlowFieldCache;
 use crate::light::{LightFieldCache, N_BANDS};
-use crate::matter::Cnp;
+use crate::matter::{BulkFlux, Cnp};
 use crate::random::{unit_16, unit_8};
 use crate::rockwork::Moves;
 
@@ -326,6 +326,7 @@ impl CcaState {
     ) {
         let n = self.n_patches;
         let n_bulk = chem.bulk_dims.len();
+        let mut out = BulkFlux::new(out_bulk_flux_mol, n_bulk);
         let dt_days = dt_s / SECONDS_PER_DAY;
         let light_mult = light_cfg
             .photoperiod
@@ -544,18 +545,17 @@ impl CcaState {
             if patch_calc_mol > 0.0 {
                 self.cumulative_calcification_mol += patch_calc_mol as f64;
                 // Lime takes 1 DIC and 2 TA per mol
-                out_bulk_flux_mol[SP_CA * n_bulk + bidx] -= CA_PER_LIME * patch_calc_mol;
-                out_bulk_flux_mol[SP_MG * n_bulk + bidx] -= MG_PER_LIME * patch_calc_mol;
-                out_bulk_flux_mol[SP_DIC * n_bulk + bidx] -= patch_calc_mol;
-                out_bulk_flux_mol[SP_TA * n_bulk + bidx] -= TA_PER_LIME * patch_calc_mol;
-                out_bulk_flux_mol[SP_NO3 * n_bulk + bidx] -= N_PER_LIME * patch_calc_mol;
-                out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] -= P_PER_LIME * patch_calc_mol;
+                out.take(SP_CA, bidx, CA_PER_LIME * patch_calc_mol);
+                out.take(SP_MG, bidx, MG_PER_LIME * patch_calc_mol);
+                out.take(SP_DIC, bidx, patch_calc_mol);
+                out.take(SP_TA, bidx, TA_PER_LIME * patch_calc_mol);
+                out.take(SP_NO3, bidx, N_PER_LIME * patch_calc_mol);
+                out.take(SP_PO4, bidx, P_PER_LIME * patch_calc_mol);
             }
             if patch_photo_mol.abs() > 1e-12 {
                 // Photosynthesis: +O2, -DIC (night respiration: -O2, +DIC) -> drives diurnal pH & O2 swings!
-                out_bulk_flux_mol[SP_O2 * n_bulk + bidx] += patch_photo_mol;
-                out_bulk_flux_mol[SP_DIC * n_bulk + bidx] -= patch_photo_mol;
-                out_bulk_flux_mol[SP_DOC * n_bulk + bidx] += leaked;
+                out.fix_carbon(bidx, patch_photo_mol);
+                out.give(SP_DOC, bidx, leaked);
             }
         }
 

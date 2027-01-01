@@ -1,29 +1,13 @@
 //! The Sargassum: closed carbon, nitrogen and phosphorus budgets, growth in light and decline in
 //! the dark, and saves from before it existed.
 
+mod common;
+
+use common::fast_world;
 use reef_core::matter::Cnp;
 use reef_core::seaweed::Grazer;
-use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes, FORMAT_VERSION};
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
-use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_NO3, SP_PO4, SP_TA, SP_TAN};
-
-fn fast_world() -> ReefWorld {
-    ReefWorld::build(
-        TankConfig::default(),
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
-}
+use reef_core::ReefWorld;
+use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_NO3, SP_PO4, SP_TAN};
 
 /// Step only the plant for `days` in water of constant composition that supplies all but
 /// `missing` of what is asked. Returns what the plant took from the water in all (mol).
@@ -146,30 +130,6 @@ fn taking_the_plant_out_exports_what_it_holds() {
     w.step_days(0.1);
     w.set_sargassum(true);
     assert!(w.macroalga.telemetry().dry_g > 0.2);
-}
-
-/// Version 7 saves end where the macroalga now starts: they load as the plantless tanks they were.
-#[test]
-fn saves_from_before_the_macroalga_load_without_one() {
-    let mut w = fast_world();
-    w.set_sargassum(false);
-    let with_none = checkpoint_to_bytes(&w).unwrap();
-    let tail = postcard::to_stdvec(&(&w.macroalga, &w.urchins))
-        .unwrap()
-        .len();
-    let mut old = with_none[..with_none.len() - tail].to_vec();
-    assert_eq!(old[4..8], FORMAT_VERSION.to_le_bytes());
-    old[4..8].copy_from_slice(&7u32.to_le_bytes());
-    let mut loaded = checkpoint_from_bytes(&old).expect("version 7");
-    assert!(loaded.macroalga.plants.is_empty() && !loaded.config.macroalga.sargassum);
-    let nb = w.baked.bulk_dims.len();
-    assert_eq!(loaded.bulk_chem.conc, w.bulk_chem.conc);
-    loaded.set_sargassum(true);
-    loaded.step_seconds(3600.0);
-    assert!(!loaded.macroalga.plants.is_empty());
-    assert!(loaded.bulk_chem.conc[SP_TA * nb..]
-        .iter()
-        .all(|c| c.is_finite()));
 }
 
 /// A grown plant bitten down to its holdfast comes back from it, and seeds others around it.

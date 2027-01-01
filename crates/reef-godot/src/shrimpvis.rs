@@ -227,7 +227,7 @@ impl Troupe {
             let p = &w.baked.patches;
             let i = r.patch;
             let drive = Drive {
-                pos: [p.pos_x[i], p.pos_y[i], p.pos_z[i]],
+                pos: p.pos(i),
                 normal: r.normal,
                 heading: r.heading,
                 length_m: r.length_m,

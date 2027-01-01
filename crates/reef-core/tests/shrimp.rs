@@ -1,10 +1,13 @@
 //! Lysmata shrimps that eat, starve, molt, fight, breed and hunt, without losing any matter.
 
+mod common;
+
+use common::fast_world_of;
 use reef_core::matter::Cnp;
 use reef_core::shrimp::{RemainsOf, ShrimpSpecies};
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
 use reef_core::urchin::UrchinSpecies;
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, SnailSpecies, TankConfig};
+use reef_core::{ReefWorld, SnailSpecies, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::PatchMaterial;
 
@@ -14,21 +17,7 @@ fn tank(shrimps: [usize; 4]) -> ReefWorld {
     cfg.cleanup_crew.trochus_count = 0;
     cfg.cleanup_crew.cerith_count = 0;
     cfg.cleanup_crew.shrimps[..4].copy_from_slice(&shrimps);
-    ReefWorld::build(
-        cfg,
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
+    fast_world_of(cfg)
 }
 
 /// Step only the shrimps, by one hour, with `drifting` g of food in the water and nothing on the
@@ -251,7 +240,7 @@ fn clear_of_rock(w: &ReefWorld, k: usize, start: [f32; 3]) {
     let s = &w.shrimps.shrimps[k];
     let p = &w.baked.patches;
     let i = s.patch_idx;
-    let end = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+    let end = p.pos(i);
     let gap = |q: [f32; 3]| {
         (0..3)
             .map(|k| (q[k] - s.pos[k]).powi(2))

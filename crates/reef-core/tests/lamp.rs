@@ -15,18 +15,8 @@ fn build(flux: Option<[f32; 5]>) -> ReefWorld {
 
 fn fast() -> (FlowSolveOptions, LightSolveOptions) {
     (
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
+        FlowSolveOptions::steps(300, 80, 30),
+        LightSolveOptions::samples(8, 8, 4),
     )
 }
 

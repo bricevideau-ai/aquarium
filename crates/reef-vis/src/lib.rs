@@ -23,12 +23,7 @@ mod tests {
                 average_steps: 10,
                 ..Default::default()
             },
-            LightSolveOptions {
-                direct_samples: 4,
-                bounce_samples: 4,
-                volume_samples: 2,
-                ..Default::default()
-            },
+            LightSolveOptions::samples(4, 4, 2),
         );
 
         let reg = build_field_registry(&world);

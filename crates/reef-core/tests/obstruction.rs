@@ -14,18 +14,8 @@ use reef_kernels::CellKind;
 
 fn quick() -> (FlowSolveOptions, LightSolveOptions) {
     (
-        FlowSolveOptions {
-            coarse_steps: 900,
-            warmup_steps: 160,
-            average_steps: 45,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 4,
-            bounce_samples: 4,
-            volume_samples: 4,
-            ..Default::default()
-        },
+        FlowSolveOptions::steps(900, 160, 45),
+        LightSolveOptions::samples(4, 4, 4),
     )
 }
 

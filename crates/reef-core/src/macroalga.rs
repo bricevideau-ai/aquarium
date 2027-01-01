@@ -38,7 +38,7 @@ use crate::chemistry::BulkChemState;
 use crate::config::{LightFixtureConfig, PumpConfig};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
-use crate::matter::Cnp;
+use crate::matter::{BulkFlux, Cnp};
 use crate::random::{roll, unit_16};
 use crate::rockwork::Moves;
 use crate::seaweed::{Grazer, Ground, SeaweedSpecies, SeaweedState, Waters, N_SEAWEEDS};
@@ -260,6 +260,7 @@ pub struct MacroalgaConfig {
     /// Dry mass of the young plant that is put in (`g`).
     pub start_dry_g: f32,
     /// Pieces of each of [`SeaweedSpecies::ALL`] that are put in.
+    #[serde(with = "crate::per_species")]
     pub seaweeds: [usize; N_SEAWEEDS],
 }
 
@@ -812,6 +813,7 @@ impl MacroalgaState {
         self.pending.clear();
         self.pending_gross_c = vec![0.0; self.plants.len()];
         let n_bulk = chem.bulk_dims.len();
+        let mut out = BulkFlux::new(out_bulk_flux_mol, n_bulk);
         let light_mult = light_cfg
             .photoperiod
             .mean_intensity(hour_of_day, dt_s / SECONDS_PER_HOUR);
@@ -886,7 +888,7 @@ impl MacroalgaState {
                 cell.no3 = no3 * g * dt_s;
                 cell.po4 = uptake(vp, KS_P, conc(SP_PO4), k_p) * g * dt_s;
 
-                let mut add = |sp: usize, v: f32| out_bulk_flux_mol[sp * n_bulk + i] += v;
+                let mut add = |sp: usize, v: f32| out.give(sp, i, v);
                 add(SP_DIC, -cell.c);
                 // Building nitrate into tissue frees two more O2 than ammonium does
                 add(SP_O2, cell.c + 2.0 * cell.no3);
@@ -910,7 +912,7 @@ impl MacroalgaState {
                 light_mult,
                 hour_of_day,
                 dt_s,
-                out_bulk_flux_mol,
+                out.mol,
             );
         }
 
@@ -924,7 +926,7 @@ impl MacroalgaState {
                 p: l.p * (1.0 - f),
             };
             let i = self.litter_cell as usize;
-            let mut add = |sp: usize, v: f64| out_bulk_flux_mol[sp * n_bulk + i] += v as f32;
+            let mut add = |sp: usize, v: f64| out.give(sp, i, v as f32);
             let co2 = l.c * f * (1.0 - LITTER_DOC as f64);
             add(SP_DOC, l.c * f * LITTER_DOC as f64);
             add(SP_DIC, co2);
@@ -943,10 +945,10 @@ impl MacroalgaState {
                     continue;
                 }
                 if self.pending.is_empty() {
-                    out_bulk_flux_mol[sp * n_bulk + self.litter_cell as usize] += due as f32;
+                    out.give(sp, self.litter_cell as usize, due as f32);
                 }
                 for c in &self.pending {
-                    out_bulk_flux_mol[sp * n_bulk + c.bulk] += due as f32 * c.frac;
+                    out.give(sp, c.bulk, due as f32 * c.frac);
                 }
             }
         }
@@ -1102,7 +1104,7 @@ impl MacroalgaState {
             // Where it lands: any surface, more likely near the parent
             let weight: Vec<f32> = (0..p.len())
                 .map(|i| {
-                    let r = dist([p.pos_x[i], p.pos_y[i], p.pos_z[i]], at);
+                    let r = dist(p.pos(i), at);
                     p.area_m2[i] * (-r / DISPERSAL_M).exp() * p.norm_y[i].max(0.0)
                 })
                 .collect();
@@ -1136,7 +1138,7 @@ impl MacroalgaState {
     /// and not in a bed that is already full.
     fn site_quality(&self, i: usize, baked: &BakedAquascape, light: &LightFieldCache) -> f32 {
         let p = &baked.patches;
-        let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+        let q = p.pos(i);
         let tank = &baked.field.tank;
         if PatchMaterial::from_u8(p.material[i]) != PatchMaterial::LiveRock
             || p.norm_y[i] < EMBRYO_LEVEL
@@ -1178,8 +1180,8 @@ fn young_plant(baked: &BakedAquascape, site: usize, seed: u32, mass: f32) -> Sar
     let p = &baked.patches;
     let mut plant = Sargassum {
         seed,
-        anchor: [p.pos_x[site], p.pos_y[site], p.pos_z[site]],
-        normal: [p.norm_x[site], p.norm_y[site], p.norm_z[site]],
+        anchor: p.pos(site),
+        normal: p.normal(site),
         branches: Vec::new(),
         holdfast_g: mass * HOLDFAST_RATIO,
         reserve_c_mol: (mass * C_PER_G * YOUNG_RESERVE) as f64,
@@ -1481,7 +1483,7 @@ fn choose_site(
         {
             continue;
         }
-        let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+        let q = p.pos(i);
         let wall = q[0]
             .min(tank.length_x - q[0])
             .min(q[2])

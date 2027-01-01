@@ -607,8 +607,7 @@ impl CucumberState {
         let (nx, nz) = (sc.dims.nx as usize, sc.dims.nz as usize);
         let dx = sc.dims.dx_horiz;
         let layer = tank.bed.sand_mean_depth_m / sc.dims.n_sand_layers as f32;
-        let ix = ((head[0] / dx) as usize).min(nx - 1);
-        let iz = ((head[1] / dx) as usize).min(nz - 1);
+        let (ix, iz) = sc.dims.column_at(head[0], head[1]);
         let top = idx_sand(ix, sc.dims.total_layers() - 1, iz, nx, nz);
         let buried = &mut sc.buried_detritus_g[top];
         let g = *buried * (vol / (dx * dx * layer)).min(1.0);
@@ -739,9 +738,7 @@ impl CucumberState {
             let covered = (p.volume_m3 / (area * tank.sand.d_coarse_m)).min(1.0);
             let g = tank.ecology.detritus_g_m2[i] * covered;
             tank.ecology.detritus_g_m2[i] -= g;
-            let dx = tank.sand_chem.dims.dx_horiz;
-            let ix = ((p.pos[0] / dx) as usize).min(tank.sand_chem.dims.nx as usize - 1);
-            let iz = ((p.pos[1] / dx) as usize).min(tank.sand_chem.dims.nz as usize - 1);
+            let (ix, iz) = tank.sand_chem.dims.column_at(p.pos[0], p.pos[1]);
             bury_detritus_in_sand(tank.sand_chem, tank.bed, ix, iz, g * area);
         }
         self.pellets = kept;
@@ -763,18 +760,8 @@ mod tests {
     fn it_gets_away_from_every_spot_whichever_way_it_faces() {
         let mut w = ReefWorld::build(
             TankConfig::default(),
-            FlowSolveOptions {
-                coarse_steps: 20,
-                warmup_steps: 5,
-                average_steps: 5,
-                ..Default::default()
-            },
-            LightSolveOptions {
-                direct_samples: 1,
-                bounce_samples: 1,
-                volume_samples: 1,
-                ..Default::default()
-            },
+            FlowSolveOptions::steps(20, 5, 5),
+            LightSolveOptions::samples(1, 1, 1),
         );
         w.set_cucumbers(1);
         let mut state = std::mem::take(&mut w.cucumbers);
