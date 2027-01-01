@@ -478,14 +478,15 @@ func _wave_axis() -> float:
 func _run(steps: int, wave_steps: int) -> void:
 	if _rd == null or _lbm_sets.is_empty():
 		return
+	_rd.capture_timestamp(FpsMeter.WATER_FROM)
 	if steps > 0:
 		_lbm_dispatch(steps, 0)
-	if wave_steps <= 0:
-		return
-	if _plant != null:
-		_plant.run(wave_steps, _wave_dt, _setup)
-	_wave_dispatch(wave_steps)
-	_caustic_dispatch()
+	if wave_steps > 0:
+		if _plant != null:
+			_plant.run(wave_steps, _wave_dt, _setup)
+		_wave_dispatch(wave_steps)
+		_caustic_dispatch()
+	_rd.capture_timestamp(FpsMeter.WATER_TO)
 
 
 func _wave_dispatch(wave_steps: int) -> void:

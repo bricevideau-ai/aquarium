@@ -29,6 +29,13 @@ func move(_delta: float, _runs: bool) -> void:
 func light(lm: float) -> void:
 	_light_now = lm
 
+## Let `shape`, the coarsest version of something, cast the shadow of all its `versions`, which then cast none. A spot
+## light would draw the shadow of every version, however far away, and the sun that of the finest one four times.
+static func shade_with(shape: GeometryInstance3D, versions: Array) -> void:
+	for version: GeometryInstance3D in versions:
+		version.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	shape.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+
 ## Have a body for each of `count` animals in `bodies`, and hide the others. `mesh` may be null, if they differ.
 func _enough(bodies: Array[MeshInstance3D], count: int, kind: String, mesh: Mesh) -> void:
 	while bodies.size() < count:

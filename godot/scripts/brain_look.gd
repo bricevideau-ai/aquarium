@@ -35,13 +35,14 @@ static func material(kind: Dictionary, form: int) -> ShaderMaterial:
 ## Skeleton and flesh of a dome, `mesh` and `flesh` of `d`.
 static func nodes(d: Dictionary, mat: Material) -> Array[GeometryInstance3D]:
 	var out: Array[GeometryInstance3D] = []
-	for mesh: Mesh in [d["mesh"], d["flesh"][0], d["flesh"][1]]:
+	for mesh: Mesh in [d["mesh"], d["flesh"][0], d["flesh"][1], d["flesh"][1]]:
 		var node := MeshInstance3D.new()
 		node.mesh = mesh
 		node.material_override = mat
 		out.append(node)
 	out[1].visibility_range_end = NEAR_M
 	out[2].visibility_range_begin = NEAR_M
+	TankView.shade_with(out[3], [out[1], out[2]])
 	return out
 
 ## Its flesh is a little fuller by day; how much, in the light `lm`.

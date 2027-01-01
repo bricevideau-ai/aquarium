@@ -111,6 +111,12 @@ The simulation's flow cache now also keeps turbulent kinetic energy (velocity va
 
 The fields are global shader uniforms (`water_velocity`, `water_surface`, `water_caustics`, see `water_common.gdshaderinc`) so future corals, algae and animals can sample the live flow. Compute shaders need importing: open the project in the editor once, or run `godot --headless --import --path godot`. `--flow-refine N` overrides the lattice; `--water-warmup S` runs S seconds of water before a `--screenshot`; `REEF_WATER_DEBUG=/tmp/prefix` also dumps slices of the fields.
 
+#### Frame rate
+
+The line at the bottom left (`F`, or **Frame rate** in the Measure tab, turns it off) says how many pictures a second the viewer draws, the longest frame of the last half second, and what the graphics card and the processor each need for one; whichever needs longer holds the viewer up. `godot --path godot --disable-vsync --resolution 3840x2160 -- --tank euphyllia-garden --measure-fps 5` measures a tank that is ready for 5 s, prints the numbers and quits (`godot/scripts/fps_meter.gd`).
+
+What is drawn in several versions, finer the nearer it is, needs a coarse one that casts its shadow (`TankView.shade_with`): a spot light would otherwise draw the shadow of every version.
+
 #### Filming the tank
 
 ```bash

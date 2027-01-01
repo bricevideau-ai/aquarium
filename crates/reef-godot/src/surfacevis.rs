@@ -198,14 +198,16 @@ impl ReefController {
             }
         }
 
-        let mut verts = PackedVector3Array::new();
-        let mut norms = PackedVector3Array::new();
-        let mut colors = PackedColorArray::new();
-        let mut uvs = PackedVector2Array::new();
-        let mut uv2s = PackedVector2Array::new();
-        let mut custom0 = PackedByteArray::new();
+        // Filled as Rust arrays: a push into one of Godot's costs a call into the engine, and there are millions
+        let mut verts: Vec<Vector3> = Vec::new();
+        let mut norms: Vec<Vector3> = Vec::new();
+        let mut colors: Vec<Color> = Vec::new();
+        let mut uvs: Vec<Vector2> = Vec::new();
+        let mut uv2s: Vec<Vector2> = Vec::new();
+        let mut custom0: Vec<u8> = Vec::new();
         // Cavity occlusion of the fine visual rock (CUSTOM1.r); 1 for everything else
-        let mut custom1 = PackedByteArray::new();
+        let mut custom1: Vec<u8> = Vec::new();
+        let mut corners: Vec<i32> = Vec::new();
 
         for (p_idx, q) in sm.quad_indices.iter().enumerate() {
             let mat = PatchMaterial::from_u8(patches.material[p_idx]);
@@ -254,55 +256,70 @@ impl ReefController {
                     uv2s.push(Vector2::new(patch_par_n[p_idx], patch_health[p_idx]));
                     patch_eco[p_idx]
                 };
-                for c in eco4 {
-                    custom0.push(to_byte(c));
-                }
-                custom1.extend_array(&PackedByteArray::from(&[255u8, 255, 255, 255][..]));
+                custom0.extend(eco4.map(to_byte));
+                custom1.extend([255; 4]);
             }
         }
 
+        corners.extend(0..verts.len() as i32);
         if let Some(vr) = visual.as_ref().filter(|_| !self.draft.shown) {
             // Fine eroded rock: the material code tells the shader the geometry already carries
             // the relief (no vertex displacement).
             let mat_code = FINE_ROCK / MATERIALS;
-            for t in 0..vr.mesh.indices.len() / 3 {
-                // Godot front faces are clockwise
-                for &vi in &[
-                    vr.mesh.indices[3 * t],
-                    vr.mesh.indices[3 * t + 2],
-                    vr.mesh.indices[3 * t + 1],
-                ] {
-                    let vi = vi as usize;
-                    let p = vr.mesh.positions[vi];
-                    let n = vr.mesh.normals[vi];
-                    let u = vr.coarse_vertex[vi] as usize;
-                    verts.push(Vector3::new(p[0], p[1], p[2]));
-                    norms.push(Vector3::new(n[0], n[1], n[2]));
-                    let c = v_col[u];
-                    colors.push(Color::from_rgb(c[0], c[1], c[2]));
-                    uvs.push(Vector2::new(mat_code, v_cca[u]));
-                    uv2s.push(Vector2::new(v_par[u], v_hlth[u]));
-                    for c in v_eco[u] {
-                        custom0.push(to_byte(c));
-                    }
-                    let ao = to_byte(vr.mesh.colors[vi][0]);
-                    for b in [ao, 0, 0, 255] {
-                        custom1.push(b);
-                    }
-                }
+            let first = verts.len() as i32;
+            for (vi, p) in vr.mesh.positions.iter().enumerate() {
+                let n = vr.mesh.normals[vi];
+                let u = vr.coarse_vertex[vi] as usize;
+                verts.push(Vector3::new(p[0], p[1], p[2]));
+                norms.push(Vector3::new(n[0], n[1], n[2]));
+                let c = v_col[u];
+                colors.push(Color::from_rgb(c[0], c[1], c[2]));
+                uvs.push(Vector2::new(mat_code, v_cca[u]));
+                uv2s.push(Vector2::new(v_par[u], v_hlth[u]));
+                custom0.extend(v_eco[u].map(to_byte));
+                custom1.extend([to_byte(vr.mesh.colors[vi][0]), 0, 0, 255]);
+            }
+            // Godot front faces are clockwise
+            for t in vr.mesh.indices.chunks_exact(3) {
+                corners.extend([t[0], t[2], t[1]].map(|i| first + i as i32));
             }
         }
 
         if !verts.is_empty() {
             let mut arrays = VarArray::new();
             arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
-            arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
-            arrays.set(ArrayType::NORMAL.ord() as usize, &norms.to_variant());
-            arrays.set(ArrayType::COLOR.ord() as usize, &colors.to_variant());
-            arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
-            arrays.set(ArrayType::TEX_UV2.ord() as usize, &uv2s.to_variant());
-            arrays.set(ArrayType::CUSTOM0.ord() as usize, &custom0.to_variant());
-            arrays.set(ArrayType::CUSTOM1.ord() as usize, &custom1.to_variant());
+            arrays.set(
+                ArrayType::VERTEX.ord() as usize,
+                &PackedVector3Array::from(verts.as_slice()).to_variant(),
+            );
+            arrays.set(
+                ArrayType::NORMAL.ord() as usize,
+                &PackedVector3Array::from(norms.as_slice()).to_variant(),
+            );
+            arrays.set(
+                ArrayType::COLOR.ord() as usize,
+                &PackedColorArray::from(colors.as_slice()).to_variant(),
+            );
+            arrays.set(
+                ArrayType::TEX_UV.ord() as usize,
+                &PackedVector2Array::from(uvs.as_slice()).to_variant(),
+            );
+            arrays.set(
+                ArrayType::TEX_UV2.ord() as usize,
+                &PackedVector2Array::from(uv2s.as_slice()).to_variant(),
+            );
+            arrays.set(
+                ArrayType::CUSTOM0.ord() as usize,
+                &PackedByteArray::from(custom0.as_slice()).to_variant(),
+            );
+            arrays.set(
+                ArrayType::CUSTOM1.ord() as usize,
+                &PackedByteArray::from(custom1.as_slice()).to_variant(),
+            );
+            arrays.set(
+                ArrayType::INDEX.ord() as usize,
+                &PackedInt32Array::from(corners.as_slice()).to_variant(),
+            );
             let custom_flags = ArrayFormat::from_ord(
                 ((ArrayCustomFormat::RGBA8_UNORM.ord() as u64) << ArrayFormat::CUSTOM0_SHIFT.ord())
                     | ((ArrayCustomFormat::RGBA8_UNORM.ord() as u64)
