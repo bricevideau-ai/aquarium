@@ -222,7 +222,7 @@ func _add_branches(coral: Dictionary, d: Dictionary) -> void:
 		mat.set_shader_parameter("anchor", d["anchor"])
 		if kind.has("large"):
 			mat.set_shader_parameter("bare", true)
-		else:
+		elif kind.has("glow"):
 			paint(mat, kind, kind["forms"][int(d["form"]) % kind["forms"].size()])
 		mat.set_shader_parameter("symbionts", d["symbionts"])
 		mat.set_shader_parameter("alive", d["alive"])

@@ -10,6 +10,7 @@ extends Gallery
 ##   --light <0.14..1>    night to day: how far they are out
 ##   --plump <0..1>       how well they feel
 ##   --current <m/s>      still water has none
+##   --dead               dead ones, two sizes of each
 ##   --blue               lamps that make them glow
 
 # Domes of Goniopora and Favites: between two of them, and the radii in the front and the back row (m)
@@ -33,6 +34,9 @@ func _ready() -> void:
 		RenderingServer.global_shader_parameter_set("fluor_excitation", 1.0)
 
 	var kind: Dictionary = StonyCoralView.LOOKS[species]
+	if has("--dead"):
+		_dead(species, one, height, near)
+		return
 	if kind.has("flowers"):
 		_domes(species, one, height, near, lit, plump)
 		return
@@ -93,3 +97,25 @@ func _domes(species: int, one: int, height: float, near: float, lit: float, plum
 	RenderingServer.global_shader_parameter_set("water_motion_on", 0.0)
 	var target := Vector3(0, 0.03, 0) if one < 0 else Vector3((one - 0.5 * (count - 1)) * DOME_APART, 0.035, 0.5 * DOME_APART)
 	aim(target, (1.35 if one < 0 else 0.42) * near, height)
+
+## Two dead colonies, a small one in front.
+func _dead(species: int, one: int, height: float, near: float) -> void:
+	for k in 2:
+		var size: float = [0.05, 0.10][k]
+		var at := Vector3((k - 0.5) * 0.2, 0.0, 0.0)
+		var began := Time.get_ticks_msec()
+		var d: Dictionary = ReefController.build_stony_sample(species, size, 3 + k, 1.0)
+		CoralKit.learn(d)
+		CoralKit.open(d)
+		var mat := Shaders.material("coral")
+		mat.set_shader_parameter("alive", false)
+		mat.set_shader_parameter("anchor", at)
+		mat.set_shader_parameter("bare", StonyCoralView.LOOKS[species].has("large"))
+		var skin := MeshInstance3D.new()
+		skin.mesh = d["mesh"]
+		skin.material_override = mat
+		skin.position = at - d["anchor"]
+		add_child(skin)
+		print("Triangles: %d, made in %d ms" % [skin.mesh.surface_get_array_index_len(0) / 3, Time.get_ticks_msec() - began])
+	var target := Vector3(0.0, 0.03, 0.0) if one < 0 else Vector3((one - 0.5) * 0.2, [0.025, 0.05][one], 0.0)
+	aim(target, (0.75 if one < 0 else [0.2, 0.36][one]) * near, height)

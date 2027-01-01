@@ -6,6 +6,7 @@ use reef_core::coral::{self, Branch, Colony, Form, StonySpecies, BASE_THICK_M};
 use reef_core::ReefWorld;
 use reef_core::{coral_dome, coral_tubes};
 use reef_procgen::brain::brain_mesh;
+use reef_procgen::calice::{self, Calice};
 use reef_procgen::flowerpot::flowerpot_polyp_mesh;
 use reef_procgen::large_polyp::{self, large_polyp_mesh};
 use reef_procgen::proc_mesh::{ProcMesh, GOLDEN_SHARE};
@@ -98,7 +99,11 @@ fn shape(c: &Colony) -> ColonyShape {
     } else {
         vec![]
     };
-    let cups = if tubes { coral_tubes::rims(c) } else { vec![] };
+    let cups = match tubes {
+        true if c.alive => coral_tubes::rims(c),
+        true => calice::dead_rims(&coral_tubes::rims(c), c.anchor),
+        false => vec![],
+    };
     ColonyShape {
         look: look_of(c),
         cups,
@@ -201,20 +206,24 @@ fn dome_skin(mut skin: ProcMesh) -> ProcMesh {
     skin
 }
 
-/// Flesh of a brain coral on a dome with these rays, close by and from afar.
-fn brain(rays: &[Branch], seats: &[Polyp], gap: f32) -> [ProcMesh; 2] {
-    let centre = rays[0].nodes[0].pos;
+/// How far a dome with these rays reaches each way, smoothed over.
+fn dome_reach(rays: &[Branch]) -> impl Fn([f32; 3]) -> f32 + '_ {
     /// Rays count less by a factor e for each such step away (1 less the cosine of the angle).
     const SMOOTH: f32 = 0.03;
     // The rays between which a way passes, smoothed over
-    let reach = |way: [f32; 3]| {
+    move |way: [f32; 3]| {
         let (sum, all) = rays.iter().fold((0.0, 0.0), |(sum, all), b| {
             let along: f32 = (0..3).map(|k| way[k] * b.dir[k]).sum();
             let w = ((along - 1.0) / SMOOTH).exp() + 1e-12;
             (sum + w * coral_dome::ray_m(b), all + w)
         });
         sum / all
-    };
+    }
+}
+
+/// Flesh of a brain coral on a dome with these rays, close by and from afar.
+fn brain(rays: &[Branch], seats: &[Polyp], gap: f32) -> [ProcMesh; 2] {
+    let (centre, reach) = (rays[0].nodes[0].pos, dome_reach(rays));
     [1, 0].map(|detail| brain_mesh(centre, &reach, seats, gap, detail))
 }
 
@@ -615,16 +624,57 @@ pub fn polyp_details(species: i64) -> VarArray {
     ]
 }
 
+/// Calices of a dead coral with large polyps or on a dome. Those of small polyps are drawn one by one ([`polyps`]).
+fn calices(c: &Colony, rims: &[calice::Rim], seats: &[Polyp], gap: f32) -> Option<ProcMesh> {
+    let tubes = |look: &Calice| Some(calice::in_tubes(look, rims));
+    let dome = |look: &Calice| {
+        let (centre, reach) = (c.branches[0].nodes[0].pos, dome_reach(&c.branches));
+        Some(calice::on_dome(look, centre, &reach, seats, gap))
+    };
+    match c.species {
+        StonySpecies::Goniopora => dome(&calice::GONIOPORA),
+        StonySpecies::Favites => dome(&calice::FAVITES),
+        StonySpecies::Caulastrea => tubes(&calice::CAULASTREA),
+        StonySpecies::Lobophyllia => tubes(&calice::LOBOPHYLLIA),
+        StonySpecies::Torch
+        | StonySpecies::Hammer
+        | StonySpecies::Frogspawn
+        | StonySpecies::WallHammer => tubes(&calice::EUPHYLLIA),
+        _ => None,
+    }
+}
+
 /// All of a colony but large polyps: `species` (see `StonySpecies`), `mesh` and for a brain coral `flesh` ([`brain`]),
 /// for others `blocks` of polyps ([`say_blocks`]), `anchor`, `form` (colour, 0..4), `symbionts` (1 = healthy) and `alive`.
 fn drawn(c: &Colony, rock: &(dyn Fn([f32; 3]) -> f32 + Sync)) -> Vec<Say> {
-    let (skin, heads) = colony_mesh(&shape(c), rock);
+    let mut shape = shape(c);
+    if !c.alive && c.traits().form == Form::Massive {
+        // Lumps would come through the cups
+        shape.look.lumps = 0.0;
+    }
+    let (mut skin, heads) = colony_mesh(&shape, rock);
     let dome = c.alive && c.traits().form == Form::Massive;
     let mut says = vec![];
-    let skin = if dome { dome_skin(skin) } else { skin };
-    say_mesh(&mut says, "mesh", &skin);
-    // Of a dead one the bare skeleton is left, with the calices of small polyps
     let fine = look_of(c);
+    if dome {
+        skin = dome_skin(skin);
+    } else if let Some(cups) = (!c.alive)
+        .then(|| calices(c, &shape.cups, &heads, fine.polyp_gap))
+        .flatten()
+    {
+        if c.traits().form == Form::Massive {
+            // Under the calices all over
+            let (centre, reach) = (v(c.branches[0].nodes[0].pos), dome_reach(&c.branches));
+            for p in &mut skin.positions {
+                let off = v(*p) - centre;
+                let most = reach(off.normalized().to_array());
+                *p = (centre + off.limit_length(Some(most))).to_array();
+            }
+        }
+        skin.append(&cups);
+    }
+    say_mesh(&mut says, "mesh", &skin);
+    // Of a dead one the bare skeleton is left, with its calices
     if dome && c.species == StonySpecies::Favites {
         for flesh in brain(&c.branches, &heads, fine.polyp_gap) {
             say_mesh(&mut says, "flesh", &flesh);
