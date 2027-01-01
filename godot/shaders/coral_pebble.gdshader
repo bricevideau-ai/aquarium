@@ -67,7 +67,8 @@ void vertex() {
 	}
 	v_local = p0;
 	v_kind = COLOR.a;
-	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_pos = inside_glass((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz);
+	VERTEX = (inverse(MODEL_MATRIX) * vec4(v_world_pos, 1.0)).xyz;
 	v_world_norm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	v_color = COLOR.rgb;
 	v_eco = INSTANCE_CUSTOM;

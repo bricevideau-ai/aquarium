@@ -6,7 +6,6 @@ render_mode depth_draw_opaque;
 // the place along a tentacle or siphon (0 root, 1 tip). COLOR.a = how thick the foot is, 0 at its edge.
 
 uniform float light_intensity : hint_range(0.0, 1.5) = 1.0;
-global uniform float water_surface_y;
 // Light of the lamps now, relative to midday, per colour (ReefLight.shine)
 global uniform vec3 lamp_light;
 uniform vec3 speckle_color : source_color = vec3(0.78, 0.74, 0.55);
@@ -44,6 +43,7 @@ const float WALK_WRAP_M = 0.7;
 // How much of the light in the tank comes through the flesh to the sole
 const float SHINES_THROUGH = 0.30;
 
+#include "res://shaders/water_common.gdshaderinc"
 #include "res://shaders/snail_drape.gdshaderinc"
 #include "res://shaders/section_cut.gdshaderinc"
 #include "res://shaders/noise.gdshaderinc"
@@ -132,6 +132,8 @@ void vertex() {
 	if (draped && !siphon) {
 		drape_body(VERTEX, NORMAL, half_length, INSTANCE_ID);
 	}
+	// Soft parts flatten against a pane
+	VERTEX = (inverse(MODEL_MATRIX) * vec4(inside_glass((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz), 1.0)).xyz;
 	v_high = (mat3(MODEL_MATRIX) * VERTEX).y / (half_length * length(MODEL_MATRIX[0].xyz));
 	if (section_removed(MODEL_MATRIX[3].xyz)) {
 		VERTEX = vec3(0.0);

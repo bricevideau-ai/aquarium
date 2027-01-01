@@ -63,6 +63,7 @@ void vertex() {
 		float pixel = away / (PROJECTION_MATRIX[1][1] * 0.5 * VIEWPORT_SIZE.y);
 		wp += normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz) * max(0.45 * pixel - thread_m, 0.0);
 	}
+	wp = within_glass(wp, 0.0008);
 	v_world_pos = wp;
 	VERTEX = (inverse(MODEL_MATRIX) * vec4(wp, 1.0)).xyz;
 	v_caustic = water_caustic_at(wp);

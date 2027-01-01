@@ -25,6 +25,15 @@ vec3 within_glass(vec3 p, float off) {
 	return p;
 }
 
+// The point `p` of something hard, which lies flat on a pane where it would go through.
+vec3 inside_glass(vec3 p) {
+	const float OFF = 0.0002;
+	if (glass_stands > 0.5) {
+		p.xz = clamp(p.xz, vec2(OFF), water_tank_xz - OFF);
+	}
+	return p;
+}
+
 // The way that a tentacle at `p` takes: near a pane it turns along it instead of into it.
 vec3 along_glass(vec3 p, vec3 way, float off) {
 	if (glass_stands < 0.5) {
