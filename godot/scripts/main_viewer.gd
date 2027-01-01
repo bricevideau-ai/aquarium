@@ -299,6 +299,9 @@ func _take_option(arg: String, value: String) -> bool:
 			# Wave box amplitude at the end walls in mm (single wave along the length)
 			_wavebox_mm = float(value)
 			_ui.wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
+		"--caustics":
+			# Strength of the rippling light, in percent of what the lamp's panel gives (0-500)
+			_ui.caustics_slider.value = float(value)
 		"--water-warmup":
 			# Seconds of live water to run before a screenshot
 			_water_warmup_s = float(value)
@@ -427,6 +430,7 @@ func _setup_ui() -> void:
 		_apply_wavebox()
 		if _tank_ready:
 			_refresh_meshes())
+	_ui.caustics_slider.value_changed.connect(func(_v): _set_caustics())
 	_settings.answered.connect(func(text): _ui.telemetry.text = text)
 	_ui.plant_toggle.toggled.connect(func(_b):
 		if _tank_ready:
@@ -701,7 +705,10 @@ func _setup_water_motion() -> void:
 	_water = WaterMotion.new()
 	_water.name = "WaterMotion"
 	add_child(_water)
-	_water.set_light_direction(-sun_light.global_transform.basis.z)
+
+func _set_caustics() -> void:
+	if _water != null:
+		_water.caustics = _ui.caustics_slider.value / 100.0
 
 ## (Re)start the live water from the current tank's flow. Software renderers get the 1 cm
 ## lattice; real GPUs the 5 mm one unless --flow-refine says otherwise.
@@ -716,6 +723,10 @@ func _start_water_motion() -> void:
 			# The finer lattice would have too many cells to keep up with the clock
 			refine = 1
 	_water.refine = refine
+	_set_caustics()
+	var frame: Dictionary = controller.tank_frame()
+	if not frame.is_empty():
+		_water.set_lamp(frame["lamp_center"], frame["lamp_size"])
 	if not _water.start(controller.live_flow_setup(refine)):
 		return
 	water_surface_instance.mesh = _make_water_surface_mesh()
