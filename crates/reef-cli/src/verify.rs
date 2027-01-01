@@ -34,12 +34,7 @@ const SNAILS: usize = 6;
 /// Fewer rays than usual do for what is checked here. The flow gets no shortcut: the bed scenarios need the pressure
 /// on the sand to have settled.
 fn light() -> LightSolveOptions {
-    LightSolveOptions {
-        direct_samples: 12,
-        bounce_samples: 16,
-        volume_samples: 6,
-        ..Default::default()
-    }
+    LightSolveOptions::samples(12, 16, 6)
 }
 
 impl VerifyTank {

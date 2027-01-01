@@ -8,7 +8,7 @@
 use crate::ecology::{ammonium_share, EcologyState};
 use crate::matter::Cnp;
 use crate::snail_life::Water;
-use reef_kernels::chem::{SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use reef_kernels::chem::{SP_NO3, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::DetritusParams;
 use reef_kernels::units::SECONDS_PER_DAY;
 
@@ -67,17 +67,13 @@ impl EcologyState {
     /// Turn `g` dry grams of filaments into detritus, which is returned (g). What detritus does not
     /// hold of them goes to cell `b`: dissolved organic carbon, carbon dioxide and ammonium.
     pub(crate) fn break_up_hair(b: usize, g: f32, water: &mut Water) -> f32 {
-        let (dp, n) = (water.stoich, water.n_bulk);
+        let dp = water.stoich;
         let solid = g * detritus_per_g(&dp);
         let nitrogen = g * N_PER_G - solid * dp.mol_n_per_g;
         let phosphorus = g * P_PER_G - solid * dp.mol_p_per_g;
         let carbon = g * C_PER_G - solid * dp.mol_c_per_g;
-        water.flux_mol[SP_DOC * n + b] += carbon * DISSOLVES;
-        water.flux_mol[SP_DIC * n + b] += carbon * (1.0 - DISSOLVES);
-        water.flux_mol[SP_O2 * n + b] -= carbon * (1.0 - DISSOLVES);
-        water.flux_mol[SP_TAN * n + b] += nitrogen;
-        water.flux_mol[SP_PO4 * n + b] += phosphorus;
-        water.flux_mol[SP_TA * n + b] += nitrogen - phosphorus;
+        let (doc, dic) = (carbon * DISSOLVES, carbon * (1.0 - DISSOLVES));
+        water.flux.rot(b, doc, dic, nitrogen, phosphorus);
         solid
     }
 
@@ -106,17 +102,17 @@ impl EcologyState {
         let dead = lost(DEATHS_PER_DAY + (STARVING_PER_DAY - DEATHS_PER_DAY) * (1.0 - fed).powi(3));
         self.hair_g_m2[i] = h + grown - burnt - dead;
 
-        let n = water.n_bulk;
         let net = (grown - burnt) * area_m2;
         let as_tan = grown * area_m2 * N_PER_G * ammonium_share(tan, no3);
         let as_no3 = grown * area_m2 * N_PER_G - as_tan;
         let back = burnt * area_m2 * N_PER_G;
-        water.flux_mol[SP_DIC * n + b] -= net * C_PER_G;
-        water.flux_mol[SP_O2 * n + b] += net * C_PER_G;
-        water.flux_mol[SP_TAN * n + b] += back - as_tan;
-        water.flux_mol[SP_NO3 * n + b] -= as_no3;
-        water.flux_mol[SP_PO4 * n + b] -= net * P_PER_G;
-        water.flux_mol[SP_TA * n + b] += as_no3 - as_tan + back + net * P_PER_G;
+        water.flux.fix_carbon(b, net * C_PER_G);
+        water.flux.give(SP_TAN, b, back - as_tan);
+        water.flux.take(SP_NO3, b, as_no3);
+        water.flux.take(SP_PO4, b, net * P_PER_G);
+        water
+            .flux
+            .give(SP_TA, b, as_no3 - as_tan + back + net * P_PER_G);
         self.detritus_g_m2[i] += Self::break_up_hair(b, dead * area_m2, water) / area_m2.max(1e-6);
     }
 }
@@ -124,28 +120,19 @@ impl EcologyState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::matter::BulkFlux;
     use crate::{flow::FlowSolveOptions, light::LightSolveOptions, ReefWorld, TankConfig};
-    use reef_kernels::chem::N_SPECIES;
+    use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC};
 
     /// Filaments take what they are made of from the water, bloom when it is rich, and give it all
     /// back when they starve.
     #[test]
     fn hair_blooms_and_gives_everything_back() {
-        let flow = FlowSolveOptions {
-            coarse_steps: 1,
-            warmup_steps: 1,
-            average_steps: 1,
-            ..Default::default()
-        };
+        let flow = FlowSolveOptions::steps(1, 1, 1);
         let mut eco = ReefWorld::build(
             TankConfig::default(),
             flow,
-            LightSolveOptions {
-                direct_samples: 1,
-                bounce_samples: 1,
-                volume_samples: 1,
-                ..Default::default()
-            },
+            LightSolveOptions::samples(1, 1, 1),
         )
         .ecology;
         eco.hair_g_m2[0] = 0.0;
@@ -156,8 +143,7 @@ mod tests {
             for hour in 0..24 * days {
                 let par = if hour % 24 < 12 { 150.0 } else { 0.0 };
                 let mut water = Water {
-                    flux_mol: &mut flux,
-                    n_bulk: 1,
+                    flux: BulkFlux::new(&mut flux, 1),
                     stoich: dp,
                 };
                 eco.grow_hair(0, 0, 1.0, par, nutrients, 1.0 / 24.0, &mut water);

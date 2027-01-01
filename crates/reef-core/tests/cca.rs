@@ -1,8 +1,9 @@
 //! Coralline crusts account for their carbon, and scraping the glass loses no food.
 
+mod common;
+
+use common::flowing_world_of;
 use reef_core::config::TankConfig;
-use reef_core::flow::FlowSolveOptions;
-use reef_core::light::LightSolveOptions;
 use reef_core::world::ReefWorld;
 use reef_core::{CCA_PURPLE, N_CCA_MORPHS};
 use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_O2};
@@ -14,21 +15,7 @@ const TISSUE_C: f64 = 0.152;
 const FILM_CACO3: f64 = 0.38;
 
 fn crusted_world() -> ReefWorld {
-    let mut w = ReefWorld::build(
-        TankConfig::default(),
-        FlowSolveOptions {
-            coarse_steps: 900,
-            warmup_steps: 160,
-            average_steps: 45,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 4,
-            bounce_samples: 4,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    );
+    let mut w = flowing_world_of(TankConfig::default());
     for i in 0..w.baked.patches.len() {
         if w.baked.patches.material[i] == PatchMaterial::GlassBack as u8 {
             w.cca.cover[CCA_PURPLE * w.cca.n_patches + i] = 0.4;

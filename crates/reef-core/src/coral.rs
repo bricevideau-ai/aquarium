@@ -118,8 +118,8 @@ use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
 use crate::matter::{
-    nh3_wasting, uptake_dues, Cnp, Shortfall, Surroundings, NH3_LC50_ACROPORA,
-    NH3_LC50_LARGE_POLYPS, NH3_LC50_PORITID,
+    nh3_wasting, uptake_dues, BulkFlux, Cnp, Shortfall, NH3_LC50_ACROPORA, NH3_LC50_LARGE_POLYPS,
+    NH3_LC50_PORITID,
 };
 use crate::nearby::Nearby;
 use crate::random::roll;
@@ -1785,14 +1785,14 @@ impl CoralState {
     /// Break the colony with this seed off and glue it on patch `site`, standing as it did.
     pub(crate) fn relocate(&mut self, seed: u32, site: usize, baked: &BakedAquascape) {
         let p = &baked.patches;
-        let to = [p.pos_x[site], p.pos_y[site], p.pos_z[site]];
+        let to = p.pos(site);
         for c in self.colonies.iter_mut().filter(|c| c.seed == seed) {
             let by = sub(to, c.anchor);
             for n in c.branches.iter_mut().flat_map(|b| &mut b.nodes) {
                 n.pos = std::array::from_fn(|k| n.pos[k] + by[k]);
             }
             c.anchor = to;
-            c.normal = [p.norm_x[site], p.norm_y[site], p.norm_z[site]];
+            c.normal = p.normal(site);
             c.patch = site;
         }
         self.refresh(baked);
@@ -2007,6 +2007,7 @@ impl CoralState {
             return;
         }
         let nb = tank.chem.bulk_dims.len();
+        let mut fluxes = BulkFlux::new(flux, nb);
         let days = dt_s / SECONDS_PER_DAY;
         let water_m3 =
             tank.flow.bulk_fluid_frac.iter().sum::<f32>() * tank.chem.bulk_dims.dx.powi(3);
@@ -2014,8 +2015,8 @@ impl CoralState {
 
         // What the water is owed for the last step's nutrients
         let cell0 = tank.baked.patches.bulk_cell_idx[colonies[0].patch] as usize;
-        flux[SP_TA * nb + cell0] += std::mem::take(&mut self.due_ta) as f32;
-        flux[SP_O2 * nb + cell0] += std::mem::take(&mut self.due_o2) as f32;
+        fluxes.give(SP_TA, cell0, std::mem::take(&mut self.due_ta) as f32);
+        fluxes.give(SP_O2, cell0, std::mem::take(&mut self.due_o2) as f32);
 
         for k in 0..colonies.len() {
             if !colonies[k].alive {
@@ -2116,7 +2117,7 @@ impl CoralState {
                         * dt_s;
                     laid += g;
 
-                    let mut add = |sp: usize, v: f32| flux[sp * nb + i] += v;
+                    let mut add = |sp: usize, v: f32| fluxes.give(sp, i, v);
                     add(SP_O2, net);
                     add(SP_DIC, -net - g);
                     add(SP_CA, -g);
@@ -2131,7 +2132,7 @@ impl CoralState {
             }
             for q in cells {
                 for (s, sp) in [SP_TAN, SP_NO3, SP_PO4].into_iter().enumerate() {
-                    flux[sp * nb + q.bulk] -= q.want[s];
+                    fluxes.take(sp, q.bulk, q.want[s]);
                 }
                 self.pending.push(Request {
                     colony: k,
@@ -2148,12 +2149,7 @@ impl CoralState {
             let nh3 = tank.chem.nh3_mg_l(home, tank.temp_c[home]);
             let lost = c.tissue.scaled(nh3_wasting(nh3, t.nh3_lc50, STARVED, days));
             gain.add(lost.scaled(-1.0));
-            Surroundings {
-                flux,
-                n_bulk: nb,
-                cell: home,
-            }
-            .take_up(lost, 0.0);
+            fluxes.at(home).take_up(lost, 0.0);
 
             // Surplus carbon leaves as mucus, surplus nutrients as ammonium and phosphate
             c.tissue.add(gain);
@@ -2174,7 +2170,7 @@ impl CoralState {
             c.tissue.add(shed);
             self.gained.add(shed);
             let dissolved_c = tank.ecology.shed_mucus(out.c - surplus);
-            let mut add = |sp: usize, v: f64| flux[sp * nb + home] += v as f32;
+            let mut add = |sp: usize, v: f64| fluxes.give(sp, home, v as f32);
             add(SP_DOC, dissolved_c);
             add(SP_TAN, out.n);
             add(SP_PO4, out.p);
@@ -2380,7 +2376,7 @@ impl CoralState {
         (self.patch_light, self.blocked) = (0..p.len())
             .into_par_iter()
             .map(|i| {
-                let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+                let q = p.pos(i);
                 if !reach.iter().any(|(a, r)| dist(*a, q) < REACH_FACTOR * r) {
                     return (1.0, false);
                 }
@@ -2420,7 +2416,7 @@ impl CoralState {
             {
                 continue;
             }
-            let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+            let q = p.pos(i);
             let wall = q[0]
                 .min(tank.length_x - q[0])
                 .min(q[2])
@@ -2486,8 +2482,8 @@ impl CoralState {
         let p = &baked.patches;
         let t = species.traits();
         let seed = fragment_seed(species, k, seed);
-        let anchor = [p.pos_x[site], p.pos_y[site], p.pos_z[site]];
-        let normal = [p.norm_x[site], p.norm_y[site], p.norm_z[site]];
+        let anchor = p.pos(site);
+        let normal = p.normal(site);
         let node = |up: f32| Node {
             pos: std::array::from_fn(|a| anchor[a] + up * normal[a]),
             radius: STUB_R * t.tip_r.max(0.5 * t.full_r.unwrap_or(0.0)),

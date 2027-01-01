@@ -7,12 +7,7 @@ use reef_core::{
 };
 
 fn quick() -> FlowSolveOptions {
-    FlowSolveOptions {
-        coarse_steps: 400,
-        warmup_steps: 60,
-        average_steps: 60,
-        ..Default::default()
-    }
+    FlowSolveOptions::steps(400, 60, 60)
 }
 
 #[test]
@@ -169,12 +164,7 @@ fn pumps_are_read_from_files() {
 fn turns_swing_the_flow_and_are_saved() {
     let mut config = TankConfig::default();
     config.set_pump_turn_s(Some(1.0));
-    let light = LightSolveOptions {
-        direct_samples: 4,
-        bounce_samples: 4,
-        volume_samples: 4,
-        ..Default::default()
-    };
+    let light = LightSolveOptions::samples(4, 4, 4);
     let mut world = ReefWorld::build(config, quick(), light);
     let swing = world.flow.swing.clone().expect("a swing");
     // In front of each pump the water comes and goes

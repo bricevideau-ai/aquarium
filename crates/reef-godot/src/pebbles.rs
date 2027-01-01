@@ -9,7 +9,7 @@ use reef_core::ReefWorld;
 use reef_kernels::chem::SP_H2S;
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::units::molar_mass;
-use reef_kernels::{idx_2d, idx_sand, PatchMaterial};
+use reef_kernels::{cell_2d, idx_2d, idx_sand, PatchMaterial};
 use reef_procgen::sand_cover::{self, Bed, Cover, Pebble};
 
 use crate::bedvis::sulfide_stain;
@@ -259,10 +259,8 @@ impl ReefController {
             if PatchMaterial::from_u8(world.baked.patches.material[i]) != PatchMaterial::SandTop {
                 continue;
             }
-            let ix = ((world.baked.patches.pos_x[i] / dx).floor() as isize)
-                .clamp(0, nx as isize - 1) as usize;
-            let iz = ((world.baked.patches.pos_z[i] / dx).floor() as isize)
-                .clamp(0, nz as isize - 1) as usize;
+            let [x, _, z] = world.baked.patches.pos(i);
+            let (ix, iz) = cell_2d(x, z, dx, nx, nz);
             let col = idx_2d(ix, iz, nx);
             grid_eco[col][0] += diat_s[i];
             grid_eco[col][1] += turf_s[i];
@@ -294,8 +292,7 @@ impl ReefController {
             }
             let xform = pebble_mm.get_instance_transform(i);
             let p = xform.origin;
-            let ix = ((p.x / dx).floor() as isize).clamp(0, nx as isize - 1) as usize;
-            let iz = ((p.z / dx).floor() as isize).clamp(0, nz as isize - 1) as usize;
+            let (ix, iz) = cell_2d(p.x, p.z, dx, nx, nz);
             let e = grid_eco[idx_2d(ix, iz, nx)];
             let depth = world.sand.height_at(p.x, p.z) - p.y;
             if depth > BURIED_M && !self.loose_sand.is_on_top(i as usize) {
@@ -349,8 +346,7 @@ fn glass_pebbles(world: &ReefWorld, transforms: &mut Vec<Transform3D>, colors: &
     const PLATE_M: f32 = 0.001;
     let y_floor = plenum_y + PLATE_M;
     let stain_at = |x: f32, y: f32, z: f32| -> f32 {
-        let ix = ((x / sd.dx_horiz) as usize).min(snx - 1);
-        let iz = ((z / sd.dx_horiz) as usize).min(snz - 1);
+        let (ix, iz) = sd.column_at(x, z);
         let ys = field.sand_height(x, z);
         let f = ((y - plenum_y) / (ys - plenum_y).max(1e-3)).clamp(0.0, 0.999);
         let k = 1 + (f * sd.n_sand_layers as f32) as usize;

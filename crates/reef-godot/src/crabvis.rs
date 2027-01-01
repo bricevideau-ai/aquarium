@@ -114,7 +114,7 @@ impl Crawlers {
             }
             let (p, i) = (&w.baked.patches, r.patch);
             let place = Place {
-                pos: [p.pos_x[i], p.pos_y[i], p.pos_z[i]],
+                pos: p.pos(i),
                 normal: r.normal,
                 heading: r.heading,
                 length_m: r.length_m,

@@ -181,8 +181,8 @@ impl ReefController {
             .filter(|b| b.eggs_visible())
             .map(|b| {
                 let i = b.patch;
-                let pos = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
-                let normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+                let pos = p.pos(i);
+                let normal = p.normal(i);
                 let on_rock = PatchMaterial::from_u8(p.material[i]) == PatchMaterial::LiveRock;
                 let site = procvis::EggSite {
                     pos,
@@ -228,7 +228,7 @@ impl ReefController {
         let at: Vec<_> = pieces
             .map(|m| {
                 let i = m.patch;
-                ([p.pos_x[i], p.pos_y[i], p.pos_z[i]], m.grams, i as u32)
+                (p.pos(i), m.grams, i as u32)
             })
             .collect();
         procvis::array_mesh(&procvis::morsels(&at))

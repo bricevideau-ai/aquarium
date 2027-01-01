@@ -1,30 +1,15 @@
 //! Collector urchins: bare trails, closed budgets, growth and starvation.
 
+mod common;
+
+use common::fast_world;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+use reef_core::ReefWorld;
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_DIC, SP_MG, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::PatchMaterial;
 
 use reef_core::matter::Cnp;
 use reef_core::urchin::{Pasture, UrchinSpecies};
-
-fn fast_world() -> ReefWorld {
-    ReefWorld::build(
-        TankConfig::default(),
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
-}
 
 /// Every rock and glass patch covered with half coralline, half algae.
 fn overgrow(w: &mut ReefWorld) {
@@ -113,7 +98,7 @@ fn an_urchin_leaves_a_bare_trail_and_loses_no_atoms() {
     let p = &w.baked.patches;
     let near = |i: usize, r: f32| {
         w.urchins.trail.iter().any(|t| {
-            let d = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+            let d = p.pos(i);
             (0..3)
                 .map(|k| (d[k] - t.pos[k]).powi(2))
                 .sum::<f32>()
@@ -276,7 +261,7 @@ fn a_long_spined_urchin_goes_out_at_night_and_is_home_by_day() {
         let darker = par.iter().filter(|p| **p < par[hole]).count();
         assert!(darker < par.len() / 2, "home is a light place");
         let p = &w.baked.patches;
-        let home = [p.pos_x[hole], p.pos_y[hole], p.pos_z[hole]];
+        let home = p.pos(hole);
         dark(&mut w, 10);
         let u = &w.urchins.urchins[0];
         let far = (0..3)
@@ -340,7 +325,7 @@ fn urchins_eat_nori() {
             .expect("a pane");
         u.patch_idx = below;
         u.target_patch_idx = below;
-        u.pos = [p.pos_x[below], p.pos_y[below], p.pos_z[below]];
+        u.pos = p.pos(below);
         w.cca.total_cover.fill(0.0);
         w.cca.cover.fill(0.0);
         w.ecology.algae_cover.fill(0.0);

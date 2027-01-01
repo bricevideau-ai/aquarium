@@ -370,18 +370,8 @@ mod tests {
         let mut cfg = TankConfig::default();
         cfg.cleanup_crew.fishes[FishSpecies::WatchmanGoby as usize] = gobies;
         cfg.cleanup_crew.shrimps[ShrimpSpecies::Bellulus as usize] = shrimps;
-        let flow = FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        };
-        let light = LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        };
+        let flow = FlowSolveOptions::steps(300, 80, 30);
+        let light = LightSolveOptions::samples(8, 8, 4);
         let mut w = ReefWorld::build(cfg, flow, light);
         w.sim_time_s = 9.0 * 3600.0;
         w

@@ -1,9 +1,10 @@
 //! `.reef` checkpoints hold the full simulation state: a resumed world continues exactly like
 //! the world that was saved.
 
+mod common;
+
+use common::flowing_world_of;
 use reef_core::config::TankConfig;
-use reef_core::flow::FlowSolveOptions;
-use reef_core::light::LightSolveOptions;
 use reef_core::snapshot::{
     checkpoint_from_bytes, checkpoint_to_bytes, load_checkpoint, save_checkpoint,
 };
@@ -13,21 +14,7 @@ use reef_core::SnailSpecies;
 fn fast_world() -> ReefWorld {
     let mut cfg = TankConfig::default();
     cfg.feeding.daily_feed_grams = 0.15;
-    ReefWorld::build(
-        cfg,
-        FlowSolveOptions {
-            coarse_steps: 900,
-            warmup_steps: 160,
-            average_steps: 45,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 4,
-            bounce_samples: 4,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
+    flowing_world_of(cfg)
 }
 
 #[test]

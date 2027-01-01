@@ -1743,13 +1743,13 @@ impl Motion {
         let mut best: Option<(f32, V3, V3)> = None;
         for _ in 0..pick::LOOKS {
             let i = self.dice.pick(p.len());
-            let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+            let n = p.normal(i);
             let grows = PatchMaterial::from_u8(p.material[i]) != PatchMaterial::SandTop;
             let glass = PatchMaterial::from_u8(p.material[i]) != PatchMaterial::LiveRock;
             if !grows || glass && !me.habit.glass || n[1].abs() > pick::STEEP {
                 continue;
             }
-            let at = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+            let at = p.pos(i);
             let stand = add_scaled(at, n, pick::STAND * me.length_m);
             let far = dist(stand, *me.pos) + pick::CHANCE_M * self.dice.roll();
             if best.is_some_and(|b| b.0 <= far)

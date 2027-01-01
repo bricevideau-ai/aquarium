@@ -1,14 +1,14 @@
 //! Phase 3: Feeding, Shear-Driven Detritus Dynamics, 3-Guild Lower Algae Succession,
 //! Microfauna/Meiofauna Bioturbation, and Discrete Grazing Snails on the 2D Surface Patch Graph.
 
-use reef_kernels::chem::{SP_DIC, SP_DOC, SP_H2S, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use reef_kernels::chem::{SP_DOC, SP_H2S, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::{
     bioturbation_diffusivity_m2_s, detritus_resuspension_per_day, detritus_settling_factor,
     eval_patch_algae_rates, AlgaeFood, DetritusParams, ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF,
     N_ALGAE_TYPES,
 };
 use reef_kernels::sdf_math::hash_u32;
-use reef_kernels::{idx_2d, idx_sand, PatchMaterial};
+use reef_kernels::{cell_2d, idx_2d, idx_sand, PatchMaterial};
 use reef_procgen::{BakedAquascape, JaubertBedConfig};
 
 use reef_kernels::rates::{monod, warmth_rate};
@@ -22,7 +22,7 @@ use crate::config::{
 use crate::flow::{FlowFieldCache, OPEN_SAND_FRAC};
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
-use crate::matter::{nh3_harm_per_day, Cnp, NH3_LC50_INVERTEBRATE};
+use crate::matter::{nh3_harm_per_day, BulkFlux, Cnp, NH3_LC50_INVERTEBRATE};
 use crate::percolation::{SandBedChemState, WASTE_DECAY_PER_DAY};
 use crate::random::{unit_16, unit_8};
 use crate::rockwork::Moves;
@@ -649,8 +649,8 @@ impl EcologyState {
             let was = s.patch_idx;
             let i = moves.footing(was);
             s.heading = moves.direction(was, s.heading);
-            s.pos = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
-            s.normal = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+            s.pos = p.pos(i);
+            s.normal = p.normal(i);
             (s.patch_idx, s.target_patch_idx, s.last_patch_idx) = (i, i, i);
             s.edge_progress = 0.0;
         }
@@ -867,7 +867,7 @@ impl EcologyState {
         h: u32,
     ) {
         let p = &baked.patches;
-        let normal = [p.norm_x[at], p.norm_y[at], p.norm_z[at]];
+        let normal = p.normal(at);
         self.snails.push(SnailAgent {
             id: self.next_snail_id,
             species,
@@ -875,7 +875,7 @@ impl EcologyState {
             target_patch_idx: at,
             last_patch_idx: at,
             edge_progress: 0.0,
-            pos: [p.pos_x[at], p.pos_y[at], p.pos_z[at]],
+            pos: p.pos(at),
             normal,
             heading: tangent_from_normal(normal, h),
             shell_scale,
@@ -1293,16 +1293,8 @@ impl EcologyState {
             let hidden = |i: usize| {
                 soft || nocturnal && self.daylight && scent.get(i).is_some_and(|s| *s >= 1.0)
             };
-            let pa_cur = [
-                patches.pos_x[snail.patch_idx],
-                patches.pos_y[snail.patch_idx],
-                patches.pos_z[snail.patch_idx],
-            ];
-            let pb_cur = [
-                patches.pos_x[snail.target_patch_idx],
-                patches.pos_y[snail.target_patch_idx],
-                patches.pos_z[snail.target_patch_idx],
-            ];
+            let pa_cur = patches.pos(snail.patch_idx);
+            let pb_cur = patches.pos(snail.target_patch_idx);
             let edge_len_m = ((pb_cur[0] - pa_cur[0]).powi(2)
                 + (pb_cur[1] - pa_cur[1]).powi(2)
                 + (pb_cur[2] - pa_cur[2]).powi(2))
@@ -1366,10 +1358,10 @@ impl EcologyState {
             let b = snail.target_patch_idx;
             let t = snail.edge_progress.clamp(0.0, 1.0);
 
-            let pa = [patches.pos_x[a], patches.pos_y[a], patches.pos_z[a]];
-            let pb = [patches.pos_x[b], patches.pos_y[b], patches.pos_z[b]];
-            let na = [patches.norm_x[a], patches.norm_y[a], patches.norm_z[a]];
-            let nb = [patches.norm_x[b], patches.norm_y[b], patches.norm_z[b]];
+            let pa = patches.pos(a);
+            let pb = patches.pos(b);
+            let na = patches.normal(a);
+            let nb = patches.normal(b);
 
             snail.pos = [
                 pa[0] + (pb[0] - pa[0]) * t,
@@ -1486,6 +1478,10 @@ impl EcologyState {
             .photoperiod
             .mean_intensity(hour_of_day, dt_s / SECONDS_PER_HOUR);
         let dp = self.detritus_params;
+        let mut water = Water {
+            flux: BulkFlux::new(out_bulk_flux_mol, n_bulk),
+            stoich: dp,
+        };
         let patches = &baked.patches;
 
         // 1. What drifts settles where the water is calm
@@ -1545,12 +1541,7 @@ impl EcologyState {
                 let d_po4 = per_cell * dp.mol_p_per_g;
                 for (bidx, &ff) in flow.bulk_fluid_frac.iter().enumerate() {
                     if ff > ROT_WATER_FRAC {
-                        out_bulk_flux_mol[SP_DOC * n_bulk + bidx] += d_doc;
-                        out_bulk_flux_mol[SP_DIC * n_bulk + bidx] += d_dic;
-                        out_bulk_flux_mol[SP_O2 * n_bulk + bidx] -= d_dic;
-                        out_bulk_flux_mol[SP_TAN * n_bulk + bidx] += d_tan;
-                        out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] += d_po4;
-                        out_bulk_flux_mol[SP_TA * n_bulk + bidx] += d_tan - d_po4;
+                        water.flux.rot(bidx, d_doc, d_dic, d_tan, d_po4);
                     }
                 }
             }
@@ -1567,7 +1558,11 @@ impl EcologyState {
         let mut col_sand_food = vec![0.0_f32; self.nx * self.nz];
         let mut col_sand_o2 = vec![0.0_f32; self.nx * self.nz];
         let mut col_sand_cnt = vec![0u32; self.nx * self.nz];
-        let dx_b = baked.bulk_dims.dx;
+        let (nx, nz) = (self.nx, self.nz);
+        let column = |patch: usize| {
+            let (x, z) = (patches.pos_x[patch], patches.pos_z[patch]);
+            cell_2d(x, z, baked.bulk_dims.dx, nx, nz)
+        };
 
         for i in 0..n {
             let mat = PatchMaterial::from_u8(patches.material[i]);
@@ -1599,10 +1594,7 @@ impl EcologyState {
                 // work them down (bioturbation). That organic matter is then broken down inside the
                 // sand, where its carbon feeds the suboxic denitrifiers instead of the water column.
                 // What falls off the rock feeds the sand beneath it in the same way.
-                let ix = ((patches.pos_x[i] / dx_b).floor() as isize).clamp(0, self.nx as isize - 1)
-                    as usize;
-                let iz = ((patches.pos_z[i] / dx_b).floor() as isize).clamp(0, self.nz as isize - 1)
-                    as usize;
+                let (ix, iz) = column(i);
                 let bury_r = if mat == PatchMaterial::SandTop {
                     let col = idx_2d(ix, iz, self.nx);
                     let [least, most] = FILTRATION_LIMITS;
@@ -1641,14 +1633,7 @@ impl EcologyState {
                 };
                 let d_po4 = min_g * dp.mol_p_per_g * (1.0 - arag_p_bind);
                 rotted = [d_tan, d_po4];
-                out_bulk_flux_mol[SP_DOC * n_bulk + bidx] += d_doc;
-                out_bulk_flux_mol[SP_DIC * n_bulk + bidx] += d_dic;
-                out_bulk_flux_mol[SP_O2 * n_bulk + bidx] -= d_dic;
-                out_bulk_flux_mol[SP_TAN * n_bulk + bidx] += d_tan;
-                out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] += d_po4;
-                // Ammonium comes out as NH3 and takes up a proton: +1 alkalinity per nitrogen,
-                // -1 per phosphorus (Wolf-Gladrow et al. 2007). Nitrification then costs 2.
-                out_bulk_flux_mol[SP_TA * n_bulk + bidx] += d_tan - d_po4;
+                water.flux.rot(bidx, d_doc, d_dic, d_tan, d_po4);
             }
 
             // Reversible CaCO3-aragonite phosphate surface sorption (keeps lightly fed Jaubert
@@ -1658,7 +1643,7 @@ impl EcologyState {
             {
                 let excess_p = (po4 - PO4_TAKEN_ABOVE).min(PO4_TAKEN_MOST);
                 let p_adsorb = area * excess_p * PO4_TAKEN_M_PER_DAY * dt_days;
-                out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] -= p_adsorb;
+                water.flux.take(SP_PO4, bidx, p_adsorb);
             }
 
             // 2b. Lower Algae Succession (Diatoms, Green Turf, Red Cyano)
@@ -1680,11 +1665,7 @@ impl EcologyState {
                 light.peak_patch_par[i] * light_mult,
                 [tan, din - tan, po4],
                 dt_days,
-                &mut Water {
-                    flux_mol: out_bulk_flux_mol,
-                    n_bulk,
-                    stoich: dp,
-                },
+                &mut water,
             );
             let under_hair = self.light_under_hair(i);
             let peak_par = light.peak_patch_par[i] * under_hair;
@@ -1706,12 +1687,8 @@ impl EcologyState {
                 rotting: rotted.map(|mol| mol / (area * dt_days)),
                 iron: self.iron_in_water
                     + if is_sand {
-                        let at = |x: f32, n: usize| ((x / dx_b) as usize).min(n - 1);
-                        let col = idx_2d(
-                            at(patches.pos_x[i], self.nx),
-                            at(patches.pos_z[i], self.nz),
-                            self.nx,
-                        );
+                        let (ix, iz) = column(i);
+                        let col = idx_2d(ix, iz, self.nx);
                         self.iron_from_sand.get(col).copied().unwrap_or(0.0)
                     } else {
                         0.0
@@ -1806,12 +1783,8 @@ impl EcologyState {
                 // Natural senescence + microfauna grazing on diatoms
                 let pod_graze = spreading::EATEN_BY_PODS[a] * self.pods_density[i];
                 let worms = if a == ALGAE_CYANO && is_sand {
-                    let at = |x: f32, n: usize| ((x / dx_b) as usize).min(n - 1);
-                    let col = idx_2d(
-                        at(patches.pos_x[i], self.nx),
-                        at(patches.pos_z[i], self.nz),
-                        self.nx,
-                    );
+                    let (ix, iz) = column(i);
+                    let col = idx_2d(ix, iz, self.nx);
                     // At night a mat has no oxygen left down to the ground (Brocke et al. 2015), which keeps
                     // them away (Fenchel 1998): they come from the bare sand around it
                     spreading::MATS_BROKEN_BY_WORMS * self.infauna_density[col] * (1.0 - c_a)
@@ -1846,8 +1819,9 @@ impl EcologyState {
                     patch_o2_mol += c_a * area * rates.net_o2_mol_m2_day[a] * dt_days;
                     if a == ALGAE_CYANO {
                         // Out of the carbon they have taken up
-                        out_bulk_flux_mol[SP_DOC * n_bulk + bidx] +=
-                            c_a * area * rates.leaked_c * dt_days;
+                        water
+                            .flux
+                            .give(SP_DOC, bidx, c_a * area * rates.leaked_c * dt_days);
                     }
                 }
             }
@@ -1871,8 +1845,7 @@ impl EcologyState {
 
             // Couple lower algae photosynthesis & Redfield nutrient assimilation into bulk chemistry
             if patch_o2_mol.abs() > 1e-12 {
-                out_bulk_flux_mol[SP_O2 * n_bulk + bidx] += patch_o2_mol;
-                out_bulk_flux_mol[SP_DIC * n_bulk + bidx] -= patch_o2_mol;
+                water.flux.fix_carbon(bidx, patch_o2_mol);
             }
             if patch_biomass_growth_g > 1e-9 {
                 // Nitrogen from the air comes without a charge and leaves the water as it is
@@ -1881,10 +1854,10 @@ impl EcologyState {
                 let n_req = patch_biomass_growth_g * dp.mol_n_per_g * FILM_NP as f32 - n_fixed;
                 let p_req = patch_biomass_growth_g * dp.mol_p_per_g * FILM_NP as f32;
                 let as_tan = n_req * ammonium_share(tan, din - tan);
-                out_bulk_flux_mol[SP_TAN * n_bulk + bidx] -= as_tan;
-                out_bulk_flux_mol[SP_NO3 * n_bulk + bidx] -= n_req - as_tan;
-                out_bulk_flux_mol[SP_PO4 * n_bulk + bidx] -= p_req;
-                out_bulk_flux_mol[SP_TA * n_bulk + bidx] += n_req - 2.0 * as_tan + p_req;
+                water.flux.take(SP_TAN, bidx, as_tan);
+                water.flux.take(SP_NO3, bidx, n_req - as_tan);
+                water.flux.take(SP_PO4, bidx, p_req);
+                water.flux.give(SP_TA, bidx, n_req - 2.0 * as_tan + p_req);
             }
 
             if is_sand {
@@ -1895,16 +1868,9 @@ impl EcologyState {
                     peak_par * light_mult,
                     [tan, din - tan, po4],
                     dt_days,
-                    &mut Water {
-                        flux_mol: out_bulk_flux_mol,
-                        n_bulk,
-                        stoich: dp,
-                    },
+                    &mut water,
                 );
-                let ix = ((patches.pos_x[i] / dx_b).floor() as isize).clamp(0, self.nx as isize - 1)
-                    as usize;
-                let iz = ((patches.pos_z[i] / dx_b).floor() as isize).clamp(0, self.nz as isize - 1)
-                    as usize;
+                let (ix, iz) = column(i);
                 bury_detritus_in_sand(sand_chem, bed, ix, iz, dead_g);
                 let top = sand_chem.dims.total_layers() - 1;
                 let pore = sand_chem.layer_pore_volume(bed, top).max(1e-12);
@@ -1918,11 +1884,7 @@ impl EcologyState {
                     peak_par * light_mult,
                     [tan, din - tan, po4, chem.conc[SP_DOC * n_bulk + bidx]],
                     dt_days,
-                    &mut Water {
-                        flux_mol: out_bulk_flux_mol,
-                        n_bulk,
-                        stoich: dp,
-                    },
+                    &mut water,
                 );
             }
 
@@ -1946,10 +1908,7 @@ impl EcologyState {
                 .clamp(pods::LEAST, 1.0);
 
                 if mat == PatchMaterial::SandTop {
-                    let ix = ((patches.pos_x[i] / dx_b).floor() as isize)
-                        .clamp(0, self.nx as isize - 1) as usize;
-                    let iz = ((patches.pos_z[i] / dx_b).floor() as isize)
-                        .clamp(0, self.nz as isize - 1) as usize;
+                    let (ix, iz) = column(i);
                     let col = idx_2d(ix, iz, self.nx);
                     col_sand_food[col] += self.detritus_g_m2[i]
                         + self.life.film_g_m2[i]
@@ -1975,11 +1934,6 @@ impl EcologyState {
         self.hang_nori(feeding.nori_g_per_day, day);
         self.refresh_food_scent(baked, light, glass_policy);
         let nori_at = self.nori_patch(baked);
-        let mut water = Water {
-            flux_mol: out_bulk_flux_mol,
-            n_bulk,
-            stoich: dp,
-        };
 
         // Decay previous sand-snail bioturbation stir impulse (~12h relaxation)
         let stir_decay = (-dt_days * STIR_FADES_PER_DAY).exp();
@@ -2062,7 +2016,7 @@ impl EcologyState {
                         if hops_per_step > 0 {
                             self.snails[s_idx].emerged = up as u8 as f32;
                         }
-                        let q = [patches.pos_x[at], patches.pos_y[at], patches.pos_z[at]];
+                        let q = patches.pos(at);
                         let morsels = &self.life.morsels;
                         !up || meal_at(morsels, q, snail_id, &snail_positions, false, baked)
                             .is_some()
@@ -2232,10 +2186,7 @@ impl EcologyState {
                 if (species.on_sand() || species.on_legs() && on_sand)
                     && !(species == SnailSpecies::Nassarius && settled)
                 {
-                    let ix = ((patches.pos_x[p] / dx_b).floor() as isize)
-                        .clamp(0, self.nx as isize - 1) as usize;
-                    let iz = ((patches.pos_z[p] / dx_b).floor() as isize)
-                        .clamp(0, self.nz as isize - 1) as usize;
+                    let (ix, iz) = column(p);
                     let col = idx_2d(ix, iz, self.nx);
                     self.snail_stir[col] = (self.snail_stir[col]
                         + STIR * vigour * scale * scale * hops_per_step.max(1) as f32
@@ -2248,8 +2199,8 @@ impl EcologyState {
             let snail = &mut self.snails[s_idx];
             if hops_per_step > 0 {
                 let p = snail.patch_idx;
-                snail.pos = [patches.pos_x[p], patches.pos_y[p], patches.pos_z[p]];
-                snail.normal = [patches.norm_x[p], patches.norm_y[p], patches.norm_z[p]];
+                snail.pos = patches.pos(p);
+                snail.normal = patches.normal(p);
                 if let Some(entry) = snail_positions.iter_mut().find(|(_, id)| *id == snail_id) {
                     entry.0 = snail.pos;
                 }
@@ -2791,11 +2742,7 @@ fn walkable_masks(baked: &BakedAquascape) -> (Vec<bool>, Vec<bool>) {
                 // Trochus graze any rock face they can fit against, overhangs and shaded
                 // caves included (they feed mostly at night): require room for the shell
                 // (~1.5 cm) off the surface, clear of other rock and of the sand.
-                let nrm = [
-                    baked.patches.norm_x[i],
-                    baked.patches.norm_y[i],
-                    baked.patches.norm_z[i],
-                ];
+                let nrm = baked.patches.normal(i);
                 let q = [
                     px + nrm[0] * room::CLIMBER_OUT_M,
                     py + nrm[1] * room::CLIMBER_OUT_M,

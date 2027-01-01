@@ -1,13 +1,14 @@
 //! Fishes that eat, grow, starve, hide and get cleaned, without losing any matter.
 
+mod common;
+
+use common::fast_world_of;
 use reef_core::coral::StonySpecies;
 use reef_core::fish::Waters;
 use reef_core::matter::Cnp;
 use reef_core::shrimp::{Haunt, Remains, RemainsOf};
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
-use reef_core::{
-    FishSpecies, FlowSolveOptions, LightSolveOptions, ReefWorld, ShrimpSpecies, TankConfig,
-};
+use reef_core::{FishSpecies, ReefWorld, ShrimpSpecies, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_O2, SP_PO4, SP_TAN};
 use reef_kernels::ecology::ALGAE_TURF;
 use reef_procgen::fish_rig::place;
@@ -20,21 +21,7 @@ fn tank(firefish: usize, cleaners: usize) -> ReefWorld {
     cfg.cleanup_crew.cerith_count = 0;
     cfg.cleanup_crew.shrimps = [cleaners, 0, 0, 0, 0];
     cfg.cleanup_crew.fishes[FishSpecies::Firefish as usize] = firefish;
-    ReefWorld::build(
-        cfg,
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
+    fast_world_of(cfg)
 }
 
 fn tangs(yellow: usize, purple: usize, nori_g: f32) -> ReefWorld {

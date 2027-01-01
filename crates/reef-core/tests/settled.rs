@@ -1,11 +1,14 @@
 //! Anemones, giant clams and feather dusters that feed, grow, split, starve and move, without losing any
 //! matter.
 
+mod common;
+
+use common::fast_world_of;
 use reef_core::coral::StonySpecies;
 use reef_core::matter::Cnp;
 use reef_core::settled::{Reef, SettledSpecies};
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+use reef_core::{ReefWorld, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_NO3, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::PatchMaterial;
 
@@ -19,21 +22,7 @@ fn tank(settled: [usize; 3]) -> ReefWorld {
     cfg.cleanup_crew.trochus_count = 0;
     cfg.cleanup_crew.cerith_count = 0;
     cfg.cleanup_crew.settled = settled;
-    ReefWorld::build(
-        cfg,
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
+    fast_world_of(cfg)
 }
 
 /// Step only them, for `days` in water that stays as it is, with `drifting` g of food in it and the lamp at
@@ -207,8 +196,8 @@ fn an_anemone_creeps_away_from_a_bad_place() {
         .unwrap();
     let a = &mut w.settled.animals[0];
     a.patch = dim;
-    a.pos = [p.pos_x[dim], p.pos_y[dim], p.pos_z[dim]];
-    a.up = [p.norm_x[dim], p.norm_y[dim], p.norm_z[dim]];
+    a.pos = p.pos(dim);
+    a.up = p.normal(dim);
     keep(&mut w, 20, 0.05, 1.0);
     let now = w.settled.animals[0].patch;
     println!("from {} to {} umol/m2/s", par[dim], par[now]);

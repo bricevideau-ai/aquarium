@@ -1508,18 +1508,8 @@ mod tests {
         cfg_zero.pumps.clear();
         let w_zero = ReefWorld::build(
             cfg_zero,
-            FlowSolveOptions {
-                coarse_steps: 0,
-                warmup_steps: 100,
-                average_steps: 30,
-                ..Default::default()
-            },
-            LightSolveOptions {
-                direct_samples: 4,
-                bounce_samples: 4,
-                volume_samples: 4,
-                ..Default::default()
-            },
+            FlowSolveOptions::steps(0, 100, 30),
+            LightSolveOptions::samples(4, 4, 4),
         );
         assert!(
             w_zero.flow.max_speed_ms < 1e-5,
@@ -1540,18 +1530,8 @@ mod tests {
             ..PumpConfig::default_jaubert_nano()
         }];
 
-        let fast_flow = FlowSolveOptions {
-            coarse_steps: 600,
-            warmup_steps: 150,
-            average_steps: 50,
-            ..Default::default()
-        };
-        let fast_light = LightSolveOptions {
-            direct_samples: 4,
-            bounce_samples: 4,
-            volume_samples: 4,
-            ..Default::default()
-        };
+        let fast_flow = FlowSolveOptions::steps(600, 150, 50);
+        let fast_light = LightSolveOptions::samples(4, 4, 4);
 
         let w_gentle = ReefWorld::build(cfg_gentle, fast_flow, fast_light);
         let w_strong = ReefWorld::build(cfg_strong, fast_flow, fast_light);
@@ -1580,16 +1560,8 @@ mod tests {
         };
         let field = AquascapeField::from_config(cfg.dimensions, cfg.bed.clone(), &cfg.aquascape);
         let baked = bake_aquascape(field);
-        let flow = solve_quasi_steady_flow(
-            &baked,
-            &cfg.pumps,
-            FlowSolveOptions {
-                coarse_steps: 100,
-                warmup_steps: 40,
-                average_steps: 20,
-                ..Default::default()
-            },
-        );
+        let flow =
+            solve_quasi_steady_flow(&baked, &cfg.pumps, FlowSolveOptions::steps(100, 40, 20));
 
         let light_white = solve_spectral_light(
             &baked,
@@ -1637,18 +1609,8 @@ mod tests {
         let cfg = TankConfig::default();
         let mut w = ReefWorld::build(
             cfg,
-            FlowSolveOptions {
-                coarse_steps: 250,
-                warmup_steps: 80,
-                average_steps: 30,
-                ..Default::default()
-            },
-            LightSolveOptions {
-                direct_samples: 4,
-                bounce_samples: 4,
-                volume_samples: 4,
-                ..Default::default()
-            },
+            FlowSolveOptions::steps(250, 80, 30),
+            LightSolveOptions::samples(4, 4, 4),
         );
 
         let mid = w.thermal.bulk_dims.idx(15, 7, 10);

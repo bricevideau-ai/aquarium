@@ -2,6 +2,9 @@
 //! tracers are conserved across bulk water / sand / plenum / live-rock pores, and results do
 //! not depend strongly on the macro timestep.
 
+mod common;
+
+use common::flowing_world_of;
 use reef_core::config::TankConfig;
 use reef_core::flow::FlowSolveOptions;
 use reef_core::light::LightSolveOptions;
@@ -16,21 +19,7 @@ fn fast_world() -> ReefWorld {
 }
 
 fn fast_world_of(config: TankConfig) -> ReefWorld {
-    ReefWorld::build(
-        config,
-        FlowSolveOptions {
-            coarse_steps: 900,
-            warmup_steps: 160,
-            average_steps: 45,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 4,
-            bounce_samples: 4,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
+    flowing_world_of(config)
 }
 
 #[test]
@@ -198,18 +187,8 @@ fn sand_fills_the_hole_of_a_buried_rock() {
     w.rearrange_rocks(
         vec![stone],
         &[],
-        FlowSolveOptions {
-            coarse_steps: 900,
-            warmup_steps: 160,
-            average_steps: 50,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 4,
-            bounce_samples: 4,
-            volume_samples: 2,
-            ..Default::default()
-        },
+        FlowSolveOptions::steps(900, 160, 50),
+        LightSolveOptions::samples(4, 4, 2),
     );
     assert!(open_cells(&w) > open + 100);
     assert!(height(&w, 0.25) < beside - 0.005, "sand has slid away");

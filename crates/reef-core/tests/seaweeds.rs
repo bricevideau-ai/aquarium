@@ -1,6 +1,9 @@
 //! Seaweeds other than the Sargassum: closed budgets, growth as fast as measured, decline without light or food,
 //! spread, spawning, who eats them, and saves.
 
+mod common;
+
+use common::set;
 use reef_core::ecology::SnailSpecies;
 use reef_core::macroalga::MacroalgaConfig;
 use reef_core::matter::Cnp;
@@ -19,29 +22,14 @@ fn bare_world() -> ReefWorld {
             },
             ..Default::default()
         },
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
+        FlowSolveOptions::steps(300, 80, 30),
+        LightSolveOptions::samples(8, 8, 4),
     );
     // 10 uM nitrate, some ammonium, 0.5 uM phosphate
     set(&mut w, SP_NO3, 0.010);
     set(&mut w, SP_TAN, 0.001);
     set(&mut w, SP_PO4, 0.0005);
     w
-}
-
-fn set(w: &mut ReefWorld, sp: usize, to: f32) {
-    let nb = w.baked.bulk_dims.len();
-    w.bulk_chem.conc[sp * nb..(sp + 1) * nb].fill(to);
 }
 
 /// Step only the seaweeds for `days` in water that stays as it is and gives all but `missing` of what is asked.

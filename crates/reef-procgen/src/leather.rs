@@ -60,16 +60,6 @@ impl Leather {
         }
     }
 
-    /// Length of an open polyp (mm), its body with the arms, as `*_polyp` in the shaders has it.
-    pub fn polyp_mm(self) -> f32 {
-        match self {
-            Leather::Cap => 14.0,
-            Leather::Lobes => 3.8,
-            Leather::Fingers => 2.2,
-            Leather::Tree => 2.4,
-        }
-    }
-
     /// Least way between polyps (m).
     fn gap_m(self) -> f32 {
         match self {

@@ -104,7 +104,7 @@ use crate::current::{speed_at, CurrentTaste};
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
-use crate::matter::{nh3_wasting, uptake_dues, Cnp, Shortfall, Surroundings, NH3_LC50_SOFT_CORAL};
+use crate::matter::{nh3_wasting, uptake_dues, BulkFlux, Cnp, Shortfall, NH3_LC50_SOFT_CORAL};
 use crate::nearby::Nearby;
 use crate::random::{roll, unit_24};
 use crate::rockwork::Moves;
@@ -1442,7 +1442,7 @@ impl MatCoralState {
                 .filter(|&i| baked.patches.norm_y[i] > choice::LEVEL && ground.suits(i, traits))
                 .filter(|&i| baked.patches.material[i] == PatchMaterial::LiveRock as u8)
                 .map(|i| {
-                    let q = place(baked, i);
+                    let q = baked.patches.pos(i);
                     let near = self
                         .heads
                         .iter()
@@ -1458,7 +1458,7 @@ impl MatCoralState {
                         i,
                     )
                 })
-                .filter(|&(_, i)| self.has_room(&standing, place(baked, i), traits))
+                .filter(|&(_, i)| self.has_room(&standing, baked.patches.pos(i), traits))
                 .max_by(|a, b| a.0.total_cmp(&b.0));
             let Some((_, i)) = site else {
                 break;
@@ -1484,8 +1484,8 @@ impl MatCoralState {
         };
         let size = config.start(t) / t.sized_at;
         let crown = t.crown * t.stalk_radius_m * size.sqrt();
-        let (p, q) = (&baked.patches, place(baked, i));
-        let axis = axis_on([p.norm_x[i], p.norm_y[i], p.norm_z[i]], t);
+        let (p, q) = (&baked.patches, baked.patches.pos(i));
+        let axis = axis_on(p.normal(i), t);
         let stalk = t.stalk_m * size.powf(scaling::LEATHER_STALK);
         let tank = &baked.field.tank;
         let free = (0..3 * RING_WAYS).filter(|k| {
@@ -1549,12 +1549,12 @@ impl MatCoralState {
         }
         self.heads.push(h);
         // The other polyps of the piece, close around the first and no two of a size
-        let middle = place(baked, i);
+        let middle = baked.patches.pos(i);
         let standing = self.standing();
         for j in 1..pieces as u32 {
             let wide = PIECE_SPACINGS * traits.spacing_m[1];
             let site = (ground.patches.around(middle, wide).into_iter())
-                .filter(|&i| dist(place(baked, i), middle) < wide)
+                .filter(|&i| dist(baked.patches.pos(i), middle) < wide)
                 .filter(|&i| ground.suits(i, traits))
                 .flat_map(|i| {
                     let n = ground.out(i);
@@ -1660,11 +1660,11 @@ impl MatCoralState {
     pub(crate) fn relocate(&mut self, seed: u32, i: usize, baked: &BakedAquascape) {
         for h in self.heads.iter_mut().filter(|h| h.seed == seed) {
             let p = &baked.patches;
-            h.anchor = place(baked, i);
+            h.anchor = baked.patches.pos(i);
             h.normal = if h.traits().packs {
                 smooth_normal(baked, h.anchor, 0..p.len())
             } else {
-                [p.norm_x[i], p.norm_y[i], p.norm_z[i]]
+                p.normal(i)
             };
             h.patch = i;
         }
@@ -1787,7 +1787,9 @@ impl MatCoralState {
         let of: Vec<_> = (self.patch_light.par_iter().enumerate())
             .map(|(i, l)| {
                 let covered = *l < COVERED_LIGHT;
-                let nearest = covered.then(|| nearby.which(place(baked, i))).flatten();
+                let nearest = covered
+                    .then(|| nearby.which(baked.patches.pos(i)))
+                    .flatten();
                 nearest.map(|k| self.heads[k].species)
             })
             .collect();
@@ -1871,13 +1873,14 @@ impl MatCoralState {
     ) {
         self.pending.clear();
         let nb = tank.chem.bulk_dims.len();
+        let mut fluxes = BulkFlux::new(flux, nb);
         let days = dt_s / SECONDS_PER_DAY;
         if self.due_ta != 0.0 || self.due_o2 != 0.0 {
             // What the water is owed for the last step's nutrients
             let at = self.heads.first().map_or(0, |h| h.patch);
             let cell = tank.baked.patches.bulk_cell_idx[at] as usize;
-            flux[SP_TA * nb + cell] += std::mem::take(&mut self.due_ta) as f32;
-            flux[SP_O2 * nb + cell] += std::mem::take(&mut self.due_o2) as f32;
+            fluxes.give(SP_TA, cell, std::mem::take(&mut self.due_ta) as f32);
+            fluxes.give(SP_O2, cell, std::mem::take(&mut self.due_o2) as f32);
         }
         if self.heads.is_empty() {
             return;
@@ -1949,8 +1952,7 @@ impl MatCoralState {
                 * a_s;
             let net = gross - resp;
             gain.c += net as f64;
-            flux[SP_O2 * nb + i] += net;
-            flux[SP_DIC * nb + i] -= net;
+            fluxes.fix_carbon(i, net);
 
             // Organic carbon and nutrients, as far as it has room for them
             let room = |have: f64, per_m2: f64| tissue_of::room(have, per_m2, area as f64);
@@ -1966,7 +1968,7 @@ impl MatCoralState {
                 v * c / (c + ks) * rooms[s] * f_t * more_breath * exchange * open * a_s
             });
             for (sp, w) in ASKED.into_iter().zip(want) {
-                flux[sp * nb + i] -= w;
+                fluxes.take(sp, i, w);
             }
             self.pending.push(Request {
                 head: k,
@@ -1978,12 +1980,7 @@ impl MatCoralState {
             let nh3 = tank.chem.nh3_mg_l(i, temp);
             let lost = h.tissue.scaled(nh3_wasting(nh3, t.nh3_lc50, HUNGRY, days));
             gain.add(lost.scaled(-1.0));
-            Surroundings {
-                flux,
-                n_bulk: nb,
-                cell: i,
-            }
-            .take_up(lost, 0.0);
+            fluxes.at(i).take_up(lost, 0.0);
 
             // Surplus carbon leaves as mucus, surplus nutrients as ammonium and phosphate
             h.tissue.add(gain);
@@ -1992,7 +1989,7 @@ impl MatCoralState {
             gain.add(out.scaled(-1.0));
             self.gained.add(gain);
             let dissolved_c = tank.ecology.shed_mucus(out.c);
-            let mut add = |sp: usize, v: f64| flux[sp * nb + i] += v as f32;
+            let mut add = |sp: usize, v: f64| fluxes.give(sp, i, v as f32);
             add(SP_DOC, dissolved_c);
             add(SP_TAN, out.n);
             add(SP_PO4, out.p);
@@ -2024,9 +2021,7 @@ impl MatCoralState {
             let laid = lime.map_or(0.0, |l| l.mol_per_polyp) * (h.polyps - before);
             let falls = lime.is_some_and(|l| l.falls);
             let laid = if falls { laid.max(0.0) } else { laid };
-            flux[SP_CA * nb + i] -= laid;
-            flux[SP_DIC * nb + i] -= laid;
-            flux[SP_TA * nb + i] -= 2.0 * laid;
+            fluxes.calcify(i, laid);
         }
 
         // Too few polyps left: what remains rots
@@ -2043,9 +2038,7 @@ impl MatCoralState {
             // Its needles, of the most soluble kind of lime, dissolve
             let falls = h.traits().lime.is_some_and(|l| l.falls);
             let left = if falls { 0.0 } else { h.lime_mol() as f32 };
-            flux[SP_CA * nb + home as usize] += left;
-            flux[SP_DIC * nb + home as usize] += left;
-            flux[SP_TA * nb + home as usize] += 2.0 * left;
+            fluxes.calcify(home as usize, -left);
             self.gained.add(h.tissue.scaled(-1.0));
             self.died += 1;
             // The nutrients it asked for are still taken: its neighbours get them
@@ -2059,7 +2052,7 @@ impl MatCoralState {
         }
         for r in self.pending.iter().filter(|r| r.head == usize::MAX) {
             for (sp, w) in ASKED.into_iter().zip(r.want) {
-                flux[sp * nb + r.bulk] += w;
+                fluxes.give(sp, r.bulk, w);
             }
         }
         self.pending.retain(|r| r.head != usize::MAX);
@@ -2150,7 +2143,7 @@ impl MatCoralState {
     /// The heads that a polyp on any of the [`spots`] of patch `i` could touch, and some more.
     fn beside_patch(&self, all: &Standing, baked: &BakedAquascape, i: usize) -> Vec<&Head> {
         let off = baked.patches.area_m2[i].sqrt();
-        self.beside(all, place(baked, i), off).collect()
+        self.beside(all, baked.patches.pos(i), off).collect()
     }
 
     /// Room for a polyp that packs, among the heads `beside` it, at `q` on ground that faces `n`: none, or
@@ -2219,7 +2212,7 @@ impl MatCoralState {
                     .filter(move |&q| dist(disc_over(q, n, t), disc) < far)
                     .filter_map(move |q| Some((Self::fit(&beside, q, n, t)?, q, n)))
             };
-            let out = |i: usize| [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+            let out = |i: usize| p.normal(i);
             let site = if loose {
                 // Wherever chance takes it: the first place that will do, in the order of its luck
                 let mut order: Vec<_> = (0..p.len()).map(|i| (chance(i), i)).collect();
@@ -2230,13 +2223,13 @@ impl MatCoralState {
                         if t.packs {
                             return packed(i, f32::INFINITY).last().map(|(_, q, n)| (i, q, n));
                         }
-                        let q = place(baked, i);
+                        let q = baked.patches.pos(i);
                         self.has_room(&standing, q, t).then(|| (i, q, out(i)))
                     })
             } else if t.packs {
                 let near = t.spacing_m[1] + PATCH_MARGIN_M;
                 (ground.patches.around(from, near).into_iter())
-                    .filter(|&i| dist(place(baked, i), from) < near && ground.suits(i, t))
+                    .filter(|&i| dist(baked.patches.pos(i), from) < near && ground.suits(i, t))
                     .flat_map(|i| packed(i, t.spacing_m[1]).map(move |(gap, q, n)| (i, gap, q, n)))
                     // Snug against its neighbours, a little towards light and a good current
                     .map(|(i, gap, q, n)| {
@@ -2249,7 +2242,7 @@ impl MatCoralState {
                     .map(|(_, site)| site)
             } else {
                 (ground.patches.around(from, next_to.end).into_iter())
-                    .map(|i| (i, place(baked, i)))
+                    .map(|i| (i, baked.patches.pos(i)))
                     .filter(|&(i, q)| {
                         next_to.contains(&dist(q, from))
                             && ground.suits(i, t)
@@ -2323,7 +2316,7 @@ impl MatCoralState {
         (self.patch_light, self.blocked) = (0..p.len())
             .into_par_iter()
             .map(|i| {
-                let q = place(baked, i);
+                let q = baked.patches.pos(i);
                 let mut depth = 0.0_f32;
                 let mut hit = false;
                 for k in shades.around(q, 0.0) {
@@ -2392,7 +2385,7 @@ impl<'a> Ground<'a> {
             corals,
             corals_near: Nearby::new(corals.iter().copied()),
             glass,
-            patches: Nearby::new((0..n).map(|i| (place(baked, i), 0.0))),
+            patches: Nearby::new((0..n).map(|i| (baked.patches.pos(i), 0.0))),
             free: vec![OnceCell::new(); n],
             out: vec![OnceCell::new(); n],
         }
@@ -2400,7 +2393,7 @@ impl<'a> Ground<'a> {
 
     /// Midday light (`umol/m^2/s`) for a crown over patch `i`.
     fn par(&self, i: usize) -> f32 {
-        let (q, p) = (place(self.baked, i), &self.baked.patches);
+        let (q, p) = (self.baked.patches.pos(i), &self.baked.patches);
         let n = [p.norm_x[i], p.norm_y[i] + 1.0, p.norm_z[i]];
         let n = normalize(n);
         let d = self.light.bulk_dims;
@@ -2420,9 +2413,9 @@ impl<'a> Ground<'a> {
     /// How fast a species grows in the current over patch `i`, relative to its best.
     fn current(&self, i: usize, t: &Traits) -> f32 {
         let p = &self.baked.patches;
-        let out = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
+        let out = p.normal(i);
         t.current
-            .growth(speed_over(self.flow, t, place(self.baked, i), out))
+            .growth(speed_over(self.flow, t, self.baked.patches.pos(i), out))
     }
 
     /// Rock or back glass with light and room for a head (other heads apart).
@@ -2433,7 +2426,7 @@ impl<'a> Ground<'a> {
     /// Way out of the rock around patch `i`, over the bumps smaller than a polyp.
     fn out(&self, i: usize) -> [f32; 3] {
         *self.out[i].get_or_init(|| {
-            let q = place(self.baked, i);
+            let q = self.baked.patches.pos(i);
             smooth_normal(self.baked, q, self.patches.around(q, SMOOTH_OVER_M))
         })
     }
@@ -2446,7 +2439,7 @@ impl<'a> Ground<'a> {
             PatchMaterial::GlassBack => self.glass,
             _ => false,
         };
-        let q = place(self.baked, i);
+        let q = self.baked.patches.pos(i);
         let tank = &field.tank;
         on && q[1] > field.sand_height(q[0], q[2]) + ground::SAND_M
             && q[1] < tank.water_surface_y - ground::SURFACE_M
@@ -2474,11 +2467,6 @@ impl<'a> Ground<'a> {
 
 fn touches(q: [f32; 3], ball: &([f32; 3], f32)) -> bool {
     dist(q, ball.0) < ball.1 + ground::CORAL_M
-}
-
-fn place(baked: &BakedAquascape, i: usize) -> [f32; 3] {
-    let p = &baked.patches;
-    [p.pos_x[i], p.pos_y[i], p.pos_z[i]]
 }
 
 /// Way the heads of a species point on ground that faces `n`.
@@ -2523,7 +2511,7 @@ fn smooth_normal(
     let p = &baked.patches;
     let mut n = [0.0, 1e-6, 0.0];
     for i in near {
-        let w = 1.0 - dist(place(baked, i), q) / SMOOTH_OVER_M;
+        let w = 1.0 - dist(baked.patches.pos(i), q) / SMOOTH_OVER_M;
         if w > 0.0 {
             let w = w * p.area_m2[i];
             n = [
@@ -2543,8 +2531,8 @@ fn spots<'a>(
     seed: u32,
 ) -> impl Iterator<Item = [f32; 3]> + 'a {
     let p = &baked.patches;
-    let n = [p.norm_x[i], p.norm_y[i], p.norm_z[i]];
-    let middle = place(baked, i);
+    let n = p.normal(i);
+    let middle = baked.patches.pos(i);
     let half = 0.5 * p.area_m2[i].sqrt();
     let rock = p.material[i] == PatchMaterial::LiveRock as u8;
     (0..SPOTS).map(move |k: u32| {
@@ -2581,8 +2569,8 @@ fn settle(
         species,
         seed,
         founder,
-        anchor: place(baked, i),
-        normal: [p.norm_x[i], p.norm_y[i], p.norm_z[i]],
+        anchor: baked.patches.pos(i),
+        normal: p.normal(i),
         patch: i,
         polyps,
         tissue,

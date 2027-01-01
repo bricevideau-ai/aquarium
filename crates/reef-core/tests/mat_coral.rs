@@ -4,29 +4,14 @@
 //! the mushrooms *Discosoma*, *Rhodactis* and *Ricordea*, which split or leave pieces of their foot;
 //! the leather corals *Sarcophyton*, *Lobophytum* and *Sinularia*, single colonies that grow wide.
 
+mod common;
+
+use common::{dist, fast_world, set, stream};
 use reef_core::coral::ReefSite;
 use reef_core::mat_coral::MatSpecies;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
-use reef_core::{FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig};
+use reef_core::ReefWorld;
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
-
-fn fast_world() -> ReefWorld {
-    ReefWorld::build(
-        TankConfig::default(),
-        FlowSolveOptions {
-            coarse_steps: 300,
-            warmup_steps: 80,
-            average_steps: 30,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 8,
-            bounce_samples: 8,
-            volume_samples: 4,
-            ..Default::default()
-        },
-    )
-}
 
 /// Step only the Xenia for `days`, 12 h of light a day, in water that stays as it is; `food` g of
 /// particles drift in the tank. Returns what it gave to the water, per species (mol).
@@ -64,21 +49,6 @@ fn live(w: &mut ReefWorld, days: usize, food: f32) -> [f64; N_SPECIES] {
         }
     }
     given
-}
-
-fn set(w: &mut ReefWorld, sp: usize, mol_m3: f32) {
-    let nb = w.baked.bulk_dims.len();
-    w.bulk_chem.conc[sp * nb..(sp + 1) * nb].fill(mol_m3);
-}
-
-/// Water that passes everything at `speed` (m/s).
-fn stream(w: &mut ReefWorld, speed: f32) {
-    w.flow.vel_mag.fill(speed);
-    w.flow.tke_m2s2.fill(0.0);
-}
-
-fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 #[test]

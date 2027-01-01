@@ -364,7 +364,7 @@ impl ReefWorld {
             .filter(|&i| {
                 // Out of the pits
                 let n = [p.norm_x[i], p.norm_y[i] + 1.0, p.norm_z[i]];
-                let q = [p.pos_x[i], p.pos_y[i], p.pos_z[i]];
+                let q = p.pos(i);
                 let l = dot(n, n).sqrt();
                 let above: V3 = std::array::from_fn(|k| q[k] + 0.012 * n[k] / l);
                 self.baked.field.eval_rock_sdf(above) > 0.009

@@ -86,6 +86,18 @@ pub struct FlowSolveOptions {
     pub smagorinsky_cs: f32,
 }
 
+impl FlowSolveOptions {
+    /// The usual flow with so many steps; few of them for tests.
+    pub fn steps(coarse: usize, warmup: usize, average: usize) -> Self {
+        Self {
+            coarse_steps: coarse,
+            warmup_steps: warmup,
+            average_steps: average,
+            ..Default::default()
+        }
+    }
+}
+
 impl Default for FlowSolveOptions {
     fn default() -> Self {
         Self {
@@ -621,11 +633,7 @@ impl FlowFieldCache {
             .resize(n_patches, DBL_LIMITS_M[1]);
 
         for i in 0..n_patches {
-            let n = [
-                baked.patches.norm_x[i],
-                baked.patches.norm_y[i],
-                baked.patches.norm_z[i],
-            ];
+            let n = baked.patches.normal(i);
             let sp = [
                 baked.patches.pos_x[i] + n[0] * (LEAST_RESOLVED_CELLS * dx),
                 baked.patches.pos_y[i] + n[1] * (LEAST_RESOLVED_CELLS * dx),

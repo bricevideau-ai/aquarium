@@ -13,18 +13,8 @@ use reef_procgen::{AquascapeField, RockArchetype, RockPiece};
 
 fn quick() -> (FlowSolveOptions, LightSolveOptions) {
     (
-        FlowSolveOptions {
-            coarse_steps: 60,
-            warmup_steps: 40,
-            average_steps: 20,
-            ..Default::default()
-        },
-        LightSolveOptions {
-            direct_samples: 4,
-            bounce_samples: 2,
-            volume_samples: 2,
-            ..Default::default()
-        },
+        FlowSolveOptions::steps(60, 40, 20),
+        LightSolveOptions::samples(4, 2, 2),
     )
 }
 
