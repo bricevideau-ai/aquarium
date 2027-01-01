@@ -71,6 +71,8 @@ pub struct Drapes {
     lies: HashMap<u32, Lie>,
     /// *Nassarius* that are not at rest deep in the sand, as the grains feel them.
     pub diggers: Vec<Digger>,
+    /// The other snails on the sand, by species.
+    treads: [Vec<Digger>; reef_core::snail_life::N_SNAILS],
     textures: [Option<Gd<ImageTexture>>; reef_core::snail_life::N_SNAILS],
 }
 
@@ -287,11 +289,71 @@ fn in_sand(id: u32, scale: f32, [foot, right, up, nose]: &[V3; 4], work: Work) -
         radius: half[2] * scale,
         deepest: BURIED_M * scale,
         blocks: vec![shell],
+        round: 0.0,
         work,
     }
 }
 
+/// A snail that crawls on the sand, as the grains feel it: what is under its shell, `lift` (m) over the sand.
+fn on_sand(
+    species: SnailSpecies,
+    s: &SnailAgent,
+    [foot, right, up, nose]: &[V3; 4],
+    lift: f32,
+) -> Digger {
+    /// The outline is that of a box, the shell is round: so much of it counts.
+    const ROUND: f32 = 0.8;
+    /// Sets its numbers apart from those of the diggers.
+    const TREADS: u64 = 4 << 32;
+    let ends = |k: usize| {
+        let all = outline(species).iter().map(|p| p[k]);
+        all.fold([f32::MAX, f32::MIN], |[a, b], v| [a.min(v), b.max(v)])
+    };
+    let ends = [ends(0), ends(1), ends(2)];
+    let middle = ends.map(|[a, b]| 0.5 * (a + b));
+    let half = ends.map(|[a, b]| ROUND * 0.5 * (b - a) * s.shell_scale);
+    let round = half.iter().fold(f32::MAX, |a, h| a.min(0.9 * h));
+    let level = add(scale3(*right, middle[0]), scale3(*nose, middle[2]));
+    // It stands on the sole of its foot
+    let over = add(scale3(level, s.shell_scale), scale3(*up, lift + half[1]));
+    Digger {
+        key: TREADS | s.id as u64,
+        at: add(*foot, over),
+        radius: length(half),
+        deepest: 0.0,
+        blocks: vec![Block {
+            at: add(*foot, over),
+            axes: [*right, *up, *nose],
+            half: half.map(|h| h - round),
+        }],
+        round,
+        work: Work::Rests,
+    }
+}
+
 impl Drapes {
+    /// The snails that crawl on the sand without digging in, as the grains feel them.
+    pub fn treads(&self) -> impl Iterator<Item = &Digger> {
+        self.treads.iter().flatten()
+    }
+
+    /// Note those of `snails` that are on the sand: where each sits, and how far its foot is drawn above it (m).
+    pub fn tread(
+        &mut self,
+        w: &ReefWorld,
+        species: SnailSpecies,
+        snails: impl Iterator<Item = (SnailAgent, [V3; 4], f32)>,
+    ) {
+        if species == SnailSpecies::Nassarius {
+            return;
+        }
+        let sand = reef_kernels::PatchMaterial::SandTop as u8;
+        let all = snails.filter(|(s, ..)| w.baked.patches.material[s.patch_idx] == sand);
+        self.treads[model_of(species)] = all
+            .map(|(s, seat, lift)| on_sand(species, &s, &seat, lift))
+            .collect();
+    }
+
     /// Lay `snails` (all of one species) on the ground and return where the shell of each sits:
     /// its foot point and its right, up and forward directions.
     pub fn place(

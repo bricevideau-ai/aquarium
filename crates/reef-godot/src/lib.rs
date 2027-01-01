@@ -19,6 +19,7 @@ mod cucumbervis;
 mod faces;
 mod fishvis;
 mod flowvis;
+mod grain_card;
 mod growth;
 mod hairvis;
 mod inhabitants;

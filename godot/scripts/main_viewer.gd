@@ -104,6 +104,8 @@ var _pebble_shadows: MultiMeshInstance3D
 var _bed_shader_mat: ShaderMaterial
 var _water_shader_mat: ShaderMaterial
 var _godray_shader_mat: ShaderMaterial
+# Moves the pebbles that animals push, if the graphics card is to
+var _grains: GrainPush
 # Live GPU water (LES flow, surface ripples, caustics); null when compute is unavailable.
 var _water: WaterMotion
 var _snow: GPUParticles3D
@@ -146,6 +148,7 @@ func _fit_detail() -> void:
 func _ready() -> void:
 	_frame = TankFrame.new($TankRoot)
 	_stock = TankStock.new(controller)
+	_grains = GrainPush.new(controller.hear_grains)
 	_stock.changed.connect(_on_stock_changed)
 	_ui = ViewerUi.new()
 	hud_root.add_child(_ui)
@@ -167,6 +170,7 @@ func _ready() -> void:
 	_setup_ui()
 	_meter = FpsMeter.new(self, _ui.rate)
 	_ui.rate_toggle.toggled.connect(func(b): _meter.shown = b)
+	_ui.pebbles_toggle.toggled.connect(func(b): controller.loose_sand_on_card(b and WaterMotion.supported()))
 	_parse_cmdline_args()
 	_setup_pumps()
 	_setup_water_motion()
@@ -191,6 +195,9 @@ func is_settled() -> bool:
 ## Whether building or loading one has failed.
 func has_no_tank() -> bool:
 	return not _tank_ready and _long_job_label == ""
+
+func _exit_tree() -> void:
+	_grains.stop()
 
 ## The water that moves on the GPU, or null.
 func live_water() -> WaterMotion:
@@ -322,6 +329,8 @@ func _take_option(arg: String, value: String) -> bool:
 			# Wave box amplitude at the end walls in mm (single wave along the length)
 			_wavebox_mm = float(value)
 			_ui.wavebox_toggle.set_pressed_no_signal(_wavebox_mm > 0.0)
+		"--push-pebbles":
+			_ui.pebbles_toggle.set_pressed_no_signal(value != "off")
 		"--caustics":
 			# Strength of the rippling light, in percent of what the lamp's panel gives (0-500)
 			_ui.caustics_slider.value = float(value)
@@ -693,6 +702,9 @@ func _on_tank_ready() -> void:
 	_ui.summary.text = controller.get_summary()
 	_ui.telemetry.text = controller.get_telemetry()
 	controller.forget_loose_sand()
+	var size: Vector3 = frame.get("size", Vector3.ZERO)
+	_grains.set_tank(Vector2(size.x, size.z), controller.rock_distance_grid())
+	controller.loose_sand_on_card(_ui.pebbles_toggle.button_pressed and WaterMotion.supported())
 	_strew(controller.build_sand_pebble_multimesh(_ui.bed_opt.selected != 0))
 	_settings.send_asked()
 	_stock.stock_asked()
@@ -1037,7 +1049,7 @@ func _process(delta: float) -> void:
 	for view in _views:
 		view.move(delta, runs)
 	_light.follow(get_viewport().get_camera_3d().global_position)
-	_move_loose_sand()
+	_move_loose_sand(delta)
 	if _water != null and _water.is_ready:
 		_water.follow(controller.poll_live_shape(_water.refine))
 	if _water != null and _frames_until_shot < 0:
@@ -1076,10 +1088,11 @@ func _strew(pebbles: MultiMesh) -> void:
 	_pebble_shadows.multimesh = pebbles
 
 ## Grains make way for animals that dig, and the even ground of the sand for the grains.
-func _move_loose_sand() -> void:
+func _move_loose_sand(delta: float) -> void:
 	var rooms: PackedVector4Array = controller.move_loose_sand(sand_pebbles_multimesh.multimesh)
 	_reef_shader_mat.set_shader_parameter("sand_rooms", rooms)
 	_reef_shader_mat.set_shader_parameter("sand_room_count", rooms.size())
+	_grains.run(controller.grain_orders(), delta)
 
 func _save() -> void:
 	_long_job_label = controller.save_checkpoint(ProjectSettings.globalize_path(CHECKPOINT_PATH))

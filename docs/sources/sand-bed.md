@@ -61,6 +61,22 @@ Code: `reef-godot/src/loose_sand.rs`, `reef-procgen/src/loose_sand.rs`, `settlin
 
 Time it takes, measured in January 2027 on a PC with an RTX 4080 SUPER and 16 threads, for a sand star that digs: about 900 grains that move cost the engine 2.3 ms a step, 3000 cost 4.7 ms and 5600 cost 8.7 ms, besides the time to read where they are. A trial in a compute shader (balls in place of ellipsoids, position-based, 8 small steps a picture, not part of the viewer) took 0.4 ms for 6000, 0.7 ms for 100 000 and 1.9 ms for 250 000, so that all pebbles of a tank could be loose.
 
+### On the graphics card
+
+Code: `godot/shaders/compute/loose_grains.glsl`, `godot/scripts/grain_push.gd`, `reef-godot/src/grain_card.rs`. Where there is a graphics card of its own, it moves the pebbles in place of Jolt (**Animals push pebbles** in the Care tab, `--push-pebbles on|off`). Then not only animals that dig push them, but also crabs with the tips of their legs, snails that crawl on the sand, and sea cucumbers. Shrimps and brittle stars are taken for too light and only stand on them.
+
+All pebbles of the tank are known to the card. They sleep as they were poured; those that an animal touches wake, with those up to four grains further, at most 4096 at once. They are ellipsoids that turn, rub and bear on each other, the animals, the rock (its distance on a 1 cm grid), the glass and a floor under the drawn layers. The card works with 480 steps a second and one round of contacts in each, as in [Müller et al. 2020][pbd] (which has more kinds of contacts and no grains), and tells the processor some pictures later where the grains lie, so that feet find them there.
+
+On the same PC in 4K it takes 0.4 ms a picture in the coral garden with two sea cucumbers, where some 60 to 90 grains move, and 0.8 ms in the default tank with two sea cucumbers and two sand stars. The processor needs up to 1 ms more (one run each).
+
+| What | In the shader | Basis |
+| --- | --- | --- |
+| Weight of grains that lie in the bed | 5% of the true one; all of it from 4 mm over the bed on | **not physical**, as with Jolt: one round of contacts does not carry a heap at full weight, and the sand sinks together |
+| Mass | the same for all sizes, and the lower of two grains counts as heavier, by e^0.5 per mm | **not physical**: with true masses large pebbles sink between small ones. Lighter grains higher up are the "shock propagation" of [Macklin et al. 2014][flex] |
+| Size | 97% of the ellipsoid that the drawn corners keep within | by eye: smooth ellipsoids of their mean size pack closer than stones with corners, and the sand would sink |
+| Friction | 0.5 between grains, 0.3 on animals | assumed |
+| How deep the legs of a crab sink in | 0.6 mm | assumed |
+
 | What | In the model | Published | Basis |
 | --- | --- | --- | --- |
 | Speed at which a grain sinks | Ferguson & Church 2004, constants 18 and 1.0 for natural sand: 0.32 m/s at 5 mm | [Ferguson & Church 2004](https://doi.org/10.1306/051204740933) | published fit, constants read in [a notebook that uses it][sylv]. It is for one grain in still water; the drag here grows with the speed, not with its square, so that a grain gets up to speed a little too slowly |
@@ -90,6 +106,8 @@ Time it takes, measured in January 2027 on a PC with an RTX 4080 SUPER and 16 th
 
 [sylv]: https://github.com/zsylvester/notebooks/blob/master/grain_settling.ipynb
 [jolt]: https://github.com/jrouwe/JoltPhysics/blob/master/Docs/Architecture.md
+[pbd]: https://matthias-research.github.io/pages/publications/PBDBodies.pdf
+[flex]: https://doi.org/10.1145/2601097.2601152
 [scheldt]: https://bg.copernicus.org/articles/17/1701/2020/bg-17-1701-2020.html
 [powi]: https://www.frontiersin.org/articles/10.3389/fmars.2018.00472
 [jaub]: http://www.jaubert-microcean.com/BEST_MICROCEAN_fr/MICROCEAN_files/Proceedings%20CHS%202007.pdf

@@ -64,6 +64,7 @@ fn in_sand(f: &Fish) -> Digger {
         radius: snout.half[2],
         deepest: 0.0,
         blocks: vec![snout],
+        round: 0.0,
         work: Work::Rests,
     }
 }

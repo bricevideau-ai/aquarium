@@ -233,15 +233,51 @@ impl ReefController {
         };
         let bed = crate::loose_sand::TankBed(world);
         let mut pebbles = pebbles;
+        let on_card = self.loose_sand.card().is_some();
         let mut diggers = std::mem::take(&mut self.crawlers.diggers);
         diggers.extend(self.snail_drapes.diggers.iter().cloned());
         diggers.extend(self.school.diggers.iter().cloned());
+        if on_card {
+            diggers.extend(self.crawlers.treads.iter().cloned());
+            diggers.extend(cucumbervis::treads(world));
+            diggers.extend(self.snail_drapes.treads().cloned());
+        }
         for t in self.school.throws.drain(..) {
             self.loose_sand.throw(&t, &bed, &mut pebbles);
         }
         self.loose_sand
             .carry(&self.troupe.loads, &bed, &mut pebbles);
         crate::loose_sand::rooms(&self.loose_sand.follow(diggers, &bed, &mut pebbles))
+    }
+
+    /// Let the graphics card move the grains, and for more animals than the physics engine could: see `grain_push.gd`.
+    #[func]
+    fn loose_sand_on_card(&mut self, on: bool) {
+        if let Some(world) = self.sim.view.as_ref() {
+            self.loose_sand
+                .on_card(on, &crate::loose_sand::TankBed(world));
+        }
+    }
+
+    /// What the card has to do for the next picture, after `move_loose_sand`.
+    #[func]
+    fn grain_orders(&mut self) -> VarDictionary {
+        let card = self.loose_sand.card();
+        card.map(|c| c.orders()).unwrap_or_default()
+    }
+
+    /// It has done what there was to do for this `picture`, and the grains lie as `bytes` tell.
+    #[func]
+    fn hear_grains(&mut self, picture: i64, bytes: PackedByteArray) {
+        if let Some(card) = self.loose_sand.card() {
+            card.hear(picture, bytes);
+        }
+    }
+
+    /// How many grains the graphics card moves now.
+    #[func]
+    fn grains_awake(&mut self) -> i64 {
+        self.loose_sand.card().map_or(0, |c| c.awake() as i64)
     }
 
     /// What the feet and spines of the animals do to the grains, for one step of the physics engine.

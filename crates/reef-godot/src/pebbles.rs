@@ -27,9 +27,14 @@ fn grain_radius(rng: &mut u32) -> f32 {
     radius_by(next_rand(rng))
 }
 
+/// Mean radius of the smallest grain, and how much larger the largest is (m).
+const LEAST_M: f32 = 0.00125;
+const MORE_M: f32 = 0.00295;
+/// Half the length of the longest grain (m): `sand_cover` makes them wider than their mean radius, and longer than wide.
+#[cfg(test)]
+pub(crate) const WIDEST_M: f32 = 1.3 * 1.265 * (LEAST_M + MORE_M);
+
 fn radius_by(r: f32) -> f32 {
-    const LEAST_M: f32 = 0.00125;
-    const MORE_M: f32 = 0.00295;
     const FEW_LARGE: f32 = 1.55;
     LEAST_M + r.powf(FEW_LARGE) * MORE_M
 }

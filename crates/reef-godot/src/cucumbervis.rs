@@ -5,7 +5,10 @@ use godot::prelude::*;
 use reef_core::cucumber::PELLET_DAYS;
 use reef_core::ReefWorld;
 use reef_kernels::sdf_math::hash_u32;
+use reef_procgen::loose_sand::{Block, Work};
+use reef_procgen::proc_mesh::{add, cross, length as proc_length, normalize, scale3, sub};
 
+use crate::loose_sand::Digger;
 use crate::paint::unit_8;
 
 /// Points along the body passed to `cucumber.gdshader`.
@@ -21,6 +24,49 @@ pub fn pellet_mesh() -> Gd<ArrayMesh> {
     let mut mesh = ArrayMesh::new_gd();
     crate::procvis::add_proc_surface(&mut mesh, &reef_procgen::cucumber::pellet_mesh(1));
     mesh
+}
+
+/// The sea cucumbers as the grains under them feel them: heavy, and flat below.
+pub fn treads(world: &ReefWorld) -> Vec<Digger> {
+    /// Radius of the part that bears on the grains, and how far the soft sole gives way to them (body lengths; by eye).
+    const ROUND: f32 = 0.085;
+    const GIVES: f32 = 0.008;
+    const PARTS: usize = 8;
+    /// Sets their numbers apart from those of the other animals.
+    const CUCUMBERS: u64 = 5 << 32;
+    let tread = |(i, c): (usize, &reef_core::cucumber::Cucumber)| {
+        let length = c.length_m();
+        let round = ROUND * length;
+        let at = |k: usize| {
+            // The ends are round themselves
+            let s = ROUND + (1.0 - 2.0 * ROUND) * k as f32 / PARTS as f32;
+            let [x, z] = c.along(length * s);
+            [x, world.sand.height_at(x, z) + GIVES * length + round, z]
+        };
+        let block = |k: usize| {
+            let (a, b) = (at(k), at(k + 1));
+            let way = sub(b, a);
+            let ahead = normalize(way);
+            let right = normalize(cross([0.0, 1.0, 0.0], ahead));
+            Block {
+                at: scale3(add(a, b), 0.5),
+                axes: [right, cross(ahead, right), ahead],
+                half: [0.3 * round, 0.0, 0.5 * proc_length(way)],
+            }
+        };
+        Digger {
+            key: CUCUMBERS | i as u64,
+            at: at(PARTS / 2),
+            radius: 0.5 * length + round,
+            deepest: 0.0,
+            blocks: (0..PARTS).map(block).collect(),
+            round,
+            work: Work::Rests,
+        }
+    };
+    (world.cucumbers.cucumbers.iter().enumerate())
+        .map(tread)
+        .collect()
 }
 
 /// Per animal: `spine` (ground under the body from head to tail), `length` (m) and `walked`
