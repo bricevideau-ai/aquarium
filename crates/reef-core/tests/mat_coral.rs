@@ -6,11 +6,13 @@
 
 mod common;
 
-use common::{dist, fast_world, set, stream};
+use common::{dist, fast_world, fast_world_of, sand_patches, set, stream};
 use reef_core::coral::ReefSite;
 use reef_core::mat_coral::MatSpecies;
+use reef_core::planting::Refusal;
 use reef_core::snapshot::{checkpoint_from_bytes, checkpoint_to_bytes};
-use reef_core::ReefWorld;
+use reef_core::stock::Kind;
+use reef_core::{ReefWorld, TankConfig};
 use reef_kernels::chem::{N_SPECIES, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN};
 
 /// Step only the Xenia for `days`, 12 h of light a day, in water that stays as it is; `food` g of
@@ -33,6 +35,7 @@ fn live(w: &mut ReefWorld, days: usize, food: f32) -> [f64; N_SPECIES] {
                 photoperiod: &w.config.light.photoperiod,
                 ecology: &mut w.ecology,
                 macroalga: &mut w.macroalga,
+                sand: &w.sand,
             },
             &w.corals,
             &w.config.pumps,
@@ -317,6 +320,81 @@ fn mushrooms_split_or_leave_pieces_of_their_foot() {
     // Rarely over 5 cm across, and its young start small
     assert!((0.036..0.056).contains(&widest), "{widest}");
     assert!(smallest(&w) < 0.025, "{}", smallest(&w));
+}
+
+/// A tank with sand of this grain, and a *Rhodactis* on an open patch of it.
+fn mushroom_on_sand(grain_mm: f32) -> (ReefWorld, usize) {
+    let mut config = TankConfig::default();
+    config.bed.grain_diameter_mm = grain_mm;
+    let mut w = fast_world_of(config);
+    stream(&mut w, 0.04);
+    let kind = Kind::Mat(MatSpecies::Rhodactis);
+    let middle = [
+        0.5 * w.config.dimensions.length_x,
+        0.0,
+        0.75 * w.config.dimensions.depth_z,
+    ];
+    let site = sand_patches(&w)
+        .into_iter()
+        .filter(|&i| w.spot_for(kind, i, None).unwrap().refusal.is_none())
+        .min_by(|&a, &b| {
+            let far = |i: usize| dist(w.baked.patches.pos(i), middle);
+            far(a).total_cmp(&far(b))
+        })
+        .expect("open sand");
+    assert!(w.plant_coral(kind, site, 0));
+    set(&mut w, SP_NO3, 0.05);
+    set(&mut w, SP_PO4, 0.001);
+    set(&mut w, SP_DOC, 0.1);
+    (w, site)
+}
+
+fn on_sand(w: &ReefWorld) -> usize {
+    let sand = sand_patches(w);
+    let heads = w.mat_corals.heads.iter();
+    heads.filter(|h| sand.contains(&h.patch)).count()
+}
+
+#[test]
+fn mushrooms_spread_over_coarse_sand_and_roll_off_fine_sand() {
+    // Both in a current of 8 cm/s, which the weight of coarse grains withstands
+    let after = |grain_mm: f32| {
+        let (mut w, _) = mushroom_on_sand(grain_mm);
+        stream(&mut w, 0.08);
+        live(&mut w, 120, 0.02);
+        (on_sand(&w), w.mat_corals.heads.len())
+    };
+    let (coarse, all) = after(3.5);
+    println!("coarse: {coarse} of {all} on sand");
+    assert!(coarse >= 3, "{coarse} of {all}");
+    let (fine, all) = after(0.5);
+    println!("fine: {fine} of {all} on sand");
+    assert!(fine == 0 && all >= 1, "{fine} of {all}");
+    // Other mats keep to the rock
+    let (w, site) = mushroom_on_sand(3.5);
+    let xenia = w.spot_for(Kind::Mat(MatSpecies::Xenia), site, None);
+    assert_eq!(xenia.unwrap().refusal, Some(Refusal::NotOnRock));
+}
+
+#[test]
+fn a_mushroom_goes_with_the_sand_it_stands_on() {
+    let (mut w, _) = mushroom_on_sand(3.5);
+    let [x, y, z] = w.mat_corals.heads[0].anchor;
+    assert!((y - w.sand.height_at(x, z)).abs() < 1e-6);
+    w.sand.excavate([x, z], 0.02, 0.01, [0.06, 0.0]);
+    live(&mut w, 1, 0.0);
+    let lower = w.mat_corals.heads[0].anchor[1];
+    assert!(lower < y - 0.003, "{lower} {y}");
+    assert!((lower - w.sand.height_at(x, z)).abs() < 1e-6);
+    // Sand heaped on it takes its light, until it has worked its way up
+    w.sand.h.iter_mut().for_each(|h| *h += 0.008);
+    let h = &w.mat_corals.heads[0];
+    assert!(h.buried(&w.sand) > 0.5, "{}", h.buried(&w.sand));
+    live(&mut w, 2, 0.0);
+    let half = w.mat_corals.heads[0].buried(&w.sand);
+    assert!(half > 0.1 && half < 0.6, "{half}");
+    live(&mut w, 3, 0.0);
+    assert_eq!(w.mat_corals.heads[0].buried(&w.sand), 0.0);
 }
 
 #[test]

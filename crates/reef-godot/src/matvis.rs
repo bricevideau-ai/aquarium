@@ -25,14 +25,22 @@ fn steps_grown(polyps: f32) -> f32 {
     (polyps.max(FEWEST).ln() * STEPS_PER_E).round()
 }
 
-/// Changes when a head should be drawn again: 4% in polyps, 10% in colour.
-fn revision(h: &Head) -> i64 {
+/// Changes when a head should be drawn again: 4% in polyps, 10% in colour, and a millimetre that the sand below it
+/// has moved.
+fn revision(world: &ReefWorld, h: &Head) -> i64 {
     /// Colour and light in tenths; room for them in one number each.
     const TENTHS: f32 = 10.0;
     const ROOM: i64 = 32;
     /// More steps than there are below a single polyp.
     const ABOVE_ZERO: i64 = 200;
+    /// Heights in millimetres, of which there are fewer than this in a tank.
+    const HEIGHTS: i64 = 4096;
+    const MM_PER_M: f32 = 1000.0;
+    let [x, y, z] = h.anchor;
+    let covered = (world.sand.height_at(x, z) - y).max(0.0);
+    let mm = |m: f32| ((m * MM_PER_M) as i64).clamp(0, HEIGHTS - 1);
     let grown = steps_grown(h.polyps) as i64 + ABOVE_ZERO;
+    let grown = (grown * HEIGHTS + mm(y)) * HEIGHTS + mm(covered);
     (grown * ROOM + (h.symbionts * TENTHS) as i64) * ROOM + (h.open * TENTHS) as i64
 }
 
@@ -221,7 +229,7 @@ pub(crate) fn heads(
     mut grown: impl FnMut(u32, i64, Vec<Say>) -> bool,
 ) {
     for h in &world.mat_corals.heads {
-        let key = revision(h);
+        let key = revision(world, h);
         if known.get(&h.seed) != Some(&key) && !grown(h.seed, key, head(world, h)) {
             return;
         }
@@ -264,7 +272,15 @@ fn head(world: &ReefWorld, h: &Head) -> Vec<Say> {
             mouths: h.mouths(),
             near: &near,
         };
-        mushroom_mesh(disc_style(h.species), &shape, &rock)
+        // It lies on the sand too, and below what has fallen on it
+        /// The drawn pebbles stand out of the sand by this share of a grain.
+        const PROUD: f32 = 0.8;
+        let sand = &world.sand;
+        let [x, y, z] = h.anchor;
+        let covered = (sand.height_at(x, z) - y).clamp(0.0, h.stalk_m());
+        let proud = PROUD * sand.d_coarse_m;
+        let ground = |p: [f32; 3]| rock(p).min(p[1] - sand.height_at(p[0], p[2]) - proud + covered);
+        mushroom_mesh(disc_style(h.species), &shape, &ground)
     } else {
         let shape = HeadShape {
             seed: h.seed,

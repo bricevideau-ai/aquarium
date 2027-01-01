@@ -6,7 +6,7 @@ use common::flowing_world_of;
 use reef_core::config::TankConfig;
 use reef_core::world::ReefWorld;
 use reef_core::{CCA_PURPLE, N_CCA_MORPHS};
-use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_O2};
+use reef_kernels::chem::{N_SPECIES, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_TA};
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_TURF};
 use reef_kernels::PatchMaterial;
 
@@ -192,4 +192,57 @@ fn living_crust_keeps_spores_off_and_slows_what_is_there() {
         (steps - 1.0).abs() < 0.05,
         "crust slows in proportion: {steps}"
     );
+}
+
+/// Chisholm 2000: living crusts lay down 0.8 to 9.1 g of lime per square metre and day, as long as they live.
+#[test]
+fn mature_crust_goes_on_laying_lime_by_day() {
+    let mut w = flowing_world_of(TankConfig::default());
+    let n = w.cca.n_patches;
+    for i in 0..n {
+        if w.baked.patches.material[i] == PatchMaterial::LiveRock as u8 {
+            (0..N_CCA_MORPHS).for_each(|m| w.cca.cover[m * n + i] = 0.0);
+            w.cca.cover[CCA_PURPLE * n + i] = 1.0;
+        }
+    }
+    let rock: f64 = (0..n)
+        .filter(|&i| w.baked.patches.material[i] == PatchMaterial::LiveRock as u8)
+        .map(|i| w.baked.patches.area_m2[i] as f64)
+        .sum();
+    let n_bulk = w.bulk_chem.bulk_dims.len();
+    let clean = vec![0.0_f32; n];
+    let mut live = |hours: std::ops::Range<usize>| {
+        let mut flux = vec![0.0_f32; N_SPECIES * n_bulk];
+        let before = w.cca.cumulative_calcification_mol;
+        for h in hours {
+            w.cca.step(
+                &w.baked,
+                &w.flow,
+                &w.light,
+                &w.config.light,
+                &w.bulk_chem,
+                &w.thermal.temp_c,
+                &clean,
+                w.config.glass_algae_policy,
+                h as f32,
+                3600.0,
+                &mut flux,
+            );
+        }
+        let of = |sp: usize| -> f64 {
+            let all = &flux[sp * n_bulk..][..n_bulk];
+            all.iter().map(|f| *f as f64).sum()
+        };
+        let lime = w.cca.cumulative_calcification_mol - before;
+        (lime, of(SP_TA), of(SP_NO3))
+    };
+    let (lime, ta, no3) = live(0..24);
+    let grams = lime * 100.09 / rock;
+    println!("{grams} g/m2/day on {rock} m2");
+    assert!((0.8..9.1).contains(&grams), "{grams} g/m2/day");
+    // Two of alkalinity for each, and hardly any nitrate, which only new crust needs
+    assert!((-ta / lime - 2.0).abs() < 0.01, "{}", ta / lime);
+    assert!(-no3 < 0.004 * lime, "{no3} {lime}");
+    let (by_night, ..) = live(0..4);
+    assert!(by_night < 0.01 * lime, "{by_night} {lime}");
 }

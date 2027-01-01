@@ -544,7 +544,7 @@ impl SandStarState {
         let layers = sc.dims.total_layers();
         let cells = (1..layers).map(|l| idx_sand(ix, l, iz, cols.0, cols.1));
         let top = idx_sand(ix, layers - 1, iz, cols.0, cols.1);
-        let layer_m = tank.bed.sand_mean_depth_m / sc.dims.n_sand_layers as f32;
+        let layer_m = sc.shape.layer_m(tank.bed, col);
         let deep = (RAKES_M / layer_m).min(1.0);
         let g = (sc.buried_detritus_g[top] * part * deep * PICKS_UP[0]).min(room.max(0.0));
         sc.buried_detritus_g[top] -= g;

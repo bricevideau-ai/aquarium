@@ -124,6 +124,7 @@ use crate::matter::{
 use crate::nearby::Nearby;
 use crate::random::roll;
 use crate::rockwork::Moves;
+use crate::sandbed::SandSurface;
 use crate::surface_film::MUCUS_N;
 use crate::vec3::{add_scaled, beside, cross, dist, dot, normalize, sub};
 
@@ -696,6 +697,7 @@ pub struct ReefSite<'a> {
     pub photoperiod: &'a PhotoperiodConfig,
     pub ecology: &'a mut EcologyState,
     pub macroalga: &'a mut MacroalgaState,
+    pub sand: &'a SandSurface,
 }
 
 /// A branch segment, a piece of plate or a crown of tentacles, as a small opaque body.

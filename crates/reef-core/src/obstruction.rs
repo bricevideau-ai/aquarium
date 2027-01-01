@@ -29,6 +29,7 @@ use reef_procgen::leather::{self, Leather};
 use reef_procgen::BakedAquascape;
 use serde::{Deserialize, Serialize};
 
+use crate::bed_shape::BedShape;
 use crate::config::{PumpConfig, TankConfig};
 use crate::coral::{Colony, Form};
 use crate::coral_sheet;
@@ -408,6 +409,7 @@ fn background() -> &'static rayon::ThreadPool {
 struct Task {
     baked: BakedAquascape,
     config: TankConfig,
+    lies: BedShape,
     start: FlowFieldCache,
     opts: FlowSolveOptions,
     pace: Pace,
@@ -422,7 +424,8 @@ impl Task {
                 let start = Some(&self.start);
                 let mut flow =
                     solve_flow_at(&self.baked, pumps, shape, start, self.opts, &self.pace);
-                let darcy = solve_darcy_flow(&self.baked, shape, &self.config.bed, &flow);
+                let darcy =
+                    solve_darcy_flow(&self.baked, shape, &self.config.bed, &self.lies, &flow);
                 flow.couple_bed_exchange(&darcy.top_bulk_idx, &darcy.q_top);
                 (flow, darcy)
             })
@@ -445,6 +448,7 @@ impl FlowJob {
         due_s: f64,
         baked: &BakedAquascape,
         config: &TankConfig,
+        lies: &BedShape,
         flow: &FlowFieldCache,
         opts: FlowSolveOptions,
     ) -> Self {
@@ -454,6 +458,7 @@ impl FlowJob {
             task: Arc::new(Task {
                 baked: baked.clone(),
                 config: config.clone(),
+                lies: lies.clone(),
                 start: flow.clone(),
                 opts,
                 pace: Pace::in_background(),
@@ -535,9 +540,10 @@ impl SavedUpkeep {
         self,
         baked: &BakedAquascape,
         config: &TankConfig,
+        lies: &BedShape,
         flow: &FlowFieldCache,
     ) -> FlowUpkeep {
-        let start = |(shape, due)| FlowJob::start(shape, due, baked, config, flow, self.opts);
+        let start = |(shape, due)| FlowJob::start(shape, due, baked, config, lies, flow, self.opts);
         FlowUpkeep {
             job: self.job.map(start),
             shape: self.shape,

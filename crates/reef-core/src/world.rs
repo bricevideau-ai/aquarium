@@ -346,7 +346,8 @@ impl ReefWorld {
         self.upkeep.job = None;
         let shape = self.shape_now();
         let mut flow = solve_flow(&self.baked, &self.config.pumps, &shape, None, flow_opts);
-        let darcy = solve_darcy_flow(&self.baked, &shape, &self.config.bed, &flow);
+        let lies = &self.sand_chem.shape;
+        let darcy = solve_darcy_flow(&self.baked, &shape, &self.config.bed, lies, &flow);
         flow.couple_bed_exchange(&darcy.top_bulk_idx, &darcy.q_top);
         self.take_flow(shape, flow, darcy);
     }
@@ -383,9 +384,23 @@ impl ReefWorld {
             self.sim_time_s + TAKES_OVER_AFTER_S,
             &self.baked,
             &self.config,
+            &self.sand_chem.shape,
             &self.flow,
             self.upkeep.opts,
         ));
+    }
+
+    /// Work out anew how the water goes through the bed, under the flow there is.
+    pub(crate) fn refresh_percolation(&mut self) {
+        self.darcy = solve_darcy_flow(
+            &self.baked,
+            &self.upkeep.shape,
+            &self.config.bed,
+            &self.sand_chem.shape,
+            &self.flow,
+        );
+        self.flow
+            .couple_bed_exchange(&self.darcy.top_bulk_idx, &self.darcy.q_top);
     }
 
     /// Let the flow that was solved in the background take over; waits for it if it is not done.
@@ -894,6 +909,7 @@ impl ReefWorld {
             &self.flow,
             &self.config.pumps,
             &self.macroalga,
+            &self.sand,
             &self.corals,
             self.config.glass_algae_policy.back == PanePolicy::Natural,
             self.config.aquascape.seed,
@@ -914,6 +930,7 @@ impl ReefWorld {
             &self.flow,
             &self.config.pumps,
             &self.macroalga,
+            &self.sand,
             &self.corals,
             self.config.glass_algae_policy.back == PanePolicy::Natural,
             self.config.aquascape.seed,

@@ -21,7 +21,6 @@ use crate::ecology::EcologyState;
 use crate::flow::{solve_quasi_steady_flow, FlowSolveOptions};
 use crate::light::{solve_spectral_light, LightSolveOptions};
 use crate::obstruction::FlowUpkeep;
-use crate::percolation::solve_jaubert_darcy_flow;
 use crate::sandbed::SandSurface;
 use crate::stock::Kind;
 use crate::vec3::{dist, V3};
@@ -328,9 +327,10 @@ impl ReefWorld {
         self.flow = solve_quasi_steady_flow(&self.baked, &self.config.pumps, flow_opts);
         self.flow
             .apply_wave_box(&self.baked, wave_for(&self.config, &self.baked).as_ref());
-        self.darcy = solve_jaubert_darcy_flow(&self.baked, &self.config.bed, &self.flow);
-        self.flow
-            .couple_bed_exchange(&self.darcy.top_bulk_idx, &self.darcy.q_top);
+        // What was dug free below the old rocks is looked up again at the next step
+        self.sand_chem.shape.laid_open.clear();
+        self.sand_chem.shape.day = u32::MAX;
+        self.refresh_percolation();
         self.light = solve_spectral_light(&self.baked, &self.flow, &self.config.light, light_opts);
 
         let (old_rock, new_rock) = (rock_of_patches(&old), rock_of_patches(&self.baked));

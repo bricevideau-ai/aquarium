@@ -132,6 +132,8 @@ struct Saved {
     light: LightFieldCache,
     thermal: ThermalState,
     sand_chem: SandBedChemState,
+    /// Share of each column open to the water, if animals have dug some free.
+    dug_free: Option<Vec<f32>>,
     bulk_chem: BulkChemState,
     cca: CcaState,
     ecology: EcologyState,
@@ -181,6 +183,10 @@ pub fn checkpoint_to_bytes(world: &ReefWorld) -> io::Result<Vec<u8>> {
     put(out, "thermal", &world.thermal)?;
     put(out, "sand chemistry", &world.sand_chem)?;
     put(out, "phosphate on sand", &world.sand_chem.po4_on_grains)?;
+    put(out, "bed shape", &world.sand_chem.shape)?;
+    let open =
+        (!world.sand_chem.shape.laid_open.is_empty()).then_some(&world.baked.sand_open_fraction);
+    put(out, "sand dug free", &open)?;
     put(out, "water chemistry", &world.bulk_chem)?;
     put(out, "phosphate on rock", &world.bulk_chem.rock_po4)?;
     put(out, "sand", &world.sand)?;
@@ -239,6 +245,7 @@ fn read(bytes: &[u8]) -> io::Result<Saved> {
         light: s.need("light")?,
         thermal: s.need("thermal")?,
         sand_chem: s.need("sand chemistry")?,
+        dug_free: None,
         bulk_chem: s.need("water chemistry")?,
         cca: s.need("coralline")?,
         ecology: s.need("ecology")?,
@@ -262,6 +269,8 @@ fn read(bytes: &[u8]) -> io::Result<Saved> {
     };
     saved.flow.swing = s.or_default("flow swing")?;
     saved.sand_chem.po4_on_grains = s.or_default("phosphate on sand")?;
+    saved.sand_chem.shape = s.or_default("bed shape")?;
+    saved.dug_free = s.or_default("sand dug free")?;
     saved.bulk_chem.rock_po4 = s.or_default("phosphate on rock")?;
     saved.cca.reserve_mol = s.or_default("coralline reserve")?;
     let ecology = &mut saved.ecology;
@@ -305,6 +314,7 @@ fn assemble(saved: Saved) -> io::Result<ReefWorld> {
         light,
         thermal,
         mut sand_chem,
+        dug_free,
         mut bulk_chem,
         mut cca,
         mut ecology,
@@ -339,6 +349,9 @@ fn assemble(saved: Saved) -> io::Result<ReefWorld> {
         ));
     }
 
+    if let Some(open) = dug_free {
+        baked.sand_open_fraction = open;
+    }
     corals.set_kinds(coral_kinds);
     urchins.set_kinds(urchin_kinds);
     corals.set_flesh(coral_flesh);
@@ -354,7 +367,9 @@ fn assemble(saved: Saved) -> io::Result<ReefWorld> {
     ecology.block_patches(&settled.blocked);
     // Reaction rates belong to the model, not to the tank: an older save runs on today's
     bulk_chem.reaction_params = PoreReactionParams::default();
-    let upkeep = upkeep.map_or_else(FlowUpkeep::default, |u| u.restore(&baked, &config, &flow));
+    let upkeep = upkeep.map_or_else(FlowUpkeep::default, |u| {
+        u.restore(&baked, &config, &sand_chem.shape, &flow)
+    });
     baked.patches.bulk_cell_idx = water_cells(&baked, &upkeep.shape, &flow);
     sand.follow(&upkeep.shape, baked.lbm_dims.dx);
     sand.mind_screen(&config.bed);

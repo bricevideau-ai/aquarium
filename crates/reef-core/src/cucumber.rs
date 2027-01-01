@@ -606,8 +606,8 @@ impl CucumberState {
         let sc = &mut tank.sand_chem;
         let (nx, nz) = (sc.dims.nx as usize, sc.dims.nz as usize);
         let dx = sc.dims.dx_horiz;
-        let layer = tank.bed.sand_mean_depth_m / sc.dims.n_sand_layers as f32;
         let (ix, iz) = sc.dims.column_at(head[0], head[1]);
+        let layer = sc.shape.layer_m(tank.bed, iz * nx + ix);
         let top = idx_sand(ix, sc.dims.total_layers() - 1, iz, nx, nz);
         let buried = &mut sc.buried_detritus_g[top];
         let g = *buried * (vol / (dx * dx * layer)).min(1.0);

@@ -34,6 +34,10 @@ pub(crate) const TISSUE: Cnp = Cnp {
 };
 /// Calcite in that film, thin (~0.08 mm), young and porous (`mol/m^2`).
 pub(crate) const FILM_CACO3: f32 = 0.38;
+/// Lime that a living crust lays on top of itself for each mole it photosynthesizes, in daylight only. At
+/// noon crusts precipitate 2.0 to 9.6 mmol/m^2/h (Chisholm 2000) and photosynthesize 12.8 to 22.8 (Chisholm
+/// 2003): 0.16 to 0.42. By night they gain or lose about as much, which is left out.
+const LIME_PER_PHOTO: f32 = 0.3;
 /// Gross photosynthesis at full cover and best light (`mol O2/m^2/day`), 12 mmol/m^2/h: between 6
 /// (Briggs & Carpenter 2019) and 12.8 to 22.8 (Chisholm 2003). With the respiration below, a crust
 /// in full light gains 0.03 mol/m^2 in 24 h under our lamp; 0.025 was measured (Haas et al. 2013).
@@ -116,11 +120,12 @@ const LEAST_HEALTH: f32 = 0.05;
 /// Calcium and magnesium in a mole of lime: the usual high-magnesium calcite.
 const CA_PER_LIME: f32 = 0.88;
 const MG_PER_LIME: f32 = 0.12;
-/// Nitrogen and phosphorus in new crust per mole of lime (Redfield), and the alkalinity it takes: 2
-/// for the lime, less what taking up nitrate and phosphate gives back.
+/// Alkalinity that lime takes, and nitrogen and phosphorus in new crust per mole of it (Redfield). Taking up
+/// nitrate and phosphate gives some alkalinity back. A crust that only thickens needs neither: its living
+/// skin stays as it is.
+const TA_PER_LIME: f32 = 2.0;
 const N_PER_LIME: f32 = 0.04;
 const P_PER_LIME: f32 = 0.0025;
-const TA_PER_LIME: f32 = 2.00 - N_PER_LIME - P_PER_LIME;
 
 /// Crust on the rock of a new tank: this percentage of patches have flecks, whose cover is at least the
 /// first of these and varies by the second. Pink ones above the first light (`umol/m^2/s`), purple ones above the second, else burgundy.
@@ -499,6 +504,9 @@ impl CcaState {
                 patch_calc_mol += dc * area * FILM_CACO3;
             }
             let grown = wanted * paid;
+            // Crust that is there already grows thicker
+            let new_film_mol = patch_calc_mol;
+            patch_calc_mol += LIME_PER_PHOTO * fixed * f_calc * algal_shade;
             self.reserve_mol[i] = (budget - grown)
                 .max(0.0)
                 .min(RESERVE_MAX * area * tot_prev.min(1.0));
@@ -548,9 +556,10 @@ impl CcaState {
                 out.take(SP_CA, bidx, CA_PER_LIME * patch_calc_mol);
                 out.take(SP_MG, bidx, MG_PER_LIME * patch_calc_mol);
                 out.take(SP_DIC, bidx, patch_calc_mol);
-                out.take(SP_TA, bidx, TA_PER_LIME * patch_calc_mol);
-                out.take(SP_NO3, bidx, N_PER_LIME * patch_calc_mol);
-                out.take(SP_PO4, bidx, P_PER_LIME * patch_calc_mol);
+                let (n, p) = (N_PER_LIME * new_film_mol, P_PER_LIME * new_film_mol);
+                out.take(SP_TA, bidx, TA_PER_LIME * patch_calc_mol - n - p);
+                out.take(SP_NO3, bidx, n);
+                out.take(SP_PO4, bidx, p);
             }
             if patch_photo_mol.abs() > 1e-12 {
                 // Photosynthesis: +O2, -DIC (night respiration: -O2, +DIC) -> drives diurnal pH & O2 swings!

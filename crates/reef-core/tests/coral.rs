@@ -31,6 +31,7 @@ fn live(w: &mut ReefWorld, days: usize, food: f32) -> [f64; N_SPECIES] {
                 photoperiod: &w.config.light.photoperiod,
                 ecology: &mut w.ecology,
                 macroalga: &mut w.macroalga,
+                sand: &w.sand,
             },
             3600.0,
             &mut flux,

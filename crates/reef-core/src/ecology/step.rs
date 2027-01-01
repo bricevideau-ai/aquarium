@@ -324,8 +324,8 @@ impl EcologyState {
                 let (ix, iz) = scene.column(i);
                 bury_detritus_in_sand(sand_chem, bed, ix, iz, dead_g);
                 let top = sand_chem.dims.total_layers() - 1;
-                let pore = sand_chem.layer_pore_volume(bed, top).max(1e-12);
                 let cell = idx_sand(ix, top, iz, self.nx, self.nz);
+                let pore = sand_chem.pore_volume(bed, cell).max(1e-12);
                 sand_chem.conc[SP_DOC * sand_chem.dims.len() + cell] += sugar / pore;
             } else {
                 self.grow_film(
@@ -1142,7 +1142,7 @@ impl EcologyState {
             .sum();
         let mucus_c = mucus_c * open;
         for (cell, share) in burial_shares(sand_chem, bed, col) {
-            let water = sand_chem.layer_pore_volume(bed, 1);
+            let water = sand_chem.pore_volume(bed, cell);
             sand_chem.conc[SP_DOC * n_sand + cell] += mucus_c * share / water;
         }
         let food = food + (buried + mucus_c * as_waste_g) / area;
@@ -1174,9 +1174,10 @@ impl EcologyState {
         let Scene { baked, bed, .. } = *scene;
         let n_layers = sand_chem.dims.total_layers();
         let n_sand = sand_chem.dims.len();
-        let dy_sand = bed.layer_m(sand_chem.dims.n_sand_layers);
         let top_k = n_layers - 1;
         let col = idx_2d(ix, iz, self.nx);
+        let dy_sand = sand_chem.shape.layer_m(bed, col);
+        let bed_m = dy_sand * top_k as f32;
         let open = baked.sand_open_fraction[col];
 
         // Worms pump tank water down their burrows, most of it near the surface
@@ -1199,12 +1200,12 @@ impl EcologyState {
         let inf = self.infauna_density[col];
         let stir = self.snail_stir[col];
         // Snails are too large for the screen in the sand
-        let snails_reach = bed.screen_y().map_or(f32::MAX, |y| {
-            bed.plenum_height_m + bed.sand_mean_depth_m - y
-        });
+        let snails_reach = bed
+            .screen_y()
+            .map_or(f32::MAX, |y| bed.plenum_height_m + bed_m - y);
         for k in 0..n_layers {
             let depth_below_top = if k == 0 {
-                bed.sand_mean_depth_m + 0.5 * bed.plenum_height_m
+                bed_m + 0.5 * bed.plenum_height_m
             } else {
                 ((top_k - k) as f32 + 0.5) * dy_sand
             };

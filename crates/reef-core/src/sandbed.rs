@@ -16,8 +16,9 @@
 //! `2 mm` slices (fines fraction and time since the slice was last at the surface), mixed by
 //! particle biodiffusion and sorted by kinetic sieving, which the viewer shows through the glass.
 //!
-//! The flow, light and chemistry grids stay baked from the initial bed: changes here are
-//! millimetres except where animals dig.
+//! Once a day the layers of the bed and the water in it ([`crate::bed_shape`]) and the flow
+//! ([`crate::obstruction`]) follow it. Only the light grid stays baked from the initial bed: changes here
+//! are millimetres except where animals dig.
 
 use reef_kernels::granular::{
     log_law_drag, nonlinear_creep_factor, particle_biodiffusivity, slope_critical_factor,
@@ -1213,6 +1214,12 @@ impl SandSurface {
         self.ceiling[c] = roof;
         self.h[c] = self.h[c].min(roof);
         self.h0[c] = self.h0[c].min(roof);
+    }
+
+    /// Whether an animal has dug out the sand of cell `c` from below a rock, so that water gets there.
+    pub(crate) fn dug_free(&self, c: usize) -> bool {
+        let below = |h: f32| self.ceiling[c] - h;
+        self.open[c] && below(self.h0[c]) < MIN_CLEARANCE_M && below(self.h[c]) >= MIN_CLEARANCE_M
     }
 
     /// An animal carries up to `volume` (m^3 of bed) out of the cells in `goals`, each down to its height (m),

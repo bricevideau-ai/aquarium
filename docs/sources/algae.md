@@ -16,7 +16,8 @@ Three forms, named after the light they like: pink (like *Porolithon*), purple (
 | Sugars held for the night | up to 60 mmol C/m²; what is over is respired | – | assumed |
 | Nitrogen that halves growth | 19 µmol/L (nitrate and ammonium together) | Lime growth rose 1.9 and 2.3 times when 7 µmol/L, mostly ammonium, was raised to 20 and 23 ([Johnson & Carpenter 2018][john]), which gives 19 and 27 | derived from two points; nitrate counts like ammonium, although corallines prefer ammonium ([Nguyen et al. 2020][nguy], abstract) |
 | Phosphate that halves growth | 0.08 µmol/L | – | assumed |
-| Calcification | 0.38 mol CaCO3 per m² of new crust, none afterwards | Living crusts lay down 0.8 to 9.1 g/m²/day for as long as they live ([Chisholm 2000][chis00]) | **mature crust wrongly takes no lime** |
+| Lime in new crust | 0.38 mol CaCO3 per m² | – | a film of about 0.08 mm, assumed |
+| Lime that living crust goes on laying down | 0.3 mol for each mole it photosynthesizes, by day; less at a low aragonite saturation, in phosphate and under other algae. 1.9 g/m²/day on fully crusted rock in the default tank | At noon 2.0 to 9.6 mmol/m²/h ([Chisholm 2000][chis00]) against a photosynthesis of 12.8 to 22.8 (Chisholm 2003): 0.16 to 0.42. Over a day 0.8 to 9.1 g/m² | derived from the two. By night crusts gained up to 1.1 and lost up to 1.8 mmol/m²/h; the model has none. Thickening takes no nitrogen or phosphorus (**assumed**): the living skin stays as it is |
 | Growth of cover | 0.16, 0.18, 0.15 per day at most | – | assumed |
 | Best light (weighted by colour) | 135, 65, 24 µmol/m²/s; bleaches above 340, 190, 85 | – | assumed |
 | Effect of aragonite saturation (Ω) on growth | (Ω − 1.6)/1.75, at most 1.15 | No net growth at 100 µmol/kg carbonate and 1000 bicarbonate, an Ω of 1.6 ([Comeau et al. 2013][com]) | onset measured, slope assumed |
@@ -146,9 +147,9 @@ Most rates come from its relative *S. baccularia* on inshore reefs of the Great 
 
 - Growth should be checked at nitrate alone and at alkalinities below 1 mmol/L: both limits rest on one study each.
 - Films, turf and cyanobacteria still have the flaw the crusts had: their photosynthesis is not linked to their growth.
-- Mature crust should keep calcifying. This would lower alkalinity noticeably: at 1.7 g/m²/day, 0.11 m² of crust uses about 1.9 mmol a day.
 - The needs of diatoms and the growth of turf rest on observation only; measured values would be welcome. The way iron takes from the sand to rocks is a single share of what leaves the sand.
 - An overfed tank with hardly any current gets only a little more cyanobacteria in 40 days (2.7% against 2.0% with snails and a good current), because turf takes most of the ground. Hobbyists would expect more.
+- Lime of mature crust and alkalinity: with 80% of the rock under crust from the start, the default tank falls to 5.5 dKH in 15 days, against 6.2 when mature crust took no lime (single runs). The crust slows itself down, from 3.2 to 1.2 mmol a day, as the saturation falls.
 - Not modelled: the plant slowing the water, seasons, trimming, coralline on snail shells.
 
 ## References

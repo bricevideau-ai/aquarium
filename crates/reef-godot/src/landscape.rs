@@ -33,7 +33,7 @@ fn id_for(id: CoralId) -> Vector2i {
 
 fn words(refusal: Refusal) -> &'static str {
     match refusal {
-        Refusal::NotOnRock => "Corals need rock to stand on",
+        Refusal::NotOnRock => "Needs rock to stand on",
         Refusal::FacesDown => "Faces down: it would fall off",
         Refusal::InTheSand => "Too close to the sand",
         Refusal::AtTheSurface => "Too close to the surface",

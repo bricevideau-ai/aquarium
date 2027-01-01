@@ -82,7 +82,6 @@ The rule is to follow the literature unless there is a good reason not to. These
 
 | What | In the model | Source | Why |
 | --- | --- | --- | --- |
-| Mature coralline crust | stops laying down lime | goes on, at 0.8 to 9.1 g/m²/day ([algae.md](algae.md)) | planned, not built yet |
 | Photosynthesis of *Stylophora* | 1.40 µmol O2/cm²/h at most | from 0.20 to about 1.2 ([stony-corals.md](stony-corals.md)) | sources differ sixfold. The highest was measured below full light, and starved or barely fed corals gave the lowest |
 | Respiration of *Acropora tenuis* | 0.30 µmol/cm²/h | 0.06 to 0.12 at night in this species, about 0.49 in *A. millepora* ([acropora.md](acropora.md)) | sources differ fourfold; the lowest is far below any other coral here |
 | Light that saturates *Gracilaria* and *Valonia* | 150 and 100 µmol/m²/s | 380 to 480, and 320 to 370 in a relative ([seaweeds.md](seaweeds.md)) | measured in full tropical sun; plants grown in the dimmer light of a tank adapt to it |
