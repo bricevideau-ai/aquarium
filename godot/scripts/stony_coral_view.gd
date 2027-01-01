@@ -1,5 +1,5 @@
 class_name StonyCoralView
-extends Node3D
+extends TankView
 ## The stony corals in the tank.
 
 # Stony corals: per colony a skin and its polyps, finer the nearer they are (m from the camera)
@@ -106,7 +106,6 @@ const OUT_S := 60.0
 const LOOK_EVERY_S := 0.1
 var _calm := PackedFloat32Array()
 var _calm_wait := 0.0
-var _light_now := 1.0
 # Large polyps of the corals on tubes: their nodes, species and how far they are out by day
 var _large: Array = []
 var _large_mats: Array[ShaderMaterial] = []
@@ -115,14 +114,13 @@ var _domes: Array = []
 var _sway_clock := 0.0
 var _mats: Array[ShaderMaterial] = []
 var _revision: int = 0
-var _controller: ReefController
 
 func _init(controller: ReefController) -> void:
-	_controller = controller
+	super(controller)
 	name = "Corals"
 
 ## Draw all of them again next time, whether they have changed or not.
-func forget() -> void:
+func build() -> void:
 	_revision = -1
 
 ## Draw the corals again if they have grown, appeared or gone.
@@ -220,7 +218,7 @@ func _add_dome(d: Dictionary, kind: Dictionary) -> void:
 	_domes.append([nodes, d["expansion"], look])
 
 ## Let the long tentacles follow the water.
-func move(delta: float) -> void:
+func move(delta: float, _runs: bool) -> void:
 	_sway_clock += delta
 	for mat in _large_mats:
 		mat.set_shader_parameter("sway_clock", _sway_clock)
@@ -251,7 +249,7 @@ func _draw_in(delta: float) -> void:
 
 ## Polyps open wide at night and draw in by day.
 func light(lm: float) -> void:
-	_light_now = lm
+	super(lm)
 	for mat in _mats:
 		mat.set_shader_parameter("light_intensity", lm)
 		mat.set_shader_parameter(

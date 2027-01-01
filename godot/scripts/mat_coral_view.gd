@@ -1,5 +1,5 @@
 class_name MatCoralView
-extends Node3D
+extends TankView
 ## The corals that spread as mats, the mushrooms and the leather corals.
 
 # Corals that grow as mats, in the order of reef_core::mat_coral::MatSpecies. Per head a stalk and
@@ -75,10 +75,9 @@ var _reach: Dictionary = {}
 var _reach_wait := 0.0
 var _clocks := PackedFloat32Array()
 var _sway_clock := 0.0
-var _controller: ReefController
 
 func _init(controller: ReefController) -> void:
-	_controller = controller
+	super(controller)
 	name = "MatCorals"
 	for kind: Dictionary in LOOKS:
 		_materials.append(Shaders.material(kind["shader"]))
@@ -147,7 +146,7 @@ func refresh() -> void:
 				node.set_instance_shader_parameter("wall%d" % k, walls[seed][k])
 
 ## Let them beat, sway, and draw their polyps in or out.
-func move(delta: float, light_now: float) -> void:
+func move(delta: float, _runs: bool) -> void:
 	if _drawn.is_empty():
 		return
 	var beats: PackedFloat32Array = _controller.mat_coral_beats()
@@ -156,14 +155,14 @@ func move(delta: float, light_now: float) -> void:
 		_clocks[k] += delta * beats[k] / 60.0
 		_materials[k].set_shader_parameter("beat_clock", _clocks[k])
 		_materials[k].set_shader_parameter("sway_clock", _sway_clock)
-	_move_polyps(delta, light_now)
+	_move_polyps(delta)
 
 ## Polyps that hide do so within seconds and come out again more slowly.
-func _move_polyps(delta: float, light_now: float) -> void:
+func _move_polyps(delta: float) -> void:
 	_reach_wait += delta
 	if _reach_wait < LOOK_EVERY_S:
 		return
-	var now: Dictionary = _controller.mat_coral_reach(light_now)
+	var now: Dictionary = _controller.mat_coral_reach(_light_now)
 	for seed: int in _reach.keys():
 		if not now.has(seed):
 			_reach.erase(seed)
@@ -180,5 +179,6 @@ func _move_polyps(delta: float, light_now: float) -> void:
 	_reach_wait = 0.0
 
 func light(lm: float) -> void:
+	super(lm)
 	for mat in _materials:
 		mat.set_shader_parameter("light_intensity", lm)

@@ -1,5 +1,5 @@
 class_name SeaweedView
-extends Node3D
+extends TankView
 ## Seaweeds other than the Sargassum: their colours, one multimesh for each body in use, and the runners of the
 ## Caulerpas. They are placed again when they have grown or spread.
 
@@ -33,7 +33,6 @@ const RUNNERS: Array[int] = [1, 2]
 
 static var _meshes: Dictionary = {}
 
-var _controller: ReefController
 var _mats: Array[ShaderMaterial] = []
 ## By species, body and size
 var _sets: Dictionary = {}
@@ -41,7 +40,7 @@ var _runners: Dictionary = {}
 var _drawn := -1
 
 func _init(controller: ReefController) -> void:
-	_controller = controller
+	super(controller)
 	name = "Seaweeds"
 	for species in LOOKS.size():
 		_mats.append(material(species))
@@ -75,7 +74,10 @@ static func fill(node: MultiMeshInstance3D, buffer: PackedFloat32Array) -> void:
 	node.multimesh.instance_count = buffer.size() / 16
 	node.multimesh.buffer = buffer
 
-func place() -> void:
+func move(_delta: float, _runs: bool) -> void:
+	refresh()
+
+func refresh() -> void:
 	var revision := _controller.seaweed_revision()
 	if revision == _drawn:
 		return

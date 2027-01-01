@@ -3,8 +3,8 @@ extends RefCounted
 ## How many there are of what can live in the tank, one number for each entry of
 ## `ReefController.stock_list()`, and what the command line asked for.
 
-## A number was set: the group of the entry, and the telemetry after it.
-signal changed(group: String, telemetry: String)
+## A number was set; the telemetry after it.
+signal changed(telemetry: String)
 ## The numbers may be different now.
 signal counted
 
@@ -31,7 +31,7 @@ func most(group: String) -> int:
 func set_count(k: int, count: int) -> void:
 	counts[k] = clampi(count, 0, list[k]["most"])
 	var telemetry: String = _controller.set_stock(k, counts[k])
-	changed.emit(list[k]["group"], telemetry)
+	changed.emit(telemetry)
 	counted.emit()
 
 ## Take `value` if `arg` is the option of an entry.
