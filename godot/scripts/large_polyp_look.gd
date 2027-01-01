@@ -142,7 +142,7 @@ const LOBOPHYLLIA := {
 	],
 }
 # From coarse to fine (m from the camera)
-const RANGES: Array = [[1.1, 0.0], [0.40, 1.1], [0.0, 0.40]]
+const RANGES: Array = [[0.72, 0.0], [0.36, 0.72], [0.22, 0.36], [0.12, 0.22], [0.0, 0.12]]
 
 static var _meshes: Dictionary = {}
 
@@ -168,7 +168,7 @@ static func material(kind: Dictionary, form: int) -> ShaderMaterial:
 	mat.set_shader_parameter("tip_face", look[8] if look.size() > 8 else 0.0)
 	return mat
 
-## One polyp at three distances, and its shadow.
+## One polyp at five distances, and its shadow.
 static func nodes(species: int, kind: Dictionary, mat: Material, at: Transform3D, seat: Vector4) -> Array[MeshInstance3D]:
 	if not _meshes.has(species):
 		_meshes[species] = ReefController.build_large_polyps(species)
@@ -178,7 +178,7 @@ static func nodes(species: int, kind: Dictionary, mat: Material, at: Transform3D
 	for detail in RANGES.size() + 1:
 		var shadow := detail == RANGES.size()
 		var node := MeshInstance3D.new()
-		node.mesh = _meshes[species][0 if shadow else detail]
+		node.mesh = _meshes[species][0 if shadow else detail + 1]
 		node.material_override = mat
 		node.transform = at
 		node.custom_aabb = AABB(-Vector3.ONE * room, Vector3.ONE * 2.0 * room)

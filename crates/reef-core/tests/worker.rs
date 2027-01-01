@@ -117,3 +117,21 @@ fn rebuild_cancels_and_supersedes_a_long_run() {
     assert_eq!(ev[0].kind, JobKind::Built);
     assert_eq!(s.view.as_ref().unwrap().sim_time_s, 0.0);
 }
+
+#[test]
+fn a_copy_shows_the_world_after_the_jobs_before_it() {
+    let mut s = SimSession::new();
+    // Without a tank nothing comes, and nobody waits for ever
+    assert!(s.copy().recv().is_err());
+    s.submit(build_job());
+    s.submit(Job::Advance {
+        steps: 2,
+        step_s: 3600.0,
+        motion: Default::default(),
+    });
+    let copy = s.copy().recv().expect("there is a tank");
+    s.wait_idle().unwrap();
+    let view = s.view.as_ref().unwrap();
+    assert_eq!(copy.sim_time_s, 7200.0);
+    assert_eq!(copy.bulk_chem.conc, view.bulk_chem.conc);
+}

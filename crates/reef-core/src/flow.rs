@@ -355,6 +355,13 @@ impl Pace {
         self.awaited.store(true, Ordering::Relaxed);
     }
 
+    /// Called between two steps of a solve: one that nobody waits for lets other heavy work go first.
+    fn make_way(&self) {
+        if self.in_background {
+            crate::threads::let_heavy_pass(|| self.awaited.load(Ordering::Relaxed));
+        }
+    }
+
     /// Fewest of `n` parts of a step that one thread takes on.
     fn least_share(&self, n: usize) -> usize {
         if !self.in_background || self.awaited.load(Ordering::Relaxed) {
@@ -442,6 +449,7 @@ fn run_lbm_grid(
         .max(1.0);
 
     for step in 0..total_steps {
+        pace.make_way();
         if let Some(clock) = clock {
             let thrust = clock.thrust(step);
             for act in actuators {

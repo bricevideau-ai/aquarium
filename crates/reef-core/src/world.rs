@@ -415,15 +415,19 @@ impl ReefWorld {
     }
 
     /// Take only the flow from `other`, a later state of the same tank, and what changed with it: the
-    /// animals stay where they are.
-    pub(crate) fn take_flow_of(&mut self, other: Self) {
-        self.baked.patches.bulk_cell_idx = other.baked.patches.bulk_cell_idx;
-        self.flow = other.flow;
-        self.darcy = other.darcy;
-        self.upkeep = other.upkeep;
-        self.thermal = other.thermal;
-        self.bulk_chem = other.bulk_chem;
-        self.sand = other.sand;
+    /// animals stay where they are. `other` gets what was here before.
+    pub(crate) fn take_flow_of(&mut self, other: &mut Self) {
+        use std::mem::swap;
+        swap(
+            &mut self.baked.patches.bulk_cell_idx,
+            &mut other.baked.patches.bulk_cell_idx,
+        );
+        swap(&mut self.flow, &mut other.flow);
+        swap(&mut self.darcy, &mut other.darcy);
+        swap(&mut self.upkeep, &mut other.upkeep);
+        swap(&mut self.thermal, &mut other.thermal);
+        swap(&mut self.bulk_chem, &mut other.bulk_chem);
+        swap(&mut self.sand, &mut other.sand);
     }
 
     /// Add, change or remove the wave box. Only the oscillatory flow statistics (near-wall

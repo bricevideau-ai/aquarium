@@ -3,7 +3,9 @@ extends TankView
 ## The stony corals in the tank.
 
 # Stony corals: per colony a skin and its polyps, finer the nearer they are (m from the camera)
-const POLYP_RANGES: Array = [[0.30, 1.7], [0.13, 0.30], [0.0, 0.13]]
+const POLYP_RANGES: Array = [[0.85, 1.7], [0.28, 0.85], [0.12, 0.28], [0.0, 0.12]]
+# The polyps hide most of the skin, so its mesh may be this much coarser
+const SKIN_BIAS: float = 0.3
 # In the order of reef_core::coral::StonySpecies. `forms`, one for each colony: skin, polyp and
 # tentacle tip in white light, then green and cyan fluorescent protein; `glow`: fluorescence of the
 # skin between the polyps
@@ -158,7 +160,9 @@ func refresh() -> void:
 				var skin := MeshInstance3D.new()
 				skin.mesh = d["mesh"]
 				skin.material_override = mat
+				skin.lod_bias = SKIN_BIAS
 				add_child(skin)
+				shade_coarser(skin)
 				continue
 			for block: Array in d.get("polyps", []):
 				for detail in block.size():

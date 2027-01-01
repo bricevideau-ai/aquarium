@@ -41,6 +41,10 @@ var _frames_until_shot: int = -1
 var _init_fast_forward_days: float = 0.0
 var _sim_accum_s: float = 0.0
 var _sim_since_mesh_refresh_s: float = 0.0
+# The large meshes are out of date; a helper thread works them out or they are being taken over; what else there is to do
+var _redraw_due: bool = false
+var _redrawing: bool = false
+var _chores: Array[Callable] = []
 var _current_light_m: float = 1.0
 # The simulation runs on a background thread (ReefController). These track what was asked of it.
 var _tank_ready: bool = false
@@ -92,6 +96,10 @@ const SPEED_QUANTA: Array[float] = [0.0, 1.0, 5.0, 120.0, 3600.0]
 
 var _reef_shader_mat: ShaderMaterial
 var _pebble_shader_mat: ShaderMaterial
+# A coarser version of the surface, for the shadows
+var _surface_shadow: MeshInstance3D
+# The same pebbles in their coarsest form, for the shadows
+var _pebble_shadows: MultiMeshInstance3D
 var _bed_shader_mat: ShaderMaterial
 var _water_shader_mat: ShaderMaterial
 var _godray_shader_mat: ShaderMaterial
@@ -109,6 +117,8 @@ var _meter: FpsMeter
 # Wave box amplitude at the end walls (mm); 0 = none
 var _wavebox_mm: float = 0.0
 const WAVEBOX_DEFAULT_MM: float = 4.0
+# Level-of-detail bias that always gives the coarsest version of a mesh
+const COARSEST := 0.01
 var _cut: SectionCut
 var _lamps: LampPanel
 # The Sargassum: one mesh, bent on the GPU by the live water
@@ -125,6 +135,13 @@ var _frame: TankFrame
 # The view was given on the command line
 var _view_asked := false
 
+## Meshes may be off by a pixel of a 1080p screen, which is two in 4K.
+func _fit_detail() -> void:
+	var view := get_viewport()
+	view.mesh_lod_threshold = clampf(view.get_visible_rect().size.y / 1080.0, 1.0, 2.0)
+	# The shader shapes the pebbles from the corners of their mesh, so that coarser ones look different
+	sand_pebbles_multimesh.lod_bias = view.mesh_lod_threshold
+
 func _ready() -> void:
 	_frame = TankFrame.new($TankRoot)
 	_stock = TankStock.new(controller)
@@ -137,6 +154,11 @@ func _ready() -> void:
 	_light = ReefLight.new(sun_light, reef_spot_light, $FillLight,
 		led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D, $WorldEnvironment.environment,
 		controller.ready_lamps()[0]["flux"])
+	var hollows := Compositor.new()
+	hollows.compositor_effects = [HollowShade.new()]
+	$WorldEnvironment.compositor = hollows
+	get_viewport().size_changed.connect(_fit_detail)
+	_fit_detail()
 	_fog = ReefLight.make_haze()
 	$TankRoot.add_child(_fog)
 	_setup_materials()
@@ -163,7 +185,7 @@ func _ready() -> void:
 
 ## Whether the tank is there and nothing is being computed that will change its looks.
 func is_settled() -> bool:
-	return _tank_ready and _long_job_label == "" and not controller.is_visual_pending()
+	return _tank_ready and _long_job_label == "" and not controller.is_visual_pending() and not _is_refreshing()
 
 ## Whether building or loading one has failed.
 func has_no_tank() -> bool:
@@ -355,9 +377,15 @@ func _take_flag(arg: String) -> void:
 func _setup_materials() -> void:
 	_reef_shader_mat = Shaders.material("reef_surface")
 	surface_mesh_instance.material_override = _reef_shader_mat
+	_surface_shadow = TankView.shade_coarser(surface_mesh_instance)
 
 	_pebble_shader_mat = Shaders.material("coral_pebble")
 	sand_pebbles_multimesh.material_override = _pebble_shader_mat
+	_pebble_shadows = MultiMeshInstance3D.new()
+	_pebble_shadows.material_override = _pebble_shader_mat
+	_pebble_shadows.lod_bias = COARSEST
+	TankView.shade_with(_pebble_shadows, [sand_pebbles_multimesh])
+	sand_pebbles_multimesh.add_child(_pebble_shadows)
 
 	_bed_shader_mat = Shaders.material("sand_cutaway")
 	bed_hardware_instance.material_override = _bed_shader_mat
@@ -496,8 +524,8 @@ func _setup_ui() -> void:
 		if _tank_ready and _ui.overlay_opt.selected != 0:
 			_refresh_meshes())
 	_ui.particles_toggle.toggled.connect(func(b): particles_multimesh.visible = b and _snow == null)
-	_ui.flow_toggle.toggled.connect(func(b): flow_vectors_instance.visible = b)
-	_ui.streamlines_toggle.toggled.connect(func(b): streamlines_instance.visible = b)
+	_ui.flow_toggle.toggled.connect(func(_b): _refresh_flow_lines())
+	_ui.streamlines_toggle.toggled.connect(func(_b): _refresh_flow_lines())
 
 func _setup_corals() -> void:
 	_coral_page = CoralPage.new(_stock, _ui.mixed_toggle, _ui.leather_row)
@@ -658,14 +686,13 @@ func _on_tank_ready() -> void:
 			orbit_camera.show_tank()
 	_light.expose_for(_lamps.spectrum() if not TankFrame.usual() else _lamps.usual_spectrum())
 	# In a wide tank the camera stands too far off to see the shadows of single grains
-	sand_pebbles_multimesh.cast_shadow = (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not TankFrame.is_wide()
-		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_pebble_shadows.visible = not TankFrame.is_wide()
 	_plant_sway.set_rock(controller.rock_distance_grid())
 	_plant_revision = -1
 	_ui.summary.text = controller.get_summary()
 	_ui.telemetry.text = controller.get_telemetry()
 	controller.forget_loose_sand()
-	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(_ui.bed_opt.selected != 0)
+	_strew(controller.build_sand_pebble_multimesh(_ui.bed_opt.selected != 0))
 	_settings.send_asked()
 	_stock.stock_asked()
 	for view in _views:
@@ -831,19 +858,19 @@ func _poll_sim() -> void:
 				_long_job_label = ""
 				_ui.summary.text = controller.get_summary()
 				_ui.telemetry.text = controller.get_telemetry()
-				_refresh_meshes()
+				_redraw_due = true
 				_start_water_motion()
 			"followed":
 				_ui.summary.text = controller.get_summary()
-				_refresh_meshes()
+				_redraw_due = true
 			"days":
 				_long_job_label = ""
 				_ui.summary.text = controller.get_summary()
 				_ui.telemetry.text = controller.get_telemetry()
-				_refresh_meshes()
+				_redraw_due = true
 			"visual":
 				# Fine eroded rock surface finished meshing on its helper thread
-				_refresh_meshes()
+				_redraw_due = true
 			"saved":
 				_long_job_label = ""
 				_note("Saved to %s" % ProjectSettings.globalize_path(CHECKPOINT_PATH))
@@ -855,8 +882,7 @@ func _poll_sim() -> void:
 				_inflight_sim_s = 0.0
 				# Refresh biology & sand cutaway meshes only when some time has passed in the tank
 				if _sim_since_mesh_refresh_s >= REDRAW_S:
-					_sim_since_mesh_refresh_s = 0.0
-					_refresh_meshes()
+					_redraw_due = true
 
 func _apply_lighting(blend: float) -> void:
 	var target := _target_light_multiplier()
@@ -879,11 +905,49 @@ func _target_light_multiplier() -> float:
 	# Map photoperiod (0.003 night .. 1.0 midday) with gentle moonlight floor so reef stays legible
 	return clampf(controller.get_light_multiplier(), ReefLight.NIGHT, 1.0)
 
+## All that is drawn of the tank as it is now, at once: for a change that somebody has asked for. It holds the picture up.
 func _refresh_meshes() -> void:
+	_redraw_due = false
+	_redrawing = false
+	_chores.clear()
+	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films); the
+	# grains against the glass are left out when the cutaway shows data
+	_strew(controller.build_sand_pebble_multimesh(_ui.bed_opt.selected != 0))
+	_build_surface()
+	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(_ui.bed_opt.selected)
+	for chore in _refresh_chores():
+		chore.call()
+
+## The same a little at a time, as life in the tank goes on: a helper thread works out the large meshes, and every
+## picture does one of the chores or takes over some of the meshes.
+func _go_on_refreshing() -> void:
+	if not _chores.is_empty():
+		_chores.pop_front().call()
+	elif _redrawing:
+		_redrawing = controller.redraw_goes_on()
+	elif _redraw_due and _long_job_label == "":
+		_redraw_due = false
+		_redrawing = true
+		_sim_since_mesh_refresh_s = 0.0
+		controller.redraw_soon(_ui.overlay_opt.selected, _ui.back_glass_toggle.button_pressed, _ui.bed_opt.selected)
+		_chores = _refresh_chores()
+
+func _is_refreshing() -> bool:
+	return _redraw_due or _redrawing or not _chores.is_empty()
+
+## What there is to refresh besides the large meshes, in steps that fit into a picture.
+func _refresh_chores() -> Array[Callable]:
+	var chores: Array[Callable] = [_refresh_shaders, _stock.count_again]
+	for view in _views:
+		chores.append(view.refresh)
+	chores.append_array([_refresh_trails, _refresh_hair, func(): _cut.refresh(_ui.bed_opt.selected), _refresh_plant,
+		_coral_tool.refresh, _refresh_flow_lines, _update_legend])
+	return chores
+
+func _refresh_shaders() -> void:
 	var surf_is_overlay := _ui.overlay_opt.selected != 0
-	var bed_is_overlay := _ui.bed_opt.selected != 0
 	_reef_shader_mat.set_shader_parameter("overlay_mode", surf_is_overlay)
-	_bed_shader_mat.set_shader_parameter("overlay_mode", bed_is_overlay)
+	_bed_shader_mat.set_shader_parameter("overlay_mode", _ui.bed_opt.selected != 0)
 	var fine: bool = controller.get_tank_settings()["fine_sand"]
 	_reef_shader_mat.set_shader_parameter("fine_sand", fine)
 	_bed_shader_mat.set_shader_parameter("fine_sand", fine)
@@ -893,33 +957,30 @@ func _refresh_meshes() -> void:
 	for mat: ShaderMaterial in [_reef_shader_mat, _pebble_shader_mat]:
 		mat.set_shader_parameter("caustic_speed", CAUSTICS_CALM + agit * CAUSTICS_ROUGH)
 	_apply_lighting(1.0)
-
 	sand_pebbles_multimesh.visible = not surf_is_overlay and not (_rock_tool.drawn() and _rock_tool.from_empty)
-	# Re-seat the pebbles on the live sand surface (same pebbles, new heights and films); the
-	# grains against the glass are left out when the cutaway shows data
-	sand_pebbles_multimesh.multimesh = controller.build_sand_pebble_multimesh(bed_is_overlay)
-	_stock.count_again()
-	for view in _views:
-		view.refresh()
+	particles_multimesh.visible = _ui.particles_toggle.button_pressed and _snow == null
+
+func _refresh_trails() -> void:
 	var trail: Image = controller.grazing_trail_image()
 	_reef_shader_mat.set_shader_parameter(
 		"grazed_glass", ImageTexture.create_from_image(trail) if trail != null else null)
 
-	_build_surface()
-	bed_hardware_instance.mesh = controller.build_tank_hardware_and_bed_mesh(_ui.bed_opt.selected)
-	_cut.refresh(_ui.bed_opt.selected)
-	_refresh_plant()
-	_coral_tool.refresh()
-	flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(ARROW_STRIDE)
+## Arrows and lines along the currents, while they are shown.
+func _refresh_flow_lines() -> void:
 	flow_vectors_instance.visible = _ui.flow_toggle.button_pressed
-	streamlines_instance.mesh = controller.build_streamlines_mesh()
+	if flow_vectors_instance.visible:
+		flow_vectors_instance.mesh = controller.build_flow_vectors_mesh(ARROW_STRIDE)
 	streamlines_instance.visible = _ui.streamlines_toggle.button_pressed
-	particles_multimesh.visible = _ui.particles_toggle.button_pressed and _snow == null
-	_update_legend()
+	if streamlines_instance.visible:
+		streamlines_instance.mesh = controller.build_streamlines_mesh()
 
 func _build_surface() -> void:
 	surface_mesh_instance.mesh = controller.build_surface_mesh(
 		_ui.overlay_opt.selected, _ui.back_glass_toggle.button_pressed, _ui.bed_opt.selected != 0)
+	_surface_shadow.mesh = surface_mesh_instance.mesh
+	_refresh_hair()
+
+func _refresh_hair() -> void:
 	_hair.visible = _ui.overlay_opt.selected == 0 and not _rock_tool.drawn()
 	var glass: bool = _ui.back_glass_toggle.button_pressed
 	var rev := controller.hair_algae_revision() * 2 + int(glass)
@@ -951,6 +1012,7 @@ func _process(delta: float) -> void:
 	_show_status()
 	if not _tank_ready:
 		return
+	_go_on_refreshing()
 	if _ui.tab == "Landscape":
 		if _dragged_to != Vector2.INF:
 			var to := _ray(_dragged_to)
@@ -967,6 +1029,7 @@ func _process(delta: float) -> void:
 	var runs := _running_time and _ui.speed_opt.selected != 0
 	for view in _views:
 		view.move(delta, runs)
+	_light.follow(get_viewport().get_camera_3d().global_position)
 	_move_loose_sand()
 	if _water != null and _water.is_ready:
 		_water.follow(controller.poll_live_shape(_water.refine))
@@ -975,7 +1038,7 @@ func _process(delta: float) -> void:
 	_update_particles(delta)
 	if _frames_until_shot > 0:
 		# Wait for queued fast-forwarding and the fine rock mesh before counting down
-		if controller.is_busy() or controller.is_visual_pending():
+		if controller.is_busy() or controller.is_visual_pending() or _is_refreshing():
 			return
 		_frames_until_shot -= 1
 		if _frames_until_shot == 0 and _screenshot_path != "":
@@ -1000,6 +1063,10 @@ func _process(delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	controller.push_loose_sand(delta)
+
+func _strew(pebbles: MultiMesh) -> void:
+	sand_pebbles_multimesh.multimesh = pebbles
+	_pebble_shadows.multimesh = pebbles
 
 ## Grains make way for animals that dig, and the even ground of the sand for the grains.
 func _move_loose_sand() -> void:

@@ -1,6 +1,5 @@
 //! Bridge for the sand bed and hardware behind the glass, and for the cut through the reef.
 
-use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::ArrayMesh;
 use godot::prelude::*;
 
@@ -9,6 +8,7 @@ use reef_kernels::chem::{SP_H2S, SP_NO3, SP_O2};
 use reef_kernels::units::molar_mass;
 use reef_kernels::{cell_2d, idx_sand};
 
+use crate::faces::Faces;
 use crate::paint::{beside, colormap_viridis, cross3, normalize3};
 use crate::{sandvis, section, ReefController};
 
@@ -20,294 +20,13 @@ impl ReefController {
     /// Build the cutaway Jaubert sand bed + plenum skirt with smooth vertical interpolation
     /// and UV `(is_plenum_or_hardware, depth_frac)` for coarse granular aragonite PBR shading.
     #[func]
-    fn build_tank_hardware_and_bed_mesh(&self, bed_mode: i32) -> Gd<ArrayMesh> {
+    fn build_tank_hardware_and_bed_mesh(&mut self, bed_mode: i32) -> Gd<ArrayMesh> {
         let mut mesh = ArrayMesh::new_gd();
-        let Some(world) = self.sim.view.as_ref() else {
-            return mesh;
-        };
-
-        let tank = world.config.dimensions;
-        let sd = world.sand_chem.dims;
-        let nx = sd.nx as usize;
-        let nz = sd.nz as usize;
-        let n_layers = sd.total_layers();
-        let dx = sd.dx_horiz;
-        let plenum_y = sd.plenum_height;
-        let field = &world.baked.field;
-
-        let mut verts = PackedVector3Array::new();
-        let mut norms = PackedVector3Array::new();
-        let mut colors = PackedColorArray::new();
-        let mut uvs = PackedVector2Array::new();
-        let mut uv2s = PackedVector2Array::new();
-
-        let cell_color = |ix: usize, k: usize, iz: usize| -> Color {
-            let v = sand_view_value(world, bed_mode, idx_sand(ix, k, iz, nx, nz));
-            sand_view_color(v, bed_mode, k, n_layers)
-        };
-
-        let layer_y = |x: f32, z: f32, k: usize| -> (f32, f32) {
-            let ys = field.sand_height(x, z);
-            if k == 0 {
-                (0.0, plenum_y)
-            } else {
-                let f0 = (k - 1) as f32 / sd.n_sand_layers as f32;
-                let f1 = k as f32 / sd.n_sand_layers as f32;
-                (
-                    plenum_y + f0 * (ys - plenum_y),
-                    plenum_y + f1 * (ys - plenum_y),
-                )
-            }
-        };
-
-        let push_quad = |verts: &mut PackedVector3Array,
-                         norms: &mut PackedVector3Array,
-                         colors: &mut PackedColorArray,
-                         uvs: &mut PackedVector2Array,
-                         p0: [f32; 3],
-                         p1: [f32; 3],
-                         p2: [f32; 3],
-                         p3: [f32; 3],
-                         n: [f32; 3],
-                         c: Color,
-                         uv_tag: Vector2| {
-            for p in [p0, p1, p2, p0, p2, p3] {
-                verts.push(Vector3::new(p[0], p[1], p[2]));
-                norms.push(Vector3::new(n[0], n[1], n[2]));
-                colors.push(c);
-                uvs.push(uv_tag);
-            }
-        };
-
-        // The sand behind the glass, slice by slice from the live wall record (drawn first so
-        // `UV2` lines up with its vertices; everything after gets zeros)
-        let chem_at = |x: f32, y: f32, z: f32| -> Color {
-            let (ix, iz) = cell_2d(x, z, dx, nx, nz);
-            let ys = field.sand_height(x, z);
-            let frac = ((y - plenum_y) / (ys - plenum_y).max(1e-3)).clamp(0.0, 0.999);
-            let k = 1 + (frac * sd.n_sand_layers as f32) as usize;
-            cell_color(ix, k.min(n_layers - 1), iz)
-        };
-        sandvis::push_wall_strata(
-            world,
-            bed_mode,
-            &mut verts,
-            &mut norms,
-            &mut colors,
-            &mut uvs,
-            &mut uv2s,
-            &chem_at,
-        );
-
-        // uv.x tag: 0.0 = coarse aragonite sand, 0.5 = plenum water void, 1.0 = hardware/screen
-        for &(iz, z, nz_dir) in &[
-            (nz - 1, tank.depth_z - INSET_M, 1.0_f32),
-            (0, INSET_M, -1.0_f32),
-        ] {
-            for k in 0..1 {
-                let uv_tag =
-                    Vector2::new(if k == 0 { 0.5 } else { 0.0 }, k as f32 / n_layers as f32);
-                for ix in 0..nx {
-                    let x0 = ix as f32 * dx;
-                    let x1 = ((ix + 1) as f32 * dx).min(tank.length_x);
-                    let (y0a, y0b) = layer_y(x0, z, k);
-                    let (y1a, y1b) = layer_y(x1, z, k);
-                    let c = cell_color(ix, k, iz);
-                    push_quad(
-                        &mut verts,
-                        &mut norms,
-                        &mut colors,
-                        &mut uvs,
-                        [x0, y0a, z],
-                        [x1, y1a, z],
-                        [x1, y1b, z],
-                        [x0, y0b, z],
-                        [0.0, 0.0, nz_dir],
-                        c,
-                        uv_tag,
-                    );
-                }
-            }
+        if let Some(world) = self.sim.view.as_ref() {
+            let faces = bed_faces(world, bed_mode, 0);
+            faces.add_to(&mut mesh);
+            self.redraw.bed_is(&mesh, faces);
         }
-
-        for &(ix, x, nx_dir) in &[
-            (0, INSET_M, -1.0_f32),
-            (nx - 1, tank.length_x - INSET_M, 1.0_f32),
-        ] {
-            for k in 0..1 {
-                let uv_tag =
-                    Vector2::new(if k == 0 { 0.5 } else { 0.0 }, k as f32 / n_layers as f32);
-                for iz in 0..nz {
-                    let z0 = iz as f32 * dx;
-                    let z1 = ((iz + 1) as f32 * dx).min(tank.depth_z);
-                    let (y0a, y0b) = layer_y(x, z0, k);
-                    let (y1a, y1b) = layer_y(x, z1, k);
-                    let c = cell_color(ix, k, iz);
-                    push_quad(
-                        &mut verts,
-                        &mut norms,
-                        &mut colors,
-                        &mut uvs,
-                        [x, y0a, z0],
-                        [x, y1a, z1],
-                        [x, y1b, z1],
-                        [x, y0b, z0],
-                        [nx_dir, 0.0, 0.0],
-                        c,
-                        uv_tag,
-                    );
-                }
-            }
-        }
-
-        // The screens in the bed, seen edge on along all four panes: the one that carries the sand, and the one halfway
-        // down that stops digging fishes
-        let screen_col = SCREEN_COLOR;
-        let hw_uv = Vector2::new(1.0, 0.5);
-        let halfway = world.config.bed.screen_y();
-        let screens = [
-            Some((plenum_y, SCREEN_HALF_M)),
-            halfway.map(|y| (y, WINDOW_HALF_M)),
-        ];
-        for (y, half) in screens.into_iter().flatten() {
-            let (py0, py1) = (y - half, y + half);
-            push_quad(
-                &mut verts,
-                &mut norms,
-                &mut colors,
-                &mut uvs,
-                [0.0, py0, tank.depth_z - SCREEN_INSET_M],
-                [tank.length_x, py0, tank.depth_z - SCREEN_INSET_M],
-                [tank.length_x, py1, tank.depth_z - SCREEN_INSET_M],
-                [0.0, py1, tank.depth_z - SCREEN_INSET_M],
-                [0.0, 0.0, 1.0],
-                screen_col,
-                hw_uv,
-            );
-            push_quad(
-                &mut verts,
-                &mut norms,
-                &mut colors,
-                &mut uvs,
-                [tank.length_x - SCREEN_INSET_M, py0, 0.0],
-                [tank.length_x - SCREEN_INSET_M, py0, tank.depth_z],
-                [tank.length_x - SCREEN_INSET_M, py1, tank.depth_z],
-                [tank.length_x - SCREEN_INSET_M, py1, 0.0],
-                [1.0, 0.0, 0.0],
-                screen_col,
-                hw_uv,
-            );
-        }
-
-        // Submersible pump housing + directional nozzle + mounting bracket
-        for pump in &world.config.pumps {
-            let p = pump.position;
-            let d = pump.normalized_dir();
-            let along = |m: f32| [p[0] + d[0] * m, p[1] + d[1] * m, p[2] + d[2] * m];
-            push_cylinder_uv(
-                &mut verts,
-                &mut norms,
-                &mut colors,
-                &mut uvs,
-                along(-pump_body::BACK_M),
-                along(pump_body::FRONT_M),
-                pump.nozzle_radius_m.max(pump_body::RADIUS_M),
-                pump_body::COLOR,
-                hw_uv,
-            );
-            push_cylinder_uv(
-                &mut verts,
-                &mut norms,
-                &mut colors,
-                &mut uvs,
-                along(pump_body::FRONT_M),
-                along(pump_body::NOZZLE_M),
-                pump.nozzle_radius_m.max(pump_body::NOZZLE_RADIUS_M) * pump_body::OPENING,
-                pump_body::NOZZLE_COLOR,
-                hw_uv,
-            );
-            // Magnetic mount stem to the nearest pane
-            let far = [tank.length_x, 0.0, tank.depth_z];
-            let gap = |k: usize| p[k].min(far[k] - p[k]);
-            let k = if gap(0) <= gap(2) { 0 } else { 2 };
-            let mut body = p;
-            body[k] -= d[k] * pump_body::STEM_AT_M;
-            let mut wall = p;
-            wall[k] = if p[k] < 0.5 * far[k] {
-                pump_body::OFF_PANE_M
-            } else {
-                far[k] - pump_body::OFF_PANE_M
-            };
-            push_cylinder_uv(
-                &mut verts,
-                &mut norms,
-                &mut colors,
-                &mut uvs,
-                wall,
-                body,
-                pump_body::STEM_RADIUS_M,
-                pump_body::STEM_COLOR,
-                hw_uv,
-            );
-        }
-
-        // Submersible glass heater rod with warm amber coil glow tip when heating
-        let hp = world.config.thermal.heater_pos;
-        let heater_col = if world.thermal.heater_on {
-            heater::ON_COLOR
-        } else {
-            heater::OFF_COLOR
-        };
-        push_cylinder_uv(
-            &mut verts,
-            &mut norms,
-            &mut colors,
-            &mut uvs,
-            [
-                hp[0],
-                (hp[1] - heater::HALF_M).max(plenum_y + heater::OVER_PLENUM_M[0]),
-                hp[2],
-            ],
-            [
-                hp[0],
-                (hp[1] + heater::HALF_M).min(tank.water_surface_y - heater::UNDER_WATER_M),
-                hp[2],
-            ],
-            heater::RADIUS_M,
-            heater::ROD_COLOR,
-            hw_uv,
-        );
-        push_cylinder_uv(
-            &mut verts,
-            &mut norms,
-            &mut colors,
-            &mut uvs,
-            [
-                hp[0],
-                (hp[1] - heater::COIL_M[0]).max(plenum_y + heater::OVER_PLENUM_M[1]),
-                hp[2],
-            ],
-            [
-                hp[0],
-                (hp[1] - heater::COIL_M[1]).max(plenum_y + heater::OVER_PLENUM_M[2]),
-                hp[2],
-            ],
-            heater::COIL_RADIUS_M,
-            heater_col,
-            hw_uv,
-        );
-
-        let mut arrays = VarArray::new();
-        arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
-        arrays.set(ArrayType::VERTEX.ord() as usize, &verts.to_variant());
-        arrays.set(ArrayType::NORMAL.ord() as usize, &norms.to_variant());
-        arrays.set(ArrayType::COLOR.ord() as usize, &colors.to_variant());
-        arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
-        while uv2s.len() < verts.len() {
-            uv2s.push(Vector2::ZERO);
-        }
-        arrays.set(ArrayType::TEX_UV2.ord() as usize, &uv2s.to_variant());
-        mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
         mesh
     }
 
@@ -503,12 +222,253 @@ fn sand_view_color(v: [f32; 2], bed_mode: i32, k: usize, n_layers: usize) -> Col
     }
 }
 
+/// Faces of the sand behind the glass, the room under it and the equipment. With empty faces after them they have `room`
+/// corners, if that is enough.
+pub(crate) fn bed_faces(world: &ReefWorld, bed_mode: i32, room: usize) -> Faces {
+    let tank = world.config.dimensions;
+    let sd = world.sand_chem.dims;
+    let nx = sd.nx as usize;
+    let nz = sd.nz as usize;
+    let n_layers = sd.total_layers();
+    let dx = sd.dx_horiz;
+    let plenum_y = sd.plenum_height;
+    let field = &world.baked.field;
+
+    let mut faces = Faces::default();
+
+    let cell_color = |ix: usize, k: usize, iz: usize| -> Color {
+        let v = sand_view_value(world, bed_mode, idx_sand(ix, k, iz, nx, nz));
+        sand_view_color(v, bed_mode, k, n_layers)
+    };
+
+    let layer_y = |x: f32, z: f32, k: usize| -> (f32, f32) {
+        let ys = field.sand_height(x, z);
+        if k == 0 {
+            (0.0, plenum_y)
+        } else {
+            let f0 = (k - 1) as f32 / sd.n_sand_layers as f32;
+            let f1 = k as f32 / sd.n_sand_layers as f32;
+            (
+                plenum_y + f0 * (ys - plenum_y),
+                plenum_y + f1 * (ys - plenum_y),
+            )
+        }
+    };
+
+    let push_quad = |faces: &mut Faces,
+                     p0: [f32; 3],
+                     p1: [f32; 3],
+                     p2: [f32; 3],
+                     p3: [f32; 3],
+                     n: [f32; 3],
+                     c: Color,
+                     uv_tag: Vector2| {
+        for p in [p0, p1, p2, p0, p2, p3] {
+            faces.verts.push(Vector3::new(p[0], p[1], p[2]));
+            faces.norms.push(Vector3::new(n[0], n[1], n[2]));
+            faces.colors.push(c);
+            faces.uvs.push(uv_tag);
+        }
+    };
+
+    // The sand behind the glass, slice by slice from the live wall record (drawn first so
+    // `UV2` lines up with its vertices; everything after gets zeros)
+    let chem_at = |x: f32, y: f32, z: f32| -> Color {
+        let (ix, iz) = cell_2d(x, z, dx, nx, nz);
+        let ys = field.sand_height(x, z);
+        let frac = ((y - plenum_y) / (ys - plenum_y).max(1e-3)).clamp(0.0, 0.999);
+        let k = 1 + (frac * sd.n_sand_layers as f32) as usize;
+        cell_color(ix, k.min(n_layers - 1), iz)
+    };
+    sandvis::push_wall_strata(world, bed_mode, &mut faces, &chem_at);
+
+    // uv.x tag: 0.0 = coarse aragonite sand, 0.5 = plenum water void, 1.0 = hardware/screen
+    for &(iz, z, nz_dir) in &[
+        (nz - 1, tank.depth_z - INSET_M, 1.0_f32),
+        (0, INSET_M, -1.0_f32),
+    ] {
+        for k in 0..1 {
+            let uv_tag = Vector2::new(if k == 0 { 0.5 } else { 0.0 }, k as f32 / n_layers as f32);
+            for ix in 0..nx {
+                let x0 = ix as f32 * dx;
+                let x1 = ((ix + 1) as f32 * dx).min(tank.length_x);
+                let (y0a, y0b) = layer_y(x0, z, k);
+                let (y1a, y1b) = layer_y(x1, z, k);
+                let c = cell_color(ix, k, iz);
+                push_quad(
+                    &mut faces,
+                    [x0, y0a, z],
+                    [x1, y1a, z],
+                    [x1, y1b, z],
+                    [x0, y0b, z],
+                    [0.0, 0.0, nz_dir],
+                    c,
+                    uv_tag,
+                );
+            }
+        }
+    }
+
+    for &(ix, x, nx_dir) in &[
+        (0, INSET_M, -1.0_f32),
+        (nx - 1, tank.length_x - INSET_M, 1.0_f32),
+    ] {
+        for k in 0..1 {
+            let uv_tag = Vector2::new(if k == 0 { 0.5 } else { 0.0 }, k as f32 / n_layers as f32);
+            for iz in 0..nz {
+                let z0 = iz as f32 * dx;
+                let z1 = ((iz + 1) as f32 * dx).min(tank.depth_z);
+                let (y0a, y0b) = layer_y(x, z0, k);
+                let (y1a, y1b) = layer_y(x, z1, k);
+                let c = cell_color(ix, k, iz);
+                push_quad(
+                    &mut faces,
+                    [x, y0a, z0],
+                    [x, y1a, z1],
+                    [x, y1b, z1],
+                    [x, y0b, z0],
+                    [nx_dir, 0.0, 0.0],
+                    c,
+                    uv_tag,
+                );
+            }
+        }
+    }
+
+    // The screens in the bed, seen edge on along all four panes: the one that carries the sand, and the one halfway
+    // down that stops digging fishes
+    let screen_col = SCREEN_COLOR;
+    let hw_uv = Vector2::new(1.0, 0.5);
+    let halfway = world.config.bed.screen_y();
+    let screens = [
+        Some((plenum_y, SCREEN_HALF_M)),
+        halfway.map(|y| (y, WINDOW_HALF_M)),
+    ];
+    for (y, half) in screens.into_iter().flatten() {
+        let (py0, py1) = (y - half, y + half);
+        push_quad(
+            &mut faces,
+            [0.0, py0, tank.depth_z - SCREEN_INSET_M],
+            [tank.length_x, py0, tank.depth_z - SCREEN_INSET_M],
+            [tank.length_x, py1, tank.depth_z - SCREEN_INSET_M],
+            [0.0, py1, tank.depth_z - SCREEN_INSET_M],
+            [0.0, 0.0, 1.0],
+            screen_col,
+            hw_uv,
+        );
+        push_quad(
+            &mut faces,
+            [tank.length_x - SCREEN_INSET_M, py0, 0.0],
+            [tank.length_x - SCREEN_INSET_M, py0, tank.depth_z],
+            [tank.length_x - SCREEN_INSET_M, py1, tank.depth_z],
+            [tank.length_x - SCREEN_INSET_M, py1, 0.0],
+            [1.0, 0.0, 0.0],
+            screen_col,
+            hw_uv,
+        );
+    }
+
+    // Submersible pump housing + directional nozzle + mounting bracket
+    for pump in &world.config.pumps {
+        let p = pump.position;
+        let d = pump.normalized_dir();
+        let along = |m: f32| [p[0] + d[0] * m, p[1] + d[1] * m, p[2] + d[2] * m];
+        push_cylinder_uv(
+            &mut faces,
+            along(-pump_body::BACK_M),
+            along(pump_body::FRONT_M),
+            pump.nozzle_radius_m.max(pump_body::RADIUS_M),
+            pump_body::COLOR,
+            hw_uv,
+        );
+        push_cylinder_uv(
+            &mut faces,
+            along(pump_body::FRONT_M),
+            along(pump_body::NOZZLE_M),
+            pump.nozzle_radius_m.max(pump_body::NOZZLE_RADIUS_M) * pump_body::OPENING,
+            pump_body::NOZZLE_COLOR,
+            hw_uv,
+        );
+        // Magnetic mount stem to the nearest pane
+        let far = [tank.length_x, 0.0, tank.depth_z];
+        let gap = |k: usize| p[k].min(far[k] - p[k]);
+        let k = if gap(0) <= gap(2) { 0 } else { 2 };
+        let mut body = p;
+        body[k] -= d[k] * pump_body::STEM_AT_M;
+        let mut wall = p;
+        wall[k] = if p[k] < 0.5 * far[k] {
+            pump_body::OFF_PANE_M
+        } else {
+            far[k] - pump_body::OFF_PANE_M
+        };
+        push_cylinder_uv(
+            &mut faces,
+            wall,
+            body,
+            pump_body::STEM_RADIUS_M,
+            pump_body::STEM_COLOR,
+            hw_uv,
+        );
+    }
+
+    // Submersible glass heater rod with warm amber coil glow tip when heating
+    let hp = world.config.thermal.heater_pos;
+    let heater_col = if world.thermal.heater_on {
+        heater::ON_COLOR
+    } else {
+        heater::OFF_COLOR
+    };
+    push_cylinder_uv(
+        &mut faces,
+        [
+            hp[0],
+            (hp[1] - heater::HALF_M).max(plenum_y + heater::OVER_PLENUM_M[0]),
+            hp[2],
+        ],
+        [
+            hp[0],
+            (hp[1] + heater::HALF_M).min(tank.water_surface_y - heater::UNDER_WATER_M),
+            hp[2],
+        ],
+        heater::RADIUS_M,
+        heater::ROD_COLOR,
+        hw_uv,
+    );
+    push_cylinder_uv(
+        &mut faces,
+        [
+            hp[0],
+            (hp[1] - heater::COIL_M[0]).max(plenum_y + heater::OVER_PLENUM_M[1]),
+            hp[2],
+        ],
+        [
+            hp[0],
+            (hp[1] - heater::COIL_M[1]).max(plenum_y + heater::OVER_PLENUM_M[2]),
+            hp[2],
+        ],
+        heater::COIL_RADIUS_M,
+        heater_col,
+        hw_uv,
+    );
+
+    // The sand takes more or fewer faces as it moves. With empty ones after it the mesh keeps its size, and new
+    // places can be written over the old
+    const EMPTY: usize = 3 * 2048;
+    let mut n = room;
+    if faces.verts.len() > room {
+        n = (faces.verts.len() / EMPTY + 2) * EMPTY;
+    }
+    faces.verts.resize(n, Vector3::ZERO);
+    faces.norms.resize(n, Vector3::UP);
+    faces.colors.resize(n, Color::BLACK);
+    faces.uvs.resize(n, Vector2::ZERO);
+    faces.uv2s.resize(n, Vector2::ZERO);
+    faces
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_cylinder_uv(
-    verts: &mut PackedVector3Array,
-    norms: &mut PackedVector3Array,
-    colors: &mut PackedColorArray,
-    uvs: &mut PackedVector2Array,
+    faces: &mut Faces,
     a: [f32; 3],
     b: [f32; 3],
     radius: f32,
@@ -560,10 +520,10 @@ fn push_cylinder_uv(
             (p11, n1),
             (p01, n0),
         ] {
-            verts.push(Vector3::new(p[0], p[1], p[2]));
-            norms.push(Vector3::new(n[0], n[1], n[2]));
-            colors.push(col);
-            uvs.push(uv_tag);
+            faces.verts.push(Vector3::new(p[0], p[1], p[2]));
+            faces.norms.push(Vector3::new(n[0], n[1], n[2]));
+            faces.colors.push(col);
+            faces.uvs.push(uv_tag);
         }
     }
 }

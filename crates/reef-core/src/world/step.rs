@@ -1,6 +1,7 @@
 //! One step of the world: who does what, in which order.
 
 use super::*;
+use crate::threads::Heavy;
 
 impl ReefWorld {
     /// Advance decoupled slow simulation (thermal, Jaubert percolation/chemistry, CCA, and Phase 3 ecology).
@@ -90,6 +91,7 @@ impl ReefWorld {
         // 2d. Coupled water-column + sand-bed transport of all 11 species, live-rock 1D pore
         //     shells, and air-water gas exchange
         self.slow_air();
+        let heavy = Heavy::begin();
         self.bulk_chem.step(
             &self.flow,
             &self.darcy,
@@ -102,6 +104,7 @@ impl ReefWorld {
             &bulk_flux_mol,
             dt_s,
         );
+        drop(heavy);
         self.share_shortfall(dt_s);
 
         // 2e. Filters and care

@@ -39,11 +39,37 @@ struct ShapeBytes {
     canopy: Vec<u8>,
 }
 
+/// Flags of a cell for `lbm_step.glsl`, which then has less to look up: nothing solid around it, and corals in it.
+const OPEN: u32 = 1 << 24;
+const THICKET: u32 = 1 << 25;
+
+/// Whether the cell and all those around it are water or sand, none of them outside the lattice.
+fn is_open(s: &LiveFlowSetup, i: usize) -> bool {
+    const SOLID: u8 = CellKind::SolidRockOrGlass as u8;
+    let (nx, ny) = (s.dims.nx as usize, s.dims.ny as usize);
+    let c = [i % nx, i / nx % ny, i / (nx * ny)];
+    let n = [nx, ny, s.dims.nz as usize];
+    let inside = (0..3).all(|a| c[a] > 0 && c[a] + 1 < n[a]);
+    inside
+        && (c[2] - 1..c[2] + 2).all(|z| {
+            (c[1] - 1..c[1] + 2).all(|y| {
+                let from = nx * (y + ny * z) + c[0] - 1;
+                s.cell_kind[from..from + 3].iter().all(|k| *k != SOLID)
+            })
+        })
+}
+
 impl ShapeBytes {
     fn of(s: &LiveFlowSetup) -> Self {
         let cell = |i: usize| {
             let drag = to_byte(s.brinkman_drag[i]) as u32;
-            let word = s.cell_kind[i] as u32 | (s.actuator_pump[i] as u32) << 8 | drag << 16;
+            let mut word = s.cell_kind[i] as u32 | (s.actuator_pump[i] as u32) << 8 | drag << 16;
+            if is_open(s, i) {
+                word |= OPEN;
+            }
+            if s.canopy[i][..3].iter().any(|d| *d > 0.0) {
+                word |= THICKET;
+            }
             word.to_le_bytes()
         };
         let vec4 = |v: &[[f32; 4]]| v.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
@@ -71,7 +97,7 @@ impl ReefController {
     /// Inputs for the viewer's live (time-resolved) GPU LBM: the same lattice and pump forcing as
     /// the simulation, `refine` times finer. Empty when no tank is loaded. Keys: `nx ny nz dx`
     /// `origin` (Vector3), `dt`, `u_scale`, `tau0`, `cs`, `canopy` (vec4 f32 per cell, drag of the corals), `cells` (u32 per cell: kind | pump << 8 |
-    /// drag * 255 << 16), `actuators` (vec4 f32 per cell), `init_velocity` (vec4 f32 per cell,
+    /// drag * 255 << 16 | `OPEN` | `THICKET`), `actuators` (vec4 f32 per cell), `init_velocity` (vec4 f32 per cell,
     /// lattice units), `water_surface_y`, `pumps` (as in `get_pumps`).
     #[func]
     fn live_flow_setup(&mut self, refine: i32) -> VarDictionary {
@@ -148,9 +174,12 @@ impl ReefController {
         } else if self.live_shape.revision != world.upkeep.revision {
             self.live_shape.revision = world.upkeep.revision;
             let (tx, rx) = channel();
-            let world = world.clone();
+            let world = self.sim.copy();
             std::thread::spawn(move || {
-                let _ = tx.send(ShapeBytes::of(&live_setup(&world, refine)));
+                reef_core::threads::step_back();
+                if let Ok(world) = world.recv() {
+                    let _ = tx.send(ShapeBytes::of(&live_setup(&world, refine)));
+                }
             });
             self.live_shape.coming = Some(rx);
         }

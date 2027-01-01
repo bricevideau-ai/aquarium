@@ -294,9 +294,10 @@ void vertex() {
 		float along = v * len;
 		vec3 p = foot;
 		vec3 way = axis;
-		const int STEPS = 8;
-		for (int i = 0; i <= STEPS; i++) {
-			float x = i < STEPS ? along * (float(i) + 0.5) / float(STEPS) : along;
+		// Fewer from afar (MOST_STEPS in large_polyp.rs)
+		int steps = int(COLOR.r * 8.0 + 0.5);
+		for (int i = 0; i <= steps; i++) {
+			float x = i < steps ? along * (float(i) + 0.5) / float(steps) : along;
 			float s = x / max(len, 1e-3);
 			float t = rest.x + rest.y * s + 0.25 * sin(4.0 * s + TAU * own) * s;
 			vec3 l = way_out * sin(t) + axis * cos(t);
@@ -305,8 +306,8 @@ void vertex() {
 			vec3 with_it = normalize(mix(u0, u1, s) + 1e-6 * axis);
 			way = normalize(mix(l, with_it, swept) + side_way * 0.30 * sin(3.0 * s + 40.0 * own) * s);
 			way = along_glass(p, way, off_glass);
-			if (i < STEPS) {
-				p += way * along * mm / float(STEPS);
+			if (i < steps) {
+				p += way * along * mm / float(steps);
 			}
 		}
 		if (kind != 1) {

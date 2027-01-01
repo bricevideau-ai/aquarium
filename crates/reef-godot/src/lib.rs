@@ -16,6 +16,7 @@ mod bedvis;
 mod coralvis;
 mod crabvis;
 mod cucumbervis;
+mod faces;
 mod fishvis;
 mod flowvis;
 mod hairvis;
@@ -28,6 +29,7 @@ mod pebbles;
 mod plantvis;
 mod procvis;
 mod pumps;
+mod redraw;
 mod rockdraft;
 mod sandvis;
 mod seaweedvis;
@@ -76,6 +78,7 @@ pub struct ReefController {
     visual_rock_rx: Option<std::sync::mpsc::Receiver<procvis::VisualRock>>,
     /// The pit that the drawn rock was meshed for.
     rock_bared: Vec<reef_procgen::visual_rock::Bared>,
+    redraw: redraw::Redraw,
     draft: rockdraft::Draft,
     live_shape: flowvis::LiveShape,
     /// Whether the next tank starts with dry sand and fresh live rock.
@@ -101,6 +104,7 @@ impl INode for ReefController {
             school: fishvis::School::default(),
             visual_rock_rx: None,
             rock_bared: Vec::new(),
+            redraw: redraw::Redraw::default(),
             draft: rockdraft::Draft::default(),
             live_shape: flowvis::LiveShape::default(),
             fresh: false,

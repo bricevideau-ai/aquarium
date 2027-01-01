@@ -57,10 +57,12 @@ float fbm2(vec2 p) {
 
 // Evaluate ONE layer of randomly rotated, water-worn oblong 3D coral pebbles (NO Voronoi polygons!)
 // Returns vec4(height 0..1, local_nx, local_ny, pebble_id)
-vec4 pebble_layer(vec2 uv, float seed_off, float base_z, float z_scale) {
+// Only what stands higher than `floor_h` counts: most pebbles are ruled out before the costly part
+// With `any`, the first pebble found will do
+vec4 pebble_layer(vec2 uv, float seed_off, float base_z, float z_scale, float floor_h, bool any) {
 	vec2 i = floor(uv);
 	vec2 f = fract(uv);
-	float best_h = 0.0;
+	float best_h = floor_h;
 	vec2 best_grad = vec2(0.0);
 	float best_id = 0.0;
 
@@ -82,19 +84,31 @@ vec4 pebble_layer(vec2 uv, float seed_off, float base_z, float z_scale) {
 			float rx = mix(0.46, 0.72, h.w);
 			float ry = mix(0.28, 0.46, fract(h.z * 7.3));
 			vec2 s = q / vec2(rx, ry);
+			// The uneven outline below takes off 14 % at most, and the pits add 3 %
+			float least_r2 = dot(s, s) * 0.86;
+			if (least_r2 >= 1.0) {
+				continue;
+			}
+			float z_off = base_z + fract(h.x * 13.7) * 0.18;
+			if (z_off + (sqrt(1.0 - least_r2) * 0.85 + 0.03) * z_scale <= best_h) {
+				continue;
+			}
 
 			// Subtle organic pebble asymmetry so no two pebbles are perfect mathematical ellipses
-			float asym = 0.09 * sin(atan(s.y, s.x) * 3.0 + h.x * 19.0) + 0.05 * cos(atan(s.y, s.x) * 2.0 - h.y * 13.0);
+			float turn = atan(s.y, s.x);
+			float asym = 0.09 * sin(turn * 3.0 + h.x * 19.0) + 0.05 * cos(turn * 2.0 - h.y * 13.0);
 			float r2 = dot(s, s) * (1.0 + asym);
 
 			if (r2 < 1.0) {
 				// Smooth rounded dome (ellipsoidal 3D profile) + subtle surface porosity pits
 				float dome = sqrt(max(1.0 - r2, 0.0));
 				float pits = (noise2((uv + h.xy * 10.0) * 6.5) - 0.5) * 0.06;
-				float z_off = base_z + fract(h.x * 13.7) * 0.18;
 				float h_val = clamp(z_off + (dome * 0.85 + pits) * z_scale, 0.0, 1.0);
 				if (h_val > best_h) {
 					best_h = h_val;
+					if (any) {
+						return vec4(best_h, 0.0, 0.0, 0.0);
+					}
 					// Analytical 3D normal slope in UV space (rotated back from pebble local frame)
 					vec2 g_loc = -s / (vec2(rx, ry) * max(dome, 0.18));
 					best_grad = vec2(ca * g_loc.x - sa * g_loc.y, sa * g_loc.x + ca * g_loc.y) * z_scale * 0.42;
@@ -108,14 +122,24 @@ vec4 pebble_layer(vec2 uv, float seed_off, float base_z, float z_scale) {
 
 // 3 overlapping stacked layers of water-worn coral pebbles (hero foreground + mid + deep recessed pebbles!)
 vec4 sample_pebble_bed(vec2 uv) {
-	vec4 l0 = pebble_layer(uv * 1.45 + vec2(3.1, 7.4), 1.0, 0.04, 0.46); // deep recessed background pebbles
-	vec4 l1 = pebble_layer(uv * 1.05 + vec2(17.3, 4.9), 5.0, 0.16, 0.62); // mid overlapping coral chunks
-	vec4 l2 = pebble_layer(uv * 0.82, 11.0, 0.24, 0.74);                  // foreground pebbles flush with glass
-
-	vec4 res = l0;
-	if (l1.x > res.x) res = l1;
-	if (l2.x > res.x) res = l2;
+	// From the front to the back, each only where it stands out over those before
+	vec4 res = pebble_layer(uv * 0.82, 11.0, 0.24, 0.74, 0.0, false); // foreground pebbles flush with glass
+	vec4 mid = pebble_layer(uv * 1.05 + vec2(17.3, 4.9), 5.0, 0.16, 0.62, res.x, false); // overlapping coral chunks
+	if (mid.x > res.x) res = mid;
+	vec4 deep = pebble_layer(uv * 1.45 + vec2(3.1, 7.4), 1.0, 0.04, 0.46, res.x, false); // recessed background pebbles
+	if (deep.x > res.x) res = deep;
 	return res;
+}
+
+// Whether the bed stands higher than `level` here: far less to work out than how high it is.
+// A layer reaches base_z + 0.18 + 0.88 z_scale at most, so the high levels skip the back ones.
+bool bed_reaches(vec2 uv, float level) {
+	if (level < 0.001) {
+		return true;
+	}
+	return pebble_layer(uv * 0.82, 11.0, 0.24, 0.74, level, true).x > level
+		|| (level < 0.886 && pebble_layer(uv * 1.05 + vec2(17.3, 4.9), 5.0, 0.16, 0.62, level, true).x > level)
+		|| (level < 0.625 && pebble_layer(uv * 1.45 + vec2(3.1, 7.4), 1.0, 0.04, 0.46, level, true).x > level);
 }
 
 // Water-worn creamy-white / warm ivory coral pebble color with micro-pits (matched to close-up photo!)
@@ -197,33 +221,30 @@ void fragment() {
 
 		vec2 cur_uv = base_uv;
 		float cur_layer = 1.0;
-		vec4 hit = sample_pebble_bed(cur_uv);
-		for (int s = 0; s < 10; s++) {
-			if (hit.x >= cur_layer) {
-				break;
-			}
+		bool inside = fine_sand || bed_reaches(cur_uv, cur_layer);
+		for (int s = 0; s < 10 && !inside; s++) {
 			cur_uv += delta_uv;
 			cur_layer -= 0.10;
-			hit = sample_pebble_bed(cur_uv);
+			inside = bed_reaches(cur_uv, cur_layer);
 		}
 		// 2-step binary refinement for silky smooth rounded pebble silhouettes
 		vec2 half_step = delta_uv * 0.5;
 		float half_layer = 0.05;
-		for (int r = 0; r < 2; r++) {
-			if (hit.x < cur_layer) {
+		for (int r = 0; r < 2 && !fine_sand; r++) {
+			if (!inside) {
 				cur_uv += half_step;
 				cur_layer -= half_layer;
 			} else {
 				cur_uv -= half_step;
 				cur_layer += half_layer;
 			}
-			hit = sample_pebble_bed(cur_uv);
+			if (r == 0) {
+				inside = bed_reaches(cur_uv, cur_layer);
+			}
 			half_step *= 0.5;
 			half_layer *= 0.5;
 		}
-		if (fine_sand) {
-			hit = vec4(0.62, 0.0, 0.0, 0.0);
-		}
+		vec4 hit = fine_sand ? vec4(0.62, 0.0, 0.0, 0.0) : sample_pebble_bed(cur_uv);
 
 		float h = hit.x;
 		float id = hit.w;

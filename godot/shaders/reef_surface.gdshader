@@ -95,6 +95,25 @@ vec3 voronoi3(vec3 p) {
 	return vec3(sqrt(d1), sqrt(d2) - sqrt(d1), id);
 }
 
+// The nearest point as voronoi3 has it (distance, cell_id), where it is nearer than 0.24: points keep 0.11 from the
+// sides of their cells, so it can only be in the eight cells around the nearest corner. Further ones come out as 8.
+vec2 voronoi3_near(vec3 p) {
+	vec3 f = fract(p);
+	vec3 i = floor(p);
+	vec3 side = sign(f - 0.5);
+	vec2 best = vec2(8.0, 0.0);
+	for (int k = 0; k < 8; k++) {
+		vec3 g = side * vec3(float(k & 1), float((k >> 1) & 1), float(k >> 2));
+		vec3 h = hash33(i + g);
+		vec3 r = g + h * 0.78 + 0.11 - f;
+		float d = dot(r, r);
+		if (d < best.x) {
+			best = vec2(d, h.x);
+		}
+	}
+	return vec2(sqrt(best.x), best.y);
+}
+
 // 2D scalloped rosette Voronoi returning (F1, F2-F1 seam, cell_id) for back-glass CCA colonies
 vec3 rosette_2d(vec2 p, float wobble) {
 	vec2 i = floor(p);
@@ -108,6 +127,10 @@ vec3 rosette_2d(vec2 p, float wobble) {
 			vec3 h = hash33(vec3(i + g, 4.7));
 			vec2 o = h.xy * 0.74 + 0.13;
 			vec2 r = g + o - f;
+			// Too far whatever its edge is like: most are
+			if (length(r) * (1.0 - wobble) >= d2) {
+				continue;
+			}
 			float ang = atan(r.y, r.x);
 			// Organic scalloped lobe edge modulation (like real Corallinales rosettes on glass)
 			float scallop = 1.0 + wobble * (0.55 * sin(ang * 5.0 + h.z * 19.0) + 0.45 * sin(ang * 9.0 - h.x * 27.0));
@@ -125,10 +148,11 @@ vec3 rosette_2d(vec2 p, float wobble) {
 }
 
 // Overlapping 3D water-worn oblong coral pebble layer for true POM relief on the sand bed top!
-vec4 top_pebble_layer(vec2 uv, float seed_off, float base_z, float z_scale) {
+// Only what stands higher than `floor_h` counts. With `any`, the first pebble found will do.
+vec4 top_pebble_layer(vec2 uv, float seed_off, float base_z, float z_scale, float floor_h, bool any) {
 	vec2 i = floor(uv);
 	vec2 f = fract(uv);
-	float best_h = 0.0;
+	float best_h = floor_h;
 	vec2 best_grad = vec2(0.0);
 	float best_id = 0.0;
 	for (int y = -1; y <= 1; y++) {
@@ -145,14 +169,22 @@ vec4 top_pebble_layer(vec2 uv, float seed_off, float base_z, float z_scale) {
 			float rx = mix(0.45, 0.72, h4);
 			float ry = mix(0.28, 0.46, fract(h3.z * 7.3));
 			vec2 s = q / vec2(rx, ry);
+			// The uneven outline takes off 9 % at most
+			float least_r2 = dot(s, s) * 0.91;
+			float z_off = base_z + fract(h3.x * 13.7) * 0.16;
+			if (least_r2 >= 1.0 || z_off + sqrt(1.0 - least_r2) * 0.86 * z_scale <= best_h) {
+				continue;
+			}
 			float asym = 0.09 * sin(atan(s.y, s.x) * 3.0 + h3.x * 19.0);
 			float r2 = dot(s, s) * (1.0 + asym);
 			if (r2 < 1.0) {
 				float dome = sqrt(max(1.0 - r2, 0.0));
-				float z_off = base_z + fract(h3.x * 13.7) * 0.16;
 				float h_val = clamp(z_off + dome * 0.86 * z_scale, 0.0, 1.0);
 				if (h_val > best_h) {
 					best_h = h_val;
+					if (any) {
+						return vec4(best_h, 0.0, 0.0, 0.0);
+					}
 					vec2 g_loc = -s / (vec2(rx, ry) * max(dome, 0.18));
 					best_grad = vec2(ca * g_loc.x - sa * g_loc.y, sa * g_loc.x + ca * g_loc.y) * z_scale * 0.45;
 					best_id = h3.z;
@@ -164,13 +196,24 @@ vec4 top_pebble_layer(vec2 uv, float seed_off, float base_z, float z_scale) {
 }
 
 vec4 sample_top_pebbles(vec2 uv) {
-	vec4 l0 = top_pebble_layer(uv * 1.40 + vec2(3.1, 7.4), 1.0, 0.05, 0.48);
-	vec4 l1 = top_pebble_layer(uv * 1.00 + vec2(17.3, 4.9), 5.0, 0.18, 0.64);
-	vec4 l2 = top_pebble_layer(uv * 0.80, 11.0, 0.25, 0.74);
-	vec4 res = l0;
-	if (l1.x > res.x) res = l1;
-	if (l2.x > res.x) res = l2;
+	// From the front to the back, each only where it stands out over those before
+	vec4 res = top_pebble_layer(uv * 0.80, 11.0, 0.25, 0.74, 0.0, false);
+	vec4 mid = top_pebble_layer(uv * 1.00 + vec2(17.3, 4.9), 5.0, 0.18, 0.64, res.x, false);
+	if (mid.x > res.x) res = mid;
+	vec4 deep = top_pebble_layer(uv * 1.40 + vec2(3.1, 7.4), 1.0, 0.05, 0.48, res.x, false);
+	if (deep.x > res.x) res = deep;
 	return res;
+}
+
+// Whether the pebbles stand higher than `level` here: far less to work out than how high they are.
+// A layer reaches base_z + 0.16 + 0.86 z_scale at most, so the high levels skip the back ones.
+bool top_reaches(vec2 uv, float level) {
+	if (level < 0.001) {
+		return true;
+	}
+	return top_pebble_layer(uv * 0.80, 11.0, 0.25, 0.74, level, true).x > level
+		|| (level < 0.891 && top_pebble_layer(uv * 1.00 + vec2(17.3, 4.9), 5.0, 0.18, 0.64, level, true).x > level)
+		|| (level < 0.623 && top_pebble_layer(uv * 1.40 + vec2(3.1, 7.4), 1.0, 0.05, 0.48, level, true).x > level);
 }
 
 // Cohesive warm creamy-white 3-6 mm water-worn Jaubert coral pebble palette
@@ -325,8 +368,8 @@ void fragment() {
 			// Sub-millimetre pits too small for the mesh: soft, irregular, in clusters
 			float pore_pit = vis * smoothstep(0.45, 0.75, noise3(wp * 140.0)) * 0.6;
 			if (pore_pit > 0.0) {
-				vec3 pore = voronoi3(wp * 700.0);
-				pore_pit *= (1.0 - smoothstep(0.04, 0.24, pore.x)) * step(0.55, pore.z);
+				vec2 pore = voronoi3_near(wp * 700.0);
+				pore_pit *= (1.0 - smoothstep(0.04, 0.24, pore.x)) * step(0.55, pore.y);
 			}
 			h_grit = h_grit - pore_pit * 0.8;
 			// Combine bold rounded coral-lobe normals + razor-sharp porous aragonite micro-crunch
@@ -425,15 +468,15 @@ void fragment() {
 			base_albedo = mix(base_albedo, vec3(0.11, 0.095, 0.065) * mix(0.65, 1.05, n_grit), det_pocket * 0.62);
 
 			// Golden-brown diatom film dusting sunlit rock shoulders
-			float diat_pat = eco_diat < 0.05 ? 0.0 : fbm3(wp * 62.0 + vec3(3.2, -1.7, 4.9));
+			float diat_pat = eco_diat < 0.05 || wn.y < -0.20 ? 0.0 : fbm3(wp * 62.0 + vec3(3.2, -1.7, 4.9));
 			float diat_m = smoothstep(0.08, 0.55, eco_diat * (0.65 + 0.70 * diat_pat)) * smoothstep(-0.20, 0.45, wn.y);
 			vec3 diat_c = mix(vec3(0.20, 0.125, 0.032), vec3(0.35, 0.22, 0.065), n_micro) * micro_ao;
 			base_albedo = mix(base_albedo, diat_c, diat_m * 0.78);
 
 			// Velvety olive-moss filamentous green turf / hair algae on high-PAR nutrient-rich rock
-			float turf_strand = eco_turf < 0.04 ? 0.0 : ridged_fbm3(wp * vec3(190.0, 95.0, 190.0) + vec3(0.0, n_macro * 3.0, 0.0));
 			float turf_clump = eco_turf < 0.04 ? 0.0 : fbm3(wp * 42.0 + vec3(-4.1, 6.2, 2.5));
 			float turf_m = smoothstep(0.06, 0.42, eco_turf * (0.58 + 0.78 * turf_clump));
+			float turf_strand = turf_m < 0.001 ? 0.0 : ridged_fbm3(wp * vec3(190.0, 95.0, 190.0) + vec3(0.0, n_macro * 3.0, 0.0));
 			// Under UV: phycoerythrin of the coralline algae glows orange-red (~578 nm), chlorophyll
 			// of films and turf deep red (~680 nm)
 			float coralline = clamp(cov_burg * 0.6 + cov_purp + cov_pink, 0.0, 1.0) * cca_health;
@@ -465,30 +508,30 @@ void fragment() {
 
 			vec2 cur_uv = base_uv;
 			float cur_layer = 1.0;
-			vec4 hit = sample_top_pebbles(cur_uv);
-			for (int s = 0; s < 10; s++) {
-				if (hit.x >= cur_layer) {
-					break;
-				}
+			bool inside = fine_sand || top_reaches(cur_uv, cur_layer);
+			for (int s = 0; s < 10 && !inside; s++) {
 				cur_uv += delta_uv;
 				cur_layer -= 0.10;
-				hit = sample_top_pebbles(cur_uv);
+				inside = top_reaches(cur_uv, cur_layer);
 			}
 			// 2-step binary refinement
 			vec2 hs = delta_uv * 0.5;
 			float hl = 0.05;
 			for (int r = 0; r < 2; r++) {
-				if (hit.x < cur_layer) {
+				if (!inside) {
 					cur_uv += hs;
 					cur_layer -= hl;
 				} else {
 					cur_uv -= hs;
 					cur_layer += hl;
 				}
-				hit = sample_top_pebbles(cur_uv);
+				if (r == 0) {
+					inside = top_reaches(cur_uv, cur_layer);
+				}
 				hs *= 0.5;
 				hl *= 0.5;
 			}
+			vec4 hit = sample_top_pebbles(cur_uv);
 
 			// Directional self-shadowing between overlapping 3D coral pebbles!
 			vec4 sun_hit = sample_top_pebbles(cur_uv + vec2(0.18, -0.14));
@@ -544,11 +587,17 @@ void fragment() {
 			float bare = texture(grazed_glass, (gp + rag * 0.003) / vec2(water_tank_xz.x, water_surface_y)).r;
 			float grown = 1.0 - smoothstep(BARE_EDGE.x, BARE_EDGE.y, bare);
 			cca_tot *= grown;
-			vec2 gwarp = vec2(fbm3(vec3(gp * 24.0, 1.3)), fbm3(vec3(gp * 24.0, 5.7))) * 0.16;
-
-			vec3 r_big = rosette_2d(gp * 24.0 + gwarp * 2.2, 0.13);
-			vec3 r_med = rosette_2d(gp * 52.0 + gwarp * 3.0 + vec2(3.7, 1.9), 0.11);
-			vec3 r_sml = rosette_2d(gp * 115.0 + vec2(8.1, 4.3), 0.08);
+			// Most of a clean glass has nothing to work out
+			bool crusted = cca_tot > 0.005;
+			vec3 r_big = vec3(1.0);
+			vec3 r_med = vec3(1.0);
+			vec3 r_sml = vec3(1.0);
+			if (crusted) {
+				vec2 gwarp = vec2(fbm3(vec3(gp * 24.0, 1.3)), fbm3(vec3(gp * 24.0, 5.7))) * 0.16;
+				r_big = rosette_2d(gp * 24.0 + gwarp * 2.2, 0.13);
+				r_med = rosette_2d(gp * 52.0 + gwarp * 3.0 + vec2(3.7, 1.9), 0.11);
+				r_sml = rosette_2d(gp * 115.0 + vec2(8.1, 4.3), 0.08);
+			}
 
 			float rad_big = smoothstep(0.06, 0.68, cca_tot) * (0.36 + 0.24 * r_big.z);
 			float rad_med = smoothstep(0.02, 0.52, cca_tot) * (0.30 + 0.24 * r_med.z);
@@ -573,7 +622,7 @@ void fragment() {
 
 			float beads = noise3(vec3(gp * 460.0, 2.1)) * 0.65 + noise3(vec3(gp * 210.0, 6.4)) * 0.35;
 			float rings = 0.5 + 0.5 * sin(min(r_big.x, r_med.x) * 42.0);
-			float olive_fleck = smoothstep(0.76, 0.92, fbm3(vec3(gp * 95.0, 3.2))) * 0.32;
+			float olive_fleck = !crusted ? 0.0 : smoothstep(0.76, 0.92, fbm3(vec3(gp * 95.0, 3.2))) * 0.32;
 
 			// Natural smoky charcoal-slate / deep marine grey-blue back glass (matches real nano tank!)
 			float vert_grad = smoothstep(0.08, 0.37, wp.y);
@@ -592,7 +641,7 @@ void fragment() {
 			sheet = bright_back * (1.0 - 0.9 * spot_mask) * mix(vec3(0.002, 0.040, 0.12), vec3(0.006, 0.14, 0.33), vert_grad);
 			base_albedo = mix(glass_bg, disc_col, spot_mask);
 			// Phase 3 diatom & green film haze on natural uncleaned back glass (grazed clean where Trochus roam!)
-			float bg_n = fbm3(vec3(gp * 38.0, 2.7));
+			float bg_n = max(v_eco.r, v_eco.g) < 0.01 ? 0.0 : fbm3(vec3(gp * 38.0, 2.7));
 			float bg_diat = smoothstep(0.08, 0.65, clamp(v_eco.r, 0.0, 1.0) * (0.65 + 0.70 * bg_n)) * grown;
 			float bg_turf = smoothstep(0.06, 0.55, clamp(v_eco.g, 0.0, 1.0) * (0.65 + 0.70 * bg_n)) * grown;
 			base_albedo = mix(base_albedo, vec3(0.18, 0.12, 0.035), bg_diat * 0.42 * (1.0 - spot_mask * 0.6));

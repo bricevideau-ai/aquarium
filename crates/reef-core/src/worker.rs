@@ -245,6 +245,10 @@ pub struct JobResult {
 enum Msg {
     Job(u64, Job),
     Tweak(u64, Tweak),
+    /// Send a copy of the world there, between two jobs.
+    Copy(Sender<Box<ReefWorld>>),
+    /// Free it.
+    Old(#[allow(dead_code)] Box<ReefWorld>),
 }
 
 /// Handle to the background simulation thread. Dropping it stops the thread after its current
@@ -271,10 +275,15 @@ impl SimWorker {
         let (worker_tx, rx) = mpsc::channel::<JobResult>();
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU64::new(0));
+        crate::threads::a_viewer_draws();
         let (c, p) = (cancel.clone(), progress.clone());
         let handle = std::thread::Builder::new()
             .name("reef-sim".into())
-            .spawn(move || worker_loop(worker_rx, worker_tx, c, p))
+            .spawn(move || {
+                // The drawing goes first
+                crate::threads::step_back();
+                worker_loop(worker_rx, worker_tx, c, p)
+            })
             .expect("spawn reef simulation thread");
         Self {
             tx: Some(tx),
@@ -309,6 +318,23 @@ impl SimWorker {
     /// Queue a live tweak for the simulated world. Returns its sequence number.
     pub fn tweak(&mut self, tweak: Tweak) -> u64 {
         self.send(|seq| Msg::Tweak(seq, tweak))
+    }
+
+    /// A copy of the simulated world for a helper thread, once the jobs handed in so far are done. Nothing comes without
+    /// a tank.
+    pub fn copy(&self) -> Receiver<Box<ReefWorld>> {
+        let (to, from) = mpsc::channel();
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(Msg::Copy(to));
+        }
+        from
+    }
+
+    /// Let the thread free a world: that takes milliseconds.
+    fn give_back(&self, old: Box<ReefWorld>) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(Msg::Old(old));
+        }
     }
 
     /// True while a submitted job has not reported back.
@@ -373,6 +399,11 @@ fn worker_loop(
     // Messages read ahead while collecting tweaks after a job, handled before the channel.
     let mut backlog: VecDeque<Msg> = VecDeque::new();
     let set_progress = |f: f32| progress.store(f.to_bits() as u64, Ordering::Relaxed);
+    /// Steps take one in so many threads. All of them make a step a fifth shorter, but the drawing waits for the memory
+    /// then (7800X3D).
+    const FOR_STEPS: usize = 8;
+    let all = crate::threads::pool("reef-job", 1);
+    let few = crate::threads::pool("reef-step", FOR_STEPS);
     let mut last_seq = 0;
     loop {
         let msg = match backlog.pop_front() {
@@ -411,10 +442,22 @@ fn worker_loop(
                 last_seq = seq;
                 continue;
             }
+            Msg::Copy(to) => {
+                if let Some(w) = &world {
+                    let _ = to.send(Box::new(w.clone()));
+                }
+                continue;
+            }
+            Msg::Old(_) => continue,
             Msg::Job(seq, job) => (seq, job),
         };
         set_progress(0.0);
-        let mut result = run_job(job, &mut world, &cancel, &set_progress);
+        let pool = if matches!(job, Job::Advance { .. }) {
+            &few
+        } else {
+            &all
+        };
+        let mut result = pool.install(|| run_job(job, &mut world, &cancel, &set_progress));
 
         // Tweaks queued while the job ran (and before any later job) are applied before the
         // world is sent back, so the reply is as current as possible.
@@ -428,6 +471,7 @@ fn worker_loop(
                         }
                         last_seq = s;
                     }
+                    Msg::Old(_) => {}
                     other => backlog.push_back(other),
                 }
             }
@@ -669,6 +713,11 @@ impl SimSession {
         self.worker.is_busy()
     }
 
+    /// See [`SimWorker::copy`].
+    pub fn copy(&self) -> Receiver<Box<ReefWorld>> {
+        self.worker.copy()
+    }
+
     pub fn progress(&self) -> f32 {
         self.worker.progress()
     }
@@ -734,9 +783,15 @@ impl SimSession {
                     w.ecology.adopt_snail_motion(&old.ecology.snails);
                 }
             }
-            match (r.kind, &mut self.view) {
-                (JobKind::FlowFollowed, Some(view)) => view.take_flow_of(*w),
-                _ => self.view = Some(*w),
+            let old = match (r.kind, &mut self.view) {
+                (JobKind::FlowFollowed, Some(view)) => {
+                    view.take_flow_of(&mut w);
+                    Some(w)
+                }
+                (_, view) => view.replace(*w).map(Box::new),
+            };
+            if let Some(old) = old {
+                self.worker.give_back(old);
             }
         }
         if r.telemetry.is_some() {

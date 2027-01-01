@@ -7,11 +7,11 @@
 // of being time-averaged. Pump jets are the same momentum sources, whose force follows the square
 // of the pump's pulse schedule. Mode 1 initializes populations to equilibrium at the cached mean flow.
 
-layout(local_size_x = 8, local_size_y = 4, local_size_z = 4) in;
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
 
 layout(set = 0, binding = 0, std430) restrict readonly buffer FIn { float f_in[]; };
 layout(set = 0, binding = 1, std430) restrict writeonly buffer FOut { float f_out[]; };
-// kind | pump << 8 | round(drag * 255) << 16
+// kind | pump << 8 | round(drag * 255) << 16 | OPEN | THICKET
 layout(set = 0, binding = 2, std430) restrict readonly buffer Cells { uint cells[]; };
 // lattice force xyz, w = 1 in a pump jet (init mode: initial lattice velocity xyz)
 layout(set = 0, binding = 3, std430) restrict readonly buffer Act { vec4 act[]; };
@@ -26,6 +26,7 @@ layout(push_constant, std430) uniform Params {
 	vec4 phys; // tau0, smagorinsky cs, u_scale (m/s per lattice unit), nu_scale (m^2/s per lattice unit)
 	// Wave box: the lid moves with the standing wave's surface velocity
 	// v_lid = x * cos(y * (s + 0.5)), s = cell index along the wave axis (z = 1: along Z).
+	// w = 1 in the last step of a frame, the only one to be seen.
 	vec4 wave;
 	vec4 pump_scale[2]; // thrust of pumps 0 to 7, relative to that at full flow
 } pc;
@@ -46,6 +47,9 @@ const uint SOLID = 1u;
 const uint SAND = 2u;
 const uint TOP = 3u;
 const float CS2 = 1.0 / 3.0;
+// Flags of a cell: nothing solid around it, and corals in it (flowvis.rs)
+const uint OPEN = 1u << 24u;
+const uint THICKET = 1u << 25u;
 
 float feq(int q, float rho, vec3 u) {
 	float cu = float(CX[q]) * u.x + float(CY[q]) * u.y + float(CZ[q]) * u.z;
@@ -94,7 +98,11 @@ void main() {
 	// moving lid adds Ladd's moving-wall term, -6 w rho (c . u_lid), which lets water in and out
 	// through the surface as it rises and falls (kinematic surface condition).
 	float fi[Q];
-	for (int q = 0; q < Q; q++) {
+	if ((word & OPEN) != 0u) {
+		for (int q = 0; q < Q; q++) {
+			fi[q] = f_in[q * n + idx - (CX[q] + nx * (CY[q] + ny * CZ[q]))];
+		}
+	} else for (int q = 0; q < Q; q++) {
 		int sx = c.x - CX[q];
 		int sy = c.y - CY[q];
 		int sz = c.z - CZ[q];
@@ -124,11 +132,11 @@ void main() {
 	float inv_rho = 1.0 / rho;
 
 	vec3 force = vec3(0.0);
-	vec4 a = act[idx];
 	uint pump = (word >> 8u) & 0xFFu;
-	if (a.w > 0.0 && pump < 8u) {
+	if (pump < 8u) {
+		vec4 a = act[idx];
 		// The scale is that of the thrust, the square of that of the flow
-		force = a.xyz * pc.pump_scale[pump >> 2u][pump & 3u];
+		force = step(1e-9, a.w) * a.xyz * pc.pump_scale[pump >> 2u][pump & 3u];
 	}
 
 	vec3 u = (j + 0.5 * force) * inv_rho;
@@ -138,8 +146,8 @@ void main() {
 		force -= rho * (1.0 - damp) * u;
 		u *= damp;
 	}
-	vec4 thicket = canopy[idx];
-	if (thicket.x + thicket.y + thicket.z > 0.0) {
+	if ((word & THICKET) != 0u) {
+		vec4 thicket = canopy[idx];
 		vec3 m = (j + force) * inv_rho;
 		vec3 q = 1.0 + thicket.xyz * thicket.w;
 		vec3 w = m * 2.0 / (q + sqrt(q * q + 4.0 * thicket.xyz * length(m)));
@@ -198,5 +206,7 @@ void main() {
 		f_out[q * n + idx] = f_eq[q] + one_minus_omega * f1_reg + force_term;
 	}
 
-	imageStore(vel_img, c, vec4(u * pc.phys.z, nu_turb_lat * pc.phys.w));
+	if (pc.wave.w > 0.5) {
+		imageStore(vel_img, c, vec4(u * pc.phys.z, nu_turb_lat * pc.phys.w));
+	}
 }

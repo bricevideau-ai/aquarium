@@ -30,7 +30,7 @@ const NOISE_CLOCK_S := 1000.0
 const LOWEST_LAMP := 0.02
 ## Directions of the lattice (D3Q19), and the work groups of the shaders
 const DIRECTIONS := 19
-const FLOW_GROUP := Vector3i(8, 4, 4)
+const FLOW_GROUP := Vector3i(32, 4, 1)
 const WAVE_GROUP := 8
 ## Steps of the flow that go to the GPU at once in a warm-up
 const WARM_UP_BATCH := 64
@@ -451,7 +451,7 @@ func _lbm_dispatch(steps: int, mode: int) -> void:
 		var v_lid := v_amp * sin(omega * (_lbm_time + s * _dt))
 		var push := ComputeKit.push([_dims.x, _dims.y, _dims.z, mode], [
 			_setup["tau0"], _setup["cs"], u_scale, dx * dx / _dt,
-			v_lid, float(_wave.get("k", 0.0)) * dx, _wave_axis(), 0.0,
+			v_lid, float(_wave.get("k", 0.0)) * dx, _wave_axis(), 1.0 if s == steps - 1 else 0.0,
 		] + Array(_pump_scales))
 		_rd.compute_list_bind_uniform_set(cl, _lbm_sets[_parity], 0)
 		_rd.compute_list_set_push_constant(cl, push, push.size())

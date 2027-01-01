@@ -22,23 +22,32 @@ float noise2(vec2 x) {
 	           mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), f.x), f.y);
 }
 
+// hash31 at the eight corners of the cube from the whole place `i`: those below (x = 0 1 0 1, y = 0 0 1 1) and
+// those above (z = 1). They share most of the sums, and noise is most of what the shader of the rock does.
+void corners(vec3 i, out vec4 low, out vec4 high) {
+	vec2 x = fract(vec2(i.x, i.x + 1.0) * 0.1031);
+	vec2 y = fract(vec2(i.y, i.y + 1.0) * 0.1031);
+	vec2 z = fract(vec2(i.z, i.z + 1.0) * 0.1031);
+	vec4 xy = x.xyxy + y.xxyy;
+	vec4 both = x.xyxy * y.xxyy + 33.33 * xy;
+	vec4 d = both + z.x * (xy + 33.33);
+	low = fract((xy + 2.0 * d) * (z.x + d));
+	d = both + z.y * (xy + 33.33);
+	high = fract((xy + 2.0 * d) * (z.y + d));
+}
+
 // noise3 (w) with how it changes along each axis (xyz)
 vec4 noise3_slope(vec3 x) {
 	vec3 i = floor(x);
 	vec3 f = fract(x);
 	vec3 u = f * f * (3.0 - 2.0 * f);
 	vec3 du = 6.0 * f * (1.0 - f);
-	float a = hash31(i);
-	float b = hash31(i + vec3(1, 0, 0));
-	float c = hash31(i + vec3(0, 1, 0));
-	float d = hash31(i + vec3(1, 1, 0));
-	float e = hash31(i + vec3(0, 0, 1));
-	float g = hash31(i + vec3(1, 0, 1));
-	float h = hash31(i + vec3(0, 1, 1));
-	float k = hash31(i + vec3(1, 1, 1));
+	vec4 down;
+	vec4 above;
+	corners(i, down, above);
 	// Along x at the four edges, then across
-	vec4 low = vec4(a, c, e, h);
-	vec4 rise = vec4(b, d, g, k) - low;
+	vec4 low = vec4(down.xz, above.xz);
+	vec4 rise = vec4(down.yw, above.yw) - low;
 	vec4 edge = low + rise * u.x;
 	vec2 near_far = mix(edge.xz, edge.yw, u.y);
 	vec2 rise_x = mix(rise.xz, rise.yw, u.y);
@@ -53,8 +62,10 @@ float noise3(vec3 x) {
 	vec3 i = floor(x);
 	vec3 f = fract(x);
 	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x),
-	               mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x), f.y),
-	           mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x),
-	               mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+	vec4 low;
+	vec4 high;
+	corners(i, low, high);
+	vec4 flat_xy = mix(low, high, f.z);
+	vec2 row = mix(flat_xy.xz, flat_xy.yw, f.x);
+	return mix(row.x, row.y, f.y);
 }
