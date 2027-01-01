@@ -59,6 +59,8 @@ Animals that dig in other ways (worms that carry fines up, as in [Rhoads & Stanl
 
 Code: `reef-godot/src/loose_sand.rs`, `reef-procgen/src/loose_sand.rs`, `settling_m_s` in `reef-kernels/src/granular.rs`. Near a star or snail that goes into coarse sand, each drawn pebble is a body in Jolt, the physics engine that comes with Godot; so are pebbles that an animal throws. None of this changes the simulated bed.
 
+Time it takes, measured in January 2027 on a PC with an RTX 4080 SUPER and 16 threads, for a sand star that digs: about 900 grains that move cost the engine 2.3 ms a step, 3000 cost 4.7 ms and 5600 cost 8.7 ms, besides the time to read where they are. A trial in a compute shader (balls in place of ellipsoids, position-based, 8 small steps a picture, not part of the viewer) took 0.4 ms for 6000, 0.7 ms for 100 000 and 1.9 ms for 250 000, so that all pebbles of a tank could be loose.
+
 | What | In the model | Published | Basis |
 | --- | --- | --- | --- |
 | Speed at which a grain sinks | Ferguson & Church 2004, constants 18 and 1.0 for natural sand: 0.32 m/s at 5 mm | [Ferguson & Church 2004](https://doi.org/10.1306/051204740933) | published fit, constants read in [a notebook that uses it][sylv]. It is for one grain in still water; the drag here grows with the speed, not with its square, so that a grain gets up to speed a little too slowly |
