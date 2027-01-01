@@ -4,7 +4,7 @@ render_mode depth_draw_opaque, cull_disabled;
 // Stony corals (reef_procgen::stony): the skin of a colony, or its polyps.
 // Skin: COLOR.r = whether flesh still covers the skeleton here, UV = (closeness to a growing tip, light between the branches), UV2 = (crust, random).
 // Polyps: UV = (part, place along it), UV2 = (angle, random per tentacle), INSTANCE_CUSTOM =
-// (random, closeness to a growing tip, light).
+// (random, closeness to a growing tip, light, how far flesh has left it). Without flesh only the calice is drawn.
 //
 // Fluorescence: a green protein (peak 510-516 nm) in the polyps and the skin between them, a cyan
 // one (490-501 nm) in the ends of the tentacles, and the deep red of the chlorophyll of the
@@ -41,6 +41,15 @@ varying vec3 v_world_pos;
 varying vec4 v_seat;
 varying float v_skin;
 
+// Light that the calice of a polyp without flesh leaves on `col`: its rim is worn pale, and between the six
+// walls in the cup it is dark
+float calice_light(vec2 uv, float turn) {
+	if (uv.x < 0.5) {
+		return 1.0 + 0.22 * smoothstep(0.75, 1.0, uv.y);
+	}
+	return mix(0.34, 0.16, uv.y) + 0.22 * smoothstep(0.55, 0.95, 0.5 + 0.5 * cos(turn * TAU * 6.0)) * (1.0 - uv.y);
+}
+
 // Skeleton that flesh has left: `old` from white to a lawn of algae with pink crusts
 vec3 overgrown(vec3 lp, vec3 bone, float old) {
 	float patchy = noise3(lp * 0.22);
@@ -52,10 +61,18 @@ vec3 overgrown(vec3 lp, vec3 bone, float old) {
 }
 
 void vertex() {
-	v_skin = is_polyp ? 1.0 : COLOR.r;
+	v_skin = is_polyp ? 1.0 - INSTANCE_CUSTOM.a : COLOR.r;
 	if (is_polyp) {
 		v_seat = vec4(INSTANCE_CUSTOM.rgb, 0.0);
-		if (UV.x > 1.5) {
+		if (!alive || v_skin < 0.5) {
+			if (UV.x > 1.5) {
+				// No tentacles: nothing of them shows
+				VERTEX = vec3(0.0, -1.0, 0.0);
+			} else if (UV.x > 0.5) {
+				// An empty cup, deep in a tube and shallow without one
+				VERTEX.y = VERTEX.y < -0.2 ? VERTEX.y - 0.7 : 0.02;
+			}
+		} else if (UV.x > 1.5) {
 			// Each polyp opens in its own time; tentacles wave a little
 			float own = clamp(extended * (0.75 + 0.5 * v_seat.x), 0.05, 1.0);
 			vec3 root = vec3(cos(UV2.x * TAU), 0.0, sin(UV2.x * TAU)) * 0.62;
@@ -97,6 +114,7 @@ void fragment() {
 	} else if (!alive) {
 		// Bare skeleton, soon dusted with algae
 		col = mix(vec3(0.62, 0.60, 0.53), vec3(0.24, 0.25, 0.14), 0.75 * noise3(lp * 0.35));
+		col *= is_polyp ? calice_light(UV, UV2.x) : 1.0;
 		bump_h = noise3(lp * 2.6);
 		rough = 0.9;
 	} else if (is_polyp) {
@@ -141,7 +159,7 @@ void fragment() {
 		float bleached = 1.0 - smoothstep(0.10, 0.75, symbionts);
 		col = mix(col, bone * 1.05, 0.88 * bleached);
 		// Parts in the deep shade have lost their flesh
-		col = mix(overgrown(lp, bone, 1.0), col, v_skin);
+		col = mix(overgrown(lp, bone, 1.0) * (is_polyp ? calice_light(UV, UV2.x) : 1.0), col, v_skin);
 		glow *= v_skin;
 		rough = mix(0.9, rough, v_skin);
 	}

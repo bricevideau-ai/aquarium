@@ -26,7 +26,7 @@ const BINS_AWAY: isize = 3;
 const NEAR_M2: f32 = 2.5e-5;
 
 /// Sand patches binned on a `1 cm` grid for smooth lookups.
-struct PatchBins {
+pub(crate) struct PatchBins {
     nx: usize,
     nz: usize,
     h: f32,
@@ -34,7 +34,7 @@ struct PatchBins {
 }
 
 impl PatchBins {
-    fn new(world: &ReefWorld) -> Self {
+    pub(crate) fn new(world: &ReefWorld) -> Self {
         let tank = world.config.dimensions;
         let h = BIN_M;
         let nx = (tank.length_x / h).ceil() as usize;
@@ -78,6 +78,14 @@ impl PatchBins {
                 return;
             }
         }
+    }
+
+    /// Mean over the sand patches near `(x, z)` of what is known of every patch, the nearest counting most.
+    pub(crate) fn mean(&self, world: &ReefWorld, of: &[f32], x: f32, z: f32) -> Option<f32> {
+        let mut near = Vec::new();
+        self.weights(world, x, z, &mut near);
+        let all: f32 = near.iter().map(|n| n.1).sum();
+        (all > 0.0).then(|| near.iter().map(|&(i, w)| of[i] * w).sum::<f32>() / all)
     }
 }
 

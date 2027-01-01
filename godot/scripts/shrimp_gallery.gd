@@ -7,10 +7,13 @@ extends Gallery
 ##   --height <deg>       lift the camera
 ##   --dance, --walk, --swim, --flick   what they do (the camera follows a swimmer)
 ##   --eggs               they carry eggs
+##   --grains             they walk on a tray of coarse sand
 
 const LENGTHS: Array[float] = [0.050, 0.045, 0.040, 0.050, 0.042]
 
 const SHED := 6
+# Half the width of the tray of sand
+const TRAY_M := 0.2
 
 # Tail flick: seconds between two, how far it throws the shrimp (m) and how fast it comes to rest (s)
 const FLICK_EVERY_S := 1.5
@@ -27,8 +30,10 @@ var _swim := has("--swim")
 var _flick := has("--flick")
 var _eggs := has("--eggs")
 var _off := Vector3.ZERO
+var _start := Vector3.ZERO
 var _bodies: Array[MeshInstance3D] = []
 var _puppets: Array = []
+var _grains: MultiMesh
 
 func _ready() -> void:
 	shot_frame = 12
@@ -51,11 +56,15 @@ func _ready() -> void:
 		_bodies.append(body)
 		var puppet := ShrimpPuppet.new()
 		puppet.reset(k, 11 + 5 * k)
+		if has("--grains"):
+			_grains = puppet.strew(TRAY_M)
 		_puppets.append(puppet)
 		# Let the antennae settle
 		for i in 90:
 			_pose(k, FRAME_S, 0.0)
 
+	if _grains:
+		lay_grains(_grains)
 	var target := Vector3(0, 0.006, 0)
 	var away := 0.36
 	if _view >= 1 and _view < SHED:
@@ -66,6 +75,7 @@ func _ready() -> void:
 		target += Vector3(0, 0.03, -0.045)
 	aim(target, away, number("--height", 22.0), number("--angle", 60.0))
 	_off = cam.position - target
+	_start = cam.position
 
 func _place(k: int) -> Vector3:
 	return Vector3((k - 1.8) * 0.085, 0, 0)
@@ -95,3 +105,5 @@ func _move(dt: float) -> void:
 	if _swim:
 		var k := clampi(_view - 1, 0, LENGTHS.size() - 1)
 		cam.position = _place(k) + _off + Vector3(0, 0.03, walked * LENGTHS[k])
+	elif _walk and _view >= 1 and _view < SHED:
+		cam.position = _start + Vector3(0, 0, walked * LENGTHS[_view - 1])

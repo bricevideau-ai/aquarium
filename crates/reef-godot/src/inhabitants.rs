@@ -209,12 +209,14 @@ impl ReefController {
     /// Move the crabs, the brittle stars or the sand stars on by `delta` seconds: see `Crawlers::crab_poses`.
     #[func]
     fn crab_poses(&mut self, delta: f32) -> VarArray {
-        self.crawlers.crab_poses(self.sim.view.as_ref(), delta)
+        self.crawlers
+            .crab_poses(self.sim.view.as_ref(), &self.loose_sand, delta)
     }
 
     #[func]
     fn star_poses(&mut self, delta: f32) -> VarArray {
-        self.crawlers.star_poses(self.sim.view.as_ref(), delta)
+        self.crawlers
+            .star_poses(self.sim.view.as_ref(), &self.loose_sand, delta)
     }
 
     #[func]
@@ -303,8 +305,8 @@ impl ReefController {
 
     /// A stony coral on a flat rock, without a tank (see `coralvis::sample`).
     #[func]
-    fn build_stony_sample(species: i64, size_m: f32, seed: i64) -> VarDictionary {
-        coralvis::sample(species, size_m, seed)
+    fn build_stony_sample(species: i64, size_m: f32, seed: i64, bare: f32) -> VarDictionary {
+        coralvis::sample(species, size_m, seed, bare)
     }
 
     /// The large polyp of a stony coral on tubes, from coarse to fine; empty for other species.

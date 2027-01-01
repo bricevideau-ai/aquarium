@@ -28,7 +28,13 @@ const FEW_TRIANGLES: usize = 2500;
 /// Pigment atlas layout: individuals stacked vertically.
 pub const SHELL_TEX_W: usize = 256;
 pub const SHELL_TEX_H: usize = 1536;
-pub const SHELL_VARIANTS: usize = 4;
+/// So many individuals are in the pigment atlas of a species, or as many as it has colour forms.
+const SHELL_VARIANTS: usize = 4;
+
+pub fn shell_variants(species: i32) -> usize {
+    let forms = snail_model(species).species.palette.morphs.len() + 1;
+    forms.max(SHELL_VARIANTS)
+}
 
 const _: () = assert!(SNAILS.len() == reef_core::SnailSpecies::SHELLED.len());
 
@@ -48,7 +54,7 @@ fn shell_atlas(species: i32) -> &'static Vec<u8> {
             &m.species,
             SHELL_TEX_W,
             SHELL_TEX_H,
-            SHELL_VARIANTS,
+            shell_variants(species),
             SEED + species as u32,
         )
     })
@@ -596,7 +602,7 @@ pub fn shell_texture(species: i32) -> Gd<ImageTexture> {
     let bytes = PackedByteArray::from(data.as_slice());
     let mut img = Image::create_from_data(
         SHELL_TEX_W as i32,
-        (SHELL_TEX_H * SHELL_VARIANTS) as i32,
+        (SHELL_TEX_H * shell_variants(species)) as i32,
         false,
         Format::RGBA8,
         &bytes,

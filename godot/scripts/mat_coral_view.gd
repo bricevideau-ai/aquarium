@@ -4,20 +4,23 @@ extends TankView
 
 # Corals that grow as mats, in the order of reef_core::mat_coral::MatSpecies. Per head a stalk and
 # its polyps, finer the nearer they are (m from the camera). `tones`: colour of the flesh by the colour
-# form of a head (for Xenia cream-pink, pink, lilac, tan)
+# form of a head (for Xenia cream-pink, pink, lilac, tan). `shades`: the polyps hide the ground, not only the stalk
 const LOOKS: Array = [
 	{
 		"shader": "xenia",
+		"shades": true,
 		"ranges": [[0.55, 0.0], [0.17, 0.55], [0.0, 0.17]],
 		"tones": [Color(0.76, 0.54, 0.50), Color(0.76, 0.49, 0.50), Color(0.68, 0.52, 0.63), Color(0.70, 0.50, 0.41)],
 	},
 	{
 		"shader": "briareum",
+		"shades": true,
 		"ranges": [[0.50, 0.0], [0.15, 0.50], [0.0, 0.15]],
 		"tones": [Color(0.40, 0.74, 0.04), Color(0.31, 0.72, 0.10), Color(0.51, 0.74, 0.05), Color(0.35, 0.68, 0.17)],
 	},
 	{
 		"shader": "zoanthus",
+		"shades": true,
 		"ranges": [[0.60, 0.0], [0.20, 0.60], [0.0, 0.20]],
 		# The shader has the colours of each piece
 		"tones": [Color.WHITE],
@@ -103,6 +106,11 @@ func make(d: Dictionary) -> Array:
 		# The stalk and its crown cast the shadow
 		polyps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		nodes.append(polyps)
+	if kind.get("shades", false):
+		var shape := MultiMeshInstance3D.new()
+		shape.multimesh = (nodes[1] as MultiMeshInstance3D).multimesh
+		shape.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		nodes.append(shape)
 	var tones: Array = kind["tones"]
 	var head := Node3D.new()
 	for node in nodes:

@@ -16,7 +16,8 @@ use reef_procgen::proc_mesh::{add, cross, dot, length, normalize, scale3, sub};
 const LINKS: usize = 9;
 const MIDDLE: usize = LINKS / 2;
 /// Two pixels of four numbers for each point: its place and its up. The fourth numbers of the first three pixels
-/// tell how deep the shell is, how far it has walked, and whether it is busy.
+/// tell how deep the shell is, how far it has walked, and whether it is busy; that of the fourth how far its foot is
+/// stretched out.
 const NUMBERS: usize = 8;
 /// The texture gets a row for each snail of a kind, and grows by this many when there are more.
 const ROWS: usize = 256;
@@ -34,6 +35,8 @@ const DIGGING_TILT: f32 = 0.45;
 const WALK_WRAP_M: f32 = 0.7;
 /// How fast a snail starts to rasp once it moves, and stops at rest (share of the way in a frame).
 const BUSY_EASE: f32 = 0.03;
+/// The same for the foot, which stretches out of the shell as it sets off, and is drawn in at rest.
+const STRETCH_EASE: f32 = 0.008;
 /// Shells and crawlers beside a pane keep this far off it (m).
 const BESIDE_GLASS_M: f32 = 0.0005;
 /// How far the foot is drawn off a pane (m): only clear of what is painted on the glass.
@@ -59,6 +62,8 @@ struct Lie {
     aside: V3,
     /// Whether it is about (1) or rests (0), easing from one to the other.
     busy: f32,
+    /// How far its foot is stretched out, 0 to 1.
+    stretched: f32,
 }
 
 #[derive(Default)]
@@ -363,11 +368,15 @@ impl Drapes {
             });
             pixels[row * LINKS * NUMBERS + 7] = walked % WALK_WRAP_M;
             // A snail that sits still does not rasp
-            let busy = known.as_ref().map_or(1.0, |l| {
-                let goal = f32::from(length(sub(whereabouts, l.pos)) > STILL_M);
-                l.busy + BUSY_EASE * (goal - l.busy)
-            });
+            let moves = |l: &Lie| f32::from(length(sub(whereabouts, l.pos)) > STILL_M);
+            let busy = known
+                .as_ref()
+                .map_or(1.0, |l| l.busy + BUSY_EASE * (moves(l) - l.busy));
             pixels[row * LINKS * NUMBERS + 11] = busy;
+            let stretched = known.as_ref().map_or(0.5, |l| {
+                l.stretched + STRETCH_EASE * (moves(l) - l.stretched)
+            });
+            pixels[row * LINKS * NUMBERS + 15] = stretched;
             for (k, (p, n)) in links.iter().enumerate() {
                 let i = row * LINKS * NUMBERS + NUMBERS * k;
                 pixels[i..i + 3].copy_from_slice(&[p[0], p[1] - sink, p[2]]);
@@ -417,6 +426,7 @@ impl Drapes {
                 aside: goes,
                 walked,
                 busy,
+                stretched,
             };
             self.lies.insert(s.id, lie);
         }

@@ -20,6 +20,7 @@ use reef_kernels::granular::{settling_m_s, sinks_off_m_s2};
 use reef_procgen::loose_sand::{self as grains, Block, Work};
 use reef_procgen::proc_mesh::cross;
 use reef_procgen::sand_cover::SEEN_M;
+use reef_procgen::stepping::Place;
 
 type V3 = [f32; 3];
 
@@ -136,26 +137,83 @@ fn square(v: f32) -> i32 {
 
 /// Grains that an animal stands on.
 #[derive(Default)]
-pub struct Stones(Vec<Lying>);
+pub struct Stones {
+    /// In the order of their squares.
+    all: Vec<Lying>,
+    /// First square (x, z), and how many there are each way.
+    from: [i32; 2],
+    wide: [i32; 2],
+    /// Where each square begins in `all`, and the end.
+    starts: Vec<u32>,
+}
 
 impl Stones {
-    /// Distance (m) from `p` to the nearest of them, less than 0 within one. Nearly right close to it.
+    fn new(found: impl Iterator<Item = Lying>) -> Self {
+        let place = |l: &Lying| [l.at.origin.x, l.at.origin.z].map(square);
+        let mut all: Vec<([i32; 2], Lying)> = found.map(|l| (place(&l), l)).collect();
+        let Some(first) = all.first().map(|s| s.0) else {
+            return Self::default();
+        };
+        let (mut from, mut to) = (first, first);
+        for (at, _) in &all {
+            for k in 0..2 {
+                from[k] = from[k].min(at[k]);
+                to[k] = to[k].max(at[k]);
+            }
+        }
+        let wide = [to[0] - from[0] + 1, to[1] - from[1] + 1];
+        let nth = |at: [i32; 2]| ((at[0] - from[0]) * wide[1] + at[1] - from[1]) as usize;
+        all.sort_unstable_by_key(|s| nth(s.0));
+        let mut starts = vec![0_u32; (wide[0] * wide[1]) as usize + 1];
+        for (at, _) in &all {
+            starts[nth(*at) + 1] += 1;
+        }
+        for i in 1..starts.len() {
+            starts[i] += starts[i - 1];
+        }
+        Self {
+            all: all.into_iter().map(|s| s.1).collect(),
+            from,
+            wide,
+            starts,
+        }
+    }
+
+    /// Those in the square of this place and in the eight around it. No grain is wider than a square.
+    fn around(&self, x: f32, z: f32) -> impl Iterator<Item = &Lying> {
+        let at = [square(x) - self.from[0], square(z) - self.from[1]];
+        let cols = (at[0] - 1).max(0)..(at[0] + 2).min(self.wide[0]);
+        let rows = [(at[1] - 1).max(0), (at[1] + 2).min(self.wide[1])];
+        cols.filter(move |_| rows[0] < rows[1]).flat_map(move |i| {
+            let [a, b] = rows.map(|k| self.starts[(i * self.wide[1] + k) as usize] as usize);
+            &self.all[a..b]
+        })
+    }
+
+    /// Distance (m) from `p` to the nearest of them, less than 0 within one. Nearly right close to it; far from all of
+    /// them it is `f32::MAX`.
     pub fn distance(&self, p: V3) -> f32 {
+        let at = p;
         let p = Vector3::from_array(p);
-        let to = |l: &Lying| {
+        let to = |near: f32, l: &Lying| {
+            let widest = l.half.iter().fold(0.0, |a: f32, h| a.max(*h));
+            if (p - l.at.origin).length() - widest > near {
+                return near;
+            }
             let q = (l.at.basis.transposed() * (p - l.at.origin)).to_array();
             let k = |power: i32| -> f32 {
                 let sum: f32 = (0..3).map(|i| (q[i] / l.half[i].powi(power)).powi(2)).sum();
                 sum.sqrt()
             };
-            let (near, steep) = (k(1), k(2));
-            if steep < 1e-6 {
+            let (inside, steep) = (k(1), k(2));
+            let off = if steep < 1e-6 {
                 -l.half[1]
             } else {
-                near * (near - 1.0) / steep
-            }
+                inside * (inside - 1.0) / steep
+            };
+            near.min(off)
         };
-        self.0.iter().map(to).fold(f32::MAX, f32::min)
+        self.around(at[0], at[2]).fold(f32::MAX, to)
     }
 
     /// Height (m) of the highest of them at `x`, `z`.
@@ -171,9 +229,34 @@ impl Stones {
             let root = b * b - a * c;
             (root > 0.0).then(|| l.at.origin.y + (root.sqrt() - b) / a)
         };
-        self.0.iter().filter_map(of).reduce(f32::max)
+        self.around(x, z).filter_map(of).reduce(f32::max)
+    }
+
+    /// How far (m) an animal at `at` has to be raised to clear them with its underside, which is `clears` over the
+    /// ground at these places `along` and `beside` its middle. These are in its lengths.
+    pub fn raise(&self, at: &Place, along: &[f32], beside: &[f32], clears: f32) -> f32 {
+        /// On a wall it goes round the grains beside it: least upward part of its normal.
+        const LEVEL: f32 = 0.5;
+        if self.all.is_empty() || at.normal[1] < LEVEL {
+            return 0.0;
+        }
+        let right = cross(at.normal, at.heading);
+        let l = at.length_m;
+        let places = along
+            .iter()
+            .flat_map(|a| beside.iter().map(move |b| (a, b)));
+        places
+            .filter_map(|(a, b)| {
+                let p: V3 =
+                    std::array::from_fn(|k| at.pos[k] + l * (a * at.heading[k] + b * right[k]));
+                Some(self.top(p[0], p[2])? - p[1] - clears * l)
+            })
+            .fold(0.0, f32::max)
     }
 }
+
+/// Raised by less than this, an animal stands on the sand itself (m).
+pub const RAISED_M: f32 = 1e-4;
 
 /// How high an animal is drawn over the smooth sand that it lives on, to stand on the grains.
 #[derive(Clone, Copy, Debug, Default)]
@@ -242,6 +325,8 @@ pub struct LooseSand {
     at_work: Vec<(Vec<Block>, Work)>,
     /// The drawn grains changed since the last frame.
     redraw: bool,
+    /// Grains move so much further from an animal than [`LOOSE_M`] (m).
+    further_m: f32,
 }
 
 /// Grains of the surface as they were strewn.
@@ -321,6 +406,16 @@ fn filling(f: &grains::Filler, mid: V3) -> Lying {
 }
 
 impl LooseSand {
+    /// Let grains move so much further from an animal (m) than they do by default, for a fast computer.
+    pub fn reach_further(&mut self, by_m: f32) {
+        self.further_m = by_m.max(0.0);
+    }
+
+    /// Grains move this far from an animal (m).
+    fn loose_m(&self) -> f32 {
+        LOOSE_M + self.further_m
+    }
+
     /// Forget everything, for another tank.
     pub fn clear(&mut self) {
         self.let_go();
@@ -393,7 +488,7 @@ impl LooseSand {
             .filter(|(slot, _)| !self.solids.contains_key(slot))
             .map(|(_, m)| m.0);
         let solid = self.solids.values().filter(|s| !s.flies).map(|s| s.lies);
-        Stones(strewn.chain(moved).chain(solid).filter(near).collect())
+        Stones::new(strewn.chain(moved).chain(solid).filter(near))
     }
 
     /// How many grains move at the moment, and how many are solid.
@@ -452,7 +547,8 @@ impl LooseSand {
             self.draw(slot, mm);
         }
         // Flat to here and level with the sand further on: `loose_sand.gdshaderinc`
-        let room = |d: &Digger| [d.at[0], d.at[2], d.radius + LOOSE_M + RING_M, reach_down(d)];
+        let wide = self.loose_m() + RING_M;
+        let room = |d: &Digger| [d.at[0], d.at[2], d.radius + wide, reach_down(d)];
         all[..digging].iter().map(room).collect()
     }
 
@@ -693,10 +789,10 @@ impl LooseSand {
             let gap = |d: &Digger| level(p, d.at) - d.radius;
             all.iter().map(gap).fold(f32::MAX, f32::min)
         };
-        const WITHIN: f32 = LOOSE_M + RING_M;
+        let within = self.loose_m() + RING_M;
         let mut ps = PhysicsServer3D::singleton();
         // Left behind
-        let gone = |s: &Solid| !s.flies && from(s.lies.middle()) > WITHIN + LETS_GO_M;
+        let gone = |s: &Solid| !s.flies && from(s.lies.middle()) > within + LETS_GO_M;
         let behind: Vec<_> = self
             .solids
             .iter()
@@ -727,7 +823,7 @@ impl LooseSand {
         });
         let Some(space) = self.space else { return };
         // On the surface: as strewn, or as an animal left them
-        let ours = |p: V3| from(p) < WITHIN;
+        let ours = |p: V3| from(p) < within;
         let mut new: Vec<(usize, Lying)> = Vec::new();
         for (slot, top) in self.tops.lies.iter().enumerate() {
             let Some(lies) = self.moved.get(&slot).map(|m| &m.0).or(top.as_ref()) else {
@@ -754,14 +850,14 @@ impl LooseSand {
         // Under it
         self.laid.retain(|cell| {
             let f = grains::filler(*cell);
-            from([f.x, 0.0, f.z]) < WITHIN + LETS_GO_M
+            from([f.x, 0.0, f.z]) < within + LETS_GO_M
         });
         let taken: Vec<V3> = self.solids.values().map(|s| s.lies.middle()).collect();
         for d in all {
             /// The first layer over the sand.
             const ABOVE: i32 = -(((grains::FIRST_M + 0.005) / grains::LAYER_M) as i32);
             let deep = grains::layers(reach_down(d));
-            let wide = d.radius + WITHIN;
+            let wide = d.radius + within;
             let cell = |v: f32| (v / grains::CELL_M).floor() as i32;
             for i in cell(d.at[0] - wide) - 1..=cell(d.at[0] + wide) {
                 for j in cell(d.at[2] - wide) - 1..=cell(d.at[2] + wide) {
@@ -811,12 +907,13 @@ impl LooseSand {
 
     /// Let the grains near an animal move, and hold the others.
     fn loosen(&mut self, all: &[Digger]) {
+        let loose_m = self.loose_m();
         let mut ps = PhysicsServer3D::singleton();
         for s in self.solids.values_mut().filter(|s| !s.fixed) {
             let p = s.lies.middle();
             let gap = |d: &Digger| grains::beside(p, &d.blocks);
             let gap = all.iter().map(gap).fold(f32::MAX, f32::min);
-            let loose = s.flies || gap < LOOSE_M + if s.loose { LETS_GO_M } else { 0.0 };
+            let loose = s.flies || gap < loose_m + if s.loose { LETS_GO_M } else { 0.0 };
             if loose != s.loose {
                 s.loose = loose;
                 free_to_move(&mut ps, s.body, loose);

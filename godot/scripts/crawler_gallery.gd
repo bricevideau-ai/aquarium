@@ -6,6 +6,7 @@ extends Gallery
 ##   --buried <0..1>      how deep the sand star is in the sand
 ##   --grains <s>         lay grains of sand around the sand star, and let it lie on them for so long (s), then dig in for as
 ##                        long, stay for a third of that and come up again; with --buried, it only goes that deep
+##   --further <m>        grains move so much further from it than usual
 ##   --throw              a mouthful of sand is thrown on the grains twice a second or so
 ##   --size <m>           width of the urchin without its spines
 ##   --banded <0..1>      how strongly its spines are banded, as in young ones
@@ -43,6 +44,7 @@ func _ready() -> void:
 	shot_frame = 12
 	build_stage(0.8, SAND, Color(0.55, 0.65, 0.75))
 	var kind := 1 if _view == 5 else 0
+	_puppet.reach_further(number("--further", 0.0))
 	_puppet.reset(int(number("--seed", 0.37) * 100.0), kind)
 	_crab = _body(ReefController.build_crab_mesh(), "crab_shed" if _view == 2 else "crab", CRAB)
 	_star = _body(ReefController.build_star_mesh(kind), "brittle_star", STAR)
@@ -52,16 +54,7 @@ func _ready() -> void:
 	_star.visible = _view in [1, 3, 5]
 	_sand_star.visible = _view == 6
 	if _dig_s > 0.0:
-		_grains = MultiMeshInstance3D.new()
-		_grains.multimesh = _puppet.strew(0.10)
-		_grains.material_override = Shaders.material("coral_pebble")
-		_grains.custom_aabb = AABB(Vector3(-0.2, -0.05, -0.2), Vector3(0.4, 0.1, 0.4))
-		add_child(_grains)
-		# So deep, no light reaches it: it shows as dim sand between the grains
-		ground.position.y = -0.03
-		var dim: StandardMaterial3D = ground.material_override
-		dim.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		dim.albedo_color = SAND.darkened(0.6)
+		_grains = lay_grains(_puppet.strew(0.10))
 	for i in SETTLE_FRAMES:
 		_pose((i - SETTLE_FRAMES) * FRAME_S, FRAME_S)
 	var target := Vector3(0, 0.004, 0)

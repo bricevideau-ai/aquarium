@@ -808,6 +808,7 @@ pub fn leather_mesh(
             tip: 0.0,
             light: m.uv2s[t[0] as usize][1],
             random: rng.next_f32(),
+            flesh: 1.0,
             leads: false,
         });
     }

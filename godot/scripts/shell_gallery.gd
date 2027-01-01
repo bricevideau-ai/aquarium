@@ -6,6 +6,8 @@ extends Gallery
 ##   --view <8|9>         Stomatella from above, from the side
 ##   --view <10+species>  two animals of a species from the side, 20+ from the front, 30+ from above,
 ##                        40+ from the side, 50+ from below, as through the glass
+##   --crust <0..1>       coralline on the shells; without it, it differs from snail to snail
+##   --stretched <0..1>   how far the foot is stretched out of the shell
 
 # Where the row of each species stands (m), and how far the camera steps back for one of 10 and more
 const ROWS: Array[float] = [-0.025, 0.025, 0.075, 0.12, 0.165, 0.21, 0.24, 0.30, 0.36, 0.42]
@@ -18,6 +20,9 @@ const FROM: Array[Vector3] = [Vector3(-0.035, 0.018, 0.085), Vector3(0.0, 0.018,
 const APART := 0.032
 
 var _view := int(number("--view", 0))
+# How much coralline there is on the shells, and how far the foot is out
+var crust := number("--crust", -1.0)
+var stretched := number("--stretched", 0.5)
 
 func _ready() -> void:
 	shot_frame = 8
@@ -35,10 +40,10 @@ func _ready() -> void:
 	add_child(fill)
 
 	var shell_shader := load("res://shaders/snail_shell.gdshader")
-	var nv := ReefController.shell_variant_count()
 	for species in ROWS.size():
 		if _view >= 10 and species != _view % 10:
 			continue
+		var nv := ReefController.shell_variant_count(species)
 		var mesh: ArrayMesh = ReefController.build_snail_mesh(species)
 		var smat := ShaderMaterial.new()
 		smat.shader = shell_shader
@@ -47,6 +52,7 @@ func _ready() -> void:
 		var bmat := ShaderMaterial.new()
 		bmat.shader = SnailLook.body_shader(species)
 		SnailLook.dress(species, smat, bmat)
+		bmat.set_shader_parameter("stretched_still", stretched)
 		mesh.surface_set_material(0, smat)
 		mesh.surface_set_material(1, bmat)
 		var mm := MultiMesh.new()
@@ -65,7 +71,7 @@ func _ready() -> void:
 				mm.set_instance_transform(k, Transform3D(Basis(Vector3.RIGHT, PI * 0.5) * Basis(Vector3.UP, 0.3), Vector3(x, 0.012, z)))
 			else:
 				mm.set_instance_transform(k, Transform3D(Basis(Vector3.UP, yaw), Vector3(x, 0, z)))
-			mm.set_instance_custom_data(k, Color(k, k / float(nv), 0.25 + 0.25 * k, 1.0))
+			mm.set_instance_custom_data(k, Color(k, k / float(nv), fmod(0.25 + 0.25 * k, 1.01), crust if crust >= 0.0 else fmod(0.35 * k, 1.0)))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		add_child(mmi)
@@ -92,7 +98,7 @@ func _ready() -> void:
 			ground.visible = false
 			cam.look_at_from_position(Vector3(-0.032, -0.09, 0.0), Vector3(-0.032, 0.0, 0.0), Vector3(0, 0, 1))
 		8:
-			cam.look_at_from_position(Vector3(0.0, 0.10, 0.075 + 0.05), Vector3(0.0, 0.0, 0.077))
+			cam.look_at_from_position(Vector3(0.048, 0.085, 0.075 + 0.04), Vector3(0.048, 0.0, 0.077))
 		9:
 			cam.look_at_from_position(Vector3(-0.115, 0.022, 0.125), Vector3(-0.045, 0.005, 0.077))
 		7:

@@ -35,6 +35,8 @@ const BOUT_S: f32 = 14.0;
 const FEEDS: f32 = 0.6;
 /// An empty shell lies with the bases of its legs this high.
 const FALLEN_Y: f32 = 0.10;
+/// Room between level ground and its belly as it walks.
+pub const ROOM_UNDER: f32 = 0.08;
 
 /// What the crab is doing.
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +44,8 @@ pub struct Drive {
     pub place: Place,
     /// Out for food, rather than tucked away.
     pub about: bool,
+    /// Grains under its belly carry it: then it does not sink to where its feet are.
+    pub carried: bool,
 }
 
 pub struct Rig {
@@ -107,6 +111,7 @@ impl Rig {
             .map(|f| dot(sub(f.at, pos), up).clamp(-FOOT_HIGH * len, FOOT_HIGH * len))
             .sum::<f32>()
             / LEGS as f32;
+        let height = if d.carried { height.max(0.0) } else { height };
         let soft = if fresh { 1.0 } else { eased(LIFTS, dt) };
         self.lift = lerp(self.lift, height, soft);
 
@@ -222,6 +227,7 @@ mod tests {
                 length_m: 0.022,
             },
             about: true,
+            carried: false,
         }
     }
 
