@@ -105,6 +105,7 @@ var _init_pumps_path: String = ""
 var _init_pump_turns: float = 0.0
 # Films the tank if the command line asks for it
 var _film := TankFilm.new(self)
+var _hdr := HdrScreen.new()
 # Wave box amplitude at the end walls (mm); 0 = none
 var _wavebox_mm: float = 0.0
 const WAVEBOX_DEFAULT_MM: float = 4.0
@@ -152,6 +153,11 @@ func _ready() -> void:
 	if _init_fast_forward_days > 0.0 and _init_load_path == "":
 		# Queued after the build on the simulation thread; a loaded tank gets it once it is there
 		_long_job_label = controller.request_days(_init_fast_forward_days)
+	_hdr.told.connect(_note)
+	# What is saved has no room for it
+	if _film.path != "" or _screenshot_path != "":
+		_hdr.asked = false
+	add_child(_hdr)
 	add_child(_film)
 	if _film.path != "":
 		hud_root.visible = false
@@ -179,6 +185,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_H:
 			hud_root.visible = not hud_root.visible
+		elif event.keycode == KEY_B:
+			_hdr.turn(not _hdr.is_on())
 		elif event.keycode == KEY_ESCAPE:
 			_coral_tool.stop()
 	if not _tank_ready:
@@ -307,6 +315,12 @@ func _take_option(arg: String, value: String) -> bool:
 			if not value.is_valid_float():
 				return false
 			_lamps.set_uv_share(clampf(float(value) / 100.0, 0.0, 1.0))
+		"--hdr":
+			# Brightest the screen can show, in nits
+			if not value.is_valid_float():
+				return false
+			_hdr.asked = true
+			_hdr.peak_nits = float(value)
 		"--lamp":
 			# reef-led, sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red (µmol/s)
 			_lamps.ask(value)
@@ -337,6 +351,8 @@ func _take_flag(arg: String) -> void:
 		"--uv":
 			# The UV lamp instead of moonlight at night
 			_lamps.set_uv_share(1.0)
+		"--hdr":
+			_hdr.asked = true
 		_:
 			_settings.take_flag(arg)
 

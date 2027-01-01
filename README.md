@@ -84,6 +84,16 @@ The tabs at the top left open one panel each; **Look** closes them all, and `H` 
 
 Time and its speed are at the top right. Drag to turn the camera, shift-drag or right-drag to pan, scroll to zoom. `--tab corals` opens a panel from the start, `--view x,y,z,distance,turn,tilt` and `--fov degrees` set the camera. The pictures of the animals and corals are in `godot/thumbs/`, named after their command line options.
 
+#### HDR
+
+On a screen that is in HDR the viewer can show glints, caustics and lamps brighter than white. Off by default; on Windows it takes Direct3D 12:
+
+```bash
+godot --path godot --rendering-driver d3d12 --fullscreen -- --hdr
+```
+
+`B` switches it off and on to compare, and the status line tells how bright the screen says it can go (`godot/scripts/hdr_screen.gd`). If it says wrongly, give its peak in nits: `--hdr 800`. White is as bright as "SDR content brightness" in Windows' HDR settings. The panels look slightly different in HDR. Pictures and films are always saved without it.
+
 #### Procedural visuals
 
 Everything drawn is generated, with render-only detail kept separate from what the simulation uses (`reef-procgen`: `shell`, `snail`, `visual_rock`):
