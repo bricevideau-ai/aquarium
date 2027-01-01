@@ -2,7 +2,7 @@
 //! including smooth per-vertex shader attributes (`UV`/`UV2`), cutaway Jaubert bed data,
 //! and real-time 60 FPS advected flow micro-particles.
 
-use godot::classes::{INode, Node};
+use godot::classes::{Engine, INode, Node};
 use godot::prelude::*;
 
 use reef_core::showcase::SHOWCASES;
@@ -36,6 +36,7 @@ mod settledvis;
 mod shrimpvis;
 mod snaildrape;
 mod snailvis;
+mod stay_loaded;
 mod surfacevis;
 mod telemetry;
 mod urchinvis;
@@ -43,7 +44,14 @@ mod urchinvis;
 struct AquariumExtension;
 
 #[gdextension]
-unsafe impl ExtensionLibrary for AquariumExtension {}
+unsafe impl ExtensionLibrary for AquariumExtension {
+    fn on_stage_init(stage: InitStage) {
+        // The editor has to unload it to take a new build
+        if stage == InitStage::Scene && !Engine::singleton().is_editor_hint() {
+            stay_loaded::stay_loaded();
+        }
+    }
+}
 
 #[derive(GodotClass)]
 #[class(base=Node)]
