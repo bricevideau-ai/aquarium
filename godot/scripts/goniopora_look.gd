@@ -39,12 +39,18 @@ static func nodes(d: Dictionary, mat: Material) -> Array[GeometryInstance3D]:
 	skin.mesh = d["mesh"]
 	var out: Array[GeometryInstance3D] = [skin]
 	for block: Array in d["flowers"]:
+		var versions: Array[GeometryInstance3D] = []
 		for detail in block.size():
 			var flowers := MultiMeshInstance3D.new()
 			flowers.multimesh = block[detail]
 			flowers.visibility_range_begin = RANGES[detail][0]
 			flowers.visibility_range_end = RANGES[detail][1]
-			out.append(flowers)
+			versions.append(flowers)
+		var shadow := MultiMeshInstance3D.new()
+		shadow.multimesh = block[0]
+		TankView.shade_with(shadow, versions)
+		out.append_array(versions)
+		out.append(shadow)
 	for node in out:
 		node.material_override = mat
 		# Stalks and tentacles are placed in the shader

@@ -201,12 +201,39 @@ float coral_bulb_macro(vec3 wp) {
 	return dome1 * 0.62 + dome2 * 0.38;
 }
 
-// Crisp sub-millimeter crumbly porous fossil-coral aragonite micro-crunch
-float coral_micro_grit(vec3 wp) {
-	float f1 = ridged_fbm3(wp * 165.0);
-	float f2 = noise3(wp * 420.0);
-	float f3 = noise3(wp * 820.0);
-	return f1 * 0.50 + f2 * 0.32 + f3 * 0.18;
+// How much of a slope is left when it is taken over GRIT_STEP metres, for noise of `per_m` cells a metre: the
+// finest grit would glitter otherwise
+const float GRIT_STEP = 0.00032;
+float slope_kept(float per_m) {
+	float x = GRIT_STEP * per_m;
+	return 1.0 / (1.0 + 1.2 * x * x);
+}
+
+// Crisp sub-millimeter crumbly porous fossil-coral aragonite micro-crunch: how high (w), and its slope per metre
+// (xyz). Four octaves of ridges as in ridged_fbm3, and two of plain noise.
+vec4 coral_micro_grit(vec3 wp) {
+	vec4 sum = vec4(0.0);
+	float a = 0.52;
+	float per_m = 165.0;
+	vec3 p = wp * per_m;
+	float w = 1.0;
+	vec3 dw = vec3(0.0);
+	for (int i = 0; i < 4; i++) {
+		vec4 x = noise3_slope(p);
+		float ridge = 1.0 - abs(x.w * 2.0 - 1.0);
+		vec3 dridge = -2.0 * sign(x.w - 0.5) * x.xyz * per_m * slope_kept(per_m);
+		float n = ridge * ridge * w;
+		vec3 dn = 2.0 * ridge * dridge * w + ridge * ridge * dw;
+		w = clamp(n * 1.6, 0.15, 1.0);
+		dw = w > 0.15 && w < 1.0 ? 1.6 * dn : vec3(0.0);
+		sum += a * vec4(dn, n);
+		p = p * 2.12 + vec3(7.3, 15.9, 4.1);
+		per_m *= 2.12;
+		a *= 0.48;
+	}
+	vec4 mid = noise3_slope(wp * 420.0) * vec4(vec3(420.0 * slope_kept(420.0)), 1.0);
+	vec4 fine = noise3_slope(wp * 820.0) * vec4(vec3(820.0 * slope_kept(820.0)), 1.0);
+	return sum * 0.50 + mid * 0.32 + fine * 0.18;
 }
 
 void vertex() {
@@ -276,32 +303,34 @@ void fragment() {
 
 		if (mat_id < 0.8) {
 			// --- 1. BOTRYOIDAL FOSSILIZED CORAL LIVE ROCK (dual-scale 3D gradient: rounded bulbs + 0.3mm grit!) ---
-			float h_bulb = coral_bulb_macro(wp);
-			float eps_b = 0.0018;
-			vec3 grad_b = vec3(
-				coral_bulb_macro(wp + vec3(eps_b, 0.0, 0.0)) - h_bulb,
-				coral_bulb_macro(wp + vec3(0.0, eps_b, 0.0)) - h_bulb,
-				coral_bulb_macro(wp + vec3(0.0, 0.0, eps_b)) - h_bulb
-			) / eps_b;
-
-			float h_grit = coral_micro_grit(wp);
-			float eps_g = 0.00032;
-			vec3 grad_g = vec3(
-				coral_micro_grit(wp + vec3(eps_g, 0.0, 0.0)) - h_grit,
-				coral_micro_grit(wp + vec3(0.0, eps_g, 0.0)) - h_grit,
-				coral_micro_grit(wp + vec3(0.0, 0.0, eps_g)) - h_grit
-			) / eps_g;
-
-			// The fine visual rock (mat 0.6) carries knobs and bore holes in its geometry: drop the
-			// shader-only coral lobes there and add sub-millimetre pores instead.
+			// The fine visual rock (mat 0.6) carries knobs and bore holes in its geometry: it has no
+			// shader-only coral lobes, which are slow to compute, but sub-millimetre pores instead.
 			float vis = step(0.5, mat_id);
-			h_bulb = mix(h_bulb, 0.55, vis);
-			vec3 pore = voronoi3(wp * 700.0);
+			float h_bulb = 0.55;
+			vec3 grad_b = vec3(0.0);
+			if (vis < 0.5) {
+				h_bulb = coral_bulb_macro(wp);
+				float eps_b = 0.0018;
+				grad_b = vec3(
+					coral_bulb_macro(wp + vec3(eps_b, 0.0, 0.0)) - h_bulb,
+					coral_bulb_macro(wp + vec3(0.0, eps_b, 0.0)) - h_bulb,
+					coral_bulb_macro(wp + vec3(0.0, 0.0, eps_b)) - h_bulb
+				) / eps_b;
+			}
+
+			vec4 grit = coral_micro_grit(wp);
+			float h_grit = grit.w;
+			vec3 grad_g = grit.xyz;
+
 			// Sub-millimetre pits too small for the mesh: soft, irregular, in clusters
-			float pore_pit = (1.0 - smoothstep(0.04, 0.24, pore.x)) * vis * step(0.55, pore.z) * smoothstep(0.45, 0.75, noise3(wp * 140.0)) * 0.6;
+			float pore_pit = vis * smoothstep(0.45, 0.75, noise3(wp * 140.0)) * 0.6;
+			if (pore_pit > 0.0) {
+				vec3 pore = voronoi3(wp * 700.0);
+				pore_pit *= (1.0 - smoothstep(0.04, 0.24, pore.x)) * step(0.55, pore.z);
+			}
 			h_grit = h_grit - pore_pit * 0.8;
 			// Combine bold rounded coral-lobe normals + razor-sharp porous aragonite micro-crunch
-			vec3 grad_comb = grad_b * 0.011 * (1.0 - vis) + grad_g * 0.0016;
+			vec3 grad_comb = grad_b * 0.011 + grad_g * 0.0016;
 			vec3 grad_t = grad_comb - wn * dot(grad_comb, wn);
 			vec3 rock_norm_w = normalize(wn - clamp(grad_t, vec3(-0.75), vec3(0.75)));
 			NORMAL = normalize((VIEW_MATRIX * vec4(rock_norm_w, 0.0)).xyz);
@@ -323,8 +352,8 @@ void fragment() {
 			vec3 rock_col = mix(ochre_mid, ridge_cream, smoothstep(0.20, 0.78, h0 * 0.65 + n_macro * 0.35));
 
 			// Subtle sunlit golden-olive / moss biofilm patina nestled in porous hollows
-			float biofilm_noise = fbm3(wp * 38.0 + vec3(5.2, -3.1, 8.7));
 			float sunlit = smoothstep(0.10, 0.60, par_norm) * smoothstep(-0.08, 0.65, wn.y);
+			float biofilm_noise = sunlit > 0.0 ? fbm3(wp * 38.0 + vec3(5.2, -3.1, 8.7)) : 0.0;
 			float olive_mask = smoothstep(0.42, 0.74, biofilm_noise) * sunlit * 0.50;
 			vec3 olive_patina = mix(vec3(0.12, 0.14, 0.042), vec3(0.26, 0.27, 0.088), n_micro);
 			rock_col = mix(rock_col, olive_patina, olive_mask);
@@ -336,9 +365,10 @@ void fragment() {
 			float c_burg = clamp(v_color.b, 0.0, 1.0);
 
 			float crown_bias = h0 * 0.36 + n_micro * 0.20;
-			float f_burg = fbm3(wp * 32.0 + vec3(2.3, 9.1, -5.4)) * 0.62 + (1.0 - h0) * 0.20 + n_micro * 0.18;
-			float f_purp = fbm3(wp * 26.0 + vec3(-8.7, 3.4, 6.2)) * 0.56 + crown_bias;
-			float f_pink = fbm3(wp * 30.0 + vec3(11.4, -6.2, 2.8)) * 0.56 + crown_bias;
+			// Noise for a growth is only computed where there is enough of it to show
+			float f_burg = c_burg < 0.01 ? 0.0 : fbm3(wp * 32.0 + vec3(2.3, 9.1, -5.4)) * 0.62 + (1.0 - h0) * 0.20 + n_micro * 0.18;
+			float f_purp = c_purple < 0.01 ? 0.0 : fbm3(wp * 26.0 + vec3(-8.7, 3.4, 6.2)) * 0.56 + crown_bias;
+			float f_pink = c_pink < 0.01 ? 0.0 : fbm3(wp * 30.0 + vec3(11.4, -6.2, 2.8)) * 0.56 + crown_bias;
 
 			float m_burg = c_burg * 1.24 - (1.0 - f_burg) * 0.84;
 			float m_purp = c_purple * 1.18 - (1.0 - f_purp) * 0.86;
@@ -358,7 +388,7 @@ void fragment() {
 			float calc_rim = clamp(max(rim_pink, max(rim_purp, rim_burg)), 0.0, 1.0) * crease_keep;
 
 			// Mottled natural coralline pigments (dusty rose-magenta, mauve-purple, wine-burgundy)
-			float cca_mottle = fbm3(wp * 95.0 + vec3(1.9, -4.4, 6.2)) * 0.55 + n_grit * 0.45;
+			float cca_mottle = max(c_pink, max(c_purple, c_burg)) < 0.01 ? 0.0 : fbm3(wp * 95.0 + vec3(1.9, -4.4, 6.2)) * 0.55 + n_grit * 0.45;
 			vec3 col_burg = mix(vec3(0.08, 0.006, 0.016), vec3(0.20, 0.018, 0.040), cca_mottle);
 			vec3 col_purp = mix(vec3(0.16, 0.062, 0.20), vec3(0.34, 0.17, 0.34), cca_mottle * 0.60 + h0 * 0.40);
 			vec3 col_pink = mix(vec3(0.26, 0.065, 0.125), vec3(0.43, 0.155, 0.225), cca_mottle * 0.60 + h0 * 0.40);
@@ -395,14 +425,14 @@ void fragment() {
 			base_albedo = mix(base_albedo, vec3(0.11, 0.095, 0.065) * mix(0.65, 1.05, n_grit), det_pocket * 0.62);
 
 			// Golden-brown diatom film dusting sunlit rock shoulders
-			float diat_pat = fbm3(wp * 62.0 + vec3(3.2, -1.7, 4.9));
+			float diat_pat = eco_diat < 0.05 ? 0.0 : fbm3(wp * 62.0 + vec3(3.2, -1.7, 4.9));
 			float diat_m = smoothstep(0.08, 0.55, eco_diat * (0.65 + 0.70 * diat_pat)) * smoothstep(-0.20, 0.45, wn.y);
 			vec3 diat_c = mix(vec3(0.20, 0.125, 0.032), vec3(0.35, 0.22, 0.065), n_micro) * micro_ao;
 			base_albedo = mix(base_albedo, diat_c, diat_m * 0.78);
 
 			// Velvety olive-moss filamentous green turf / hair algae on high-PAR nutrient-rich rock
-			float turf_strand = ridged_fbm3(wp * vec3(190.0, 95.0, 190.0) + vec3(0.0, n_macro * 3.0, 0.0));
-			float turf_clump = fbm3(wp * 42.0 + vec3(-4.1, 6.2, 2.5));
+			float turf_strand = eco_turf < 0.04 ? 0.0 : ridged_fbm3(wp * vec3(190.0, 95.0, 190.0) + vec3(0.0, n_macro * 3.0, 0.0));
+			float turf_clump = eco_turf < 0.04 ? 0.0 : fbm3(wp * 42.0 + vec3(-4.1, 6.2, 2.5));
 			float turf_m = smoothstep(0.06, 0.42, eco_turf * (0.58 + 0.78 * turf_clump));
 			// Under UV: phycoerythrin of the coralline algae glows orange-red (~578 nm), chlorophyll
 			// of films and turf deep red (~680 nm)
@@ -415,7 +445,7 @@ void fragment() {
 			rough = mix(rough, 0.94, turf_m);
 
 			// Deep oxblood-maroon velvety cyanobacteria mat in stagnant detrital pockets (with glossy slime sheen)
-			float cy_sheet = fbm3(wp * 34.0 + vec3(7.4, -2.9, -5.1));
+			float cy_sheet = eco_cyano < 0.05 ? 0.0 : fbm3(wp * 34.0 + vec3(7.4, -2.9, -5.1));
 			float cy_m = smoothstep(0.08, 0.38, eco_cyano * (0.62 + 0.75 * cy_sheet));
 			vec3 cy_c = mix(vec3(0.048, 0.003, 0.006), vec3(0.125, 0.010, 0.016), cy_sheet * 0.6 + n_grit * 0.4);
 			base_albedo = mix(base_albedo, cy_c, cy_m * 0.92);

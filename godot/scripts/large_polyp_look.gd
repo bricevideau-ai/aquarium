@@ -168,22 +168,26 @@ static func material(kind: Dictionary, form: int) -> ShaderMaterial:
 	mat.set_shader_parameter("tip_face", look[8] if look.size() > 8 else 0.0)
 	return mat
 
-## One polyp at three distances.
+## One polyp at three distances, and its shadow.
 static func nodes(species: int, kind: Dictionary, mat: Material, at: Transform3D, seat: Vector4) -> Array[MeshInstance3D]:
 	if not _meshes.has(species):
 		_meshes[species] = ReefController.build_large_polyps(species)
 	var out: Array[MeshInstance3D] = []
 	# The bounds are in millimetres, as the mesh is
 	var room: float = kind["room"] * 1000.0 + seat.y
-	for detail in RANGES.size():
+	for detail in RANGES.size() + 1:
+		var shadow := detail == RANGES.size()
 		var node := MeshInstance3D.new()
-		node.mesh = _meshes[species][detail]
+		node.mesh = _meshes[species][0 if shadow else detail]
 		node.material_override = mat
 		node.transform = at
 		node.custom_aabb = AABB(-Vector3.ONE * room, Vector3.ONE * 2.0 * room)
-		node.visibility_range_begin = RANGES[detail][0]
-		node.visibility_range_end = RANGES[detail][1]
 		node.set_instance_shader_parameter("seat", seat)
+		if shadow:
+			TankView.shade_with(node, out)
+		else:
+			node.visibility_range_begin = RANGES[detail][0]
+			node.visibility_range_end = RANGES[detail][1]
 		out.append(node)
 	return out
 

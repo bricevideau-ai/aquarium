@@ -96,6 +96,10 @@ var telemetry := UiKit.note("")
 
 var _buttons: Dictionary = {}
 var _scrolls: Dictionary = {}
+## How fast it draws (FpsMeter)
+var rate := UiKit.label("", UiKit.DIM, 13)
+var rate_toggle := UiKit.check("Frame rate", true,
+	"How many pictures a second, and how long the graphics card and the processor take for one (F).\nThe screen sets the highest rate.")
 var _status := PanelContainer.new()
 var _status_label := UiKit.label("", UiKit.TEXT, 14)
 var _legend := PanelContainer.new()
@@ -110,6 +114,7 @@ func _init() -> void:
 	_add_time()
 	_add_status()
 	_add_legend()
+	_add_rate()
 	_add_landscape()
 	_add_page("Corals", "", UiKit.PAGE_WIDTH)
 	_add_page("Seaweeds", "Seaweeds find their own place and spread from there", 360.0)
@@ -186,6 +191,15 @@ func _add_status() -> void:
 	_status.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 	_status.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_status.grow_vertical = Control.GROW_DIRECTION_BEGIN
+
+func _add_rate() -> void:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL, 8, 10.0, 4.0))
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(rate)
+	add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 8)
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
 func _add_legend() -> void:
 	var column := VBoxContainer.new()
@@ -361,6 +375,7 @@ func _add_measure() -> void:
 	page.add_child(UiKit.row([streamlines_toggle, flow_toggle]))
 	page.add_child(particles_toggle)
 	page.add_child(back_glass_toggle)
+	page.add_child(rate_toggle)
 	page.add_child(UiKit.heading("Readings"))
 	telemetry.add_theme_color_override("font_color", UiKit.TEXT)
 	page.add_child(telemetry)

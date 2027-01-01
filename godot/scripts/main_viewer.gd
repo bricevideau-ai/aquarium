@@ -105,6 +105,7 @@ var _init_pumps_path: String = ""
 var _init_pump_turns: float = 0.0
 # Films the tank if the command line asks for it
 var _film := TankFilm.new(self)
+var _meter: FpsMeter
 # Wave box amplitude at the end walls (mm); 0 = none
 var _wavebox_mm: float = 0.0
 const WAVEBOX_DEFAULT_MM: float = 4.0
@@ -141,6 +142,8 @@ func _ready() -> void:
 	_setup_materials()
 	_setup_particles_multimesh()
 	_setup_ui()
+	_meter = FpsMeter.new(self, _ui.rate)
+	_ui.rate_toggle.toggled.connect(func(b): _meter.shown = b)
 	_parse_cmdline_args()
 	_setup_pumps()
 	_setup_water_motion()
@@ -153,6 +156,7 @@ func _ready() -> void:
 		# Queued after the build on the simulation thread; a loaded tank gets it once it is there
 		_long_job_label = controller.request_days(_init_fast_forward_days)
 	add_child(_film)
+	add_child(_meter)
 	if _film.path != "":
 		hud_root.visible = false
 		_film.make(orbit_camera)
@@ -179,6 +183,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_H:
 			hud_root.visible = not hud_root.visible
+		elif event.keycode == KEY_F and _ui.get_viewport().gui_get_focus_owner() is not LineEdit:
+			_ui.rate_toggle.button_pressed = not _ui.rate_toggle.button_pressed
 		elif event.keycode == KEY_ESCAPE:
 			_coral_tool.stop()
 	if not _tank_ready:
@@ -240,8 +246,11 @@ func _take_option(arg: String, value: String) -> bool:
 	match arg:
 		"--screenshot":
 			_screenshot_path = value
+			_meter.shown = false
 			_frames_until_shot = SETTLE_FRAMES
 			_running_time = false
+		"--measure-fps":
+			_meter.measure_s = float(value)
 		"--flow":
 			_ui.flow_slider.value = float(value)
 		"--pumps":
