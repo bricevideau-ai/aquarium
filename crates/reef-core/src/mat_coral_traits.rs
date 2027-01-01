@@ -107,6 +107,8 @@ pub struct Traits {
     pub glare_par: f32,
     /// It does not settle where less light than this arrives at midday (`umol/m^2/s`).
     pub dim_par: f32,
+    /// It also spreads onto sand, where its grains are heavy enough to hold it.
+    pub on_sand: bool,
     /// The current it likes, see [`crate::current`].
     pub current: CurrentTaste,
 }
@@ -221,6 +223,7 @@ const XENIA: Traits = Traits {
     dim_par: 45.0,
     // The current made no difference to it (Hill et al. 2023), as it stirs the water itself. In a
     // strong one it pulses less (Capman); how strong is assumed
+    on_sand: false,
     current: CurrentTaste {
         still: 1.0,
         best: [0.02, 0.15],
@@ -302,6 +305,7 @@ const BRIAREUM: Traits = Traits {
     dim_par: 30.0,
     // Kept in moderate to strong currents, it draws in when these are too strong (kept in tanks);
     // numbers near those of the soft coral *Sinularia*, assumed
+    on_sand: false,
     current: CurrentTaste {
         still: 0.65,
         best: [0.06, 0.20],
@@ -378,6 +382,7 @@ const ZOANTHUS: Traits = Traits {
     dim_par: 35.0,
     // "Moderate, steady" in tanks, where it shuts in a strong one; relatives live in the surf
     // (numbers assumed)
+    on_sand: false,
     current: CurrentTaste {
         still: 0.75,
         best: [0.05, 0.20],
@@ -441,6 +446,7 @@ const MUSHROOM: Traits = Traits {
     divides_per_day: 1.0 / 7.0,
     glare_par: 250.0,
     dim_par: 20.0,
+    on_sand: true,
     current: CurrentTaste {
         still: 0.80,
         best: [0.03, 0.10],
@@ -597,6 +603,7 @@ const SARCOPHYTON: Traits = Traits {
     dim_par: 40.0,
     // "Moderate": it keeps the polyps moving and does not fold the cap. Young ones grew a little
     // faster at 5 than at 15 cm/s
+    on_sand: false,
     current: CurrentTaste {
         still: 0.65,
         best: [0.04, 0.15],

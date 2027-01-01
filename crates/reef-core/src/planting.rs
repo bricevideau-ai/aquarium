@@ -212,9 +212,7 @@ impl ReefWorld {
     /// How patch `i` suits a new coral of `kind`, or `moving`, one that is in the tank already.
     /// `None` if `kind` is no coral.
     pub fn spot_for(&self, kind: Kind, i: usize, moving: Option<CoralId>) -> Option<Spot> {
-        let p = &self.baked.patches;
-        let at = p.pos(i);
-        let normal = p.normal(i);
+        let (at, normal) = self.ground_at(i);
         let above: V3 =
             std::array::from_fn(|k| at[k] + LIGHT_OFF_M * normal[k] + [0.0, LIGHT_UP_M, 0.0][k]);
         let cell = {
@@ -279,26 +277,39 @@ impl ReefWorld {
         })
     }
 
+    /// Patch `i`, and the way off it; sand as it lies now.
+    fn ground_at(&self, i: usize) -> (V3, V3) {
+        let p = &self.baked.patches;
+        let (at, normal) = (p.pos(i), p.normal(i));
+        if p.material[i] != PatchMaterial::SandTop as u8 {
+            return (at, normal);
+        }
+        let [x, _, z] = at;
+        ([x, self.sand.height_at(x, z), z], self.sand.normal_at(x, z))
+    }
+
     /// Why the tank leaves no place on patch `i`, other corals apart.
     fn refusal(&self, kind: Kind, i: usize) -> Option<Refusal> {
         let (p, field) = (&self.baked.patches, &self.baked.field);
         let tank = &field.tank;
-        let q = p.pos(i);
+        let (q, n) = self.ground_at(i);
+        let material = PatchMaterial::from_u8(p.material[i]);
+        let on_sand = matches!(kind, Kind::Mat(s) if s.traits().on_sand)
+            && material == PatchMaterial::SandTop;
         let needs = match kind {
             Kind::Stony(_) => STONY_NEEDS,
             Kind::Mat(s) if matches!(s.traits().form, Form::Leather(_)) => LEATHER_NEEDS,
             _ => MAT_NEEDS,
         };
-        let n = p.normal(i);
         let over: V3 =
             std::array::from_fn(|k| q[k] + OFF_ROCK_M * n[k] + [0.0, needs.tall_m, 0.0][k]);
         let side = q[0].min(tank.length_x - q[0]);
         let pump = |c: &crate::config::PumpConfig| dist(c.position, q) < PUMP_M;
-        if PatchMaterial::from_u8(p.material[i]) != PatchMaterial::LiveRock {
+        if material != PatchMaterial::LiveRock && !on_sand {
             Some(Refusal::NotOnRock)
         } else if n[1] < OVERHANG {
             Some(Refusal::FacesDown)
-        } else if q[1] < field.sand_height(q[0], q[2]) + SAND_M {
+        } else if !on_sand && q[1] < field.sand_height(q[0], q[2]) + SAND_M {
             Some(Refusal::InTheSand)
         } else if q[1] > tank.water_surface_y - needs.headroom_m {
             Some(Refusal::AtTheSurface)
@@ -350,7 +361,7 @@ impl ReefWorld {
         }
         match id {
             CoralId::Stony(seed) => self.corals.relocate(seed, i, &self.baked),
-            CoralId::Mat(seed) => self.mat_corals.relocate(seed, i, &self.baked),
+            CoralId::Mat(seed) => self.mat_corals.relocate(seed, i, &self.baked, &self.sand),
         }
         self.corals_rearranged();
         true

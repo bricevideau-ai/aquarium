@@ -33,13 +33,27 @@ How to read the tables: [README](README.md#how-to-read-these-pages).
 
 For all three: photosynthesis at most 105 and respiration 24 mg O2/m²/h, tissue 0.85 mol C/m² of disc with C:N 7 and C:P 160, nutrient uptake like the other mat corals. *Ricordea* reaches its full photosynthesis at the 40 to 60 µmol/m²/s where Parr 2019 found it does best. Growth was tuned to double the disc area in one and a half to two months in good water. Recovery from bleaching leans on Kuguru et al. 2007 ([doi](https://doi.org/10.1007/s00227-006-0589-5), not reread). Colours are matched by eye to photographs from the trade, taken under blue light.
 
+## On the sand
+
+All three also settle on open sand, by the same rules of light, current and room as on rock. The owner of this project has seen it, above all on coarse sand. Books and hobby articles speak of rock and of dead coral rubble ([TFH on *Ricordea*](https://www.tfhmagazine.com/articles/saltwater/ricordea-florida)), and **no measurement of grain size was found**.
+
+| What | In the model | Published | Basis |
+| --- | --- | --- | --- |
+| What holds a disc on loose grains | the weight in water of one layer of grains under its foot, against the drag on the disc, which is 2.8 times as wide. With 3.5 mm grains it stays up to about 13 cm/s, with 0.5 mm grains up to 5 cm/s | – | mechanics; that it grips one layer of grains is **assumed** |
+| Drag of the disc | 0.5, from its area seen from above | – | **assumed** |
+| Too strong a current for the grains | nothing settles there, and a disc that is there rolls to the nearest place that will do | – | assumed |
+| Sand that is dug away or slides | the disc goes down with its grains | – | assumed |
+| Sand that falls on it | takes its light, food and nutrients as far as it covers it; it works its way up by 2 mm a day | – | **assumed** |
+
+Fines among the grains make them lighter on average. Young discs settle up to 4.4 cm from their mother, so a stand on a rock reaches the sand only from its foot; loose pieces can land anywhere.
+
 The current each of them likes has [its own page](current-and-corals.md).
 
 ## Open doubts
 
 - **Light for *Ricordea florida*.** Parr 2019 found it does best at 40 to 60 µmol/m²/s and is stressed in the light of open shallow reefs. The model now harms it above 100. That number is assumed, since the summary gives none.
 - Any measured respiration, photosynthesis or growth, per area or per weight.
-- Not modelled: closing over prey, stinging and overgrowing neighbours (a relative went from 42.5 to 53% of a reef in six months, [Lakshadweep study](https://www.researchsquare.com/article/rs-244068/v1), not reread), creeping towards the shade as *D. unguja* does ([Kuguru et al. 2008](https://int-res.com/abstracts/meps/v369/p115-129), not reread), and spreading onto sand, which the owner of this project has seen on coarse sand.
+- Not modelled: closing over prey, stinging and overgrowing neighbours (a relative went from 42.5 to 53% of a reef in six months, [Lakshadweep study](https://www.researchsquare.com/article/rs-244068/v1), not reread), creeping towards the shade as *D. unguja* does ([Kuguru et al. 2008](https://int-res.com/abstracts/meps/v369/p115-129), not reread).
 
 ## References
 

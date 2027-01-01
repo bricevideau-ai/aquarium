@@ -86,6 +86,7 @@ use rayon::prelude::*;
 use reef_kernels::chem::{
     solve_carbonate_system, SP_CA, SP_DIC, SP_DOC, SP_NO3, SP_O2, SP_PO4, SP_TA, SP_TAN,
 };
+use reef_kernels::granular::{G, RHO_GRAIN, RHO_W};
 use reef_kernels::rates::{best_at, q10_from};
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::units::{molar_mass, SECONDS_PER_DAY};
@@ -110,6 +111,7 @@ use crate::matter::{
 use crate::nearby::Nearby;
 use crate::random::{roll, unit_24};
 use crate::rockwork::Moves;
+use crate::sandbed::{SandSurface, FINES_D_M};
 use crate::vec3::{dist, normalize};
 
 // The rest holds for all of them, assumed where no source is given
@@ -263,6 +265,18 @@ mod ground {
     pub const FREE_M: f32 = 0.010;
     /// Light is looked up this far off the ground.
     pub const LIGHT_M: f32 = 0.025;
+}
+
+/// Mushrooms on loose sand. What holds them is the weight of the grains their foot sticks to.
+mod loose {
+    /// Drag of a disc in water that streams over it, from its area seen from above (assumed).
+    pub const DRAG: f32 = 0.5;
+    /// How fast a disc works its way up through sand that came to lie on it (m/day, assumed).
+    pub const CLIMBS_M_PER_DAY: f32 = 0.002;
+    /// They stand up to this far from the middle of their 2 cm of sand, either way (m).
+    pub const ASIDE_M: f32 = 0.008;
+    /// The slope of the sand is taken over this far to each side (m), about the width of a foot.
+    pub const SLOPE_OVER_M: f32 = 0.010;
 }
 
 /// How heads stand on sloping ground: how much of its normal, and of the way up, there is in their axis (by
@@ -493,6 +507,19 @@ impl Head {
         std::array::from_fn(|k| self.anchor[k] + l * a[k])
     }
 
+    /// How much of it lies under sand, 0 to 1, of one that stands on sand.
+    pub fn buried(&self, sand: &SandSurface) -> f32 {
+        let [x, y, z] = self.anchor;
+        ((sand.height_at(x, z) - y) / self.stalk_m()).clamp(0.0, 1.0)
+    }
+
+    /// Go with the sand it stands on for `days`: down with the grains at its foot, and slowly up through
+    /// what falls on it.
+    fn follow(&mut self, sand: &SandSurface, days: f32) {
+        let [x, y, z] = self.anchor;
+        self.anchor[1] = sand.height_at(x, z).min(y + loose::CLIMBS_M_PER_DAY * days);
+    }
+
     /// Speed of the water that passes it (m/s).
     pub fn speed(&self, flow: &FlowFieldCache) -> f32 {
         let Form::Leather(_) = self.traits().form else {
@@ -592,7 +619,7 @@ pub struct MatCoralState {
 pub struct MatCoralTelemetry {
     pub heads: usize,
     pub polyps: f32,
-    /// Rock and glass under its crowns (cm^2).
+    /// Rock, glass and sand under its crowns (cm^2).
     pub cover_cm2: f32,
     /// Mean beats per minute.
     pub beats: f32,
@@ -620,6 +647,7 @@ struct Ground<'a> {
     flow: &'a FlowFieldCache,
     pumps: &'a [PumpConfig],
     macroalga: &'a MacroalgaState,
+    sand: &'a SandSurface,
     corals: &'a [([f32; 3], f32)],
     corals_near: Nearby,
     /// Nobody scrapes the back glass clean.
@@ -671,6 +699,7 @@ impl MatCoralState {
         flow: &FlowFieldCache,
         pumps: &[PumpConfig],
         macroalga: &MacroalgaState,
+        sand: &SandSurface,
         corals: &CoralState,
         glass: bool,
         seed: u64,
@@ -690,7 +719,7 @@ impl MatCoralState {
         });
         let mut founders = already.min(count);
         let stony = corals.obstacles();
-        let ground = Ground::new(baked, light, flow, pumps, macroalga, &stony, glass);
+        let ground = Ground::new(baked, light, flow, pumps, macroalga, sand, &stony, glass);
         let traits = species.traits();
         while founders < count {
             let k = founders;
@@ -802,9 +831,10 @@ impl MatCoralState {
             k + FRAGMENTS * if later { steps } else { steps % FRAGMENTS }
         });
         let mut h = settle(species, baked, i, founder as u8, polyps, tissue, seed);
-        if traits.packs {
+        if traits.packs || ground.is_sand(i) {
             h.normal = ground.out(i);
         }
+        h.anchor = ground.onto(i, h.anchor);
         self.heads.push(h);
         // The other polyps of the piece, close around the first and no two of a size
         let middle = baked.patches.pos(i);
@@ -818,6 +848,7 @@ impl MatCoralState {
                     let n = ground.out(i);
                     let beside = self.beside_patch(&standing, baked, i);
                     spots(baked, i, seed ^ j)
+                        .map(move |q| ground.onto(i, q))
                         .filter_map(move |q| Some((Self::fit(&beside, q, n, traits)?, i, q, n)))
                 })
                 .map(|(gap, i, q, n)| {
@@ -898,6 +929,7 @@ impl MatCoralState {
         flow: &FlowFieldCache,
         pumps: &[PumpConfig],
         macroalga: &MacroalgaState,
+        sand: &SandSurface,
         corals: &CoralState,
         glass: bool,
         seed: u64,
@@ -908,17 +940,30 @@ impl MatCoralState {
             return;
         }
         let stony = corals.obstacles();
-        let ground = Ground::new(baked, light, flow, pumps, macroalga, &stony, glass);
+        let ground = Ground::new(baked, light, flow, pumps, macroalga, sand, &stony, glass);
         self.add(species, i, k, form, pieces, config, &ground, seed);
         self.set_founders(species, k + 1);
         self.refresh(baked);
     }
 
     /// Cut the head with this seed off and let it take hold on patch `i`.
-    pub(crate) fn relocate(&mut self, seed: u32, i: usize, baked: &BakedAquascape) {
+    pub(crate) fn relocate(
+        &mut self,
+        seed: u32,
+        i: usize,
+        baked: &BakedAquascape,
+        sand: &SandSurface,
+    ) {
         for h in self.heads.iter_mut().filter(|h| h.seed == seed) {
             let p = &baked.patches;
             h.anchor = baked.patches.pos(i);
+            if is_sand(baked, i) {
+                let [x, _, z] = h.anchor;
+                h.anchor[1] = sand.height_at(x, z);
+                h.normal = off_sand(sand, x, z);
+                h.patch = i;
+                continue;
+            }
             h.normal = if h.traits().packs {
                 smooth_normal(baked, h.anchor, 0..p.len())
             } else {
@@ -1153,8 +1198,15 @@ impl MatCoralState {
             let area = h.area_m2();
             let a_s = area * dt_s;
             let mut gain = Cnp::default();
+            // What sand covers gets neither light nor fresh water
+            let clear = if is_sand(tank.baked, h.patch) {
+                h.follow(tank.sand, days);
+                1.0 - h.buried(tank.sand)
+            } else {
+                1.0
+            };
             let speed = h.speed(tank.flow);
-            let (exchange, open) = (t.current.exchange(speed), t.current.open(speed));
+            let (exchange, open) = (t.current.exchange(speed), clear * t.current.open(speed));
 
             // Particles that stick to it
             let part = 1.0 - (-t.clearance * exchange * open * a_s / water_m3).exp();
@@ -1183,7 +1235,7 @@ impl MatCoralState {
             let dark = tank.light.bulk_peak_par[i] <= 0.0 && above < tank.light.bulk_peak_par.len();
             let lit = if dark { above } else { i };
             let canopy = tank.macroalga.canopy_light.get(lit).unwrap_or(&1.0);
-            let peak = tank.light.bulk_peak_par[lit] * canopy * h.open;
+            let peak = tank.light.bulk_peak_par[lit] * canopy * h.open * clear;
             let ik = (IK_RATIO * peak).clamp(t.ik_range[0], t.ik_range[1]);
             let pigment = pigment(h.symbionts);
             let f_t = best_at(temp, BEST_C, WARMTH_WIDTH_C);
@@ -1321,6 +1373,7 @@ impl MatCoralState {
                 tank.flow,
                 pumps,
                 tank.macroalga,
+                tank.sand,
                 &stony,
                 glass,
             );
@@ -1422,10 +1475,37 @@ impl MatCoralState {
         Some(gap(near[0]) + gap(near[1]))
     }
 
+    /// Heads on sand whose grains do not hold them in the current come to rest at the nearest place that will do.
+    fn roll(&mut self, ground: &Ground) {
+        for k in 0..self.heads.len() {
+            let h = &mut self.heads[k];
+            let t = h.traits();
+            if !ground.is_sand(h.patch) {
+                continue;
+            }
+            h.normal = off_sand(ground.sand, h.anchor[0], h.anchor[2]);
+            if ground.holds(h.patch, t) {
+                continue;
+            }
+            let h = &self.heads[k];
+            let (from, standing) = (h.anchor, self.standing());
+            let site = (0..ground.baked.patches.len())
+                .filter(|&i| i != h.patch && ground.suits(i, t))
+                .map(|i| (i, ground.place(i, h.seed)))
+                .filter(|&(_, q)| self.has_room(&standing, q, t))
+                .min_by(|a, b| dist(a.1, from).total_cmp(&dist(b.1, from)));
+            if let Some((i, q)) = site {
+                let h = &mut self.heads[k];
+                (h.patch, h.anchor, h.normal) = (i, q, ground.facing(i));
+            }
+        }
+    }
+
     /// Large heads divide where there is room next to them, and now and then lose a piece that
     /// takes hold somewhere else.
     fn spread(&mut self, ground: &Ground, days: f32) {
         let (baked, p) = (ground.baked, &ground.baked.patches);
+        self.roll(ground);
         let standing = self.standing();
         for k in 0..self.heads.len() {
             let t = self.heads[k].traits();
@@ -1458,7 +1538,7 @@ impl MatCoralState {
                     .filter(move |&q| dist(disc_over(q, n, t), disc) < far)
                     .filter_map(move |q| Some((Self::fit(&beside, q, n, t)?, q, n)))
             };
-            let out = |i: usize| p.normal(i);
+            let out = |i: usize| ground.facing(i);
             let site = if loose {
                 // Wherever chance takes it: the first place that will do, in the order of its luck
                 let mut order: Vec<_> = (0..p.len()).map(|i| (chance(i), i)).collect();
@@ -1469,7 +1549,7 @@ impl MatCoralState {
                         if t.packs {
                             return packed(i, f32::INFINITY).last().map(|(_, q, n)| (i, q, n));
                         }
-                        let q = baked.patches.pos(i);
+                        let q = ground.place(i, seed);
                         self.has_room(&standing, q, t).then(|| (i, q, out(i)))
                     })
             } else if t.packs {
@@ -1487,8 +1567,9 @@ impl MatCoralState {
                     .max_by(|a, b| a.0.total_cmp(&b.0))
                     .map(|(_, site)| site)
             } else {
-                (ground.patches.around(from, next_to.end).into_iter())
-                    .map(|i| (i, baked.patches.pos(i)))
+                (ground.patches.around(from, next_to.end + loose::ASIDE_M))
+                    .into_iter()
+                    .map(|i| (i, ground.place(i, seed)))
                     .filter(|&(i, q)| {
                         next_to.contains(&dist(q, from))
                             && ground.suits(i, t)
@@ -1612,12 +1693,14 @@ struct Standing {
 const ASKED: [usize; 4] = [SP_TAN, SP_NO3, SP_PO4, SP_DOC];
 
 impl<'a> Ground<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         baked: &'a BakedAquascape,
         light: &'a LightFieldCache,
         flow: &'a FlowFieldCache,
         pumps: &'a [PumpConfig],
         macroalga: &'a MacroalgaState,
+        sand: &'a SandSurface,
         corals: &'a [([f32; 3], f32)],
         glass: bool,
     ) -> Self {
@@ -1628,6 +1711,7 @@ impl<'a> Ground<'a> {
             flow,
             pumps,
             macroalga,
+            sand,
             corals,
             corals_near: Nearby::new(corals.iter().copied()),
             glass,
@@ -1664,30 +1748,81 @@ impl<'a> Ground<'a> {
             .growth(speed_over(self.flow, t, self.baked.patches.pos(i), out))
     }
 
-    /// Rock or back glass with light and room for a head (other heads apart).
+    fn is_sand(&self, i: usize) -> bool {
+        is_sand(self.baked, i)
+    }
+
+    /// `q` on patch `i`, at the height at which the sand lies now if it is one of sand.
+    fn onto(&self, i: usize, q: [f32; 3]) -> [f32; 3] {
+        if self.is_sand(i) {
+            [q[0], self.sand.height_at(q[0], q[2]), q[2]]
+        } else {
+            q
+        }
+    }
+
+    /// Where a head comes to stand on patch `i`: in its middle, but anywhere on sand.
+    fn place(&self, i: usize, seed: u32) -> [f32; 3] {
+        let mut q = self.baked.patches.pos(i);
+        if self.is_sand(i) {
+            for (k, axis) in [0, 2].into_iter().enumerate() {
+                let roll = unit_24(hash_u32(seed ^ (2 * i + k) as u32));
+                q[axis] += loose::ASIDE_M * (2.0 * roll - 1.0);
+            }
+        }
+        self.onto(i, q)
+    }
+
+    /// Way off the ground on patch `i`.
+    fn facing(&self, i: usize) -> [f32; 3] {
+        if self.is_sand(i) {
+            let [x, _, z] = self.baked.patches.pos(i);
+            off_sand(self.sand, x, z)
+        } else {
+            self.baked.patches.normal(i)
+        }
+    }
+
+    /// Whether the grains at the foot of a disc on sand patch `i` are heavy enough to hold it in the current.
+    fn holds(&self, i: usize, t: &Traits) -> bool {
+        let [x, _, z] = self.baked.patches.pos(i);
+        let fines = self.sand.fines_at(x, z);
+        let grain = fines * FINES_D_M + (1.0 - fines) * self.sand.d_coarse_m;
+        let speed = speed_over(self.flow, t, self.place(i, 0), self.facing(i));
+        speed < held_to(grain, self.sand.porosity, t.crown)
+    }
+
+    /// Ground with light and room for a head (other heads apart): rock, back glass, and for some species sand.
     fn suits(&self, i: usize, t: &Traits) -> bool {
+        if self.is_sand(i) && !(t.on_sand && self.holds(i, t)) {
+            return false;
+        }
         self.par(i) > t.dim_par && *self.free[i].get_or_init(|| self.is_free(i))
     }
 
     /// Way out of the rock around patch `i`, over the bumps smaller than a polyp.
     fn out(&self, i: usize) -> [f32; 3] {
+        if self.is_sand(i) {
+            return self.facing(i);
+        }
         *self.out[i].get_or_init(|| {
             let q = self.baked.patches.pos(i);
             smooth_normal(self.baked, q, self.patches.around(q, SMOOTH_OVER_M))
         })
     }
 
-    /// Rock or back glass with room for a head (other heads apart).
+    /// Rock, sand or back glass with room for a head (other heads apart).
     fn is_free(&self, i: usize) -> bool {
         let (p, field) = (&self.baked.patches, &self.baked.field);
         let on = match PatchMaterial::from_u8(p.material[i]) {
             PatchMaterial::LiveRock => p.norm_y[i] > ground::OVERHANG,
             PatchMaterial::GlassBack => self.glass,
+            PatchMaterial::SandTop => true,
             _ => false,
         };
         let q = self.baked.patches.pos(i);
         let tank = &field.tank;
-        on && q[1] > field.sand_height(q[0], q[2]) + ground::SAND_M
+        on && (self.is_sand(i) || q[1] > field.sand_height(q[0], q[2]) + ground::SAND_M)
             && q[1] < tank.water_surface_y - ground::SURFACE_M
             && q[0].min(tank.length_x - q[0]) > ground::SIDE_M
             && tank.depth_z - q[2] > ground::FRONT_M
@@ -1709,6 +1844,27 @@ impl<'a> Ground<'a> {
                 q[2] + ground::OFF_M * p.norm_z[i],
             ]) > ground::FREE_M
     }
+}
+
+fn is_sand(baked: &BakedAquascape, i: usize) -> bool {
+    baked.patches.material[i] == PatchMaterial::SandTop as u8
+}
+
+/// Way off the sand at a foot.
+fn off_sand(sand: &SandSurface, x: f32, z: f32) -> [f32; 3] {
+    let e = loose::SLOPE_OVER_M;
+    normalize([
+        sand.height_at(x - e, z) - sand.height_at(x + e, z),
+        2.0 * e,
+        sand.height_at(x, z - e) - sand.height_at(x, z + e),
+    ])
+}
+
+/// Fastest water (m/s) in which a disc `crown` times as wide as its foot stays put on loose grains of this size
+/// (m). It lies there by the weight of the layer of grains that its foot sticks to, against the drag on the disc.
+fn held_to(grain_m: f32, porosity: f32, crown: f32) -> f32 {
+    let weight_pa = (RHO_GRAIN - RHO_W) * G * (1.0 - porosity) * grain_m;
+    (2.0 * weight_pa / (loose::DRAG * RHO_W)).sqrt() / crown
 }
 
 fn touches(q: [f32; 3], ball: &([f32; 3], f32)) -> bool {

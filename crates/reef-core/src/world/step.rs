@@ -261,6 +261,7 @@ impl ReefWorld {
             photoperiod: &self.config.light.photoperiod,
             ecology: &mut self.ecology,
             macroalga: &mut self.macroalga,
+            sand: &self.sand,
         };
         self.corals.step(&mut site, dt_s, flux);
         self.mat_corals.step(
