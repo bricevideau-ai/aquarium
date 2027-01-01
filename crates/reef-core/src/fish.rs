@@ -46,7 +46,7 @@ use crate::fish_swim::{rest, Motion, Sea, Shelter, Shoal, Station, Swimmer, Terr
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
-use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_FISH};
+use crate::matter::{breath, gone_in, nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_FISH};
 use crate::random::{roll, unit_24};
 use crate::sandbed::SandSurface;
 use crate::seaweed::Grazer;
@@ -887,7 +887,7 @@ impl FishState {
         }
         let mut caught = [f.gut, f.waste];
         for (new, old) in caught.iter_mut().zip(had) {
-            new.add(old.scaled(-1.0));
+            new.take_off(old);
         }
         let mut food = caught[0];
         food.add(caught[1]);
@@ -1034,11 +1034,11 @@ impl FishState {
     /// Digest, breathe, grow, excrete and defecate.
     fn metabolize(&mut self, f: &mut Fish, tank: &mut Waters, days: f32, flux: &mut [f32]) {
         let cell = open_cell(tank.chem, f, tank.baked);
-        let passed = 1.0 - (-(days / GUT_DAYS) as f64).exp();
+        let passed = gone_in(days, GUT_DAYS);
         let fed = ((f.condition() - STARVED) / (1.0 - STARVED)).clamp(0.0, 1.0);
         let resp = (resting_mol_c_day(f.species.fresh_mass_g(f.length_m), tank.temp_c[cell])
             * ACTIVE
-            * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
+            * breath(RESP_STARVED, fed)
             * breath_left(f)
             * f.standing.breathes()
             * days) as f64;
@@ -1106,7 +1106,7 @@ impl FishState {
         }
         let slime = f.soft.scaled(SLIME * f.itch as f64);
         if tank.shrimps.clean(slime, f.random()) {
-            f.soft.add(slime.scaled(-1.0));
+            f.soft.take_off(slime);
             self.returned.add(slime);
             f.itch *= ITCH_LEFT;
             self.tally(f.species).cleanings += 1;

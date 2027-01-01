@@ -21,7 +21,6 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
-use reef_kernels::chem::{SP_CA, SP_DIC, SP_MG, SP_TA};
 use reef_kernels::ecology::{ALGAE_CYANO, ALGAE_DIATOM, ALGAE_TURF};
 use reef_kernels::rates::q10_from;
 use reef_kernels::sdf_math::hash_u32;
@@ -38,7 +37,9 @@ use crate::ecology::{
 use crate::light::LightFieldCache;
 use crate::macroalga::MacroalgaState;
 use crate::mat_coral::{MatCoralState, MatSpecies};
-use crate::matter::{nh3_wasting, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
+use crate::matter::{
+    breath, gone_in, nh3_wasting, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE,
+};
 use crate::random::{roll, unit_16};
 use crate::rockwork::Moves;
 use crate::seaweed::Grazer;
@@ -867,17 +868,13 @@ impl UrchinState {
         let q10 = q10_from(RESP_Q10, tank.temp_c[cell], RESP_AT_C);
         let omega = tank.chem.omega_arag[cell];
 
-        let digested = u.gut.scaled(1.0 - (-(days / GUT_DAYS) as f64).exp());
-        u.gut.add(digested.scaled(-1.0));
+        let digested = u.gut.split_off(gone_in(days, GUT_DAYS));
 
         let fed = u
             .fullness()
             .max(((u.condition() - STARVED) / FASTING_RANGE).clamp(0.0, 1.0));
-        let resp = (RESP
-            * u.fresh_g().powf(RESP_EXP)
-            * q10
-            * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
-            * days) as f64;
+        let resp =
+            (RESP * u.fresh_g().powf(RESP_EXP) * q10 * breath(RESP_STARVED, fed) * days) as f64;
         let nh3 = tank.chem.nh3_mg_l(cell, tank.temp_c[cell]);
         let resp = resp + u.soft.c * nh3_wasting(nh3, NH3_LC50_INVERTEBRATE, STARVED, days);
         // A well-fed urchin lengthens; a thin one first puts flesh back on
@@ -888,13 +885,7 @@ impl UrchinState {
         let full = STORES * soft_c_mol(species, u.diameter_m + longer) as f64;
         let wanted = (full - u.soft.c).max(0.0) + resp;
 
-        let used = Cnp {
-            c: (ABSORB[0] * digested.c).min(wanted),
-            n: ABSORB[1] * digested.n,
-            p: ABSORB[2] * digested.p,
-        };
-        let mut feces = digested;
-        feces.add(used.scaled(-1.0));
+        let (used, feces) = digested.absorbed(ABSORB, wanted);
         let spare = 0.5 * u.soft.c;
         let out = MAKEUP.grow(&mut u.soft, used, resp, spare);
         let mut water = Surroundings { flux, n_bulk, cell };
@@ -905,10 +896,7 @@ impl UrchinState {
         u.diameter_m += longer * ready;
         let calcite = ((u.fresh_g() - before) * SKELETON / CALCITE_G_MOL) as f64;
         u.skeleton_mol += calcite;
-        water.give(SP_CA, -calcite * (1.0 - SKELETON_MG as f64));
-        water.give(SP_MG, -calcite * SKELETON_MG as f64);
-        water.give(SP_DIC, -calcite);
-        water.give(SP_TA, -2.0 * calcite);
+        water.lay_calcite(calcite, SKELETON_MG);
 
         leave_waste(tank.ecology, tank.macroalga, tank.baked, u.patch_idx, feces);
         self.returned.add(out);

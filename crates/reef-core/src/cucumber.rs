@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use crate::chemistry::BulkChemState;
 use crate::ecology::{bury_detritus_in_sand, EcologyState, FILM_G_M2};
 use crate::macroalga::MacroalgaState;
-use crate::matter::{nh3_wasting, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
+use crate::matter::{gone_in, nh3_wasting, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
 use crate::percolation::SandBedChemState;
 use crate::random::{roll, unit_24};
 use crate::sand_ground::{clamp_to_tank, dist, mop_up, wrap, Ground, Room};
@@ -635,7 +635,7 @@ impl CucumberState {
         let head = c.head();
         let cell = self.water_cell(tank, head);
         let q10 = q10_from(RESP_Q10, tank.temp_c[cell], RESP_AT_C);
-        let out = 1.0 - (-(days / GUT_DAYS) as f64).exp();
+        let out = gone_in(days, GUT_DAYS);
 
         let mut passed = [0.0; 2];
         for k in 0..2 {
@@ -643,8 +643,7 @@ impl CucumberState {
             c.gut_sand[k] -= passed[k];
             c.rectum_sand[k] += passed[k];
         }
-        let digested = c.gut.scaled(out);
-        c.gut.add(digested.scaled(-1.0));
+        let digested = c.gut.split_off(out);
 
         // Hunger shows in what it can absorb against what it burns
         let full_resp = (RESP * c.fresh_g().powf(RESP_EXP) * q10 * days) as f64;
@@ -658,13 +657,7 @@ impl CucumberState {
         let regain = if c.condition() < 1.0 { REGAINS } else { 1.0 };
         let growth = (soft_c_mol(l + regain * longer) - c.soft.c).max(0.0);
 
-        let used = Cnp {
-            c: (ABSORB[0] * digested.c).min(growth + resp),
-            n: ABSORB[1] * digested.n,
-            p: ABSORB[2] * digested.p,
-        };
-        let mut unused = digested;
-        unused.add(used.scaled(-1.0));
+        let (used, unused) = digested.absorbed(ABSORB, growth + resp);
         c.rectum.add(unused);
         let waste = MAKEUP.grow(&mut c.soft, used, resp, f64::INFINITY);
         c.peak_g = c.peak_g.max(c.fresh_g());
@@ -697,8 +690,7 @@ impl CucumberState {
                 day,
             });
             // Ordinary detritus as far as the composition allows; the rest rots with the litter
-            let feces = c.rectum.scaled(share);
-            c.rectum.add(feces.scaled(-1.0));
+            let feces = c.rectum.split_off(share);
             let mol = tank.ecology.detritus_params;
             let per_g = Cnp::per_gram(&mol);
             let g = (feces.c / per_g.c)

@@ -11,7 +11,6 @@
 //!
 //! Sources in `docs/sources/sea-stars.md`. Constants marked "assumed" have no measurement behind them.
 
-use reef_kernels::chem::{SP_CA, SP_DIC, SP_MG, SP_TA};
 use reef_kernels::rates::q10_from;
 use reef_kernels::sdf_math::hash_u32;
 use reef_kernels::units::{molar_mass, DAYS_PER_YEAR, HOURS_PER_DAY, SECONDS_PER_DAY};
@@ -21,7 +20,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::cucumber::SandFlat;
 use crate::ecology::{leave_waste, EcologyState, LONGEST_FRAME_S, VIEWER_STEP_S};
-use crate::matter::{nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE};
+use crate::matter::{
+    breath, gone_in, nh3_wasting, Body, Cnp, Makeup, Surroundings, NH3_LC50_INVERTEBRATE,
+};
 use crate::random::roll;
 use crate::sand_ground::{clamp_to_tank, dist, mop_up, wrap, Ground, Room};
 use crate::sandbed::SandSurface;
@@ -583,13 +584,11 @@ impl SandStarState {
         let q10 = q10_from(RESP_Q10, tank.temp_c[cell], RESP_AT_C);
         let fed = ((s.condition() - STARVED) / (1.0 - STARVED)).clamp(0.0, 1.0);
         let watt = HEAT.0.exp() * (SOFT_SHARE * s.fresh_g()).powf(HEAT.1);
-        let resp = (watt * SECONDS_PER_DAY / J_PER_MOL_O2
-            * q10
-            * (RESP_STARVED + (1.0 - RESP_STARVED) * fed)
-            * days) as f64;
+        let resp =
+            (watt * SECONDS_PER_DAY / J_PER_MOL_O2 * q10 * breath(RESP_STARVED, fed) * days) as f64;
         let nh3 = tank.chem.nh3_mg_l(cell, tank.temp_c[cell]);
         let resp = resp + s.soft.c * nh3_wasting(nh3, NH3_LC50_INVERTEBRATE, STARVED, days);
-        let passed = 1.0 - (-(days / GUT_DAYS) as f64).exp();
+        let passed = gone_in(days, GUT_DAYS);
         let body = Body {
             soft: &mut s.soft,
             gut: &mut s.gut,
@@ -612,10 +611,7 @@ impl SandStarState {
         s.arm_m += mm_month * 1e-3 / DAYS_PER_MONTH * ready * days;
         let calcite = ((s.fresh_g() - before) * SKELETON / CALCITE_G_MOL) as f64;
         s.skeleton_mol += calcite;
-        water.give(SP_CA, -calcite * (1.0 - SKELETON_MG as f64));
-        water.give(SP_MG, -calcite * SKELETON_MG as f64);
-        water.give(SP_DIC, -calcite);
-        water.give(SP_TA, -2.0 * calcite);
+        water.lay_calcite(calcite, SKELETON_MG);
 
         leave_waste(tank.ecology, tank.macroalga, tank.baked, patch, feces);
         self.returned.add(out);

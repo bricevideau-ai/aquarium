@@ -1,7 +1,9 @@
 //! Carbon, nitrogen and phosphorus on their way through what lives in the tank: what it is made of,
 //! how it digests, grows and excretes, and how it shares what the water cannot supply.
 
-use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_O2, SP_PO4, SP_TA, SP_TAN};
+use std::collections::HashMap;
+
+use reef_kernels::chem::{SP_CA, SP_DIC, SP_DOC, SP_MG, SP_O2, SP_PO4, SP_TA, SP_TAN};
 use reef_kernels::ecology::DetritusParams;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +20,40 @@ impl Cnp {
         self.c += o.c;
         self.n += o.n;
         self.p += o.p;
+    }
+
+    pub(crate) fn take_off(&mut self, o: Cnp) {
+        self.c -= o.c;
+        self.n -= o.n;
+        self.p -= o.p;
+    }
+
+    /// Takes out the share `k` of all three.
+    pub(crate) fn split_off(&mut self, k: f64) -> Cnp {
+        let part = self.scaled(k);
+        self.take_off(part);
+        part
+    }
+
+    /// What an animal absorbs of this food, the share `k` of each, but no more carbon than it wants; and the rest.
+    pub(crate) fn absorbed(self, k: [f64; 3], wanted_c: f64) -> (Cnp, Cnp) {
+        let used = Cnp {
+            c: (k[0] * self.c).min(wanted_c),
+            n: k[1] * self.n,
+            p: k[2] * self.p,
+        };
+        let mut rest = self;
+        rest.take_off(used);
+        (used, rest)
+    }
+
+    /// Ammonium, nitrate and phosphate that something has taken up.
+    pub(crate) fn of_nutrients(tan: f64, no3: f64, po4: f64) -> Cnp {
+        Cnp {
+            c: 0.0,
+            n: tan + no3,
+            p: po4,
+        }
     }
 
     pub fn scaled(self, k: f64) -> Cnp {
@@ -77,7 +113,7 @@ impl Makeup {
         });
         soft.add(grown);
         let mut out = absorbed;
-        out.add(grown.scaled(-1.0));
+        out.take_off(grown);
         out
     }
 }
@@ -107,6 +143,16 @@ pub(crate) fn nh3_wasting(nh3_mg_l: f32, lc50: f32, starved: f32, days: f32) -> 
     (1.0 - (-rate * days).exp()) as f64
 }
 
+/// Share of what is in the gut that leaves it in `days`, if food stays `gut_days` on average.
+pub(crate) fn gone_in(days: f32, gut_days: f32) -> f64 {
+    1.0 - (-(days / gut_days) as f64).exp()
+}
+
+/// How much an animal breathes, from `starved` when it has nothing to 1 when it is well `fed` (1).
+pub(crate) fn breath(starved: f32, fed: f32) -> f32 {
+    starved + (1.0 - starved) * fed
+}
+
 /// The body of an animal that sorts its food as it swallows it.
 pub(crate) struct Body<'a> {
     pub soft: &'a mut Cnp,
@@ -122,14 +168,14 @@ impl Body<'_> {
     pub fn digest(self, passed: f64, resp: f64, full: f64) -> (Cnp, Cnp) {
         let digested = self.gut.scaled(passed);
         let mut feces = self.waste.scaled(passed);
-        self.gut.add(digested.scaled(-1.0));
-        self.waste.add(feces.scaled(-1.0));
+        self.gut.take_off(digested);
+        self.waste.take_off(feces);
 
         // What it has no use for leaves with the feces
         let wanted = (full - self.soft.c).max(0.0) + resp;
         let used = digested.scaled((wanted / digested.c.max(1e-30)).min(1.0));
         let mut surplus = digested;
-        surplus.add(used.scaled(-1.0));
+        surplus.take_off(used);
         feces.add(surplus);
 
         let spare = 0.5 * self.soft.c;
@@ -215,12 +261,49 @@ impl Surroundings<'_> {
         self.give(SP_CA, lime);
     }
 
+    /// Give `mol` of calcite to a skeleton, with the share `mg` of magnesium in place of calcium.
+    pub fn lay_calcite(&mut self, mol: f64, mg: f32) {
+        self.give(SP_CA, -mol * (1.0 - mg as f64));
+        self.give(SP_MG, -mol * mg as f64);
+        self.give(SP_DIC, -mol);
+        self.give(SP_TA, -2.0 * mol);
+    }
+
     /// Give `mol` CaCO3 to a shell, or get it back.
     pub fn harden(&mut self, mol: f64) {
         self.give(SP_CA, -mol);
         self.give(SP_DIC, -mol);
         self.give(SP_TA, -2.0 * mol);
     }
+}
+
+/// What one, by its place `who` in a list, asked of a water cell in the current step (`mol` of `N` species).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Request<const N: usize> {
+    pub who: usize,
+    pub bulk: usize,
+    pub want: [f32; N],
+}
+
+/// All that `pending` asked of a cell.
+pub(crate) fn asked_of<const N: usize>(pending: &[Request<N>], bulk: usize) -> [f32; N] {
+    (pending.iter().filter(|r| r.bulk == bulk))
+        .fold([0.0; N], |a, r| std::array::from_fn(|s| a[s] + r.want[s]))
+}
+
+/// All that `pending` asked of each cell it names, on top of what `others` asked of it.
+pub(crate) fn asked_by_cell<const N: usize>(
+    pending: &[Request<N>],
+    others: impl Fn(usize) -> [f32; N],
+) -> HashMap<usize, [f32; N]> {
+    let mut asked = HashMap::new();
+    for r in pending {
+        let sum = asked.entry(r.bulk).or_insert_with(|| others(r.bulk));
+        for (a, w) in sum.iter_mut().zip(r.want) {
+            *a += w;
+        }
+    }
+    asked
 }
 
 /// What the water could not supply of the `N` species that corals asked for.

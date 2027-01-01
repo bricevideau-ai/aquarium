@@ -118,7 +118,9 @@ use crate::ecology::EcologyState;
 use crate::flow::FlowFieldCache;
 use crate::light::LightFieldCache;
 use crate::macroalga::{fluid_cell, MacroalgaState};
-use crate::matter::{nh3_wasting, uptake_dues, BulkFlux, Cnp, Shortfall};
+use crate::matter::{
+    asked_by_cell, asked_of, nh3_wasting, uptake_dues, BulkFlux, Cnp, Request, Shortfall,
+};
 use crate::nearby::Nearby;
 use crate::random::roll;
 use crate::rockwork::Moves;
@@ -632,14 +634,6 @@ impl Size {
     }
 }
 
-/// What a colony asked of one water cell: ammonium, nitrate, phosphate (`mol`).
-#[derive(Clone, Copy, Debug)]
-struct Request {
-    colony: usize,
-    bulk: usize,
-    want: [f32; 3],
-}
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CoralState {
     pub colonies: Vec<Colony>,
@@ -667,7 +661,8 @@ pub struct CoralState {
     pub patch_light: Vec<f32>,
     pub blocked: Vec<bool>,
     #[serde(skip)]
-    pending: Vec<Request>,
+    /// What each colony asked of the water: ammonium, nitrate, phosphate.
+    pending: Vec<Request<3>>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -959,9 +954,7 @@ fn die_back(c: &mut Colony, peak: &[Vec<f32>], day: &Day, days: f32) -> Cnp {
         b.growing &= b.tip().flesh > 0.5;
     }
     let left = (c.area_m2() / was.max(1e-12)).min(1.0);
-    let lost = c.tissue.scaled(1.0 - left as f64);
-    c.tissue.add(lost.scaled(-1.0));
-    lost
+    c.tissue.split_off(1.0 - left as f64)
 }
 
 fn fragment_seed(species: StonySpecies, k: usize, seed: u64) -> u32 {
@@ -1174,7 +1167,7 @@ impl CoralState {
                 lost.add(c.tissue);
                 c.die();
             }
-            self.imported.add(lost.scaled(-1.0));
+            self.imported.take_off(lost);
         }
     }
 
@@ -1399,7 +1392,7 @@ impl CoralState {
                     fluxes.take(sp, q.bulk, q.want[s]);
                 }
                 self.pending.push(Request {
-                    colony: k,
+                    who: k,
                     bulk: q.bulk,
                     want: q.want,
                 });
@@ -1412,14 +1405,14 @@ impl CoralState {
             // Ammonia wastes the tissue
             let nh3 = tank.chem.nh3_mg_l(home, tank.temp_c[home]);
             let lost = c.tissue.scaled(nh3_wasting(nh3, t.nh3_lc50, STARVED, days));
-            gain.add(lost.scaled(-1.0));
+            gain.take_off(lost);
             fluxes.at(home).take_up(lost, 0.0);
 
             // Surplus carbon leaves as mucus, surplus nutrients as ammonium and phosphate
             c.tissue.add(gain);
             let out = surplus(&c.tissue, &tissue, area as f64, days);
-            c.tissue.add(out.scaled(-1.0));
-            gain.add(out.scaled(-1.0));
+            c.tissue.take_off(out);
+            gain.take_off(out);
             self.gained.add(gain);
             // A healthy coral gives off solid mucus with nitrogen in it, one of thin tissue saves it
             let n = (MUCUS_N * (area * dt_s) as f64 * healthy as f64).min(MOST_MUCUS * c.tissue.n);
@@ -1448,10 +1441,10 @@ impl CoralState {
             // Dead tissue rots, the skeleton stays
             if (c.tissue.c as f32) < STARVED * tissue.c as f32 * area {
                 self.fallen.push((c.patch, c.tissue));
-                self.gained.add(c.tissue.scaled(-1.0));
+                self.gained.take_off(c.tissue);
                 c.die();
                 self.died += 1;
-                self.pending.retain(|r| r.colony != k);
+                self.pending.retain(|r| r.who != k);
                 continue;
             }
             let laid = laid * CACO3_G / t.skeleton_g_m3;
@@ -1489,7 +1482,7 @@ impl CoralState {
                 }
                 if lost.c > 0.0 {
                     self.fallen.push((c.patch, lost));
-                    self.gained.add(lost.scaled(-1.0));
+                    self.gained.take_off(lost);
                 }
             }
         }
@@ -1497,8 +1490,7 @@ impl CoralState {
 
     /// Ammonium, nitrate and phosphate (`mol`) that they still ask of cell `bulk`.
     pub(crate) fn asked_of(&self, bulk: usize) -> [f32; 3] {
-        (self.pending.iter().filter(|r| r.bulk == bulk))
-            .fold([0.0; 3], |a, r| std::array::from_fn(|s| a[s] + r.want[s]))
+        asked_of(&self.pending, bulk)
     }
 
     /// Book the nutrients the water really gave. `shortfall` holds the part of each cell's net
@@ -1512,32 +1504,16 @@ impl CoralState {
         n_bulk: usize,
     ) -> [(usize, f64); 3] {
         let pending = std::mem::take(&mut self.pending);
-        // All that was asked of each cell, before any of it is settled
-        let asked: Vec<[f32; 3]> = pending
-            .iter()
-            .map(|r| {
-                let others = others(r.bulk);
-                std::array::from_fn(|s| {
-                    let corals: f32 = pending
-                        .iter()
-                        .filter(|o| o.bulk == r.bulk)
-                        .map(|o| o.want[s])
-                        .sum();
-                    others[s] + corals
-                })
-            })
-            .collect();
+        let corals = asked_by_cell(&pending, |_| [0.0; 3]);
         let mut shortfall = Shortfall::new([SP_TAN, SP_NO3, SP_PO4], n_bulk, shortfall);
-        for (r, asked) in pending.iter().zip(asked) {
-            let got = shortfall.bear(r.bulk, r.want, asked);
-            let c = Cnp {
-                c: 0.0,
-                n: got[0] + got[1],
-                p: got[2],
-            };
-            self.colonies[r.colony].tissue.add(c);
-            self.gained.add(c);
-            let (ta, o2) = uptake_dues(got[0], got[1], got[2]);
+        for r in &pending {
+            let (others, corals) = (others(r.bulk), corals[&r.bulk]);
+            let asked = std::array::from_fn(|s| others[s] + corals[s]);
+            let [tan, no3, po4] = shortfall.bear(r.bulk, r.want, asked);
+            let got = Cnp::of_nutrients(tan, no3, po4);
+            self.colonies[r.who].tissue.add(got);
+            self.gained.add(got);
+            let (ta, o2) = uptake_dues(tan, no3, po4);
             self.due_ta += ta;
             self.due_o2 += o2;
         }
