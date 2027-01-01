@@ -64,7 +64,8 @@ func _init(sun: DirectionalLight3D, spot: SpotLight3D, fill: Light3D, panel: Sta
 	# The whole scene is ~1 m across: keep the shadow cascades on it, or millimetre rock
 	# detail gets blocky shadow-map facets.
 	_sun.directional_shadow_max_distance = SHADOWS_M
-	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	_sun.directional_shadow_split_1 = 0.2
 	_sun.shadow_normal_bias = 0.6
 	_sun.shadow_bias = 0.02
 	_sun.shadow_blur = 1.0
@@ -73,9 +74,9 @@ func _init(sun: DirectionalLight3D, spot: SpotLight3D, fill: Light3D, panel: Sta
 	_spot.shadow_normal_bias = 0.5
 	_env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	_env.tonemap_exposure = 1.0
-	_env.ssao_radius = 0.02
-	_env.ssao_intensity = 2.2
-	_env.ssao_detail = 1.0
+	# No ambient occlusion on the screen: it draws the whole scene once more for its normals, which took a
+	# quarter of the time of a picture in 4K, and the shaders darken their own hollows.
+	_env.ssao_enabled = false
 	_env.volumetric_fog_enabled = true
 	_env.volumetric_fog_density = 0.0
 	_env.volumetric_fog_albedo = Color(0.70, 0.88, 1.0)

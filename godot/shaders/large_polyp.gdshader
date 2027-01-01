@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
+render_mode cull_back, depth_draw_opaque, skip_vertex_transform;
 
 // One large fleshy polyp (reef_procgen::large_polyp has the meaning of UV and UV2): the plump cushion
 // of Caulastrea and the beaded ring of Lobophyllia, whose short tentacles come out after dark, or the crown of long tentacles of the
