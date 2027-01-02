@@ -885,6 +885,8 @@ func _poll_sim() -> void:
 				_redraw_due = true
 			"visual":
 				# Fine eroded rock surface finished meshing on its helper thread
+				if _reef_shader_mat.get_shader_parameter("rock_grain") == null:
+					_reef_shader_mat.set_shader_parameter("rock_grain", ReefController.rock_grain())
 				_redraw_due = true
 			"saved":
 				_long_job_label = ""

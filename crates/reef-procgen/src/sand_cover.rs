@@ -108,7 +108,9 @@ pub fn cover(bed: &Bed, radius: &dyn Fn(f32) -> f32) -> Cover {
         }
     };
     let mut pebbles: Vec<Pebble> = grains.iter().zip(&looks).zip(&ups).map(pebble).collect();
-    pebbles.retain(|p| !is_astray(p, bed.rock_sdf));
+    let held = held(&grains, &pebbles);
+    let mut of_each = held.into_iter();
+    pebbles.retain(|_| of_each.next() == Some(true));
     let (stands, seen) = from_above(&pebbles, bed.size);
     /// Mean height of what one sees, over the surface (m).
     const PROUD_M: f32 = 0.0012;
@@ -130,20 +132,37 @@ pub fn cover(bed: &Bed, radius: &dyn Fn(f32) -> f32) -> Cover {
     }
 }
 
-/// Whether rock has thrown a pebble up that was poured into a narrow gap of it: then it hangs in the water. Those that lie
-/// on a low ledge stay.
-fn is_astray(p: &Pebble, rock_sdf: &dyn Fn(V3) -> f32) -> bool {
-    /// Heights over the bed that none reaches without rock under it, and that none reaches at all (m).
-    const PILED_M: f32 = 0.010;
-    const POURED_M: f32 = 0.026;
-    let up = p.pos[1] - p.bed;
-    /// Rock holds it if it gets so much nearer from its middle down (share of the way): a steep side does not.
-    const UNDER: f32 = 0.5;
-    let down = 1.5 * p.half[1];
-    let below = rock_sdf([p.pos[0], p.pos[1] - down, p.pos[2]]);
-    let lies = below < 0.5 * p.half[1] && rock_sdf(p.pos) - below > UNDER * down;
-    up > POURED_M || up > PILED_M && !lies
+/// Which pebbles something holds: the bed, or a pebble under them that is held itself. The others were thrown up by rock, in
+/// a narrow gap of it: they hang in the water, or lie on its steep sides where nothing would stay.
+fn held(grains: &[Grain], pebbles: &[Pebble]) -> Vec<bool> {
+    /// Grains touch up to this distance, against their size.
+    const TOUCH: f32 = 1.12;
+    /// One rests on another if it lies so much higher, as a share of both their heights.
+    const OVER: f32 = 0.35;
+    let mut under = vec![Vec::new(); grains.len()];
+    crate::grain_pack::each_pair(grains, TOUCH, &mut |i, j, d| {
+        if d[1].abs() > OVER * (grains[i].h + grains[j].h) {
+            let (low, high) = if d[1] > 0.0 { (i, j) } else { (j, i) };
+            under[high].push(low);
+        }
+    });
+    let mut upwards: Vec<usize> = (0..grains.len()).collect();
+    upwards.sort_by(|a, b| grains[*a].pos[1].total_cmp(&grains[*b].pos[1]));
+    let mut held = vec![false; grains.len()];
+    for g in upwards {
+        let p = &pebbles[g];
+        held[g] = match p.pos[1] - p.bed {
+            up if up > PILED_M => false,
+            up if up < BED_M => true,
+            _ => under[g].iter().any(|u| held[*u]),
+        };
+    }
+    held
 }
+
+/// Lower than this over the surface a pebble is part of the bed, and higher than this none is piled up (m).
+const BED_M: f32 = 0.003;
+const PILED_M: f32 = 0.007;
 
 /// Which way is up for each grain: away from those it rests on.
 fn lean(grains: &[Grain]) -> Vec<V3> {
@@ -223,23 +242,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_pebble_over_the_bed_needs_rock_under_it() {
-        let at = |up: f32| Pebble {
-            pos: [0.1, 0.1 + up, 0.1],
-            bed: 0.1,
-            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            half: [0.003, 0.002, 0.003],
-            looks: [0.0; 3],
+    fn a_pebble_over_the_bed_needs_something_under_it() {
+        const H: f32 = 0.002;
+        let at = |ups: &[f32]| {
+            let grain = |up: &f32| Grain {
+                pos: [0.1, 0.1 + up, 0.1],
+                rh: 0.003,
+                h: H,
+            };
+            let pebble = |up: &f32| Pebble {
+                pos: [0.1, 0.1 + up, 0.1],
+                bed: 0.1,
+                axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                half: [0.003, H, 0.003],
+                looks: [0.0; 3],
+            };
+            let grains: Vec<Grain> = ups.iter().map(grain).collect();
+            let pebbles: Vec<Pebble> = ups.iter().map(pebble).collect();
+            held(&grains, &pebbles)
         };
-        let none = |_: V3| 0.02;
-        // Its underside lies on it
-        let ledge = |p: V3| p[1] - 0.113;
-        assert!(!is_astray(&at(0.005), &none));
-        assert!(is_astray(&at(0.015), &none));
-        assert!(!is_astray(&at(0.015), &ledge));
-        // A wall beside it does not hold it
-        assert!(is_astray(&at(0.015), &|p| p[0] - 0.0995));
-        assert!(is_astray(&at(0.08), &|p| p[1] - 0.178));
+        assert_eq!(at(&[0.001]), [true]);
+        assert_eq!(at(&[0.015]), [false]);
+        // On others, down to the bed, or on one that hangs itself
+        assert_eq!(at(&[0.0060, 0.0010, 0.0035]), [true; 3]);
+        assert_eq!(at(&[0.0065, 0.0015, 0.0200]), [false, true, false]);
+        // None is piled up so high
+        assert_eq!(
+            at(&[0.0010, 0.0035, 0.0060, 0.0085]),
+            [true, true, true, false]
+        );
     }
 
     #[test]

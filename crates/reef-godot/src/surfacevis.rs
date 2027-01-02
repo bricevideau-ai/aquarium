@@ -370,18 +370,20 @@ pub(crate) fn surface_faces(
         // the relief (no vertex displacement).
         let mat_code = FINE_ROCK / MATERIALS;
         let first = verts.len() as i32;
+        let v_rest: Vec<[f32; 4]> = (0..n_v)
+            .map(|u| [v_cca[u], v_par[u], v_hlth[u], v_open[u]])
+            .collect();
         for (vi, p) in vr.mesh.positions.iter().enumerate() {
             let n = vr.mesh.normals[vi];
-            let u = vr.coarse_vertex[vi] as usize;
+            let [pink, purple, burgundy] = vr.shown(vi, &v_col);
+            let [cca, par, health, open] = vr.shown(vi, &v_rest);
             verts.push(Vector3::new(p[0], p[1], p[2]));
             norms.push(Vector3::new(n[0], n[1], n[2]));
-            let c = v_col[u];
-            colors.push(Color::from_rgb(c[0], c[1], c[2]));
-            uvs.push(Vector2::new(mat_code, v_cca[u]));
-            uv2s.push(Vector2::new(v_par[u], v_hlth[u]));
-            custom0.push(v_eco[u].map(to_byte));
-            let open = to_byte(v_open[u]);
-            custom1.push([to_byte(vr.mesh.colors[vi][0]), 0, 0, open]);
+            colors.push(Color::from_rgb(pink, purple, burgundy));
+            uvs.push(Vector2::new(mat_code, cca));
+            uv2s.push(Vector2::new(par, health));
+            custom0.push(vr.shown(vi, &v_eco).map(to_byte));
+            custom1.push([to_byte(vr.mesh.colors[vi][0]), 0, 0, to_byte(open)]);
         }
         // Godot front faces are clockwise
         for t in vr.mesh.indices.chunks_exact(3) {
