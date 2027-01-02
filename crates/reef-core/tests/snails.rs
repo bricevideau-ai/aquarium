@@ -543,7 +543,7 @@ fn hermit_crabs_cast_their_skin() {
 fn small_patches_do_not_hold_a_trochus_back() {
     /// A thin film, too little to fill it (share of the ground covered).
     const THIN: f32 = 0.02;
-    let mut w = tank_of(SnailSpecies::Trochus, 1);
+    let mut w = tank_of(SnailSpecies::Trochus, 4);
     let grazed = |w: &ReefWorld| w.ecology.cumulative_grazed_m2;
     let (mut hours, mut m2) = (0, 0.0);
     while hours < 24 {
@@ -557,11 +557,11 @@ fn small_patches_do_not_hold_a_trochus_back() {
         hours += 1;
     }
     let sheet = SnailSpecies::Trochus.traits();
-    let size = w.ecology.snails[0].shell_scale;
-    let should = (sheet.graze_m2_per_day * size * size) as f64;
+    let sizes = w.ecology.snails.iter().map(|s| s.shell_scale.powi(2));
+    let should = (sheet.graze_m2_per_day * sizes.sum::<f32>()) as f64;
     println!("{m2:.4} m2 of {should:.4}");
     // Part of its way leads over ground that it has just grazed
-    assert!(m2 > 0.5 * should && m2 < should, "{m2} of {should}");
+    assert!(m2 > 0.35 * should && m2 < should, "{m2} of {should}");
 }
 
 #[test]

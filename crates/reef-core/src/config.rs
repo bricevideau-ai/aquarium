@@ -62,79 +62,109 @@ impl Default for GlassAlgaePolicy {
     }
 }
 
+/// The day of the lamp: as the sun passes overhead in the tropics, in clear weather.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "SavedPhotoperiod")]
 pub struct PhotoperiodConfig {
-    pub sunrise_start_h: f32,
-    pub peak_start_h: f32,
-    pub peak_end_h: f32,
-    pub sunset_end_h: f32,
+    /// Hours at which the sun is on the horizon; the second may be past 24.
+    pub sunrise_h: f32,
+    pub sunset_h: f32,
     /// Fractional moonlight intensity at night (e.g., 0.005).
     pub moonlight_frac: f32,
+}
+
+/// Tanks saved before 2027 had a lamp that rose from 7 to 9 h and sank from 17 to 19 h, or half a day
+/// later in a refugium. Nobody could set that, so they get the day of today.
+#[derive(Deserialize)]
+struct SavedPhotoperiod {
+    sunrise_h: Option<f32>,
+    sunset_h: Option<f32>,
+    sunrise_start_h: Option<f32>,
+    moonlight_frac: f32,
+}
+
+impl From<SavedPhotoperiod> for PhotoperiodConfig {
+    fn from(saved: SavedPhotoperiod) -> Self {
+        let usual = Self {
+            moonlight_frac: saved.moonlight_frac,
+            ..Default::default()
+        };
+        match (saved.sunrise_h, saved.sunset_h) {
+            (Some(sunrise_h), Some(sunset_h)) => Self {
+                sunrise_h,
+                sunset_h,
+                ..usual
+            },
+            _ if saved.sunrise_start_h.is_some_and(|h| h > 12.0) => usual.opposite(),
+            _ => usual,
+        }
+    }
 }
 
 impl Default for PhotoperiodConfig {
     fn default() -> Self {
         Self {
-            sunrise_start_h: 7.0,
-            peak_start_h: 9.0,
-            peak_end_h: 17.0,
-            sunset_end_h: 19.0,
+            sunrise_h: 6.0,
+            sunset_h: 18.0,
             moonlight_frac: 0.003,
         }
     }
 }
 
+/// Light under a clear sky with the sun `height_deg` above the horizon, relative to that with the sun
+/// overhead: Haurwitz (1945) by day, twilight at and below the horizon.
+fn clear_sky(height_deg: f32) -> f32 {
+    /// What the air takes of light that comes straight down.
+    const AIR: f32 = 0.059;
+    /// Light at sunset, and by how many degrees the sun sinks until a tenth of it is left.
+    const AT_SUNSET: f32 = 0.004;
+    const TENTH_DEG: f32 = 2.9;
+    let up = height_deg.to_radians().sin();
+    let day = if up > 0.0 {
+        up * (AIR - AIR / up).exp()
+    } else {
+        0.0
+    };
+    day.max(AT_SUNSET * 10f32.powf(height_deg.min(0.0) / TENTH_DEG))
+}
+
 impl PhotoperiodConfig {
+    /// Light at noon against the light that the lamp, the corals and all light maps are given for. That
+    /// is what would bring the same light in a day if it shone evenly for ten hours, as lamps over a
+    /// reef tank do and as growth was fitted to.
+    pub const NOON: f32 = 1.348;
+
     /// Lit for as long, half a day later.
     pub fn opposite(&self) -> Self {
-        let later = if self.sunrise_start_h < 12.0 {
-            12.0
-        } else {
-            -12.0
-        };
+        let later = if self.sunrise_h < 12.0 { 12.0 } else { -12.0 };
         Self {
-            sunrise_start_h: self.sunrise_start_h + later,
-            peak_start_h: self.peak_start_h + later,
-            peak_end_h: self.peak_end_h + later,
-            sunset_end_h: self.sunset_end_h + later,
+            sunrise_h: self.sunrise_h + later,
+            sunset_h: self.sunset_h + later,
             ..*self
         }
     }
 
-    /// Part of the time with the lamp at full strength that falls into `[hour, hour + duration_h]`:
-    /// adds up to 1 over a day.
-    pub fn share_of_full_light(&self, hour: f32, duration_h: f32) -> f32 {
-        let full_h = self.peak_end_h - self.peak_start_h;
-        if full_h < 0.1 {
+    /// Part of the bright hours that falls into `[hour, hour + duration_h]`: adds up to 1 over a day.
+    /// They begin two hours after sunrise and end two hours before sunset, at half the light of noon.
+    pub fn share_of_bright_hours(&self, hour: f32, duration_h: f32) -> f32 {
+        const LOW_SUN_H: f32 = 2.0;
+        let bright_h = self.sunset_h - self.sunrise_h - 2.0 * LOW_SUN_H;
+        if bright_h < 0.1 {
             return duration_h / 24.0;
         }
-        let from = (hour - self.peak_start_h).rem_euclid(24.0);
-        // Hours of full light from the start of one until a time after it
-        let lit = |h: f32| (h / 24.0).floor() * full_h + h.rem_euclid(24.0).min(full_h);
-        (lit(from + duration_h) - lit(from)) / full_h
+        let from = (hour - self.sunrise_h - LOW_SUN_H).rem_euclid(24.0);
+        // Bright hours from the start of a day until a time after it
+        let lit = |h: f32| (h / 24.0).floor() * bright_h + h.rem_euclid(24.0).min(bright_h);
+        (lit(from + duration_h) - lit(from)) / bright_h
     }
 
-    /// Smooth cosine-ramped diurnal intensity multiplier in `[moonlight_frac, 1.0]`.
+    /// Light now, from `moonlight_frac` at night to [`Self::NOON`].
     pub fn intensity_at_hour(&self, hour: f32) -> f32 {
-        let mut h = hour.rem_euclid(24.0);
-        // Hours past 24 belong to a day that ends after midnight
-        if h < self.sunrise_start_h {
-            h += 24.0;
-        }
-        if h >= self.peak_start_h && h <= self.peak_end_h {
-            1.0
-        } else if h > self.sunrise_start_h && h < self.peak_start_h {
-            let t =
-                (h - self.sunrise_start_h) / (self.peak_start_h - self.sunrise_start_h).max(1e-3);
-            let s = 0.5 - 0.5 * (std::f32::consts::PI * t).cos();
-            self.moonlight_frac + (1.0 - self.moonlight_frac) * s
-        } else if h > self.peak_end_h && h < self.sunset_end_h {
-            let t = (h - self.peak_end_h) / (self.sunset_end_h - self.peak_end_h).max(1e-3);
-            let s = 0.5 + 0.5 * (std::f32::consts::PI * t).cos();
-            self.moonlight_frac + (1.0 - self.moonlight_frac) * s
-        } else {
-            self.moonlight_frac
-        }
+        let day_h = (self.sunset_h - self.sunrise_h).clamp(0.1, 23.9);
+        let noon = 0.5 * (self.sunrise_h + self.sunset_h);
+        let from_noon = (hour - noon + 12.0).rem_euclid(24.0) - 12.0;
+        let height_deg = 90.0 * (1.0 - from_noon.abs() / (0.5 * day_h));
+        self.moonlight_frac + (Self::NOON - self.moonlight_frac) * clear_sky(height_deg.max(-90.0))
     }
 
     /// Mean intensity multiplier over `[hour, hour + duration_h]` (trapezoid rule on 5-minute
@@ -173,7 +203,72 @@ pub struct LightFixtureConfig {
     /// Optical efficiency converting photon flux to thermal Watts absorbed in tank.
     pub radiant_heat_w_at_peak: f32,
     pub photoperiod: PhotoperiodConfig,
+    /// UV-A (320-400 nm, `µmol/s`) at midday. Only the picture has it: nothing feeds on it or is harmed.
+    #[serde(default)]
+    pub uv_umol_s: f32,
+    #[serde(default)]
+    pub moon: Moonlight,
 }
+
+/// Colour of the light at night. Only for the picture, which shows the night far brighter than it is: what
+/// lives in the tank gets [`PhotoperiodConfig::moonlight_frac`] of the daylight.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Moonlight {
+    /// The bands of [`LightFixtureConfig::peak_flux_umol_s`], 0 to 100.
+    pub percent: [f32; 5],
+    /// 0 to 100.
+    pub uv_percent: f32,
+}
+
+impl Default for Moonlight {
+    fn default() -> Self {
+        READY_MOONS[0].light
+    }
+}
+
+/// A moonlight ready to choose.
+pub struct ReadyMoon {
+    pub name: &'static str,
+    pub arg: &'static str,
+    pub light: Moonlight,
+}
+
+/// The usual one first. The moon shines with the light of the sun, which it throws back redder than it
+/// gets it (from 0.62 in violet to 0.92 in red, and 0.55 in UV; assumed). See `docs/sources/water-light-heat.md`.
+pub const READY_MOONS: [ReadyMoon; 4] = [
+    ReadyMoon {
+        name: "Blue",
+        arg: "blue",
+        light: Moonlight {
+            percent: [10.0, 45.0, 10.0, 4.0, 0.0],
+            uv_percent: 0.0,
+        },
+    },
+    ReadyMoon {
+        name: "Full moon at the surface",
+        arg: "moon",
+        light: Moonlight {
+            percent: [3.0, 7.0, 9.0, 16.0, 33.0],
+            uv_percent: 2.0,
+        },
+    },
+    ReadyMoon {
+        name: "Full moon at 10 m",
+        arg: "moon-10m",
+        light: Moonlight {
+            percent: [8.0, 17.0, 19.0, 21.0, 4.0],
+            uv_percent: 4.0,
+        },
+    },
+    ReadyMoon {
+        name: "Nothing but UV",
+        arg: "uv",
+        light: Moonlight {
+            percent: [0.0; 5],
+            uv_percent: 100.0,
+        },
+    },
+];
 
 /// A lamp ready to choose: name, command line name, and peak light per band as in
 /// [`LightFixtureConfig::peak_flux_umol_s`].
@@ -181,10 +276,12 @@ pub struct ReadyLamp {
     pub name: &'static str,
     pub arg: &'static str,
     pub flux_umol_s: [f32; 5],
+    /// UV-A on top of it (320-400 nm).
+    pub uv_umol_s: f32,
 }
 
 /// The usual lamp first. All give the same 61 µmol/s, so that only the colours differ. Sunlight is the
-/// ASTM G173-03 global spectrum (AM 1.5); under water it is weakened wavelength by wavelength with the
+/// ASTM G173-03 global spectrum (AM 1.5), corrected for a sun overhead (AM 1); under water it is weakened wavelength by wavelength with the
 /// diffuse attenuation of the clearest ocean water (Smith & Baker 1981, Table I). See
 /// `docs/sources/water-light-heat.md`.
 pub const READY_LAMPS: [ReadyLamp; 3] = [
@@ -192,23 +289,27 @@ pub const READY_LAMPS: [ReadyLamp; 3] = [
         name: "Reef LED",
         arg: "reef-led",
         flux_umol_s: [7.5, 26.0, 12.5, 9.5, 5.5],
+        uv_umol_s: 0.0,
     },
     ReadyLamp {
         name: "Sun at the surface",
         arg: "sun",
-        flux_umol_s: [3.8, 7.6, 8.9, 14.1, 26.6],
+        flux_umol_s: [4.0, 7.7, 9.0, 14.0, 26.3],
+        uv_umol_s: 5.1,
     },
     ReadyLamp {
         name: "Sun at 10 m",
         arg: "sun-10m",
-        flux_umol_s: [7.8, 16.0, 16.7, 17.4, 3.1],
+        flux_umol_s: [8.0, 16.2, 16.7, 17.0, 3.1],
+        uv_umol_s: 8.5,
     },
 ];
 
-/// The lamp named `text` in [`READY_LAMPS`], or five numbers separated by commas (`µmol/s`).
-pub fn lamp_from_text(text: &str) -> Result<[f32; 5], String> {
+/// The lamp named `text` in [`READY_LAMPS`], or five numbers separated by commas (`µmol/s`), and its UV if
+/// there is a sixth.
+pub fn lamp_from_text(text: &str) -> Result<([f32; 5], f32), String> {
     if let Some(lamp) = READY_LAMPS.iter().find(|l| l.arg == text) {
-        return Ok(lamp.flux_umol_s);
+        return Ok((lamp.flux_umol_s, lamp.uv_umol_s));
     }
     let numbers: Option<Vec<f32>> = text
         .split(',')
@@ -219,10 +320,17 @@ pub fn lamp_from_text(text: &str) -> Result<[f32; 5], String> {
                 .filter(|f: &f32| f.is_finite() && *f >= 0.0)
         })
         .collect();
-    numbers.and_then(|n| n.try_into().ok()).ok_or_else(|| {
+    let lamp = numbers.and_then(|mut n| {
+        if n.len() == 5 {
+            n.push(0.0);
+        }
+        let [violet, royal, cyan, green, red, uv] = <[f32; 6]>::try_from(n).ok()?;
+        Some(([violet, royal, cyan, green, red], uv))
+    });
+    lamp.ok_or_else(|| {
         let names: Vec<&str> = READY_LAMPS.iter().map(|l| l.arg).collect();
         format!(
-            "needs {} or five numbers separated by commas",
+            "needs {} or five or six numbers separated by commas",
             names.join(", ")
         )
     })
@@ -256,6 +364,8 @@ impl Default for LightFixtureConfig {
             peak_flux_umol_s: READY_LAMPS[0].flux_umol_s,
             radiant_heat_w_at_peak: 14.0,
             photoperiod: PhotoperiodConfig::default(),
+            uv_umol_s: READY_LAMPS[0].uv_umol_s,
+            moon: Moonlight::default(),
         }
     }
 }

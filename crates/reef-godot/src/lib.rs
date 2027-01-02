@@ -7,7 +7,10 @@ use godot::prelude::*;
 
 use reef_core::showcase::SHOWCASES;
 use reef_core::worker::{Job, JobKind, SimSession, Tweak};
-use reef_core::{GlassAlgaePolicy, PanePolicy, TankConfig, READY_LAMPS};
+use reef_core::{
+    GlassAlgaePolicy, Moonlight, PanePolicy, PhotoperiodConfig, TankConfig, READY_LAMPS,
+    READY_MOONS,
+};
 use reef_procgen::arrange::Arrangement;
 use reef_procgen::{AquascapePreset, RockAttachment};
 use reef_vis::export_vtk_bundle;
@@ -318,8 +321,8 @@ impl ReefController {
         self.sim.tweak(Tweak::ScrapeBackGlassDays(days));
     }
 
-    /// Lamps ready to choose, the usual one first: `name`, `arg` and `flux` per band, violet to red
-    /// (µmol/s at midday).
+    /// Lamps ready to choose, the usual one first: `name`, `arg`, `flux` per band, violet to red, and
+    /// `uv` (µmol/s at midday).
     #[func]
     fn ready_lamps(&self) -> VarArray {
         READY_LAMPS
@@ -329,9 +332,61 @@ impl ReefController {
                 d.set("name", l.name);
                 d.set("arg", l.arg);
                 d.set("flux", &PackedFloat32Array::from(l.flux_umol_s));
+                d.set("uv", l.uv_umol_s);
                 d.to_variant()
             })
             .collect()
+    }
+
+    /// Moonlights ready to choose, the usual one first: `name`, `arg`, `flux` per band and `uv` (percent).
+    #[func]
+    fn ready_moons(&self) -> VarArray {
+        READY_MOONS
+            .iter()
+            .map(|m| {
+                let mut d = VarDictionary::new();
+                d.set("name", m.name);
+                d.set("arg", m.arg);
+                d.set("flux", &PackedFloat32Array::from(m.light.percent));
+                d.set("uv", m.light.uv_percent);
+                d.to_variant()
+            })
+            .collect()
+    }
+
+    /// UV of this tank's lamp at midday (µmol/s).
+    #[func]
+    fn lamp_uv(&self) -> f32 {
+        let world = self.sim.view.as_ref();
+        world.map_or(READY_LAMPS[0].uv_umol_s, |w| w.config.light.uv_umol_s)
+    }
+
+    /// Only for looking.
+    #[func]
+    fn set_lamp_uv(&mut self, flux: f32) {
+        self.sim.tweak(Tweak::LampUv(flux));
+    }
+
+    /// Light of this tank at night: `flux` per band and `uv` (percent).
+    #[func]
+    fn moonlight(&self) -> VarDictionary {
+        let world = self.sim.view.as_ref();
+        let moon = world.map_or(Moonlight::default(), |w| w.config.light.moon);
+        let mut d = VarDictionary::new();
+        d.set("flux", &PackedFloat32Array::from(moon.percent));
+        d.set("uv", moon.uv_percent);
+        d
+    }
+
+    /// Only for looking.
+    #[func]
+    fn set_moonlight(&mut self, flux: PackedFloat32Array, uv: f32) {
+        if let Ok(percent) = <[f32; 5]>::try_from(flux.as_slice()) {
+            self.sim.tweak(Tweak::Moonlight(Moonlight {
+                percent,
+                uv_percent: uv,
+            }));
+        }
     }
 
     /// Light this tank's lamp gives off at midday per band (µmol/s).
@@ -591,7 +646,7 @@ impl ReefController {
         telemetry::format_telemetry(&world.telemetry())
     }
 
-    /// Return current diurnal light multiplier (`0.003..1.0`) for driving LED intensity & caustics.
+    /// Light now relative to noon (`0.002..1.0`) for driving LED intensity & caustics.
     #[func]
     fn get_light_multiplier(&self) -> f32 {
         let Some(world) = self.sim.view.as_ref() else {
@@ -602,6 +657,7 @@ impl ReefController {
             .light
             .photoperiod
             .intensity_at_hour(world.hour_of_day())
+            / PhotoperiodConfig::NOON
     }
 
     #[func]

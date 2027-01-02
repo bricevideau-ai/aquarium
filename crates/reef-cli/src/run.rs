@@ -184,8 +184,9 @@ fn apply(args: &RunArgs, world: &mut ReefWorld) {
             world.set_refugium((lph > 0.0).then_some(refugium), flow, light);
         }
     }
-    if let Some(flux) = stock.lamp {
+    if let Some((flux, uv)) = stock.lamp {
         world.set_lamp_spectrum(flux);
+        Tweak::LampUv(uv).apply(world);
     }
     world.config.mat_corals.zoanthus_mixed |= stock.zoanthus_mixed;
     if let Some(cm) = stock.leather_cm {

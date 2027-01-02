@@ -154,10 +154,10 @@ func _ready() -> void:
 	hud_root.add_child(_ui)
 	_settings = TankSettings.new(_ui, controller)
 	_lamps = LampPanel.new(controller)
-	_ui.pages["Care"].add_child(_lamps)
+	_ui.lamps_box.add_child(_lamps)
 	_light = ReefLight.new(sun_light, reef_spot_light, $FillLight,
 		led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D, $WorldEnvironment.environment,
-		controller.ready_lamps()[0]["flux"])
+		controller.ready_lamps()[0]["flux"], controller.ready_moons()[0]["flux"])
 	var hollows := Compositor.new()
 	hollows.compositor_effects = [HollowShade.new()]
 	$WorldEnvironment.compositor = hollows
@@ -347,13 +347,23 @@ func _take_option(arg: String, value: String) -> bool:
 			# Rock depth from which drawn pits are carved at full depth (mm, 2-9)
 			_rock_attachment_mm.z = float(value)
 		"--uv":
-			# Less of it, in percent
+			# In percent
 			if not value.is_valid_float():
 				return false
-			_lamps.set_uv_share(clampf(float(value) / 100.0, 0.0, 1.0))
+			_lamps.night.ask_uv(float(value))
+		"--day-uv":
+			# µmol/s
+			if not value.is_valid_float():
+				return false
+			_lamps.day.ask_uv(float(value))
 		"--lamp":
-			# reef-led, sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red (µmol/s)
-			_lamps.ask(value)
+			# reef-led, sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red (µmol/s), and its UV if it has any
+			if not _lamps.day.ask(value):
+				push_error("--lamp %s: not a lamp" % value)
+		"--moonlight":
+			# blue, moon, moon-10m, uv, or the same colours in percent
+			if not _lamps.night.ask(value):
+				push_error("--moonlight %s: not a moonlight" % value)
 		_:
 			# A setting of the tank, how many of an animal or coral, or how to film them
 			return _settings.take_option(arg, value) or _stock.take_arg(arg, value) or _film.take_arg(arg, value)
@@ -379,8 +389,8 @@ func _take_flag(arg: String) -> void:
 		"--night":
 			_ui.night_toggle.set_pressed_no_signal(true)
 		"--uv":
-			# The UV lamp instead of moonlight at night
-			_lamps.set_uv_share(1.0)
+			# Nothing but UV at night
+			_lamps.night.ask("uv")
 		_:
 			_settings.take_flag(arg)
 
@@ -662,7 +672,7 @@ func _rebuild_tank(with_draft := false) -> void:
 func _panel_settings() -> Dictionary:
 	var out := _stock_settings()
 	out["controls"].merge(_settings.values(["care", "panes"]))
-	out["lamp"] = _lamps.spectrum()
+	out["lamps"] = _lamps.settings()
 	out["pumps"] = _pump_tool.pumps
 	return out
 
@@ -674,8 +684,8 @@ func _restore_settings() -> void:
 	TankSettings.put_back(_own_settings["controls"])
 	_stock.counts = _own_settings["counts"]
 	_stock.leave_corals_out()
-	if _own_settings.has("lamp"):
-		_lamps.set_spectrum(_own_settings["lamp"])
+	if _own_settings.has("lamps"):
+		_lamps.put_back(_own_settings["lamps"])
 		_ui.flow_slider.max_value = ViewerUi.MAX_FLOW_LPH
 		_pump_tool.set_pumps(_own_settings["pumps"])
 	_own_settings = {}
@@ -912,15 +922,15 @@ func _apply_lighting(blend: float) -> void:
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 if not surf_is_overlay else 0.0)
 	for view in _views:
 		view.light(lm)
-	_light.shine(lm, _lamps.uv_share(), _lamps.spectrum())
+	_light.shine(lm, _lamps.day.light(), _lamps.night.light())
 
 func _target_light_multiplier() -> float:
 	if _ui.night_toggle.button_pressed:
 		return ReefLight.NIGHT
 	if _screenshot_path != "" or _ui.hold_midday_toggle.button_pressed:
 		return 1.0
-	# Map photoperiod (0.003 night .. 1.0 midday) with gentle moonlight floor so reef stays legible
-	return clampf(controller.get_light_multiplier(), ReefLight.NIGHT, 1.0)
+	# From a night bright enough to see the reef to midday
+	return lerpf(ReefLight.NIGHT, 1.0, controller.get_light_multiplier())
 
 ## All that is drawn of the tank as it is now, at once: for a change that somebody has asked for. It holds the picture up.
 func _refresh_meshes() -> void:

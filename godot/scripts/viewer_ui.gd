@@ -85,6 +85,8 @@ var pebbles_toggle := UiKit.check("Animals push pebbles", GrainPush.fits(),
 var caustics_slider := UiKit.slider(0.0, 500.0, 10.0, 200.0)
 var _feed_value := UiKit.label("", UiKit.DIM)
 var _flow_value := UiKit.label("", UiKit.DIM)
+## Under "Light" in the Care tab, for the `LampPanel`
+var lamps_box := VBoxContainer.new()
 var _caustics_value := UiKit.label("", UiKit.DIM)
 
 # Measure
@@ -335,6 +337,7 @@ func _add_care() -> void:
 	page.add_child(clean_glass_toggle)
 	page.add_child(UiKit.heading("Light"))
 	page.add_child(UiKit.row([hold_midday_toggle, night_toggle]))
+	page.add_child(lamps_box)
 	_caustics_value.custom_minimum_size.x = 82.0
 	page.add_child(UiKit.row(["Caustics", caustics_slider, _caustics_value],
 		"Light that the ripples focus on sand, rock and animals.\n200 % is usual, as from a lamp made of clusters of LEDs. 100 % is what an even panel gives;\nmore is as from a smaller lamp, with sharper and stronger lines. Only the picture changes."))

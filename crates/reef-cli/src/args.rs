@@ -196,9 +196,9 @@ pub struct StockArgs {
     /// Surface skimmer standing in the tank, which draws in the film on the water and mixes it back (L/h, 0 = none); with `--resume`, left as it is unless given.
     #[arg(long, value_name = "LPH")]
     pub surface_skimmer: Option<f32>,
-    /// Lamp: reef-led (the usual one), sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red light in µmol/s; with `--resume`, left as it is unless given.
+    /// Lamp: reef-led (the usual one), sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red light in µmol/s, and its UV if it has any; with `--resume`, left as it is unless given.
     #[arg(long, value_parser = lamp_from_text, value_name = "LAMP")]
-    pub lamp: Option<[f32; 5]>,
+    pub lamp: Option<([f32; 5], f32)>,
     /// Mix colour forms on each fragment of *Zoanthus* put in.
     #[arg(long)]
     pub zoanthus_mixed: bool,

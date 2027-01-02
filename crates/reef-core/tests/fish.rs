@@ -579,7 +579,8 @@ fn fishes_suffocate_where_oxygen_runs_out() {
     let left = w.fishes.fishes.len();
     hold_o2(&mut w, 0.3);
     keep(&mut w, 1, 0.0);
-    assert!(left >= 4 && w.fishes.fishes.is_empty());
+    // (each had a chance of two in three to live through the day before)
+    assert!(left >= 2 && w.fishes.fishes.is_empty());
     assert_eq!(dead(&w), 6);
     assert_eq!(
         w.shrimps

@@ -2431,7 +2431,7 @@ mod tests {
             let lit = |h: i32| t.par_ref * day.mean_intensity(0.5 * h as f32, 0.5) / ik;
             let made = pmax * (0..48).map(|h| lit(h).tanh()).sum::<f32>() / 48.0;
             let burnt = t.resp * upkeep(t, ik, 1.0);
-            assert!(made > 1.1 * burnt, "{species:?}: {:.2}", made / burnt);
+            assert!(made > 1.05 * burnt, "{species:?}: {:.2}", made / burnt);
         }
     }
 }

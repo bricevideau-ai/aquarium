@@ -68,8 +68,8 @@ pub use cca::{CcaState, CcaTelemetry, CCA_BURGUNDY, CCA_PINK, CCA_PURPLE, N_CCA_
 pub use chemistry::{BiogeochemInputConfig, BulkChemState, BulkChemTelemetry};
 pub use config::{
     lamp_from_text, CleanupCrewConfig, FeedingConfig, GlassAlgaePolicy, HeldWater,
-    LightFixtureConfig, PanePolicy, PhotoperiodConfig, ReadyLamp, TankConfig, ThermalEvapConfig,
-    WaterLevelMode, READY_LAMPS,
+    LightFixtureConfig, Moonlight, PanePolicy, PhotoperiodConfig, ReadyLamp, ReadyMoon, TankConfig,
+    ThermalEvapConfig, WaterLevelMode, READY_LAMPS, READY_MOONS,
 };
 pub use ecology::{EcologyState, EcologyTelemetry, SnailAgent, SnailSpecies};
 pub use fish::{Fish, FishSpecies, FishState, FishTelemetry};

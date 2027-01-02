@@ -1,7 +1,8 @@
 //! Changing the lamp's spectrum in a running tank gives the light that a tank built with it has.
 
 use reef_core::{
-    lamp_from_text, FlowSolveOptions, LightSolveOptions, ReefWorld, TankConfig, READY_LAMPS,
+    lamp_from_text, FlowSolveOptions, LightSolveOptions, PhotoperiodConfig, ReefWorld, TankConfig,
+    READY_LAMPS,
 };
 
 fn build(flux: Option<[f32; 5]>) -> ReefWorld {
@@ -78,10 +79,62 @@ fn the_ready_lamps_differ_only_in_colour() {
     for lamp in &READY_LAMPS {
         let sum: f32 = lamp.flux_umol_s.iter().sum();
         assert!((sum - 61.0).abs() < 0.11, "{}: {sum}", lamp.name);
-        assert_eq!(lamp_from_text(lamp.arg), Ok(lamp.flux_umol_s));
+        assert_eq!(
+            lamp_from_text(lamp.arg),
+            Ok((lamp.flux_umol_s, lamp.uv_umol_s))
+        );
     }
-    assert_eq!(lamp_from_text("1, 2,3,4,5"), Ok([1.0, 2.0, 3.0, 4.0, 5.0]));
-    for wrong in ["moon", "1,2,3", "1,2,3,4,-5", "1,2,3,4,5,6"] {
+    assert_eq!(
+        lamp_from_text("1, 2,3,4,5"),
+        Ok(([1.0, 2.0, 3.0, 4.0, 5.0], 0.0))
+    );
+    assert_eq!(lamp_from_text("1,2,3,4,5,6").unwrap().1, 6.0);
+    for wrong in ["moon", "1,2,3", "1,2,3,4,-5", "1,2,3,4,5,6,7"] {
         assert!(lamp_from_text(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn the_lamp_follows_a_tropical_day() {
+    let day = TankConfig::default().light.photoperiod;
+    let light = |h: f32| day.intensity_at_hour(h) / PhotoperiodConfig::NOON;
+    assert!((light(12.0) - 1.0).abs() < 1e-5);
+    // Half of it with the sun 30 degrees up, next to nothing at sunrise and sunset, then moonlight
+    assert!((light(8.0) - 0.47).abs() < 0.02, "{}", light(8.0));
+    for h in [6.0, 18.0] {
+        assert!((0.005..0.01).contains(&light(h)), "{}", light(h));
+    }
+    assert!((day.intensity_at_hour(18.5) - day.moonlight_frac).abs() < 1e-4);
+    // In all as much as ten hours of even light
+    assert!((day.mean_intensity(0.0, 24.0) * 24.0 - 10.0).abs() < 0.1);
+    for m in 0..6 * 60 {
+        let h = m as f32 / 60.0;
+        assert!(light(h) <= light(h + 1.0 / 60.0) + 1e-6, "{h}");
+        assert!((light(12.0 - h) - light(12.0 + h)).abs() < 1e-4, "{h}");
+    }
+    let fed: f32 = (0..24)
+        .map(|h| day.share_of_bright_hours(h as f32, 1.0))
+        .sum();
+    assert!((fed - 1.0).abs() < 1e-4, "{fed}");
+}
+
+#[test]
+fn a_tank_saved_with_the_old_lamp_gets_the_new_day() {
+    let usual = PhotoperiodConfig::default();
+    let old = |start: f32| {
+        let [peak, sinks, off] = [2.0, 10.0, 12.0].map(|h| start + h);
+        let text = format!(
+            r#"{{"sunrise_start_h":{start},"peak_start_h":{peak},"peak_end_h":{sinks},"sunset_end_h":{off},"moonlight_frac":0.003}}"#
+        );
+        serde_json::from_str::<PhotoperiodConfig>(&text).unwrap()
+    };
+    assert_eq!(old(7.0), usual);
+    assert_eq!(old(19.0), usual.opposite());
+    for day in [usual, usual.opposite()] {
+        let text = serde_json::to_string(&day).unwrap();
+        assert_eq!(
+            serde_json::from_str::<PhotoperiodConfig>(&text).unwrap(),
+            day
+        );
     }
 }

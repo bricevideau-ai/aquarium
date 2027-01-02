@@ -216,8 +216,12 @@ fn the_viewer_walks_them_smoothly_over_the_ground() {
                 .map(|k| (s.pos[k] - b[k]).powi(2))
                 .sum::<f32>()
                 .sqrt();
-            // A walk, or a swim of at most two body lengths per second
-            let most = if s.swim.is_some() { 0.0025 } else { 0.0015 };
+            // A walk, a swim of at most two body lengths per second, or the flick of a frightened one
+            let most = match &s.swim {
+                Some(swim) if swim.flicking() => 0.02,
+                Some(_) => 0.0025,
+                None => 0.0015,
+            };
             assert!(d < most, "jumped {d} m");
             if s.swim.is_some() {
                 swam += d;
