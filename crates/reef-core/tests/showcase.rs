@@ -91,3 +91,32 @@ fn held_water_stays_at_its_targets() {
     assert!((8.0..8.4).contains(&t.ph), "pH {}", t.ph);
     assert!(world.dosed_mol.iter().any(|&mol| mol != 0.0));
 }
+
+#[test]
+fn the_drawn_rocks_of_a_showcase_have_no_holes() {
+    use reef_procgen::visual_rock::{build_visual_rock_mesh, VisualRockOptions};
+    // About as the viewer draws a wide tank
+    let options = VisualRockOptions {
+        cell_m: 0.0024,
+        ..Default::default()
+    };
+    for tank in &SHOWCASES {
+        let config = (tank.config)();
+        let (size, bed) = (config.dimensions, config.bed.clone());
+        let field = reef_procgen::AquascapeField::from_config(size, bed, &config.aquascape);
+        let mesh = build_visual_rock_mesh(&field, &options);
+        let mut faces = std::collections::HashMap::new();
+        for t in mesh.indices.chunks(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *faces.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+            }
+        }
+        // It is open below, under the sand
+        let over = |v: u32| {
+            let p = mesh.positions[v as usize];
+            p[1] > field.sand_height(p[0], p[2]) + 2.0 * options.cell_m
+        };
+        let open = faces.iter().filter(|(e, n)| **n == 1 && over(e.0));
+        assert_eq!(open.count(), 0, "open edges of {}", tank.name);
+    }
+}

@@ -443,7 +443,7 @@ mod tests {
         }
     }
 
-    /// The default tank's rock mesh is open where it stands on the sand and has cracks. Above
+    /// The default tank's rock mesh is open where it stands on the sand. Above
     /// the sand, its cut faces must match the solid it was meshed from at any depth.
     #[test]
     fn rock_sections_match_the_solid_rock() {

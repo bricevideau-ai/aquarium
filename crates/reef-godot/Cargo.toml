@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 godot = { version = "0.5", features = ["api-4-6"] }
+rayon = { workspace = true }
 reef-kernels.workspace = true
 reef-procgen.workspace = true
 reef-core.workspace = true

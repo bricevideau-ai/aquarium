@@ -443,6 +443,7 @@ name = "reef-godot"
 version = "0.1.0"
 dependencies = [
  "godot",
+ "rayon",
  "reef-core",
  "reef-kernels",
  "reef-procgen",

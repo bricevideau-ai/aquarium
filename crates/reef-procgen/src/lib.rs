@@ -48,6 +48,8 @@ pub mod polyp;
 #[allow(clippy::needless_range_loop)]
 pub mod proc_mesh;
 mod rigid;
+pub mod rock_detail;
+pub mod rock_texture;
 #[allow(clippy::needless_range_loop)]
 pub mod sand_star;
 pub mod sand_star_rig;

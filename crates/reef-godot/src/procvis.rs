@@ -10,7 +10,8 @@ use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{ArrayMesh, Image, ImageTexture, ImporterMesh};
 use godot::prelude::*;
 
-use reef_procgen::proc_mesh::{add, cross, normalize, not_along, scale3, sub, ProcMesh};
+use rayon::prelude::*;
+use reef_procgen::proc_mesh::{add, cross, dot, normalize, not_along, scale3, sub, ProcMesh};
 use reef_procgen::shell::shell_albedo_atlas;
 use reef_procgen::snail::{SnailModel, SNAILS};
 use reef_procgen::visual_rock::VisualRockOptions;
@@ -612,11 +613,43 @@ pub fn shell_texture(species: i32) -> Gd<ImageTexture> {
     ImageTexture::create_from_image(&img).expect("shell atlas texture")
 }
 
-/// Fine render-only rock surface plus, per fine vertex, the simulation mesh vertex whose
-/// ecology (CCA, algae, light...) it shows.
+/// [`reef_procgen::rock_texture::rock_grain`], worked out once.
+fn grain() -> &'static Vec<u8> {
+    static GRAIN: OnceLock<Vec<u8>> = OnceLock::new();
+    GRAIN.get_or_init(reef_procgen::rock_texture::rock_grain)
+}
+
+/// The same with mipmaps.
+pub fn rock_grain_texture() -> Gd<ImageTexture> {
+    let side = reef_procgen::rock_texture::SIDE as i32;
+    let bytes = PackedByteArray::from(grain().as_slice());
+    let mut img = Image::create_from_data(side, side, false, Format::RGBA8, &bytes)
+        .expect("grain of the rock");
+    img.generate_mipmaps();
+    ImageTexture::create_from_image(&img).expect("grain of the rock")
+}
+
+/// So many vertices of the simulated surface around each fine one say what grows there.
+pub const AROUND: usize = 4;
+
+/// Fine render-only rock surface plus, for each of its vertices, those of the simulation mesh whose
+/// ecology (CCA, algae, light...) it shows, the nearest first, and how much each counts.
 pub struct VisualRock {
     pub mesh: ProcMesh,
-    pub coarse_vertex: Vec<u32>,
+    pub coarse: Vec<[(u32, f32); AROUND]>,
+}
+
+impl VisualRock {
+    /// What a fine vertex shows of `values` at the vertices of the simulation mesh.
+    pub fn shown<const N: usize>(&self, vertex: usize, values: &[[f32; N]]) -> [f32; N] {
+        let mut out = [0.0; N];
+        for (v, share) in self.coarse[vertex] {
+            for (o, x) in out.iter_mut().zip(values[v as usize]) {
+                *o += share * x;
+            }
+        }
+        out
+    }
 }
 
 /// How finely the rock is drawn: a wide tank holds several times as much of it, seen from further off.
@@ -641,6 +674,7 @@ pub fn build_visual_rock(
 ) -> VisualRock {
     use reef_kernels::PatchMaterial;
     use reef_procgen::visual_rock::build_visual_rock_mesh;
+    grain();
     let mesh = build_visual_rock_mesh(
         &baked.field,
         &VisualRockOptions {
@@ -674,39 +708,46 @@ pub fn build_visual_rock(
             grid.entry(key(*p)).or_default().push(i as u32);
         }
     }
-    let coarse_vertex = mesh
-        .positions
-        .iter()
-        .map(|p| {
-            let (cx, cy, cz) = key(*p);
-            let mut best = (f32::MAX, 0u32);
+    /// Vertices this much further off than the nearest (m) count little, and so do those of faces that look another way.
+    const SOFT_M: f32 = 0.0015;
+    const OTHER_WAY: f32 = 0.03;
+    let coarse = (0..mesh.positions.len())
+        .into_par_iter()
+        .map(|i| {
+            let (p, normal) = (mesh.positions[i], mesh.normals[i]);
+            let (cx, cy, cz) = key(p);
+            let mut found = [(0u32, 0.0f32); AROUND];
             for r in 1..=AWAY {
                 for dz in -r..=r {
                     for dy in -r..=r {
                         for dx in -r..=r {
-                            if let Some(list) = grid.get(&(cx + dx, cy + dy, cz + dz)) {
-                                for &vi in list {
-                                    let q = baked.mesh.positions[vi as usize];
-                                    let d = (q[0] - p[0]).powi(2)
-                                        + (q[1] - p[1]).powi(2)
-                                        + (q[2] - p[2]).powi(2);
-                                    if d < best.0 {
-                                        best = (d, vi);
-                                    }
+                            let list = grid.get(&(cx + dx, cy + dy, cz + dz));
+                            for &v in list.into_iter().flatten() {
+                                let to = sub(baked.mesh.positions[v as usize], p);
+                                let n = baked.mesh.normals[v as usize];
+                                let same_way = dot(normal, n).max(OTHER_WAY);
+                                let counts = same_way / (dot(to, to) + SOFT_M * SOFT_M).powi(2);
+                                if counts > found[AROUND - 1].1
+                                    && found.iter().all(|f| f.0 != v || f.1 == 0.0)
+                                {
+                                    found[AROUND - 1] = (v, counts);
+                                    found.sort_by(|a, b| b.1.total_cmp(&a.1));
                                 }
                             }
                         }
                     }
                 }
-                if best.0 < f32::MAX {
+                if found[0].1 > 0.0 {
                     break;
                 }
             }
-            best.1
+            let sum: f32 = found.iter().map(|f| f.1).sum();
+            if sum > 0.0 {
+                found.map(|(v, counts)| (v, counts / sum))
+            } else {
+                [(0, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]
+            }
         })
         .collect();
-    VisualRock {
-        mesh,
-        coarse_vertex,
-    }
+    VisualRock { mesh, coarse }
 }

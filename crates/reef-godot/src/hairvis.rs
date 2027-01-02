@@ -103,7 +103,7 @@ fn vector(v: [f32; 3]) -> Vector3 {
 }
 
 /// Mass on each corner of the simulation mesh, averaged over the patches of the kinds `of` around it.
-fn corner_mass(world: &ReefWorld, of: &[PatchMaterial]) -> Vec<f32> {
+fn corner_mass(world: &ReefWorld, of: &[PatchMaterial]) -> Vec<[f32; 1]> {
     let mesh = &world.baked.mesh;
     let mut sum = vec![[0.0_f32; 2]; mesh.positions.len()];
     for (i, q) in mesh.quad_indices.iter().enumerate() {
@@ -114,7 +114,7 @@ fn corner_mass(world: &ReefWorld, of: &[PatchMaterial]) -> Vec<f32> {
             }
         }
     }
-    sum.iter().map(|s| s[0] / s[1].max(1.0)).collect()
+    sum.iter().map(|s| [s[0] / s[1].max(1.0)]).collect()
 }
 
 fn grounds(world: &ReefWorld, rock: Option<&procvis::VisualRock>, back: bool) -> Vec<Ground> {
@@ -127,7 +127,7 @@ fn grounds(world: &ReefWorld, rock: Option<&procvis::VisualRock>, back: bool) ->
             out.push(Ground {
                 p: at.map(|v| vector(r.mesh.positions[v])),
                 n: at.map(|v| vector(r.mesh.normals[v])),
-                g: at.map(|v| on_rock[r.coarse_vertex[v] as usize]),
+                g: at.map(|v| r.shown(v, &on_rock)[0]),
             });
         }
     }
@@ -153,7 +153,7 @@ fn grounds(world: &ReefWorld, rock: Option<&procvis::VisualRock>, back: bool) ->
             out.push(Ground {
                 p,
                 n,
-                g: at.map(|v| mass[v]),
+                g: at.map(|v| mass[v][0]),
             });
         }
     }
@@ -255,7 +255,8 @@ fn tufts(world: &ReefWorld, rock: Option<&procvis::VisualRock>, back: bool) -> V
 impl ReefController {
     #[func]
     fn hair_algae_revision(&self) -> i64 {
-        self.sim.view.as_ref().map_or(0, revision) * 2 + self.visual_rock.is_some() as i64
+        let grown = self.sim.view.as_ref().map_or(0, revision);
+        grown.wrapping_mul(2) | self.visual_rock.is_some() as i64
     }
 
     /// Work out the tufts on a thread of their own. `grown_hair` then has them.

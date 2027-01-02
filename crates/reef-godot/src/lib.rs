@@ -470,6 +470,12 @@ impl ReefController {
         GString::from(name)
     }
 
+    /// Grain of the rock for its shader, ready once the first fine rock is.
+    #[func]
+    fn rock_grain() -> Gd<godot::classes::ImageTexture> {
+        procvis::rock_grain_texture()
+    }
+
     /// True while the fine visual rock surface is still being meshed.
     #[func]
     fn is_visual_pending(&self) -> bool {
