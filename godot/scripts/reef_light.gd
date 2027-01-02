@@ -19,7 +19,8 @@ const MOON_TINT := Color(0.24, 0.44, 0.85)
 const VIOLET := Color(0.17, 0.05, 1.0)
 const VIOLET_AMBIENT := Color(0.25, 0.22, 1.0)
 const VIOLET_AMBIENT_ENERGY: float = 0.02
-## The UV lamp is all out when the light is as strong as this
+## The UV lamp of the night gives way to that of the day until the light is as strong as this. By day that
+## lamp is no stronger than this either: it is dim, and a little of it makes much glow.
 const UV_OFF: float = 0.35
 ## How far shadows reach at first, in what steps that changes, and how far haze does in the usual tank (m)
 const SHADOWS_M: float = 1.6
@@ -133,17 +134,18 @@ static func make_haze() -> FogVolume:
 	fog.material = fmat
 	return fog
 
-## `lm`: light relative to midday; `uv_share`: how much of the light after dark is the UV lamp's, 0 to
-## 1; `spectrum`: light of the daytime lamp per band, violet to red (µmol/s).
-func shine(lm: float, uv_share: float, spectrum: PackedFloat32Array) -> void:
+## `lm`: light relative to midday; `day_uv` and `night_uv`: how much of the light by day and after dark is
+## the UV lamp's, 0 to 1; `spectrum`: light of the daytime lamp per band, violet to red (µmol/s).
+func shine(lm: float, day_uv: float, night_uv: float, spectrum: PackedFloat32Array) -> void:
 	# Smooth dusk/night tint transition on overhead LED panel & directional light
 	var dawn := clampf((lm - NIGHT) / (1.0 - NIGHT), 0.0, 1.0)
-	# As it gets dark the UV lamp comes on: little to see of it, much that makes things glow
-	var uv := uv_share * (1.0 - smoothstep(NIGHT, UV_OFF, lm))
-	# The moonlight keeps its colour whatever the daytime lamp is set to
-	var tint := Vector3.ONE.lerp(_exposure * _tint(spectrum), dawn)
-	var sun := _linear(MOON_TINT.lerp(DAY_TINT, dawn).lerp(VIOLET, uv)) * tint * SUN_ENERGY * lm
-	var spot := _linear(SPOT_COLOR.lerp(VIOLET, uv)) * tint * SPOT_ENERGY * lm
+	# Little to see of the UV lamp, much that makes things glow
+	var uv := lerpf(night_uv, day_uv, smoothstep(NIGHT, UV_OFF, lm))
+	var strength := lerpf(lm, minf(lm, UV_OFF), uv)
+	# The moonlight and the UV lamp keep their colour whatever the daytime lamp is set to
+	var tint := Vector3.ONE.lerp(_exposure * _tint(spectrum), dawn * (1.0 - uv))
+	var sun := _linear(MOON_TINT.lerp(DAY_TINT, dawn).lerp(VIOLET, uv)) * tint * SUN_ENERGY * strength
+	var spot := _linear(SPOT_COLOR.lerp(VIOLET, uv)) * tint * SPOT_ENERGY * strength
 	_set_lamp(_sun, sun)
 	_set_lamp(_spot, spot)
 	_env.ambient_light_energy = lerpf(AMBIENT_ENERGY, VIOLET_AMBIENT_ENERGY, uv)
@@ -157,7 +159,7 @@ func shine(lm: float, uv_share: float, spectrum: PackedFloat32Array) -> void:
 	var fluor := FLUOR_DAY * lerpf(1.0, _excitation(spectrum), dawn) / seen
 	RenderingServer.global_shader_parameter_set("fluor_excitation", lerpf(fluor, FLUOR_UV, uv))
 	if _panel != null:
-		_panel.emission = _tinted(_panel_color, tint)
+		_panel.emission = _tinted(_panel_color.lerp(VIOLET, uv), tint)
 		_panel.emission_energy_multiplier = 0.45 + 2.15 * lm
 
 ## Colour of the daytime lamp against the usual one, linear.

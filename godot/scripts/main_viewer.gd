@@ -154,7 +154,7 @@ func _ready() -> void:
 	hud_root.add_child(_ui)
 	_settings = TankSettings.new(_ui, controller)
 	_lamps = LampPanel.new(controller)
-	_ui.pages["Care"].add_child(_lamps)
+	_ui.lamps_box.add_child(_lamps)
 	_light = ReefLight.new(sun_light, reef_spot_light, $FillLight,
 		led_emitter_mesh.get_surface_override_material(0) as StandardMaterial3D, $WorldEnvironment.environment,
 		controller.ready_lamps()[0]["flux"])
@@ -351,6 +351,10 @@ func _take_option(arg: String, value: String) -> bool:
 			if not value.is_valid_float():
 				return false
 			_lamps.set_uv_share(clampf(float(value) / 100.0, 0.0, 1.0))
+		"--day-uv":
+			if not value.is_valid_float():
+				return false
+			_lamps.set_day_uv_share(clampf(float(value) / 100.0, 0.0, 1.0))
 		"--lamp":
 			# reef-led, sun, sun-10m, or its violet, royal blue, cyan, green-yellow and red (µmol/s)
 			_lamps.ask(value)
@@ -381,6 +385,8 @@ func _take_flag(arg: String) -> void:
 		"--uv":
 			# The UV lamp instead of moonlight at night
 			_lamps.set_uv_share(1.0)
+		"--day-uv":
+			_lamps.set_day_uv_share(1.0)
 		_:
 			_settings.take_flag(arg)
 
@@ -912,7 +918,7 @@ func _apply_lighting(blend: float) -> void:
 	_godray_shader_mat.set_shader_parameter("intensity", 0.065 if not surf_is_overlay else 0.0)
 	for view in _views:
 		view.light(lm)
-	_light.shine(lm, _lamps.uv_share(), _lamps.spectrum())
+	_light.shine(lm, _lamps.day_uv_share(), _lamps.uv_share(), _lamps.spectrum())
 
 func _target_light_multiplier() -> float:
 	if _ui.night_toggle.button_pressed:

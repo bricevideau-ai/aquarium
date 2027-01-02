@@ -1,7 +1,7 @@
 class_name LampPanel
 extends VBoxContainer
-## Controls of the lamps: how much UV is mixed into the moonlight, and how much light of each colour
-## the daytime lamp gives. The daytime colours also feed what grows; the UV is only for looking.
+## Controls of the lamps: how much light of each colour the daytime lamp gives, and how much UV is mixed
+## into the daylight and the moonlight. The daytime colours also feed what grows; the UV is only for looking.
 
 signal changed
 ## A value was set for good (not while a slider is dragged).
@@ -18,6 +18,7 @@ const BANDS := [
 ]
 
 var _controller: Node
+var _day_uv: HSlider
 var _uv: HSlider
 var _bands: Array[HSlider] = []
 var _total: Label
@@ -30,9 +31,6 @@ var _asked := false
 func _init(controller: Node) -> void:
 	_controller = controller
 	_ready_lamps = controller.ready_lamps()
-	_uv = UiKit.slider(0.0, 100.0, 1.0, 0.0)
-	add_child(_row("UV in moonlight", _uv,
-		"Violet lamp mixed into the light after dark, up to nothing but violet: corals glow green and cyan,\ncoralline algae orange-red. Only for looking: it does not feed or harm anything."))
 	_choice = OptionButton.new()
 	for lamp: Dictionary in _ready_lamps:
 		_choice.add_item(lamp["name"])
@@ -59,7 +57,14 @@ func _init(controller: Node) -> void:
 	box.add_child(_total)
 	for slider in _bands:
 		slider.value_changed.connect(func(_v): _send())
-	_uv.value_changed.connect(func(_v): _show_values(); changed.emit())
+	_day_uv = UiKit.slider(0.0, 100.0, 1.0, 0.0)
+	add_child(_row("UV in daylight", _day_uv,
+		"Violet lamp mixed into the light of the day, up to nothing but violet: the tank gets darker and bluer,\nand corals glow. Only for looking: for violet light that corals grow by, tune the colours of the day lamp."))
+	_uv = UiKit.slider(0.0, 100.0, 1.0, 0.0)
+	add_child(_row("UV in moonlight", _uv,
+		"Violet lamp mixed into the light after dark, up to nothing but violet: corals glow green and cyan,\ncoralline algae orange-red. Only for looking: it does not feed or harm anything."))
+	for slider: HSlider in [_day_uv, _uv]:
+		slider.value_changed.connect(func(_v): _show_values(); changed.emit())
 	set_spectrum(usual_spectrum())
 
 func _row(text: String, slider: HSlider, hint: String, color := UiKit.TEXT) -> HBoxContainer:
@@ -76,7 +81,8 @@ func _row(text: String, slider: HSlider, hint: String, color := UiKit.TEXT) -> H
 	return row
 
 func _show_values() -> void:
-	_values[_uv].text = "%d %%" % int(_uv.value)
+	for slider: HSlider in [_day_uv, _uv]:
+		_values[slider].text = "%d %%" % int(slider.value)
 	var sum := 0.0
 	for slider in _bands:
 		_values[slider].text = "%.1f" % slider.value
@@ -93,6 +99,14 @@ func _send() -> void:
 	_show_values()
 	_controller.set_lamp_spectrum(spectrum())
 	changed.emit()
+
+## Share of violet lamp in the light of the day, 0 to 1.
+func day_uv_share() -> float:
+	return _day_uv.value / 100.0
+
+func set_day_uv_share(share: float) -> void:
+	_day_uv.set_value_no_signal(share * 100.0)
+	_show_values()
 
 ## Share of violet lamp in the light after dark, 0 to 1.
 func uv_share() -> float:
