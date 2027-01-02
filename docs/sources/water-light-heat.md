@@ -81,8 +81,12 @@ Where no source is named, this is a **choice or an assumption**. Suggestions are
 | Light sent back by sand and rock | 70% and 35% |
 | Lamp | 61 µmol photons/s, mostly blue, 55 cm above the tank floor |
 | Changing its colours | each of the five bands from 0 to 40 µmol/s in the viewer; its heat follows the energy of the light. Coralline algae and hair algae respond to the colours, corals and all others only to the sum |
-| Lamps "Sun at the surface", "Sun at 10 m" | 6, 13, 15, 23, 44% and 13, 26, 27, 28, 5% of the photons from violet to red, scaled to the 61 µmol/s of the usual lamp (12, 43, 20, 16, 9%). From the ASTM G173-03 global spectrum (sun 42° high; table as shipped with pvlib), weakened nanometre by nanometre with Table I of Smith & Baker |
-| Day | lights rise from 7 to 9 h, full until 17 h, off at 19 h |
+| Lamps "Sun at the surface", "Sun at 10 m" | 7, 13, 15, 23, 43% and 13, 27, 27, 28, 5% of the photons from violet to red, scaled to the 61 µmol/s of the usual lamp (12, 43, 20, 16, 9%). From the ASTM G173-03 global spectrum (sun 42° high; table as shipped with pvlib), weakened nanometre by nanometre with Table I of Smith & Baker, then corrected for a sun overhead: one air mass instead of 1.5, for scattering by air and haze (formulas of Bird & Riordan, in steps of 10 nm) |
+| UV-A (320-400 nm) | 8% of the photons of visible light at the surface, 14% at 10 m, from the same spectra; attenuation as absorption plus half the scattering of sea water. The usual lamp has none: what reef lamps call UV is mostly the violet band. Only the picture has UV, and draws its glow some 15 times too strong |
+| Day | sun on the horizon at 6 and 18 h and overhead at noon, as at the equator at an equinox. In between, light under a clear sky after Haurwitz: sin h × exp(-0.059 / sin h). At sunrise 0.4% of noon, and a tenth of that with the sun 2.9° down (fitted to usual figures for twilight, about 400 lux at sunset and 3 lux at its end) |
+| Light in a day | as much as ten hours of even light, which growth was fitted to. So noon is 1.35 times the figure given for a lamp or a place |
+| Night | 0.3% of the daylight for all that lives. In the picture 14% of noon, in a colour of its own |
+| Moonlight "Full moon" | the spectra of the sun times 0.55 (UV), 0.62, 0.68, 0.75, 0.82, 0.92 (red), as the moon is redder than the sun; these shares are assumed |
 
 In 37 cm of water the weakening hardly matters: the red band loses about 12%, the others at most 2%. The shape of the light field comes from shadows and reflections, which are traced.
 
@@ -106,7 +110,7 @@ In 37 cm of water the weakening hardly matters: the red band loses about 12%, th
 ## References
 
 - Read in December 2026: [Shah 2011][shah], HPAC Engineering; [Sonnenwald et al. 2019][sonn], J. Hydraul. Res.; [Rosman & Hench 2011][rosm], J. Geophys. Res. 116; Hossain & Staples 2020, [PLoS ONE (preprint)][hoss1] and [Fluids 5, 153][hoss2] (all these through an automatic summary of the text); [Smith & Baker 1981][smba], Appl. Opt. 20 (Table I only)
-- Used when this part was written, not reread: [Falter et al. 2004][falt], Limnol. Oceanogr. 49; [Reidenbach et al. 2006][reid], Limnol. Oceanogr. 51; [Tunze manual][tunz]; [Monismith 2007](https://data-ww3.ifremer.fr/BIB/Monismith_ARFM2007.pdf), Annu. Rev. Fluid Mech. 39
+- Used when this part was written, not reread: Haurwitz 1945, J. Meteorol. 2 (clear sky); Bird & Riordan 1986, J. Clim. Appl. Meteorol. 25; [Falter et al. 2004][falt], Limnol. Oceanogr. 49; [Reidenbach et al. 2006][reid], Limnol. Oceanogr. 51; [Tunze manual][tunz]; [Monismith 2007](https://data-ww3.ifremer.fr/BIB/Monismith_ARFM2007.pdf), Annu. Rev. Fluid Mech. 39
 - Software: GSW 3
 
 [sonn]: https://eprints.whiterose.ac.uk/136433/

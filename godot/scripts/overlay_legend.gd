@@ -4,7 +4,7 @@ class_name OverlayLegend
 
 const SURFACE: Array = [
 	["Surface: Natural + Live CCA & Algae"],
-	["Surface: Peak PAR (umol/m^2/s)", "Peak PAR (umol/m^2/s)", "0", "125", "250+"],
+	["Surface: Daytime PAR (umol/m^2/s)", "Daytime PAR (umol/m^2/s)", "0", "125", "250+"],
 	["Surface: Blue:Red Spectral Ratio", "Blue : Red Spectral Ratio", "0", "12.5", "25+"],
 	["Surface: Near-Wall Flow Speed", "Near-Wall Flow Speed (m/s)", "0.00", "0.10", "0.20+"],
 	["Surface: Wall Shear Stress (log)", "Wall Shear Stress (Pa, log)", "1e-4", "5e-3", "0.25"],

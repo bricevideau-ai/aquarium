@@ -127,6 +127,8 @@ impl Water<'_> {
         if gap > FAR_M {
             return None;
         }
+        // One that sets out from open water comes no nearer to the rock than this
+        let leaves = NEAR_ENDS * self.room(from, [from, to]);
         ARCHES.into_iter().find_map(|arch| {
             let h = LEAST_ARCH_M + arch * gap;
             let lift = |n: V3| normalize([n[0], n[1] + UPWARD, n[2]]);
@@ -144,7 +146,7 @@ impl Water<'_> {
                 let q = swim.at(i as f32 / PIECES as f32);
                 self.room(q, [from, to])
                     > ROOM_M
-                        .min(NEAR_ENDS * dist(q, from))
+                        .min(leaves.max(NEAR_ENDS * dist(q, from)))
                         .min(NEAR_ENDS * dist(q, to))
             });
             clear.then_some(swim)

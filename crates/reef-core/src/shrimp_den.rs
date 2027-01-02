@@ -373,7 +373,8 @@ mod tests {
         let flow = FlowSolveOptions::steps(300, 80, 30);
         let light = LightSolveOptions::samples(8, 8, 4);
         let mut w = ReefWorld::build(cfg, flow, light);
-        w.sim_time_s = 9.0 * 3600.0;
+        // Noon, as the clock starts at eight
+        w.sim_time_s = 4.0 * 3600.0;
         w
     }
 

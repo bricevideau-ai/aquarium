@@ -1397,7 +1397,10 @@ impl EcologyState {
         let meal = feeding.daily_feed_grams.max(0.0);
         let crumbs = meal * self.crumbs_share();
         let dt_h = HOURS_PER_DAY * dt_days;
-        let mut feed_g = crumbs * light_cfg.photoperiod.share_of_full_light(hour_of_day, dt_h);
+        let mut feed_g = crumbs
+            * light_cfg
+                .photoperiod
+                .share_of_bright_hours(hour_of_day, dt_h);
         let mut sunk_g = 0.0;
         if meal > crumbs && (FEEDING_HOUR - hour_of_day).rem_euclid(HOURS_PER_DAY) < dt_h {
             feed_g += meal - crumbs;

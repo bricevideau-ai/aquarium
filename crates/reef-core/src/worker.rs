@@ -76,6 +76,9 @@ pub enum Tweak {
     Sargassum(bool),
     /// Peak light of the lamp per band (µmol/s).
     LampSpectrum([f32; crate::light::N_BANDS]),
+    /// UV-A of the lamp at midday (`µmol/s`).
+    LampUv(f32),
+    Moonlight(crate::Moonlight),
 }
 
 impl Tweak {
@@ -99,6 +102,8 @@ impl Tweak {
             }
             Tweak::Sargassum(on) => world.set_sargassum(on),
             Tweak::LampSpectrum(flux) => world.set_lamp_spectrum(flux),
+            Tweak::LampUv(flux) => world.config.light.uv_umol_s = flux.max(0.0),
+            Tweak::Moonlight(moon) => world.config.light.moon = moon,
             Tweak::WaterChange(change) => {
                 world.config.water_change =
                     (change.share > 0.0 && change.every_days > 0.0).then_some(change)

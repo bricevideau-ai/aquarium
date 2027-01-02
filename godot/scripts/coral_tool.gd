@@ -208,7 +208,7 @@ func _show_spot(patch: int) -> void:
 		var likes := "%d, likes %d or more" % [spot["par"], spot["par_low"]]
 		if is_finite(spot["par_high"]):
 			likes = "%d, likes %d–%d" % [spot["par"], spot["par_low"], spot["par_high"]]
-		_rows.add_child(UiKit.row(["Light at noon", UiKit.label(likes, UiKit.DIM)]))
+		_rows.add_child(UiKit.row(["Light by day", UiKit.label(likes, UiKit.DIM)]))
 		_light_bar = LightBar.new()
 		_light_bar.par = spot["par"]
 		_light_bar.low = spot["par_low"]
