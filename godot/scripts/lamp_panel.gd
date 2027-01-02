@@ -59,7 +59,7 @@ func _init(controller: Node) -> void:
 		slider.value_changed.connect(func(_v): _send())
 	_day_uv = UiKit.slider(0.0, 100.0, 1.0, 0.0)
 	add_child(_row("UV in daylight", _day_uv,
-		"Violet lamp mixed into the light of the day, up to nothing but violet: the tank gets darker and bluer,\nand corals glow. Only for looking: for violet light that corals grow by, tune the colours of the day lamp."))
+		"Violet lamp on top of the other colours of the day, which stay as they are: corals glow.\nAt dawn and dusk it blends with the moonlight, as all colours do.\nOnly for looking: for violet light that corals grow by, tune the colours of the day lamp."))
 	_uv = UiKit.slider(0.0, 100.0, 1.0, 0.0)
 	add_child(_row("UV in moonlight", _uv,
 		"Violet lamp mixed into the light after dark, up to nothing but violet: corals glow green and cyan,\ncoralline algae orange-red. Only for looking: it does not feed or harm anything."))
@@ -100,7 +100,7 @@ func _send() -> void:
 	_controller.set_lamp_spectrum(spectrum())
 	changed.emit()
 
-## Share of violet lamp in the light of the day, 0 to 1.
+## Strength of the violet lamp by day, 0 to 1.
 func day_uv_share() -> float:
 	return _day_uv.value / 100.0
 
